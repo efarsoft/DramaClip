@@ -42,8 +42,10 @@ class Notifier:
 
     def __init__(self, send: Sender) -> None:
         self._send = send
-        # progress 节流缓存：job_id → (上次发送时刻, 最新 params)
-        self._progress_buffer: dict[str, tuple[float, dict[str, Any]]] = {}
+        # progress 节流缓存：job_id → [窗口开闸时刻, 最新 params, 是否有未发的更新]。
+        # 「未发」标记是定时器方案的关键：窗口开闸那拍已即时发出（脏=否），定时器
+        # 到期只补发窗口内**新攒下**的尾值——否则每条进度都会被原样重发一遍。
+        self._progress_buffer: dict[str, list[Any]] = {}
         self._progress_lock = threading.Lock()
         # 窗口到期定时器：job_id → Timer。没有它，窗口内的尾值要等「下次跨窗口
         # 更新」才发——进度停止更新时界面就卡在旧读数（P1-6 实锤：10% 发出、
@@ -65,16 +67,17 @@ class Notifier:
         with self._progress_lock:
             cached = self._progress_buffer.get(job_id)
             if cached is not None and now - cached[0] < _PROGRESS_FLUSH_INTERVAL_S:
-                self._progress_buffer[job_id] = (cached[0], params)  # 只更新值不重置时钟
+                cached[1] = params  # 窗口内只换值不重置时钟；标脏待定时器补发
+                cached[2] = True
                 return
-            self._progress_buffer[job_id] = (now, params)
-            # 新窗口开闸：到期定时器兜底把窗口内的尾值发出去——进度停止更新
-            # 也不丢最后一拍（窗口内更新只换值，定时器仍按窗口开闸时刻到期）
+            self._progress_buffer[job_id] = [now, params, False]
+            # 新窗口开闸：到期定时器兜底把窗口内新攒的尾值发出去——进度停止
+            # 更新也不丢最后一拍（窗口内更新只换值，定时器仍按开闸时刻到期）
             self._arm_progress_timer(job_id)
         self._emit("progress.update", params)
 
     def _arm_progress_timer(self, job_id: str) -> None:
-        """挂窗口到期定时器（调用方持锁）；到期把该 job 的最新缓存发出。"""
+        """挂窗口到期定时器（调用方持锁）；到期补发该 job 窗口内新攒的尾值。"""
         previous = self._progress_timers.pop(job_id, None)
         if previous is not None:
             previous.cancel()
@@ -87,10 +90,13 @@ class Notifier:
 
     def _flush_progress_tail(self, job_id: str) -> None:
         with self._progress_lock:
-            cached = self._progress_buffer.pop(job_id, None)
             self._progress_timers.pop(job_id, None)
-        if cached is not None:
-            self._emit("progress.update", cached[1])
+            cached = self._progress_buffer.get(job_id)
+            params = cached[1] if cached is not None and cached[2] else None
+            if cached is not None:
+                cached[2] = False  # 补发后清脏：下个窗口重开闸时是干净的
+        if params is not None:
+            self._emit("progress.update", params)
 
     def tracked(self, job_id: str, fn: Callable[..., _T], *args: Any) -> Callable[[], _T]:
         """把任务体包成"作业作用域内执行"：投给线程池时用一次，日志即自动带上 job_id。"""
@@ -101,14 +107,14 @@ class Notifier:
                 return fn(*args)
             finally:
                 _JOB_ID.reset(token)
-                # 任务结束：把节流缓存里的尾值立即发出去（不等下个窗口），
-                # 并撤掉到期定时器——尾值已发，定时器再响就是重复通知
+                # 任务结束：把窗口内新攒的尾值立即发出去（不等下个窗口），并撤掉
+                # 到期定时器——补发已做，定时器再响就是重复通知
                 with self._progress_lock:
                     cached = self._progress_buffer.pop(job_id, None)
                     timer = self._progress_timers.pop(job_id, None)
                 if timer is not None:
                     timer.cancel()
-                if cached is not None:
+                if cached is not None and cached[2]:
                     self._emit("progress.update", cached[1])
 
         return run

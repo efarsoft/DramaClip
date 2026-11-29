@@ -74,5 +74,9 @@ it('加载失败时把真因说出口，不只报"加载失败"', async () => {
   await waitFor(() => {
     expect(result.current.prompts).toEqual([]);
   });
-  expect(document.body.textContent).toContain('方法未注册：prompts.list');
+  // 全 body 扫描断言必须等 toast 真正挂载：CI（Linux）上 state 变更与 antd
+  // message 渲染不同帧，同步断言偶发读不到（1183ac1..9b06f71 的 CI 实锤）
+  await waitFor(() => {
+    expect(document.body.textContent).toContain('方法未注册：prompts.list');
+  });
 });
