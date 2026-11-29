@@ -16,7 +16,13 @@ import { PublishReportDrawer } from './PublishReportDrawer';
 import { WorkCard } from './WorkCard';
 import { useWorksBatch } from './useWorksBatch';
 import { useWorksLoad, useWorksPageActions } from './useWorksData';
-import { groupWorks, WORKS_FILTERS, type WorkGroup, type WorksFilterKey } from './worksView';
+import {
+  backfillCoverage,
+  groupWorks,
+  WORKS_FILTERS,
+  type WorkGroup,
+  type WorksFilterKey,
+} from './worksView';
 
 /** 成品库页（导航「成品」）。 */
 export function WorksPage(): React.ReactElement {
@@ -30,6 +36,7 @@ export function WorksPage(): React.ReactElement {
     void load();
   });
   const groups = useMemo<WorkGroup[]>(() => (works === null ? [] : groupWorks(works)), [works]);
+  const coverage = useMemo(() => backfillCoverage(works ?? [], Date.now()), [works]);
   return (
     <PageShell>
       <PageHeader
@@ -49,6 +56,14 @@ export function WorksPage(): React.ReactElement {
       />
       <FilterRow filter={filter} onChange={setFilter} />
       <FailureBanner error={error} stale={works !== null} onRetry={load} />
+      <BackfillBanner
+        count={coverage.pending.length}
+        oldestId={coverage.pending[0]?.id}
+        onGo={() => {
+          const target = coverage.pending[0];
+          if (target !== undefined) void navigate(`/works/${target.id}`);
+        }}
+      />
       <WorksBody
         works={works}
         error={error}
@@ -72,7 +87,12 @@ export function WorksPage(): React.ReactElement {
         }}
       />
       <PreviewModal work={preview} onClose={() => { setPreview(null); }} />
-      <PublishReportDrawer open={reportOpen} onClose={() => { setReportOpen(false); }} />
+      <PublishReportDrawer
+        open={reportOpen}
+        onClose={() => { setReportOpen(false); }}
+        filledCount={coverage.filled}
+        pendingCount={coverage.pending.length}
+      />
     </PageShell>
   );
 }
@@ -100,6 +120,33 @@ function FailureBanner({
       action={
         <Button size="small" onClick={() => { void onRetry(); }}>
           重试
+        </Button>
+      }
+    />
+  );
+}
+
+/** 回填引导横幅（数据回流 W8 的运营半边）：出片超 72h 未录入才出现——
+ * 完播率是唯一的外部真相源，底座（录入区/对账/A-B）已齐，缺的是「发布后
+ * 回来填」这一步；直达最旧一条的详情页（录入区就在详情页）。 */
+function BackfillBanner({
+  count,
+  oldestId,
+  onGo,
+}: {
+  count: number;
+  oldestId?: string;
+  onGo: () => void;
+}): React.ReactElement | null {
+  if (count <= 0 || oldestId === undefined) return null;
+  return (
+    <Alert
+      type="info"
+      showIcon
+      title={`${String(count)} 条成片已出片超 72 小时，还没回填发布数据——发布后在详情页花十秒填播放/完播率，对账与 A/B 都吃这份数据。`}
+      action={
+        <Button size="small" type="primary" onClick={onGo}>
+          去回填最早一条
         </Button>
       }
     />

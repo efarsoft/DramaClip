@@ -34,7 +34,7 @@ const REPORT: PublishReport = {
 
 function renderDrawer() {
   return render(
-    <AntdApp><PublishReportDrawer open onClose={() => undefined} /></AntdApp>,
+    <AntdApp><PublishReportDrawer open onClose={() => undefined} filledCount={7} pendingCount={3} /></AntdApp>,
   );
 }
 
@@ -74,6 +74,13 @@ beforeEach(() => {
 afterEach(() => { cleanup(); });
 
 describe('PublishReportDrawer', () => {
+  it('回填覆盖度与聚合表同屏：已录/待回填两数如实上屏', async () => {
+    api.publishReport.mockResolvedValue(REPORT);
+    renderDrawer();
+    expect(screen.getByText(/回填覆盖：已录 7 条 · 待回填 3 条/)).toBeTruthy();
+    await waitFor(() => { expect(screen.getByText(/full_narration/)).toBeTruthy(); });
+  });
+
   it('渲染聚合行、信号与离群点名', async () => {
     api.publishReport.mockResolvedValue(REPORT);
     renderDrawer();

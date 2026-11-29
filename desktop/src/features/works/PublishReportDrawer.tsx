@@ -106,9 +106,15 @@ function AbPairsPane({ ab, abError, abLoading }: {
 export function PublishReportDrawer({
   open,
   onClose,
+  filledCount,
+  pendingCount,
 }: {
   open: boolean;
   onClose: () => void;
+  /** 已回填发布数据的成片数（与成品库列表同源计算，不发 RPC）。 */
+  filledCount: number;
+  /** 出片超 72h 未回填的成片数。 */
+  pendingCount: number;
 }): ReactElement {
   const [dimension, setDimension] = useState('mode');
   const [report, setReport] = useState<PublishReport | null>(null);
@@ -146,6 +152,12 @@ export function PublishReportDrawer({
 
   return (
     <Drawer title="数据报告" size={780} open={open} onClose={onClose}>
+      {/* 回填覆盖度（数据回流运营半边）：两个数都来自成品库列表同源纯函数，
+          让「样本还剩多少没进来」与聚合表同屏——录不进来，对账就是空转。 */}
+      <div style={{ marginBottom: tokens.spaceSm, fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
+        回填覆盖：已录 {String(filledCount)} 条 · 待回填 {String(pendingCount)} 条
+        （出片超 72h 未录；回填后自动进入对账与 A/B）
+      </div>
       <Tabs
         items={[{
           key: 'aggregate',

@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Episode, SelfCheck, WorkItem } from '@dramaclip/protocol';
 import {
+  BACKFILL_WINDOW_MS,
+  backfillCoverage,
   episodeLabel,
   formatDate,
   formatTotalGb,
@@ -232,5 +234,29 @@ describe('分组', () => {
     ]);
     expect(groups.map((g) => g.name)).toEqual(['乙', '甲']);
     expect(groups[1]?.works.map((w) => w.id)).toEqual(['c', 'a']);
+  });
+});
+
+describe('回填覆盖度', () => {
+  const NOW = 1_000 * BACKFILL_WINDOW_MS; // 任意远锚点；窗口按毫秒差判断
+
+  it('录了就算已录（不设窗口）；超 72h 未录才进待回填', () => {
+    const coverage = backfillCoverage([
+      work({ id: 'filled-old', publish_data: { platform: '抖音', plays: 5000, retention_pct: 28, recorded_at: 0 }, completed_at: 0 }),
+      work({ id: 'fresh', completed_at: NOW - 1000 }), // 未满窗口：不催
+      work({ id: 'stale-1', completed_at: NOW - BACKFILL_WINDOW_MS - 1 }),
+      work({ id: 'stale-2', completed_at: NOW - BACKFILL_WINDOW_MS - 2 }),
+    ], NOW);
+    expect(coverage.filled).toBe(1);
+    expect(coverage.pending.map((w) => w.id)).toEqual(['stale-2', 'stale-1']); // 最旧排最前
+  });
+
+  it('恰好压线不算待回填（严格大于）；缺完成时间的不进', () => {
+    const coverage = backfillCoverage([
+      work({ id: 'edge', completed_at: NOW - BACKFILL_WINDOW_MS }), // 恰好 72h
+      work({ id: 'no-time', completed_at: undefined }),
+    ], NOW);
+    expect(coverage.pending).toEqual([]);
+    expect(coverage.filled).toBe(0);
   });
 });

@@ -57,6 +57,32 @@ export interface WorkGroup {
   readonly works: WorkItem[];
 }
 
+/** 回填窗口 72h（与 A/B 对照同口径）：出片满 72h 才催——数据没成熟不制造焦虑。 */
+export const BACKFILL_WINDOW_MS = 72 * 60 * 60 * 1000;
+
+export interface BackfillCoverage {
+  /** 已回填发布数据的成片数（不设窗口——录了就计入）。 */
+  readonly filled: number;
+  /** 出片超 72h 未回填的成片，按完成时间正序（最旧的排最前）。 */
+  readonly pending: WorkItem[];
+}
+
+/** 回填覆盖度（数据回流 W8 的运营半边）：底座已齐（录入区/对账/A-B），
+ * 瓶颈是「发布后没有回来的理由」——这里把「该填没填」算成事实，横幅与
+ * 对账抽屉共用同一份，不发 RPC。nowMs 由调用方注入（纯函数可测）。 */
+export function backfillCoverage(works: readonly WorkItem[], nowMs: number): BackfillCoverage {
+  const filled = works.filter((work) => work.publish_data != null).length;
+  const pending = works
+    .filter(
+      (work) =>
+        work.publish_data == null &&
+        work.completed_at !== undefined &&
+        nowMs - work.completed_at > BACKFILL_WINDOW_MS,
+    )
+    .sort((a, b) => (a.completed_at ?? 0) - (b.completed_at ?? 0));
+  return { filled, pending };
+}
+
 /** 按剧分组；剧内按完成时间倒序，剧间按最新成片时间倒序。 */
 export function groupWorks(works: readonly WorkItem[]): WorkGroup[] {
   const map = new Map<string, WorkGroup>();
