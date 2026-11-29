@@ -151,18 +151,6 @@ class JobStore:
             )
         self._conn.commit()
 
-    def flush_stale_progress(self) -> None:
-        """把节流缓存里超过窗口的进度刷进库（终态迁移前调用，防尾值丢失）。"""
-        now = time.monotonic()
-        stale = [
-            (jid, pct, lbl)
-            for jid, (ts, pct, lbl) in self._progress_cache.items()
-            if now - ts >= _PROGRESS_WRITE_INTERVAL_S
-        ]
-        for jid, pct, lbl in stale:
-            self._flush_progress(jid, pct, lbl)
-            self._progress_cache.pop(jid, None)
-
     def set_compute(self, job_id: str, reports: list[dict[str, Any]]) -> None:
         self._conn.execute(
             "UPDATE jobs SET compute = ?, updated_at = ? WHERE id = ?",
