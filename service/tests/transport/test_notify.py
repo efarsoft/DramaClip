@@ -96,3 +96,44 @@ def test_unknown_level_mirrors_as_info(
     with caplog.at_level(logging.INFO):
         notifier.log("debug", "没见过的级别")
     assert any("没见过的级别" in record.message for record in caplog.records)
+
+
+def test_progress_window_tail_is_flushed_when_updates_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P1-6：窗口内只发首条；之后不再有更新，到期定时器把尾值发出去。
+
+    修复前：55% 被缓存后没有任何机制送它——进度停止更新，界面永远停在 10%。
+    """
+    interval = 0.05
+    monkeypatch.setattr("dramaclip.transport.notify._PROGRESS_FLUSH_INTERVAL_S", interval)
+    sent: list[dict[str, Any]] = []
+    notifier = Notifier(sent.append)
+    notifier.progress("j", 10.0, "首拍")
+    notifier.progress("j", 55.0, "窗口内更新")
+    assert [item["params"]["percent"] for item in sent] == [10.0]
+    import time as _time
+
+    _time.sleep(interval + 0.1)
+    assert [item["params"]["percent"] for item in sent] == [10.0, 55.0], (
+        "进度停止更新后，窗口到期必须把缓存尾值发出去"
+    )
+
+
+def test_tracked_flushes_tail_and_cancels_timer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """tracked 收尾立即发尾值并撤掉定时器：撤了之后定时器不得再发重复通知。"""
+    interval = 0.05
+    monkeypatch.setattr("dramaclip.transport.notify._PROGRESS_FLUSH_INTERVAL_S", interval)
+    sent: list[dict[str, Any]] = []
+    notifier = Notifier(sent.append)
+
+    def body() -> None:
+        notifier.progress("j", 10.0, "首拍")
+        notifier.progress("j", 77.0, "窗口内更新")  # 尾值进缓存
+
+    notifier.tracked("j", body)()
+    assert [item["params"]["percent"] for item in sent] == [10.0, 77.0]
+    import time as _time
+
+    _time.sleep(interval + 0.1)
+    assert [item["params"]["percent"] for item in sent] == [10.0, 77.0], (
+        "定时器必须被 tracked 撤销——尾值已发，再响就是重复通知"
+    )

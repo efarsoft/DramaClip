@@ -78,6 +78,7 @@ def test_notifier_payloads_match_declared_notifications(repo_root: Path) -> None
     notifier.log("info", "第一段解说已配音", job_id="job-1")
     notifier.model_download("model-1", 42.0, speed="3MB/s", eta="00:10")
     notifier.model_download("model-1", 0.0, status="failed", message="网络超时——稍后重试")
+    notifier.sizes_ready()
 
     assert {str(item["method"]) for item in sent} == set(declared), (
         "声明的通知与实际发出的不是一套"
@@ -86,6 +87,49 @@ def test_notifier_payloads_match_declared_notifications(repo_root: Path) -> None
         name = str(item["method"])
         extra = set(item["params"]) - declared[name]
         assert extra == set(), f"{name} 发出了 protocol 未声明的字段：{extra}"
+
+
+def _emitted_notification_names(notify_py: Path) -> set[str]:
+    """AST 抓 Notifier 里全部 ``self._emit("<字面量>")``——手写样本漏一个就假绿
+    （P1-10 实锤：models.sizes_ready 实发实销却不在 schema，测试只发旧三种）。"""
+    tree = ast.parse(notify_py.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "_emit"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+        ):
+            names.add(str(node.args[0].value))
+    return names
+
+
+def test_notifier_emits_exactly_the_declared_notifications(repo_root: Path) -> None:
+    """三向契约：notify.py 实发的通知 == schema 声明 == TS NOTIFICATION_NAMES。
+
+    这条是 P1-10 的根修：上一条 payload 测试只发手写样本，新增通知忘了登记
+    schema 时它照样绿——契约文档从此自动跟随实现，漏登记直接红。
+    """
+    schema_dir = repo_root / "protocol" / "schemas"
+    data = json.loads((schema_dir / "common.json").read_text(encoding="utf-8"))
+    declared = {str(item["name"]) for item in data["x-notifications"]}
+    emitted = _emitted_notification_names(
+        repo_root / "service" / "dramaclip" / "transport" / "notify.py"
+    )
+    assert emitted == declared, (
+        f"实发与声明不是一套：实发多 {sorted(emitted - declared)}，"
+        f"声明多 {sorted(declared - emitted)}"
+    )
+    ts = (repo_root / "protocol" / "ts" / "index.ts").read_text(encoding="utf-8")
+    block = re.search(r"NOTIFICATION_NAMES = \[(.*?)\] as const", ts, re.DOTALL)
+    assert block is not None, "TS NOTIFICATION_NAMES 未找到"
+    ts_names = set(re.findall(r"'([a-z_.]+)'", block.group(1)))
+    assert ts_names == declared, (
+        f"TS 与 schema 不是一套：TS 多 {sorted(ts_names - declared)}，"
+        f"schema 多 {sorted(declared - ts_names)}"
+    )
 
 
 def _ts_interface_keys(ts_source: str, name: str) -> set[str]:

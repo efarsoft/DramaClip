@@ -264,9 +264,12 @@ class JobStore:
     def _transition(
         self, job_id: str, status: str, error: str | None = None, progress: float | None = None
     ) -> None:
-        # 终态迁移前清节流缓存：进度回调的最后几拍可能在缓存里没落盘，
-        # 这里刷出去再迁移——终态行带的 progress 才是真实终值。
-        self._progress_cache.pop(job_id, None)
+        # 终态迁移前把节流缓存的真实尾值落库再迁移：此前是直接 pop 丢弃——
+        # 失败/取消（无显式 progress）的终态行带着几秒前的旧读数，回放任务
+        # 详情看到的进度比实际更早（P1-6 实锤：缓存 77 → 终态行 10）。
+        cached = self._progress_cache.pop(job_id, None)
+        if cached is not None:
+            self._flush_progress(job_id, cached[1], cached[2])
         current = self.get(job_id)
         if current is None:
             raise ValueError(f"任务不存在: {job_id}")

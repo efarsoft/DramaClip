@@ -2,6 +2,7 @@
 import net from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLineDecoder } from './ndjson';
+import { PROTOCOL_VERSION } from '@dramaclip/protocol';
 import { createPipeServer, type PipeServer } from './pipe-server';
 
 const TOKEN = 't'.repeat(64);
@@ -56,6 +57,7 @@ function startServer(token = TOKEN): Promise<PipeServer> {
   const server = createPipeServer({
     token,
     appVersion: '2.0.0-test',
+    expectedProtocolVersion: PROTOCOL_VERSION,
     onClientReady: vi.fn(),
     onClientDisconnect: vi.fn(),
     onNotification: vi.fn(),
@@ -70,6 +72,7 @@ describe('createPipeServer', () => {
     const server = createPipeServer({
       token: TOKEN,
       appVersion: '2.0.0-test',
+      expectedProtocolVersion: PROTOCOL_VERSION,
       onClientReady: vi.fn(),
       onClientDisconnect: vi.fn(),
       onNotification: (method, params) => notifications.push([method, params]),
@@ -91,6 +94,16 @@ describe('createPipeServer', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(notifications).toEqual([['log.append', { level: 'info', message: 'hi' }]]);
 
+    client.close();
+  });
+
+  it('协议版本不匹配 → 握手拒绝连接销毁（文档承诺的版本闸，P1-9）', async () => {
+    const server = await startServer();
+    const client = new TestClient(server.address);
+    const closed = new Promise<void>((resolve) => client.socket.once('close', () => { resolve(); }));
+    client.send({ type: 'hello', token: TOKEN, service_version: 'x', protocol_version: PROTOCOL_VERSION + 1 });
+    await closed;
+    await expect(server.call('system.ping', {}, 500)).rejects.toThrow('未连接');
     client.close();
   });
 
@@ -120,6 +133,7 @@ describe('createPipeServer', () => {
     const server = createPipeServer({
       token: TOKEN,
       appVersion: '2.0.0-test',
+      expectedProtocolVersion: PROTOCOL_VERSION,
       onClientReady: vi.fn(),
       onClientDisconnect: disconnected,
       onNotification: vi.fn(),
@@ -156,6 +170,7 @@ describe('createPipeServer', () => {
     const server = createPipeServer({
       token: TOKEN,
       appVersion: '2.0.0-test',
+      expectedProtocolVersion: PROTOCOL_VERSION,
       onClientReady: vi.fn(),
       onClientDisconnect: vi.fn(),
       onNotification: (method) => { notifications.push(method); },

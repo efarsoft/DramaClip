@@ -19,6 +19,9 @@ export interface HelloInfo {
 export interface PipeServerOptions {
   readonly token: string;
   readonly appVersion: string;
+  /** 期望的协议版本（@dramaclip/protocol 的 PROTOCOL_VERSION）：握手比对，
+   * 不匹配直接断连——旧版文档承诺「版本不匹配拒绝启动」，此前只查类型不比值。 */
+  readonly expectedProtocolVersion: number;
   readonly onClientReady: (hello: HelloInfo) => void;
   readonly onClientDisconnect: () => void;
   readonly onNotification: (method: string, params: Record<string, unknown>) => void;
@@ -140,6 +143,15 @@ class PipeServerImpl implements PipeServer {
       typeof serviceVersion === 'string' &&
       typeof protocolVersion === 'number';
     if (!valid) {
+      client.destroy();
+      return;
+    }
+    if (protocolVersion !== this.options.expectedProtocolVersion) {
+      // 版本不匹配：此刻拒绝好过放行后业务层莫名炸（字段缺失/类型漂移）。
+      // 断连后服务管理器按心跳失败退避重启，若仍不匹配会反复出现本日志。
+      console.error(
+        `[dramaclip] 协议版本不匹配：sidecar=${String(protocolVersion)}，桌面期望=${String(this.options.expectedProtocolVersion)}——拒绝握手，请重启或重装对齐版本`,
+      );
       client.destroy();
       return;
     }

@@ -45,6 +45,10 @@ class Notifier:
         # progress 节流缓存：job_id → (上次发送时刻, 最新 params)
         self._progress_buffer: dict[str, tuple[float, dict[str, Any]]] = {}
         self._progress_lock = threading.Lock()
+        # 窗口到期定时器：job_id → Timer。没有它，窗口内的尾值要等「下次跨窗口
+        # 更新」才发——进度停止更新时界面就卡在旧读数（P1-6 实锤：10% 发出、
+        # 55% 被缓存、之后无更新 → 界面永远 10%）。
+        self._progress_timers: dict[str, threading.Timer] = {}
 
     def progress(
         self,
@@ -64,7 +68,29 @@ class Notifier:
                 self._progress_buffer[job_id] = (cached[0], params)  # 只更新值不重置时钟
                 return
             self._progress_buffer[job_id] = (now, params)
+            # 新窗口开闸：到期定时器兜底把窗口内的尾值发出去——进度停止更新
+            # 也不丢最后一拍（窗口内更新只换值，定时器仍按窗口开闸时刻到期）
+            self._arm_progress_timer(job_id)
         self._emit("progress.update", params)
+
+    def _arm_progress_timer(self, job_id: str) -> None:
+        """挂窗口到期定时器（调用方持锁）；到期把该 job 的最新缓存发出。"""
+        previous = self._progress_timers.pop(job_id, None)
+        if previous is not None:
+            previous.cancel()
+        timer = threading.Timer(
+            _PROGRESS_FLUSH_INTERVAL_S, self._flush_progress_tail, args=(job_id,)
+        )
+        timer.daemon = True  # 服务关闭时不等它：尾值另有 tracked 的 finally 兜底
+        self._progress_timers[job_id] = timer
+        timer.start()
+
+    def _flush_progress_tail(self, job_id: str) -> None:
+        with self._progress_lock:
+            cached = self._progress_buffer.pop(job_id, None)
+            self._progress_timers.pop(job_id, None)
+        if cached is not None:
+            self._emit("progress.update", cached[1])
 
     def tracked(self, job_id: str, fn: Callable[..., _T], *args: Any) -> Callable[[], _T]:
         """把任务体包成"作业作用域内执行"：投给线程池时用一次，日志即自动带上 job_id。"""
@@ -75,9 +101,13 @@ class Notifier:
                 return fn(*args)
             finally:
                 _JOB_ID.reset(token)
-                # 任务结束：把节流缓存里的尾值立即发出去（不等下个窗口）
+                # 任务结束：把节流缓存里的尾值立即发出去（不等下个窗口），
+                # 并撤掉到期定时器——尾值已发，定时器再响就是重复通知
                 with self._progress_lock:
                     cached = self._progress_buffer.pop(job_id, None)
+                    timer = self._progress_timers.pop(job_id, None)
+                if timer is not None:
+                    timer.cancel()
                 if cached is not None:
                     self._emit("progress.update", cached[1])
 

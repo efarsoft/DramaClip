@@ -161,3 +161,21 @@ def test_sweep_resume_hints_follow_each_kinds_real_retry_semantics(
         assert "接着装" in errors[kind], f"{kind}: {errors[kind]}"
         assert "断点" not in errors[kind], f"{kind} 走 uv 安装，半截的包并不续传"
     assert errors["analysis"] == "服务中断"
+
+
+def test_terminal_transition_flushes_cached_progress_tail(memory_db: sqlite3.Connection) -> None:
+    """P1-6：终态迁移必须先落节流缓存的真实尾值再迁移。
+
+    修复前 _transition 直接 pop 丢弃——失败/取消（无显式 progress）的终态行
+    带着几秒前的旧读数（缓存 77 被丢，终态行 10），回放任务详情进度倒退。
+    """
+    store = JobStore(memory_db)
+    job_id = store.create("analysis")
+    store.mark_running(job_id)
+    store.set_progress(job_id, 10.0)  # 立即落盘的第一拍
+    store.set_progress(job_id, 77.0, "语义分析中")  # 节流窗口内：只进缓存
+    store.mark_failed(job_id, "炸了")
+    row = store.get(job_id)
+    assert row is not None
+    assert row["progress"] == 77.0, "失败终态必须带上缓存里的真实尾值，不得倒退回 10"
+    assert row["label"] == "语义分析中"

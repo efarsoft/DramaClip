@@ -6,7 +6,12 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { NotificationName, ServiceEvent, ServiceState } from '@dramaclip/protocol';
+import {
+  PROTOCOL_VERSION,
+  type NotificationName,
+  type ServiceEvent,
+  type ServiceState,
+} from '@dramaclip/protocol';
 import { createPipeServer, type PipeServer } from './pipe-server';
 import { RestartPolicy } from './restart-policy';
 
@@ -86,6 +91,7 @@ export class ServiceManager {
     this.pipeServer = createPipeServer({
       token: this.token,
       appVersion: this.options.appVersion,
+      expectedProtocolVersion: PROTOCOL_VERSION,
       onClientReady: () => {
         this.handleReady();
       },
