@@ -309,9 +309,11 @@ describe('任务中心清空记录', () => {
     });
     api.clearFinished.mockResolvedValue({ deleted: 1 });
     render(
-      <MemoryRouter>
-        <JobDrawer />
-      </MemoryRouter>,
+      <AntdApp>
+        <MemoryRouter>
+          <JobDrawer />
+        </MemoryRouter>
+      </AntdApp>,
     );
     useJobsStore.setState({ drawerOpen: true });
 

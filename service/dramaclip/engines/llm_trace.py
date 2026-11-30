@@ -66,9 +66,9 @@ def set_prompt_key(key: str) -> None:
 
 
 def stamp_prompt(system: str) -> None:
-    """把当前提示词键与 system 内容指纹写进信封。
+    """把当前提示词键与 system 内容摘要标识写进信封。
 
-    版本取内容 sha256 前 10 位，不维护手工版本号：改了 system，指纹自然变，
+    版本取内容 sha256 前 10 位，不维护手工版本号：改了 system，标识自然变，
     trace 永远指得回真正发出去的那段文字。
     """
     key = _PROMPT_KEY.get()
