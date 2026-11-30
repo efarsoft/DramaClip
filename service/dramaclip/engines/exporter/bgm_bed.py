@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 from pathlib import Path
 
 from dramaclip.engines.exporter import loudness
@@ -43,7 +44,7 @@ _BED_FIRST_BEAT_LEAD_S = 0.05
 _bed_start_offset_cache: dict[Path, float] = {}
 
 
-def _bed_gain_db(track: Path) -> float | None:
+def _bed_gain_db(track: Path, cancel: threading.Event | None = None) -> float | None:
     """曲目 integrated LUFS → 床增益（dB）；量不到返回 None（调用方回退固定增益）。
 
     床响度归一（批3）：固定 0.15 线性增益下曲目间 6~10 LUFS 的 master 差异
@@ -51,7 +52,7 @@ def _bed_gain_db(track: Path) -> float | None:
     落床都同响。ebur128 走门禁同款量法（loudness.measure_integrated_lufs）。
     """
     try:
-        reading = loudness.measure_integrated_lufs(track)
+        reading = loudness.measure_integrated_lufs(track, cancel=cancel)
     except Exception as exc:  # noqa: BLE001 - 增强项：量不到回退，不挡片
         _LOGGER.warning(
             "BGM 曲目响度测量失败（%s）：床增益回退固定 %s", str(exc)[:120], _BGM_BED_VOLUME
@@ -130,7 +131,8 @@ def _bed_loop_inputs(
 
 
 def _mix_bgm_bed(
-    film: Path, track: Path, work_dir: Path, *, lossless_intermediate: bool = False
+    film: Path, track: Path, work_dir: Path, *, lossless_intermediate: bool = False,
+    cancel: threading.Event | None = None,
 ) -> Path:
     """整片铺 BGM 床，返回混好的文件路径（替换/续加工由调用方决定）。
 
@@ -186,6 +188,7 @@ def _mix_bgm_bed(
             str(mixed),
         ],
         timeout_s=900,
+        cancel=cancel,
     )
     if not mixed.is_file() or mixed.stat().st_size == 0:
         raise RuntimeError("BGM 床混音未产出文件")

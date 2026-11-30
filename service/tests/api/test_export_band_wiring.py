@@ -187,7 +187,9 @@ def _render(
         Path(args[-1]).write_bytes(b"seg")
 
     monkeypatch.setattr(encoder, "_run_cut", _fake_cut)
-    monkeypatch.setattr(encoder, "_concat", lambda _f, target: Path(target).write_bytes(b"film"))
+    monkeypatch.setattr(
+    encoder, "_concat", lambda _f, target, **_kw: Path(target).write_bytes(b"film")
+)
     monkeypatch.setattr(encoder.loudness, "normalize_in_place", lambda *_a, **_k: None)
     monkeypatch.setattr(export_api.ffmpeg_cover, "extract_cover", lambda *_a, **_k: False)
 

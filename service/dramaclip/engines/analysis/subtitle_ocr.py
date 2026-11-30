@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import shutil
-import subprocess
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -15,7 +15,7 @@ from typing import Any
 
 from dramaclip.engines.analysis.models import OcrSegment
 from dramaclip.engines.analysis.transcriber import simplify
-from dramaclip.infra.ffmpeg.binaries import resolve_ffmpeg
+from dramaclip.infra.ffmpeg import runner
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -100,6 +100,7 @@ def extract_subtitles(
     duration_s: float,
     ocr: OcrCallable | None = None,
     band: tuple[float, float] | None = None,
+    cancel: threading.Event | None = None,
 ) -> tuple[list[OcrSegment], tuple[float, float] | None, list[tuple[float, float]] | None]:
     """抽取全集硬字幕条，并回传 (segments, band, 行框列表)。
 
@@ -116,14 +117,14 @@ def extract_subtitles(
     if band is not None:
         picked_band = _Band(top=band[0], bottom=band[1])
     if picked_band is None:
-        probes = _probe_frames(video_path, work_dir, duration_s, ocr)
+        probes = _probe_frames(video_path, work_dir, duration_s, ocr, cancel=cancel)
         candidates = _dialogue_candidates([boxes for _t, boxes in probes])
         picked_band = _band_from(candidates)
         lines = _cluster_lines(candidates, picked_band)
     if picked_band is None:
         _LOGGER.info("未定位到字幕带，跳过 OCR 通道：%s", video_path.name)
         return [], None, None
-    frames = _sample_frames(video_path, work_dir, picked_band)
+    frames = _sample_frames(video_path, work_dir, picked_band, cancel=cancel)
 
     def _recognize(indexed: tuple[int, Path]) -> tuple[float, FrameResult, Path]:
         index, frame = indexed
@@ -151,12 +152,16 @@ def _probe_frames(
     work_dir: Path,
     duration_s: float,
     ocr: OcrCallable,
+    *,
+    cancel: threading.Event | None = None,
 ) -> list[tuple[float, FrameResult]]:
     """全帧检测探针帧：返回 (时刻, 全帧结果)。"""
     out: list[tuple[float, FrameResult]] = []
     for index in range(_PROBE_COUNT):
+        if cancel is not None and cancel.is_set():
+            raise runner.FfmpegError("已取消", cancelled=True)
         second = duration_s * (index + 0.5) / _PROBE_COUNT  # 错位取样，避开片头片尾
-        frame = _extract_frame(video_path, work_dir, second)
+        frame = _extract_frame(video_path, work_dir, second, cancel=cancel)
         if frame is None:
             continue
         boxes = [(t, top, bottom, c) for t, top, bottom, c in ocr(str(frame))]
@@ -322,21 +327,31 @@ def _cluster_lines(
     return lines
 
 
-def _extract_frame(video_path: Path, work_dir: Path, at: float) -> Path | None:
+def _extract_frame(
+    video_path: Path, work_dir: Path, at: float, cancel: threading.Event | None = None
+) -> Path | None:
     """抽单张全帧（字幕带定位用）。"""
     out_path = work_dir / f"_ocr_probe_{at:.2f}.jpg"
-    cmd = [
-        resolve_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
-        "-ss", f"{at:.3f}", "-i", str(video_path),
-        "-frames:v", "1", str(out_path),
-    ]
-    result = subprocess.run(cmd, capture_output=True, timeout=120)  # noqa: S603
-    if result.returncode != 0 or not out_path.is_file():
+    try:
+        runner.run(
+            [
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-ss", f"{at:.3f}", "-i", str(video_path),
+                "-frames:v", "1", str(out_path),
+            ],
+            timeout_s=120,
+            cancel=cancel,
+        )
+    except runner.FfmpegError:
+        if cancel is not None and cancel.is_set():
+            raise  # 取消如实上抛；普通失败维持「探针缺帧继续」的旧语义
         return None
-    return out_path
+    return out_path if out_path.is_file() else None
 
 
-def _sample_frames(video_path: Path, work_dir: Path, band: _Band) -> list[Path]:
+def _sample_frames(
+    video_path: Path, work_dir: Path, band: _Band, *, cancel: threading.Event | None = None
+) -> list[Path]:
     """按 1fps 抽帧并裁剪字幕带（时间戳 = 帧序号 / 采样率）。"""
     out_dir = work_dir / "ocr_frames"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -346,13 +361,16 @@ def _sample_frames(video_path: Path, work_dir: Path, band: _Band) -> list[Path]:
         f"crop=iw:ih*{(band.bottom - band.top) * 100:.0f}/100:0:ih*{band.top * 100:.0f}/100,"
         f"scale={_ROI_WIDTH}:-1"
     )
-    cmd = [
-        resolve_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y",
-        "-i", str(video_path),
-        "-vf", f"fps={_SAMPLE_FPS},{crop}",
-        str(out_dir / "f%04d.jpg"),
-    ]
-    subprocess.run(cmd, check=True, capture_output=True, timeout=600)  # noqa: S603
+    runner.run(
+        [
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(video_path),
+            "-vf", f"fps={_SAMPLE_FPS},{crop}",
+            str(out_dir / "f%04d.jpg"),
+        ],
+        timeout_s=600,
+        cancel=cancel,
+    )
     # 帧序按解析出的序号排，不按文件名字典序：%04d 在超万帧（约 2h47m+）后
     # 产出 f10000.jpg 这类名字，字典序会把时间轴彻底排乱。
     return sorted(

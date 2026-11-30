@@ -43,7 +43,7 @@ def _export(
     monkeypatch.setattr(encoder.jitter, "safe_times", lambda s, e, _z, **_k: (s, e))
     monkeypatch.setattr(encoder, "_run_cut", fake_cut)
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
     if caplog is not None:
         caplog.set_level(logging.WARNING, logger="dramaclip.engines.exporter.encoder")

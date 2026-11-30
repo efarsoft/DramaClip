@@ -1185,20 +1185,24 @@ def _export_plan_once(
         raise _UniformCodecRetry()
 
     manifest = _concat_manifest(jobs)
-    _concat([item.path for item in manifest], out_path)
+    _concat([item.path for item in manifest], out_path, cancel=cancel)
     if bgm_track is not None and loudness_target is not None:
         # 床+响度同链：混床落 PCM 中间件（少一代 AAC 有损），响度归一在它身上
         # 续编出最终 192k——段 128k → 终编共两代，不再三段三编。混床失败按增强项
         # 降级（响度归一照跑）；响度归一失败仍是硬失败（loudness 链语义不变）。
+        if cancel is not None and cancel.is_set():
+            raise runner.FfmpegError("已取消", cancelled=True)
         try:
             staged_bed = _mix_bgm_bed(
-                out_path, bgm_track, work_dir / "bgm", lossless_intermediate=True
+                out_path, bgm_track, work_dir / "bgm", lossless_intermediate=True,
+                cancel=cancel,
             )
         except Exception as exc:  # noqa: BLE001 - 网络型/瞬时型失败重试一次再降级
             _LOGGER.warning("BGM 床混音失败（%s），重试一次", str(exc)[:200])
             try:
                 staged_bed = _mix_bgm_bed(
-                    out_path, bgm_track, work_dir / "bgm", lossless_intermediate=True
+                    out_path, bgm_track, work_dir / "bgm", lossless_intermediate=True,
+                    cancel=cancel,
                 )
             except Exception as exc2:  # noqa: BLE001 - 增强项失败不挡已拼好的成片
                 _LOGGER.warning(
@@ -1206,26 +1210,32 @@ def _export_plan_once(
                 )
                 staged_bed = None
         loudness.normalize_in_place(
-            staged_bed or out_path, target=loudness_target, work_dir=work_dir / "loudnorm"
+            staged_bed or out_path, target=loudness_target, work_dir=work_dir / "loudnorm",
+            cancel=cancel,
         )
         if staged_bed is not None:
             staged_bed.replace(out_path)
     else:
         if bgm_track is not None:
             try:
-                mixed = _mix_bgm_bed(out_path, bgm_track, work_dir / "bgm")
+                mixed = _mix_bgm_bed(
+                    out_path, bgm_track, work_dir / "bgm", cancel=cancel
+                )
             except Exception as exc:  # noqa: BLE001 - 增强项失败不挡已拼好的成片（进程日志是底账）
                 _LOGGER.warning("BGM 床混音失败（%s）：本条成片不带 BGM 出片", str(exc)[:200])
             else:
                 mixed.replace(out_path)
         if loudness_target is not None:
             loudness.normalize_in_place(
-                out_path, target=loudness_target, work_dir=work_dir / "loudnorm"
+                out_path, target=loudness_target, work_dir=work_dir / "loudnorm",
+                cancel=cancel,
             )
     if aigc_stamp is not None:
         # 隐式标识走最终交付遍：concat 单段 copyfile 分支不经过 ffmpeg，
         # BGM/响度再 mux 的元数据存活性各分支不一——这里写一次覆盖所有路径。
-        aigc_metadata.stamp(out_path, producer=aigc_stamp[0], content_id=aigc_stamp[1])
+        aigc_metadata.stamp(
+            out_path, producer=aigc_stamp[0], content_id=aigc_stamp[1], cancel=cancel
+        )
     if segment_offsets_sink is not None:
         offsets = _segment_offsets(manifest)
         if offsets is not None:

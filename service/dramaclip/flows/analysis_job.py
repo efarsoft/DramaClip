@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext, llm_trace_dir
+from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis import (
     contact_sheet,
     fusion,
@@ -34,6 +35,7 @@ from dramaclip.engines.analysis.models import (
     SceneInfo,
 )
 from dramaclip.engines.semantic import pipeline as semantic_pipeline
+from dramaclip.engines.semantic.models import SemanticResult
 from dramaclip.engines.vision import runtime as vision_engine
 from dramaclip.infra.stage_clock import StageClock
 from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -191,6 +193,7 @@ def _describe_frames(
     episode: dict[str, Any],
     episode_id: str,
     report: Callable[[float, str], None],
+    cancel: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
     """视觉轨逐图描述（P2b）：采样 16 帧 → 4 张一组多图请求 → 编号回填解析。
 
@@ -205,6 +208,7 @@ def _describe_frames(
             float(episode["duration"] or 0.0),
             context.work_dir / episode_id / "vl",
             on_progress=lambda frac, text: report(round(frac, 3), text),
+            cancel=cancel,
         )
     except Exception as exc:
         context.notifier.log(
@@ -571,6 +575,21 @@ def _stale_notice(
     return None
 
 
+def _run_semantic(
+    raw: EpisodeRawAnalysis, context: AppContext, job_id: str, episode_id: str
+) -> SemanticResult:
+    """语义层带业务头留痕：集号/任务归属进 trace，用量才追得到具体一集。"""
+    with llm_trace.trace_context(
+        stage="analysis", job_id=job_id, episode_id=episode_id
+    ):
+        return semantic_pipeline.enhance(
+            raw,
+            context.settings,
+            trace_dir=llm_trace_dir(context),
+            trace_tag=episode_id,
+        )
+
+
 def _analyze_one(
     context: AppContext,
     job_id: str,
@@ -649,7 +668,9 @@ def _analyze_one(
             with clock.stage("拼图"):
                 sheet = _contact_sheet(context, episode)
             with clock.stage("画面理解"):
-                frames = _describe_frames(context, vision, episode, episode_id, report)
+                frames = _describe_frames(
+                    context, vision, episode, episode_id, report, cancel_event
+                )
             # 视觉轨回执并入算力账：会话拉起后才有证据，转写与画面理解各记一条
             vision_report = vision.compute() if vision is not None else None
             if vision_report is not None:
@@ -741,12 +762,7 @@ def _analyze_one(
             # 语义层」跑出不同的高光/冲突打分。
             raw = raw.model_copy(update={"asr_segments": asr_segments})
         with clock.stage("语义层"):
-            semantic_result = semantic_pipeline.enhance(
-                raw,
-                context.settings,
-                trace_dir=llm_trace_dir(context),
-                trace_tag=episode_id,
-            )
+            semantic_result = _run_semantic(raw, context, job_id, episode_id)
         analysis_repo.update_semantic(
             context.conn,
             episode_id,

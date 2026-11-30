@@ -125,7 +125,9 @@ def test_fingerprint_enters_signature(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setattr(
         encoder, "_run_cut", lambda args, *_a, **_k: Path(args[-1]).write_bytes(b"seg")
     )
-    monkeypatch.setattr(encoder, "_concat", lambda _files, out: Path(out).write_bytes(b"film"))
+    monkeypatch.setattr(
+        encoder, "_concat", lambda _files, out, **_kw: Path(out).write_bytes(b"film")
+    )
 
     on_work = tmp_path / "on"
     encoder._export_plan_once(

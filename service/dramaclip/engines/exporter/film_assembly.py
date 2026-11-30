@@ -153,7 +153,8 @@ def _staged_path(out_path: Path) -> Path:
 
 
 def _run_ffmpeg_with_heartbeat(
-    cmd: list[str], *, timeout: float, watch: Path
+    cmd: list[str], *, timeout: float, watch: Path,
+    cancel: threading.Event | None = None,
 ) -> None:
     """长 ffmpeg 执行带心跳日志：每 30s 记一次已耗时与暂存产物体积——
 
@@ -185,12 +186,19 @@ def _run_ffmpeg_with_heartbeat(
     except subprocess.TimeoutExpired as exc:
         proc.kill()
         raise subprocess.TimeoutExpired(cmd, timeout) from exc
+    finally:
+        # P1-11：取消即杀——重编码 concat 可长至小时级，置位后收掉子进程
+        if cancel is not None and cancel.is_set() and proc.poll() is None:
+            proc.kill()
     if proc.returncode != 0:
         # 异常类型与旧 subprocess.run 语义一致：调用方按类型处理，不因心跳封装而变
         raise subprocess.CalledProcessError(proc.returncode, cmd, stderr=stderr)
 
 
-def _concat(segment_files: list[Path], out_path: Path) -> None:
+def _concat(
+    segment_files: list[Path], out_path: Path,
+    *, cancel: threading.Event | None = None,
+) -> None:
     """Phase B：concat demuxer 拼接 + 元数据擦除。
 
     A4-2 签名守卫：各段视频流签名（codec_name/profile/level/pix_fmt/宽高/SAR）一致才走
@@ -260,6 +268,7 @@ def _concat(segment_files: list[Path], out_path: Path) -> None:
             # 重编码 concat 是整片再编一遍，预算要比流复制宽（300s 对长片不够）
             timeout=300 if uniform else 3600,
             watch=tmp,
+            cancel=cancel,
         )
         _audit_film_duration(tmp, segment_files)
         # 原子交付：半成品/编码失败的文件对下载接口不可见（.part 永不冒充成片）

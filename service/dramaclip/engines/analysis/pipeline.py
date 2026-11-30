@@ -74,11 +74,14 @@ def source_signature(video_path: Path, *, ocr_channel: bool = True) -> str | Non
     return hashlib.md5(basis.encode("utf-8")).hexdigest()
 
 
-def extract_audio(video_path: Path, wav_path: Path) -> None:
+def extract_audio(
+    video_path: Path, wav_path: Path, cancel: threading.Event | None = None
+) -> None:
     """抽 16k 单声道 wav 到工作目录。"""
     runner.run(
         runner.extract_audio_args(str(video_path), str(wav_path)),
         timeout_s=600,
+        cancel=cancel,
     )
 
 
@@ -104,7 +107,7 @@ def analyze_episode(
             report(percent, message)
 
     _emit(0.02, "提取音频")
-    extract_audio(video_path, wav_path)
+    extract_audio(video_path, wav_path, cancel)
     if _cancelled():
         raise runner.FfmpegError("已取消", cancelled=True)
     _emit(0.2, f"ASR 转写（{transcriber.name}）")

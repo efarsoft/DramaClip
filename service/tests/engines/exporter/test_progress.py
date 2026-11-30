@@ -54,7 +54,7 @@ def _run_export_plan(
 
     monkeypatch.setattr(encoder, "_run_cut", cut_that_lands)
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
     seen: list[tuple[float, str]] = []
     encoder.export_plan(
@@ -134,7 +134,7 @@ def test_no_on_progress_keeps_run_cut_kwargs_harmless(
         encoder, "_run_cut", lambda args, *_a, **_k: Path(args[-1]).write_bytes(b"seg")
     )
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
     out = encoder.export_plan(plan, sources, tmp_path / "out.mp4", tmp_path / "work")
     assert out == tmp_path / "out.mp4"

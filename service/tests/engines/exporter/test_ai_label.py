@@ -144,7 +144,7 @@ def test_ai_label_fingerprint_enters_the_segment_signature(
         encoder, "_run_cut", lambda args, *_a, **_k: Path(args[-1]).write_bytes(b"seg")
     )
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, out: Path(out).write_bytes(b"film")
+        encoder, "_concat", lambda _files, out, **_kw: Path(out).write_bytes(b"film")
     )
 
     on_work = tmp_path / "on"

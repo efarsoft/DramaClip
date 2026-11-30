@@ -25,6 +25,7 @@ from dramaclip.engines.analysis.pipeline import extract_audio
 from dramaclip.engines.narration import scriptwriter
 from dramaclip.engines.subtitle.srt import SrtCue, format_srt
 from dramaclip.engines.tts import factory
+from dramaclip.infra.ffmpeg import runner
 from dramaclip.transport.rpc import Router, RpcDomainError
 
 _ERR_BAD_PARAM = -32002
@@ -96,10 +97,19 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
     out_dir = _tool_dir(context, job_id)
     out_dir.mkdir(parents=True, exist_ok=True)
     want_ocr = not _is_audio(media_path)
+    # P1-11：登记的取消事件要真被消费——各阶段间隙检查 + ffmpeg 杀进程，
+    # 结束（含取消/失败）后回收登记，字典不无界增长。
+    cancel = context.cancel_events.get(job_id)
+
+    def _raise_if_cancelled() -> None:
+        if cancel is not None and cancel.is_set():
+            raise runner.FfmpegError("已取消", cancelled=True)
+
     try:
         context.notifier.progress(job_id, 5, "提取音频")
         wav_path = out_dir / f"{media_path.stem}.wav"
-        extract_audio(media_path, wav_path)
+        extract_audio(media_path, wav_path, cancel=cancel)
+        _raise_if_cancelled()
 
         context.notifier.progress(job_id, 20, "ASR 转写")
         transcriber = context.analysis_runtime.transcriber()
@@ -111,9 +121,10 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
         if want_ocr:
             context.notifier.progress(job_id, 50, "识别硬字幕")
             ocr_segments, _band, _lines = subtitle_ocr.extract_subtitles(
-                media_path, out_dir / "ocr", duration_s=duration
+                media_path, out_dir / "ocr", duration_s=duration, cancel=cancel
             )
 
+        _raise_if_cancelled()
         context.notifier.progress(job_id, 75, "文本融合（ASR × 硬字幕）")
         lines = fusion.fuse(asr_segments, ocr_segments)
 
@@ -136,8 +147,14 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
         context.notifier.progress(job_id, 100, "提取完成")
         context.job_store.mark_completed(job_id)
     except Exception as exc:
-        context.job_store.mark_failed(job_id, f"{type(exc).__name__}: {exc}")
-        context.notifier.log("error", f"文案提取失败: {exc}")
+        if cancel is not None and cancel.is_set() or bool(getattr(exc, "cancelled", False)):
+            context.job_store.mark_cancelled(job_id)
+            context.notifier.log("info", "已取消")
+        else:
+            context.job_store.mark_failed(job_id, f"{type(exc).__name__}: {exc}")
+            context.notifier.log("error", f"文案提取失败: {exc}")
+    finally:
+        context.cancel_events.pop(job_id, None)
 
 
 def get_result(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:

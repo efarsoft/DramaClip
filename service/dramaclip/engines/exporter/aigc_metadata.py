@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 from pathlib import Path
 
 from dramaclip.infra import config
@@ -55,7 +56,10 @@ def metadata_args(producer: str, content_id: str) -> list[str]:
     return ["-map_metadata", "-1", "-metadata", f"comment={payload(producer, content_id)}"]
 
 
-def stamp(film: Path, *, producer: str, content_id: str) -> None:
+def stamp(
+    film: Path, *, producer: str, content_id: str,
+    cancel: threading.Event | None = None,
+) -> None:
     """最终交付遍：流复制 remux 写入隐式标识；失败上抛（用户明示开启，不静默缺标）。"""
     staged = film.with_name(f"{film.stem}.aigc.part{film.suffix}")
     try:
@@ -63,6 +67,7 @@ def stamp(film: Path, *, producer: str, content_id: str) -> None:
             ["-y", "-i", str(film), "-c", "copy",
              *metadata_args(producer, content_id), str(staged)],
             timeout_s=300,
+            cancel=cancel,
         )
         staged.replace(film)
     finally:

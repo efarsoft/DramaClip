@@ -21,7 +21,8 @@ PACKAGE = SERVICE / "dramaclip"
 # 棘轮台账：现值锁死只降不升。清一笔账就把对应键删掉；新增超帽必须先记账
 # 并写明欠账理由——「先合再还」可以，「不记账」不行。
 _FILE_RATCHET: dict[str, int] = {
-    "dramaclip/engines/exporter/encoder.py": 1240,
+    # +6：P1-11 取消贯穿——post-render 增强项前置检查 + concat/BGM/响度/AIGC 透传（2026-11-30）
+    "dramaclip/engines/exporter/encoder.py": 1246,
     "dramaclip/engines/narration/audit.py": 841,  # +34：包外集号告警规则（W14-A）
     # +3：stderr None 防御（2026-11-18 装测实锤）；+4：xpu 轮镜像 fallback（008eecf）
     # +4：uv 报错带 exit code+stdout 兜底；+16：失败全量输出落盘 uv-last-error.log
@@ -42,7 +43,10 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/flows/analysis_job.py::_analyze_one": 204,
     "dramaclip/api/export_render.py::render_export": 297,
     "dramaclip/engines/exporter/encoder.py::cut_segment_args": 209,
-    "dramaclip/engines/exporter/encoder.py::_export_plan_once": 426,
+    # +10：P1-11 取消贯穿（增强项 cancel 检查/透传多行化，2026-11-30）
+    "dramaclip/engines/exporter/encoder.py::_export_plan_once": 436,
+    # +3：P1-11 取消贯穿（cancel 参数与两处透传行，2026-11-30）
+    "dramaclip/engines/exporter/loudness.py::normalize_in_place": 123,
     "dramaclip/engines/narration/flow_writer.py::write_flow_script": 148,
     "dramaclip/engines/narration/layout.py::_layout_cross": 190,
     "dramaclip/engines/narration/layout.py::_patch_timeline": 148,

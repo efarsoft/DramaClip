@@ -89,7 +89,7 @@ def _render(
 
     monkeypatch.setattr(encoder, "_run_cut", _fake_cut)
 
-    def _fake_concat(_files: list[Path], target: Path) -> None:
+    def _fake_concat(_files: list[Path], target: Path, **_kwargs: object) -> None:
         Path(target).write_bytes(b"film")
 
     monkeypatch.setattr(encoder, "_concat", _fake_concat)

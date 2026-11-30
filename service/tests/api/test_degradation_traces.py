@@ -127,7 +127,9 @@ def test_render_meta_and_selfcheck_failures_trace_but_export_stays_completed(
         Path(args[-1]).write_bytes(b"seg")
 
     monkeypatch.setattr(encoder, "_run_cut", _fake_cut)
-    monkeypatch.setattr(encoder, "_concat", lambda _f, target: Path(target).write_bytes(b"film"))
+    monkeypatch.setattr(
+    encoder, "_concat", lambda _f, target, **_kw: Path(target).write_bytes(b"film")
+)
     monkeypatch.setattr(encoder.loudness, "normalize_in_place", lambda *_a, **_k: None)
     monkeypatch.setattr(export_api, "_selfcheck_one", lambda *_a, **_k: (_ for _ in ()).throw(
         RuntimeError("自检探针炸了")

@@ -18,6 +18,7 @@ import base64
 import json
 import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -190,6 +191,7 @@ def _describe_with(
     count: int,
     on_progress: Callable[[float, str], None] | None,
     ask_group: Callable[[list[Path], int], str],
+    cancel: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
     """采样 → 分组多图请求 → 解析的公共流程；ask_group 由本地/云端会话各自提供。"""
     if episode_s <= 0:
@@ -199,6 +201,7 @@ def _describe_with(
     runner.run(
         sample_frames_args(str(video), pattern, duration_s=episode_s, count=count),
         total_duration_s=episode_s,
+        cancel=cancel,
     )
     frames = sorted(work_dir.glob("frame-*.png"))
     if not frames:
@@ -208,6 +211,8 @@ def _describe_with(
         frames[i:i + _FRAMES_PER_REQUEST] for i in range(0, len(frames), _FRAMES_PER_REQUEST)
     ]
     for index, group in enumerate(groups, start=1):
+        if cancel is not None and cancel.is_set():
+            raise runner.FfmpegError("已取消", cancelled=True)
         if on_progress is not None:
             on_progress(index / len(groups), f"画面理解 {index}/{len(groups)} 组")
         text = ask_group(group, len(group))
@@ -260,10 +265,11 @@ class CloudVisionSession:
         *,
         count: int = 16,
         on_progress: Callable[[float, str], None] | None = None,
+        cancel: threading.Event | None = None,
     ) -> list[dict[str, Any]]:
         return _describe_with(
             video, episode_s, work_dir, count=count, on_progress=on_progress,
-            ask_group=self._ask_group,
+            ask_group=self._ask_group, cancel=cancel,
         )
 
     def _ask_group(self, frames: list[Path], total: int) -> str:
@@ -418,6 +424,7 @@ class VisionSession:
         *,
         count: int = 16,
         on_progress: Callable[[float, str], None] | None = None,
+        cancel: threading.Event | None = None,
     ) -> list[dict[str, Any]]:
         """采样 → 分组多图请求 → 解析；任一环失败上抛（调用方按分档落空）。"""
         # 起进程这一步不能省：_port 只在 _ensure 里赋值，漏掉就是
@@ -426,6 +433,7 @@ class VisionSession:
         return _describe_with(
             video, episode_s, work_dir,
             count=count, on_progress=on_progress, ask_group=self._ask_group,
+            cancel=cancel,
         )
 
     def _ask_group(self, frames: list[Path], total: int) -> str:

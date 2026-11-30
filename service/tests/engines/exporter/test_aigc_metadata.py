@@ -116,7 +116,7 @@ def test_stamp_runs_at_delivery(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
         encoder, "_run_cut", lambda args, *_a, **_k: Path(args[-1]).write_bytes(b"seg")
     )
 
-    def fake_concat(_files: list[Path], out: Path) -> None:
+    def fake_concat(_files: list[Path], out: Path, **_kwargs: object) -> None:
         order.append("concat")
         Path(out).write_bytes(b"film")
 

@@ -368,7 +368,7 @@ def _stub_run(
         ),
     )
 
-    def fake_run(args: list[str]) -> str:
+    def fake_run(args: list[str], cancel: object = None) -> str:
         seen.append(list(args))
         joined = " ".join(args)
         if "ebur128" in joined:
@@ -1157,7 +1157,7 @@ def test_export_plan_runs_loudness_after_concat(
         encoder, "_run_cut", lambda args, *_a, **_k: Path(args[-1]).write_bytes(b"seg")
     )
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
     monkeypatch.setattr(
         encoder.loudness,
@@ -1189,7 +1189,7 @@ def test_export_plan_skips_loudness_when_target_none(
         encoder, "_run_cut", lambda args, *_a, **_k: Path(args[-1]).write_bytes(b"seg")
     )
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
     monkeypatch.setattr(
         encoder.loudness,
@@ -1205,7 +1205,7 @@ def _wire_single_segment(monkeypatch: pytest.MonkeyPatch) -> None:
         encoder, "_run_cut", lambda args, *_a, **_k: Path(args[-1]).write_bytes(b"seg")
     )
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
 
 
@@ -1269,3 +1269,29 @@ def test_export_plan_still_normalizes_when_bed_mix_fails(
     )
 
     assert normalized == ["final.mp4"], "混床失败后响度归一被整段跳过"
+
+
+def test_run_cancelled_kills_long_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P1-11：取消置位要秒级杀掉长 ffmpeg——响度链不再一等 600s 超时。
+
+    生成 600s 无声源的 ffmpeg 若不被杀，会一直跑到 _TIMEOUT_S（600s）；
+    置位后轮询（0.5s 粒度）应在秒级杀进程并抛 cancelled。
+    """
+    import threading
+    import time as time_mod
+
+    cancel = threading.Event()
+    timer = threading.Timer(0.5, cancel.set)
+    timer.start()
+    args = [
+        # -re 按 realtime 喂源：600s 的活真跑 600s，null muxer 才不至于秒完
+        "-re", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono",
+        "-t", "600", "-f", "null", "-",
+    ]
+    started = time_mod.monotonic()
+    with pytest.raises(loudness.LoudnessError) as exc_info:
+        loudness._run(args, cancel=cancel)
+    elapsed = time_mod.monotonic() - started
+    timer.cancel()
+    assert getattr(exc_info.value, "cancelled", False) is True
+    assert elapsed < 30, f"取消后 {elapsed:.1f}s 才退出——杀进程没生效"

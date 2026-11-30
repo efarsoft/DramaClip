@@ -36,6 +36,9 @@ def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             store[job_id]["status"] = "failed"
             store[job_id]["error"] = error
 
+        def mark_cancelled(self, job_id: str) -> None:
+            store[job_id]["status"] = "cancelled"
+
         def get(self, job_id: str) -> dict[str, Any] | None:
             return store.get(job_id)
 
@@ -59,9 +62,12 @@ def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 
 def _seed_media(monkeypatch: pytest.MonkeyPatch, video: Path) -> None:
-    monkeypatch.setattr(tools_api, "extract_audio", lambda v, w: Path(w).write_bytes(b"x"))
     monkeypatch.setattr(
-        tools_api.subtitle_ocr, "extract_subtitles", lambda v, w, *, duration_s: (
+    tools_api, "extract_audio",
+    lambda v, w, *, cancel=None: Path(w).write_bytes(b"x"),
+)
+    monkeypatch.setattr(
+        tools_api.subtitle_ocr, "extract_subtitles", lambda v, w, *, duration_s, cancel=None: (
             [
                 OcrSegment(start=1.0, end=5.0, text="皇后变卖首饰"),
                 OcrSegment(start=6.0, end=9.0, text="才凑出五千两"),
@@ -163,7 +169,10 @@ def test_asr_start_runs_without_ocr(
         raise AssertionError("音频文件不应触发 OCR")
 
     monkeypatch.setattr(tools_api.subtitle_ocr, "extract_subtitles", _no_ocr)
-    monkeypatch.setattr(tools_api, "extract_audio", lambda v, w: Path(w).write_bytes(b"x"))
+    monkeypatch.setattr(
+    tools_api, "extract_audio",
+    lambda v, w, *, cancel=None: Path(w).write_bytes(b"x"),
+)
     asr = [AsrSegment(start=0.5, end=4.0, text="这是录音里的一句话")]
     monkeypatch.setattr(
         context.analysis_runtime, "transcriber", lambda: _FakeTranscriber(asr)
@@ -250,3 +259,25 @@ def test_rewrite_requires_llm_config(context: SimpleNamespace) -> None:
 
     with pytest.raises(LlmUnavailable, match="引擎"):
         tools_api.rewrite(context, {"text": "原稿"})
+
+
+def test_extract_cancelled_marks_cancelled_and_recovers_event(
+    context: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-11：登记的取消事件要真被消费——取消落 cancelled（不冒充失败），事件回收。"""
+    from dramaclip.infra.ffmpeg import runner as ffmpeg_runner
+
+    video = context.data_dir / "ep1.mp4"
+    video.write_bytes(b"x")
+
+    def _cancel_midway(v: Path, w: Path, *, cancel: Any = None) -> None:
+        assert cancel is not None, "extract_audio 必须收到取消事件"
+        cancel.set()
+        raise ffmpeg_runner.FfmpegError("已取消", cancelled=True)
+
+    monkeypatch.setattr(tools_api, "extract_audio", _cancel_midway)
+    r = tools_api.extract_start(context, {"video_path": str(video)})
+    job_id = r["job_id"]
+    result = tools_api.get_result(context, {"job_id": job_id})
+    assert result["status"] == "cancelled"
+    assert job_id not in context.cancel_events, "收口后取消事件登记必须回收，字典不无界增长"

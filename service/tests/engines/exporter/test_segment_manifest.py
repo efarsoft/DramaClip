@@ -44,7 +44,7 @@ def _export(
     monkeypatch.setattr(encoder, "_run_cut", fake_cut)
     received: list[list[Path]] = []
 
-    def fake_concat(files: list[Path], target: Path) -> None:
+    def fake_concat(files: list[Path], target: Path, **_kwargs: object) -> None:
         received.append(list(files))
         Path(target).write_bytes(b"film")
 

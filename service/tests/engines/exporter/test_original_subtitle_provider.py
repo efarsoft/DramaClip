@@ -34,7 +34,7 @@ def _run(
     """跑 Phase A 建令 + 假切割，返回 [(段序, ffmpeg args)]。"""
     monkeypatch.setattr(encoder.jitter, "safe_times", lambda s, e, _z, **_k: (s + 0.5, e - 0.25))
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
     calls: list[tuple[int, list[str]]] = []
 

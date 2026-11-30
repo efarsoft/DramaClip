@@ -51,7 +51,7 @@ def _export(
     def _fake_cut(args: list[str], *_a: Any, **_k: Any) -> None:
         Path(args[-1]).write_bytes(b"seg")
 
-    def _fake_concat(files: list[Path], target: Path) -> None:
+    def _fake_concat(files: list[Path], target: Path, **_kwargs: object) -> None:
         Path(target).write_bytes(b"film")
 
     def _fake_probe(path: Path) -> probe_mod.MediaInfo:

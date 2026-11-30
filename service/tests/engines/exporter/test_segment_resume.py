@@ -80,7 +80,7 @@ def _run(
     work = tmp_path / "work"
     monkeypatch.setattr(encoder.jitter, "safe_times", lambda s, e, _z, **_k: (s, e))
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
     monkeypatch.setattr(encoder, "_run_cut", spy)
     encoder.export_plan(
@@ -254,7 +254,7 @@ def test_tts_audio_content_change_reencodes(
     work = tmp_path / "work"
     monkeypatch.setattr(encoder.jitter, "safe_times", lambda s, e, _z, **_k: (s, e))
     monkeypatch.setattr(
-        encoder, "_concat", lambda _f, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _f, target, **_kw: Path(target).write_bytes(b"film")
     )
     first = _Spy()
     monkeypatch.setattr(encoder, "_run_cut", first)
@@ -292,7 +292,7 @@ def test_zone_fingerprint_change_reencodes(
     work = tmp_path / "work"
     monkeypatch.setattr(encoder.jitter, "safe_times", lambda s, e, _z, **_k: (s, e))
     monkeypatch.setattr(
-        encoder, "_concat", lambda _f, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _f, target, **_kw: Path(target).write_bytes(b"film")
     )
     first = _Spy()
     monkeypatch.setattr(encoder, "_run_cut", first)
@@ -402,7 +402,7 @@ def test_fallback_records_actual_codec(
     work = tmp_path / "work"
     monkeypatch.setattr(encoder.jitter, "safe_times", lambda s, e, _z, **_k: (s, e))
     monkeypatch.setattr(
-        encoder, "_concat", lambda _f, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _f, target, **_kw: Path(target).write_bytes(b"film")
     )
     monkeypatch.setattr(encoder, "_run_cut", fake_cut)
     calls: list[list[str]] = []
@@ -451,7 +451,7 @@ def test_cancelled_partial_has_no_sig_and_reencodes(
     work = tmp_path / "work"
     monkeypatch.setattr(encoder.jitter, "safe_times", lambda s, e, _z, **_k: (s, e))
     monkeypatch.setattr(
-        encoder, "_concat", lambda _f, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _f, target, **_kw: Path(target).write_bytes(b"film")
     )
     monkeypatch.setattr(encoder, "_run_cut", cancelling_cut)
     with pytest.raises(runner.FfmpegError) as excinfo:
@@ -497,7 +497,7 @@ def test_jitter_switch_is_part_of_the_signature(
     """
     monkeypatch.setattr(encoder.jitter, "safe_times", lambda s, e, _z, **_k: (s, e))
     monkeypatch.setattr(
-        encoder, "_concat", lambda _files, target: Path(target).write_bytes(b"film")
+        encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
     spy = _Spy()
     monkeypatch.setattr(encoder, "_run_cut", spy)

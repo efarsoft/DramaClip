@@ -52,7 +52,7 @@ def _zones_seen(
     monkeypatch.setattr(
         encoder, "_run_cut", lambda args, *_a, **_k: Path(args[-1]).write_bytes(b"seg")
     )
-    monkeypatch.setattr(encoder, "_concat", lambda _files, _out: None)
+    monkeypatch.setattr(encoder, "_concat", lambda _files, _out, **_kw: None)
     encoder.export_plan(
         _plan(), {"ep1": str(_source(tmp_path))}, tmp_path / "out.mp4", tmp_path / "work",
         dialogue_zones=dialogue_zones,

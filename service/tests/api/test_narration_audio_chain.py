@@ -106,7 +106,7 @@ def _render(
         Path(args[-1]).write_bytes(b"seg")
 
     monkeypatch.setattr(encoder, "_run_cut", _fake_cut)
-    monkeypatch.setattr(encoder, "_concat", lambda _files, _out: None)
+    monkeypatch.setattr(encoder, "_concat", lambda _files, _out, **_kw: None)
     # Phase C 不真跑 ffmpeg，但记录它收到的目标值——接线证明靠这份记录
     monkeypatch.setattr(
         encoder.loudness,

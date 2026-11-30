@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import subprocess  # noqa: S404 - 参数为受控列表
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,6 +69,11 @@ _REQUIRED_KEYS = (
 
 class LoudnessError(RuntimeError):
     """响度链路失败：测不出、近乎无声、无音轨、或归一后仍偏离目标超容差。"""
+
+    def __init__(self, message: str, *, cancelled: bool = False) -> None:
+        super().__init__(message)
+        # P1-11：取消与失败分开记账——export 收口按 cancelled 位判终态
+        self.cancelled = cancelled
 
 
 @dataclass(frozen=True)
@@ -324,39 +330,61 @@ def parse_measurements(stderr: str) -> LoudnessMeasurement:
     )
 
 
-def _run(args: list[str]) -> str:
-    proc = subprocess.run(  # noqa: S603
+def _run(args: list[str], cancel: threading.Event | None = None) -> str:
+    # P1-11：不走 subprocess.run 一等到底——取消置位要在秒级杀掉子进程；也不用
+    # ffmpeg runner（stderr_tail 截尾会丢 loudnorm/ebur128 的解析块）。轮询
+    # communicate 是官方推荐的可中断等待形态：重复调用从上次断点续收。
+    proc = subprocess.Popen(  # noqa: S603
         [resolve_ffmpeg(), *args],
-        capture_output=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=_TIMEOUT_S,
-        check=False,
     )
+    stderr = ""
+    try:
+        while True:
+            try:
+                _, stderr = proc.communicate(timeout=0.5)
+                break
+            except subprocess.TimeoutExpired:
+                if cancel is not None and cancel.is_set():
+                    proc.kill()
+                    raise LoudnessError("响度链路已取消", cancelled=True) from None
+    except LoudnessError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 维持原 _run 的失败语义（包成 LoudnessError）
+        proc.kill()
+        raise LoudnessError(f"ffmpeg 执行失败：{exc}") from exc
     if proc.returncode != 0:
-        raise LoudnessError(f"ffmpeg 退出码 {proc.returncode}：{(proc.stderr or '')[-400:]}")
-    return proc.stderr or ""
+        raise LoudnessError(f"ffmpeg 退出码 {proc.returncode}：{(stderr or '')[-400:]}")
+    return stderr or ""
 
 
-def _measure_staged(staged: Path) -> LoudnessMeasurement:
+def _measure_staged(
+    staged: Path, cancel: threading.Event | None = None
+) -> LoudnessMeasurement:
     """复核 staged 产物，用**门禁那套量法**（ebur128）。"""
     if not staged.is_file() or staged.stat().st_size == 0:
         raise LoudnessError("响度归一未产出文件")
     return parse_gate_reading(_run(measure_gate_args(str(staged))))
 
 
-def measure_integrated_lufs(path: Path) -> LoudnessMeasurement:
+def measure_integrated_lufs(
+    path: Path, cancel: threading.Event | None = None
+) -> LoudnessMeasurement:
     """单文件完整测量（门禁量法 ebur128）——BGM 床增益等消费方用。
 
     与 normalize_in_place 的决策遍同一条命令、同一个解析器；失败如实抛
     （调用方决定降级），不静默给假数。
     """
-    return parse_gate_reading(_run(measure_gate_args(str(path))))
+    return parse_gate_reading(_run(measure_gate_args(str(path)), cancel=cancel))
 
 
 def normalize_in_place(
-    file_path: Path, *, target: LoudnessTarget, work_dir: Path
+    file_path: Path, *, target: LoudnessTarget, work_dir: Path,
+    cancel: threading.Event | None = None,
 ) -> LoudnessMeasurement:
     """归一整片响度，原地替换 `file_path`，返回归一后的复核实测（门禁量法）。
     """
@@ -372,7 +400,9 @@ def normalize_in_place(
     gate = target.true_peak_dbtp + _TP_GATE_MARGIN_DB
     filter_ask = filter_true_peak_ask(target)
 
-    source = parse_gate_reading(_run(measure_gate_args(str(file_path))))
+    source = parse_gate_reading(
+        _run(measure_gate_args(str(file_path)), cancel=cancel)
+    )
     gain_db = target.integrated_lufs - source.integrated_lufs
     predicted_tp = source.true_peak_dbtp + gain_db
     # 判据必须在**编码之前**把热素材挡掉，不能指望增益路后面那道限幅网兜住。
@@ -401,8 +431,11 @@ def normalize_in_place(
     )
 
     if mode == "gain":
-        _run(gain_normalize_args(str(file_path), str(staged), target, gain_db))
-        checked = _measure_staged(staged)
+        _run(
+            gain_normalize_args(str(file_path), str(staged), target, gain_db),
+            cancel=cancel,
+        )
+        checked = _measure_staged(staged, cancel=cancel)
         drift = abs(checked.integrated_lufs - target.integrated_lufs)
         if drift <= _TOLERANCE_LU and checked.true_peak_dbtp <= gate:
             os.replace(staged, file_path)
@@ -422,16 +455,19 @@ def normalize_in_place(
             file_path.name,
         )
 
-    measurement = parse_measurements(_run(measure_args(str(file_path), target)))
+    measurement = parse_measurements(
+        _run(measure_args(str(file_path), target), cancel=cancel)
+    )
     headroom_db = _TP_ENCODE_HEADROOM_DB
     retried = False
     while True:
         _run(
             normalize_args(
                 str(file_path), str(staged), target, measurement, headroom_db=headroom_db
-            )
+            ),
+            cancel=cancel,
         )
-        checked = _measure_staged(staged)
+        checked = _measure_staged(staged, cancel=cancel)
         drift = abs(checked.integrated_lufs - target.integrated_lufs)
         if drift > _TOLERANCE_LU:
             # 不重试：偏离目标是电平问题，多要真峰余量只会让它更偏（见 _TP_RETRY_HEADROOM_DB）。
