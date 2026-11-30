@@ -11,6 +11,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+from dramaclip.engines import llm_trace
 from dramaclip.engines.semantic import llm_budget
 
 _REQUEST_TIMEOUT_S = 60
@@ -77,6 +78,39 @@ _KEY_RE = re.compile(
 def redact_secrets(message: str) -> str:
     """错误消息离开引擎层前擦除密钥——用户随手把日志贴进 issue 不该泄 key。"""
     return _KEY_RE.sub("[REDACTED]", message)
+
+
+def estimate_usage(prompt: str, completion: str) -> dict[str, Any]:
+    """无用量帧时的字符估算（中文约 2 字符/token，粗到只够看量级）。
+
+    显式标 estimated：估算值不能混进成本报表冒充账单。
+    """
+    prompt_tokens = max(1, len(prompt) // 2)
+    completion_tokens = max(1, len(completion) // 2)
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+        "estimated": True,
+    }
+
+
+def _normalize_usage(usage: Any) -> dict[str, Any] | None:
+    """厂商 usage 字段归一成三个整数；形状不对就当没给。"""
+    if not isinstance(usage, dict):
+        return None
+    try:
+        prompt = int(usage.get("prompt_tokens") or 0)
+        completion = int(usage.get("completion_tokens") or 0)
+    except (TypeError, ValueError):
+        return None
+    total = usage.get("total_tokens")
+    return {
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "total_tokens": int(total) if isinstance(total, int) else prompt + completion,
+        "estimated": False,
+    }
 
 
 def is_perday_quota(message: str) -> bool:
@@ -176,6 +210,8 @@ class LlmClient:
     ) -> None:
         self._config = config
         self._timeout_s = timeout_s
+        # 最近一次往返的厂商用量（流式用量帧 / 非流式 body["usage"]）；无则 None。
+        self._last_usage: dict[str, Any] | None = None
         # 退避表按实例存：长任务照旧两三轮自愈，交互式调用当场认输。
         self._net_backoff = _NET_RETRY_BACKOFF if retry else ()
         self._rate_backoff = tuple(_429_BACKOFF) if retry else ()
@@ -198,7 +234,13 @@ class LlmClient:
             # 创意链路（剧本/逐槽填词/标题/金句）走 0.75，其余默认 0.3 保稳。
             "temperature": temperature if temperature is not None else 0.3,
         }
+        self._last_usage = None
+        llm_trace.stamp_prompt(system)
         content = self._post(payload)
+        llm_trace.record_usage(
+            _normalize_usage(self._last_usage)
+            or estimate_usage(system + "\n" + user, content)
+        )
         return parse_json_blob(content)
 
     def ping(self) -> float:
@@ -224,6 +266,8 @@ class LlmClient:
             body = self._urlopen_with_429_backoff(
                 headers, json.dumps(payload).encode("utf-8")
             )
+            usage = body.get("usage")
+            self._last_usage = usage if isinstance(usage, dict) else None
             try:
                 return str(body["choices"][0]["message"]["content"])
             except (KeyError, IndexError, TypeError) as exc:
@@ -307,6 +351,10 @@ class LlmClient:
                 raise LlmUnavailable(
                     f"LLM 流式响应报错: {obj['error'].get('message') or obj['error']}"
                 )
+            # 用量帧不在 choices 里（OpenAI 兼容流末块），先收再跳过 delta 解析。
+            usage = obj.get("usage")
+            if isinstance(usage, dict):
+                self._last_usage = usage
             try:
                 delta = obj["choices"][0]["delta"].get("content")
             except (KeyError, IndexError, TypeError):
