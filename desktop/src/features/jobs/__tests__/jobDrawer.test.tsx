@@ -5,6 +5,7 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App as AntdApp } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
 import type { JobInfo } from '@dramaclip/protocol';
 import { StatusBar } from '../../../components/layout/StatusBar';
@@ -107,9 +108,11 @@ afterEach(() => {
 
 function drawer(): void {
   render(
-    <MemoryRouter>
-      <JobDrawer />
-    </MemoryRouter>,
+    <AntdApp>
+      <MemoryRouter>
+        <JobDrawer />
+      </MemoryRouter>
+    </AntdApp>,
   );
 }
 
@@ -236,9 +239,11 @@ describe('会话留痕（notifyLog）', () => {
 describe('JobsFeed（门控轮询）', () => {
   function feed(): void {
     render(
-      <MemoryRouter>
-        <JobsFeed />
-      </MemoryRouter>,
+      <AntdApp>
+        <MemoryRouter>
+          <JobsFeed />
+        </MemoryRouter>
+      </AntdApp>,
     );
   }
 
