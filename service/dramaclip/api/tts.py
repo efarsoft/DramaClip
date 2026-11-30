@@ -259,11 +259,14 @@ def _preview_audio(
     # 模型名同样取自设置（云端配置启用时由 engine_configs 镜像写入）：漏了它
     # 等于让工厂的默认值替业主选模型——选的是 v3、试听的却是 v2
     model = str(context.settings.get("tts.model", ""))
-    key = _content_key(engine, voice, text, device, model)
+    # 云端引擎的服务身份是 api_key（换账号/轮换密钥 = 换服务，P1-10 邻域实测
+    # 口径）：键里不身份化，旧音频会冒充新服务的结果。明文不进文件名——只进
+    # 哈希；本地引擎该键常态为空，缓存键不变。
+    api_key = str(context.settings.get("tts.api_key", ""))
+    key = _content_key(engine, voice, text, device, model, api_key=api_key)
     cached = _find_cached(root, key)
     if cached is not None:
         return cached, _cached_compute(cached)
-    api_key = str(context.settings.get("tts.api_key", ""))
     return _synthesize(
         engine,
         voice,
@@ -278,10 +281,17 @@ def _preview_audio(
     )
 
 
-def _content_key(engine: str, voice: str, text: str, device: str, model: str) -> str:
-    """音色名不进文件名——它是用户可影响的字符串，路径分隔符会借此越出缓存目录。"""
+def _content_key(
+    engine: str, voice: str, text: str, device: str, model: str, api_key: str = ""
+) -> str:
+    """音色名不进文件名——它是用户可影响的字符串，路径分隔符会借此越出缓存目录。
+
+    api_key 只进哈希不进文件名：它是云端引擎的服务身份（换账号/轮换密钥 =
+    换服务），本地引擎常态为空、键不变。
+    """
     digest = hashlib.sha1(
-        f"{engine}|{voice}|{text}|{device}|{model}".encode(), usedforsecurity=False
+        f"{engine}|{voice}|{text}|{device}|{model}|{api_key}".encode(),
+        usedforsecurity=False,
     ).hexdigest()[:12]
     return f"preview-{engine}-{digest}"
 

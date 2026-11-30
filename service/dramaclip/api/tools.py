@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext
+from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis import fusion, subtitle_ocr
 from dramaclip.engines.analysis.models import OcrSegment
 from dramaclip.engines.analysis.pipeline import extract_audio
@@ -188,6 +189,7 @@ def rewrite(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         + f"\n原文：\n{text}\n\n"
         + '只输出 JSON：{"text": "改写后的全文"}'
     )
+    llm_trace.set_prompt_key("tools.copy_rewrite")
     raw = llm.chat_json(system, user, temperature=0.75)
     rewritten = str(raw.get("text", "")).strip() if isinstance(raw, dict) else ""
     if rewritten == "":
@@ -220,7 +222,7 @@ def tts(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     api_key = str(context.settings.get("tts.api_key", ""))
     model = str(context.settings.get("tts.model", ""))
     device = str(context.settings.get("tts.device") or "auto")
-    key = _content_key(engine, voice, text, device, model)
+    key = _content_key(engine, voice, text, device, model, api_key=api_key)
     path, _report = _synthesize(
         engine,
         voice,
@@ -276,9 +278,12 @@ def _synthesize(
     )
 
 
-def _content_key(engine: str, voice: str, text: str, device: str, model: str) -> str:
+def _content_key(
+    engine: str, voice: str, text: str, device: str, model: str, api_key: str = ""
+) -> str:
     digest = hashlib.sha1(
-        f"{engine}|{voice}|{text}|{device}|{model}".encode(), usedforsecurity=False
+        f"{engine}|{voice}|{text}|{device}|{model}|{api_key}".encode(),
+        usedforsecurity=False,
     ).hexdigest()[:12]
     return f"tools-tts-{engine}-{digest}"
 
