@@ -15,7 +15,6 @@ from typing import Any
 from uuid import uuid4
 
 from dramaclip.api.context import AppContext, llm_trace_dir
-from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import (
     angles,
     casting,
@@ -34,7 +33,7 @@ from dramaclip.engines.narration.mode_vocab import (
     _NO_TTS_MODES,
     _SCRIPT_DRIVEN_MODES,
 )
-from dramaclip.engines.narration.models import PlanData, StorySpine
+from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.narration.plan_inputs import (
     audio_of,
     parse_beats,
@@ -130,47 +129,6 @@ def _collect_prior_texts(context: AppContext, project_id: str, *, limit: int = 3
     return texts
 
 
-def _compact(text: str) -> str:
-    """只留文字与数字：复述裁判引原句时常丢标点/空格，按原样比会全部落空。"""
-    return "".join(ch for ch in str(text) if ch.isalnum())
-
-
-def _rewrite_target_ids(plan: PlanData, report: Any, *, cap: int = 3) -> list[str]:
-    """把复述缺口落成槽位 id：只改能定位到的那几句，不整稿重写。
-
-    优先顺序：主角目标缺口 → 结尾悬念缺口 → 卡点原句所在槽。都没命中时退回
-    首槽与收尾前一槽（两处最可能是「他是谁/还悬着什么」的承载位），不退回全量。
-    """
-    texts = plan.narration_texts
-    if not texts:
-        return []
-    by_role = {text.role: text.id for text in texts}
-    ids: list[str] = []
-
-    def add(slot_id: str) -> None:
-        if slot_id and slot_id not in ids and len(ids) < cap:
-            ids.append(slot_id)
-
-    if not report.answer("goal"):
-        add(by_role.get("身份与目标", texts[0].id))
-    if not report.answer("unresolved"):
-        add(by_role.get("悬念", ""))
-        add(next((t.id for t in reversed(texts) if t.role != "收尾引导"), texts[-1].id))
-    for confusion in report.confusions:
-        quote = _compact(confusion.get("quote", ""))
-        if not quote:
-            continue
-        for text in texts:
-            body = _compact(text.text)
-            if quote and (quote in body or body in quote):
-                add(text.id)
-                break
-    if not ids:
-        add(texts[0].id)
-        add(next((t.id for t in reversed(texts) if t.role != "收尾引导"), texts[-1].id))
-    return ids
-
-
 def _rewrite_copy_until_retellable(
     context: AppContext,
     plan: PlanData,
@@ -194,15 +152,6 @@ def _rewrite_copy_until_retellable(
         return plan
     if settings.get("narration.rewrite_loop", "1") != "1":
         return plan
-    if not first_report.answer("goal") and not str(first_report.goal_gap or "").strip():
-        # 没有一句旁白能被指成「他要什么」：这不是措辞问题，素材本身就没有单一主动
-        # 目标。重写只能换说法，修不出结构——退回选题换角度，别在文案链里空烧一轮。
-        raise ValueError(
-            "素材没有单一主动目标（找不到可定位的主角目标原句）：回选题重掷该角度，不重写"
-        )
-    target_ids = _rewrite_target_ids(plan, first_report)
-    if not target_ids:
-        return plan
 
     # 卡点带原句定位（quote=哪句卡住）：只给 note（「太密」）不定位，重写模型只能全篇盲改
     notes = [
@@ -211,15 +160,6 @@ def _rewrite_copy_until_retellable(
         for c in first_report.confusions[:4]
     ]
     notes.extend(first_report.reasons)
-    # 闭卷复述本身是最硬的证据：观众把「谁给谁钱/她是谁」记成了什么，直接决定
-    # 重写要拆哪句；只给 issue 标签（unclear/persona_mix）模型仍要猜具体错位。
-    blind = str(first_report.retell or "").strip()
-    if blind and blind != "没记住":
-        notes.insert(0, f"观众闭卷复述（错位/含混处以此为准）：{blind[:400]}")
-    if not first_report.answer("goal") and first_report.goal_gap:
-        notes.insert(1, f"主角目标缺口原句：「{first_report.goal_gap}」——这句没交代他要什么")
-    if not first_report.answer("unresolved") and first_report.suspense_gap:
-        notes.insert(1, f"结尾缺口原句：「{first_report.suspense_gap}」——这句没交代他此刻的处境")
     # 评分器六维诊断并流（2026-10-20 审计①）：两个 LLM 各看一半——复述抓
     # 「听不懂」，评分抓「不吸引」（节奏/钩子/CTA）；只喂复述卡点会把可读但
     # 平的稿放行。单稿调用只在本分支发生（初稿不达标才评），不是每条方案付费。
@@ -232,7 +172,6 @@ def _rewrite_copy_until_retellable(
     if score_note is not None and str(score_note.get("suggestion") or "").strip():
         notes.append(f"评分建议：{str(score_note['suggestion']).strip()}")
     feedback = "；".join(notes)
-    feedback = f"局部重写：只改槽位 {'、'.join(target_ids)}，其余槽位保留原文；" + feedback
     context.notifier.log("info", f"复述不达标，带卡点重写一轮（{feedback[:80]}）")
     try:
         rewritten = copywriter.write_plan_copy(
@@ -243,7 +182,6 @@ def _rewrite_copy_until_retellable(
             angle_block=angle_block,
             trace_dir=trace_dir,
             rewrite_notes=feedback,
-            target_ids=target_ids,
         )
     except Exception as exc:  # noqa: BLE001 - 重写失败保留原稿，不阻塞出片
         context.notifier.log("warning", f"重写失败保留原稿：{str(exc)[:120]}")
@@ -252,13 +190,6 @@ def _rewrite_copy_until_retellable(
     second_report = _retell_gate(
         rewritten, settings, trace_dir, context.notifier, context=context, round_index=2
     )
-    if second_report is not None and not second_report.answer("goal"):
-        # 首轮 + 本轮连续两次都问不出目标：局部重写已到边界，再改只是同一角度原地
-        # 打转。停止重写，保留现有最好稿交评分/门禁；结构问题留给下一轮选题。
-        context.notifier.log(
-            "warning", "同一角度连续两轮主角目标缺失，停止重写（该角度应回选题重掷）"
-        )
-        return plan
     if second_report is not None and second_report.passed:
         context.notifier.log("info", "重写稿复述达标，采用重写稿")
         return rewritten
@@ -338,21 +269,24 @@ def _retell_gate(
         return None
     text = "\n".join(item.text for item in plan.narration_texts)
     annex = _original_dialogue_annex(context, plan) if context is not None else ""
-    if not text.strip() and not annex.strip():
+    if annex:
+        text = f"{text}\n\n{annex}" if text.strip() else annex
+    if not text.strip():
         return None
     try:
         client = client_for(settings)
-        # 旁白与原声分通道：原声只帮裁判理解剧情，不能作为卡点/缺口的引用来源。
-        report = retell_check(text, client, audio_context=annex)
+        report = retell_check(text, client)
     except Exception as exc:  # noqa: BLE001 - 软质检任何失败都降级跳过
         notifier.log("warning", f"复述测试跳过：{str(exc)[:120]}")
         return None
     if trace_dir is not None:
-        # P1-8：fallback 名也要唯一——trace_id 为空（LLM 桩/旁路调用）时两个并发
-        # 任务都写 retell_1.json 互覆审计证据；job_id 兜底，再退随机 hex。
-        trace_id = llm_trace.current_trace_id() or notify_mod.current_job_id() or uuid4().hex[:8]
-        name = f"retell_{round_index}_{trace_id}.json"
-        llm_trace.dump_trace(trace_dir / name, {"report": report.to_json()})
+        # P1-8：trace 名必须唯一——固定 retell_N.json 在两个并发任务间互覆审计
+        # 证据；按作业上下文取名，旁路调用退随机 hex。
+        stamp = notify_mod.current_job_id() or uuid4().hex[:8]
+        trace_dir.mkdir(parents=True, exist_ok=True)
+        (trace_dir / f"retell_{round_index}_{stamp}.json").write_text(
+            json.dumps(report.to_json(), ensure_ascii=False, indent=1), encoding="utf-8"
+        )
     notifier.log(
         "info" if report.passed else "warning",
         f"复述测试：{report.summary_line()}"
@@ -374,7 +308,6 @@ class _Variant:
     episode_numbers: list[int]
     angle_block: str
     arc: str = ""
-    spine: StorySpine | None = None
 
 
 def _slot_label(variant: _Variant, index: int) -> str:
@@ -505,7 +438,6 @@ def _angle_variants(
                 else angles.prompt_block(brief, include_style=include_style, mode=mode)
             ),
             arc=brief.arc,
-            spine=brief.spine,
         )
         for brief in briefs
     ]
