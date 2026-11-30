@@ -128,3 +128,54 @@ def test_csv_skips_non_finite_and_negative_amount(
     assert publish.get("settlement_amount") is None and publish.get("publish_account") is None
 
 
+
+
+def test_csv_rejects_oversize_and_caps(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """P2-3：体量/行数超限整份拒收（宁拒收不部分落账）；超长字段按跳过记账。"""
+    from dramaclip.transport.rpc import RpcDomainError
+
+    _seed_with_plan(memory_db, tmp_path, "vid-1")
+    with pytest.raises(RpcDomainError, match="超过.*上限"):
+        export_api.import_settlement_csv(
+            SimpleNamespace(conn=memory_db), {"csv_text": "x" * (3 * 1024 * 1024)}
+        )
+    many = "作品ID,结算金额" + chr(10) + chr(10).join(f"vid-{i},1" for i in range(10001))
+    with pytest.raises(RpcDomainError, match="超过.*上限"):
+        export_api.import_settlement_csv(SimpleNamespace(conn=memory_db), {"csv_text": many})
+    # 超长账号：该行按 skipped 记账，不拒整份
+    long_account = "超" * 201
+    csv_text = chr(10).join(["作品ID,结算金额,发布账号", f"vid-1,10,{long_account}"])
+    result = export_api.import_settlement_csv(
+        SimpleNamespace(conn=memory_db), {"csv_text": csv_text}
+    )
+    assert result["matched"] == 0
+    assert any("超长" in str(s["reason"]) for s in result["skipped"])
+
+
+def test_csv_atomic_no_partial_write_on_midway_error(memory_db, tmp_path):
+    """P2-3：单事务——updates 落账函数炸掉时，先前行的写入不残留（全量校验+一把提交）。"""
+    _seed_with_plan(memory_db, tmp_path, "vid-1")
+
+    def _exploding_many(conn, updates):
+        raise RuntimeError("提交时断电（注入）")
+
+    memory_db_api = SimpleNamespace(conn=memory_db)
+    import dramaclip.infra.storage.repos.exports as exports_mod
+
+    original_many = exports_mod.set_publish_data_many
+    exports_mod.set_publish_data_many = _exploding_many  # type: ignore[assignment]
+    try:
+        with pytest.raises(RuntimeError, match="断电"):
+            export_api.import_settlement_csv(
+                memory_db_api,
+                {"csv_text": "作品ID,结算金额" + chr(10) + "vid-1,128.5"},
+            )
+    finally:
+        exports_mod.set_publish_data_many = original_many  # type: ignore[assignment]
+    row = exports_repo.list_by_video_id(memory_db, "vid-1")[0]
+    publish = row["publish_data"]
+    assert publish is not None and "settlement_amount" not in publish, (
+        "半途失败不许留下部分回填"
+    )

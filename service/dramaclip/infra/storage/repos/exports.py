@@ -62,6 +62,26 @@ def set_publish_data(conn: sqlite3.Connection, export_id: str, data: dict[str, A
     conn.commit()
 
 
+def set_publish_data_many(
+    conn: sqlite3.Connection, updates: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """批量回填发布数据（结算 CSV）：**单事务**——要么全部生效，要么一行都不动。
+
+    CSV 导入中途失败留下半份账是回流出错最难查的一种形态（P2-3）；逐条 commit
+    就是逐条暴露在半途失败之下。这里一把 commit，调用方先全量校验再进来。
+    """
+    try:
+        for export_id, data in updates:
+            conn.execute(
+                "UPDATE export_jobs SET publish_data = ? WHERE id = ?",
+                (json.dumps(data, ensure_ascii=False), export_id),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
 # export_jobs 状态词表的唯一拼写源（docs/04 §5.2）。此前同一谓词分写两处：
 # api/export.py::retry 用 Python 比 status != "failed"，本模块 reset_for_retry 又用
 # SQL 的 WHERE status = 'failed' 做 CAS——两边不一致时并发保护形同虚设，两个重试会

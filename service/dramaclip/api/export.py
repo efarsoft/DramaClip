@@ -78,6 +78,9 @@ _ERR_EXPORT_NOT_RETRYABLE = -32405  # 导出域 -32400~-32499（见 common.json 
 _ERR_TRASH_FENCE = -32408  # 产物不在数据目录内，拒绝搬移（models.delete 围栏的同款规矩）
 _ERR_TRASH_MOVE = -32409  # 移入回收失败（OSError）：宁留记录，不产无法追溯的孤儿文件
 _ERR_PUBLISH_DATA = -32410  # 发布数据录入不合法（W8）：宁拒收，不存脏数据污染回流账
+_CSV_MAX_BYTES = 2 * 1024 * 1024  # 结算 CSV 体量上限：台账是几百行的量级，2MB 已是百倍冗余
+_CSV_MAX_ROWS = 10000
+_CSV_FIELD_MAX_CHARS = 200  # 单字段上限：作品ID/账号超长的行按跳过记账，不拒整份
 _ERR_REPORT_PARAM = -32412  # 报告维度词表外（harness）
 
 _PUBLISH_PLATFORMS = ("抖音", "快手", "视频号", "小红书", "B站", "其他")
@@ -435,9 +438,17 @@ def import_settlement_csv(context: AppContext, params: dict[str, Any]) -> dict[s
     csv_text = str(params.get("csv_text", "")).strip()
     if not csv_text:
         raise RpcDomainError(_ERR_PUBLISH_DATA, "csv_text 为空")
+    if len(csv_text.encode("utf-8")) > _CSV_MAX_BYTES:
+        raise RpcDomainError(
+            _ERR_PUBLISH_DATA, f"CSV 超过 {_CSV_MAX_BYTES // 1024 // 1024}MB 上限，请分批导入"
+        )
     rows = list(csv.DictReader(io.StringIO(csv_text.lstrip("﻿"))))
     if not rows:
         raise RpcDomainError(_ERR_PUBLISH_DATA, "CSV 没有数据行")
+    if len(rows) > _CSV_MAX_ROWS:
+        raise RpcDomainError(
+            _ERR_PUBLISH_DATA, f"CSV 超过 {_CSV_MAX_ROWS} 行上限，请分批导入"
+        )
     header_map: dict[str, str] = {}
     for column in rows[0]:
         norm = column.strip().lower().replace(" ", "")
@@ -447,6 +458,7 @@ def import_settlement_csv(context: AppContext, params: dict[str, Any]) -> dict[s
     if "video_id" not in header_map:
         raise RpcDomainError(_ERR_PUBLISH_DATA, "CSV 缺少 作品ID 列")
     matched, skipped, touched = 0, [], set()
+    updates: list[tuple[str, dict[str, Any]]] = []
     for row in rows:
         video_id = str(row.get(header_map["video_id"], "")).strip()
         if not video_id:
@@ -468,6 +480,9 @@ def import_settlement_csv(context: AppContext, params: dict[str, Any]) -> dict[s
         if not hits:
             skipped.append({"reason": f"作品ID {video_id} 没有匹配到成片", "row": row})
             continue
+        if len(str(video_id)) > _CSV_FIELD_MAX_CHARS or len(str(account)) > _CSV_FIELD_MAX_CHARS:
+            skipped.append({"reason": "作品ID/发布账号超长（>200 字）", "row": row})
+            continue
         for export_row in hits:
             export_id = str(export_row["id"])
             existing = exports_repo.get(context.conn, export_id)
@@ -488,9 +503,11 @@ def import_settlement_csv(context: AppContext, params: dict[str, Any]) -> dict[s
                 publish["publish_account"] = str(account).strip()
             if amount is not None:
                 publish["settlement_amount"] = amount
-            exports_repo.set_publish_data(context.conn, export_id, publish)
+            # P2-3：先攒不落账——全量校验过后一把单事务提交，中途失败不留半份账
+            updates.append((export_id, publish))
             touched.add(export_id)
             matched += 1
+    exports_repo.set_publish_data_many(context.conn, updates)
     return {
         "ok": True,
         "matched": matched,
