@@ -62,6 +62,7 @@ def test_migrate_idempotent() -> None:
             "026_publish_data.sql",
             "027_remove_highlight_cut_plans.sql",
             "028_hotwords_project_level.sql",
+            "029_plan_defects.sql",
         ]
         assert db.migrate(conn) == expected_migrations
         assert db.migrate(conn) == []  # 第二次全量跳过
