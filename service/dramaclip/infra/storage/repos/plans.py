@@ -3,28 +3,67 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from typing import Any
 from uuid import uuid4
 
 from dramaclip.infra.clock import now_ms
 
+_LOGGER = logging.getLogger(__name__)
+
 _COLUMNS = (
     "id", "project_id", "narration_mode", "episode_ids", "plan_data", "status", "created_at",
     "angle", "angle_reason", "variant_index", "overlap_max", "batch_id", "titles",
-    "score_total", "score_dims", "suggestion", "publish_meta",
+    "score_total", "score_dims", "suggestion", "publish_meta", "defects_json",
 )
+
+
+def _loads_or(raw: str, fallback: Any, *, column: str, plan_id: str) -> Any:
+    """坏 JSON 降级读法（P2-7）：返回 fallback 并留痕，不演成可用证据。
+
+    exports 仓储同款纪律——历史脏数据（手工改库/中断写/版本迁移残留）不许
+    让整个方案列表/详情炸掉。留痕走 logging 而非抛出：调用方（列表/详情）
+    拿到的行仍可用，坏列按 fallback 语义呈现。
+    """
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        _LOGGER.warning(
+            "方案 %s 的 %s 列不是合法 JSON（%s），按缺省呈现", plan_id, column, str(exc)[:120]
+        )
+        return fallback
 
 
 def _row_to_dict(row: tuple) -> dict[str, Any]:  # type: ignore[type-arg]
     data = dict(zip(_COLUMNS, row, strict=True))
-    data["episode_ids"] = json.loads(data["episode_ids"])
-    data["plan_data"] = json.loads(data["plan_data"])
-    data["titles"] = json.loads(data["titles"]) if data["titles"] else []
+    plan_id = str(data.get("id", "?"))
+    data["episode_ids"] = _loads_or(
+        data["episode_ids"], [], column="episode_ids", plan_id=plan_id
+    )
+    data["plan_data"] = _loads_or(
+        data["plan_data"], {}, column="plan_data", plan_id=plan_id
+    )
+    data["titles"] = (
+        _loads_or(data["titles"], [], column="titles", plan_id=plan_id) if data["titles"] else []
+    )
     # B10 评分三列：NULL=未评分（score_dims 学 titles 列的解析形状）
-    data["score_dims"] = json.loads(data["score_dims"]) if data["score_dims"] else None
+    data["score_dims"] = (
+        _loads_or(data["score_dims"], None, column="score_dims", plan_id=plan_id)
+        if data["score_dims"]
+        else None
+    )
     # 发布物料：{"caption": str|null, "tags": [str]}（NULL=尚未随标题生成过）
-    data["publish_meta"] = json.loads(data["publish_meta"]) if data["publish_meta"] else None
+    data["publish_meta"] = (
+        _loads_or(data["publish_meta"], None, column="publish_meta", plan_id=plan_id)
+        if data["publish_meta"]
+        else None
+    )
+    # 规则审查未通过项（A1）：NULL=生成时未跑审查（老库行/桩环境）
+    raw_defects = data.pop("defects_json", None)
+    data["defects"] = (
+        _loads_or(raw_defects, [], column="defects_json", plan_id=plan_id) if raw_defects else []
+    )
     return data
 
 
@@ -79,6 +118,7 @@ def create(
     variant_index: int = 1,
     overlap_max: float | None = None,
     batch_id: str | None = None,
+    defects_json: str | None = None,
 ) -> dict[str, Any]:
     """建一条方案行并原样返回（含五个角度字段）。
     """
@@ -86,8 +126,9 @@ def create(
     created_at = now_ms()
     conn.execute(
         "INSERT INTO narration_plans (id, project_id, narration_mode, episode_ids, plan_data,"
-        " status, created_at, angle, angle_reason, variant_index, overlap_max, batch_id)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " status, created_at, angle, angle_reason, variant_index, overlap_max, batch_id,"
+        " defects_json)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             plan_id,
             project_id,
@@ -101,6 +142,7 @@ def create(
             variant_index,
             overlap_max,
             batch_id,
+            defects_json,
         ),
     )
     conn.commit()
@@ -121,6 +163,7 @@ def create(
         "score_total": None,
         "score_dims": None,
         "suggestion": None,
+        "defects": json.loads(defects_json) if defects_json else [],
     }
 
 

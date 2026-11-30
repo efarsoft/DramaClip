@@ -7,7 +7,11 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import sqlite3
+
+import pytest
 
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
@@ -131,6 +135,41 @@ def test_list_by_project_still_carries_the_angle_columns(
     assert len(listed) == 2
 
 
+def test_defects_json_roundtrips_and_nulls_read_as_empty(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """A1：缺陷快照按 JSON 列存取；不传/老库 NULL 一律读成空表。"""
+    project_id = _seed_project(memory_db)
+    defects = [
+        {
+            "target": "copy",
+            "rule_id": "COPY_LINE_CAP",
+            "layer": "copy",
+            "severity": "hard",
+            "location": "lines",
+            "message": "超长：8",
+            "fix_hint": "",
+            "needs_human": False,
+        }
+    ]
+    row = plans_repo.create(
+        memory_db,
+        project_id,
+        "full_narration",
+        ["ep1"],
+        {"mode": "full_narration", "timeline": []},
+        defects_json=json.dumps(defects, ensure_ascii=False),
+    )
+    fetched = plans_repo.get(memory_db, str(row["id"]))
+    assert fetched is not None
+    assert fetched["defects"] == defects
+
+    empty = plans_repo.create(
+        memory_db, project_id, "raw_clip", [], {"mode": "raw_clip"}
+    )
+    assert empty["defects"] == []
+
+
 def test_list_by_project_breaks_created_at_ties_by_id(
     memory_db: sqlite3.Connection,
 ) -> None:
@@ -165,3 +204,35 @@ def test_list_by_project_breaks_created_at_ties_by_id(
     assert [row["id"] for row in listed] == ["aaa", "zzz"], (
         "并列 created_at 的顺序不确定：阶段③ 每次刷新可能跳行"
     )
+
+
+def test_corrupt_json_degrades_instead_of_raising(
+    memory_db: sqlite3.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    """P2-7：历史脏数据不许让方案列表/详情炸掉——坏列按缺省呈现并留痕。"""
+    project_id = _seed_project(memory_db)
+    plan_id = str(
+        plans_repo.create(
+            memory_db,
+            project_id,
+            "full_narration",
+            ["e1"],
+            {"mode": "full_narration", "timeline": []},
+            status="ready",
+        )["id"]
+    )
+    # 直改库模拟历史脏数据（手工改库/中断写）
+    memory_db.execute("UPDATE narration_plans SET plan_data = '{broken' WHERE id = ?", (plan_id,))
+    memory_db.execute("UPDATE narration_plans SET titles = '[also bad' WHERE id = ?", (plan_id,))
+
+    with caplog.at_level(logging.WARNING, logger="dramaclip.infra.storage.repos.plans"):
+        rows = plans_repo.list_by_project(memory_db, project_id)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["plan_data"] == {}, "坏 plan_data 降级为空对象，列表不炸"
+    assert row["titles"] == [], "坏 titles 降级为空列表"
+    assert any("不是合法 JSON" in record.message for record in caplog.records), (
+        "降级必须留痕，不静默吞"
+    )
+    detail = plans_repo.get(memory_db, plan_id)
+    assert detail is not None and detail["plan_data"] == {}
