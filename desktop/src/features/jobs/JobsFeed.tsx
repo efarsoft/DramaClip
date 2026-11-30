@@ -22,8 +22,12 @@ export function JobsFeed(): ReactElement {
   useEffect(() => {
     if (serviceState !== 'ready') return;
     let stopped = false;
+    // in-flight 防重入（P2-8）：RPC 慢于间隔时定时器会堆叠请求——上一发没回来
+    // 就不发下一发，服务端只见到串行查询。
+    let inFlight = false;
     const tick = (): void => {
-      if (document.hidden) return;
+      if (document.hidden || inFlight) return;
+      inFlight = true;
       jobsApi
         .list(LIST_LIMIT)
         .then((result) => {
@@ -33,6 +37,9 @@ export function JobsFeed(): ReactElement {
           if (stopped) return;
           const reason = error instanceof Error && error.message !== '' ? error.message : String(error);
           useJobsStore.getState().setUnavailable(reason);
+        })
+        .finally(() => {
+          inFlight = false;
         });
     };
     tick();

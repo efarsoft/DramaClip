@@ -1,7 +1,7 @@
 /** 偏好设置页：settings.get 全量载入 → 分区编辑 → 差异保存（settings.update）。
  * 目录类选项（解说风格 / 字幕预设）异步取回后注入 spec；取不到要说「目录取不到 + 原因」并给重试，
  * 不静默吞成空目录——空目录里的裸 id 会被当成名字（规格 H3 §3.2.2）。 */
-import { App as AntdApp, Button, Input, InputNumber, Select, Switch } from 'antd';
+import { Alert, App as AntdApp, Button, Input, InputNumber, Select, Switch } from 'antd';
 import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PageHeader, PageSection, PageShell } from '../../components/layout/PageKit';
@@ -51,11 +51,19 @@ export function SettingsPage() {
   const [original, setOriginal] = useState<SettingsMap | null>(null);
   const [draft, setDraft] = useState<SettingsMap | null>(null);
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   const load = useCallback(async () => {
-    const values = await rpc<SettingsMap>('settings.get');
-    setOriginal(values);
-    setDraft({ ...values });
+    // 失败可恢复（P2-8）：首次 get 失败时 void load() 的拒绝无人接，页面会
+    // 永久停在「加载中…」——错误上屏 + 重试入口，不留死页。
+    setLoadError('');
+    try {
+      const values = await rpc<SettingsMap>('settings.get');
+      setOriginal(values);
+      setDraft({ ...values });
+    } catch (error) {
+      setLoadError(errorText(error, '偏好设置加载失败'));
+    }
   }, []);
 
   useEffect(() => {
@@ -104,6 +112,24 @@ export function SettingsPage() {
   const sections = useMemo(() => buildSections(dynamic), [dynamic]);
 
   if (draft === null || original === null) {
+    if (loadError !== '') {
+      return (
+        <PageShell>
+          <PageSection>
+            <Alert
+              type="error"
+              showIcon
+              title={loadError}
+              action={
+                <Button size="small" onClick={() => { void load(); }}>
+                  重试
+                </Button>
+              }
+            />
+          </PageSection>
+        </PageShell>
+      );
+    }
     return (
       <PageShell>
         <PageSection>加载中…</PageSection>

@@ -1,7 +1,7 @@
 /** 任务行一族：状态行/标题行/元信息行 + 抽屉顶部的过滤清空工具条。
  *  从 JobDrawer 拆出（300 行红线）：行内三段各管一件事，工具条只管「看哪些、删哪些」。
  */
-import { Button, Popconfirm, Progress, Segmented } from 'antd';
+import { App as AntdApp, Button, Popconfirm, Progress, Segmented } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { memo, type CSSProperties, type ReactElement } from 'react';
 import type { JobInfo, JobStatus } from '@dramaclip/protocol';
@@ -64,6 +64,7 @@ export function JobsToolbar({
   filter: 'all' | 'failed' | 'active';
   onFilter: (value: 'all' | 'failed' | 'active') => void;
 }): ReactElement {
+  const { message } = AntdApp.useApp();
   const finishedCount = total - active;
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
@@ -87,7 +88,15 @@ export function JobsToolbar({
           okText="清空"
           cancelText="取消"
           onConfirm={() => {
-            void jobsApi.clearFinished();
+            // 局部反馈（P2-8）：成功报条数，失败报原文——不能只依赖 2s 轮询悄悄对账
+            jobsApi
+              .clearFinished()
+              .then((result) => {
+                message.success(`已清空 ${String(result.deleted)} 条记录`);
+              })
+              .catch((error: unknown) => {
+                message.error(`清空失败：${error instanceof Error ? error.message : String(error)}`);
+              });
           }}
         >
           <Button size="small" type="text">清空记录</Button>

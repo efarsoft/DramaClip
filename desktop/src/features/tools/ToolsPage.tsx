@@ -43,15 +43,20 @@ function useJobPoll(): { start: (jobId: string, onDone: (detail: ToolsGetResultR
     (jobId: string, onDone: (detail: ToolsGetResultResult) => void): void => {
       stop();
       failures.current = 0;
+      let inFlight = false; // RPC 慢于间隔时不堆叠查询（P2-8 同款防重入）
       timer.current = setInterval(() => {
+        if (inFlight) return;
+        inFlight = true;
         void toolsApi
           .getResult(jobId)
           .then((detail) => {
+            inFlight = false;
             if (detail.status === 'running' || detail.status === 'pending') return;
             stop();
             onDone(detail);
           })
           .catch(() => {
+            inFlight = false;
             failures.current += 1;
             if (failures.current >= 3) {
               stop();
