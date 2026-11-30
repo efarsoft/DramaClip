@@ -102,7 +102,7 @@ def test_diarization_auto_follows_the_engine(tmp_path: Path) -> None:
     assert paraformer.diarization is True, "paraformer 做得到，auto 就该给它挂上"
     cloud = runtime._build_transcriber(
         _settings(
-            **{"asr.engine": "dashscope_cloud", "asr.model": "fun-asr-flash",
+            **{"asr.engine": "dashscope_cloud", "asr.cloud_model": "fun-asr-flash",
                "asr.diarization": "auto"}
         ),
         tmp_path,
@@ -133,3 +133,30 @@ def test_diarization_false_switches_off_a_capable_engine(tmp_path: Path) -> None
         _settings(**{"asr.engine": "paraformer", "asr.diarization": "false"}), tmp_path
     )
     assert paraformer.diarization is False
+
+
+def test_transcriber_rebuilds_when_settings_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P1-2：实例身份键（引擎/模型/设备…）任何一个变化都必须退役旧单例重建。
+
+    修复前 transcriber 首触后永久缓存——云端镜像改了 asr.engine，旧实例
+    继续把素材送进旧引擎（计费与外发不受开关控制）。
+    """
+    builds: list[str] = []
+
+    def _fake_build(settings, models_dir, data_dir=None):  # noqa: ANN001 - 测试桩
+        engine = settings.get("asr.engine", "faster_whisper")
+        builds.append(engine)
+        return object()  # 任意不透明实例：身份可比即可
+
+    monkeypatch.setattr(runtime, "_build_transcriber", _fake_build)
+    settings = _settings(**{"asr.engine": "faster_whisper"})
+    rt = runtime.AnalysisRuntime(settings, Path("models"))
+
+    first = rt.transcriber()
+    assert rt.transcriber() is first, "设置未变不得重建（模型加载昂贵）"
+    assert builds == ["faster_whisper"]
+
+    settings["asr.engine"] = "sensevoice"
+    rebuilt = rt.transcriber()
+    assert rebuilt is not first
+    assert builds == ["faster_whisper", "sensevoice"]

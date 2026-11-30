@@ -17,6 +17,7 @@ from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
+from dramaclip.infra import config
 from dramaclip.infra.storage.repos import engine_configs as configs_repo
 from dramaclip.transport.rpc import Router, RpcDomainError
 
@@ -47,7 +48,10 @@ _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
     "asr_cloud": lambda cfg: {
         "asr.engine": "dashscope_cloud",
         "asr.api_key": str(cfg["api_key"]),
-        "asr.model": str(cfg["model"]),
+        # 云模型走专属键：asr.model 是 faster_whisper 的档位键（small/medium…），
+        # 曾被镜像覆写成 qwen 系名字——切回本地后 whisper 拿云模型名当档位直接炸
+        # （P1-2 实锤）。云端不碰本地档位键，切回本地零损失。
+        "asr.cloud_model": str(cfg["model"]),
     },
     "tts_cloud": lambda cfg: {
         "tts.engine": "cosyvoice_cloud",
@@ -61,6 +65,14 @@ _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
         "vision.cloud_api_key": str(cfg["api_key"]),
         "vision.cloud_model": str(cfg["model"]),
     },
+}
+
+# 切回本地的恢复值 = 各域出厂本地档（_MIRROR 的逆）：引擎键回本地默认，
+# 云端专属键（api_key/cloud_model/vision.cloud*）清零。
+_LOCAL_RESTORE: dict[str, dict[str, str]] = {
+    "asr_cloud": {"asr.engine": "faster_whisper", "asr.api_key": ""},
+    "tts_cloud": {"tts.engine": "edge", "tts.api_key": "", "tts.model": ""},
+    "image": {"vision.cloud": "", "vision.cloud_api_key": "", "vision.cloud_model": ""},
 }
 
 
@@ -140,6 +152,22 @@ def enable(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         domain = str(params.get("domain", "")).strip()
         _assert_domain(domain)
         configs_repo.clear_enabled(context.conn, domain)
+        # 切回本地 = 云端镜像的逆操作：只清启用不回写设置键，镜像残留会让
+        # 运行时继续把素材送进云端（P1-2 实锤：清启用后 asr.engine 仍是
+        # dashscope_cloud——开关显示本地、计费与外发照旧）。恢复值 = 出厂
+        # 本地档；界面在切回后紧接着显式选本地模型，会再覆盖一遍。
+        from dramaclip.infra.storage.repos import settings as settings_repo
+
+        restore = dict(_LOCAL_RESTORE.get(domain, {}))
+        # 旧库兼容：云端镜像曾把 whisper 档位覆写成 qwen 系名字——识别后
+        # 回出厂档（升级一次性自愈；新库走专属键后不再发生）
+        if domain == "asr_cloud" and str(context.settings.get("asr.model", "")).startswith(
+            "qwen-audio"
+        ):
+            restore["asr.model"] = str(config.DEFAULTS["asr.model"])
+        for key, value in restore.items():
+            settings_repo.set_value(context.conn, key, value)
+            context.settings[key] = value
         return {"ok": True}
     config_id = str(params.get("id", ""))
     existing = configs_repo.get(context.conn, config_id)

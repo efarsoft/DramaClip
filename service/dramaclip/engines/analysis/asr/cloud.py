@@ -55,7 +55,7 @@ class DashscopeCloudAsrEngine:
 
     @classmethod
     def supports_model(cls, model: str) -> bool:
-        """按模型族判定分离能力——`asr.model` 能在工厂里换，声明就得跟着换。"""
+        """按模型族判定分离能力——`asr.cloud_model` 能在工厂里换，声明就得跟着换。"""
         return model.startswith(cls._DIARIZED_MODEL_PREFIX)
 
     def compute(self) -> compute.ComputeReport | None:

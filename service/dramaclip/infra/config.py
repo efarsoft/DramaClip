@@ -23,6 +23,9 @@ DEFAULTS: dict[str, str] = {
     "analysis.ocr_enabled": "1",
     "asr.engine": "faster_whisper",
     "asr.model": "small",  # paraformer 用户曾切；默认档见引擎页推荐卡
+    # 云端转写模型走专属键（P1-2）：asr.model 是 faster_whisper 的档位键，
+    # 曾被云端镜像覆写成 qwen 系名字——切回本地后 whisper 拿云名当档位直接炸
+    "asr.cloud_model": "",
     # 设备选择：faster-whisper（auto=ctranslate2 按设备挑精度档）与 funasr 双引擎
     # （auto=torch.cuda 探测，CUDA 初始化失败自动回退 CPU）共用这一个键
     "asr.device": "auto",

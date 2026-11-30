@@ -31,16 +31,34 @@ class AnalysisRuntime:
         self._models_dir = models_dir
         self._data_dir = data_dir
         self._transcriber: AsrEngine | None = None
+        self._fingerprint: str | None = None
         self._lock = threading.Lock()
+
+    # 实例身份键：任何一个变化都必须重建（P1-2 实锤——镜像切引擎后旧单例
+    # 继续把素材送进旧引擎，云端计费与外发不受开关控制）。
+    _INSTANCE_KEYS = (
+        "asr.engine",
+        "asr.model",
+        "asr.cloud_model",
+        "asr.api_key",
+        "asr.device",
+        "asr.compute_type",
+        "asr.diarization",
+        "asr.num_speakers",
+    )
 
     def transcriber(self) -> AsrEngine:
         # 锁是必须的：分析任务、导出 TTS 回环验证、工具箱提取三路共享这个单例，
         # 并发首触无锁会双构建（双模型加载 + 旧实例泄漏）。
         with self._lock:
-            if self._transcriber is None:
+            fingerprint = "|".join(
+                f"{key}={self._settings.get(key, '')}" for key in self._INSTANCE_KEYS
+            )
+            if self._transcriber is None or fingerprint != self._fingerprint:
                 self._transcriber = _build_transcriber(
                     self._settings, self._models_dir, self._data_dir
                 )
+                self._fingerprint = fingerprint
             return self._transcriber
 
 
@@ -102,7 +120,8 @@ def _build_transcriber(
         available = " / ".join(sorted(supported()))
         raise ValueError(f"未知 ASR 引擎: {engine}（可用: {available}）")
     if engine == "dashscope_cloud":
-        model = settings.get("asr.model", _CLOUD_ASR_MODEL) or _CLOUD_ASR_MODEL
+        # 云模型走专属键：asr.model 是 faster_whisper 的档位键，两者不得混写（P1-2）
+        model = settings.get("asr.cloud_model", "") or _CLOUD_ASR_MODEL
         return DashscopeCloudAsrEngine(
             api_key=settings.get("asr.api_key", ""),
             model=model,
