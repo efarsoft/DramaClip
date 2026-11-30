@@ -255,7 +255,8 @@ def _probe_silence_quality(
     解说模式的无声开场是钩子站不住的信号（W6·§6.1）；无声结尾是收尾戛然而止、
     追更转化断在最后一步的信号；中段连续 ≥5s 无声是节奏塌陷。判定都只留痕不拦片，
     与时长审计同纪律。零文案模式（raw_clip 等）原声本就是主体，静默可能是剧情本身，
-    不检查。探测自身失败静默跳过——事后体检不许拖垮已成功的导出。
+    不检查。探测自身失败不挡已成功的导出，但**必须留痕**（P1-7）：「通过」和
+    「根本没查」不许在账面上无法区分。
     """
     from dramaclip.engines.narration.mode_vocab import _NO_TTS_MODES  # noqa: PLC0415 - 保持调用点形状
 
@@ -268,10 +269,17 @@ def _probe_silence_quality(
 
             media = ffprobe_mod.probe(Path(output_path))
             duration_s = float(media.duration_s or 0.0)
-        except Exception:  # noqa: BLE001 - 时长拿不到只搁置结尾判定，开场/中段照做
-            pass
+        except Exception as exc:  # noqa: BLE001 - 时长拿不到留痕：结尾判定缺账要看得见
+            _note_degraded(
+                context, "静默体检·时长探测",
+                "成片时长拿不到，结尾 3 秒判定本轮缺账", exc,
+            )
         windows = _silent_windows(_run_silencedetect(output_path), duration_s)
-    except Exception:  # noqa: BLE001 - 事后体检失败绝不挡已成功的导出
+    except Exception as exc:  # noqa: BLE001 - 事后体检失败绝不挡已成功的导出，但必须留痕
+        _note_degraded(
+            context, "静默体检",
+            "ffmpeg 探测没做成，本轮开场/结尾/中段三判定全部缺账", exc,
+        )
         return
     _report_silence_quality(context, windows, duration_s)
 

@@ -231,9 +231,13 @@ def test_silence_quality_skips_no_tts_and_never_raises(
 
     monkeypatch.setattr(probe_mod, "probe", _fake_probe)
     monkeypatch.setattr(export_audit, "_run_silencedetect", _boom)
+    sent: list[dict[str, Any]] = []
     export_audit._probe_silence_quality(
-        SimpleNamespace(notifier=Notifier([])), "x.mp4", "full_narration"
+        SimpleNamespace(notifier=Notifier(sent.append)), "x.mp4", "full_narration"
     )
+    # P1-7：探测失败必须留痕——「通过」和「根本没查」不许在账面上无法区分
+    notes = [str(m["params"]["message"]) for m in sent if m["method"] == "log.append"]
+    assert any("静默体检未落地" in m and "三判定全部缺账" in m for m in notes), notes
 
 
 # ---- TTS 回环校验（开关默认关）--------------------------------------------
