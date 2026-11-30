@@ -27,6 +27,7 @@ from dramaclip.flows.analysis_job import (
 )
 from dramaclip.flows.narration import SPEAKER_MAPPING_SETTINGS_KEY
 from dramaclip.infra import config
+from dramaclip.infra.jobs import is_terminal
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import prescreen as prescreen_repo
@@ -252,13 +253,18 @@ def status(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def cancel(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """按 job_id 请求取消；回执诚实（P2-5）：已终态/不可中断如实说，不谎报已取消。"""
     job_id = str(params.get("job_id", ""))
-    if context.job_store.get(job_id) is None:
+    job = context.job_store.get(job_id)
+    if job is None:
         raise RpcDomainError(_ERR_JOB_NOT_FOUND, f"任务不存在: {job_id}")
+    if is_terminal(str(job["status"])):
+        return {"job_id": job_id, "cancelling": False, "reason": "任务已终态"}
     event = context.cancel_events.get(job_id)
-    if event is not None:
-        event.set()
-    return {"ok": True}
+    if event is None:
+        return {"job_id": job_id, "cancelling": False, "reason": "任务不可中断"}
+    event.set()
+    return {"job_id": job_id, "cancelling": True}
 
 
 def _srt_ts(seconds: float) -> str:

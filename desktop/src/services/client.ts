@@ -138,8 +138,9 @@ export const analysisApi = {
   },
   status: (jobId: string): Promise<AnalysisJobStatus> =>
     rpc<AnalysisJobStatus>('analysis.status', { job_id: jobId }),
-  cancel: (jobId: string): Promise<{ ok: boolean }> =>
-    rpc<{ ok: boolean }>('analysis.cancel', { job_id: jobId }),
+  /** 取消回执诚实（P2-5）：不可中断/已终态如实 cancelling=false + reason，不谎报已取消。 */
+  cancel: (jobId: string): Promise<{ job_id: string; cancelling: boolean; reason?: string }> =>
+    rpc<{ job_id: string; cancelling: boolean; reason?: string }>('analysis.cancel', { job_id: jobId }),
   /** 角色真名映射（2.2）：mapping 缺席=读当前映射；带=校验后写（project.settings 单键）。 */
   speakerMapping: (
     projectId: string,

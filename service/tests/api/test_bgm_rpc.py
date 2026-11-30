@@ -41,7 +41,9 @@ class FakeJobStore:
 
     def mark_failed(self, job_id: str, message: str) -> None:
         self.jobs[job_id]["status"] = "failed"
-        self.jobs[job_id]["error"] = message
+
+    def mark_cancelled(self, job_id: str) -> None:
+        self.jobs[job_id]["status"] = "cancelled"
 
     def list_recent(self, limit: int = 50, active_only: bool = False) -> list[dict[str, str]]:
         rows = [
@@ -283,3 +285,24 @@ def test_library_groups_cover_five_emotions(
     triumph = next(g for g in result["groups"] if g["emotion"] == "triumph")
     assert triumph["count"] == 1 and triumph["total_s"] == 120.0
     assert result["tracks"][0]["bpm"] == 100.0
+
+
+def test_generate_cancelled_lands_cancelled_not_failed(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-5：取消落 cancelled 不落 failed——失败账留给真失败，终态语义与 jobs/analysis 域一致。"""
+    import threading
+
+    engine = FakeEngine()
+    monkeypatch.setattr(bgm_api, "_engine", lambda _ctx: engine)
+    context = _context(memory_db, tmp_path, engine)
+    job_id = context.job_store.create("bgm_generate", ref_id="开心")
+    context.job_store.mark_running(job_id)
+    cancel_event = threading.Event()
+    cancel_event.set()  # 任务体在下个检查点看到取消
+    context.cancel_events[job_id] = cancel_event
+
+    bgm_api._generate_worker(context, job_id, {"emotions": ["开心"]})
+
+    assert context.job_store.jobs[job_id]["status"] == "cancelled"
+    assert job_id not in context.cancel_events, "取消事件随任务收尾回收"

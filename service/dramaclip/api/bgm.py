@@ -26,11 +26,14 @@ _EMOTIONS = ("default", "anger", "triumph", "suspense", "sadness")
 
 
 def _bgm_dir(context: Any) -> Path:
-    return resolve_data_dir() / "bgm"
+    # 曲库随 context 注入的数据目录走（P2-5）：测试/自定义 context 不再读到
+    # 全局真实曲库；生产注入的就是 resolve_data_dir()，路径不变
+    bgm_dir: Path = context.data_dir / "bgm"
+    return bgm_dir
 
 
 def _engine(context: Any) -> AceStepEngine:
-    return AceStepEngine(resolve_data_dir() / "models")
+    return AceStepEngine(context.data_dir / "models")
 
 
 def _next_index(directory: Path, emotion: str) -> int:
@@ -94,11 +97,18 @@ def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None
     done = 0
     failures: list[str] = []
     try:
+        # 取消检查提到引擎构造之前：已取消的任务不该再加载 18GB 权重才退出
+        if context.cancel_events.get(job_id, threading.Event()).is_set():
+            context.job_store.mark_cancelled(job_id)
+            context.cancel_events.pop(job_id, None)
+            return
         for emotion in emotions:
             request = music_generator.build_request(emotion, duration_s, caption)
             for _ in range(per_emotion):
                 if context.cancel_events.get(job_id, threading.Event()).is_set():
-                    context.job_store.mark_failed(job_id, "已取消")
+                    # 取消落 cancelled 不落 failed：失败账留给真失败——终态语义
+                    # 与 jobs/analysis 域一致（P2-5 取消回执统一）
+                    context.job_store.mark_cancelled(job_id)
                     context.cancel_events.pop(job_id, None)
                     return
                 try:
