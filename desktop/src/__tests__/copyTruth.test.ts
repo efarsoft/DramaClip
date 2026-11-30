@@ -76,6 +76,23 @@ const MARKETING_FILES = [
   'desktop/electron-builder.yml',
 ];
 
+/** 数据边界表述面（P1-3）：绝对化「全部本机/素材不上传」与实现（默认 Edge 云端
+ *  配音、识别/配音/视觉均可选云端）正面冲突。只扫做出该表述的三个文件——
+ *  docs/research 引用原话的留档不在此列。 */
+const DATA_BOUNDARY_FILES = [
+  'README.md',
+  'desktop/src/features/about/AboutPage.tsx',
+  'desktop/src/features/settings/sections.ts',
+];
+
+const DATA_BOUNDARY_BANNED: readonly Phrase[] = [
+  { phrase: '素材不上传', reason: '与实现冲突：启用云端引擎时文本/音频分片/画面帧会发往服务商' },
+  { phrase: '数据不出本机', reason: '同上' },
+  { phrase: '全部本机', reason: '同上' },
+  { phrase: '全在本机', reason: '同上' },
+  { phrase: '全部本地执行', reason: '同上：配音/识别可选云端' },
+];
+
 /** 第三方产物与只读封存目录不进任何扫描面。 */
 const SKIP_DIRS = ['__pycache__', 'node_modules', '.venv', 'build', 'dist'];
 
@@ -158,6 +175,15 @@ const SURFACES: readonly Surface[] = [
     minFiles: 100,
     minPhrases: 9,
     banned: PURPOSE_BANNED,
+  },
+  {
+    label: '数据边界表述',
+    files: () => DATA_BOUNDARY_FILES.map((f) => path.join(ROOT_DIR, f)),
+    base: ROOT_DIR,
+    probe: 'README.md',
+    minFiles: 3,
+    minPhrases: 4,
+    banned: DATA_BOUNDARY_BANNED,
   },
 ];
 

@@ -103,7 +103,7 @@ function productionSection(dynamic: DynamicOptions): SectionSpec {
     {
       type: 'info',
       label: '配音引擎联网与下载',
-      help: 'Edge 免安装但需联网；本地引擎（Kokoro / IndexTTS / CosyVoice）需下载模型与运行环境（引擎中心按需安装）。导出阶段全部在本机完成，素材不上传',
+      help: 'Edge 免安装但需联网（解说文本会发送至微软）；本地引擎（Kokoro / IndexTTS / CosyVoice）需下载模型与运行环境（引擎中心按需安装）。导出阶段的视频切分与渲染在本机完成',
     },
       {
         key: 'narration.variants_per_mode',
