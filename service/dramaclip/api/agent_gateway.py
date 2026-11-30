@@ -56,6 +56,8 @@ _PRODUCTION_CHAIN_METHODS = frozenset(
 def handle_produce_chain(
     router_provider: Callable[[], Any] | None,
     body: dict[str, Any],
+    read_router_provider: Callable[[], Any] | None = None,
+    light_query: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """生产链一条龙（B3-14 无人值守入口）：分析 → 规划 → 出片，返回各阶段 job_id。
 
@@ -74,14 +76,20 @@ def handle_produce_chain(
     if not modes:
         raise ValueError("body.modes 必须非空数组")
     k = int(body.get("k") or 1)
+    read_router = read_router_provider() if read_router_provider is not None else None
     # 阶段① 分析（已分析过会幂等跳过，不重转写）
-    analysis_result = _dispatch(router, "analysis.start", {"project_id": project_id})
+    analysis_result = _dispatch(
+        router, "analysis.start", {"project_id": project_id},
+        read_router=read_router, light_query=light_query,
+    )
     analysis_job = str(analysis_result.get("job_id") or "")
     # 阶段② 规划（每模式 K 条卖点互异方案）
     plan_result = _dispatch(
         router,
         "narration.plan_variants",
         {"project_id": project_id, "modes": modes, "k": k},
+        read_router=read_router,
+        light_query=light_query,
     )
     plan_job = str(plan_result.get("job_id") or "")
     return {
@@ -97,36 +105,66 @@ def handle_produce_chain(
 
 
 def handle_export_status(
-    router_provider: Callable[[], Any] | None, body: dict[str, Any]
+    router_provider: Callable[[], Any] | None,
+    body: dict[str, Any],
+    read_router_provider: Callable[[], Any] | None = None,
+    light_query: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """查某条出片 job 的状态（B3-14 轮询面）：终态返回结果与自检。"""
     router = router_provider() if router_provider is not None else None
     if router is None:
         raise NotImplementedError("独立 CLI 不承载生产运行时")
+    read_router = read_router_provider() if read_router_provider is not None else None
     export_id = str(body.get("export_id") or "")
     if not export_id:
         raise ValueError("body.export_id 必须非空")
-    return _dispatch(router, "export.get", {"export_id": export_id})
+    return _dispatch(
+        router, "export.get", {"export_id": export_id},
+        read_router=read_router, light_query=light_query,
+    )
 
 
 def handle_job_status(
-    router_provider: Callable[[], Any] | None, body: dict[str, Any]
+    router_provider: Callable[[], Any] | None,
+    body: dict[str, Any],
+    read_router_provider: Callable[[], Any] | None = None,
+    light_query: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """查某条 job（分析/规划/出片）的状态与进度（B3-14 轮询面）。"""
     router = router_provider() if router_provider is not None else None
     if router is None:
         raise NotImplementedError("独立 CLI 不承载生产运行时")
+    read_router = read_router_provider() if read_router_provider is not None else None
     job_id = str(body.get("job_id") or "")
     if not job_id:
         raise ValueError("body.job_id 必须非空")
-    return _dispatch(router, "jobs.get", {"job_id": job_id})
+    return _dispatch(
+        router, "jobs.get", {"job_id": job_id},
+        read_router=read_router, light_query=light_query,
+    )
 
 
-def _dispatch(router: Any, method: str, params: dict[str, Any]) -> dict[str, Any]:
-    """白名单内方法经 Router.dispatch；越界方法不转发（不代理改状态端点）。"""
+def _dispatch(
+    router: Any,
+    method: str,
+    params: dict[str, Any],
+    *,
+    read_router: Any = None,
+    light_query: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    """白名单内方法经 Router.dispatch；越界方法不转发（不代理改状态端点）。
+
+    P2-2：纯读且快的方法走只读 Router（读连接已分离）——不再全都挤写连接的
+    序列化锁；「纯读且快」的判据由调用方注入（service_app._is_light_query
+    单源），网关不抄第二份清单。
+    """
     if method not in _PRODUCTION_CHAIN_METHODS:
         raise ValueError(f"方法 {method} 不在生产链白名单内")
-    response = router.dispatch(RpcRequest(id="agent", method=method, params=params))
+    use_read = (
+        read_router is not None and light_query is not None and light_query(method)
+    )
+    active = read_router if use_read else router
+    response = active.dispatch(RpcRequest(id="agent", method=method, params=params))
     if response.error is not None:
         raise ValueError(f"{method} 失败: {response.error.message}")
     return dict(response.result or {})
@@ -193,15 +231,26 @@ def handle_draft_titles(
     )
 
 
+# P2-2：网关面向本机 127.0.0.1，但仍要有边界——失控客户端/脚本循环不该把
+# 线程数与内存拖爆。并发闸限同时在途请求数；请求体上限挡超大 JSON。
+_GATEWAY_MAX_CONCURRENCY = 8
+_MAX_BODY_BYTES = 2 * 1024 * 1024  # 审计/改写 body 都是文本量级，2MB 已是百倍冗余
+_CONCURRENCY = threading.BoundedSemaphore(_GATEWAY_MAX_CONCURRENCY)
+
+
 def make_handler(
     token: str,
     settings_provider: Callable[[], dict[str, str]],
     trace_dir: Path | None = None,
     router_provider: Callable[[], Any] | None = None,
+    read_router_provider: Callable[[], Any] | None = None,
+    light_query: Callable[[str], bool] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     """构造带鉴权与路由的 handler 类；settings/trace_dir/router_provider 注入（测试替身用）。
 
     router_provider 给生产链端点（B3-14）用：服务内网关注入 Router，独立 CLI 缺省（端点回 501）。
+    read_router_provider 是只读 Router：纯读方法走它（读连接已分离，不挤写锁）；
+    判据在 service_app._is_light_query——网关不抄第二份清单（P2-2）。
     """
 
     class Handler(BaseHTTPRequestHandler):
@@ -237,13 +286,13 @@ def make_handler(
                     b, settings_provider()
                 ),
                 "/tools/produce_chain": lambda b: handle_produce_chain(
-                    router_provider, b
+                    router_provider, b, read_router_provider, light_query
                 ),
                 "/tools/export_status": lambda b: handle_export_status(
-                    router_provider, b
+                    router_provider, b, read_router_provider, light_query
                 ),
                 "/tools/job_status": lambda b: handle_job_status(
-                    router_provider, b
+                    router_provider, b, read_router_provider, light_query
                 ),
             }
             handler = routes.get(path)
@@ -252,11 +301,24 @@ def make_handler(
                 return
             try:
                 length = int(self.headers.get("Content-Length") or 0)
+                if length < 0 or length > _MAX_BODY_BYTES:
+                    # 先把声明的 body 排干再回 413：立刻关连接时客户端还在写，
+                    # Windows 上会 10053 中止（对端拿不到状态码）
+                    while length > 0:
+                        chunk = self.rfile.read(min(length, 64 * 1024))
+                        if not chunk:
+                            break
+                        length -= len(chunk)
+                    self._send(413, {"error": f"请求体超限（>{_MAX_BODY_BYTES} 字节）"})
+                    return
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError("body 必须是 JSON 对象")
             except (json.JSONDecodeError, ValueError) as exc:
                 self._send(400, {"error": f"请求体非法: {exc}"})
+                return
+            if not _CONCURRENCY.acquire(blocking=False):
+                self._send(503, {"error": "网关并发已满，请稍后重试"})
                 return
             try:
                 self._send(200, handler(body))
@@ -266,6 +328,8 @@ def make_handler(
                 self._send_not_implemented(str(exc))
             except ValueError as exc:
                 self._send(422, {"error": str(exc)})
+            finally:
+                _CONCURRENCY.release()
 
         def do_GET(self) -> None:  # noqa: N802 - http.server 命名约定
             self._dispatch("GET")
@@ -284,10 +348,14 @@ class AgentGateway:
         conn: sqlite3.Connection,
         trace_dir: Path | None = None,
         router_provider: Callable[[], Any] | None = None,
+        read_router_provider: Callable[[], Any] | None = None,
+        light_query: Callable[[str], bool] | None = None,
     ) -> None:
         self._conn = conn
         self._trace_dir = trace_dir
         self._router_provider = router_provider
+        self._read_router_provider = read_router_provider
+        self._light_query = light_query
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -324,6 +392,8 @@ class AgentGateway:
                     lambda: settings,
                     self._trace_dir,
                     self._router_provider,
+                    self._read_router_provider,
+                    self._light_query,
                 ),
             )
             thread = threading.Thread(

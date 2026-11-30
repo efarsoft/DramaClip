@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 from dramaclip.api import agent_gateway
@@ -129,3 +130,40 @@ def test_make_handler_wires_production_routes() -> None:
     sent = handler._send.call_args.args
     assert sent[0] == 501
     assert sent[1]["reason"] == "not_implemented_in_this_gateway"
+
+
+def test_light_query_dispatch_goes_to_read_router() -> None:
+    """P2-2：白名单里的纯读方法走只读 Router——不再全挤写连接的序列化锁。"""
+    from dramaclip.api import agent_gateway
+
+    writes: list[str] = []
+    reads: list[str] = []
+
+    class _Router:
+        def dispatch(self, request: object) -> object:
+            writes.append(str(request.method))
+            return SimpleNamespace(error=None, result={"ok": True, "via": "write"})
+
+    class _ReadRouter:
+        def dispatch(self, request: object) -> object:
+            reads.append(str(request.method))
+            return SimpleNamespace(error=None, result={"ok": True, "via": "read"})
+
+    result = agent_gateway.handle_job_status(
+        lambda: _Router(),
+        {"job_id": "j1"},
+        read_router_provider=lambda: _ReadRouter(),
+        light_query=lambda method: method == "jobs.get",
+    )
+    assert result == {"ok": True, "via": "read"}
+    assert reads == ["jobs.get"] and writes == [], "纯读必须走只读 Router"
+
+    # 判据说不是轻量读（未注入 read_router/light_query 的独立 CLI 形态）→ 原路写
+    result2 = agent_gateway.handle_job_status(
+        lambda: _Router(),
+        {"job_id": "j1"},
+        read_router_provider=None,
+        light_query=None,
+    )
+    assert result2 == {"ok": True, "via": "write"}
+    assert "jobs.get" in writes

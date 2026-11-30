@@ -23,6 +23,10 @@ PACKAGE = SERVICE / "dramaclip"
 _FILE_RATCHET: dict[str, int] = {
     # +6：P1-11 取消贯穿——post-render 增强项前置检查 + concat/BGM/响度/AIGC 透传（2026-11-30）
     "dramaclip/engines/exporter/encoder.py": 1246,
+    # +13：P2-3 结算 CSV 限额+两遍式攒账（超限拒收/单字段上限/updates 单事务，2026-11-30）
+    "dramaclip/api/export.py": 813,
+    # +3：P1-13 删除诚实报告（存活点名+撤登记挪到删净之后，2026-11-30）
+    "dramaclip/api/models.py": 803,
     "dramaclip/engines/narration/audit.py": 841,  # +34：包外集号告警规则（W14-A）
     # +3：stderr None 防御（2026-11-18 装测实锤）；+4：xpu 轮镜像 fallback（008eecf）
     # +4：uv 报错带 exit code+stdout 兜底；+16：失败全量输出落盘 uv-last-error.log
@@ -60,7 +64,8 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/infra/device_profile.py::profile": 285,
     "dramaclip/infra/model_manager/builtin_specs.py::builtin_specs": 384,
     "dramaclip/infra/model_manager/tts_runtime.py::install": 151,
-    "dramaclip/service_app.py::run": 137,
+    # +1：P2-2 Agent 网关注入 read_router_provider/light_query 两实参（2026-11-30）
+    "dramaclip/service_app.py::run": 138,
 }
 
 

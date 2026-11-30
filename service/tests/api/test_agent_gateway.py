@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 import sqlite3
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -83,5 +84,28 @@ def test_port_change_restarts_listener(conn: sqlite3.Connection) -> None:
         gateway.sync(settings)
         assert _health(port_b) is True
         assert _health(port_a) is False
+    finally:
+        gateway.stop()
+
+
+def test_oversized_body_rejected_with_413(conn: sqlite3.Connection) -> None:
+    """P2-2：请求体超限回 413——失控客户端不能把网关内存拖爆。"""
+    port = _free_port()
+    gateway = AgentGateway(conn)
+    settings = _settings(port)
+    gateway.sync(settings)
+    try:
+        token = settings["agent_gateway.token"]
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/tools/job_status",
+            data=b'{"job_id": "' + b"x" * (2 * 1024 * 1024 + 64) + b'"}',
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raise AssertionError(f"超限请求竟返回 {resp.status}")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 413
     finally:
         gateway.stop()

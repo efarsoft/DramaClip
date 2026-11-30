@@ -268,6 +268,8 @@ class ServiceApp:
             conn,
             trace_dir=llm_trace_dir(context),
             router_provider=lambda: router,
+            read_router_provider=lambda: read_router,
+            light_query=_is_light_query,
         )
         context.gateway = gateway
         if (state := gateway.sync(settings)) is not None:
