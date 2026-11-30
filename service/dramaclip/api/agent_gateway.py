@@ -27,7 +27,7 @@ from dramaclip.engines.narration.copy_audit import review_copy
 from dramaclip.engines.narration.findings import ReviewReport
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
 from dramaclip.infra.storage.repos import settings as settings_repo
-from dramaclip.transport.rpc import RpcRequest
+from dramaclip.transport.rpc import RpcDomainError, RpcRequest
 
 _SETTINGS_PREFIX = "agent_gateway."
 
@@ -53,6 +53,49 @@ _PRODUCTION_CHAIN_METHODS = frozenset(
 )
 
 
+_CHAIN_POLL_S = 2.0  # 链等待轮询间隔（测试可调小）
+_CHAIN_TERMINAL = frozenset({"completed", "failed", "cancelled"})
+
+
+def _wait_job_terminal(
+    router: Any,
+    job_id: str,
+    label: str,
+    timeout_s: int,
+    *,
+    read_router: Any = None,
+    light_query: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    """轮询 jobs.get 到终态（P1-4）：失败/取消/超时如实上抛，链不装作成功。
+
+    只认 jobs.get 的账（与桌面端同一份状态机），不猜「大概跑完了」。
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        result = _dispatch(
+            router, "jobs.get", {"job_id": job_id},
+            read_router=read_router, light_query=light_query,
+        )
+        job = result.get("job") or {}
+        status = str(job.get("status") or "")
+        if status in _CHAIN_TERMINAL:
+            if status != "completed":
+                detail = str(job.get("error") or "")[:200]
+                raise ValueError(
+                    f"{label}未完成（{status}）"
+                    + (f"：{detail}" if detail else "")
+                    + f"（job {job_id}）——请排查后重试 produce_chain"
+                )
+            return dict(job)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError(
+                f"{label}等待超时（{timeout_s}s，job {job_id} 仍在 {status or '未知'}）"
+                "——可带更大的 timeout 参数重试或单独轮询 jobs.get"
+            )
+        time.sleep(min(_CHAIN_POLL_S, remaining))
+
+
 def handle_produce_chain(
     router_provider: Callable[[], Any] | None,
     body: dict[str, Any],
@@ -76,14 +119,37 @@ def handle_produce_chain(
     if not modes:
         raise ValueError("body.modes 必须非空数组")
     k = int(body.get("k") or 1)
+    analysis_timeout_s = max(5, int(body.get("analysis_timeout_s") or 3600))
+    plan_timeout_s = max(5, int(body.get("plan_timeout_s") or 3600))
     read_router = read_router_provider() if read_router_provider is not None else None
-    # 阶段① 分析（已分析过会幂等跳过，不重转写）
-    analysis_result = _dispatch(
-        router, "analysis.start", {"project_id": project_id},
-        read_router=read_router, light_query=light_query,
-    )
-    analysis_job = str(analysis_result.get("job_id") or "")
-    # 阶段② 规划（每模式 K 条卖点互异方案）
+    # 循环依赖（context→gateway→analysis→context）：码值函数内取
+    from dramaclip.api.analysis import _ERR_NO_EPISODES  # noqa: PLC0415
+
+    # 阶段① 分析。P1-4：无人值守链必须真等终态再规划——此前分析刚起跑就规划，
+    # 新项目规划踩着半成品分析、旧项目静默用旧分析。三类项目语义：
+    # - 新/半完成项目：analysis.start 受理 → 等待完成
+    # - 已完成项目：analysis.start 抛 NO_EPISODES（没有待分析的集）→ 视为已就绪直接规划
+    analysis_job = ""
+    analysis_stage = "already_analyzed"
+    try:
+        analysis_result = _dispatch(
+            router, "analysis.start", {"project_id": project_id},
+            read_router=read_router, light_query=light_query,
+        )
+    except RpcDomainError as exc:
+        if exc.code != _ERR_NO_EPISODES:
+            raise
+    else:
+        analysis_job = str(analysis_result.get("job_id") or "")
+        analysis_stage = "started"
+    if analysis_job:
+        _wait_job_terminal(
+            router, analysis_job, "分析阶段", analysis_timeout_s,
+            read_router=read_router, light_query=light_query,
+        )
+
+    # 阶段② 规划——同样等到终态：调用方拿到响应时方案已可 export.submit
+    # （此前只回 job_id 让调用方自己碰运气）
     plan_result = _dispatch(
         router,
         "narration.plan_variants",
@@ -92,15 +158,21 @@ def handle_produce_chain(
         light_query=light_query,
     )
     plan_job = str(plan_result.get("job_id") or "")
+    if plan_job:
+        _wait_job_terminal(
+            router, plan_job, "规划阶段", plan_timeout_s,
+            read_router=read_router, light_query=light_query,
+        )
     return {
         "ok": True,
         "project_id": project_id,
         "analysis_job_id": analysis_job,
+        "analysis_stage": analysis_stage,
         "plan_job_id": plan_job,
         "modes": modes,
         "k": k,
-        "hint": "轮询 jobs.get(analysis_job_id / plan_job_id) 追踪进度；"
-        "规划完成后用 export.submit 出片",
+        "hint": "分析与规划均已到终态；下一步 export.submit(project_id, plan_id) 出片，"
+        "plan_id 用 narration.list_plans 取",
     }
 
 

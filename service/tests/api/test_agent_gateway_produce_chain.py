@@ -9,6 +9,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from dramaclip.api import agent_gateway
 from dramaclip.transport.rpc import RpcRequest, RpcResponse
 
@@ -18,6 +20,8 @@ class _FakeRouter:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        # jobs.get 状态脚本：job_id → 依次弹出的状态（最后一个为驻留态）
+        self.job_statuses: dict[str, list[dict[str, Any] | str]] = {}
 
     def dispatch(self, request: RpcRequest) -> RpcResponse:
         self.calls.append((request.method, dict(request.params)))
@@ -30,7 +34,13 @@ class _FakeRouter:
         elif request.method == "export.get":
             result = {"export": {"id": str(request.params.get("export_id"))}}
         elif request.method == "jobs.get":
-            result = {"job": {"id": str(request.params.get("job_id"))}}
+            job_id = str(request.params.get("job_id"))
+            statuses = self.job_statuses.get(job_id) or ["completed"]
+            status = statuses.pop(0) if len(statuses) > 1 else statuses[0]
+            job: dict[str, Any] = {"id": job_id, "status": status}
+            if status != "completed":
+                job["error"] = f"{job_id} 出错（测试注入）"
+            result = {"job": job}
         return RpcResponse(id=request.id, result=result)
 
 
@@ -46,9 +56,16 @@ def test_produce_chain_dispatches_analysis_then_planning() -> None:
     assert out["modes"] == ["full_narration"]
     assert out["k"] == 2
     methods = [m for m, _ in router.calls]
-    assert methods == ["analysis.start", "narration.plan_variants"]
+    # P1-4：分析/规划各等到终态（jobs.get 轮询插在阶段之间是正行为）
+    assert methods[0] == "analysis.start"
+    assert "narration.plan_variants" in methods and "jobs.get" in methods
+    assert methods.index("narration.plan_variants") > methods.index("jobs.get"), (
+        "规划必须发生在分析终态之后"
+    )
+    assert out["analysis_stage"] == "started"
     # 规划透传的入参与白名单调用一致（k 真传下去）
-    assert router.calls[1][1] == {"project_id": "p1", "modes": ["full_narration"], "k": 2}
+    plan_call = next(c for c in router.calls if c[0] == "narration.plan_variants")
+    assert plan_call[1] == {"project_id": "p1", "modes": ["full_narration"], "k": 2}
 
 
 def test_produce_chain_requires_project_and_modes() -> None:
@@ -167,3 +184,81 @@ def test_light_query_dispatch_goes_to_read_router() -> None:
     )
     assert result2 == {"ok": True, "via": "write"}
     assert "jobs.get" in writes
+
+
+def test_produce_chain_already_analyzed_project_proceeds_to_planning() -> None:
+    """P1-4 验收③（已完成项目）：analysis.start 抛 NO_EPISODES → 视为已就绪直接规划。"""
+    from dramaclip.api.analysis import _ERR_NO_EPISODES
+    from dramaclip.transport.rpc import RpcDomainError
+
+    router = _FakeRouter()
+
+    base_dispatch = _FakeRouter.dispatch
+
+    def dispatch(self, request: RpcRequest) -> RpcResponse:
+        if request.method == "analysis.start":
+            raise RpcDomainError(_ERR_NO_EPISODES, "没有待分析的集")
+        return base_dispatch(self, request)
+
+    router.dispatch = dispatch.__get__(router)  # type: ignore[method-assign]
+    out = agent_gateway.handle_produce_chain(
+        lambda: router, {"project_id": "p1", "modes": ["full_narration"]}
+    )
+    assert out["ok"] is True
+    assert out["analysis_stage"] == "already_analyzed"
+    assert out["analysis_job_id"] == ""
+    methods = [m for m, _ in router.calls]
+    assert "narration.plan_variants" in methods
+
+
+def test_produce_chain_analysis_failure_is_honest() -> None:
+    """P1-4 验收②a（半完成项目分析炸了）：链如实失败，不静默踩着失败规划。"""
+    router = _FakeRouter()
+    router.job_statuses["j_analysis"] = ["running", "failed"]
+    import pytest
+
+    with pytest.raises(ValueError, match="分析阶段未完成（failed）"):
+        agent_gateway.handle_produce_chain(
+            lambda: router,
+            {"project_id": "p1", "modes": ["full_narration"], "analysis_timeout_s": 30},
+        )
+    methods = [m for m, _ in router.calls]
+    assert "narration.plan_variants" not in methods, "分析失败不许继续规划"
+
+
+def test_produce_chain_wait_timeout_is_honest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1-4 验收②b（分析长跑）：超时如实报，不挂死不假装。"""
+    monkeypatch.setattr(agent_gateway, "_CHAIN_POLL_S", 0.05)
+    router = _FakeRouter()
+    router.job_statuses["j_analysis"] = ["running"]  # 永远 running（驻留态）
+    import pytest
+
+    with pytest.raises(ValueError, match="分析阶段等待超时"):
+        agent_gateway.handle_produce_chain(
+            lambda: router,
+            {"project_id": "p1", "modes": ["full_narration"], "analysis_timeout_s": 5},
+        )
+
+
+def test_produce_chain_other_domain_errors_propagate() -> None:
+    """P1-4：非 NO_EPISODES 的域错误（项目不存在等）原样上抛——只豁免已完成态。"""
+    from dramaclip.transport.rpc import RpcDomainError
+
+    router = _FakeRouter()
+
+    base_dispatch = _FakeRouter.dispatch
+
+    def dispatch(self, request: RpcRequest) -> RpcResponse:
+        if request.method == "analysis.start":
+            raise RpcDomainError(-32101, "项目不存在: p1")
+        return base_dispatch(self, request)
+
+    router.dispatch = dispatch.__get__(router)  # type: ignore[method-assign]
+    import pytest
+
+    with pytest.raises(RpcDomainError, match="项目不存在"):
+        agent_gateway.handle_produce_chain(
+            lambda: router, {"project_id": "p1", "modes": ["full_narration"]}
+        )
