@@ -185,9 +185,7 @@ class KokoroEngine:
     def compute(self) -> compute.ComputeReport | None:
         hello = self._hello
         if hello is not None:
-            actual = "cuda" if str(hello.get("device") or "").startswith("cuda") else "cpu"
-            if actual == "cpu" and str(hello.get("device") or "").startswith("xpu"):
-                actual = "xpu"
+            actual = compute.device_kind(str(hello.get("device") or ""))
             fallback = bool(hello.get("fallback"))
             requested = str(hello.get("requested") or self._device)
             reason = str(hello.get("reason") or "")

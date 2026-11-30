@@ -165,7 +165,7 @@ class CosyVoiceEngine:
         hello = _BRIDGE.hello_of(proc) if proc is not None else None
         if hello is None:
             return None
-        actual = "cuda" if str(hello.get("device") or "").startswith("cuda") else "cpu"
+        actual = compute.device_kind(str(hello.get("device") or ""))
         fallback = bool(hello.get("fallback"))
         return compute.ComputeReport(
             component="tts.cosyvoice",

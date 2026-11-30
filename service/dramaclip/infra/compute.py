@@ -29,6 +29,20 @@ class ComputeUnavailableError(RuntimeError):
     """请求的算力不可用（显式承诺失败、或成功路径的实际设备违约）。"""
 
 
+def device_kind(value: str) -> str:
+    """worker/模型落点字符串 → 三档真值（cuda/xpu/cpu）。
+
+    P2-11 单源：各引擎的 hello/model 收点此前各自 startswith("cuda") 二分，
+    xpu 落点被谎报成 cpu（indextts2 的 Arc 130T 实锤同款）。设备真值只此一处。
+    """
+    text = (value or "").strip().lower()
+    if text.startswith("cuda"):
+        return "cuda"
+    if text.startswith("xpu"):
+        return "xpu"
+    return "cpu"
+
+
 def normalize_requested(value: str | None) -> str:
     requested = (value or "auto").strip().lower()
     if requested == "cuda":

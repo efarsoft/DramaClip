@@ -202,3 +202,33 @@ def test_model_device_prefers_physical_placement_over_funasr_resolution() -> Non
     assert transcriber._model_device(lying) == "cpu", "参数设备是物理证据，优先于解析值"
     assert transcriber._model_device(SimpleNamespace(kwargs={"device": "cuda:0"})) == "cuda"
     assert transcriber._model_device(SimpleNamespace()) is None
+
+
+def test_worker_hello_xpu_reports_xpu_not_cpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-11 设备真值：worker hello 报 xpu 落点时 actual=xpu——不再被二分谎报成 cpu。
+
+    同一句话 Lie 在 sensevoice/paraformer 两个 worker 收点都成立（同 helper）。
+    """
+
+    class _FakeWorker:
+        device = "xpu"
+        ready = {"ready": True, "device": "xpu", "fallback": False}
+
+    sv = SenseVoiceEngine(models_dir=tmp_path, device="gpu")
+    sv._adopt_worker_hello(_FakeWorker())
+    assert sv._actual_device == "xpu", f"worker 明明在 xpu 真算，实得 {sv._actual_device}"
+
+    pf = ParaformerEngine(models_dir=tmp_path, device="gpu")
+    pf._adopt_worker_hello(_FakeWorker())
+    assert pf._actual_device == "xpu"
+
+
+def test_compute_device_kind_is_the_single_source() -> None:
+    """三档真值只此一处判定：cuda*/xpu* 前缀归档，其余（含空串）归 cpu。"""
+    assert compute.device_kind("cuda:0") == "cuda"
+    assert compute.device_kind("xpu") == "xpu"
+    assert compute.device_kind("cpu") == "cpu"
+    assert compute.device_kind("") == "cpu"
+    assert compute.device_kind("CUDA") == "cuda"

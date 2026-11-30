@@ -1,8 +1,9 @@
 """SenseVoice 引擎（funasr）：含 VAD 与情绪标签。
 
 自 transcriber.py 拆出（拆分专项）：依赖 common（设备解析、文本简化）
-与 funasr（worker 桥）。_parse_sensevoice 输出合并为句级段（句级切分
-由 W3 语义层细化）。
+与 funasr（worker 桥）。_parse_sensevoice 按字级时间戳产出 words
+（P2-11：此前合并成单段丢弃字戳，OCR 融合的字级对齐条件永远不满足，
+SenseVoice 用户白白失去分行/取字幕窗能力，整集回落纯 ASR）。
 """
 
 from __future__ import annotations
@@ -14,17 +15,21 @@ from dramaclip.engines.analysis.asr.common import (
     _CUDA_PROBLEM,
     _LOGGER,
     _adopt_loaded_device,
+    _group_by_gap,
     _probe_cuda_op,
     _report_from_state,
     _resolve_torch_device,
+    simplify,
 )
 from dramaclip.engines.analysis.asr.funasr import (
     _FunasrWorker,
     _inproc_funasr,
     _spawn_funasr_worker,
 )
-from dramaclip.engines.analysis.models import AsrSegment
+from dramaclip.engines.analysis.models import AsrSegment, WordSpan
 from dramaclip.infra import compute
+
+_SENTENCE_GAP_S = 0.6  # 句级分组：与 paraformer 同一间隙阈值
 
 
 class SenseVoiceEngine:
@@ -133,20 +138,27 @@ class SenseVoiceEngine:
     def _adopt_worker_hello(self, worker: _FunasrWorker) -> None:
         """worker 就绪行是运行态唯一证据：父进程曾把 device 读出来又丢了。"""
         hello = worker.ready
-        self._actual_device = "cuda" if worker.device.startswith("cuda") else "cpu"
+        self._actual_device = compute.device_kind(worker.device)
         self._fallback_reason = (
             str(hello.get("reason") or "") if hello.get("fallback") else ""
         )
 
 
-def _parse_sensevoice(raw: list) -> list[AsrSegment]:  # type: ignore[type-arg]
-    """funasr 输出 [{text, timestamp:[[beg_ms,end_ms], ...]}]（时间戳按字/词分组）。"""
+def _parse_sensevoice(
+    raw: list[dict[str, Any]], sentence_gap_s: float = _SENTENCE_GAP_S
+) -> list[AsrSegment]:
+    """funasr 输出 [{text, timestamp:[[beg_ms,end_ms], ...]}]（时间戳按字/词分组）。
+
+    每个字保留 WordSpan（P2-11）：OCR 融合的字级对齐只认带 words 的段；
+    句级分组与 paraformer 同款按跨度间隙切，文本走 simplify 归一。
+    """
     segments: list[AsrSegment] = []
     for item in raw:
         timestamps = item.get("timestamp") or []
         text_chunks = str(item.get("text", "")).split()
         if not timestamps:
             continue
+        chars: list[tuple[str, float, float]] = []
         for cursor, span in enumerate(timestamps):
             # 解包守卫与 _parse_paraformer 同款：畸形行（≠2 元素）跳过而不是
             # ValueError: too many values to unpack 炸掉整集。
@@ -155,13 +167,17 @@ def _parse_sensevoice(raw: list) -> list[AsrSegment]:  # type: ignore[type-arg]
             beg_ms, end_ms = span
             chunk = text_chunks[cursor] if cursor < len(text_chunks) else ""
             if chunk:
-                segments.append(AsrSegment(start=beg_ms / 1000, end=end_ms / 1000, text=chunk))
-    # 合并为句级（简单拼接为整段，句级切分由 W3 语义层细化）
-    if segments:
-        merged = AsrSegment(
-            start=segments[0].start,
-            end=segments[-1].end,
-            text="".join(seg.text for seg in segments),
-        )
-        return [merged]
-    return []
+                chars.append((chunk, beg_ms / 1000, end_ms / 1000))
+        words = [
+            WordSpan(start=beg, end=end, word=chunk) for chunk, beg, end in chars
+        ]
+        for run in _group_by_gap(words, sentence_gap_s):
+            segments.append(
+                AsrSegment(
+                    start=run[0].start,
+                    end=run[-1].end,
+                    text=simplify("".join(w.word for w in run)),
+                    words=list(run),
+                )
+            )
+    return segments

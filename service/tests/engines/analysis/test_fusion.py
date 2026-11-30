@@ -415,3 +415,28 @@ def test_chunked_alignment_spans_windows(monkeypatch: pytest.MonkeyPatch) -> Non
     for n, row in enumerate(result):
         assert f"第{n}句" in row.text, f"第 {n} 行文本跑错窗：{row.text}"
         assert (row.start, row.end) == (9.8 + n * 40.0, 30.5 + n * 40.0)
+
+
+def test_sensevoice_style_words_carrying_segment_fuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P2-11 融合边界：SenseVoice 保留字级 words 后满足对齐条件——不再整集回落。
+
+    此前 SenseVoice 合并成单段且 words=[]，_char_units 判 None 直接回落纯 ASR；
+    修复后分行/时间照常取字幕驻留窗（与 paraformer 段同一待遇）。
+    """
+    from dramaclip.engines.analysis.models import WordSpan
+
+    chars = "顾霆琛你到底是谁"
+    seg = AsrSegment(
+        start=9.8,
+        end=14.2,
+        text="顾霆琛，你到底是谁",
+        words=[
+            WordSpan(start=9.8 + i * 0.4, end=10.2 + i * 0.4, word=c)
+            for i, c in enumerate(chars)
+        ],
+    )
+    ocr = [OcrSegment(start=9.8, end=14.2, text="顾霆琛你到底是谁", conf=0.95)]
+    result = fuse([seg], ocr)
+    assert result[0].text == "顾霆琛，你到底是谁"
+    assert (result[0].start, result[0].end) == (9.8, 14.2), "时间取字幕窗而非转写段"
+    assert result[0].source is None

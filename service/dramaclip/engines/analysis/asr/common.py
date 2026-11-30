@@ -89,7 +89,7 @@ def _model_device(model: Any) -> str | None:
     if isinstance(resolved, dict):
         value = str(resolved.get("device") or "")
         if value:
-            return "cuda" if value.startswith("cuda") else "cpu"
+            return compute.device_kind(value)
     return None
 
 

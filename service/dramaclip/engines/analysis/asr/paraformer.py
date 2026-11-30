@@ -316,7 +316,7 @@ class ParaformerEngine:
 
     def _adopt_worker_hello(self, worker: _FunasrWorker) -> None:
         hello = worker.ready
-        self._actual_device = "cuda" if worker.device.startswith("cuda") else "cpu"
+        self._actual_device = compute.device_kind(worker.device)
         self._fallback_reason = (
             str(hello.get("reason") or "") if hello.get("fallback") else ""
         )

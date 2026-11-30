@@ -9,7 +9,7 @@ import pytest
 
 from dramaclip.engines.analysis import transcriber
 from dramaclip.engines.analysis.asr import sensevoice as sensevoice_mod
-from dramaclip.engines.analysis.models import AsrSegment
+from dramaclip.engines.analysis.models import WordSpan
 from dramaclip.infra.model_manager import tts_runtime, worker_bridge
 
 # 桩 worker：按协议应答，raw 固定为一条两字词的 funasr 形状输出（ndarray 之外的
@@ -63,7 +63,13 @@ def test_sensevoice_takes_worker_branch_when_inproc_missing(
     monkeypatch.setattr(sensevoice_mod, "_inproc_funasr", lambda: None)
     engine = transcriber.SenseVoiceEngine(models_dir=Path("unused"))
     segments = engine.transcribe(Path("x.wav"))
-    assert segments == [AsrSegment(start=0.1, end=0.9, text="铺垫反转")]
+    # P2-11：SenseVoice 保留字级 words（此前合并成单段丢弃——OCR 融合因此永远回落）
+    assert len(segments) == 1
+    assert segments[0].text == "铺垫反转"
+    assert segments[0].words == [
+        WordSpan(start=0.1, end=0.4, word="铺垫"),
+        WordSpan(start=0.4, end=0.9, word="反转"),
+    ]
     assert engine._model is not None and isinstance(engine._model, transcriber._FunasrWorker)
     transcriber.shutdown_funasr_workers()
 
