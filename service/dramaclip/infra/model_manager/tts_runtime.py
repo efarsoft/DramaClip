@@ -74,6 +74,10 @@ _TORCH_XPU_MIRROR = "https://mirrors.aliyun.com/pytorch-wheels/xpu/"
 # expected_size 是精确匹配校验（防代理截断/半包），估一个"大概 18MB"只会把完好
 # 下载拒之门外——uv 首装就是这么失败的（期望 18MiB 整，实际 19103643）。
 _UV_ZIP_SIZE = 19103643  # uv 0.8.4 win-msvc.zip
+# P1-14 内容哈希：四件 GitHub 归档钉死 SHA256（修订版钉死 → 字节可复现，
+# 2026-11-30 逐件下载实量）。只比字节数的校验放得过「长度碰巧对、内容断了
+# 半截/被换包」的文件；哈希不符 fetch 会删半成品，多源循环顺位试下一镜像。
+_UV_ZIP_SHA256 = "817c50c80229f88de9699626ee3774c0cceed86099663e8fb00c5ffae7ea911c"
 # 双栈依赖并集。IndexTTS 基线 17 项；CosyVoice 追加项（派生自上游
 # requirements@074ca6dc 裁到合成所需，差异注释见各 pin）：
 _COSYVOICE_EXTRAS = [
@@ -146,8 +150,11 @@ _INDEXTTS_SOURCES = [
     f"https://github.com/index-tts/index-tts/archive/{_INDEXTTS_REV}.zip",
 ]
 _INDEXTTS_ZIP_SIZE = 35993020
+_INDEXTTS_ZIP_SHA256 = "a0e2c53621b090e142faee23e6815b9074548cffca2ff13d036a7025f6285468"
 _COSYVOICE_ZIP_SIZE = 1633232
+_COSYVOICE_ZIP_SHA256 = "4e7b1ce909f97abcc8afa0a890f92ccf2839ff435c698d4f04a1ba7aa71a022f"
 _MATCHA_TGZ_SIZE = 484695
+_MATCHA_TGZ_SHA256 = "59c43afae79110e4057eaa43f45b5558b556435da8fc85eab83f0c819ba3358d"
 #: CosyVoice 上游固定 revision（本机 Windows 实测组合所用）。
 _COSYVOICE_REV = "074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc"
 _MATCHA_REV = "dd9105b34bf2be2230f4aa1e4769fb586a3c824e"
@@ -628,7 +635,10 @@ def install(
     uv = runtimes / "uv.exe"
     if not uv.is_file():
         _pct(2, "下载 uv 引导器")
-        _fetch_first(_UV_SOURCES, runtimes / "uv.zip", _UV_ZIP_SIZE, cancel)
+        _fetch_first(
+            _UV_SOURCES, runtimes / "uv.zip", _UV_ZIP_SIZE, cancel,
+            expected_sha256=_UV_ZIP_SHA256,
+        )
         with zipfile.ZipFile(runtimes / "uv.zip") as zf:
             for item in zf.namelist():
                 if item.endswith("uv.exe"):
@@ -707,7 +717,10 @@ def install(
     src_root = runtimes / "indextts-src"
     if not (src_root / "pyproject.toml").is_file():
         _pct(75, "获取 IndexTTS 源码")
-        _fetch_first(_INDEXTTS_SOURCES, runtimes / "indextts-src.zip", _INDEXTTS_ZIP_SIZE, cancel)
+        _fetch_first(
+            _INDEXTTS_SOURCES, runtimes / "indextts-src.zip", _INDEXTTS_ZIP_SIZE, cancel,
+            expected_sha256=_INDEXTTS_ZIP_SHA256,
+        )
         # 与 CosyVoice 同一条解包路：裸 extractall 不校验成员名，归档里一个 ../ 就写到
         # runtimes 外面；剥一层前缀的做法也顺手替掉 move + rmtree 的临时目录
         _extract_zip_stripped(runtimes / "indextts-src.zip", src_root)
@@ -722,6 +735,7 @@ def install(
         _pct(84, "获取 CosyVoice 源码（固定 revision）")
         _fetch_first(
             _COSYVOICE_SOURCES, runtimes / "cosyvoice-src.zip", _COSYVOICE_ZIP_SIZE, cancel,
+            expected_sha256=_COSYVOICE_ZIP_SHA256,
         )
         _extract_zip_stripped(runtimes / "cosyvoice-src.zip", cv_src)
         (runtimes / "cosyvoice-src.zip").unlink(missing_ok=True)
@@ -730,7 +744,10 @@ def install(
     matcha = cv_src / "third_party" / "Matcha-TTS"
     if not (matcha / "matcha" / "__init__.py").is_file():
         _pct(87, "获取 Matcha-TTS 子模块")
-        _fetch_first(_MATCHA_SOURCES, runtimes / "matcha.tar.gz", _MATCHA_TGZ_SIZE, cancel)
+        _fetch_first(
+            _MATCHA_SOURCES, runtimes / "matcha.tar.gz", _MATCHA_TGZ_SIZE, cancel,
+            expected_sha256=_MATCHA_TGZ_SHA256,
+        )
         _extract_tar_stripped(runtimes / "matcha.tar.gz", matcha)
         (runtimes / "matcha.tar.gz").unlink(missing_ok=True)
     _check_cancel()
@@ -868,13 +885,21 @@ def _install_torch(uv: Path, venv: Path, variant: str) -> None:
     raise RuntimeError(f"torch {variant} 轮全部来源失败: {last}")
 
 
-def _fetch_first(sources: list[str], target: Path, size: int, cancel: threading.Event) -> None:
+def _fetch_first(
+    sources: list[str],
+    target: Path,
+    size: int,
+    cancel: threading.Event,
+    expected_sha256: str = "",
+) -> None:
     last: Exception | None = None
     for url in sources:
         if cancel.is_set():
             raise RuntimeError("已取消")
         try:
-            download_file(url, target, size, cancel=cancel)
+            download_file(
+                url, target, size, expected_sha256=expected_sha256 or None, cancel=cancel
+            )
             return
         except Exception as exc:  # noqa: BLE001 - 多源容错
             last = exc
