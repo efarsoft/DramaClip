@@ -367,3 +367,32 @@ def test_import_commit_rejects_a_blank_path(memory_db: sqlite3.Connection, tmp_p
         models_api.import_commit(context, {"mode": "copy"})
 
     assert context.job_store.list_recent() == []
+
+
+def test_delete_reports_survivors_instead_of_claiming_ok(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-13：删不动（文件被占用/权限不足）必须如实回错，不冒充 ok:true。
+
+    登记项保留（forget 不执行），点名存活的文件；关掉占用方后可重删。
+    """
+    import shutil as _shutil
+
+    context = _context(memory_db, tmp_path)
+    _commit(context, {"path": str(_cache_dir(tmp_path / "下载")), "mode": "copy"})
+    landed = context.data_dir / "models" / "asr" / "faster-whisper" / CACHE_NAME
+    victim = landed / "snapshots" / SNAPSHOT / "model.bin"
+    assert victim.is_file()
+
+    real_rmtree = _shutil.rmtree
+
+    def _stubborn_rmtree(path: object, **_kw: object) -> None:
+        real_rmtree(path, ignore_errors=True)
+        victim.parent.mkdir(parents=True, exist_ok=True)
+        victim.write_bytes(b"busy-weight")  # 模拟一个删不掉的文件
+
+    monkeypatch.setattr(models_api.shutil, "rmtree", _stubborn_rmtree)
+    with pytest.raises(RpcDomainError, match="删除未完成"):
+        models_api.delete(context, {"model_id": MODEL_ID})
+    assert victim.is_file(), "存活文件如实保留"
+    assert importer.records(context.data_dir / "models"), "登记项不因失败删除被清"

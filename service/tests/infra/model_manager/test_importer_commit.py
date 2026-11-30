@@ -311,3 +311,32 @@ def test_forget_drops_exactly_the_record_it_was_asked_to_drop(
     importer.forget(library, source)
 
     assert [record["path"] for record in importer.records(library)] == [str(other)]
+
+
+def test_commit_land_failure_restores_the_retired_backup(
+    library: Path, source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P1-13：overwrite 让位之后落位炸了，旧资产必须请回原位——失败不许弄丢 active。
+
+    半途已换上的新文件（我们复制出来的字节）应被清走，_backup_N 里的原件归位；
+    异常原样上抛，登记不出新条目。
+    """
+    old = _cache_dir(library / "asr" / "faster-whisper")
+    (old / "snapshots" / SNAPSHOT / "tokenizer.json").unlink()
+
+    def _boom(*_a: object, **_k: object) -> int:
+        raise OSError("磁盘满（注入）")
+
+    monkeypatch.setattr(importer, "_land", _boom)
+    with pytest.raises(OSError, match="磁盘满"):
+        importer.commit(library, source, mode="copy", on_conflict="overwrite")
+
+    placement = library / "asr" / "faster-whisper"
+    backups = sorted(placement.glob("models--*_backup_*"))
+    assert backups == [], "旧资产必须已从 backup 请回原位"
+    # 让位前的原名回来了：体检判定还是「缺 tokenizer 的旧份」
+    assert not (old / "snapshots" / SNAPSHOT / "tokenizer.json").exists(), "请回的是旧份不是新份"
+    assert (old / "snapshots" / SNAPSHOT / "config.json").is_file(), "旧文件一份都不能少"
+    assert importer.records(library) == [], "失败导入不写登记"
+    debris = list(placement.glob(".import-failed-*"))
+    assert debris == [], "半途换上的新字节不留残骸"

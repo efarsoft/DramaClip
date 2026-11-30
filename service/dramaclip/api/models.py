@@ -484,13 +484,22 @@ def delete(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     # 只允许删除 models/ 目录内的内容（防误删仓库文件）
     root = models_dir.resolve()
     removed: list[str] = []
+    pending_forget: list[Path] = []
     for record in records:
         path = Path(str(record["path"]))
-        importer.forget(models_dir, path)
         if _inside(models_dir, str(record["path"])):
             # 导入落在库内的副本：连整个资产目录一起清掉，只删快照会留下引用壳目录
             shutil.rmtree(path.resolve(), ignore_errors=True)
+            if Path(path).resolve().exists():
+                # P1-13：删不动（文件被占用/权限不足）必须如实回错，且不撤登记——
+                # 「ok:true」或「登记没了目录还在」都把半残状态冒充成删干净了
+                survivors = [str(i) for i in Path(path).resolve().rglob("*") if i.is_file()][:10]
+                detail = "、".join(survivors) if survivors else str(path)
+                raise RpcDomainError(
+                    _ERR_MODEL_STATE, f"删除未完成（文件被占用或权限不足）：{detail}"
+                )
         # 库外的登记项（仅登记 / 并存）：只撤登记，业主自己的目录由他自己处置
+        pending_forget.append(path)
         removed.append(str(path))
     if resolved is not None:
         target = resolved.resolve()
@@ -504,7 +513,16 @@ def delete(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         if root not in target.parents:
             raise RpcDomainError(_ERR_MODEL_STATE, "目标不在模型目录内，拒绝删除")
         shutil.rmtree(target, ignore_errors=True)
+        if target.exists():
+            # P1-13：删不动必须如实回错，登记项保留，关掉占用方后可重删
+            survivors = [str(item) for item in target.rglob("*") if item.is_file()][:10]
+            detail = "、".join(survivors) if survivors else str(target)
+            raise RpcDomainError(_ERR_MODEL_STATE, f"删除未完成（文件被占用或权限不足）：{detail}")
         removed.append(str(target))
+    # 全部删净才撤登记：中途失败时记录还在，事后账面对得上盘面
+    for path in pending_forget:
+        importer.forget(models_dir, path)
+    if resolved is not None and not any(str(resolved) == str(item) for item in removed):
         importer.forget(models_dir, resolved)
     registry.invalidate_model_caches(models_dir)
     return {"ok": True, "removed": removed}

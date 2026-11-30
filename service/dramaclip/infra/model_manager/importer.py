@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -23,6 +24,8 @@ from uuid import uuid4
 
 from dramaclip.infra.model_manager import registry
 from dramaclip.infra.model_manager.registry import ModelSpec
+
+_LOGGER = logging.getLogger(__name__)
 
 _NOMINAL = re.compile(r"(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB)", re.IGNORECASE)
 _UNITS = {"kb": 1024.0, "mb": 1024.0**2, "gb": 1024.0**3, "tb": 1024.0**4}
@@ -409,19 +412,26 @@ def commit(
     unit = cache if cache is not None else Path(str(report["model_root"]))
     placement = models_dir / spec.placement
     landed = placement / unit.name if cache is not None else placement
-    action = _settle_conflict(
+    action, retired = _settle_conflict(
         models_dir, spec, unit, placement, cache is not None, on_conflict, report, label
     )
     if isinstance(action, dict):
         return action
-    moved = (
-        _copy_tree(
-            unit, placement, contents=cache is None, skip_existing=True, on_progress=on_progress
+    try:
+        moved = (
+            _copy_tree(
+                unit, placement, contents=cache is None, skip_existing=True,
+                on_progress=on_progress,
+            )
+            if action == "merge"
+            else _land(unit, placement, cache is None, on_progress)
         )
-        if action == "merge"
-        else _land(unit, placement, cache is None, on_progress)
-    )
-    post = registry.verify(models_dir, spec)
+        post = registry.verify(models_dir, spec)
+    except Exception:
+        # P1-13：overwrite 让位之后落位/验证炸了，旧资产必须请回原位——
+        # 「导入失败」不许把库里原本健康的那份也弄丢。
+        _restore_backup(retired)
+        raise
     if mode == "move" and post["ok"]:
         shutil.rmtree(src, ignore_errors=True)
     return _record(
@@ -461,11 +471,14 @@ def _settle_conflict(
     on_conflict: str,
     report: dict[str, Any],
     label: str,
-) -> str | dict[str, Any]:
-    """库里已有同一件资产时的三种裁决：改名让位 / 只补缺项 / 并存登记。"""
+) -> tuple[str | dict[str, Any], list[tuple[Path, Path]]]:
+    """库里已有同一件资产时的三种裁决：改名让位 / 只补缺项 / 并存登记。
+
+    第二个返回值是 overwrite 路径让位的清单——落位失败时按它把旧资产恢复回去。
+    """
     conflict = report["conflict"]
     if conflict is None:
-        return ""
+        return "", []
     if on_conflict == "coexist":
         given = Path(str(report["source_path"]))
         return _record(
@@ -478,32 +491,57 @@ def _settle_conflict(
             report,
             not report["ok"],
             label=label,
-        )
+        ), []
     if on_conflict == "merge":
-        return "merge"
+        return "merge", []
     if on_conflict != "overwrite":
         raise ValueError(
             f"{spec.name} 已在库中（{conflict['path']} · {human_bytes(conflict['size_bytes'])}"
             f"{'，且体检不通过' if not conflict['ok'] else ''}），需要先裁决冲突"
         )
-    _retire(placement / unit.name if in_cache else placement, whole_dir=not in_cache)
-    return "backup"
+    retired = _retire(placement / unit.name if in_cache else placement, whole_dir=not in_cache)
+    return "backup", retired
 
 
-def _retire(target: Path, *, whole_dir: bool) -> None:
+def _retire(target: Path, *, whole_dir: bool) -> list[tuple[Path, Path]]:
     """把库内那一份改名留下，绝不 rmtree——业主的字节只能由他自己处置。
 
     ``whole_dir`` 是「按内容落位」那类模型的形态：placement 本身就是模型的家，所以要让位
     的是里面的每一项，而不是把 placement 目录本身搬走。
     """
     if not target.is_dir():
-        return
+        return []
+    moves: list[tuple[Path, Path]] = []
     leaves = sorted(target.iterdir()) if whole_dir else [target]
     for path in leaves:
         stamp = 1
         while (path.parent / f"{path.name}_backup_{stamp}").exists():
             stamp += 1
-        path.rename(path.parent / f"{path.name}_backup_{stamp}")
+        backup = path.parent / f"{path.name}_backup_{stamp}"
+        path.rename(backup)
+        moves.append((backup, path))
+    return moves
+
+
+def _restore_backup(moves: list[tuple[Path, Path]]) -> None:
+    """落位失败时把让位的旧资产请回原位：一次失败导入不许让 active 悬空（P1-13）。
+
+    半途已换上的新文件先清掉再让 backup 归位——那是我们复制出来的字节（原件仍在
+    source_path），删掉不碰业主数据；backup 归位失败也只记日志，不反过来吞掉
+    落位失败这个原始错误。
+    """
+    for backup, original in moves:
+        try:
+            if original.exists():
+                trash = original.parent / f".import-failed-{uuid4().hex[:8]}"
+                original.rename(trash)
+                if trash.is_dir():
+                    shutil.rmtree(trash, ignore_errors=True)
+                else:
+                    trash.unlink(missing_ok=True)
+            backup.rename(original)
+        except OSError as exc:
+            _LOGGER.error("旧资产恢复失败（%s → %s）：%s", backup, original, exc)
 
 
 def _replace_with_retry(src: Path, dst: Path, attempts: int = 4) -> None:
