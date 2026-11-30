@@ -121,6 +121,12 @@ class _Align:
         return "review" if distance >= _REVIEW_DIST else None
 
 
+# P1-15：整集 O(n×m) 对齐矩阵在长视频上是 GB 级内存峰——1fps 字幕 40k 字 ×
+# 转写 20k 字 ≈ 22GB。分块窗内每块矩阵有界，边界 ±秒级误差是可接受的代价。
+_ALIGN_WINDOW_S = 300.0
+_ALIGN_CELL_BUDGET = 8_000_000  # 单块字流积上限（≈200MB 峰值，~8s 纯 Python DP）
+
+
 def fuse(
     asr_segments: list[AsrSegment],
     ocr_segments: list[OcrSegment],
@@ -137,7 +143,7 @@ def fuse(
     if not runs or not units:
         return asr_segments
     ocr, line_of = _flatten(runs)
-    cells = _needleman_wunsch(ocr, [unit.char for unit in units])
+    cells = _align_cells(runs, units, asr_segments, ocr)
     align = _Align(
         cells=cells,
         ocr=ocr,
@@ -262,6 +268,122 @@ def _assign_units(align: _Align, claimed: set[int]) -> None:
         align.lines[owner].units.append(ai)
         if bar is not None and bar != owner:  # 这条字原本被无佐证的误读条咬着
             align.lines[owner].swallowed += 1
+
+
+def _align_cells(
+    runs: list[list[OcrSegment]],
+    units: list[_Unit],
+    segments: list[AsrSegment],
+    ocr: list[str],
+) -> list[tuple[int | None, int | None]]:
+    """整集对齐入口：放得下就整集 NW（短剧常态，逐字节同旧行为），放不下按时间窗分块（P1-15）。
+
+    整集 40k OCR 字 × 20k 转写字的朴素矩阵 ≈ 22GB——长视频上必炸。分块后单块
+    矩阵有界（_ALIGN_CELL_BUDGET），各块独立 NW 后按原索引拼接，产出与整集
+    NW 同形的 (ocr 下标, asr 下标) 对。代价：窗边界上跨窗字幕条的佐证窗变窄
+    （±秒级），300s 窗对 1~3s 的字幕可忽略。
+    """
+    chars_per_run = [len(_content(run[0].text)) for run in runs]
+    ocr_offsets = [0]
+    for count in chars_per_run:
+        ocr_offsets.append(ocr_offsets[-1] + count)
+    unit_counts = _segment_sizes(units)
+    unit_base: dict[int, int] = {}
+    running = 0
+    for seg_index in range(len(segments)):
+        unit_base[seg_index] = running
+        running += unit_counts.get(seg_index, 0)
+
+    if sum(chars_per_run) * len(units) <= _ALIGN_CELL_BUDGET:
+        return _needleman_wunsch(ocr, [unit.char for unit in units])
+
+    # 窗按 ASR 段时间序切：段 mid 归窗（=转写字流的时间归属）
+    windows: list[tuple[float, float, int, int]] = []  # (窗起, 窗止, seg_from, seg_to 含)
+    seg_from = 0
+    win_start = segments[0].start if segments else 0.0
+    for index, seg in enumerate(segments):
+        if seg.end - win_start > _ALIGN_WINDOW_S and index > seg_from:
+            windows.append((win_start, segments[index - 1].end, seg_from, index - 1))
+            seg_from = index
+            win_start = seg.start
+    last_end = segments[-1].end if segments else win_start
+    windows.append((win_start, last_end, seg_from, len(segments) - 1))
+
+    # 条按中点归窗；窗外（首段前/末段后）折进最近一窗
+    run_window: list[int] = []
+    for run in runs:
+        mid = (run[0].start + run[-1].end) / 2
+        chosen = 0
+        for wi, (wstart, wend, _f, _t) in enumerate(windows):
+            if mid <= wend or wi == len(windows) - 1:
+                chosen = wi
+                break
+            if mid >= wstart:
+                chosen = wi
+        run_window.append(chosen)
+
+    cells: list[tuple[int | None, int | None]] = []
+    run_cursor = 0
+    for wi, (_wstart, _wend, seg_lo, seg_hi) in enumerate(windows):
+        win_from = run_cursor
+        while run_cursor < len(runs) and run_window[run_cursor] == wi:
+            run_cursor += 1
+        if win_from == run_cursor:
+            continue
+        u_from = unit_base.get(seg_lo, 0)
+        u_to = unit_base.get(seg_hi, 0) + unit_counts.get(seg_hi, 0)
+        if u_to <= u_from:
+            continue
+        # 窗内条按字流积贪心切子块：单块矩阵始终有界。切条时单元区间跟随
+        # 切点的时间中点同步收缩——子块两侧的单元不会互串佐证（与窗边界同一代价）。
+        sub_from = win_from
+        sub_u_from = u_from
+        while sub_from < run_cursor:
+            sub_to = sub_from
+            sub_chars = 0
+            while sub_to < run_cursor:
+                take = chars_per_run[sub_to]
+                if (sub_chars + take) * (u_to - sub_u_from) > _ALIGN_CELL_BUDGET:
+                    break
+                sub_chars += take
+                sub_to += 1
+            if sub_to == sub_from:
+                sub_to = sub_from + 1  # 单条超预算：孤块放行（宁可慢不可丢条）
+            ocr_from = ocr_offsets[sub_from]
+            ocr_to = ocr_offsets[sub_to]
+            if sub_to < run_cursor:
+                # 子块还继续切：切点=末条止与下条起的时间中点，单元区间收缩到这
+                t_cut = (runs[sub_to - 1][-1].end + runs[sub_to][0].start) / 2
+                sub_u_to = max(sub_u_from + 1, _unit_cut(units, segments, sub_u_from, u_to, t_cut))
+            else:
+                sub_u_to = u_to
+            pairs = _needleman_wunsch(
+                ocr[ocr_from:ocr_to], [unit.char for unit in units[sub_u_from:sub_u_to]]
+            )
+            for oi, ai in pairs:
+                cells.append(
+                    (
+                        None if oi is None else oi + ocr_from,
+                        None if ai is None else ai + sub_u_from,
+                    )
+                )
+            sub_from = sub_to
+            sub_u_from = sub_u_to
+    return cells
+
+
+def _unit_cut(
+    units: list[_Unit], segments: list[AsrSegment], u_from: int, u_to: int, t_cut: float
+) -> int:
+    """单元区间里第一个「所属段起点 > t_cut」的下标（二分；单元按段序摊平有序）。"""
+    lo, hi = u_from, u_to
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if segments[units[mid].seg].start <= t_cut:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
 
 
 def _needleman_wunsch(

@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from dramaclip.engines.analysis.fusion import fuse
 from dramaclip.engines.analysis.models import AsrSegment, OcrSegment, WordSpan
 
@@ -364,3 +366,52 @@ def test_clock_disagreement_does_not_steal_a_row_from_the_wrong_segment() -> Non
     assert [r.text for r in result] == ["一个是富可敌国", "敛财无度的东厂提督"]
     assert [(r.start, r.end) for r in result] == [(17.5, 19.5), (19.5, 21.0)]
     assert [r.source for r in result] == [None, None], "单字之差不刷徽标，也不改文本"
+
+
+def test_chunked_alignment_matches_global_on_long_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P1-15：预算把整集矩阵逼成分块后，行结果与整集 NW 同形——分行/时间/补字不劣化。
+
+    分块只在长视频上才触发（40k×20k 才是它的战场）；测试把预算压到极小值，
+    用多段多窗输入对拍「分块 vs 整集」两侧结果逐行一致。
+    """
+    from dramaclip.engines.analysis import fusion
+
+    segs = [
+        _seg(f"第{n}句台词的字幕内容", start=10.0 + n * 10.0, end=13.0 + n * 10.0)
+        for n in range(6)
+    ]
+    bars: list[OcrSegment] = []
+    for n in range(6):
+        bars += _bars(f"第{n}句台词的字幕内容", 9.8 + n * 10.0, 13.6 + n * 10.0)
+
+    global_result = fuse(segs, bars)
+
+    monkeypatch.setattr(fusion, "_ALIGN_CELL_BUDGET", 30)
+    chunked_result = fuse(segs, bars)
+
+    assert [(r.text, r.start, r.end, r.source) for r in global_result] == (
+        [(r.text, r.start, r.end, r.source) for r in chunked_result]
+    ), "分块与整集必须在长输入上给出同样的分行/时间/补字"
+
+
+def test_chunked_alignment_spans_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """P1-15：预算逼出的多窗路径本身要真的生效——超预算长输入不再 O(n×m) 全矩阵。"""
+    from dramaclip.engines.analysis import fusion
+
+    # 400s 跨三个窗的输入（窗宽 300s）
+    segs = [
+        _seg(f"第{n}句台词的字幕内容", start=10.0 + n * 40.0, end=30.0 + n * 40.0)
+        for n in range(10)
+    ]
+    bars: list[OcrSegment] = []
+    for n in range(10):
+        bars += _bars(f"第{n}句台词的字幕内容", 9.8 + n * 40.0, 30.5 + n * 40.0)
+
+    monkeypatch.setattr(fusion, "_ALIGN_WINDOW_S", 150.0)
+    monkeypatch.setattr(fusion, "_ALIGN_CELL_BUDGET", 40)
+    result = fusion.fuse(segs, bars)
+    texts = [r.text for r in result]
+    assert len(texts) == 10, f"十句各一行，实得 {len(texts)} 行：{texts}"
+    for n, row in enumerate(result):
+        assert f"第{n}句" in row.text, f"第 {n} 行文本跑错窗：{row.text}"
+        assert (row.start, row.end) == (9.8 + n * 40.0, 30.5 + n * 40.0)

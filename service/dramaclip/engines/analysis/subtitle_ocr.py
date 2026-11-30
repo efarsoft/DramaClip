@@ -32,6 +32,7 @@ _HEAD_PAD_S = 0.5         # 字幕条起点向前补（采样间隔一半；邻�
 _TAIL_PAD_S = 1.0         # 字幕条结尾向后补（采样间隔 + 消失延迟；同样受邻条间距封顶）
 _OCR_WORKERS = 4        # 帧识别并行度（onnxruntime session 线程安全）
 _MERGE_RATIO = 0.85       # 相邻帧文本相似度阈值（OCR 抖动容差）
+_MAX_SAMPLE_FRAMES = 7200       # 1fps 抽帧帽（2 小时）：长视频不再无限落盘（P1-15）
 _MIN_BAR_CHARS = 2        # 字幕条最短字数：单字残条=切镜半帧噪声
 # 引擎代际标记：跨轮缓存按它判新旧（换代即失效）；-r2=带包络行距吸收（v0.2.5 6.1）
 ENGINE_TAG = "rapidocr3-ppocrv6-r2"
@@ -366,6 +367,9 @@ def _sample_frames(
             "-hide_banner", "-loglevel", "error", "-y",
             "-i", str(video_path),
             "-vf", f"fps={_SAMPLE_FPS},{crop}",
+            # 帧数帽：1fps 下 7200=2h。超长视频截断在帽处并如实告警（尾段字幕
+            # 不进 OCR 通道），换取临时帧落盘与识别耗时都有界
+            "-frames:v", str(_MAX_SAMPLE_FRAMES),
             str(out_dir / "f%04d.jpg"),
         ],
         timeout_s=600,
@@ -373,10 +377,18 @@ def _sample_frames(
     )
     # 帧序按解析出的序号排，不按文件名字典序：%04d 在超万帧（约 2h47m+）后
     # 产出 f10000.jpg 这类名字，字典序会把时间轴彻底排乱。
-    return sorted(
+    frames = sorted(
         out_dir.glob("f*.jpg"),
         key=lambda p: int(p.stem[1:]) if p.stem[1:].isdigit() else 0,
     )
+    if len(frames) >= _MAX_SAMPLE_FRAMES:
+        _LOGGER.warning(
+            "OCR 抽帧触顶 %d 帧（≈%d 分钟）：超出部分字幕不进 OCR 通道，"
+            "台词仍由 ASR 全量覆盖（分行/时间回转写段）",
+            _MAX_SAMPLE_FRAMES,
+            _MAX_SAMPLE_FRAMES // 60,
+        )
+    return frames
 
 
 def _merge_runs(results: list[tuple[float, FrameResult]]) -> list[OcrSegment]:
