@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -281,3 +282,34 @@ def test_extract_cancelled_marks_cancelled_and_recovers_event(
     result = tools_api.get_result(context, {"job_id": job_id})
     assert result["status"] == "cancelled"
     assert job_id not in context.cancel_events, "收口后取消事件登记必须回收，字典不无界增长"
+
+
+def test_purge_tool_outputs_removes_expired_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P2-4：工具产物轮转——超期作业目录整删，删不动（注入失败）静默留给下轮。"""
+    import os
+
+    fresh = tmp_path / "tools" / "job-fresh"
+    (fresh / "ocr").mkdir(parents=True)
+    (fresh / "copy.txt").write_text("成品文案", encoding="utf-8")
+    stale = tmp_path / "tools" / "job-stale"
+    stale.mkdir()
+    (stale / "ep1.wav").write_bytes(b"x")
+    stamp = time.time() - 30 * 86400
+    os.utime(stale, (stamp, stamp))
+
+    removed = tools_api.purge_tool_outputs(tmp_path, keep_days=14)
+    assert removed == 1 and not stale.exists()
+    assert fresh.exists() and (fresh / "copy.txt").is_file()
+
+    # 删不动：rmtree 注入失败 → 计数不加、目录还在（留给下轮）
+    import shutil as _shutil
+
+    real = _shutil.rmtree
+    monkeypatch.setattr(
+        tools_api.shutil, "rmtree", lambda *a, **k: (_ for _ in ()).throw(OSError("占用"))
+    )
+    removed2 = tools_api.purge_tool_outputs(tmp_path, keep_days=14)
+    assert removed2 == 0 and fresh.exists()
+    monkeypatch.setattr(tools_api.shutil, "rmtree", real)

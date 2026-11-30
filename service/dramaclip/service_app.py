@@ -15,8 +15,10 @@ from typing import Any
 
 from dramaclip import PROTOCOL_VERSION, __version__
 from dramaclip.api import build_router
+from dramaclip.api import tools as tools_api
 from dramaclip.api.agent_gateway import AgentGateway
 from dramaclip.api.context import AppContext, llm_trace_dir
+from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis.runtime import AnalysisRuntime
 from dramaclip.engines.tts.engines import indextts2
 from dramaclip.infra import config, gpu, jobs, paths
@@ -192,6 +194,13 @@ class ServiceApp:
         # 回收站轮转（稳定收尾批）：删除的成片按日期暂存 .trash/<日期>/，30 天
         # 前的自动清——此前永不清理，磁盘单调涨满。删不动（占用中）静默留给下轮。
         _purge_trash(data_dir / ".trash", keep_days=30)
+        # LLM trace 轮转 + 工具产物轮转（P2-4）：同「删不动静默留给下轮」纪律
+        llm_pruned = llm_trace.prune_traces(data_dir / "logs" / "llm")
+        if llm_pruned:
+            print(f"[startup] LLM trace 轮转：清理 {llm_pruned} 个超期往返留痕")
+        tools_pruned = tools_api.purge_tool_outputs(data_dir)
+        if tools_pruned:
+            print(f"[startup] 工具产物轮转：清理 {tools_pruned} 个超期作业目录")
         # WAL 定期维护（长跑稳定性①）：长分析跑几小时 WAL 只增不清，膨胀到
         # 几百 MB 后读也会变慢。每 5 分钟查一次：无在跑任务时做 checkpoint
         # TRUNCATE（WAL 归零）；每日首次做 ANALYZE（查询计划优化）。

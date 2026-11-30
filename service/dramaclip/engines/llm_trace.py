@@ -131,3 +131,44 @@ def dump_trace(path: Path | None, payload: dict[str, Any]) -> None:
         )
     except OSError:
         pass
+
+
+def prune_traces(
+    trace_dir: Path | None,
+    *,
+    keep_days: int = 14,
+    max_files: int = 5000,
+) -> int:
+    """trace 目录轮转（P2-4）：mtime 早于 keep_days 的删掉；仍超额按最旧先删到帽内。
+
+    LLM 每次往返落一个 JSON，长跑若干月后是数万个小文件的慢性累积——检索变慢、
+    备份变重。删不掉的（占用中）静默留给下轮。返回本次删除数（只算真删掉的）。
+    """
+    if trace_dir is None:
+        return 0
+    root = Path(trace_dir)
+    if not root.is_dir():
+        return 0
+    import time
+
+    cutoff = time.time() - keep_days * 86400
+    removed = 0
+    files: list[Path] = []
+    for path in root.rglob("*.json"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink(missing_ok=True)
+                removed += 1
+            else:
+                files.append(path)
+        except OSError:
+            continue  # 单文件失败不挡其余与启动
+    if len(files) > max_files:
+        files.sort(key=lambda p: p.stat().st_mtime)
+        for path in files[: len(files) - max_files]:
+            try:
+                path.unlink(missing_ok=True)
+                removed += 1
+            except OSError:
+                continue
+    return removed

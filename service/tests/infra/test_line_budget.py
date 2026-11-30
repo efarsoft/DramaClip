@@ -65,7 +65,8 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/infra/model_manager/builtin_specs.py::builtin_specs": 384,
     "dramaclip/infra/model_manager/tts_runtime.py::install": 151,
     # +1：P2-2 Agent 网关注入 read_router_provider/light_query 两实参（2026-11-30）
-    "dramaclip/service_app.py::run": 138,
+    # +7：P2-4 启动清扫挂两把（trace 轮转+工具产物轮转+打印，2026-11-30）
+    "dramaclip/service_app.py::run": 145,
 }
 
 

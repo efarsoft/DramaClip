@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import threading
 from pathlib import Path
 from typing import Any
@@ -309,3 +310,28 @@ def _media_duration_s(path: Path) -> float:
     from dramaclip.engines.tts import base as tts_base
 
     return tts_base.audio_duration_s(path)
+
+
+def purge_tool_outputs(data_dir: Path, *, keep_days: int = 14) -> int:
+    """工具产物轮转（P2-4）：<data>/tools/<job_id>/ 按 mtime 清理。
+
+    每次文案提取落一份 wav + 文本 + OCR 帧目录，长跑后磁盘单调涨满——
+    与成片回收站同一纪律：过期整目录删，删不动（占用中）静默留给下轮。
+    返回本次删除的作业目录数。
+    """
+    import time
+
+    root = data_dir / _TOOL_ROOT
+    if not root.is_dir():
+        return 0
+    cutoff = time.time() - keep_days * 86400
+    removed = 0
+    for entry in root.iterdir():
+        try:
+            if entry.is_dir() and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+                if not entry.exists():
+                    removed += 1
+        except OSError:
+            continue  # 单目录失败不挡其余
+    return removed
