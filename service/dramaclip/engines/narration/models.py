@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -38,6 +38,12 @@ class NarrationText(BaseModel):
     duration: float | None = None
     # 槽位职责，进编剧 prompt：如「原声之间的串联：承接上一幕、留下一幕的悬念」
     brief: str = ""
+    # 槽位在全篇里的叙事角色（如「身份与目标」「交易」「悬念」）：与 brief 分开，
+    # prompt 只加这一行角色，具体写法仍交给文案链自由决定。
+    role: str = ""
+    # 本槽必须承担的那一条故事事实（从 StorySpine 落到具体槽）：与全局脊柱分开，
+    # 让「谁要什么、谁挡、交易、反转、悬念」各有归属，不再由模型自己挑。
+    fact: str = ""
     # 槽位字数预算（编排层按空隙算出，如 cross 桥段）：填词验收帽取 min(全局帽,
     # 预算)——brief 里的口头提醒只是劝，这里是闸；旧库记录无此字段按无预算。
     char_budget: int | None = None
@@ -72,6 +78,26 @@ class SceneCandidate(BaseModel):
     end: float
 
 
+class StorySpine(BaseModel):
+    """一条片的叙事脊柱：选题期定型，全篇文案共用同一份事实。
+
+    不是句子模板：只规定「谁、要什么、谁挡、交易、反转、悬念」这些事实，
+    每个槽位怎么措辞仍由文案链自由决定。``evidence`` 是从原转写摘的支撑句，
+    选题验收时逐句核对，防止把不存在的目标或金额讲成事实。
+    """
+
+    protagonist: str
+    goal: str
+    counterpart: str
+    transaction: str = "没有"
+    turn: str = "没有"
+    cliffhanger: str
+    # 人物表： canonical names/aliases that appear in the transcript. 文案层据此
+    # 统一称呼，避免同一人一会儿「白纱女人」一会儿「洛依」；不是角色小传。
+    cast: list[str] = Field(default_factory=list)
+    evidence: list[str] = Field(default_factory=list)
+
+
 class PlanData(BaseModel):
     """narration_plans.plan_data 的结构化定义。"""
 
@@ -87,9 +113,15 @@ class PlanData(BaseModel):
     # 叙事母题（story_arc 卡之一）：选题时定、随方案落库，方案卡据此显示母题徽标。
     # 空串 = 旧库行 / 桩环境（角度没带母题），卡面跳过即可。
     arc: str = ""
+    # 选题期定型的叙事脊柱（StorySpine）：文案层只读、不重写；旧库行/零文案模式为空。
+    spine: StorySpine | None = None
     # 候选冲突窗（分值序）：超短钩子出片时按实测旁白时长二次选景用。
     # 旧库行缺该键 → 空表，布局退回时间轴里的冲突窗原位放置。
     scene_pool: list[SceneCandidate] = Field(default_factory=list)
     # 本方案配音时真实推理的算力回执（按引擎去重）。全缓存命中的方案为空表：
     # 空 = 这次没真正跑过合成，不是「未知」。
     compute: list[ComputeReport] = Field(default_factory=list)
+    # 规则审查未通过项（A1）：生成链在进程内塞进来，plan_runner 落
+    # narration_plans.defects_json。exclude=True——不重复存进 plan_data JSON，
+    # 方案正文与缺陷快照各占各的列。
+    defects: list[dict[str, Any]] = Field(default_factory=list, exclude=True)

@@ -24,6 +24,7 @@ from dramaclip.engines.narration.models import (
     StrategySpec,
     TimelineSegment,
 )
+from dramaclip.engines.narration.story_contract import ROLE_BRIEFS, roles_for
 
 _HOOK_TTS_FALLBACK_S = 4.0  # TTS 时长回填前的保守估算
 
@@ -40,6 +41,20 @@ _SNAP_MIN_LEN_S = 2.0
 
 _BRIDGE_MIN_GAP_S = 0.5  # 零空隙桥不设位的门槛：空隙不足 0.5s 结构上无旁白容身之处
 _BRIDGE_CAP_FLOOR_CHARS = 6  # 预算下限（≈1.5s 最短连接句）：cap=0 曾让任何文案都判超限
+
+
+def _cross_slots(texts: list[NarrationText]) -> list[NarrationText]:
+    """交叉槽也按叙事功能分工：第一屏定人、中段推进、末尾留悬念/CTA。
+
+    原声已经承担大量剧情，旁白槽仍是“导看”的节拍，不能只做通用串联。角色只
+    给方向，不新增句式；收尾槽沿用既有三段式 brief，不叠一份同义职责。
+    """
+    roles = roles_for("cross_narration", len(texts))
+    slots: list[NarrationText] = []
+    for text, role in zip(texts, roles, strict=True):
+        brief = text.brief if role == "收尾引导" else f"{ROLE_BRIEFS[role]}；{text.brief}"
+        slots.append(text.model_copy(update={"role": role, "brief": brief}))
+    return slots
 
 
 def build_cross(
@@ -65,7 +80,6 @@ def build_cross(
     picked = sorted(ranked[:6], key=episode_order)  # 取 top 6 按叙事顺序
     if not picked:
         return PlanData(mode="cross_narration", strategy=strategy)
-
     segments: list[TimelineSegment] = []
     texts: list[NarrationText] = []
     cursor: dict[str, float] = {}  # 每集已排到的源时间（镜像 _layout_cross 的空隙口径）
@@ -174,7 +188,8 @@ def build_cross(
                 )
             )
     return PlanData(
-        mode="cross_narration", timeline=segments, narration_texts=texts, strategy=strategy
+        mode="cross_narration", timeline=segments,
+        narration_texts=_cross_slots(texts), strategy=strategy
     )
 
 

@@ -10,6 +10,7 @@ from typing import Any
 
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.analysis.models import AsrSegment
+from dramaclip.engines.narration import audit as narration_audit
 from dramaclip.engines.narration import casting, flow_writer, scriptwriter, styles
 from dramaclip.engines.narration import modes as narration_modes
 from dramaclip.engines.narration import pipeline as narration_pipeline
@@ -78,6 +79,40 @@ def _prior_texts_of(settings: dict[str, str]) -> list[str] | None:
     return [str(item) for item in parsed] if isinstance(parsed, list) else None
 
 
+def _attach_defects(
+    plan: PlanData,
+    script: Any,
+    episode_inputs: list[dict[str, Any]],
+    settings: dict[str, str],
+) -> PlanData:
+    """把终稿的规则审查明细挂到方案上（A1）。
+
+    生成链内部审一次用于重掷；这里对**终稿**再审一次落快照——不把重掷中间稿
+    的违例记到用户看到的方案上。纯规则计算，无 LLM 往返。
+    """
+    transcript = [
+        {
+            "episode": int(episode["number"]),
+            "start": float(seg["start"]),
+            "end": float(seg["end"]),
+            "text": str(seg.get("text") or ""),
+        }
+        for episode in episode_inputs
+        for seg in episode.get("segments") or []
+    ]
+    durations = {
+        int(episode["number"]): float(episode.get("duration") or 0.0)
+        for episode in episode_inputs
+    }
+    report = narration_audit.audit_script(
+        script,
+        transcript,
+        episode_durations=durations,
+        prior_texts=_prior_texts_of(settings),
+    )
+    return plan.model_copy(update={"defects": report.defect_rows()})
+
+
 def script_dialogue_plan(
     episode_inputs: list[dict[str, Any]],
     settings: dict[str, str],
@@ -112,7 +147,7 @@ def script_dialogue_plan(
             settings=settings,
             past_copies=past_copies,
         )
-        return narration_pipeline.build_from_script_episodes(
+        plan = narration_pipeline.build_from_script_episodes(
             {
                 int(ep["number"]): (
                     str(ep["episode_id"]),
@@ -123,7 +158,10 @@ def script_dialogue_plan(
             {int(ep["number"]): float(ep.get("duration") or 0.0) for ep in episode_inputs},
             script,
             strategy,
-        ), sorted({str(int(ep["number"])) for ep in episode_inputs})
+        )
+        return _attach_defects(plan, script, episode_inputs, settings), sorted({
+            str(int(ep["number"])) for ep in episode_inputs
+        })
 
     # 基本功层内置于编剧 system prompt；口味层 directives 注入 user prompt
     llm = client_for(settings, min_timeout_s=SCRIPT_LLM_TIMEOUT_S, site="剧情解说")
@@ -179,6 +217,7 @@ def script_dialogue_plan(
     )
     # 清洗吃掉了几段随方案落库：方案卡据此说"剧本丢弃 N 段"（规格 §4.3 卡片可见性）
     plan = plan.model_copy(update={"dropped_segments": script.dropped_segments})
+    plan = _attach_defects(plan, script, episode_inputs, settings)
     used_ids = sorted({seg.episode_id for seg in plan.timeline})
     return plan, used_ids
 

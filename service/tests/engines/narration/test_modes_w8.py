@@ -33,13 +33,34 @@ def test_full_scene_cap_and_texts() -> None:
 
 
 def test_full_slot_briefs_follow_narrative_position() -> None:
-    """位置与冲突分决定槽位职责（原模板的位置语义搬到这里，句子本身归编剧）。"""
+    """八个槽位按叙事角色分工，不再让六段都抢「最狠信息点」。"""
     plan = build_full(stamp([(1, "ep1", _scenes())]), _STRATEGY)
+    roles = [text.role for text in plan.narration_texts]
+    assert roles == [
+        "身份与目标",
+        "压力",
+        "交易",
+        "反转",
+        "后果",
+        "推进",
+        "悬念",
+        "收尾引导",
+    ]
     texts = plan.narration_texts
-    assert texts[0].brief.startswith("开篇")
-    assert "高潮" in texts[1].brief, "score>=85 的高潮分支优先于推进分支"
-    assert texts[3].brief.startswith("推进")
-    assert texts[-1].brief.startswith("收尾")
+    assert "谁是主角" in texts[0].brief
+    assert "钱/物" in texts[2].brief
+    assert "还悬着什么" in texts[-2].brief
+    assert "看全集" in texts[-1].brief
+
+
+def test_full_short_plan_keeps_suspense_slot() -> None:
+    """只有三槽时保留收尾前的悬念槽，不把中间塞成泛推进。"""
+    plan = build_full(stamp([(1, "ep1", _scenes()[:3])]), _STRATEGY)
+    assert [text.role for text in plan.narration_texts] == [
+        "身份与目标",
+        "悬念",
+        "收尾引导",
+    ]
 
 
 def test_full_empty_scenes() -> None:

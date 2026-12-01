@@ -50,3 +50,20 @@ class ReviewReport:
             f"soft_flag={len(self.soft_flags)} "
             f"verdict={'REJECT' if self.hard_fails else 'PASS'}"
         )
+
+    def defect_rows(self) -> list[dict[str, Any]]:
+        """未通过项的可落库形状（只留诊断必需字段，passed 项不占地方）。"""
+        return [
+            {
+                "target": self.target,
+                "rule_id": f.rule_id,
+                "layer": f.layer,
+                "severity": f.severity,
+                "location": f.location,
+                "message": f.message,
+                "fix_hint": f.fix_hint,
+                "needs_human": f.needs_human,
+            }
+            for f in self.findings
+            if not f.passed
+        ]

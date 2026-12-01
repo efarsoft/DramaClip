@@ -86,8 +86,8 @@ def test_conflict_llm_failure_falls_back() -> None:
 
 
 def test_genre_llm_and_fallback() -> None:
-    assert genre.classify("全部", FakeLlm('{"genre":"复仇"}')) == "复仇"
-    assert genre.classify("她要为母亲报仇雪恨", None) == "复仇"
+    assert genre.classify("全部", FakeLlm('{"genre":"逆袭爽剧"}')) == "逆袭爽剧"
+    assert genre.classify("她要为母亲报仇雪恨", None) == "复仇虐渣"
     assert genre.classify("无关键词文本", None) == "其他"
 
 
@@ -165,9 +165,13 @@ def test_conflict_without_client_writes_no_trace(tmp_path: Path) -> None:
 
 def test_genre_trace_keeps_round_trip_and_verdict(tmp_path: Path) -> None:
     trace = tmp_path / "genre.json"
-    assert genre.classify("她要为母亲报仇", FakeLlm('{"genre":"复仇"}'), trace_path=trace) == "复仇"
+    verdict = genre.classify(
+        "她要为母亲报仇", FakeLlm('{"genre":"复仇虐渣"}'), trace_path=trace
+    )
+    assert verdict == "复仇虐渣"
     blob = _read(trace)
-    assert blob["raw"] == {"genre": "复仇"}
+    assert blob["raw"] == {"genre": "复仇虐渣"}
+    assert blob["model_genre"] == "复仇虐渣"
     assert blob["matched"] is True and blob["degraded"] is False
 
 

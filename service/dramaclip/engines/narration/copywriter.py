@@ -9,12 +9,18 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines import llm_prompts
-from dramaclip.engines.llm_trace import dump_trace, trace_path
+from dramaclip.engines.genre_taxonomy import genre_emphasis_block
+from dramaclip.engines.llm_trace import dump_trace, set_prompt_key, trace_path
 from dramaclip.engines.narration import casting, conversion, scriptwriter
-from dramaclip.engines.narration.models import NarrationText, PlanData, TimelineSegment
-from dramaclip.engines.narration.numerals import to_chinese_numerals
+from dramaclip.engines.narration.models import (
+    NarrationText,
+    PlanData,
+    StorySpine,
+    TimelineSegment,
+)
 from dramaclip.engines.narration.prompt_rules import assemble as _assemble_rules
 from dramaclip.engines.narration.prompt_rules import render_quote as _render_quote
+from dramaclip.engines.narration.text_repair import repair_narration
 from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable, client_for
 
 logger = logging.getLogger(__name__)
@@ -42,42 +48,65 @@ def _line_cap_of(mode: str) -> int:
 
 
 
-def _structure_prompt(mode: str) -> str:
-    """结构指令按模式组装：行长上限随模式（超短不设 60 字帽，时长让位）。"""
+def _structure_prompt(mode: str, *, partial: bool = False) -> str:
+    """结构指令按模式组装；``partial`` 表示只重写目标槽，不交全稿。"""
+    task = (
+        "只写下面标记「重写本槽」的槽位；其余槽位是上下文，不要出现在输出里。"
+        if partial
+        else "为每个槽位各写一条解说文案。"
+    )
+    cover = (
+        "只输出标记「重写本槽」的槽位，一个不少、一个不多"
+        if partial
+        else "{lines_cover_all_slots}"
+    )
+    self_check = (
+        "只回标记槽位，id 一个不少、一个不多；"
+        if partial
+        else "槽位 id 一个不少、一个不错位；"
+    )
     return _assemble_rules(
-
-            "你是这部剧的专属解说编剧：手头这些集翻来覆去看了三遍，集与集之间的来龙去脉如数家珍——集外的故事一概不知，也一概不讲，"
-            "现在在饭桌上给朋友讲它——讲完他要连夜去刷原剧。"
-            "事实只来自下面给出的台词与各槽位区间内的画面轨实据。"
-            "下面给出若干旁白槽位，每个标注了「要做的事」、覆盖的画面区间、区间内原片台词。"
-            "为每个槽位各写一条解说文案。"
-            '只输出 JSON：{"lines": [{"id": "槽位id", "text": "解说文案"}]}，不要其他文字。'
-            "硬性要求（一字不差）：{lines_cover_all_slots}"
-            # 行帽句走注册表模板（5.1）：与 copy_audit 的审查引用同源，措辞漂移不再静默
-            + _render_quote("copy_line_cap", cap=str(_line_cap_of(mode)))
-            + "{slot_contract}"
-            # 编造禁令/条尾半句钩/「念着拗口」三簇已由基本功层（FUND_BASE
-            # 纪律 + SLOT 手艺卡）逐字承担——同一指令在一份 system 里出现
-            # 两三遍不提高遵从率，只摊薄其它规则的注意力（2026-11-04 审查 #8）。
-            "写法（稀疏用，别每段齐备——真人有偏科）：开场可引区内最冲突原话、"
-            "口语短句，转折只用结果/谁知/哪成想。"
-            "全篇手艺（本次调用看得到全部槽位，这两条做得到）：{no_same_ending_adjacent}；{core_motif_cap}"
-
+        "【身份与边界】\n"
+        "你是这部剧的解说编剧。你看到的只有：每个槽位的「角色」「要做的事」、它覆盖的画面区间、区间内的台词与画面实据。集外、区外的事一概不知，也不要补。\n"
+        "【任务】\n"
+        + task
+        + "\n【输出】\n"
+        '只输出 JSON：{"lines": [{"id": "槽位id", "text": "解说文案"}]}，'
+        "不要其他文字。\n"
+        "【硬约束（代码校验，违反即重写）】\n"
+        "- " + cover + "\n"
+        # 行帽句走注册表模板（5.1）：与 copy_audit 的审查引用同源，措辞漂移不再静默
+        + "- "
+        + _render_quote("copy_line_cap", cap=str(_line_cap_of(mode)))
+        + "\n- {slot_contract}\n"
+        # 编造禁令/条尾半句钩/「念着拗口」三簇已由基本功层（FUND_BASE
+        # 纪律 + SLOT 手艺卡）逐字承担——同一指令在一份 system 里出现
+        # 两三遍不提高遵从率，只摊薄其它规则的注意力（2026-11-04 审查 #8）。
+        "【软约束（评分扣分）】\n"
+        "- {no_same_ending_adjacent}；\n"
+        "- {core_motif_cap}\n"
+        "【交稿前自检】\n"
+        "- " + self_check + "\n"
+        "- 每条念一遍，拗口、书面腔、总结腔的句子重写。"
     )
 
 
 _COPY_STRUCTURE_DEFAULT = _structure_prompt("")  # 可编辑 UI 缺省；运行期复用带人设的好版本
 
 
-
-def system_prompt(settings: dict[str, str], mode: str = "") -> str:
+def system_prompt(
+    settings: dict[str, str], mode: str = "", *, partial: bool = False
+) -> str:
     """真正发出去的 system：结构指令 + 与编剧共用的那一层基本功。
 
     基本功层必须在调用时拼：导入期拼死等于让「基本功」那张卡对填词不起作用。
     结构指令按模式组装（行长上限随模式走），缺省走通用 60 字档。
+    ``partial``：局部重写只要求目标槽，不把全稿再生成一遍。
     """
     overrides = llm_prompts.overrides_from(settings)
-    structure = overrides.get("prompt.copywriter_system") or _structure_prompt(mode)
+    structure = overrides.get("prompt.copywriter_system") or _structure_prompt(
+        mode, partial=partial
+    )
     if overrides.get("prompt.copywriter_system") and mode:
         # 覆盖文本是 60 字档缺省的快照：编辑过的 system 不再随模式重拼，超短
         # 的 240 字帽会静默失效（6 秒残件教训倒放）——覆盖之上补一行模式帽并
@@ -88,6 +117,12 @@ def system_prompt(settings: dict[str, str], mode: str = "") -> str:
             + mode
             + f"：每条不超过 {_line_cap_of(mode)} 字——若与上文行帽冲突，以本行为准。）"
         )
+    if overrides.get("prompt.copywriter_system") and partial:
+        structure = (
+            structure
+            + "\n【本次只改局部】只输出标记「重写本槽」的槽位；其余槽位是上下文，"
+            "不要出现在输出里。"
+        )
     return structure + scriptwriter.fundamentals_layer(overrides, scope="slot", mode=mode)
 
 
@@ -95,8 +130,12 @@ def _slot_block(
     texts: list[NarrationText],
     segments: list[TimelineSegment],
     material: casting.MaterialByEpisode,
+    target_ids: set[str] | None = None,
 ) -> str:
     """每个槽位一段：职责 + 它压在的画面区间 + **它那一集**区间内的台词与画面实据。
+
+    ``target_ids`` 给定时只把这些槽标成「重写本槽」，其余槽给已有文案作上下文，
+    模型只许改目标槽——复述缺口通常只落在一两句，全稿重写会顺手改坏本来通过的部分。
     """
     by_id = {segment.narration_id: segment for segment in segments if segment.narration_id}
     lines: list[str] = []
@@ -111,7 +150,25 @@ def _slot_block(
             # 缺键是装配漏了一集，不是"这一集没台词"：点名到槽位，否则错误串里只有
             # 一个 uuid，运维看不出是哪一条片的哪一段。
             raise ValueError(f"槽位 {text.id}：{exc}") from exc
-        lines.append(f"[{text.id}] 要做的事：{text.brief}")
+        target = target_ids is None or text.id in target_ids
+        budget_note = (
+            f"｜本槽硬上限 {text.char_budget} 字，写超整条作废"
+            if text.char_budget is not None
+            else ""
+        )
+        if target_ids is not None and not target:
+            lines.append(
+                f"[{text.id}] 角色：{text.role or '未标注'}｜已完成文案（上下文，不要重写）："
+                f"{text.text}"
+            )
+            continue
+        marker = "重写本槽｜" if target_ids is not None else ""
+        head = (
+            f"[{text.id}] {marker}角色：{text.role}｜要做的事：{text.brief}{budget_note}"
+            if text.role
+            else f"[{text.id}] 要做的事：{text.brief}{budget_note}"
+        )
+        lines.append(head + (f"｜本槽事实：{text.fact}" if text.fact else ""))
         lines.append(f"  取材：{label}，画面区间：{segment.start:.1f}-{segment.end:.1f}s")
         inside = [
             seg for seg in pool if seg.start < segment.end and seg.end > segment.start
@@ -150,24 +207,33 @@ def _slot_block(
 
 
 def _sanitize(
-    raw: Any, texts: list[NarrationText], limit: int
+    raw: Any,
+    texts: list[NarrationText],
+    limit: int,
+    target_ids: set[str] | None = None,
 ) -> dict[str, str]:
     """按 id 取用，绝不按位置推断；漏答、空答、超长都算没答，交由调用方重试或抛。
 
     超长判据逐槽取 min(全局帽, 槽位 char_budget)：cross 桥段的空隙预算由编排层
     算好挂槽上（brief 是劝，char_budget 是闸）——全局帽放行的 60 字在 5s 空隙里
     出不了片，写超要在填词期就重试，不能拖到合成期才判死整条方案。
+
+    ``target_ids`` 给定时只验收这些槽（局部重写），上下文槽的旧文案不参与缺槽判。
     """
     lines = raw.get("lines") if isinstance(raw, dict) else None
     if not isinstance(lines, list):
         raise ValueError("编剧未返回 lines 数组")
-    wanted = {text.id: text for text in texts}
+    wanted = {
+        text.id: text
+        for text in texts
+        if target_ids is None or text.id in target_ids
+    }
     got: dict[str, str] = {}
     for item in lines:
         if not isinstance(item, dict):
             continue
         key = str(item.get("id", "")).strip()
-        value = to_chinese_numerals(str(item.get("text", "")).strip())
+        value = repair_narration(str(item.get("text", "")).strip())
         if key not in wanted or value == "":
             continue
         budget = wanted[key].char_budget
@@ -175,7 +241,7 @@ def _sanitize(
         if len(value) > slot_limit:
             raise ValueError(f"槽位 {key} 文案 {len(value)} 字，超过上限 {slot_limit} 字")
         got[key] = value
-    missing = [text.id for text in texts if text.id not in got]
+    missing = [text.id for text in wanted.values() if text.id not in got]
     if missing:
         raise ValueError(f"编剧漏了 {len(missing)} 个槽位：{', '.join(missing)}")
     _reject_metanarrative(got)
@@ -219,6 +285,22 @@ def _reject_metanarrative(filled: dict[str, str]) -> None:
             )
 
 
+def _spine_block(spine: StorySpine | None) -> str:
+    """把选题期定型的事实脊柱给文案链：只说事实，不规定句式或写法。"""
+    if spine is None:
+        return ""
+    return (
+        "\n\n【故事事实·全篇以此为准，措辞自由，不许改事实】\n"
+        f"主角：{spine.protagonist}\n"
+        f"他要什么：{spine.goal}\n"
+        f"对手关系：{spine.counterpart}\n"
+        f"交易：{spine.transaction}\n"
+        f"反转：{spine.turn}\n"
+        f"结尾悬念：{spine.cliffhanger}\n"
+        f"人物表（统一称呼，不要另起外号）：{'、'.join(spine.cast) or '未提供'}"
+    )
+
+
 def build_copy_request(
     plan: PlanData,
     material: casting.MaterialByEpisode,
@@ -227,8 +309,7 @@ def build_copy_request(
     mode_label: str,
     angle_block: str,
     rewrite_notes: str = "",
-    variant_hint: str = "",
-    past_copies: list[str] | None = None,
+    target_ids: set[str] | None = None,
 ) -> tuple[str, str]:
     """纯函数：组装逐槽文案链路的 (system, user) 提示词，不调用 LLM。
 
@@ -243,39 +324,77 @@ def build_copy_request(
         f"项目：{project_name}"
         + (f"（题材：{genre}）" if genre else "")
         + f"\n模式：{mode_label}"
-        + scriptwriter.genre_emphasis_block(genre)
+        + genre_emphasis_block(genre)
         + angle_block
+        + _spine_block(plan.spine)
         + "\n文案槽位：\n"
-        + _slot_block(plan.narration_texts, plan.timeline, material)
+        + _slot_block(plan.narration_texts, plan.timeline, material, target_ids)
+        + (
+            "\n\n只重写标记「重写本槽」的槽位；其余槽位是上下文，不许改一个字。"
+            if target_ids is not None
+            else ""
+        )
         + (f"\n\n解说风格要求：{directives}" if directives else "")
         + (
             f"\n\n【文案重写反馈】上一稿闭卷复述不达标：{rewrite_notes}。"
-            "这一稿针对卡点重写——优先删和拆：把并在一起的动作拆成短句、"
-            "删掉不影响理解的细节；不要加新信息，不要换故事。"
+            "重写目标：让没看过的人读完后能说清谁、要什么、钱/物从谁到谁、"
+            "此刻还悬着什么；在此基础上删冗余、拆长句，不换故事。"
             if rewrite_notes
             else ""
         )
     )
-    system = system_prompt(settings, mode=plan.mode)
+    system = system_prompt(settings, mode=plan.mode, partial=target_ids is not None)
     return system, user_prompt
+
+
+def _attach_copy_defects(plan: PlanData) -> PlanData:
+    """终稿逐槽审查快照（A1）：槽位覆盖/行长/元叙述一次算清，随方案落库。"""
+    from dramaclip.engines.narration.copy_audit import review_copy  # noqa: PLC0415
+
+    times = {seg.narration_id: seg for seg in plan.timeline if seg.narration_id}
+    slots = []
+    for text in plan.narration_texts:
+        seg = times.get(text.id)
+        slots.append(
+            {
+                "id": text.id,
+                "task": text.brief,
+                "start": seg.start if seg else 0.0,
+                "end": seg.end if seg else 0.0,
+                "lines": [],
+            }
+        )
+    report = review_copy(
+        [{"id": text.id, "text": text.text} for text in plan.narration_texts],
+        slots,
+        mode=plan.mode,
+    )
+    return plan.model_copy(update={"defects": report.defect_rows()})
 
 
 def write_plan_copy(
     plan: PlanData,
     material: casting.MaterialByEpisode,
     settings: dict[str, str],
-    variant_hint: str = "",
-    past_copies: list[str] | None = None,
     *,
     mode_label: str,
     angle_block: str,
     trace_dir: Path | None = None,
     rewrite_notes: str = "",
+    target_ids: list[str] | None = None,
 ) -> PlanData:
-    """填满 plan 的全部旁白槽位并置 planner=llm_script；任何不合格都抛异常。
+    """填满 plan 的旁白槽位并置 planner=llm_script；任何不合格都抛异常。
+
+    ``target_ids`` 只用于局部重写：只验收并替换这些槽，其余槽保留原稿；空表按
+    全量处理，不静默变成「什么都不改」。
     """
     if not plan.narration_texts:
         return plan
+    target_set = set(target_ids) if target_ids else None
+    if target_set is not None:
+        unknown = target_set - {text.id for text in plan.narration_texts}
+        if unknown:
+            raise ValueError(f"局部重写点名了不存在的槽位：{', '.join(sorted(unknown))}")
     # 顺序要紧：未配置必须先于「缺少项目名」抛出，否则报错指向错的门。
     llm = client_for(settings, min_timeout_s=COPY_LLM_TIMEOUT_S, site="解说文案")
     project_name = str(settings.get("_project_name") or "").strip()
@@ -283,7 +402,7 @@ def write_plan_copy(
         raise ValueError("缺少项目名：编剧需要剧名作为称谓")
     # 行长上限按模式：超短的全部文案就这一两条，60 字/段的分段阅读规则套在它身上
     # 会逼出 6 秒残件（首版实测）——给它 4 倍空间，密度由 brief 的效果要求保证。
-    line_cap = _ULTRA_SHORT_LINE_CHARS if plan.mode == "ultra_short_hook" else _MAX_LINE_CHARS
+    line_cap = _line_cap_of(plan.mode)
     system, user_prompt = build_copy_request(
         plan,
         material,
@@ -291,17 +410,20 @@ def write_plan_copy(
         mode_label=mode_label,
         angle_block=angle_block,
         rewrite_notes=rewrite_notes,
-        variant_hint=variant_hint,
-        past_copies=past_copies,
+        target_ids=target_set,
     )
     attempts: list[dict[str, Any]] = []
     filled: dict[str, str] | None = None
     round_prompt = user_prompt
     for round_index in range(_ATTEMPTS):
         try:
+            set_prompt_key("prompt.copywriter_system")
             raw = llm.chat_json(system, round_prompt, temperature=0.75)
             filled = _sanitize(
-                raw, plan.narration_texts, int(line_cap * _OVERSIZE_TOLERANCE)
+                raw,
+                plan.narration_texts,
+                int(line_cap * _OVERSIZE_TOLERANCE),
+                target_set,
             )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
             attempts.append({"error": f"{type(exc).__name__}: {exc}"})
@@ -340,12 +462,16 @@ def write_plan_copy(
     if filled is None:
         detail = "；".join(str(item["error"]) for item in attempts)
         raise ValueError(f"编剧未产出合格文案：{detail}")
-    return plan.model_copy(update={
+    filled_plan = plan.model_copy(update={
         "narration_texts": [
-            text.model_copy(update={"text": filled[text.id]}) for text in plan.narration_texts
+            text.model_copy(update={"text": filled[text.id]})
+            if target_set is None or text.id in target_set
+            else text
+            for text in plan.narration_texts
         ],
         "planner": "llm_script",
     })
+    return _attach_copy_defects(filled_plan)
 
 
 _CLOSING_REPAIR_SYSTEM = (
@@ -390,9 +516,14 @@ def _repair_closing(
         '只输出 JSON：{"text": "重写后的收尾"}'
     )
     try:
+        set_prompt_key("narration.closing_repair")
         raw = llm.chat_json(_CLOSING_REPAIR_SYSTEM, prompt, temperature=0.75)
         text_raw = raw.get("text") if isinstance(raw, dict) else None
-        text = to_chinese_numerals(str(text_raw or "").strip())
+        text = repair_narration(str(text_raw or "").strip())
+        from dramaclip.engines.narration.audit import _METANARRATIVE_RE  # noqa: PLC0415
+
+        if _METANARRATIVE_RE.search(text):
+            return filled, {"closing_repair_failed": original}
     except (LlmUnavailable, ValueError, TypeError, KeyError):
         return filled, {"closing_repair_failed": original}
     oversize_cap = int(budget * _OVERSIZE_TOLERANCE)

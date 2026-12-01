@@ -479,8 +479,16 @@ def _seed_project_with_episodes(
             str(episode["id"]),
             asr_segments=json.dumps(
                 [
-                    {"start": offset + 0.2, "end": offset + 3.0, "text": f"第 {number} 集台词一"},
-                    {"start": offset + 4.0, "end": offset + 7.0, "text": f"第 {number} 集台词二"},
+                    {
+                        "start": offset + 0.2,
+                        "end": offset + 3.0,
+                        "text": f"第 {number} 集台词一：沈修远抢证据，族长拦他",
+                    },
+                    {
+                        "start": offset + 4.0,
+                        "end": offset + 7.0,
+                        "text": f"第 {number} 集台词二：沈修远把证据拍在桌上",
+                    },
                 ]
             ),
             scene_data="[]",
@@ -552,6 +560,19 @@ def _stub_language_and_tts(
                             # 轮换合法母题：sanitize 逐条校验，桩必须像真模型一样按卡选
                             "arc": _ARC_IDS[(idx - 1) % len(_ARC_IDS)],
                             "episode_numbers": [2 * idx - 1, 2 * idx],
+                            "spine": {
+                                "protagonist": f"第{2 * idx - 1}集主角沈修远",
+                                "goal": f"在第{2 * idx - 1}集把证据抢回来",
+                                "counterpart": "族长，扣着证据的对手",
+                                "transaction": "没有",
+                                "turn": "没有",
+                                "cliffhanger": "证据到底落在谁手里",
+                                "cast": ["沈修远", "族长"],
+                                "evidence": [
+                                    f"第 {2 * idx - 1} 集台词一",
+                                    f"第 {2 * idx - 1} 集台词二",
+                                ],
+                            },
                         }
                         for idx, name in enumerate(names, start=1)
                     ]
@@ -559,7 +580,9 @@ def _stub_language_and_tts(
             if "风格库" in system:  # styles._SELECT_SYSTEM_PROMPT
                 return {"style_id": "shuanggan", "reason": "全剧靠反问推进"}
             slot_blocks = re.findall(
-                r"^\[([^\]]+)\] 要做的事：(.*?)(?=^\[|\Z)", user, flags=re.MULTILINE | re.DOTALL
+                r"^\[([^\]]+)\] (?:角色：[^｜\n]+｜)?要做的事：(.*?)(?=^\[|\Z)",
+                user,
+                flags=re.MULTILINE | re.DOTALL,
             )
             # 样稿对齐各槽位 brief 的字数区间（超短全稿 ≥60 字、各槽不超各自上限）：
             # 桩模型也必须交出「够密度且合规」的文案，薄稿/超限两道门都拦不足额交付。
@@ -925,19 +948,16 @@ def test_episode_ids_come_from_the_timeline_not_the_brief(
     )
 
 
-def test_post_copy_overlap_gate_still_guards_cross_episode_modes(
+def test_overlap_gate_runs_before_copy_for_slot_modes(
     memory_db: sqlite3.Connection,
     tmp_path: Path,
     sample_video: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """成稿**之后**那道重叠闸门不能被前置闸门取代：生产上 `dialogue_narration` 只剩它。
+    """取材集互异、画面却几乎重合：时间轴定型后、成稿前就该拦下，省掉一次性文案钱。
 
-    前置闸门按集号判，所以它拦不住"取材集互异、画面却几乎重合"这一类——跨集模式的剧本
-    由模型按角度现写，正是这一类（成稿前无从判定，只有事后量得到）。本用例**不真跑跨集模式**
-    （那要等真 LLM 写剧本，慢且不确定），而是用度量替身把重叠钉成 0.9、并让两条角度取不同集，
-    于是前置闸门必然不触发、红的必然是成稿后那一道。
-    **没有这条用例，Task 6 Step 10 的变异 #3 就再也红不了**（前置闸门会顶包）。
+    前置按集号的闸门拦不住这一类；旧实现等成稿后才量，白付一次 LLM。逐槽模式的时间轴
+    只由 `(mode, 取材集组合)` 决定，`build_plan` 出来就能算 Jaccard，因此闸门可以前移。
     """
     project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
@@ -946,9 +966,7 @@ def test_post_copy_overlap_gate_still_guards_cross_episode_modes(
     _stub_language_and_tts(monkeypatch, calls)
 
     monkeypatch.setattr(overlap, "overlap", lambda _left, _right: 0.9)
-    # 本用例聚焦成稿后重叠闸门：隔离变异三件套的相似度闸门（桩文案是同文
-    # 模板，真跑会多付一次避重重写、成稿计数 2→3）——变异链自身由
-    # test_diversity 与真机验收覆盖。
+    # 隔离变异三件套的相似度闸门（桩文案同文会多付一次避重重写）。
     monkeypatch.setattr(
         plan_runner.diversity, "too_similar", lambda *_a, **_k: False
     )
@@ -975,9 +993,9 @@ def test_post_copy_overlap_gate_still_guards_cross_episode_modes(
     plans = plans_repo.list_by_batch(memory_db, project_id, str(result["batch_id"]))
     assert [row["angle"] for row in plans] == ["角度1"]
     copy_calls = sum(1 for system, _user in calls if "解说编剧" in system)
-    assert copy_calls == 2, (
-        f"跨集模式成稿前判不了重叠，两条都该付成稿——实得 {copy_calls} 次；"
-        "若为 1，说明前置闸门被错误地扩到了 dialogue_narration 之外"
+    assert copy_calls == 1, (
+        f"被重叠拦下的第二条仍付了成稿，实得 {copy_calls} 次；"
+        "闸门必须排在 copywriter.write_plan_copy 之前"
     )
 
 

@@ -86,6 +86,17 @@ def test_structure_and_floor_cards_own_disjoint_spans(memory_db) -> None:
     assert "【解说基本功" in floor
 
 
+def test_flow_system_is_editable(memory_db) -> None:
+    """整篇线的 system 此前只被读、未登记：保存直接 -32001（界面可见但存不了）。"""
+    harness = Harness(memory_db)
+    row = harness.row("prompt.flow_system")
+    assert row["default"].strip()
+    harness.rpc("prompts.save", {"key": "prompt.flow_system", "text": "自定义整篇指令"})
+    assert harness.row("prompt.flow_system")["current"] == "自定义整篇指令"
+    harness.rpc("prompts.reset", {"key": "prompt.flow_system"})
+    assert harness.row("prompt.flow_system")["overridden"] is False
+
+
 def test_save_rejects_unknown_key_and_empty_text(memory_db) -> None:
     harness = Harness(memory_db)
     bad = {"key": "nope", "text": "x"}

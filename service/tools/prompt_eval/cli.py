@@ -8,11 +8,11 @@
   素材转写与成稿不外发。
 - 每一步都能接着跑：已成稿/已评的条目重跑时跳过，裁判连续无效到上限就熔断。
 
-配对、判决聚合、判定线与结论页在 tools/copy_ab_core.py；独立打分协议与裁判校准统计在
-tools/copy_ab_score.py（都是纯函数，可单测）。
+配对、判决聚合、判定线与结论页在 tools/prompt_eval/core.py；独立打分协议与裁判校准统计在
+tools/prompt_eval/score.py（都是纯函数，可单测）。
 
-子命令（运行目录默认建在本机库旁边：data/ab/<时间戳>/）：
-  samples      [--run DIR] [--window ID=剧名:1-3 …]     从本机库冻结固定样本（每样本一条取材角度）
+子命令（运行目录默认建在本机库旁边：data/eval/runs/<时间戳>/）：
+  samples      [--run DIR] [--subset fast] [--window ID=剧名:1-3 …]  从本机库冻结固定样本；fast 只取两段冒烟
   generate     --run DIR [--candidates N] [--limit N]    每样本每版出 N 篇（生产入口 + 生产审查闸）
   retell       --run DIR                                 每篇稿过一遍生产的复述测试（回归用）
   judge        --run DIR --judge 配置名 [--kinds …] [--tag 名] [--judge-model 模型]  两两盲评
@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from dramaclip.api.context import AppContext  # noqa: E402
 from dramaclip.engines.narration import angles, script_driver, styles  # noqa: E402
@@ -52,8 +52,8 @@ from dramaclip.engines.semantic.llm_client import (  # noqa: E402
 from dramaclip.flows.narration import _collect_episode_inputs, _speaker_mapping_of  # noqa: E402
 from dramaclip.infra.storage.repos import analysis as analysis_repo  # noqa: E402
 from dramaclip.infra.storage.repos import engine_configs as configs_repo  # noqa: E402
-from tools import copy_ab_score as scoring  # noqa: E402
-from tools.copy_ab_core import (  # noqa: E402
+from tools.prompt_eval import score as scoring  # noqa: E402
+from tools.prompt_eval.core import (  # noqa: E402
     FUNDAMENTALS_KEY,
     JUDGE_STRIKE_MAX,
     JUDGE_SYSTEM,
@@ -83,6 +83,8 @@ DEV_WINDOWS: tuple[tuple[str, str, str], ...] = (
     ("guzhuang_mid", "海狱归来，我以龙魂镇山河", "4-6"),
     ("guzhuang_late", "海狱归来，我以龙魂镇山河", "7-10"),
 )
+#: 快速子集：每部剧只取开场一段，样本从 6 降到 2，只做冒烟、不做结论。
+FAST_WINDOWS: tuple[tuple[str, str, str], ...] = (DEV_WINDOWS[0], DEV_WINDOWS[3])
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +93,7 @@ DEV_WINDOWS: tuple[tuple[str, str, str], ...] = (
 
 
 def _default_db() -> Path:
-    return Path(__file__).resolve().parents[2] / "data" / "data.db"
+    return Path(__file__).resolve().parents[3] / "data" / "data.db"
 
 
 def _connect(db: Path) -> sqlite3.Connection:
@@ -338,7 +340,9 @@ def _freeze_sample(
 def cmd_samples(args: argparse.Namespace) -> int:
     db = Path(args.db)
     run_dir = (
-        Path(args.run) if args.run else db.resolve().parent / "ab" / time.strftime("%Y%m%d_%H%M%S")
+        Path(args.run)
+        if args.run
+        else db.resolve().parent / "eval" / "runs" / time.strftime("%Y%m%d_%H%M%S")
     )
     out_path = run_dir / "samples.json"
     if out_path.is_file() and not args.force:
@@ -346,6 +350,8 @@ def cmd_samples(args: argparse.Namespace) -> int:
     conn = _connect(db)
     settings = _load_settings(conn)
     windows = [_parse_window(spec) for spec in args.window] if args.window else DEV_WINDOWS
+    if not args.window and args.subset == "fast":
+        windows = list(FAST_WINDOWS)
     samples: list[Sample] = []
     for sample_id, project_name, span in windows:
         try:
@@ -698,11 +704,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     ps = sub.add_parser("samples", help="从本机库冻结固定样本")
     add_db(ps)
-    ps.add_argument("--run", default="", help="运行目录（不填则建在本机库旁边 ab/<时间戳>）")
+    ps.add_argument(
+        "--run", default="", help="运行目录（不填则建在本机库旁边 eval/runs/<时间戳>）"
+    )
     ps.add_argument(
         "--window",
         action="append",
         help="ID=剧名:集区间，如 dujia_open=钟情错付再回首:1-3；不填用 dev 预设六段",
+    )
+    ps.add_argument(
+        "--subset",
+        choices=("full", "fast"),
+        default="full",
+        help="full=六段预设；fast=每部剧只取开场一段（冒烟用）",
     )
     ps.add_argument("--force", action="store_true", help="覆盖运行目录里已有的 samples.json")
     ps.set_defaults(func=cmd_samples)

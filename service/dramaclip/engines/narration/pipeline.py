@@ -30,11 +30,12 @@ from dramaclip.engines.narration.models import (
     PAUSE_BREATH_S,
     NarrationText,
     PlanData,
+    StorySpine,
     StrategySpec,
     TimelineSegment,
 )
-from dramaclip.engines.narration.numerals import to_chinese_numerals
 from dramaclip.engines.narration.scriptwriter import Script, estimate_duration
+from dramaclip.engines.narration.story_contract import bind_contract
 from dramaclip.engines.narration.synthesis import (
     _CACHE_MAX_BYTES,
     LogFn,
@@ -44,6 +45,7 @@ from dramaclip.engines.narration.synthesis import (
     _EnginePool,
     _evict_cache,
 )
+from dramaclip.engines.narration.text_repair import repair_narration
 from dramaclip.engines.narration.transitions import apply as apply_transitions
 from dramaclip.engines.semantic.models import HighlightSegment
 from dramaclip.engines.tts import base as tts_base
@@ -76,6 +78,7 @@ def build_plan(
     settings: dict[str, str],
     source_durations: dict[str, float] | None = None,
     golden_lines: dict[str, list[tuple[float, float]]] | None = None,
+    spine: StorySpine | None = None,
 ) -> PlanData:
     """按模式生成编排方案（纯计算，不触 IO）。
 
@@ -89,9 +92,12 @@ def build_plan(
         # 再转场）：装得下收进整句、撞邻窗退到句前/句后。raw_clip 系在各自 build
         # 内已吸过（幂等）；旁白占位窗与金句流重播卡由函数内跳过。
         plan = plan.model_copy(
-            update={"timeline": modes.snap_windows_to_dialogue(plan.timeline, material)}
+            update={
+                "timeline": modes.snap_windows_to_dialogue(plan.timeline, material),
+                "spine": spine,
+            }
         )
-        return apply_transitions(plan)
+        return bind_contract(apply_transitions(plan))
 
     if mode == "raw_clip":
         return _finish(modes.build_raw_clip(scenes, highlights, strategy, material))
@@ -108,7 +114,7 @@ def build_plan(
             "剧情解说为剧本驱动，不经规则编排（走 script_driver.script_dialogue_plan）"
         )
     if mode == "full_narration":
-        return _finish(modes_w8.build_full(scenes, strategy))
+        return _finish(modes_w8.build_full(scenes, strategy, spine))
     if mode == "subtitle_flow":
         return _finish(
             modes_w9.build_subtitle_flow(scenes, material, strategy, golden_lines)
@@ -330,7 +336,7 @@ def _rewrite_and_resynth(
         # 收短产出过全链同款两道零容忍出口：数字中文化（「2,000斤」配音全毁）与
         # 元叙述硬闸（「画面里」进 TTS=零容忍破防）。命中元叙述弃用重写结果，
         # 该段回退弃段路径——收短是增强，不能成为病灶入口。
-        new_text = to_chinese_numerals(new_text.strip())
+        new_text = repair_narration(new_text.strip())
         from dramaclip.engines.narration.audit import (  # noqa: PLC0415 - 防 import 环
             _METANARRATIVE_RE,
         )

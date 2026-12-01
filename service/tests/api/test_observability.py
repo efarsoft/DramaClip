@@ -48,7 +48,7 @@ _TRACE_KWARG = {
 
 _REPLIES: dict[str, Any] = {
     "短剧剪辑顾问": [{"scene_index": 0, "score": 92, "reason": "当众羞辱"}],
-    "短剧发行顾问": {"genre": "复仇"},
+    "短剧发行顾问": {"genre": "复仇虐渣"},
     "短剧推广策略师": {"style_id": "shuanggan", "reason": "打脸爽点密"},
     "短剧推广视频标题专家": {"titles": ["她当众揭穿未婚夫"]},
 }
@@ -261,7 +261,7 @@ def test_resync_semantic_leaves_conflict_and_genre_traces(
     assert conflict["raw"] == _REPLIES["短剧剪辑顾问"]
     assert conflict["degraded"] is False and conflict["missing_scenes"] == 0
     assert genre is not None, f"题材分类未留痕：{sorted(traces)}"
-    assert genre["matched"] is True and genre["model_genre"] == "复仇"
+    assert genre["matched"] is True and genre["model_genre"] == "复仇虐渣"
 
 
 def test_start_job_leaves_conflict_and_genre_traces(

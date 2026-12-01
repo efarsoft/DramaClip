@@ -22,8 +22,8 @@ class ModeSpec:
     同值（无配音 ⇔ 无旁白槽位，_ZERO_COPY_MODES 仍是别名不另立第四张表）。
     ``script_driven``：这条方案的时间轴**不是** (mode, 取材集) 的纯函数——
     剧本由模型按角度现写（script_driver.script_dialogue_plan），成稿**前**的
-    同集重叠闸门（_reject_same_episode_sibling）对它无效，只能靠成稿**后**的
-    _worst_overlap 兜（详见 flows.narration）。
+    取材重叠闸门（_reject_same_episode_sibling）对它无效，只能等剧本 plan
+    出来、成稿之前再量（plan_runner 的 _reject_overlap）。
     """
 
     name: str

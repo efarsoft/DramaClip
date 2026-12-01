@@ -44,6 +44,79 @@ def _plan(text: str) -> PlanData:
     )
 
 
+def _six_plan() -> PlanData:
+    texts = [
+        "汪言刚到酒店门口就被人堵住，红包塞了一轮又一轮，门还是没开。",
+        "许娇娇把话撂下：钻戒不买就不领证，今天这钱他掏也得掏，不掏也得掏。",
+        "洛依踩着高跟鞋进门，一张黑卡拍在前台：这场婚礼，现在我说了算。",
+        "许娇娇一把拽住汪言胳膊，当着满堂宾客嚷：我才是你今天要娶的人。",
+        "汪言没接她的话，反手把洛依拉到身边：她才是我的新娘。",
+        "许娇娇手还攥着汪言的袖子，下一张牌已经捏在手里，谁也不知道她还要闹到哪一步。",
+    ]
+    segments = [
+        TimelineSegment(
+            episode_id="ep",
+            start=float(index),
+            end=float(index + 2),
+            audio="narration",
+            narration_id=f"c{index + 1}",
+        )
+        for index in range(len(texts))
+    ]
+    return PlanData(
+        mode="cross_narration",
+        timeline=segments,
+        narration_texts=[
+            NarrationText(id=f"c{index + 1}", text=text, brief="")
+            for index, text in enumerate(texts)
+        ],
+    )
+
+
+def test_rewrite_targets_follow_gap_quotes_and_cap_at_three():
+    """缺口原句定位到槽，句句有据；最多三槽，不让重写又摊成全稿。"""
+    from dramaclip.flows import narration as narration_plans
+
+    report = RetellReport(
+        retell="复述",
+        answers={"goal": "", "unresolved": "", "protagonist": "汪言", "transfer": "没有"},
+        confusions=[
+            {"quote": "一把拽住汪言胳膊", "note": "人物关系没讲清"},
+            {"quote": "她才是我的新娘", "note": "跳接"},
+        ],
+        goal_gap="钻戒不买就不领证",
+        suspense_gap="下一张牌已经捏在手里",
+    )
+    assert narration_plans._rewrite_target_ids(_six_plan(), report) == ["c2", "c6", "c4"]
+
+
+def test_rewrite_targets_fall_back_to_identity_role():
+    """目标缺失但裁判没给原句：按槽位分工改身份槽，不盲改全稿。"""
+    from dramaclip.flows import narration as narration_plans
+
+    plan = _six_plan()
+    plan.narration_texts[0] = plan.narration_texts[0].model_copy(
+        update={"role": "身份与目标"}
+    )
+    report = RetellReport(
+        retell="复述",
+        answers={"goal": "", "unresolved": "卡在婚礼归属", "protagonist": "汪言"},
+    )
+    assert narration_plans._rewrite_target_ids(plan, report) == ["c1"]
+
+
+def test_rewrite_targets_empty_when_nothing_is_locatable():
+    """一句都定位不到 = 病因在选题，返回空表让调用方回选题、不付重写钱。"""
+    from dramaclip.flows import narration as narration_plans
+
+    report = RetellReport(
+        retell="复述",
+        answers={"goal": "办婚礼", "unresolved": "婚礼归属", "protagonist": "汪言"},
+        confusions=[{"quote": "一句稿子里没有的话", "note": "卡"}],
+    )
+    assert narration_plans._rewrite_target_ids(_six_plan(), report) == []
+
+
 def test_gate_returns_report_and_writes_trace(tmp_path, monkeypatch):
     """gate 返回报告本体（重写循环取卡点），trace 落盘。"""
     import dramaclip.engines.semantic.llm_client as llm_client_mod
@@ -82,8 +155,9 @@ def test_rewrite_loop_adopts_passing_rewrite(tmp_path, monkeypatch):
         return next(reports)
 
     def fake_write(_plan, _material, _settings, *, mode_label, angle_block,
-                   trace_dir, rewrite_notes=""):
+                   trace_dir, rewrite_notes="", target_ids=None):
         assert "复述卡点" in rewrite_notes, "重写必须携带卡点反馈"
+        assert target_ids == ["n0"], "重写必须点名到具体槽位，不回到全稿"
         return _plan.model_copy(update={
             "narration_texts": [NarrationText(id="n0", text=next(copies), brief="")]
         })
@@ -110,7 +184,7 @@ def test_rewrite_loop_injects_scoring_suggestion(tmp_path, monkeypatch):
         return next(reports)
 
     def fake_write(_plan, _material, _settings, *, mode_label, angle_block,
-                   trace_dir, rewrite_notes=""):
+                   trace_dir, rewrite_notes="", target_ids=None):
         assert "评分建议：钩子再具体一点" in rewrite_notes, "评分诊断必须随卡点入重写"
         return _plan.model_copy(update={
             "narration_texts": [NarrationText(id="n0", text=next(copies), brief="")]
@@ -145,7 +219,7 @@ def test_rewrite_loop_survives_scoring_failure(tmp_path, monkeypatch):
         return next(reports)
 
     def fake_write(_plan, _material, _settings, *, mode_label, angle_block,
-                   trace_dir, rewrite_notes=""):
+                   trace_dir, rewrite_notes="", target_ids=None):
         seen_notes.append(rewrite_notes)
         return _plan.model_copy(update={
             "narration_texts": [NarrationText(id="n0", text=next(copies), brief="")]
@@ -178,7 +252,7 @@ def test_rewrite_loop_keeps_original_when_rewrite_worse(tmp_path, monkeypatch):
         return next(reports)
 
     def fake_write(_plan, _material, _settings, *, mode_label, angle_block,
-                   trace_dir, rewrite_notes=""):
+                   trace_dir, rewrite_notes="", target_ids=None):
         return _plan.model_copy(update={
             "narration_texts": [NarrationText(id="n0", text=next(writes), brief="")]
         })

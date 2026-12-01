@@ -10,13 +10,20 @@ from dramaclip.engines.narration import styles
 @pytest.mark.parametrize(
     ("genre", "expected"),
     [
-        ("悬疑", "suspense"),
-        ("复仇", "shuanggan"),
-        ("逆袭", "shuanggan"),
-        ("甜宠", "sweet"),
+        ("逆袭爽剧", "shuanggan"),
+        ("复仇虐渣", "shuanggan"),
+        ("甜宠言情", "sweet"),
+        ("总裁豪门", "general"),
         ("家庭伦理", "emotional"),
-        ("古装", "immersive"),
-        ("都市", "general"),
+        ("古装权谋", "immersive"),
+        ("玄幻仙侠", "immersive"),
+        ("悬疑推理", "suspense"),
+        ("年代生活", "emotional"),
+        ("乡村种田", "general"),
+        ("女性成长", "inspiring"),
+        ("萌宝亲情", "emotional"),
+        ("中老年情感", "emotional"),
+        ("都市职场", "general"),
         ("其他", "general"),
         ("", "general"),
         (None, "general"),
@@ -27,18 +34,18 @@ def test_auto_matches_genre(genre: str | None, expected: str) -> None:
 
 
 def test_manual_choice_wins_over_auto() -> None:
-    assert styles.resolve_style_id("comedy", "悬疑") == "comedy"
-    assert styles.resolve_style_id("suspense", "甜宠") == "suspense"
+    assert styles.resolve_style_id("comedy", "悬疑推理") == "comedy"
+    assert styles.resolve_style_id("suspense", "甜宠言情") == "suspense"
 
 
 def test_unknown_values_fall_back_to_general() -> None:
-    assert styles.resolve_style_id("no-such-style", "悬疑") == "suspense"
+    assert styles.resolve_style_id("no-such-style", "悬疑推理") == "suspense"
     assert styles.resolve_style_id(None, None) == "general"
 
 
 def test_auto_resolves_to_existing_builtin_styles() -> None:
     known = {style["style_id"] for style in styles.list_styles()}
-    for genre in ("悬疑", "复仇", "甜宠", "古装", "都市", "其他"):
+    for genre in ("悬疑推理", "复仇虐渣", "甜宠言情", "古装权谋", "都市职场", "其他"):
         assert styles.resolve_style_id("auto", genre) in known
 
 

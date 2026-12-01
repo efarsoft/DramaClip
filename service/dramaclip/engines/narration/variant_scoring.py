@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines import llm_prompts
-from dramaclip.engines.llm_trace import dump_trace, trace_path
+from dramaclip.engines.llm_trace import dump_trace, set_prompt_key, trace_path
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
 
 _LOGGER = logging.getLogger(__name__)
@@ -187,6 +187,7 @@ def score_variants(
     scored: dict[int, dict[str, Any]] | None = None
     for _ in range(_ATTEMPTS):
         try:
+            set_prompt_key("prompt.variant_scoring_system")
             raw = client.chat_json(system, user_prompt)
             scored = _parse_batch(raw, expected=len(rows))
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:

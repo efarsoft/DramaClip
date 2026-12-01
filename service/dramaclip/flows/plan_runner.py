@@ -14,6 +14,7 @@ from typing import Any
 
 from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.api.job_runner import launch_threaded_job
+from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import (
     copywriter,
     diversity,
@@ -30,7 +31,6 @@ from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
 from dramaclip.flows.narration import (
     _angle_variants,
-    _card_hint,
     _casting_for,
     _collect_prior_texts,
     _deterministic_variants,
@@ -167,6 +167,40 @@ def _settle_plan_batch(
             )
 
 
+def _traced_angle_variants(
+    context: AppContext,
+    mode: str,
+    label: str,
+    episode_inputs: list[dict[str, Any]],
+    settings: dict[str, str],
+    k: int,
+    excluded_angles: list[str],
+    job_id: str,
+    project_id: str,
+) -> list[_Variant]:
+    """一次选题往返包进 plan 业务头：角度 token 归到本批 job/mode，不留无主账。"""
+    with llm_trace.trace_context(
+        stage="plan", job_id=job_id, project_id=project_id, mode=mode,
+        angle="", variant_index=0,
+    ):
+        if mode in _ZERO_COPY_MODES:
+            try:
+                return _angle_variants(
+                    context, mode, label, episode_inputs, settings, k, excluded_angles,
+                    zero_copy=True,
+                )
+            except Exception as exc:  # noqa: BLE001 - 选线失败回落单集锚定
+                context.notifier.log(
+                    "warning", f"{label} 跨集选线失败，回落单集锚定：{str(exc)[:80]}"
+                )
+                return _deterministic_variants(
+                    context, mode, label, episode_inputs, k, excluded_angles
+                )
+        return _angle_variants(
+            context, mode, label, episode_inputs, settings, k, excluded_angles
+        )
+
+
 def _run_plan_variants(
     context: AppContext,
     job_id: str,
@@ -209,9 +243,7 @@ def _run_plan_variants(
             if cancel_event.is_set():
                 break
             label = narration_pipeline.MODE_LABELS.get(mode, mode)
-            # 批量变异三件套（第一梯队①）：策略卡队列随模式重洗（同模式 K 版
-            # 表达骨架错开）；past_copies 攒本模式已产文案做避重与闸门基准。
-            strategy_cards = diversity.strategy_queue(k)
+            # 批内已产文案做避重与闸门基准。
             past_copies: list[str] = []
             # 跨任务历史预填（W9·跨片避重）：批内三件套只看得到本批——追更场景
             # 「上次那条视频」的表达趋同它看不见。同项目近期成稿预填进基准；
@@ -219,29 +251,10 @@ def _run_plan_variants(
             with contextlib.suppress(Exception):
                 past_copies.extend(_collect_prior_texts(context, project_id))
             try:
-                if mode in _ZERO_COPY_MODES:
-                    try:
-                        variants = _angle_variants(
-                            context,
-                            mode,
-                            label,
-                            episode_inputs,
-                            settings,
-                            k,
-                            excluded_angles,
-                            zero_copy=True,
-                        )
-                    except Exception as exc:  # noqa: BLE001 - 选线失败回落单集锚定
-                        context.notifier.log(
-                            "warning", f"{label} 跨集选线失败，回落单集锚定：{str(exc)[:80]}"
-                        )
-                        variants = _deterministic_variants(
-                            context, mode, label, episode_inputs, k, excluded_angles
-                        )
-                else:
-                    variants = _angle_variants(
-                        context, mode, label, episode_inputs, settings, k, excluded_angles
-                    )
+                variants = _traced_angle_variants(
+                    context, mode, label, episode_inputs, settings, k, excluded_angles,
+                    job_id, project_id,
+                )
             except Exception as exc:  # noqa: BLE001 - 取意图失败 = 这个模式的 K 条全没了
                 # 按 K 条记账：界面才不会把「这个模式一条都没出」显示成「这个模式本来就没有方案」
                 for i in range(1, k + 1):
@@ -273,13 +286,16 @@ def _run_plan_variants(
                     if suppress_directives:
                         settings["_style_directives"] = ""
                     try:
-                        plan, used_ids = _plan_one(
-                            context, mode, episodes, episode_inputs, settings, variant,
-                            variant_hint=_card_hint(strategy_cards, index - 1),
-                            next_hint=_card_hint(strategy_cards, index),
-                            past_copies=past_copies or None,
-                            speaker_mapping=speaker_mapping,
-                        )
+                        with llm_trace.trace_context(
+                            stage="plan", job_id=job_id, project_id=project_id,
+                            mode=mode, angle=variant.name, variant_index=index,
+                        ):
+                            plan, used_ids = _plan_one(
+                                context, mode, episodes, episode_inputs, settings, variant,
+                                past_copies=past_copies or None,
+                                speaker_mapping=speaker_mapping,
+                                accepted_plans=accepted,
+                            )
                     finally:
                         if suppress_directives:
                             if saved_directives is None:
@@ -287,11 +303,6 @@ def _run_plan_variants(
                             else:
                                 settings["_style_directives"] = saved_directives
                     worst = _worst_overlap(plan, accepted)
-                    if worst is not None and worst.ratio > overlap.OVERLAP_LIMIT:
-                        raise ValueError(
-                            f"取材与「{worst.name}」重叠 {worst.ratio:.0%}，"
-                            f"超过 {overlap.OVERLAP_LIMIT:.0%}——这条角度不出（规格 §4.3）"
-                        )
                     plans_repo.create(
                         context.conn,
                         project_id,
@@ -304,6 +315,7 @@ def _run_plan_variants(
                         variant_index=index,
                         overlap_max=None if worst is None else worst.ratio,
                         batch_id=job_id,
+                        defects_json=_defects_json(plan),
                     )
                     accepted.append((variant, plan))
                     presynth_candidates.append(plan)
@@ -357,6 +369,21 @@ def _run_plan_variants(
         context.cancel_events.pop(job_id, None)
 
 
+def _defects_json(plan: PlanData) -> str | None:
+    """方案缺陷快照的落库串：无缺陷存 NULL（老库/未跑审查同形），不存空数组。"""
+    return json.dumps(plan.defects, ensure_ascii=False) if plan.defects else None
+
+
+def _reject_overlap(plan: PlanData, accepted: list[tuple[_Variant, PlanData]]) -> None:
+    """取材重叠在填词前判掉：时间轴已定型，但文案/复述/配音的钱还没花。"""
+    worst = _worst_overlap(plan, accepted)
+    if worst is not None and worst.ratio > overlap.OVERLAP_LIMIT:
+        raise ValueError(
+            f"取材与「{worst.name}」重叠 {worst.ratio:.0%}，"
+            f"超过 {overlap.OVERLAP_LIMIT:.0%}——这条角度不出（规格 §4.3）"
+        )
+
+
 def _plan_one(
     context: AppContext,
     mode: str,
@@ -365,15 +392,13 @@ def _plan_one(
     settings: dict[str, str],
     variant: _Variant,
     *,
-    variant_hint: str = "",
-    next_hint: str = "",
     past_copies: list[str] | None = None,
     speaker_mapping: dict[str, str] | None = None,
+    accepted_plans: list[tuple[_Variant, PlanData]] | None = None,
 ) -> tuple[PlanData, list[str]]:
     """按取材意图产出一条方案（未配音、未落库）。返回 (方案, **实际用到**的集 id)。
     """
     trace_dir = llm_trace_dir(context)
-
     if mode == "dialogue_narration":
         wanted = set(variant.episode_numbers)
         scoped = [
@@ -393,18 +418,16 @@ def _plan_one(
             trace_dir=trace_dir,
             past_copies=past_copies,
         )
-        # 复述质检接入（此前只覆盖逐槽族，最重的剧本链反而没有质检）。不达标
-        # 只留痕不自动重写：整稿重写＝与首稿同价的 LLM 往返（逐槽族「改写若干槽」
-        # 的 economics 在剧本链不成立），是否自动换血等不达标率数据说话（数据反馈
-        # harness）——卡点进通知面与 trace，人工裁决「重掷此条」。
+        plan = plan.model_copy(update={"spine": variant.spine, "arc": variant.arc})
+        _reject_overlap(plan, accepted_plans or [])
+        # 复述质检：不达标只留痕不自动重写——整篇重写与首稿同价，是否换血让
+        # 不达标率数据说话；卡点进通知面与 trace，人工裁决「重掷此条」。
         _retell_gate(plan, settings, trace_dir, context.notifier, context=context)
-        return plan.model_copy(update={"arc": variant.arc}), used_ids
-
+        return plan, used_ids
     scenes, highlights, material = _casting_for(
         context, episodes, variant, speaker_mapping=speaker_mapping
     )
-    # 字幕金句流的金句判定交给 LLM（2026-10-08 业主裁决「规则打分不可靠，
-    # LLM 提取」）：按集编号回填零幻觉，LLM 不可用时 modes_w9 回退规则打分
+    # 字幕金句流交给 LLM 判定（2026-10-08 业主裁决）：按集编号回填，LLM 不可用回退规则
     golden = None
     if mode == "subtitle_flow":
         from dramaclip.engines.narration import golden_lines as golden_mod
@@ -429,12 +452,14 @@ def _plan_one(
             str(episode["id"]): float(episode["duration"] or 0.0) for episode in episodes
         },
         golden_lines=golden,
+        spine=variant.spine,
     )
     if not plan.timeline:
         # 空时间轴的方案渲染出来是一部 0 秒的片；规划期就该说清楚，不留到导出
         raise ValueError(
             f"取材集 {sorted(set(variant.episode_numbers))} 没有可用素材，这条角度出不了片"
         )
+    _reject_overlap(plan, accepted_plans or [])
     if plan.narration_texts:
         # 规则类两个模式走不到这里（它们的编排器不产槽位），故 angle_block 恒为空串
         # 也不会被任何人读到——这不是"悄悄留了个空值"，是两族的会合点本来就用不上它。
@@ -447,8 +472,6 @@ def _plan_one(
             mode_label=mode_label,
             angle_block=variant.angle_block,
             trace_dir=trace_dir,
-            variant_hint=variant_hint,
-            past_copies=past_copies,
         )
         # 相似度闸门（第一梯队①）：新稿与同模式已产稿高相似 → 换下一张策略卡
         # 避重重写一次 → 取相似度更低者（不新增时间预算，换血不换故事）。
@@ -468,8 +491,6 @@ def _plan_one(
                         mode_label=mode_label,
                         angle_block=variant.angle_block,
                         trace_dir=trace_dir,
-                        variant_hint=next_hint or variant_hint,
-                        past_copies=past_copies,
                         rewrite_notes="与旧稿表达过似：换开头方式与组织结构重写，"
                         "事实与取材不变",
                     )

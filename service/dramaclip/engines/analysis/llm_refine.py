@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pypinyin import lazy_pinyin
 
 from dramaclip.engines.analysis.models import AsrSegment, OcrSegment, WordSpan
+from dramaclip.engines.llm_trace import set_prompt_key
 from dramaclip.engines.semantic.llm_client import client_for, is_configured
 
 # 句子 bigram 与窗文本的亲和下限：低于即「这窗不是这句台词的画面」——
@@ -229,6 +230,7 @@ def refine_segments(
     detail = ""
     for attempt in range(_MAX_RETRIES + 1):
         try:
+            set_prompt_key("analysis.transcript_refine")
             data = client.chat_json(system, prompt_user, temperature=0.3)
             parsed = data.get("sentences") if isinstance(data, dict) else None
             if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed) and parsed:

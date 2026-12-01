@@ -7,37 +7,29 @@ from dramaclip.engines.narration.casting import EpisodeScene, episode_order, sco
 from dramaclip.engines.narration.models import (
     NarrationText,
     PlanData,
+    StorySpine,
     StrategySpec,
     TimelineSegment,
 )
+from dramaclip.engines.narration.story_contract import ROLE_BRIEFS, roles_for
 
 _MAX_SCENES = 8           # 旁白段数上限（TTS 次数约束）
 _FULL_SCENE_S = 10.0      # 单场景基准时长（TTS 回填前）
 
 
-def _slot_brief(index: int, count: int, score: int) -> str:
-    """按场景在叙事弧中的位置给编剧下达职责指令（位置是真信息，模板把它丢掉了）。"""
-    if index == 0:
-        return "开篇：一句话把人推到冲突跟前，交代处境但不解释设定"
-    if index == count - 1:
-        return "收尾：留缺口，一句指向看全集，禁止关注/点赞"
-    if score >= 85:
-        return "高潮：只讲这一幕最狠的那个信息点"
-    return "推进：承接上一幕，说清冲突又升级了什么"
-
-
 def build_full(
     scenes: list[EpisodeScene],
     strategy: StrategySpec,
+    spine: StorySpine | None = None,
 ) -> PlanData:
     """全片解说编排：场景按叙事顺序全程覆盖，全部原声压低（ducked）。
     """
     ranked = sorted(scenes, key=score_order)[:_MAX_SCENES]
     picked = sorted(ranked, key=episode_order)
     if not picked:
-        return PlanData(mode="full_narration", strategy=strategy)
+        return PlanData(mode="full_narration", strategy=strategy, spine=spine)
 
-    count = len(picked)
+    roles = roles_for("full_narration", len(picked))
     timeline: list[TimelineSegment] = []
     texts: list[NarrationText] = []
     for index, scene in enumerate(picked):
@@ -52,7 +44,18 @@ def build_full(
                 narration_id=slot_id,
             )
         )
-        texts.append(NarrationText(id=slot_id, brief=_slot_brief(index, count, scene.score)))
+        role = roles[index]
+        texts.append(
+            NarrationText(
+                id=slot_id,
+                role=role,
+                brief=ROLE_BRIEFS[role],
+            )
+        )
     return PlanData(
-        mode="full_narration", timeline=timeline, narration_texts=texts, strategy=strategy
+        mode="full_narration",
+        timeline=timeline,
+        narration_texts=texts,
+        strategy=strategy,
+        spine=spine,
     )

@@ -18,6 +18,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from dramaclip.engines.llm_trace import set_prompt_key
 from dramaclip.engines.narration.pipeline import MODE_LABELS, RETIRED_MODES
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for, is_configured
 
@@ -113,6 +114,7 @@ def _ask_llm(settings: dict[str, str], genre: str, reasons: list[str]) -> list[d
         facts.append("-（高光理由缺失，仅凭题材判断）")
     client = client_for(settings, min_timeout_s=_RECOMMEND_TIMEOUT_S)
     try:
+        set_prompt_key("narration.mode_recommend")
         raw = client.chat_json(_SYSTEM, "\n".join(facts))
     except LlmUnavailable as exc:
         return _fallback([], f"LLM 不可用（{exc}）")

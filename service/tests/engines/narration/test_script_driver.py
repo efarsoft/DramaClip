@@ -22,7 +22,7 @@ _SETTINGS: dict[str, str] = {
     "llm.model": "test-model",
     "narration.style_id": "auto",
     "_project_name": "测试剧",
-    "_genre": "逆袭",
+    "_genre": "逆袭爽剧",
 }
 
 _VALID_PAYLOAD: dict[str, Any] = {
@@ -117,7 +117,7 @@ def test_resolve_run_style_auto_never_calls_llm(driver: Any) -> None:
     FakeLlmClient.queue = [{"style_id": "sweet", "reason": "甜宠互动密集"}]
     style = driver.resolve_run_style(dict(_SETTINGS), _EPISODES, log=_noop_log)
     assert FakeLlmClient.calls == [], "auto 风格选题已退役，一个请求都不该发"
-    assert style["style_id"] == "shuanggan", "_genre=逆袭 的静态映射底仍在"
+    assert style["style_id"] == "shuanggan", "_genre=逆袭爽剧 的静态映射底仍在"
 
 
 def test_resolve_run_style_manual_skips_llm(driver: Any) -> None:
@@ -132,7 +132,7 @@ def test_resolve_run_style_manual_skips_llm(driver: Any) -> None:
 def test_resolve_run_style_genre_mapping_is_the_floor(driver: Any) -> None:
     """未选风格时的通用底：题材静态映射（LLM 选题路径已退役，无降级可言）。"""
     style = driver.resolve_run_style(dict(_SETTINGS), _EPISODES, log=_noop_log)
-    assert style["style_id"] == "shuanggan", "_SETTINGS 的 _genre=逆袭 应映射爽感"
+    assert style["style_id"] == "shuanggan", "_SETTINGS 的 _genre=逆袭爽剧 应映射爽感"
 
 
 def test_resolve_run_style_unconfigured_skips_llm(driver: Any) -> None:

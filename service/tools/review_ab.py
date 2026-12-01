@@ -36,10 +36,10 @@ from dramaclip.engines.semantic.llm_client import (  # noqa: E402
     LlmUnavailable,
     redact_secrets,
 )
-from tools import copy_ab  # noqa: E402
-from tools import copy_ab_score as scoring  # noqa: E402
 from tools import review_ab_core as core  # noqa: E402
-from tools.copy_ab_core import Script  # noqa: E402
+from tools.prompt_eval import cli as copy_ab  # noqa: E402
+from tools.prompt_eval import score as scoring  # noqa: E402
+from tools.prompt_eval.core import Script  # noqa: E402
 
 SCORERS: tuple[str, ...] = ("current_batch", "current_single", "quoted", "staged")
 PASSES: tuple[str, ...] = ("hook", "middle", "ending", "whole")

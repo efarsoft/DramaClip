@@ -365,14 +365,28 @@ def test_retell_gate_rejects_with_typed_fixes_then_adopts(
     from dramaclip.engines.narration.retell import RetellReport
 
     fail = RetellReport(
-        retell="",
+        retell="她不动声色，但没说她是谁、想要什么",
+        answers={
+            "protagonist": "她",
+            "goal": "",
+            "transfer": "没有",
+            "unresolved": "她走了",
+        },
         confusions=[{"quote": "她不动声色", "issue": "persona_mix", "note": "谁？"}],
-        has_goal=False,
-        has_suspense=True,
         passed=False,
         reasons=["主角目标不明"],
+        goal_gap="她不动声色",
     )
-    ok = RetellReport(retell="主线清楚", passed=True, has_goal=True, has_suspense=True)
+    ok = RetellReport(
+        retell="主线清楚",
+        answers={
+            "protagonist": "她，新娘",
+            "goal": "保住婚礼",
+            "transfer": "没有",
+            "unresolved": "婚礼办不办",
+        },
+        passed=True,
+    )
     reports = iter([fail, ok])
     monkeypatch.setattr(
         flow_writer, "retell_check", lambda _t, _c: next(reports)
@@ -388,7 +402,11 @@ def test_retell_gate_rejects_with_typed_fixes_then_adopts(
         settings={"llm.model": "stub"},
     )
     assert script.segments
-    assert "开场三句内让观众明确主角想要什么" in llm.prompts[1]
+    assert "重写目标" in llm.prompts[1]
+    assert "谁、要什么、钱/物从谁到谁" in llm.prompts[1]
+    assert "主角目标缺口原句：「她不动声色」" in llm.prompts[1]
+    assert "观众闭卷复述" in llm.prompts[1]
+    assert "没说她是谁" in llm.prompts[1]
     assert "首次出现处点名身份" in llm.prompts[1]
     trace = json.loads((tmp_path / "trace.json").read_text(encoding="utf-8"))
     assert trace["attempts"][0]["rejected_by"] == "retell"

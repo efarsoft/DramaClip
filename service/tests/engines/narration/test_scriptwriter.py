@@ -227,7 +227,7 @@ def test_user_block_points_at_the_band_instead_of_canceling_it() -> None:
 
 def test_default_system_carries_both_layers() -> None:
     system = _system_sent()
-    assert "【解说基本功——逐条强制遵守】" in system, "缺基本功层"
+    assert "【解说基本功——写每一句时都成立】" in system, "缺基本功层"
     assert "输出推广解说剧本 JSON" in system, "缺结构层"
 
 
@@ -236,13 +236,13 @@ def test_structure_override_replaces_only_the_structure() -> None:
     system = _system_sent(**{"prompt.scriptwriter_system": "只回 JSON。"})
     assert system.startswith("只回 JSON。")
     assert "输出推广解说剧本 JSON" not in system, "结构覆盖应只换结构层"
-    assert "【解说基本功——逐条强制遵守】" in system
+    assert "【解说基本功——写每一句时都成立】" in system
 
 
 def test_floor_override_replaces_the_floor() -> None:
     """改基本功层必须真的换掉底线，而不是只换个标题、原文照旧跟在后面。"""
     system = _system_sent(
-        **{"prompt.scriptwriter_fundamentals": "【解说基本功——逐条强制遵守】\n只准写短句。"}
+        **{"prompt.scriptwriter_fundamentals": "【解说基本功——写每一句时都成立】\n只准写短句。"}
     )
     assert "只准写短句。" in system
     assert "悬念管理" not in system
@@ -251,7 +251,7 @@ def test_floor_override_replaces_the_floor() -> None:
 def test_saving_the_default_floor_verbatim_does_not_duplicate_it() -> None:
     """界面上「原样存回默认」是最常见的误操作：正文重复会让模型看到两份互相矛盾的底线。"""
     system = _system_sent(**{"prompt.scriptwriter_fundamentals": scriptwriter.FUNDAMENTALS})
-    for token in ("【解说基本功——逐条强制遵守】", "人称二选一", "文风标杆"):
+    for token in ("【解说基本功——写每一句时都成立】", "人称二选一", "文风标杆"):
         assert system.count(token) == 1, token
 
 

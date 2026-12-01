@@ -13,9 +13,9 @@ import pytest
 
 from dramaclip.engines.narration import scriptwriter
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
-from tools import copy_ab as cli
-from tools import copy_ab_core as ab
-from tools import copy_ab_score as scoring
+from tools.prompt_eval import cli
+from tools.prompt_eval import core as ab
+from tools.prompt_eval import score as scoring
 
 
 def _script(
@@ -25,7 +25,7 @@ def _script(
 
 
 def _sample(sample_id: str) -> ab.Sample:
-    return ab.Sample(sample_id, "剧名", "复仇", ("e1",), (1,), "角度", "切入角度：…", (1,))
+    return ab.Sample(sample_id, "剧名", "复仇虐渣", ("e1",), (1,), "角度", "切入角度：…", (1,))
 
 
 # ── 试验变量 ──
@@ -54,7 +54,7 @@ def test_variant_settings_only_adds_override_for_b() -> None:
     assert settings_b[ab.FUNDAMENTALS_KEY] == ab.variant_b_fundamentals()
     for settings in (settings_a, settings_b):
         assert settings["_project_name"] == "剧名"
-        assert settings["_genre"] == "复仇"
+        assert settings["_genre"] == "复仇虐渣"
         assert settings["_style_directives"] == ""
         assert settings["narration.flow_style"] == "0"
     assert base["narration.flow_style"] == "1"  # 入参不被改动

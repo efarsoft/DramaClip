@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dramaclip.engines import llm_prompts  # noqa: E402
+from dramaclip.engines import genre_taxonomy, llm_prompts  # noqa: E402
 from dramaclip.engines.narration import scriptwriter, titles  # noqa: E402
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -34,7 +34,7 @@ def render() -> str:
         f"- `{spec.key}`　{spec.title}：{spec.description}" for spec in llm_prompts.SPECS
     )
     genre_rows = "\n".join(
-        f"| {genre} | {text} |" for genre, text in scriptwriter.GENRE_EMPHASIS.items()
+        f"| {spec.name} | {spec.emphasis} |" for spec in genre_taxonomy.GENRE_SPECS
     )
     parts = [
         _HEADER,

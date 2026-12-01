@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines import llm_prompts
-from dramaclip.engines.llm_trace import dump_trace
+from dramaclip.engines.llm_trace import dump_trace, set_prompt_key
 from dramaclip.engines.semantic.llm_client import client_for
 
 TITLES_LLM_TIMEOUT_S = 120.0  # 一条方案解说全文进、8 条标题出：与选题/金句同量级
@@ -118,6 +118,7 @@ def generate(
             "禁止编造具体桥段与台词。\n影片信息：\n" + (project_brief or "")
             + visual_block
         )
+    set_prompt_key("prompt.titles_system")
     data = client.chat_json(system, user, temperature=0.75)
     raw = data.get("titles", []) if isinstance(data, dict) else []
     candidates = [

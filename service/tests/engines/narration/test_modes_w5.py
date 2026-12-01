@@ -36,6 +36,19 @@ def test_cross_alternates_original_and_narration() -> None:
     assert ids == [f"cross-{i + 1}" for i in range(narration_count)]
 
 
+def test_cross_slots_carry_narrative_roles() -> None:
+    """交叉槽不再只做通用串联：首屏定人、中段推进、末尾留悬念/CTA。"""
+    plan = build_cross(stamp([(1, "ep1", _scenes())]), _STRATEGY)
+    roles = [text.role for text in plan.narration_texts]
+    assert roles[0] == "身份与目标"
+    assert roles[-1] == "收尾引导"
+    assert "悬念" in roles
+    assert all(role for role in roles), roles
+    first, ending = plan.narration_texts[0], plan.narration_texts[-1]
+    assert "先说清谁是主角" in first.brief
+    assert "三段式" in ending.brief, "收尾仍用原 CTA 契约，不叠同义职责"
+
+
 def test_cross_ending_brief_requires_three_part_cta() -> None:
     """7.4：收尾槽 brief 升级三段式——锚点词+新缺口/损失+免费口径行动引导。
 

@@ -4,7 +4,7 @@
 独立打分一次只看一篇，从根上没有位置可比；代价是绝对分比两两比较粗——所以先量它自己
 稳不稳（同一篇打两次一不一致）、两个模型对同一批稿子有没有共识，再决定能不能当尺子。
 
-本模块只放打分协议与统计；调用模型、落盘、并发都在 tools/copy_ab.py（经 run_scores 接入）。
+本模块只放打分协议与统计；调用模型、落盘、并发都在 tools/prompt_eval/cli.py（经 run_scores 接入）。
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from dramaclip.engines.semantic.llm_client import LlmClient, redact_secrets
-from tools.copy_ab_core import VARIANT_A, VARIANT_B, Script, plain_density, quote_found
+from tools.prompt_eval.core import VARIANT_A, VARIANT_B, Script, plain_density, quote_found
 
 SCORE_SYSTEM = (
     "你是刷短视频的普通观众，没看过这部剧。下面是一篇短剧解说视频的文字稿。"
@@ -321,7 +321,7 @@ def render_score_report(
 
 
 # ---------------------------------------------------------------------------
-# 接入（并发与落盘由 tools/copy_ab.py 的通用并发器提供）
+# 接入（并发与落盘由 tools/prompt_eval/cli.py 的通用并发器提供）
 # ---------------------------------------------------------------------------
 
 Item = tuple[Script, int]
@@ -333,7 +333,7 @@ def register_commands(
     score_cmd: Callable[[Any], int],
     score_report_cmd: Callable[[Any], int],
 ) -> None:
-    """把 score / score-report 两个子命令挂到主解析器上（实参在 tools/copy_ab.py）。"""
+    """把 score / score-report 两个子命令挂到主解析器上（实参在 tools/prompt_eval/cli.py）。"""
     pc = sub.add_parser("score", help="独立打分：每篇单独打 1–10 分（没有位置问题）")
     add_db(pc)
     pc.add_argument("--run", required=True, help="运行目录")

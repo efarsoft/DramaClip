@@ -916,3 +916,44 @@ def test_stage_timings_reach_the_log_panel(
     timing = [line for line in logs if "阶段耗时" in line]
     assert timing, f"日志面板没有阶段耗时行：{logs[-6:]}"
     assert any("语义层" in line for line in timing), "六段里语义层必须在账"
+
+
+def test_cancel_receipt_is_honest(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """P2-5：analysis.cancel 回执诚实——已终态/不可中断如实说，不谎报已取消。"""
+    # 回执测试只需要 job_store + cancel_events：不建项目、不触分析链
+    harness = Harness(
+        memory_db, tmp_path / "work", FakeTranscriber(), data_dir=tmp_path
+    )
+    context = harness.context
+
+    # 任务不存在 → RPC 错误（-32201）
+    response = harness.router.dispatch(
+        RpcRequest(id="c1", method="analysis.cancel", params={"job_id": "nope"})
+    )
+    assert response.error is not None
+    assert response.error.code == -32201
+
+    # 已终态 → cancelling=False
+    done_job = context.job_store.create("analysis")
+    context.job_store.mark_completed(done_job)
+    receipt = harness.rpc("analysis.cancel", {"job_id": done_job})
+    assert receipt["cancelling"] is False
+
+    # 在跑但无取消事件（不可中断）→ cancelling=False + 原因
+    bare_job = context.job_store.create("analysis")
+    context.job_store.mark_running(bare_job)
+    receipt = harness.rpc("analysis.cancel", {"job_id": bare_job})
+    assert receipt["cancelling"] is False
+    assert "不可中断" in receipt["reason"]
+
+    # 有取消事件 → cancelling=True，事件被置位
+    import threading
+
+    live_job = context.job_store.create("analysis")
+    event = threading.Event()
+    context.cancel_events[live_job] = event
+    receipt = harness.rpc("analysis.cancel", {"job_id": live_job})
+    assert receipt["cancelling"] is True
+    assert event.is_set()

@@ -9,6 +9,7 @@ engines/narration/mode_vocab.py（flows 与 api 同向引入，不再有惰性�
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,7 +34,7 @@ from dramaclip.engines.narration.mode_vocab import (
     _NO_TTS_MODES,
     _SCRIPT_DRIVEN_MODES,
 )
-from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration.models import PlanData, StorySpine
 from dramaclip.engines.narration.plan_inputs import (
     audio_of,
     parse_beats,
@@ -129,6 +130,65 @@ def _collect_prior_texts(context: AppContext, project_id: str, *, limit: int = 3
     return texts
 
 
+_REWRITE_PUNCT = re.compile(r"[\s，。！？、：；…—“”‘’（）()·,.:;!?\"']+")
+
+
+def _norm_slot(text: str) -> str:
+    return _REWRITE_PUNCT.sub("", str(text or ""))
+
+
+def _rewrite_target_ids(plan: PlanData, report: Any) -> list[str]:
+    """把复述缺口落成具体槽位：只重写这些槽，最多三槽。
+
+    缺口句优先按原文定位；没有原句可定位时按槽位角色兜底（目标→身份槽，
+    悬念→悬念槽/倒二槽）。一处也定位不到说明这条稿的病因在选题（取材/
+    脊柱），重写只会换措辞——返回空表，调用方回选题、不付重写钱。
+    """
+    texts = plan.narration_texts
+    ids: list[str] = []
+
+    def add(slot_id: str) -> None:
+        if slot_id and slot_id not in ids:
+            ids.append(slot_id)
+
+    def by_quote(quote: str) -> bool:
+        quote_norm = _norm_slot(quote)
+        if not quote_norm:
+            return False
+        for text in texts:
+            if quote_norm in _norm_slot(text.text):
+                add(text.id)
+                return True
+        return False
+
+    def by_role(role: str, fallback_index: int) -> None:
+        for text in texts:
+            if text.role == role:
+                add(text.id)
+                return
+        if texts:
+            add(texts[fallback_index if fallback_index >= -len(texts) else 0].id)
+
+    goal_missing = not report.answer("goal")
+    suspense_missing = not report.answer("unresolved")
+    if goal_missing:
+        if report.goal_gap:
+            by_quote(report.goal_gap)
+        if not ids:
+            by_role("身份与目标", 0)
+    if suspense_missing:
+        located = by_quote(report.suspense_gap) if report.suspense_gap else False
+        if not located:
+            by_role("悬念", -2)
+    for confusion in report.confusions:
+        by_quote(str(confusion.get("quote") or ""))
+        if len(ids) >= 3:
+            break
+    if not ids and len(texts) == 1:
+        add(texts[0].id)
+    return ids[:3]
+
+
 def _rewrite_copy_until_retellable(
     context: AppContext,
     plan: PlanData,
@@ -160,6 +220,12 @@ def _rewrite_copy_until_retellable(
         for c in first_report.confusions[:4]
     ]
     notes.extend(first_report.reasons)
+    target_ids = _rewrite_target_ids(plan, first_report)
+    if not target_ids:
+        context.notifier.log(
+            "warning", "复述缺口无法定位到任一槽位，回选题，不付重写钱"
+        )
+        return plan
     # 评分器六维诊断并流（2026-10-20 审计①）：两个 LLM 各看一半——复述抓
     # 「听不懂」，评分抓「不吸引」（节奏/钩子/CTA）；只喂复述卡点会把可读但
     # 平的稿放行。单稿调用只在本分支发生（初稿不达标才评），不是每条方案付费。
@@ -182,6 +248,7 @@ def _rewrite_copy_until_retellable(
             angle_block=angle_block,
             trace_dir=trace_dir,
             rewrite_notes=feedback,
+            target_ids=target_ids,
         )
     except Exception as exc:  # noqa: BLE001 - 重写失败保留原稿，不阻塞出片
         context.notifier.log("warning", f"重写失败保留原稿：{str(exc)[:120]}")
@@ -308,6 +375,7 @@ class _Variant:
     episode_numbers: list[int]
     angle_block: str
     arc: str = ""
+    spine: StorySpine | None = None
 
 
 def _slot_label(variant: _Variant, index: int) -> str:
@@ -438,17 +506,11 @@ def _angle_variants(
                 else angles.prompt_block(brief, include_style=include_style, mode=mode)
             ),
             arc=brief.arc,
+            spine=brief.spine,
         )
         for brief in briefs
     ]
 
-
-def _card_hint(cards: list[dict[str, str]], position: int) -> str:
-    """策略卡 → 注入文案链的一行提示；越界（变体数多于卡数）给空串。"""
-    if 0 <= position < len(cards):
-        card = cards[position]
-        return f"{card['name']}——{card['hint']}"
-    return ""
 
 # ---------------------------------------------------------------------------
 # 装配与设置（②-3 下沉）：api 主循环的任务级注入、集原料收集与真名映射。

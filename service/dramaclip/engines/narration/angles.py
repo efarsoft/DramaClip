@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -10,8 +11,9 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from dramaclip.engines import llm_prompts
-from dramaclip.engines.llm_trace import dump_trace, trace_path
+from dramaclip.engines.llm_trace import dump_trace, set_prompt_key, trace_path
 from dramaclip.engines.narration import scriptwriter, story_arc
+from dramaclip.engines.narration.models import StorySpine
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
 
 ANGLE_LLM_TIMEOUT_S = 240.0  # 与成稿同量级：要读完整剧摘录再给 K 条角度
@@ -19,51 +21,80 @@ _ATTEMPTS = 2
 _MAX_NAME_CHARS = 12
 _MAX_REASON_CHARS = 60
 _MAX_HOOK_CHARS = 40
+_MAX_SPINE_CHARS = 120
+_SPINE_REQUIRED = ("protagonist", "goal", "counterpart", "cliffhanger")
+_PUNCT_RE = re.compile(r"[\s，。！？、：；…—“”‘’（）()·,.:;!?\"']+")
 
 _SYSTEM_PROMPT = (
-    "你是短剧切片分销的选题操盘手。下面给出一部剧的跨集台词转写与一个出片模式，"
-    "为这个模式选出若干条**卖点互异**的取材角度：每条切进这部剧的不同一条线"
-    "（不同的人物关系、不同的反转、不同的爽点类型），而不是把同一段剧情换个说法。"
-    "每条角度都要能撑起一条「看完还想点全集」的推广片，禁止只够十五秒空钩的碎切片。\n"
+    "【身份】\n"
+    "你是短剧切片分销的选题操盘手：判断这部剧能切出哪几条互不相同的片。\n"
+    "【任务】\n"
+    "下面给出一部剧的跨集台词转写与一个出片模式，为这个模式选出若干条**卖点互异**的"
+    "取材角度：每条切进这部剧的不同一条线（不同的人物关系、不同的反转、不同的爽点类型），"
+    "而不是把同一段剧情换个说法。每条角度都要能撑起一条「看完还想点全集」的推广片，"
+    "禁止只够十五秒空钩的碎切片。\n"
+    "【叙事母题】\n"
     "每条角度还要指定一条叙事母题（arc 字段）——这段故事按哪种骨架讲：\n"
     f"{story_arc.menu_line()}。\n"
     "母题按角度最吃哪个引擎来挑（人物反差选先扬后揭、憋屈蓄力选蓄力爆发、"
     "死局解谜选层层揭皮…），同一批角度的母题尽量不重复。\n"
+    "【输出】\n"
     '只输出 JSON：{"angles": [{"name": "角度名", "reason": "为什么这条角度值得单出一条片",'
-    ' "hook": "这条片的开场钩子首句", "arc": "母题id", "episode_numbers": [集号整数]}]}，'
-    "不要其他文字。\n"
-    f"硬性要求：角度名互不相同且各不超过 {_MAX_NAME_CHARS} 字；"
-    f"reason 不超过 {_MAX_REASON_CHARS} 字、hook 不超过 {_MAX_HOOK_CHARS} 字；"
-    "arc 必须是上面列出的母题 id 之一；"
-    "hook 必须含具体反差事实（身份/生死/数字/当众打脸），禁止「他竟然…」式空钩；"
-    "hook 的下笔角度要服合所选母题的开场（先扬后揭的钩子抛的是风光、蓄力爆发的"
-    "钩子抛的是当众羞辱、爆点回环的钩子抛的是最炸一瞬）；"
-    "各条角度的取材集尽量不重叠——共用素材越多，两条片就越像同一部片；"
-    "每个角度必须绑定具体的人物关系与一个明确的反转/爽点事件，禁止「逆袭人生」这类空泛概括；"
-    "优先挖掘跨集因果链（前集埋线→后集爆发），单集内讲不完的爽点最值得单出一条片；"
-    "取材集应够把冲突链讲完，不要只给开场两集；"
-    "取材集必须覆盖所选母题骨架的关键拍：先扬后揭要含巅峰一幕与辛酸事件所在的集、"
+    ' "hook": "这条片的开场钩子首句", "arc": "母题id", "episode_numbers": [集号整数],'
+    ' "spine": {"protagonist": "主角名字+身份+和谁什么关系",'
+    ' "goal": "这一条里他具体要办成/保住什么", "counterpart": "谁挡他+两人关系",'
+    ' "transaction": "谁给谁什么/多少/条件；没有就写没有",'
+    ' "turn": "哪一刻身份或选择翻了", "cliffhanger": "结尾卡在哪个未决动作",'
+    ' "cast": ["这条片里出场的人物名字或稳定称呼，至少 2 个"],'
+    ' "evidence": ["从转写一字不差摘录的 2 句支撑台词"]}}]}，不要其他文字。\n'
+    "【硬约束（解析器会校验）】\n"
+    f"- 角度名互不相同，各不超过 {_MAX_NAME_CHARS} 字；\n"
+    f"- reason 不超过 {_MAX_REASON_CHARS} 字，hook 不超过 {_MAX_HOOK_CHARS} 字；\n"
+    "- arc 必须是上面列出的母题 id 之一；\n"
+    "- spine 六项都不得为空；transaction/turn 确无内容写「没有」；cast 至少 2 个，"
+    "每个名字/称呼必须能在给定转写里找到；evidence 至少 2 句，"
+    "必须能在给定转写里一字不差找到——引文对不上，这条角度直接重掷。\n"
+    "【选题质量（决定这条片成不成立）】\n"
+    "- hook 必须含具体反差事实（身份/生死/数字/当众打脸），禁止「他竟然…」式空钩；"
+    "hook 的下笔角度要符合所选母题的开场（先扬后揭的钩子抛风光、蓄力爆发的钩子抛当众羞辱、"
+    "爆点回环的钩子抛最炸一瞬）；\n"
+    "- 每个角度必须绑定具体的人物关系与一个明确的反转/爽点事件，禁止「逆袭人生」这类空泛概括；\n"
+    "- 主角必须是主动方：spine.goal 写他这一条里主动要做成/保住的事；"
+    "如果整条只有别人逼他、他全程没有选择或反击，这条角度不成立，换线；\n"
+    "- 各条角度的取材集尽量不重叠——共用素材越多，两条片就越像同一部片；\n"
+    "- 优先挖掘跨集因果链（前集埋线→后集爆发），单集内讲不完的爽点最值得单出一条片；\n"
+    "- 取材集应够把冲突链讲完，不要只给开场两集；\n"
+    "- 取材集必须覆盖所选母题骨架的关键拍：先扬后揭要含巅峰一幕与辛酸事件所在的集、"
     "逼近死线要含死线成立与压哨一幕所在的集、爆点回环要含最炸一幕所在的集、"
-    "层层揭皮要含每层翻面所在的集——母题的开场拍与结尾拍都要有集可锚，"
-    "锚不到的骨架等于没给；"
-    "角度、理由与钩子只能来自给定转写，禁止编造转写之外的事件。"
+    "层层揭皮要含每层翻面所在的集——母题的开场拍与结尾拍都要有集可锚，锚不到的骨架等于没给；\n"
+    "- 角度、理由与钩子只能来自给定转写，禁止编造转写之外的事件。\n"
+    "【交稿前自检】\n"
+    "- 任取两条角度，能不能一句话说出它们的区别？说不出就是在换说法，换线重选；\n"
+    "- 每条 hook 里有没有一个具体的身份、数字或事件？"
 )
 
 # 零文案模式（raw_clip/字幕金句流）专用：没有旁白槽位，母题/钩子/
 # 句式规则无处落地——选题只干一件不可替代的事：挑跨集冲突链并命名（2026-10-20，
 # 业主否掉单集锚定：吸引力在跨集因果链）。提示词不付母题菜单与文案约束的成本。
 _REEL_SYSTEM_PROMPT = (
-    "你是短剧切片分销的选题操盘手。下面给出一部剧的跨集台词转写、每集冲突档案"
-    "与一个零解说出片模式，为它选出若干条**卖点互异**的跨集冲突链取材方案："
-    "每条绑定一条完整故事线（前集埋线→后集爆发的因果链），而不是把同一段剧情"
-    "换个说法。\n"
+    "【身份】\n"
+    "你是短剧切片分销的选题操盘手：判断这部剧能切出哪几条互不相同的跨集冲突链。\n"
+    "【任务】\n"
+    "下面给出一部剧的跨集台词转写、每集冲突档案与一个零解说出片模式，"
+    "为它选出若干条**卖点互异**的取材方案：每条绑定一条完整故事线（前集埋线→后集爆发的因果链），"
+    "而不是把同一段剧情换个说法。\n"
+    "【输出】\n"
     '只输出 JSON：{"angles": [{"name": "方案名", "reason": "为什么值得单出一条片",'
     ' "episode_numbers": [集号整数]}]}，不要其他文字。\n'
-    "硬性要求：方案名互不相同且各不超过 12 字；reason 不超过 60 字；"
-    "每条方案的 episode_numbers 必须覆盖该故事线的全部关键集（从埋线到反转），"
-    "鼓励跨集组合——单集出片讲不完一条因果链；"
-    "各条方案的取材集尽量不重叠；"
-    "方案名与理由只能来自给定转写，禁止编造。"
+    "【硬约束（解析器会校验）】\n"
+    "- 方案名互不相同，各不超过 12 字；reason 不超过 60 字。\n"
+    "【选题质量（决定这条片成不成立）】\n"
+    "- 每条方案的 episode_numbers 必须覆盖该故事线的全部关键集（从埋线到反转），"
+    "鼓励跨集组合——单集出片讲不完一条因果链；\n"
+    "- 各条方案的取材集尽量不重叠；\n"
+    "- 方案名与理由只能来自给定转写，禁止编造。\n"
+    "【交稿前自检】\n"
+    "- 任取两条方案，能不能一句话说出它们讲的是不同的故事线？"
 )
 
 
@@ -75,6 +106,7 @@ class AngleBrief(BaseModel):
     reason: str
     hook: str = ""  # 零文案选线（zero_copy）无钩子：没有旁白去念它
     arc: str = ""
+    spine: StorySpine | None = None  # 零文案模式无文案，不强制；解说链必填
     episode_numbers: list[int]
 
 
@@ -105,13 +137,59 @@ def prompt_block(
             "\n（本模式画面顺序已按剧集时间序定死，母题骨架落在详略与钩子上——"
             "「放开头」类的画面重排不执行，把最风光的内容写得更浓就是落点。）"
         )
+    spine_block = ""
+    if brief.spine is not None:
+        spine = brief.spine
+        spine_block = (
+            "\n故事脊柱（全篇事实以这里为准，措辞自由，不许改事实）："
+            f"\n- 主角：{spine.protagonist}"
+            f"\n- 他要什么：{spine.goal}"
+            f"\n- 对手与关系：{spine.counterpart}"
+            f"\n- 钱/物交易：{spine.transaction}"
+            f"\n- 反转：{spine.turn}"
+            f"\n- 结尾悬念：{spine.cliffhanger}"
+            f"\n- 人物表（统一称呼）：{'、'.join(spine.cast) or '未提供'}"
+        )
     return (
         f"\n本条片的取材角度：{brief.name}"
         f"\n这条角度为什么成立：{brief.reason}"
         f"\n开场钩子首句（第一个槽位据此下笔，可改写措辞但不得换卖点）：{brief.hook}"
+        + spine_block
         + arc_block
     )
 
+
+def _norm(text: str) -> str:
+    return _PUNCT_RE.sub("", text)
+
+
+def _validate_spine(spine: StorySpine, transcript: str) -> None:
+    """脊柱不是文案：只核对「事实齐全 + 引文真的来自转写」。
+
+    引文是防编造的硬证据。允许模型把转写里的标点/换行改写，不允许换词；
+    对不上的角度在选题期就重掷，比写完整篇再复述失败便宜得多。
+    """
+    for key in _SPINE_REQUIRED:
+        value = str(getattr(spine, key) or "").strip()
+        if not value or value == "没有":
+            raise ValueError(f"spine.{key} 为空：这条角度没有主动目标或不完整，换线")
+        if len(value) > _MAX_SPINE_CHARS:
+            raise ValueError(f"spine.{key} 超过 {_MAX_SPINE_CHARS} 字")
+    cast = [name.strip() for name in spine.cast if name.strip()]
+    if len(cast) < 2:
+        raise ValueError("spine.cast 至少 2 人：主角、对手/关键人要先定称呼")
+    transcript_norm = _norm(transcript)
+    invented = [name for name in cast if _norm(name) not in transcript_norm]
+    if invented:
+        raise ValueError(f"spine.cast 有名字不在转写里：{invented[0]!r}——不许给角色起新名")
+    if len(spine.evidence) < 2:
+        raise ValueError("spine.evidence 至少 2 句：事实要指回转写")
+    missing = [quote for quote in spine.evidence if _norm(quote) not in transcript_norm]
+    if missing:
+        raise ValueError(
+            f"spine.evidence 有 {len(missing)} 句不在转写原文里：{missing[0][:40]!r}"
+            "——必须一字不差摘录，不能概括或编造"
+        )
 
 def _sanitize(
     raw: Any,
@@ -120,6 +198,7 @@ def _sanitize(
     known_numbers: set[int],
     excluded: list[str],
     zero_copy: bool = False,
+    transcript: str = "",
 ) -> list[AngleBrief]:
     """逐条验收；任何一条不合格即整批不合格（重试或抛），绝不拿残缺的凑够 K 条。
     """
@@ -151,6 +230,8 @@ def _sanitize(
             raise ValueError(
                 f"角度「{name}」的母题不认识：{arc!r}（必须从母题菜单里选）"
             )
+        if not zero_copy and candidate.spine is None:
+            raise ValueError(f"角度「{name}」没有 spine：先定主角目标再写文案")
         if len(name) > _MAX_NAME_CHARS:
             raise ValueError(f"角度名超出长度上限（{_MAX_NAME_CHARS} 字）：{name}")
         if len(reason) > _MAX_REASON_CHARS:
@@ -166,6 +247,8 @@ def _sanitize(
         unknown = [number for number in numbers if number not in known_numbers]
         if unknown:
             raise ValueError(f"角度「{name}」取材集不存在：{unknown}")
+        if not zero_copy and candidate.spine is not None:
+            _validate_spine(candidate.spine, transcript)
         arc_seen[arc] = arc_seen.get(arc, 0) + 1
         if not zero_copy and arc_seen[arc] > 2:
             # 批内同母题超过一半：prompt 承诺「母题尽量不重复」——母题轮换本身是
@@ -181,6 +264,7 @@ def _sanitize(
                 reason=reason,
                 hook=hook,
                 arc="" if zero_copy else arc,
+                spine=None if zero_copy else candidate.spine,
                 episode_numbers=numbers,
             )
         )
@@ -290,6 +374,7 @@ def select_angles(
             system = llm_prompts.system_override(settings, "prompt.angles_system") or (
                 _REEL_SYSTEM_PROMPT if zero_copy else _SYSTEM_PROMPT
             )
+            set_prompt_key("prompt.angles_system")
             raw = llm.chat_json(system, user_prompt)
             briefs = _sanitize(
                 raw,
@@ -297,6 +382,7 @@ def select_angles(
                 known_numbers=known_numbers,
                 excluded=excluded,
                 zero_copy=zero_copy,
+                transcript=transcript,
             )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
             attempts.append({"error": f"{type(exc).__name__}: {exc}"})

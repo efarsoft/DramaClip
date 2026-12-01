@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from dramaclip.engines.analysis.models import AsrSegment, SceneInfo
-from dramaclip.engines.llm_trace import dump_trace
+from dramaclip.engines.llm_trace import dump_trace, set_prompt_key
 from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable
 from dramaclip.engines.semantic.models import ConflictScore
 
@@ -79,6 +79,7 @@ def _score_with_llm(
     ]
     system = system_prompt or _SYSTEM_PROMPT
     user = json.dumps(user_payload, ensure_ascii=False)
+    set_prompt_key("prompt.conflict_system")
     raw = client.chat_json(system, user)
     if not isinstance(raw, list):
         raise LlmUnavailable("冲突打分返回不是数组")

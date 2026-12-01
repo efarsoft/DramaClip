@@ -79,7 +79,7 @@ def _project_with_analysis(memory_db: sqlite3.Connection, tmp_path: Path) -> str
                     {"start": 30, "end": 40, "score": 8.0, "reason": "龙王觉醒反杀"},
                 ]
             ),
-            genre="逆袭",
+            genre="逆袭爽剧",
         )
     return project_id
 
@@ -123,7 +123,7 @@ def test_llm_recommendation_cached_until_refresh(
         "cross_narration",
         "full_narration",
     ]
-    assert first["genre"] == "逆袭"
+    assert first["genre"] == "逆袭爽剧"
 
     cached = projects_repo.get_settings(memory_db, project_id)["mode_recommendation"]
     assert cached == first, "推荐必须随项目落缓存"
@@ -143,7 +143,7 @@ def test_prompt_carries_genre_and_highlight_reasons(
     fake_llm.reply = {"modes": []}
     _recommend(memory_db, project_id, _LLM_SETTINGS, refresh=False)
     user = fake_llm.instances[0].last_user
-    assert "逆袭" in user and "顶罪受辱" in user, "推荐依据必须真喂给 LLM"
+    assert "逆袭爽剧" in user and "顶罪受辱" in user, "推荐依据必须真喂给 LLM"
 
 
 def test_invalid_modes_filtered_and_padded(
@@ -255,7 +255,7 @@ def test_cached_recommendation_with_retired_mode_is_purified_and_rewritten(
                     {"mode": "highlight_cut", "reason": "退役残留"},
                     {"mode": "dialogue_narration", "reason": "叙事"},
                 ],
-                "genre": "逆袭",
+                "genre": "逆袭爽剧",
                 "at": 1,
             }
         },

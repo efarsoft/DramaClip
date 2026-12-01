@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext, llm_trace_dir
+from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import mode_recommend, variant_scoring
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration import styles as styles_lib
@@ -398,6 +399,7 @@ def _fit_rewriter(settings: dict[str, str]) -> Callable[[str, int], str | None] 
             "重复与次要细节，不得新增剧情，不得改口吻。\n"
             f"原文：{text}"
         )
+        llm_trace.set_prompt_key("narration.fit_rewrite")
         result = client.chat_json(system, user)
         if not (isinstance(result, dict) and str(result.get("text") or "").strip()):
             # 带格式强化重问一次：收短是保段最后一道闸，格式手滑不该直接升级成弃段。

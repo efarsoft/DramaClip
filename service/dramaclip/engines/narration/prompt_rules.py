@@ -3,7 +3,7 @@ RULE_TEXTS: dict[str, str] = {
     'no_same_ending_adjacent': '相邻段禁止同款收尾',
     'adjacent_episode_jump': '换集优先取相邻集，大跨度跳集只许跳往确有关键爆点的集，且前集段尾必须把跨集因果说破，禁止无因果跳切；',
     'hook_concrete_contrast': 'hook 必须含一个具体反差事实（身份/生死/数字），禁「他竟然…」式空泛悬念；',
-    'question_ending_cap': '全稿以问号收尾的段至多两个，相邻段禁止同款收尾；',
+    'question_ending_cap': '全稿以问号收尾的段至多两个。',
     'core_motif_cap': '核心意象（数字+物件，如两千斤玄铁锅）全稿至多完整点名两次，再提只讲它带来的新后果。',
     'info_gain': '每段都要让信息、关系或风险真的变化，无变化的段删掉或合并；',
     'body_sensation_sparse': '每三到四段落一个人物的体感或心理瞬间（「脸上发烫」「攥紧了指节」式——用身体写内心，禁直呼「愤怒/悲伤」这类情绪名词）',
@@ -23,6 +23,12 @@ RULE_TEXTS: dict[str, str] = {
     'lines_cover_all_slots': 'lines 必须覆盖全部槽位 id；',
     'slot_contract': '文案必须完成该槽位的「要做的事」，不得答非所问；',
 }
+
+
+#: 不进生成提示词、由确定性后处理直接修的规则；审查仍保留作兜底。
+#: 数字中文化在 scriptwriter / copywriter / flow_writer / pipeline 四处收口，
+#: 再让模型「记得写中文」只会白占注意力，也挡不住它偶尔写成阿拉伯数字。
+DETERMINISTIC_RULES: frozenset[str] = frozenset({"numerals_cn"})
 
 
 # 行帽句注册（v0.2.5 5.1）：生产句（copywriter._structure_prompt）与审查引用

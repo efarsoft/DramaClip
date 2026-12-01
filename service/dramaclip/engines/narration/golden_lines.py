@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 
+from dramaclip.engines.llm_trace import set_prompt_key
 from dramaclip.engines.semantic.llm_client import (
     LlmClient,
     LlmUnavailable,
@@ -54,6 +55,7 @@ def pick_golden_lines(
     )
     # LlmUnavailable 不在此吞：上抛由 pick_for_material 包装成带原因的
     # ValueError（无兜底裁决 2026-10-08——静默转 None 会丢失失败原因）
+    set_prompt_key("narration.golden_lines")
     raw = llm.chat_json(_PROMPT, numbered, temperature=0.75)
     ids = raw.get("ids") if isinstance(raw, dict) else None
     if not isinstance(ids, list):

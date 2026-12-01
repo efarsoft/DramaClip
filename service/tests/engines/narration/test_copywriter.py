@@ -10,8 +10,9 @@ import pytest
 
 from dramaclip.engines.analysis.models import AsrSegment
 from dramaclip.engines.narration import casting, copywriter
-from dramaclip.engines.narration.models import StrategySpec
+from dramaclip.engines.narration.models import StorySpine, StrategySpec
 from dramaclip.engines.narration.modes_w8 import build_full
+from dramaclip.engines.narration.story_contract import bind_contract
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
 from dramaclip.engines.semantic.models import ConflictScore
 from tests.llm_stub import patch_client_for
@@ -21,7 +22,7 @@ _SETTINGS = {
     "llm.api_key": "sk-test",
     "llm.model": "test-model",
     "_project_name": "透视眼",
-    "_genre": "复仇",
+    "_genre": "复仇虐渣",
     "_style_directives": "强节奏，多用短句砸爽点",
 }
 
@@ -114,14 +115,103 @@ def test_prompt_carries_slot_brief_and_local_transcript(llm: Any) -> None:
         _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
     )
     prompt = llm.calls[0]
-    assert "透视眼" in prompt and "复仇" in prompt
+    assert "透视眼" in prompt and "复仇虐渣" in prompt
     assert "强节奏" in prompt, "口味层指令未注入"
     assert "模式：全片解说" in prompt, "模式标签未进 prompt"
     block = prompt.split("[full-2]")[1].split("[full-3]")[0]
-    assert "要做的事：" in block and "高潮" in block, "槽位职责未随本槽进 prompt"
+    assert "要做的事：" in block and "角色：压力" in block, "槽位角色与职责须随本槽进 prompt"
     assert "画面区间：12.0-22.0s" in block, "区间必须取自配对画面段"
     assert "第 1 幕的原话" in block, "台词必须落在自己区间的槽位下"
     assert "第 0 幕的原话" not in block and "第 2 幕的原话" not in block, "槽位之间不许串台词"
+
+
+def test_partial_rewrite_asks_only_for_target_slots() -> None:
+    """局部重写的输出契约只含目标槽：别再让模型回全稿，白烧 completion。"""
+    system, _user = copywriter.build_copy_request(
+        _plan(),
+        _MATERIAL,
+        _SETTINGS,
+        mode_label=_MODE_LABEL,
+        angle_block="",
+        target_ids={"full-2"},
+    )
+    assert "只写下面标记「重写本槽」的槽位" in system
+    assert "一个不少、一个不多" in system
+    assert "为每个槽位各写一条解说文案" not in system
+
+
+def test_prompt_states_the_hard_char_budget(llm: Any) -> None:
+    """带 char_budget 的槽位必须在槽头写死字数，不能只藏在 brief 的软话里。"""
+    plan = _plan()
+    plan.narration_texts[0].char_budget = 30
+    llm.queue = [_lines()]
+    copywriter.write_plan_copy(
+        plan, _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+    assert "本槽硬上限 30 字，写超整条作废" in llm.calls[0]
+
+
+def test_prompt_carries_the_story_spine(llm: Any) -> None:
+    """选题期定型的六项事实只进一次 prompt，槽位角色另起一行——不加生成侧句式规则。"""
+    spine = StorySpine(
+        protagonist="沈修远",
+        goal="夺回父亲留下的药方",
+        counterpart="族长扣着药方逼他断亲",
+        transaction="族长用一百两银子换他退出族谱",
+        turn="药方早被换成假的",
+        cliffhanger="真药方在谁手里",
+        cast=["沈修远", "族长"],
+    )
+    plan = bind_contract(_plan(), spine)
+    llm.queue = [_lines()]
+    copywriter.write_plan_copy(
+        plan, _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+    prompt = llm.calls[0]
+    assert "【故事事实" in prompt
+    assert "他要什么：夺回父亲留下的药方" in prompt
+    assert "交易：族长用一百两银子换他退出族谱" in prompt
+    assert "结尾悬念：真药方在谁手里" in prompt
+    assert "人物表（统一称呼，不要另起外号）：沈修远、族长" in prompt
+    assert "本槽事实：主角：沈修远；他要：夺回父亲留下的药方" in prompt
+
+
+def test_local_rewrite_only_updates_target_slots(llm: Any) -> None:
+    """局部重写：只输出目标槽，其余槽给旧文案当上下文，落库时逐字不动。"""
+    plan = _plan()
+    for text in plan.narration_texts:
+        text.text = f"{text.id} 旧稿"
+    target = plan.narration_texts[1].id
+    llm.queue = [{"lines": [{"id": target, "text": "只改这一句"}]}]
+    out = copywriter.write_plan_copy(
+        plan,
+        _MATERIAL,
+        _SETTINGS,
+        mode_label=_MODE_LABEL,
+        angle_block="",
+        rewrite_notes="局部重写：只改这一句",
+        target_ids=[target],
+    )
+    prompt = llm.calls[0]
+    assert "重写本槽" in prompt and "上下文，不要重写" in prompt
+    context_id = plan.narration_texts[0].id
+    assert f"{context_id} 旧稿" in prompt, "非目标槽的旧文案要作为上下文出现"
+    assert next(t for t in out.narration_texts if t.id == target).text == "只改这一句"
+    assert next(t for t in out.narration_texts if t.id != target).text.endswith("旧稿")
+
+
+def test_local_rewrite_rejects_an_unknown_slot(llm: Any) -> None:
+    """点错槽位必须响亮失败：静默忽略会让整次重写变成空操作。"""
+    plan = _plan()
+    with pytest.raises(ValueError, match="不存在的槽位：nope"):
+        copywriter.write_plan_copy(
+            plan,
+            _MATERIAL,
+            _SETTINGS,
+            mode_label=_MODE_LABEL,
+            angle_block="",
+            target_ids=["nope"],
+        )
 
 
 def test_slot_without_transcript_forbids_invention(llm: Any) -> None:
@@ -382,7 +472,7 @@ def test_a_slot_whose_episode_is_missing_from_the_material_raises(llm: Any) -> N
     assert llm.calls == [], "缺料就该在发请求之前拦住，不该先付一次成稿"
 
 
-_FLOOR = "【解说基本功——逐条强制遵守】\n只准写短句。"
+_FLOOR = "【解说基本功——写每一句时都成立】\n只准写短句。"
 
 
 def _copy(**prompts: str) -> str:
@@ -396,7 +486,7 @@ def _copy(**prompts: str) -> str:
 
 
 def test_default_copy_prompt_carries_the_floor(llm: Any) -> None:
-    assert "【解说基本功——逐条强制遵守】" in _copy()
+    assert "【解说基本功——写每一句时都成立】" in _copy()
 
 
 def test_floor_override_reaches_the_copy_prompt(llm: Any) -> None:
@@ -410,7 +500,7 @@ def test_copy_structure_override_replaces_only_the_structure(llm: Any) -> None:
     system = _copy(**{"prompt.copywriter_system": "只回 JSON。"})
     assert system.startswith("只回 JSON。")
     assert "lines 必须覆盖全部槽位" not in system
-    assert "【解说基本功——逐条强制遵守】" in system
+    assert "【解说基本功——写每一句时都成立】" in system
 
 
 def test_network_failure_backs_off_before_retry(
@@ -495,3 +585,19 @@ def test_reject_duplicate_lines_flags_cross_slot_repeat() -> None:
 def test_reject_duplicate_lines_passes_distinct_lines() -> None:
     filled = {"mono-1": "被看的就是我。", "mono-2": "麦克风在我手里。"}
     copywriter._reject_duplicate_lines(filled)  # 不抛=通过
+
+
+def test_rewrite_prompt_states_outcome_not_micro_steps() -> None:
+    """重写给结果目标，不给逐句操作清单：少约束，让模型自己选修法。"""
+    plan = _plan()
+    _, user = copywriter.build_copy_request(
+        plan,
+        _MATERIAL,
+        _SETTINGS,
+        mode_label=_MODE_LABEL,
+        angle_block="",
+        rewrite_notes="观众闭卷复述：小雨把钱给了洛依",
+    )
+    assert "重写目标" in user
+    assert "谁、要什么、钱/物从谁到谁" in user
+    assert "此刻还悬着什么" in user

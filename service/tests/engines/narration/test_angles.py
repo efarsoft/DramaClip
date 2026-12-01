@@ -26,7 +26,7 @@ _SETTINGS = {
     "llm.api_key": "sk-test",
     "llm.model": "test-model",
     "_project_name": "透视眼",
-    "_genre": "复仇",
+    "_genre": "复仇虐渣",
 }
 
 # 三集，每集两段转写：够选题看出「这部剧有三条线」
@@ -36,8 +36,12 @@ _EPISODES: list[dict[str, Any]] = [
         "episode_id": f"ep{number}",
         "duration": 60.0,
         "segments": [
-            {"start": 1.0, "end": 4.0, "text": f"第 {number} 集台词一"},
-            {"start": 5.0, "end": 8.0, "text": f"第 {number} 集台词二"},
+            {
+                "start": 1.0,
+                "end": 4.0,
+                "text": f"第 {number} 集台词一：老周把账本拍在桌上，厂长拦他",
+            },
+            {"start": 5.0, "end": 8.0, "text": f"第 {number} 集台词二：老周要抢回账本"},
         ],
     }
     for number in (1, 2, 3)
@@ -79,6 +83,16 @@ def _angle(index: int, episode: int) -> dict[str, Any]:
         "hook": f"第 {episode} 集的开场钩子",
         "arc": _ARC_IDS[(index - 1) % len(_ARC_IDS)],
         "episode_numbers": [episode],
+        "spine": {
+            "protagonist": f"第{episode}集主角老周",
+            "goal": f"在第{episode}集把账本抢回来",
+            "counterpart": "厂长，扣着账本的对手",
+            "transaction": "没有",
+            "turn": "没有",
+            "cliffhanger": "账本到底在谁手里",
+            "cast": ["老周", "厂长"],
+            "evidence": [f"第 {episode} 集台词一", f"第 {episode} 集台词二"],
+        },
     }
 
 
@@ -291,6 +305,58 @@ def test_zero_copy_reel_sanitize_allows_missing_hook_arc(llm: Any) -> None:
     briefs = _select(mode="raw_clip", mode_label="纯原片剪辑", k=2, zero_copy=True)
     assert [b.name for b in briefs] == ["查抄线", "对决线"]
     assert all(b.hook == "" and b.arc == "" for b in briefs)
+
+
+def test_spine_is_required_for_copy_modes(llm: Any) -> None:
+    payload = {"angles": [dict(_angle(1, 1)), _angle(2, 2), _angle(3, 3)]}
+    payload["angles"][0].pop("spine")
+    llm.queue = [payload, {"angles": []}]
+    with pytest.raises(ValueError, match="没有 spine"):
+        _select()
+
+
+def test_spine_empty_goal_rejects_angle(llm: Any) -> None:
+    """主角全程被逼、没有主动目标的角度，在选题期就拒，不进入写稿。"""
+    first = _angle(1, 1)
+    first["spine"]["goal"] = "没有"
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
+    with pytest.raises(ValueError, match="spine.goal"):
+        _select()
+
+
+def test_spine_evidence_must_be_verbatim_transcript(llm: Any) -> None:
+    first = _angle(1, 1)
+    first["spine"]["evidence"] = ["模型自己编的一句目标", "另一句编造的证据"]
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
+    with pytest.raises(ValueError, match="不在转写原文"):
+        _select()
+
+
+def test_spine_cast_must_use_transcript_names(llm: Any) -> None:
+    """人物表不许给角色起新名：名字必须在转写里出现。"""
+    first = _angle(1, 1)
+    first["spine"]["cast"] = ["老周", "龙傲天"]
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
+    with pytest.raises(ValueError, match="spine.cast 有名字不在转写里"):
+        _select()
+
+
+def test_spine_cast_needs_two_people(llm: Any) -> None:
+    first = _angle(1, 1)
+    first["spine"]["cast"] = ["老周"]
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
+    with pytest.raises(ValueError, match="spine.cast 至少 2 人"):
+        _select()
+
+
+def test_spine_is_injected_into_prompt_block(llm: Any) -> None:
+    llm.queue = [_payload()]
+    briefs = _select()
+    block = angles.prompt_block(briefs[0])
+    assert "故事脊柱" in block
+    assert "他要什么：在第1集把账本抢回来" in block
+    assert "结尾悬念：账本到底在谁手里" in block
+    assert "人物表（统一称呼）：老周、厂长" in block
 
 
 def test_prompt_block_skips_unknown_arc(llm: Any) -> None:

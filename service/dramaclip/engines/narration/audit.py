@@ -354,7 +354,7 @@ def _episode_pack_findings(
             False,
             f"文案引用了素材包外的集号：{refs_desc}——素材只到第{max_episode}集，"
             "确认是否在讲素材外剧情（清洗层已丢弃包外画面段，但文案讲述仍在）",
-            location="segments",
+            location="segments", prompt_quote=_RULES["no_fabrication"],
             needs_human=True,
         )
     ]

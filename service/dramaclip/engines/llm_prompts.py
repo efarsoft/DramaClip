@@ -82,6 +82,12 @@ SPECS: list[PromptSpec] = [
         _default("dramaclip.engines.narration.copywriter", "_COPY_STRUCTURE_DEFAULT"),
     ),
     PromptSpec(
+        "prompt.flow_system",
+        "整篇解说·结构指令",
+        "整篇线（narration.flow_style）的结构与引用纪律；此前可读不可存，保存报 -32001",
+        _default("dramaclip.engines.narration.flow_writer", "FLOW_SYSTEM"),
+    ),
+    PromptSpec(
         "prompt.titles_system",
         "候选标题",
         "发布包装：8 条候选标题 + 发布文案 + 话题标签，让人点进去看全集",

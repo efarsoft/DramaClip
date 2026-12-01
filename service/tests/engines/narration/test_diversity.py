@@ -1,20 +1,8 @@
-"""批量文案变异三件套（第一梯队①）：策略队列、避重块、3-gram 闸门与择优。纯逻辑。"""
+"""批量文案避重：避重块、3-gram 闸门与择优。纯逻辑。"""
 
 from __future__ import annotations
 
-import random
-
 from dramaclip.engines.narration import diversity
-
-
-def test_strategy_queue_no_adjacent_repeat_and_coverage() -> None:
-    cards = diversity.strategy_queue(12, rng=random.Random(7))
-    assert len(cards) == 12
-    # 轮次衔接处不与上张同卡；8 张卡在第一轮全覆盖（洗牌取前 8）
-    for prev, cur in zip(cards, cards[1:], strict=False):
-        assert prev is not cur
-    first_round = {c["name"] for c in cards[:8]}
-    assert first_round == {c["name"] for c in diversity.STRATEGY_CARDS}
 
 
 def test_past_copy_block_isolates_and_limits() -> None:

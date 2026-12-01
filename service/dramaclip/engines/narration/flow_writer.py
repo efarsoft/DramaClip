@@ -26,11 +26,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from dramaclip.engines.llm_trace import dump_trace
+from dramaclip.engines.genre_taxonomy import genre_emphasis_block
+from dramaclip.engines.llm_trace import dump_trace, set_prompt_key
 from dramaclip.engines.narration import audit as narration_audit
 from dramaclip.engines.narration import diversity, variant_scoring
 from dramaclip.engines.narration.findings import Finding
-from dramaclip.engines.narration.numerals import to_chinese_numerals
 from dramaclip.engines.narration.retell import retell_check
 from dramaclip.engines.narration.scriptwriter import (
     FUNDAMENTALS,
@@ -40,8 +40,8 @@ from dramaclip.engines.narration.scriptwriter import (
     format_mute_canvas,
     format_transcript_episodes,
     format_visual_tracks,
-    genre_emphasis_block,
 )
+from dramaclip.engines.narration.text_repair import repair_narration
 from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable
 
 logger = logging.getLogger(__name__)
@@ -94,35 +94,49 @@ class FlowScript(BaseModel):
 
 def _flow_system() -> str:
     return (
-        "你是这部剧的专属解说编剧：手头这些集翻来覆去看了三遍，集与集之间的来龙去脉如数家珍——集外的故事一概不知，也一概不讲。现在在饭桌上"
-        "给朋友讲它——讲完他要连夜去刷原剧。事实只来自下面给出的台词。\n"
+        "【身份与边界】\n"
+        "你是这部剧的解说编剧。你看到的只有下面给出的台词转写节选（可能是每集跨头尾的抽样，不是全集逐字）；集外的故事一概不知，也不要补。"
+        "你要交付的是导看全集的推广片：讲完，观众要连夜去刷原剧。\n"
+        "【任务】\n"
         "本轮交付形态：**一篇连贯的解说文章**，不是时间轴——不需要你算任何时间戳、"
         "不需要管画面窗口，画面落点由后置工序按你的台词引用自动对齐。只管把故事"
         "讲得抓人。\n"
         + FUNDAMENTALS
-        + "\n开场钩子从四种形态里挑最贴这部题材的一种下笔（也可把转写里最冲突的那句"
-        "台词原样搬来当第一句——剧中人自己开口，比任何转述都先声夺人）：\n"
+        + "\n【开场：四种形态里挑最贴这部题材的一种】\n"
+        "无论选哪种，第一句都必须落在具体事实或具体处境上（身份/生死/数字/当众打脸），"
+        "禁「他竟然…」式空钩。\n"
         "①结局前置：第一句就抛最震撼的结果或瞬间，不做任何铺垫（复仇/犯罪/反转题材顺手）；\n"
         "②反常识断言：一句颠覆常识的判断或反问，逼观众想反驳（人性/现实题材顺手）；\n"
         "③绝境点名：把窒息级的困境和具体处境叠进一句（灾难/求生/家庭题材顺手）；\n"
         "④诡异疑问：呈现一个说不通的场景，让人必须问为什么（悬疑/奇幻题材顺手）。\n"
-        "首句控制在口播三秒念得完的长度，写完自己默念一遍。\n"
-        "输出 JSON（只输出 JSON，不要多余文字）："
+        "首句控制在口播三秒念得完的长度。\n"
+        "【输出】\n"
+        "只输出 JSON，不要多余文字："
         '{"hook": {"quote": "开场句依据的原文台词，一字不差摘录，无则空串", '
         '"text": "开场钩子句", "alt": {"quote": "…", "text": "备选钩子，换一个切角；'
         "没有把握就省略\"}, "
         '"segments": [{"quote": "该句依据的原文台词，无则空串", "text": "解说句", '
         '"highlight": true 可选}…], '
         '"cta": {"quote": "…", "text": "结尾引导句"}}。\n'
-        "锚定纪律：每个句子的 quote 从下方转写台词行里**一字不差**摘录（可以是该句"
+        "【引用纪律】\n"
+        "每个句子的 quote 从下方转写台词行里**一字不差**摘录（可以是该句"
         "台词的开头片段），后置工序按它把这句对齐到画面窗口；多数句子应当有锚，"
         "纯转场/情绪句可给空串；**同一句台词最多被一个句子引用**——两处引用同一段"
         "画面就是紧挨着复读。text 是写给观众听的解说，不要照抄 quote 的台词原文"
         "——被引用的台词由画面原声呈现，你写的是承接与推进。\n"
-        "highlight 标注纪律：全文挑 2~4 个最强拍标 true（枪响/死亡/重大反转/"
+        "【highlight 纪律】\n"
+        "全文挑 2~4 个最强拍标 true（枪响/死亡/重大反转/"
         "开场炸点这一级的事件）——只有这些句的解说结束后画面会留一小段原声呼吸"
-        "（旁白停、剧情声透出来收尾）；留白是标点不是空格，句句都停等于没停。"
+        "（旁白停、剧情声透出来收尾）；留白是标点不是空格，句句都停等于没停。\n"
+        "【交稿前自检】\n"
+        "- 每句 quote 都能在转写里一字不差找到（或为空串）；\n"
+        "- 同一句台词没有被两个句子引用；\n"
+        "- 通读一遍：有没有一句是只为凑长度写的，删掉它。"
     )
+
+
+#: 可编辑 UI 缺省：模块常量在导入期固定，登记表按名字取（见 llm_prompts.SPECS）。
+FLOW_SYSTEM = _flow_system()
 
 
 def build_flow_request(
@@ -165,7 +179,7 @@ def build_flow_request(
         + f"{style_block}"
     )
     override = (prompts or {}).get("prompt.flow_system")
-    system = override if override else _flow_system()
+    system = override if override else FLOW_SYSTEM
     avoid_block = diversity.past_copy_block(past_copies or [])
     if avoid_block:
         user_prompt = f"{avoid_block}\n{user_prompt}"
@@ -350,7 +364,7 @@ def _parse_and_layout(
         cta=_line_fields(cta_raw),
     )
     for line in flow.all_lines():
-        line.text = to_chinese_numerals(line.text.strip())
+        line.text = repair_narration(line.text.strip())
     clamped = _clamp_highlights(flow)
     script, overs, deduped = _flow_to_script(flow, episode_inputs)
     return script, overs, deduped, clamped
@@ -452,19 +466,27 @@ def _run_semantic_gates(
             attempts[-1]["retell"] = retell_report.to_json()
             if not retell_report.passed and semantic_left:
                 items = [
-                    "- 优先删和拆，不是补：密度超了删次要信息，不写解释句"
+                    "- 重写目标：让没看过的人能说清谁、要什么、钱/物从谁到谁、"
+                    "此刻还悬着什么；再删冗余、拆长句"
                 ]
-                if not retell_report.has_goal:
-                    items.append("- 开场三句内让观众明确主角想要什么")
-                if not retell_report.has_suspense:
+                if not retell_report.answer("goal") and retell_report.goal_gap:
                     items.append(
-                        "- 结尾一句点明主角此刻处境与下一步悬念（不剧透结局）"
+                        f"- 主角目标缺口原句：「{retell_report.goal_gap}」"
+                        "——这句没交代他要什么"
+                    )
+                if not retell_report.answer("unresolved") and retell_report.suspense_gap:
+                    items.append(
+                        f"- 结尾缺口原句：「{retell_report.suspense_gap}」"
+                        "——这句没交代他此刻的处境"
                     )
                 items.extend(
                     f"- 「{c['quote']}」："
                     f"{_RETELL_FIX_BY_ISSUE.get(c['issue'], _RETELL_FIX_BY_ISSUE['unclear'])}"
                     for c in retell_report.confusions[:4]
                 )
+                blind = str(retell_report.retell or "").strip()
+                if blind and blind != "没记住":
+                    items.append(f"- 观众闭卷复述（错位处以此为准）：{blind[:400]}")
                 attempts[-1]["rejected_by"] = "retell"
                 attempts[-1]["rewrite_feedback"] = items
                 return _GateOutcome(rejected=True, rejected_by="retell")
@@ -566,6 +588,7 @@ def write_flow_script(
         deduped = 0
         overs: list[dict[str, Any]] = []
         try:
+            set_prompt_key("prompt.flow_system")
             raw = llm.chat_json(system, ask, temperature=0.75)
             script, overs, deduped, clamped = _parse_and_layout(raw, episode_inputs)
         except (LlmUnavailable, ValidationError, ValueError, TypeError, KeyError) as exc:
