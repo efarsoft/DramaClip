@@ -82,7 +82,16 @@ def _vision(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> 
     )
 
 
+_CLOUD_ENGINES = frozenset({"dashscope_cloud", "cosyvoice_cloud"})
+
+
 def _asr(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> dict[str, Any]:
+    # 云端资产没有本地权重可查（registry.find 必空）——自检=一次真实云端往返
+    if spec.engine in _CLOUD_ENGINES:
+        return selftest_mod.run_asr_cloud(
+            str(context.settings.get("asr.api_key") or ""),
+            str(context.settings.get("asr.cloud_model") or ""),
+        )
     if registry.find(spec, models_dir) is None:
         raise RpcDomainError(
             _ERR_SELFTEST_STATE, f"{spec.name} 未安装——自检需要真实权重，请先下载或导入"
@@ -98,6 +107,15 @@ def _tts(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> dic
     voice = str(
         context.settings.get(f"tts.voice.{spec.engine}") or context.settings.get("tts.voice") or ""
     )
+    # 云端资产：真合成走云端往返（key/model 取自设置镜像；缺 Key 由自检结果
+    # 如实呈现，不出错误弹窗——卡片态比弹窗可行动）
+    if spec.engine in _CLOUD_ENGINES:
+        return selftest_mod.run_tts_cloud(
+            str(context.settings.get("tts.api_key") or ""),
+            str(context.settings.get("tts.model") or ""),
+            voice,
+            work_dir=context.work_dir,
+        )
     device = str(context.settings.get("tts.device") or "auto")
     result = selftest_mod.run_tts(
         models_dir, context.work_dir, spec, voice, device=device, data_dir=context.data_dir

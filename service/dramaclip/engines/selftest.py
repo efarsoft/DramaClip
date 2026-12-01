@@ -139,6 +139,73 @@ def run_tts(
     }
 
 
+def run_asr_cloud(api_key: str, model: str) -> dict[str, Any]:
+    """云端 ASR 自检：随包真人短样例真上传真转写——云端没有本地权重可查，
+    「文件校验通过」不等于「链路能跑」，能力自检就是一次真实往返（短样例
+    够出字，比 14 秒自检样例省一半上传与识别时间）。"""
+    from dramaclip.engines.analysis.asr.cloud import DashscopeCloudAsrEngine
+
+    sample = ping_wav()
+    if not sample.is_file():
+        return _fail(f"随包样例音频缺失：{sample}——安装包不完整，请重装")
+    if api_key.strip() == "":
+        return _fail("需要 API Key：引擎中心 → 语音识别 ASR → 云端配置，启用并保存密钥")
+    started = time.monotonic()
+    try:
+        # 构造也在自检范围内（云端构造不拦 Key，失败在调用期如实呈现）
+        engine = DashscopeCloudAsrEngine(api_key=api_key, model=model)
+        segments = engine.transcribe(sample, "zh")
+    except Exception as exc:  # noqa: BLE001 - 自检要的就是真异常原文，不包装不吞
+        return _fail(f"调用/推理失败：{type(exc).__name__}: {exc}")
+    elapsed = time.monotonic() - started
+    text = "".join(segment.text for segment in segments).strip()
+    if not text:
+        return _fail("转写结果为空——随包样例是真人语音，空结果说明云端链路没跑通")
+    return {
+        "ok": True,
+        "engine": engine.name,
+        "chars": len(text),
+        "elapsed_s": round(elapsed, 2),
+        "text": text[:60],
+        "compute": None,
+    }
+
+
+def run_tts_cloud(api_key: str, model: str, voice: str, *, work_dir: Path) -> dict[str, Any]:
+    """云端 TTS 自检：真合成一句短话并验证时长——与本地 run_tts 同判据。
+
+    voice 传空由引擎侧按模型代际取默认音色（云端默认音色体系互不相通）。
+    """
+    from dramaclip.engines.tts import factory
+
+    if api_key.strip() == "":
+        return _fail("需要 API Key：引擎中心 → 配音 TTS → 云端配置，启用并保存密钥")
+    try:
+        engine = factory.create("cosyvoice_cloud", api_key=api_key, model=model)
+    except Exception as exc:  # noqa: BLE001 - 同上：失败原文就是自检结论
+        return _fail(f"加载失败：{type(exc).__name__}: {exc}")
+    out = work_dir / "selftest-cosyvoice_cloud.wav"
+    started = time.monotonic()
+    try:
+        engine.synthesize(SELFTEST_TEXT, voice, out)
+    except Exception as exc:  # noqa: BLE001 - 同上：失败原文就是自检结论
+        return _fail(f"合成失败：{type(exc).__name__}: {exc}")
+    from dramaclip.engines.tts.base import audio_duration_s
+
+    elapsed = time.monotonic() - started
+    duration = audio_duration_s(out) if out.is_file() else 0.0
+    out.unlink(missing_ok=True)
+    if duration <= 0:
+        return _fail("合成结果不是有效音频（0 字节或时长无效）")
+    return {
+        "ok": True,
+        "engine": engine.name,
+        "duration_s": round(duration, 2),
+        "elapsed_s": round(elapsed, 2),
+        "compute": None,
+    }
+
+
 def run_vision(
     models_dir: Path,
     spec: ModelSpec,
