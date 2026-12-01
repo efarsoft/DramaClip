@@ -66,6 +66,17 @@ def test_sample_wav_ships_with_the_package() -> None:
         assert 5 <= duration <= 30, f"样例时长 {duration:.1f}s 超出 5–30s 约定"
 
 
+def test_ping_wav_ships_with_the_package() -> None:
+    """云端 ASR 连通测试的短样例也必须进包：格式、声道、时长都量一遍。"""
+    sample = selftest_mod.ping_wav()
+    assert sample.is_file(), "随包连通样例缺失：resources/selftest/ping_zh.wav"
+    with wave.open(str(sample)) as wav:
+        assert wav.getnchannels() == 1
+        assert wav.getframerate() == 16000
+        duration = wav.getnframes() / wav.getframerate()
+        assert 5 <= duration <= 15, f"连通样例时长 {duration:.1f}s 超出 5–15s 约定"
+
+
 # ---------------------------------------------------------------- ASR
 
 

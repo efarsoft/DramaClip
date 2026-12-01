@@ -16,6 +16,8 @@ from dramaclip.engines.analysis.diarize import _speaker_label
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
 from dramaclip.infra import compute
 
+_NO_WORDS_CODE = "ASR_RESPONSE_HAVE_NO_WORDS"  # 静音片/纯 BGM 片：无词不是失败
+
 
 class DashscopeCloudAsrEngine:
     """百炼语音识别（云端，同步切片）：无本地模型，按音频时长计费。
@@ -71,7 +73,13 @@ class DashscopeCloudAsrEngine:
         import tempfile
         import wave
 
-        from dashscope import MultiModalConversation
+        try:
+            from dashscope import MultiModalConversation
+        except ImportError as exc:
+            raise RuntimeError(
+                "百炼云端 ASR 缺少 dashscope SDK：请重新安装完整安装包，"
+                "或在服务环境执行 pip install dashscope==1.27.7"
+            ) from exc
 
         if self._api_key == "":
             raise ValueError(
@@ -167,8 +175,15 @@ class DashscopeCloudAsrEngine:
             ) from last_exc
         assert rsp is not None
         if rsp.status_code != 200:
+            code = str(getattr(rsp, "code", ""))
+            message = str(getattr(rsp, "message", ""))
+            if _NO_WORDS_CODE in f"{code} {message}".upper():
+                # 静音片/纯 BGM 片：整集里有一片没人说话是正常素材，不是接口故障。
+                # 首尾静音、纯音乐段落此前会让整集转写在这里整条失败。
+                _LOGGER.info("云端转写片无语音（%s）：按空片跳过", code)
+                return []
             raise RuntimeError(
-                f"云端转写失败（{self._model}）: {rsp.code} {rsp.message}"
+                f"云端转写失败（{self._model}）: {code} {message}"
             )
         out = rsp.output
         sents = out.get("sentences")
