@@ -1,6 +1,7 @@
 """能力层自检（规格 §10.3）：文件校验只证明文件在，不证明能推——真跑一段才算数。
 
 ASR 真转写随包样例 ``resources/selftest/sample_zh.wav``（来历见 resources/selftest/README.md）；
+云端 ASR 连通测试另有短样例 ``resources/selftest/ping_zh.wav``；
 TTS 走与 tts.preview 同一条工厂路径真合成一句。结果落盘 ``models/selftest.json``（不落盘则
 每次重启都退回「未自检」）：「就绪」= 文件层校验过 + 能力层自检过（§10.1）；
 自检失败**不是异常**而是一条诚实结果（ok=False + error 原文）。
@@ -25,6 +26,11 @@ _RESULTS_NAME = "selftest.json"
 def sample_wav() -> Path:
     """随包 ASR 样例（只读资源，不进 data/）。"""
     return resolve_resources_dir() / "selftest" / "sample_zh.wav"
+
+
+def ping_wav() -> Path:
+    """随包 ASR 连通测试短样例：够出字、又比 14 秒自检样例省一半上传与识别时间。"""
+    return resolve_resources_dir() / "selftest" / "ping_zh.wav"
 
 
 def sample_ref_voice() -> Path:
