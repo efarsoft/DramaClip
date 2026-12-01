@@ -140,3 +140,30 @@ def test_every_protocol_rpc_is_classified() -> None:
         "是纯读查询就补进 EXPLICIT_LIGHT_QUERIES——新 RPC 必须做一次副作用评估"
     )
     assert not (light & WRITE_OR_HEAVY)
+
+
+def test_readonly_connection_physically_rejects_writes(tmp_path: pathlib.Path) -> None:
+    """P0-1 物理根基：写方法走写连接、读方法走只读连接，整个策略成立的底层假设
+    是 connect_readonly 的连接**确实拒绝写**——11-25 §5.2 临时库复现过但没固化。
+
+    一旦 URI mode=ro 在某驱动/OS 组合下静默失效（能写），上面「写方法绝不进只读
+    清单」的分类正确性就失去意义：写操作会真的落到「本该只读」的那条连接上。
+    这条把物理前提钉死在测试里，读写分离不是纸面约定。
+    """
+    import sqlite3
+
+    from dramaclip.infra.storage import db
+
+    db_file = tmp_path / "ro.db"
+    write_conn = db.connect(db_file)
+    db.migrate(write_conn)
+    write_conn.close()
+
+    ro = db.connect_readonly(db_file)
+    try:
+        # 读照常（WAL 只读不碰写锁）
+        assert ro.execute("SELECT count(*) FROM schema_migrations").fetchone() is not None
+        with pytest.raises(sqlite3.OperationalError, match="[Rr]eadonly"):
+            ro.execute("INSERT INTO schema_migrations(name) VALUES ('zz')")
+    finally:
+        ro.close()

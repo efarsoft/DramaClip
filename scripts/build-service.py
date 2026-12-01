@@ -44,6 +44,9 @@ HIDDEN_IMPORTS = [
     "soundfile",
     "scipy",
     "edge_tts",
+    # 云端 ASR 适配器：包内 import 写在函数里，静态扫描能看见；仍显式登记，
+    # 防止 PyInstaller 版本差异或条件分支把它漏掉（v0.2.6 安装包缺 SDK 的教训）。
+    "dashscope",
 ]
 
 # 体积排除表（docs/00 ADR：Python 打包体积→排除表）
@@ -82,12 +85,18 @@ def main() -> int:
     parser.add_argument(
         "--cuda",
         action="store_true",
-        help="收集 NVIDIA CUDA 运行库（nvidia-cublas-cu12 / nvidia-cudnn-cu12，需先在 venv 安装；体积 +~700MB）",
+        help=(
+            "收集 NVIDIA CUDA 运行库（nvidia-cublas-cu12 / nvidia-cudnn-cu12，"
+            "需先在 venv 安装；体积 +~700MB）"
+        ),
     )
     args = parser.parse_args()
 
     # E-2 起构建 venv 里有没有 torch、是什么变体都无关紧要（EXCLUDES 压制）——
     # 旧的「禁 CUDA torch 预检」退役；发布守卫改由产物 PYZ 断言承担（见下方）。
+    rc = _require_dashscope()
+    if rc != 0:
+        return rc
 
     entry = BUILD_DIR / "sidecar_entry.py"
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
@@ -124,6 +133,9 @@ def main() -> int:
         cmd += ["--add-data", f"{workers_src};dramaclip/engines/tts/workers"]
     # jieba 词典数据：热词挖掘在主进程用（misaki/kokoro/num2words 已随 E-2 移出主包）
     cmd += ["--collect-data", "jieba"]
+    # dashscope 含 resources/qwen.tiktoken 等包内数据；只靠静态扫描会漏数据文件，
+    # 云端多模态 ASR 会在运行时缺资源。整包收集（约 9MB），并显式 hidden import。
+    cmd += ["--collect-all", "dashscope"]
     # faster-whisper 包内资产（silero_vad_v6.onnx）：PyInstaller 静态分析不收包内
     # 数据文件——装测实锤（2026-11-17）：缺它全量用户 faster-whisper 自检
     # NO_SUCHFILE 必挂，还被 CUDA 归因壳包装成「算力不可用」。1MB 数据文件，
@@ -144,6 +156,9 @@ def main() -> int:
     rc = _assert_pyz_free_of_torch()
     if rc != 0:
         return rc
+    rc = _assert_dashscope_packaged()
+    if rc != 0:
+        return rc
 
     if OUTPUT_DIR.exists():
         shutil.rmtree(OUTPUT_DIR)
@@ -155,31 +170,49 @@ def main() -> int:
     return 0
 
 
+def _require_dashscope() -> int:
+    """构建前置：venv 必须装 dashscope，否则 PYZ 断言只能在产物里才发现缺包。"""
+    try:
+        from importlib.metadata import version
+
+        import dashscope  # noqa: F401 - 只验证可导入，构建期不调用
+    except Exception as exc:  # noqa: BLE001 - 缺依赖/装坏都要明确拒绝构建
+        print(
+            f"[build-service] 拒绝构建：当前 venv 无法导入 dashscope（{exc}）——"
+            "先安装 service[ml] extra",
+            file=sys.stderr,
+        )
+        return 2
+    print(f"[build-service] dashscope {version('dashscope')} 已就位")
+    return 0
+
+
+def _pyz_toc() -> set[str]:
+    """读取 exe 内嵌 PYZ 的模块表；读取失败按构建失败处理，不许静默放行。"""
+    from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
+
+    arch = CArchiveReader(str(EXE))
+    pyz_names = [k for k, v in arch.toc.items() if v[-1] in ("z", "Z") or "pyz" in k.lower()]
+    if not pyz_names:
+        raise RuntimeError("CArchive 里找不到 PYZ 条目")
+    data = arch.extract(pyz_names[0])
+    with tempfile.TemporaryDirectory() as tmp:
+        pyz = Path(tmp) / "PYZ.pyz"
+        pyz.write_bytes(data)
+        return set(ZlibArchiveReader(str(pyz)).toc)
+
+
 def _assert_pyz_free_of_torch() -> int:
     """产物断言：PYZ TOC 不得含 torch 系模块（专项 C 的 ZlibArchiveReader 方法论）。
 
     PYZ 嵌在 exe 的 CArchive 里（'PYZ.pyz' 条目）而非裸文件——两段式提取后再读。
-    读取失败按构建失败处理：断言读不出来就等于没有断言，静默跳过会让下一次
-    依赖准入的失误直接溜进发布包。
     """
-    from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
-
     try:
-        arch = CArchiveReader(str(EXE))
-        pyz_names = [k for k, v in arch.toc.items() if v[-1] in ("z", "Z") or "pyz" in k.lower()]
-        if not pyz_names:
-            raise RuntimeError("CArchive 里找不到 PYZ 条目")
-        data = arch.extract(pyz_names[0])
-        with tempfile.TemporaryDirectory() as tmp:
-            pyz = Path(tmp) / "PYZ.pyz"
-            pyz.write_bytes(data)
-            toc = ZlibArchiveReader(str(pyz)).toc
+        toc = _pyz_toc()
     except Exception as exc:  # noqa: BLE001 - 读取失败不许静默放行
         print(f"[build-service] PYZ 断言无法执行（{exc}），拒绝发布", file=sys.stderr)
         return 2
-    hits = sorted(
-        name for name in toc if name.split(".")[0] in _BANNED_PREFIXES
-    )
+    hits = sorted(name for name in toc if name.split(".")[0] in _BANNED_PREFIXES)
     if hits:
         print(
             f"[build-service] 拒绝发布：PYZ 内发现 torch 系模块 {hits[:8]}"
@@ -188,6 +221,34 @@ def _assert_pyz_free_of_torch() -> int:
         )
         return 2
     print(f"[build-service] PYZ 断言通过：产物零 torch 系（TOC {len(toc)} 项）")
+    return 0
+
+
+def _assert_dashscope_packaged() -> int:
+    """产物断言：云端 ASR 的 SDK 与多模态入口必须进 PYZ，缺了就是安装包事故。"""
+    try:
+        toc = _pyz_toc()
+    except Exception as exc:  # noqa: BLE001 - 读取失败不许静默放行
+        print(f"[build-service] dashscope 断言无法执行（{exc}），拒绝发布", file=sys.stderr)
+        return 2
+    required = ("dashscope", "dashscope.aigc.multimodal_conversation")
+    missing = [name for name in required if name not in toc]
+    if missing:
+        print(
+            f"[build-service] 拒绝发布：PYZ 缺少 dashscope 模块 {missing}——"
+            "检查 hidden import / collect-all 是否生效",
+            file=sys.stderr,
+        )
+        return 2
+    # 包内资源（qwen.tiktoken）由 collect-all 落在 _internal；缺了多模态分词会在运行时崩。
+    tokenizer = DIST_DIR / "_internal" / "dashscope" / "resources" / "qwen.tiktoken"
+    if not tokenizer.is_file():
+        print(
+            f"[build-service] 拒绝发布：缺少 {tokenizer}——dashscope 包内资源未收集",
+            file=sys.stderr,
+        )
+        return 2
+    print("[build-service] dashscope 断言通过：SDK、多模态入口与分词资源均在包内")
     return 0
 
 

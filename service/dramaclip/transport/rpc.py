@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
+import uuid
 from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
+
+logger = logging.getLogger("dramaclip.transport.rpc")
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -81,8 +85,21 @@ class Router:
             result = handler(request.params)
         except RpcDomainError as exc:
             return error_response(request.id, exc.code, exc.message)
-        except Exception as exc:  # 边界兜底：任何异常都转为错误响应而非断连
-            return error_response(request.id, INTERNAL_ERROR, str(exc))
+        except ValueError as exc:
+            # 参数校验错误（各 API 直接 raise ValueError 做入参守卫，如「emotions
+            # 必须是非空子集」「缺少 path」）：面向用户的可操作信息，原文回传。
+            # P1-5 脱敏只针对「意外的内部异常」，不含参数校验。
+            return error_response(request.id, INVALID_PARAMS, str(exc))
+        except Exception:  # 边界兜底：任何异常都转为错误响应而非断连
+            # 内部异常（路径/SQL 片段/上游报错）不得原文回传——只给稳定文案 +
+            # 关联号，完整 traceback 留服务端日志（docs/service/00 §异常脱敏）。
+            ref = uuid.uuid4().hex[:8]
+            logger.exception("RPC 内部错误 %s: method=%s", ref, request.method)
+            return error_response(
+                request.id,
+                INTERNAL_ERROR,
+                f"内部错误（详见服务端日志 {ref}）",
+            )
         return RpcResponse(id=request.id, result=result)
 
 

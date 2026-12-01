@@ -53,13 +53,34 @@ def _assert_voiceable(plan: PlanData) -> None:
             )
 
 
+def _engine_identity(api_key: str, model: str) -> str:
+    """云端服务身份（P2-6）：api_key 与 model 任一非空即构成「换服务」的缓存边界。
+
+    本地引擎（kokoro/indextts2/cosyvoice 本地）与 edge 两者皆空 → 返回 ""，
+    内容寻址键与历史逐字节一致（零缓存失效）；dashscope/cosyvoice_cloud 等带
+    凭据的云端引擎才会进新命名空间——换账号/轮换密钥/换模型后不再复用旧音频。
+    明文 key 只进哈希前驱，绝不进文件名（对齐试听链 api/tts._content_key 口径）。
+    """
+    api_key = str(api_key or "").strip()
+    model = str(model or "").strip()
+    if not api_key and not model:
+        return ""
+    return f"{api_key}|{model}"
+
+
 def _content_addressed_audio(
-    work_dir: Path, slot_id: str, text: str, voice: str, engine: str, speed: str = ""
+    work_dir: Path,
+    slot_id: str,
+    text: str,
+    voice: str,
+    engine: str,
+    speed: str = "",
+    identity: str = "",
 ) -> Path:
-    """音频文件名内容寻址：影响成品的输入 (text, voice, engine, speed) 全部进哈希。"""
-    digest = hashlib.sha1(
-        f"{text}|{voice}|{engine}|{speed}".encode(), usedforsecurity=False
-    ).hexdigest()[:12]
+    """音频文件名内容寻址：影响成品的输入 (text, voice, engine, speed, 身份) 全部进哈希。"""
+    base = f"{text}|{voice}|{engine}|{speed}"
+    preimage = f"{base}|{identity}" if identity else base
+    digest = hashlib.sha1(preimage.encode(), usedforsecurity=False).hexdigest()[:12]
     return work_dir / f"{slot_id}-{digest}.mp3"
 
 
@@ -79,16 +100,25 @@ def _cues_sidecar(audio_path: Path) -> Path:
     return audio_path.with_name(audio_path.stem + ".cues.json")
 
 
-def _cache_key(text: str, engine_name: str, voice: str, speed: str) -> str:
-    return hashlib.sha256(f"{text}|{engine_name}|{voice}|{speed}".encode()).hexdigest()
+def _cache_key(text: str, engine_name: str, voice: str, speed: str, identity: str = "") -> str:
+    """key = sha256(text|engine|voice|speed[|identity])。
+
+    identity 是云端服务身份（`api_key|model`），对齐试听链 `api/tts._content_key`
+    的口径（P2-6）：换账号/轮换密钥/换模型 = 换服务，旧音频不得冒充新服务结果。
+    本地引擎该字段常态为空，键与历史逐字节一致——零缓存失效；只有云端配置进
+    新命名空间。明文 key 只进哈希前驱，不进文件名。
+    """
+    base = f"{text}|{engine_name}|{voice}|{speed}"
+    preimage = f"{base}|{identity}" if identity else base
+    return hashlib.sha256(preimage.encode()).hexdigest()
 
 
 def _cache_entry_for(
-    cache_dir: Path, text: str, engine_name: str, voice: str, speed: str
+    cache_dir: Path, text: str, engine_name: str, voice: str, speed: str, identity: str = ""
 ) -> Path | None:
     """命中返回缓存文件路径，未命中返回 None。任何探测异常都当未命中。"""
     try:
-        key = _cache_key(text, engine_name, voice, speed)
+        key = _cache_key(text, engine_name, voice, speed, identity)
         for candidate in cache_dir.glob(f"{key}.*"):
             # <key>.cues.json 也落在这个通配里：它是词界边车不是音频，命中它会把
             # JSON 当配音拷走（Windows 目录按字母序，.cues.json 还排在 .mp3 前面）
@@ -152,6 +182,7 @@ def _refresh_cues(
     speed: str,
     final_path: Path,
     cache_dir: Path,
+    identity: str = "",
 ) -> bool:
     """旧配音补词界：同文同音色重合成一次，只取它的 .cues.json，音频原件不动。
 
@@ -173,7 +204,7 @@ def _refresh_cues(
     try:
         try:
             _adopt_cues(cues, produced, final_path)
-            key = _cache_key(text, engine_name, voice, speed)
+            key = _cache_key(text, engine_name, voice, speed, identity)
             if _usable(cache_dir / f"{key}{final_path.suffix}"):
                 shutil.copyfile(_cues_sidecar(final_path), cache_dir / f"{key}.cues.json")
         except OSError as exc:
@@ -189,12 +220,13 @@ def _refresh_cues(
 
 
 def _store_in_cache(
-    source: Path, cache_dir: Path, text: str, engine_name: str, voice: str, speed: str
+    source: Path, cache_dir: Path, text: str, engine_name: str, voice: str, speed: str,
+    identity: str = "",
 ) -> None:
     """合成成功后写入缓存条目；失败静默放弃（缓存是加速层，不是正确性层）。"""
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
-        key = _cache_key(text, engine_name, voice, speed)
+        key = _cache_key(text, engine_name, voice, speed, identity)
         shutil.copyfile(source, cache_dir / f"{key}{source.suffix}")
         cues = _cues_sidecar(source)
         if cues.is_file():
@@ -275,6 +307,7 @@ def _synthesize_into(
     speed: str,
     final_path: Path,
     cache_dir: Path,
+    identity: str = "",
 ) -> bool:
     """缓存优先 + 暂存落位：命中即复用，未命中先写临时名、成功后原子搬进最终路径。
 
@@ -292,21 +325,23 @@ def _synthesize_into(
     if _usable(final_path):
         # 已有的配音缺词界（那之前合成还没要词界）：补一次，音频原件不动
         return _needs_cues(engine_name, final_path) and _refresh_cues(
-            engine, engine_name, text, voice, speed, final_path, cache_dir
+            engine, engine_name, text, voice, speed, final_path, cache_dir, identity
         )
-    cache_entry = _cache_entry_for(cache_dir, text, engine_name, voice, speed)
+    cache_entry = _cache_entry_for(cache_dir, text, engine_name, voice, speed, identity)
     if cache_entry is not None:
         tmp = final_path.with_name(f"{final_path.stem}.{uuid.uuid4().hex}{final_path.suffix}")
         try:
             shutil.copyfile(cache_entry, tmp)
             os.replace(tmp, final_path)
-            cache_cues = cache_dir / f"{_cache_key(text, engine_name, voice, speed)}.cues.json"
+            cache_cues = (
+                cache_dir / f"{_cache_key(text, engine_name, voice, speed, identity)}.cues.json"
+            )
             if cache_cues.is_file():
                 shutil.copyfile(cache_cues, _cues_sidecar(final_path))
         finally:
             tmp.unlink(missing_ok=True)
         return _needs_cues(engine_name, final_path) and _refresh_cues(
-            engine, engine_name, text, voice, speed, final_path, cache_dir
+            engine, engine_name, text, voice, speed, final_path, cache_dir, identity
         )
     # uuid 插进主干、保留最终扩展名：soundfile/edge 都靠扩展名推断音频格式，
     # 以 .part 结尾会让 sf.write 直接抛 TypeError。
@@ -317,7 +352,7 @@ def _synthesize_into(
         # 要 .mp3 它就在旁边写一个 .wav 并返回那条——只认 staging 会让每段
         # 配音都在缓存/落位那一步扑空（出片必败）。
         produced = engine.synthesize(text, voice, staging)
-        _store_in_cache(produced, cache_dir, text, engine_name, voice, speed)
+        _store_in_cache(produced, cache_dir, text, engine_name, voice, speed, identity)
         os.replace(produced, final_path)
         produced_cues = _cues_sidecar(produced)
         if produced_cues.is_file():
@@ -458,6 +493,8 @@ class _EnginePool:
         self._instances: dict[str, tts_base.TtsEngine] = {}
         # 只记真实推理过的引擎；同一引擎多段合成去重成一条。
         self._reports: dict[str, ComputeReport] = {}
+        # P2-6：云端服务身份进内容寻址缓存键（本地引擎为空 → 键不变，零缓存失效）。
+        self._identity = _engine_identity(api_key, model)
         if self._explicit:
             # 显式引擎构造失败必须当场炸（未知引擎名 = 配置错误，不许当 auto 兜走）
             self._instances[self._requested] = create_tts(
@@ -527,11 +564,11 @@ class _EnginePool:
                     continue
                 self._instances[name] = engine
             target = _content_addressed_audio(
-                work_dir, item_id, speech_text, voice, name, speed
+                work_dir, item_id, speech_text, voice, name, speed, self._identity
             )
             try:
                 synthesized = _synthesize_into(
-                    engine, name, speech_text, voice, speed, target, cache_dir
+                    engine, name, speech_text, voice, speed, target, cache_dir, self._identity
                 )
             except Exception as exc:
                 if self._explicit:

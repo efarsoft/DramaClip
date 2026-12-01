@@ -24,6 +24,30 @@ PCM，约 14 秒 / 450 KB。
 「短剧的高光，值得被更多人看见。这是一段用于能力自检的样例人声。」
 业主未在配音页选择参考音色时，`run_tts` 以它顶上（`selftest.sample_ref_voice`）。
 
+## `ping_zh.wav`（2026-12-01 增，ASR 云端连通测试专用）
+
+`engine_configs._test_asr` 走百炼云端 ASR 时用的短样例，16 kHz 单声道
+PCM，约 9.1 秒 / 285 KB（291,808 字节）。它只用于「测试连接」，
+不替代 `sample_zh.wav` 的本地 ASR 能力层自检——后者要跑完整推理链，
+样例长一点更能暴露加载/解析问题。
+
+### 来历（诚实备案）
+
+- 2026-12-01 在开发机上由 Windows SAPI（Microsoft Huihui Desktop，zh-CN）
+  朗读合成：「欢迎使用短剧切片工具。这是一段用于语音识别连通测试的样例，
+  识别正常。」
+- 先试 edge-tts，`speech.platform.bing.com` 在当前网络被重置，改用本机 SAPI；
+  随后经随包 `resources/ffmpeg/ffmpeg.exe` 转成 16 kHz 单声道 pcm_s16le。
+- 用本仓库 faster-whisper small（CPU/int8）实测：2 段，识别为
+  「欢迎使用短句切片工具。这是一段用于语音识别联通测试的样例,识别正常。」
+  ——有同音误识（短剧→短句、连通→联通），但出字非空，足够证明音频里有
+  清晰人声；连接测试只要求「能出字」，不要求逐字准确。
+
+### 随包
+
+`desktop/electron-builder.yml` 的 `extraResources` 已整目录复制
+`../resources/selftest → app-resources/selftest`，新增文件无需再改白名单。
+
 ## `selftest-ref-*.wav`（2026-10-06 增，EdgeTTS 生成 4 条）
 
 克隆引擎（IndexTTS-2.5）自检/出片的**备用参考音色**（当业主未选参考时，

@@ -37,15 +37,30 @@ def test_dispatch_method_not_found() -> None:
 
 
 def test_dispatch_handler_exception_returns_internal_error() -> None:
+    """P1-5：内部异常不再原文回传——稳定文案 + 关联号，traceback 只留服务端日志。
+
+    域错误（RpcDomainError）的 message 是面向用户的，照常回传；通用异常可能带
+    本机路径 / SQL 片段 / 上游报错，回传即泄露，故只给可检索的关联号。
+    """
+
     def boom(_params: dict[str, object]) -> object:
-        raise RuntimeError("炸了")
+        raise RuntimeError("C:\\secret\\path 炸了 sk-abcdef1234567890")
 
     router = Router()
     router.register("system.ping", boom)
     response = router.dispatch(RpcRequest(id=3, method="system.ping"))
     assert response.error is not None
     assert response.error.code == INTERNAL_ERROR
-    assert "炸了" in response.error.message
+    message = response.error.message
+    # 原文（路径与密钥）不得出现在回传里
+    assert "炸了" not in message
+    assert "C:\\secret" not in message
+    assert "sk-abcdef1234567890" not in message
+    # 稳定文案带关联号，可在服务端日志里检索
+    assert "内部错误" in message
+    import re
+
+    assert re.search(r"\b[0-9a-f]{8}\b", message), "关联号缺失"
 
 
 def test_dispatch_domain_error_keeps_code() -> None:

@@ -173,6 +173,59 @@ def test_cache_key_is_sha256_of_all_params(
     )
 
 
+def test_cache_key_local_identity_is_byte_stable() -> None:
+    """P2-6 不变量①：本地引擎（无 api_key/model）缓存键与历史逐字节一致。
+
+    身份字段缺省为空时前驱不加尾段，旧缓存零失效——这是「本地行为完全不变」
+    的可执行定义。"""
+    assert synthesis._cache_key("文案", "edge", "甲", "1.1") == synthesis._cache_key(
+        "文案", "edge", "甲", "1.1", ""
+    )
+    assert (
+        synthesis._cache_key("文案", "edge", "甲", "1.1")
+        == hashlib.sha256("文案|edge|甲|1.1".encode()).hexdigest()
+    )
+
+
+def test_engine_identity_is_cloud_service_boundary() -> None:
+    """P2-6 不变量②：云端身份 = api_key 与 model 的并集边界，明文不进文件名。
+
+    换账号/轮换密钥/换模型任一变 → 身份变 → 缓存进新命名空间；本地引擎两者皆空
+    → 空串 → 键不变。"""
+    assert synthesis._engine_identity("", "") == ""
+    assert synthesis._engine_identity("  ", "  ") == ""  # 纯空白视同空
+    assert synthesis._engine_identity("sk-abc", "cosyvoice-v2") == "sk-abc|cosyvoice-v2"
+    assert synthesis._engine_identity("", "cosyvoice-v2") == "|cosyvoice-v2"  # 只 model 也算边界
+    # 身份进键后与本地键必然不同
+    assert (
+        synthesis._cache_key("t", "edge", "v", "s", "sk|m")
+        != synthesis._cache_key("t", "edge", "v", "s")
+    )
+
+
+def test_cloud_key_rotation_is_cache_miss(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """P2-6 行为：云端密钥轮换 = 换服务，同文同音色不得复用旧音频，必须重合成。"""
+    engine = _CountingTts(name="cosyvoice_cloud")
+    _stub(monkeypatch, engine)
+    tts_dir = tmp_path / "tts"
+    base = {
+        "tts.engine": "cosyvoice_cloud",
+        "tts.voice": "甲",
+        "tts.api_key": "sk-old",
+        "tts.model": "cosyvoice-v2",
+    }
+    _run(_plan("同一文案"), tts_dir, base)
+    assert len(engine.calls) == 1
+    # 先验证「不换 key 的重复调用」仍命中缓存（不重合成）
+    _run(_plan("同一文案"), tts_dir, base)
+    assert len(engine.calls) == 1, "同服务同参数必须命中缓存"
+    base["tts.api_key"] = "sk-new"  # 轮换密钥 = 换服务
+    _run(_plan("同一文案"), tts_dir, base)
+    assert len(engine.calls) == 2, "换云端密钥必须缓存不命中、重新合成"
+
+
 def test_failed_synthesis_writes_no_cache_entry(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
