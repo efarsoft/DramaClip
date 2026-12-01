@@ -260,12 +260,12 @@ def _test_asr(api_key: str, model: str) -> dict[str, Any]:
     """
     import time
 
-    from dramaclip.engines import selftest
     from dramaclip.engines.analysis.transcriber import DashscopeCloudAsrEngine
+    from dramaclip.engines.selftest import ping_wav
 
     if api_key.strip() == "" or model.strip() == "":
         return {"ok": False, "latency_s": None, "error": "API Key 与模型不能为空"}
-    sample = selftest.ping_wav()
+    sample = ping_wav()
     if not sample.is_file():
         return {
             "ok": False,
