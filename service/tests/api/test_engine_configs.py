@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import inspect
 import json
 import re
 import sqlite3
+import struct
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
@@ -371,11 +373,12 @@ class _FakeVision(BaseHTTPRequestHandler):
 
     seen_auth = ""
     seen_path = ""
+    seen_body = b""
 
     def do_POST(self) -> None:  # noqa: N802 - http.server 命名约定
         _FakeVision.seen_auth = str(self.headers.get("Authorization", ""))
         _FakeVision.seen_path = self.path
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        _FakeVision.seen_body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         body = json.dumps(
             {"choices": [{"message": {"role": "assistant", "content": "白色"}}]}
         ).encode("utf-8")
@@ -409,8 +412,44 @@ def test_vision_test_hits_chat_completions_with_bearer(
         assert result["ok"] is True, result["error"]
         assert _FakeVision.seen_path == "/chat/completions"
         assert _FakeVision.seen_auth == "Bearer sk-vl"
+        payload = json.loads(_FakeVision.seen_body)
+        url = payload["messages"][0]["content"][0]["image_url"]["url"]
+        png = base64.b64decode(url.split(",", 1)[1])
+        width, height = struct.unpack(">II", png[16:24])
+        assert width >= 16 and height >= 16
     finally:
         server.shutdown()
+
+
+def test_asr_connection_uses_real_speech_sample(monkeypatch: Any) -> None:
+    """连接测试必须发真人语音：静音样例会被百炼判“无词”，连通成功也误报失败。"""
+    seen: list[Any] = []
+
+    class _FakeEngine:
+        def __init__(self, *, api_key: str, model: str) -> None:
+            self.api_key = api_key
+            self.model = model
+
+        def transcribe(self, path: Any) -> list[Any]:
+            seen.append(path)
+            return [SimpleNamespace(text="欢迎使用短剧切片工具")]
+
+    monkeypatch.setattr(
+        "dramaclip.engines.analysis.transcriber.DashscopeCloudAsrEngine", _FakeEngine
+    )
+    result = engine_configs_api._test_asr("sk-test", "qwen-audio-3.1-asr-flash")
+    assert result["ok"] is True
+    assert len(seen) == 1
+    assert seen[0].name == "ping_zh.wav"
+    assert seen[0].is_file()
+
+
+def test_vision_probe_is_wide_enough_for_qwen_vl() -> None:
+    """百炼视觉模型拒绝 1×1 图：探测图宽高都必须 >10。"""
+    png = base64.b64decode(engine_configs_api._VISION_PROBE_PNG_B64)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    width, height = struct.unpack(">II", png[16:24])
+    assert width >= 16 and height >= 16
 
 
 def test_vision_test_missing_fields_is_honest_false(memory_db: sqlite3.Connection) -> None:
@@ -450,3 +489,32 @@ def test_test_with_id_and_blank_key_uses_the_stored_secret(
         assert _FakeVision.seen_auth == "Bearer sk-vl-stored"
     finally:
         server.shutdown()
+
+
+def test_remirror_heals_stale_empty_settings(memory_db: sqlite3.Connection) -> None:
+    """启动自愈（装测实锤）：配置卡密钥有效、settings 键空——重启即重新同步。"""
+    from dramaclip.api.engine_configs import remirror_enabled
+
+    harness = Harness(memory_db, {})
+    created = _create(harness)
+    harness.rpc("engine_configs.enable", {"id": str(created["id"])})
+    # 模拟历史失同步：settings 键被清空（镜像键与配置库两张账）
+    stale = {"llm.api_key": "", "llm.base_url": "", "llm.model": ""}
+
+    healed = remirror_enabled(memory_db, stale)
+
+    assert healed == 3, f"三个镜像键都应重新同步，实得 {healed}"
+    assert stale["llm.api_key"] == "sk-test-1234"
+    assert stale["llm.model"] == "qwen-plus"
+
+
+def test_remirror_skips_local_mode_domains(memory_db: sqlite3.Connection) -> None:
+    """本地态（该域无启用配置）不碰——不会把云端复活过本地选择。"""
+    from dramaclip.api.engine_configs import remirror_enabled
+
+    settings = {"tts.engine": "edge", "tts.api_key": "", "tts.model": ""}
+
+    healed = remirror_enabled(memory_db, settings)
+
+    assert healed == 0
+    assert settings["tts.engine"] == "edge", "本地选择不许被云端镜像复活"

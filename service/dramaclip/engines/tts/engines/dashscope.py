@@ -57,7 +57,9 @@ class DashscopeCosyVoiceEngine:
         key = api_key.strip()
         if key == "":
             raise ValueError(
-                "CosyVoice 云端（百炼）需要 API Key：请在引擎中心填写 tts.api_key"
+                "CosyVoice 云端（百炼）需要 API Key：引擎中心 → 配音 TTS → "
+                "云端配置，选中百炼配置点「使用中」（或编辑配置保存密钥）；"
+                "已配置过仍报错时，重启服务即可自动同步"
             )
         self._api_key = key
         self._model = model

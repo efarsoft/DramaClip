@@ -7,10 +7,10 @@ vision.cloud*），运行时消费方零改动——引擎选择仍是设置键�
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import urllib.error
 import urllib.request
-import wave
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -36,6 +36,32 @@ _DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
     "tts_cloud": ("api_key", "model"),
 }
 _DOMAINS = tuple(_DOMAIN_FIELDS)
+
+
+def remirror_enabled(conn: sqlite3.Connection, settings: dict[str, str]) -> int:
+    """启动自愈：启用中的云端配置重镜像到 settings 键，返回有变化的域数。
+
+    修「配置卡密钥有效、settings 键空/陈旧」的历史失同步（装测实锤：镜像键
+    与配置库两张账，任务侧读 settings——不同步时引擎中心处处正常、出片报
+    需要 API Key）。镜像只是缓存，引擎配置库才是真相源；本地态（该域无启用
+    配置，enable(local) 已清零）不碰，不会把云端复活过本地选择。
+    """
+    from dramaclip.infra.storage.repos import engine_configs as configs_repo  # noqa: PLC0415
+    from dramaclip.infra.storage.repos import settings as settings_repo  # noqa: PLC0415
+
+    healed = 0
+    for domain in _DOMAINS:
+        for cfg_row in configs_repo.list_by_domain(conn, domain):
+            if cfg_row.get("enabled") != 1:
+                continue
+            cfg = {**cfg_row, "api_key": configs_repo.get_secret(conn, str(cfg_row["id"]))}
+            for key, value in _MIRROR[domain](cfg).items():
+                value = str(value)
+                if settings.get(key) != value:
+                    settings_repo.set_value(conn, key, value)
+                    settings[key] = value
+                    healed += 1
+    return healed
 
 # 启用即镜像：域 → 设置键写法（消费方读的还是原设置键，零改动）。
 _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
@@ -225,21 +251,38 @@ def _test_llm(base_url: str, api_key: str, model: str) -> dict[str, Any]:
 
 
 def _test_asr(api_key: str, model: str) -> dict[str, Any]:
-    """ASR 连通：0.5s 静音 wav 走一次同步切片转写（端到端可信）。"""
+    """ASR 连通：随包真人语音短样例走一次同步切片转写（端到端可信）。
+
+    不能用静音 wav 探路：百炼对无词音频返回
+    CLIENT_ERRORASR_RESPONSE_HAVE_NO_WORDS，连通成功也会被误判为失败；
+    随包 ``ping_zh.wav`` 是真人语音，能同时验证鉴权、上传、识别与时间戳解析，
+    又比 14 秒自检样例短，连接测试不必等完整一段自检音频。
+    """
     import time
 
+    from dramaclip.engines import selftest
     from dramaclip.engines.analysis.transcriber import DashscopeCloudAsrEngine
 
     if api_key.strip() == "" or model.strip() == "":
         return {"ok": False, "latency_s": None, "error": "API Key 与模型不能为空"}
+    sample = selftest.ping_wav()
+    if not sample.is_file():
+        return {
+            "ok": False,
+            "latency_s": None,
+            "error": f"随包 ASR 连通样例缺失：{sample}——安装包不完整，请重装",
+        }
     started = time.monotonic()
-    with tempfile.TemporaryDirectory() as tmp:
-        wav = Path(tmp) / "ping.wav"
-        _write_silent_wav(wav, seconds=0.5)
-        try:
-            DashscopeCloudAsrEngine(api_key=api_key, model=model).transcribe(wav)
-        except Exception as exc:  # noqa: BLE001 - 连通失败是一条诚实结果
-            return {"ok": False, "latency_s": None, "error": str(exc)[:300]}
+    try:
+        segments = DashscopeCloudAsrEngine(api_key=api_key, model=model).transcribe(sample)
+    except Exception as exc:  # noqa: BLE001 - 连通失败是一条诚实结果
+        return {"ok": False, "latency_s": None, "error": str(exc)[:300]}
+    if not any(str(getattr(segment, "text", "")).strip() for segment in segments):
+        return {
+            "ok": False,
+            "latency_s": None,
+            "error": "转写结果为空——随包连通样例是真人语音，空结果说明识别链没有真跑通",
+        }
     return {"ok": True, "latency_s": round(time.monotonic() - started, 2), "error": None}
 
 
@@ -262,17 +305,22 @@ def _test_tts(api_key: str, model: str) -> dict[str, Any]:
     return {"ok": True, "latency_s": round(time.monotonic() - started, 2), "error": None}
 
 
+# 32×32 白色 PNG（95 字节）。百炼 qwen-vl 系硬性要求高/宽 >10，
+# 原先 1×1 探测图会被直接判 400「height:1 or width:1 must be larger than 10」。
+_VISION_PROBE_PNG_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJklEQVR42u3NMQ0AAAwDoPo33arYsQQM"
+    "kB6LQCAQCAQCgUAg+BIMi1X0ptsIcT0AAAAASUVORK5CYII="
+)
+
+
 def _test_vision(base_url: str, api_key: str, model: str) -> dict[str, Any]:
-    """视觉连通：1x1 图走一次多模态 chat（OpenAI 兼容端点）。"""
+    """视觉连通：32×32 图走一次多模态 chat（OpenAI 兼容端点）。"""
     import time
 
     if base_url.strip() == "" or api_key.strip() == "" or model.strip() == "":
         return {"ok": False, "latency_s": None, "error": "接口地址、API Key 与模型不能为空"}
-    # 1x1 白色 PNG（43 字节），只为验证鉴权与多模态通路
-    pixel = (
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
-        "/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
-    )
+    # 32×32 白色 PNG，只为验证鉴权与多模态通路
+    pixel = _VISION_PROBE_PNG_B64
     payload = json.dumps({
         "model": model,
         "max_tokens": 16,
@@ -299,15 +347,6 @@ def _test_vision(base_url: str, api_key: str, model: str) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "latency_s": None, "error": str(exc)[:300]}
     return {"ok": True, "latency_s": round(time.monotonic() - started, 2), "error": None}
-
-
-def _write_silent_wav(path: Path, *, seconds: float = 0.5) -> None:
-    """0.5s 8kHz 单声道静音 wav（转写结果为空段，但任务链路完整走通）。"""
-    with wave.open(str(path), "wb") as handle:
-        handle.setnchannels(1)
-        handle.setsampwidth(2)
-        handle.setframerate(8000)
-        handle.writeframes(b"\x00\x00" * int(8000 * seconds))
 
 
 def _fields(params: dict[str, Any]) -> tuple[str, str, str, str]:

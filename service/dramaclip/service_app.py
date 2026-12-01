@@ -180,6 +180,14 @@ class ServiceApp:
         db.migrate(conn)
         cuda_runtime.inject_dll_dirs(data_dir)
         settings = config.load(conn)
+        # 启动自愈（装测实锤）：启用中云端配置重镜像到 settings 键——镜像键与
+        # 配置库两张账的历史失同步，让「引擎中心处处正常、出片报需要 API Key」
+        # 从此在重启时自动收敛。
+        from dramaclip.api.engine_configs import remirror_enabled
+
+        healed = remirror_enabled(conn, settings)
+        if healed:
+            print(f"[startup] 云端配置镜像自愈：{healed} 个键重新同步")
         job_store = jobs.JobStore(conn)
         interrupted = job_store.sweep_interrupted()
         stale_episodes = episodes_repo.reset_stale_analyzing(conn)
