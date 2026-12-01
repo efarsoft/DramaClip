@@ -172,4 +172,5 @@ export const TTS_VOICE_OPTIONS: Record<TtsEngineName, DefaultOptionType[]> = {
   edge: EDGE_VOICES,
   indextts2: [], // 音色=参考音频文件（零样本克隆），不走下拉，见 RefVoiceRow
   cosyvoice_cloud: COSYVOICE_CLOUD,
+  openai_compat: [], // 音色随模型走（compatVoiceOptions(model) 分支先行），静态表只保 Record 完整
 };
