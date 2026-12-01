@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from pathlib import Path
@@ -341,6 +342,20 @@ def select_angles(
         raise ValueError(f"方案数 k 必须 ≥ 1，实得 {k}")
     if not episode_inputs:
         raise ValueError("没有带转写的已完成集，无从选题")
+    # 冻结角度回放（评测协议）：评测跑批把已选题的 briefs 挂进 settings，
+    # 跨版本复用同一组角度——严格 A/B 只剩「提示词版本」一个变量。
+    frozen_json = str(settings.get("_frozen_briefs_json") or "")
+    if frozen_json:
+        by_mode = json.loads(frozen_json)
+        frozen = [
+            AngleBrief.model_validate(item) for item in (by_mode.get(mode) or [])
+        ]
+        if len(frozen) < k:
+            raise ValueError(
+                f"冻结角度不足：{mode} 需 {k} 条，实得 {len(frozen)}——"
+                "请用新的角度集重跑两版，不要混用"
+            )
+        return frozen[:k]
     transcript = scriptwriter.format_transcript_episodes(episode_inputs)
     if not transcript:
         raise ValueError("选题无米下锅：所有集都没有台词转写")
