@@ -130,6 +130,7 @@ def test_tts_writes_into_tools_dir(
         *,
         api_key,
         model,
+        base_url="",
         device="auto",
         data_dir=None,
     ):

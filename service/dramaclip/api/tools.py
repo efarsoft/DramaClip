@@ -239,8 +239,9 @@ def tts(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     out_root.mkdir(parents=True, exist_ok=True)
     api_key = str(context.settings.get("tts.api_key", ""))
     model = str(context.settings.get("tts.model", ""))
+    base_url = str(context.settings.get("tts.base_url", ""))
     device = str(context.settings.get("tts.device") or "auto")
-    key = _content_key(engine, voice, text, device, model, api_key=api_key)
+    key = _content_key(engine, voice, text, device, model, api_key=api_key, base_url=base_url)
     path, _report = _synthesize(
         engine,
         voice,
@@ -250,6 +251,7 @@ def tts(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         key,
         api_key=api_key,
         model=model,
+        base_url=base_url,
         device=device,
         data_dir=context.data_dir,
     )
@@ -277,6 +279,7 @@ def _synthesize(
     *,
     api_key: str,
     model: str = "",
+    base_url: str = "",
     device: str = "auto",
     data_dir: Path | None = None,
 ) -> tuple[Path, Any]:
@@ -291,16 +294,23 @@ def _synthesize(
         key,
         api_key=api_key,
         model=model,
+        base_url=base_url,
         device=device,
         data_dir=data_dir,
     )
 
 
 def _content_key(
-    engine: str, voice: str, text: str, device: str, model: str, api_key: str = ""
+    engine: str,
+    voice: str,
+    text: str,
+    device: str,
+    model: str,
+    api_key: str = "",
+    base_url: str = "",
 ) -> str:
     digest = hashlib.sha1(
-        f"{engine}|{voice}|{text}|{device}|{model}|{api_key}".encode(),
+        f"{engine}|{voice}|{text}|{device}|{model}|{api_key}|{base_url}".encode(),
         usedforsecurity=False,
     ).hexdigest()[:12]
     return f"tools-tts-{engine}-{digest}"

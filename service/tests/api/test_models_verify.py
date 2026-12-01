@@ -82,6 +82,7 @@ def test_verify_without_id_covers_installed_only(tmp_path: Path) -> None:
         _SENSEVOICE,
         "dashscope-cloud-asr",
         "cosyvoice-cloud",
+        "openai-compat-tts",
     ]
 
 

@@ -53,19 +53,21 @@ def _assert_voiceable(plan: PlanData) -> None:
             )
 
 
-def _engine_identity(api_key: str, model: str) -> str:
+def _engine_identity(api_key: str, model: str, base_url: str = "") -> str:
     """云端服务身份（P2-6）：api_key 与 model 任一非空即构成「换服务」的缓存边界。
 
     本地引擎（kokoro/indextts2/cosyvoice 本地）与 edge 两者皆空 → 返回 ""，
     内容寻址键与历史逐字节一致（零缓存失效）；dashscope/cosyvoice_cloud 等带
     凭据的云端引擎才会进新命名空间——换账号/轮换密钥/换模型后不再复用旧音频。
+    base_url 同为身份要素：同一 Key 指向不同兼容端点 = 不同服务，旧音频不得冒充。
     明文 key 只进哈希前驱，绝不进文件名（对齐试听链 api/tts._content_key 口径）。
     """
     api_key = str(api_key or "").strip()
     model = str(model or "").strip()
+    base_url = str(base_url or "").strip()
     if not api_key and not model:
         return ""
-    return f"{api_key}|{model}"
+    return f"{api_key}|{model}|{base_url}"
 
 
 def _content_addressed_audio(
@@ -475,6 +477,7 @@ class _EnginePool:
         log: LogFn | None,
         api_key: str = "",
         model: str = "",
+        base_url: str = "",
         device: str = "auto",
         data_dir: Path | None = None,
     ) -> None:
@@ -488,13 +491,15 @@ class _EnginePool:
         self._log = log
         self._api_key = api_key
         self._model = model
+        # 兼容端点 TTS（openai_compat）的服务地址：与 api_key 同为服务身份要素
+        self._base_url = base_url
         self._device = device
         self._data_dir = data_dir
         self._instances: dict[str, tts_base.TtsEngine] = {}
         # 只记真实推理过的引擎；同一引擎多段合成去重成一条。
         self._reports: dict[str, ComputeReport] = {}
         # P2-6：云端服务身份进内容寻址缓存键（本地引擎为空 → 键不变，零缓存失效）。
-        self._identity = _engine_identity(api_key, model)
+        self._identity = _engine_identity(api_key, model, base_url=base_url)
         if self._explicit:
             # 显式引擎构造失败必须当场炸（未知引擎名 = 配置错误，不许当 auto 兜走）
             self._instances[self._requested] = create_tts(
@@ -502,6 +507,7 @@ class _EnginePool:
                 models_dir,
                 api_key=api_key,
                 model=model,
+                base_url=base_url,
                 device=device,
                 data_dir=data_dir,
             )
@@ -556,6 +562,7 @@ class _EnginePool:
                         self._models_dir,
                         api_key=self._api_key,
                         model=self._model,
+                        base_url=self._base_url,
                         device=self._device,
                         data_dir=self._data_dir,
                     )

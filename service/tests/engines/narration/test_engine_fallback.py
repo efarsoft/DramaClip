@@ -69,6 +69,7 @@ def _install(
         *,
         api_key: str = "",
         model: str = "",
+        base_url: str = "",
         device: str = "auto",
         data_dir: Any = None,
     ) -> Any:

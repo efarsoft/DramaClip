@@ -330,3 +330,126 @@ def test_dashscope_asr_carries_the_key_per_call(
 
     assert [call.get("api_key") for call in captured["calls"]] == ["sk-mine", "sk-mine"]
     assert dashscope.api_key == other_job_key, "全局 Key 被覆写：另一条任务的转写会用错凭据"
+
+
+# ------------------------------------------------------------------ openai_compat
+
+
+def _stub_speech_http(
+    monkeypatch: pytest.MonkeyPatch, captured: dict[str, Any], audio: bytes = b"RIFF fake audio"
+) -> None:
+    """桩 /audio/speech：请求载荷与鉴权头收进 captured，直接回音频字节。"""
+
+    def _fake_urlopen(request: Any, timeout: float) -> _BytesResp:
+        captured["url"] = str(request.full_url)
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        captured["auth"] = request.headers.get("Authorization")
+        return _BytesResp(audio)
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+
+
+def test_openai_compat_requires_key_and_base_url() -> None:
+    """构造门双要素：缺 Key 与缺地址都给可行动话术（指向引擎中心云端配置）。"""
+    from dramaclip.engines.tts.engines.openai_compat import OpenaiCompatTtsEngine
+
+    with pytest.raises(ValueError, match="需要 API Key"):
+        OpenaiCompatTtsEngine(api_key="  ", model="FunAudioLLM/CosyVoice2-0.5B", base_url="https://sf/v1")
+    with pytest.raises(ValueError, match="需要接口地址"):
+        OpenaiCompatTtsEngine(api_key="sk-x", model="FunAudioLLM/CosyVoice2-0.5B", base_url="  ")
+
+
+def test_openai_compat_synthesizes_via_speech_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """标准 OpenAI speech 合同：base_url/model/voice 拼请求，音频字节落盘。"""
+    from dramaclip.engines.tts.engines.openai_compat import OpenaiCompatTtsEngine
+
+    captured: dict[str, Any] = {}
+    _stub_speech_http(monkeypatch, captured)
+
+    engine = OpenaiCompatTtsEngine(
+        api_key="sk-sf", model="FunAudioLLM/CosyVoice2-0.5B", base_url="https://api.siliconflow.cn/v1/"
+    )
+    out = engine.synthesize("第一句台词", "FunAudioLLM/CosyVoice2-0.5B:anna", tmp_path / "seg.wav")
+    assert out == tmp_path / "seg.wav" and out.read_bytes() == b"RIFF fake audio"
+    assert captured["url"] == "https://api.siliconflow.cn/v1/audio/speech", "尾斜杠剥掉再拼端点"
+    assert captured["auth"] == "Bearer sk-sf"
+    assert captured["payload"] == {
+        "model": "FunAudioLLM/CosyVoice2-0.5B",
+        "input": "第一句台词",
+        "voice": "FunAudioLLM/CosyVoice2-0.5B:anna",
+        "response_format": "wav",
+        "speed": 1.0,
+        "gain": 0.0,
+    }
+
+
+def test_openai_compat_empty_voice_falls_back_to_model_prefixed_demo(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """空音色：SiliconFlow 命名法（模型名含 /）回落「模型名:alex」示范音色。"""
+    from dramaclip.engines.tts.engines.openai_compat import OpenaiCompatTtsEngine
+
+    captured: dict[str, Any] = {}
+    _stub_speech_http(monkeypatch, captured)
+    engine = OpenaiCompatTtsEngine(
+        api_key="sk-sf", model="FunAudioLLM/CosyVoice2-0.5B", base_url="https://sf/v1"
+    )
+    engine.synthesize("词", " ", tmp_path / "seg.wav")
+    assert captured["payload"]["voice"] == "FunAudioLLM/CosyVoice2-0.5B:alex"
+
+    # 非 SiliconFlow 命名法：没有统一默认音色体系，如实报缺（猜一个=把失败推迟到合成期）
+    bare = OpenaiCompatTtsEngine(api_key="sk-x", model="tts-1", base_url="https://api.openai.com/v1")
+    with pytest.raises(ValueError, match="需要音色"):
+        bare.synthesize("词", "", tmp_path / "seg.wav")
+
+
+def test_openai_compat_http_error_keeps_service_detail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """HTTP 错误原文进异常（配额/音色名写错等服务商话术要能透到用户面前）。"""
+
+    class _ErrResp:
+        def __init__(self) -> None:
+            self.code = 429
+
+        def read(self) -> bytes:
+            return b'{"message":"rate limit exceeded"}'
+
+        def __enter__(self) -> _ErrResp:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    from dramaclip.engines.tts.engines.openai_compat import OpenaiCompatTtsEngine
+
+    def _fake_urlopen(_request: Any, timeout: float) -> _ErrResp:
+        import urllib.error
+
+        raise urllib.error.HTTPError(
+            "https://sf/v1/audio/speech", 429, "Too Many Requests", {}, _ErrResp()
+        )  # type: ignore[arg-type]
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    engine = OpenaiCompatTtsEngine(api_key="sk-x", model="m/x", base_url="https://sf/v1")
+    with pytest.raises(RuntimeError, match="rate limit"):
+        engine.synthesize("词", "m/x:alex", tmp_path / "seg.wav")
+
+
+def test_openai_compat_rides_cloud_engine_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """形态判定单源：工厂 create 按名字分派；云端资产路由把它当云端引擎。"""
+    from dramaclip.engines.tts import factory
+
+    assert factory.cloud_engine_for_endpoint("") == "cosyvoice_cloud"
+    assert factory.cloud_engine_for_endpoint("https://sf/v1") == "openai_compat"
+    assert "openai_compat" in factory.supported()
+
+    # spec 行接线：openai-compat-tts 资产自检路由进云端分支（_CLOUD_ENGINES 含其引擎）
+    from dramaclip.api import engines as engines_api
+    from dramaclip.infra.model_manager import downloader
+
+    spec = downloader.spec_by_id("openai-compat-tts")
+    assert spec is not None and spec.kind == "tts"
+    assert spec.engine in engines_api._CLOUD_ENGINES

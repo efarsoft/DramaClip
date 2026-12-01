@@ -171,23 +171,32 @@ def run_asr_cloud(api_key: str, model: str) -> dict[str, Any]:
     }
 
 
-def run_tts_cloud(api_key: str, model: str, voice: str, *, work_dir: Path) -> dict[str, Any]:
+def run_tts_cloud(
+    api_key: str,
+    model: str,
+    voice: str,
+    *,
+    work_dir: Path,
+    engine: str = "cosyvoice_cloud",
+    base_url: str = "",
+) -> dict[str, Any]:
     """云端 TTS 自检：真合成一句短话并验证时长——与本地 run_tts 同判据。
 
-    voice 传空由引擎侧按模型代际取默认音色（云端默认音色体系互不相通）。
+    voice 传空由引擎侧按模型代际取默认音色（云端默认音色体系互不相通）；
+    engine/base_url 按资产分派（openai_compat 资产走兼容端点往返）。
     """
     from dramaclip.engines.tts import factory
 
     if api_key.strip() == "":
         return _fail("需要 API Key：引擎中心 → 配音 TTS → 云端配置，启用并保存密钥")
     try:
-        engine = factory.create("cosyvoice_cloud", api_key=api_key, model=model)
+        engine_obj = factory.create(engine, api_key=api_key, model=model, base_url=base_url)
     except Exception as exc:  # noqa: BLE001 - 同上：失败原文就是自检结论
         return _fail(f"加载失败：{type(exc).__name__}: {exc}")
-    out = work_dir / "selftest-cosyvoice_cloud.wav"
+    out = work_dir / f"selftest-{engine}.wav"
     started = time.monotonic()
     try:
-        engine.synthesize(SELFTEST_TEXT, voice, out)
+        engine_obj.synthesize(SELFTEST_TEXT, voice, out)
     except Exception as exc:  # noqa: BLE001 - 同上：失败原文就是自检结论
         return _fail(f"合成失败：{type(exc).__name__}: {exc}")
     from dramaclip.engines.tts.base import audio_duration_s
@@ -199,7 +208,7 @@ def run_tts_cloud(api_key: str, model: str, voice: str, *, work_dir: Path) -> di
         return _fail("合成结果不是有效音频（0 字节或时长无效）")
     return {
         "ok": True,
-        "engine": engine.name,
+        "engine": engine_obj.name,
         "duration_s": round(duration, 2),
         "elapsed_s": round(elapsed, 2),
         "compute": None,

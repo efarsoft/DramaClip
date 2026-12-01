@@ -228,9 +228,24 @@ def test_tts_route_branches_to_cloud_synthesis(
 ) -> None:
     captured: dict[str, Any] = {}
 
-    def _fake(api_key: str, model: str, voice: str, *, work_dir: Path) -> dict[str, Any]:
-        captured.update(api_key=api_key, model=model, voice=voice, work_dir=work_dir)
-        return {"ok": True, "engine": "cosyvoice_cloud"}
+    def _fake(
+        api_key: str,
+        model: str,
+        voice: str,
+        *,
+        work_dir: Path,
+        engine: str = "cosyvoice_cloud",
+        base_url: str = "",
+    ) -> dict[str, Any]:
+        captured.update(
+            api_key=api_key,
+            model=model,
+            voice=voice,
+            work_dir=work_dir,
+            engine=engine,
+            base_url=base_url,
+        )
+        return {"ok": True, "engine": engine}
 
     monkeypatch.setattr(selftest_mod, "run_tts_cloud", _fake)
     spec = downloader.spec_by_id(_TTS_CLOUD_ID)
@@ -253,6 +268,8 @@ def test_tts_route_branches_to_cloud_synthesis(
     assert captured["model"] == "cosyvoice-v2"
     assert captured["voice"] == "longxiaochun"
     assert captured["work_dir"] == tmp_path / "cache"
+    assert captured["engine"] == "cosyvoice_cloud", "路由带资产引擎名（云端资产可能不是百炼形态）"
+    assert captured["base_url"] == ""
 
 
 def test_local_asr_route_still_checks_weights_first(

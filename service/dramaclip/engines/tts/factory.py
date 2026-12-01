@@ -18,6 +18,7 @@ from dramaclip.infra import device_resolve
 _MODEL_DIRS: dict[str, Path | None] = {
     "edge": None,
     "cosyvoice_cloud": None,
+    "openai_compat": None,
     "kokoro": Path("tts") / "kokoro" / "Kokoro-82M-v1.1-zh",
     "indextts2": Path("tts") / "indextts2",
     "cosyvoice": Path("tts") / "cosyvoice300m",
@@ -41,12 +42,23 @@ def model_dir(models_dir: Path, engine: str) -> Path:
     return models_dir / relative
 
 
+def cloud_engine_for_endpoint(base_url: str) -> str:
+    """tts_cloud 配置的端点形态 → 引擎名（镜像/连通测试/出片三处共用的单一判据）。
+
+    留空 = 百炼 SDK 固定端点（cosyvoice_cloud）；填了 = OpenAI 兼容端点
+    （openai_compat，/v1/audio/speech）。地址既是服务地址也是形态开关——
+    「一处定义，三处引用」：改判定不许可只改镜像或只改测试。
+    """
+    return "openai_compat" if base_url.strip() != "" else "cosyvoice_cloud"
+
+
 def create(
     engine: str,
     models_dir: Path | None = None,
     *,
     api_key: str = "",
     model: str = "",
+    base_url: str = "",
     device: str = "auto",
     data_dir: Path | None = None,
 ) -> TtsEngine:
@@ -59,6 +71,10 @@ def create(
         from dramaclip.engines.tts.engines.dashscope import DashscopeCosyVoiceEngine
 
         return DashscopeCosyVoiceEngine(api_key=api_key, model=model or "cosyvoice-v2")
+    if engine == "openai_compat":
+        from dramaclip.engines.tts.engines.openai_compat import OpenaiCompatTtsEngine
+
+        return OpenaiCompatTtsEngine(api_key=api_key, model=model, base_url=base_url)
     if engine == "kokoro":
         from dramaclip.engines.tts.engines.kokoro import KokoroEngine
 

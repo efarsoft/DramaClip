@@ -263,7 +263,9 @@ def _preview_audio(
     # 口径）：键里不身份化，旧音频会冒充新服务的结果。明文不进文件名——只进
     # 哈希；本地引擎该键常态为空，缓存键不变。
     api_key = str(context.settings.get("tts.api_key", ""))
-    key = _content_key(engine, voice, text, device, model, api_key=api_key)
+    # 兼容端点 TTS 的服务地址：同一 Key 指向不同端点 = 不同服务，键与构造都要带上
+    base_url = str(context.settings.get("tts.base_url", ""))
+    key = _content_key(engine, voice, text, device, model, api_key=api_key, base_url=base_url)
     cached = _find_cached(root, key)
     if cached is not None:
         return cached, _cached_compute(cached)
@@ -276,21 +278,28 @@ def _preview_audio(
         key,
         api_key=api_key,
         model=model,
+        base_url=base_url,
         device=device,
         data_dir=context.data_dir,
     )
 
 
 def _content_key(
-    engine: str, voice: str, text: str, device: str, model: str, api_key: str = ""
+    engine: str,
+    voice: str,
+    text: str,
+    device: str,
+    model: str,
+    api_key: str = "",
+    base_url: str = "",
 ) -> str:
     """音色名不进文件名——它是用户可影响的字符串，路径分隔符会借此越出缓存目录。
 
-    api_key 只进哈希不进文件名：它是云端引擎的服务身份（换账号/轮换密钥 =
-    换服务），本地引擎常态为空、键不变。
+    api_key/base_url 只进哈希不进文件名：它们是云端引擎的服务身份（换账号/
+    轮换密钥/换兼容端点 = 换服务），本地引擎常态为空、键不变。
     """
     digest = hashlib.sha1(
-        f"{engine}|{voice}|{text}|{device}|{model}|{api_key}".encode(),
+        f"{engine}|{voice}|{text}|{device}|{model}|{api_key}|{base_url}".encode(),
         usedforsecurity=False,
     ).hexdigest()[:12]
     return f"preview-{engine}-{digest}"
@@ -347,6 +356,7 @@ def _synthesize(
     key: str,
     api_key: str = "",
     model: str = "",
+    base_url: str = "",
     device: str = "auto",
     data_dir: Path | None = None,
 ) -> tuple[Path, ComputeReport | None]:
@@ -364,6 +374,7 @@ def _synthesize(
             models_dir,
             api_key=api_key,
             model=model,
+            base_url=base_url,
             device=device,
             data_dir=data_dir,
         )

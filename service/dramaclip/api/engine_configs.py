@@ -17,6 +17,7 @@ from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
+from dramaclip.engines.tts import factory
 from dramaclip.infra import config
 from dramaclip.infra.storage.repos import engine_configs as configs_repo
 from dramaclip.transport.rpc import Router, RpcDomainError
@@ -27,13 +28,14 @@ _ERR_NOT_FOUND = -32311
 _SELFTEST_TIMEOUT_S = 30.0
 
 # 域 → 该域真正被消费的字段；表里没有的字段一律拒收，不静默丢弃。
-# asr_cloud/tts_cloud 不带 base_url：转写与配音由服务商 SDK 固定端点发起，
-# 收下地址只会让失败时没人知道跑的是哪个端点。
+# asr_cloud 不带 base_url：转写由服务商 SDK 固定端点发起，收下地址只会让
+# 失败时没人知道跑的是哪个端点。tts_cloud 的地址是形态开关（factory.
+# cloud_engine_for_endpoint）：留空=百炼 SDK 端点，填了=OpenAI 兼容端点。
 _DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
     "llm": ("base_url", "api_key", "model"),
     "image": ("base_url", "api_key", "model"),
     "asr_cloud": ("api_key", "model"),
-    "tts_cloud": ("api_key", "model"),
+    "tts_cloud": ("base_url", "api_key", "model"),
 }
 _DOMAINS = tuple(_DOMAIN_FIELDS)
 
@@ -80,7 +82,10 @@ _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
         "asr.cloud_model": str(cfg["model"]),
     },
     "tts_cloud": lambda cfg: {
-        "tts.engine": "cosyvoice_cloud",
+        # 引擎选择跟端点形态走（cloud_engine_for_endpoint 单源判定）：
+        # 百炼预设留空地址 → cosyvoice_cloud；兼容端点预设带地址 → openai_compat
+        "tts.engine": factory.cloud_engine_for_endpoint(str(cfg["base_url"])),
+        "tts.base_url": str(cfg["base_url"]),
         "tts.api_key": str(cfg["api_key"]),
         "tts.model": str(cfg["model"]),
     },
@@ -97,7 +102,12 @@ _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
 # 云端专属键（api_key/cloud_model/vision.cloud*）清零。
 _LOCAL_RESTORE: dict[str, dict[str, str]] = {
     "asr_cloud": {"asr.engine": "faster_whisper", "asr.api_key": ""},
-    "tts_cloud": {"tts.engine": "edge", "tts.api_key": "", "tts.model": ""},
+    "tts_cloud": {
+        "tts.engine": "edge",
+        "tts.base_url": "",
+        "tts.api_key": "",
+        "tts.model": "",
+    },
     "image": {"vision.cloud": "", "vision.cloud_api_key": "", "vision.cloud_model": ""},
 }
 
@@ -227,7 +237,7 @@ def test(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if domain == "asr_cloud":
         return _test_asr(api_key, model)
     if domain == "tts_cloud":
-        return _test_tts(api_key, model)
+        return _test_tts(api_key, model, base_url)
     if domain == "image":
         return _test_vision(base_url, api_key, model)
     raise RpcDomainError(_ERR_BAD, f"不支持的能力域: {domain}")
@@ -286,20 +296,24 @@ def _test_asr(api_key: str, model: str) -> dict[str, Any]:
     return {"ok": True, "latency_s": round(time.monotonic() - started, 2), "error": None}
 
 
-def _test_tts(api_key: str, model: str) -> dict[str, Any]:
-    """TTS 连通：合成单字「好」落临时文件。"""
+def _test_tts(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:
+    """TTS 连通：合成单字「好」落临时文件。引擎按端点形态分派（与镜像同一判据）。"""
     import time
 
-    from dramaclip.engines.tts.engines.dashscope import DashscopeCosyVoiceEngine
+    from dramaclip.engines.tts import factory
 
     if api_key.strip() == "" or model.strip() == "":
         return {"ok": False, "latency_s": None, "error": "API Key 与模型不能为空"}
     started = time.monotonic()
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            DashscopeCosyVoiceEngine(api_key=api_key, model=model).synthesize(
-                "好", "", Path(tmp) / "ping.wav"
-            )
+            engine_name = factory.cloud_engine_for_endpoint(base_url)
+            factory.create(
+                engine_name,
+                api_key=api_key,
+                model=model,
+                base_url=base_url,
+            ).synthesize("好", "", Path(tmp) / "ping.wav")
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "latency_s": None, "error": str(exc)[:300]}
     return {"ok": True, "latency_s": round(time.monotonic() - started, 2), "error": None}

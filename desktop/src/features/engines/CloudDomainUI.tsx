@@ -15,7 +15,8 @@ import { usesSdkEndpoint } from './cloudDomains';
 import { useEngineConfigs, type EngineConfigActions } from './useEngineConfigs';
 
 /** 按域的服务商预设：选中即填默认模型（消费端点的域还填地址）；自定义=手填。
- * asr/tts 两域不带地址：转写与配音由服务商 SDK 固定端点发起，地址没有生效路径。 */
+ * asr_cloud 地址没有生效路径（SDK 固定端点）；tts_cloud 的地址是形态开关——
+ * 留空走百炼 SDK 端点，填了走 OpenAI 兼容端点（/v1/audio/speech）。 */
 export const CLOUD_PRESETS: Record<string, readonly CloudPreset[]> = {
   asr_cloud: [
     { label: '阿里百炼 Qwen-Audio 3.1 ASR（默认·说话人分离）', base_url: '', model: 'qwen-audio-3.1-asr-flash' },
@@ -26,7 +27,8 @@ export const CLOUD_PRESETS: Record<string, readonly CloudPreset[]> = {
     { label: '阿里百炼 CosyVoice v3 Flash（新代·情感与方言）', base_url: '', model: 'cosyvoice-v3-flash' },
     { label: '阿里百炼 CosyVoice v2（稳定）', base_url: '', model: 'cosyvoice-v2' },
     { label: '阿里百炼 Qwen-Audio TTS Flash（新代）', base_url: '', model: 'qwen-audio-3.0-tts-flash' },
-    { label: '自定义', base_url: '', model: '' },
+    { label: 'SiliconFlow CosyVoice2（兼容端点·系统音色/克隆）', base_url: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/CosyVoice2-0.5B' },
+    { label: '自定义（兼容端点请填接口地址）', base_url: '', model: '' },
   ],
   image: [
     { label: '阿里百炼 qwen3.8-max（旗舰）', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3.8-max' },

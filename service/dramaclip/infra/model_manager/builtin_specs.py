@@ -397,6 +397,23 @@ def builtin_specs() -> list[ModelSpec]:
             quality=4,
             desc="云端 cosyvoice-v2 / v3 系 / qwen-audio-tts：弱机不装 TTS 运行环境，Key 直出",
         ),
+        ModelSpec(
+            model_id="openai-compat-tts",
+            kind="tts",
+            engine="openai_compat",
+            repo_id="",
+            ms_repo="",
+            placement="tts/openai-compat",
+            name="兼容端点语音合成（云端）",
+            notes="需 API Key（tts.api_key）与接口地址（tts.base_url，/v1/audio/speech "
+            "形态）；按服务商计费；模型/音色按服务商填（SiliconFlow 系统音色=模型名:音色，"
+            "克隆音色=speech: uri）；需联网",
+            size_label="—（云端）",
+            tier="balanced",
+            speed=5,
+            quality=4,
+            desc="通用兼容端点：SiliconFlow CosyVoice2 等任一 OpenAI 兼容服务商，改配置即换模型",
+        ),
     ]
 
 

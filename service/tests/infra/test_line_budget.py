@@ -57,12 +57,14 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/modes_w5.py::build_cross": 134,
     "dramaclip/engines/narration/modes_w5.py::build_ultra_short": 138,
     "dramaclip/engines/narration/pipeline.py::build_from_script_episodes": 140,
-    "dramaclip/engines/narration/pipeline.py::synthesize_narration_texts": 203,
+    # +2：兼容端点 TTS（两处 _EnginePool 调用点带 base_url 透传，2026-12-01）
+    "dramaclip/engines/narration/pipeline.py::synthesize_narration_texts": 205,
     "dramaclip/engines/narration/scriptwriter.py::write_script_episodes": 142,
     # +9：分离 cap 点亮 DML 实况（intel_xpu 块——徽标漏报 DirectML，2026-11-19 Arc 实测批）
     # +12：funasr 双实况门（dev 主进程 torch 无 XPU 只熄自己的灯——自检实锤批）
     "dramaclip/infra/device_profile.py::profile": 285,
-    "dramaclip/infra/model_manager/builtin_specs.py::builtin_specs": 384,
+    # +17：兼容端点 TTS 资产行（openai-compat-tts ModelSpec，2026-12-01）
+    "dramaclip/infra/model_manager/builtin_specs.py::builtin_specs": 401,
     # +10：P1-14 四件归档 SHA256 钉死（常量+调用点带参，2026-11-30）
     "dramaclip/infra/model_manager/tts_runtime.py::install": 161,
     # +1：P2-2 Agent 网关注入 read_router_provider/light_query 两实参（2026-11-30）

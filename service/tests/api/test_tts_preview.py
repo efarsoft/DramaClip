@@ -83,6 +83,7 @@ def _install(monkeypatch: pytest.MonkeyPatch, stub: FakeEngine) -> FakeEngine:
         *,
         api_key: str = "",
         model: str = "",
+        base_url: str = "",
         device: str = "auto",
         data_dir: Path | None = None,
     ) -> FakeEngine:
@@ -214,6 +215,7 @@ def test_preview_reports_engine_failure_instead_of_swapping_engine(
         *,
         api_key: str = "",
         model: str = "",
+        base_url: str = "",
         device: str = "auto",
         data_dir: Path | None = None,
     ) -> ExplodingEngine:

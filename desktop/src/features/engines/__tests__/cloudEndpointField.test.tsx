@@ -95,6 +95,11 @@ describe('云端配置弹窗的接口地址字段', () => {
     expect(screen.getByLabelText('模型名')).toBeTruthy();
   });
 
+  it('tts_cloud 给接口地址框：地址是端点形态开关（留空=百炼，填了=兼容端点）', () => {
+    pane('tts_cloud');
+    expect(screen.getByLabelText('API 地址')).toBeTruthy();
+  });
+
   it('OpenAI 兼容端点的域照旧给（image 真消费这个值）', () => {
     pane('image');
     expect(screen.getByLabelText('API 地址')).toBeTruthy();

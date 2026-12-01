@@ -409,6 +409,7 @@ def presynthesize_plan_audio(
         log,
         api_key=settings.get("tts.api_key", ""),
         model=settings.get("tts.model", ""),
+        base_url=settings.get("tts.base_url", ""),
         device=str(settings.get("tts.device") or "auto"),
         data_dir=data_dir,
     )
@@ -491,6 +492,7 @@ def synthesize_narration_texts(
         log,
         api_key=settings.get("tts.api_key", ""),
         model=settings.get("tts.model", ""),
+        base_url=settings.get("tts.base_url", ""),
         device=str(settings.get("tts.device") or "auto"),
         data_dir=data_dir,
     )

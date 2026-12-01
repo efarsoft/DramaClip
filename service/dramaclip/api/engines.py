@@ -82,7 +82,7 @@ def _vision(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> 
     )
 
 
-_CLOUD_ENGINES = frozenset({"dashscope_cloud", "cosyvoice_cloud"})
+_CLOUD_ENGINES = frozenset({"dashscope_cloud", "cosyvoice_cloud", "openai_compat"})
 
 
 def _asr(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> dict[str, Any]:
@@ -107,14 +107,16 @@ def _tts(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> dic
     voice = str(
         context.settings.get(f"tts.voice.{spec.engine}") or context.settings.get("tts.voice") or ""
     )
-    # 云端资产：真合成走云端往返（key/model 取自设置镜像；缺 Key 由自检结果
-    # 如实呈现，不出错误弹窗——卡片态比弹窗可行动）
+    # 云端资产：真合成走云端往返（key/model/base_url 取自设置镜像；缺 Key 由
+    # 自检结果如实呈现，不出错误弹窗——卡片态比弹窗可行动）
     if spec.engine in _CLOUD_ENGINES:
         return selftest_mod.run_tts_cloud(
             str(context.settings.get("tts.api_key") or ""),
             str(context.settings.get("tts.model") or ""),
             voice,
             work_dir=context.work_dir,
+            engine=spec.engine,
+            base_url=str(context.settings.get("tts.base_url") or ""),
         )
     device = str(context.settings.get("tts.device") or "auto")
     result = selftest_mod.run_tts(

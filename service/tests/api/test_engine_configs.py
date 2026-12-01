@@ -42,7 +42,8 @@ def _create(harness: Harness, name: str = "a", **overrides: str) -> dict[str, An
         "model": "qwen-plus",
     }
     params.update(overrides)
-    return harness.rpc("engine_configs.create", params)
+    result: dict[str, Any] = harness.rpc("engine_configs.create", params)
+    return result
 
 
 def test_create_and_list_by_domain(memory_db: sqlite3.Connection) -> None:
@@ -189,9 +190,10 @@ def test_enabling_a_retired_domain_row_fails_loudly(memory_db: sqlite3.Connectio
 
 
 def test_domain_without_an_endpoint_rejects_a_base_url(memory_db: sqlite3.Connection) -> None:
-    """asr_cloud/tts_cloud 由服务商 SDK 写死端点：收下地址字段就是「界面能填、后端不认」的死键。
+    """asr_cloud 由服务商 SDK 写死端点：收下地址字段就是「界面能填、后端不认」的死键。
 
     拒收而不是静默丢弃——业主填了地址却按 SDK 默认端点跑，失败时没人知道为什么。
+    tts_cloud 的地址有真实生效路径（端点形态开关），不再属于拒收面。
     """
     harness = Harness(memory_db, {})
     assert harness.error_code(
@@ -221,6 +223,9 @@ def test_domain_without_an_endpoint_rejects_a_base_url(memory_db: sqlite3.Connec
         {"id": created["id"], "name": "改名", "base_url": "", "api_key": "", "model": "m"},
     )
     assert changed["name"] == "改名"
+    # tts_cloud 对照：地址照收（形态开关），不再拒
+    tts = _create(harness, domain="tts_cloud", base_url="https://api.siliconflow.cn/v1", model="m")
+    assert tts["base_url"] == "https://api.siliconflow.cn/v1"
 
 
 def test_llm_key_names_have_a_single_home() -> None:
@@ -310,6 +315,84 @@ def test_enable_tts_cloud_mirrors_three_keys(memory_db: sqlite3.Connection) -> N
     assert mirrored["tts.engine"] == "cosyvoice_cloud"
     assert mirrored["tts.api_key"] == "sk-test-1234"
     assert mirrored["tts.model"] == "cosyvoice-v2"
+
+
+def test_enable_tts_compat_endpoint_mirrors_engine_and_base_url(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """兼容端点配置启用：地址非空 → tts.engine=openai_compat，地址本体一并镜像。
+
+    地址是形态开关（factory.cloud_engine_for_endpoint 单源判定）：同域里
+    百炼（空地址）与兼容端点（带地址）并存，启用哪条定哪个引擎。
+    """
+    settings: dict[str, str] = {}
+    harness = Harness(memory_db, settings)
+    config = _create(
+        harness,
+        domain="tts_cloud",
+        base_url="https://api.siliconflow.cn/v1",
+        model="FunAudioLLM/CosyVoice2-0.5B",
+    )
+    harness.rpc("engine_configs.enable", {"id": config["id"]})
+    mirrored = settings_repo.get_all(memory_db)
+    assert mirrored["tts.engine"] == "openai_compat"
+    assert mirrored["tts.base_url"] == "https://api.siliconflow.cn/v1"
+    assert mirrored["tts.model"] == "FunAudioLLM/CosyVoice2-0.5B"
+
+    # 切回百炼配置：引擎键与地址随之翻转——同一域两条配置互斥生效
+    bailian = _create(harness, name="b", domain="tts_cloud", base_url="", model="cosyvoice-v2")
+    harness.rpc("engine_configs.enable", {"id": bailian["id"]})
+    mirrored = settings_repo.get_all(memory_db)
+    assert mirrored["tts.engine"] == "cosyvoice_cloud"
+    assert mirrored["tts.base_url"] == ""
+
+
+def test_enable_local_tts_clears_compat_endpoint_address(memory_db: sqlite3.Connection) -> None:
+    """切回本地：兼容端点地址一并清零——残留地址会让下次启用的镜像读到旧端点。"""
+    settings: dict[str, str] = {}
+    harness = Harness(memory_db, settings)
+    config = _create(
+        harness,
+        domain="tts_cloud",
+        base_url="https://api.siliconflow.cn/v1",
+        model="FunAudioLLM/CosyVoice2-0.5B",
+    )
+    harness.rpc("engine_configs.enable", {"id": config["id"]})
+    harness.rpc("engine_configs.enable", {"domain": "tts_cloud", "local": True})
+    mirrored = settings_repo.get_all(memory_db)
+    assert mirrored["tts.engine"] == "edge"
+    assert mirrored["tts.base_url"] == ""
+    assert mirrored["tts.api_key"] == ""
+
+
+def test_tts_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:
+    """连通测试按端点形态分派引擎（与镜像同一判据）：带地址走兼容端点构造。"""
+    from dramaclip.engines.tts import factory
+
+    captured: dict[str, Any] = {}
+
+    class _Fake:
+        def synthesize(self, text: str, voice: str, out: Any) -> Any:
+            captured["text"] = text
+            return out
+
+    def _fake_create(engine: str, models_dir: Any = None, **kwargs: Any) -> _Fake:
+        captured["engine"] = engine
+        captured.update(kwargs)
+        return _Fake()
+
+    monkeypatch.setattr(factory, "create", _fake_create)
+
+    result = engine_configs_api._test_tts("sk-x", "FunAudioLLM/CosyVoice2-0.5B", "https://sf/v1")
+    assert result["ok"] is True
+    assert captured["engine"] == "openai_compat"
+    assert captured["base_url"] == "https://sf/v1"
+    assert captured["text"] == "好"
+
+    # 空地址走百炼形态
+    result = engine_configs_api._test_tts("sk-x", "cosyvoice-v2", "")
+    assert result["ok"] is True
+    assert captured["engine"] == "cosyvoice_cloud"
 
 
 def test_enable_vision_cloud_mirrors_four_keys(memory_db: sqlite3.Connection) -> None:

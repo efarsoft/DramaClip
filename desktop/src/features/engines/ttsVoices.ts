@@ -6,11 +6,12 @@
  */
 import type { DefaultOptionType } from 'antd/es/select';
 
-export type TtsEngineName = 'kokoro' | 'edge' | 'indextts2' | 'cosyvoice_cloud';
+export type TtsEngineName = 'kokoro' | 'edge' | 'indextts2' | 'cosyvoice_cloud' | 'openai_compat';
 
-export const TTS_ENGINES: readonly TtsEngineName[] = ['kokoro', 'edge', 'indextts2', 'cosyvoice_cloud'];
+export const TTS_ENGINES: readonly TtsEngineName[] = ['kokoro', 'edge', 'indextts2', 'cosyvoice_cloud', 'openai_compat'];
 
-/** 不需要本地模型的引擎：Edge 走云端，故它没有「缺模型」这一态。其余引擎一律以资产为准。 */
+/** 不需要本地模型的引擎：Edge 免模型免资产。云端引擎（cosyvoice_cloud/openai_compat）
+ *  以资产行为准（跟 cosyvoice_cloud 同口径：就绪卡等自检，不冒充免装）。 */
 export const TTS_MODEL_FREE_ENGINES: readonly TtsEngineName[] = ['edge'];
 
 /** 引擎短名 → 展示名（设置值只有短名，UI 上说短名等于让人猜）。 */
@@ -19,6 +20,7 @@ export const TTS_ENGINE_LABEL: Record<TtsEngineName, string> = {
   edge: 'Edge',
   indextts2: 'IndexTTS-2.5',
   cosyvoice_cloud: 'CosyVoice 云端',
+  openai_compat: '兼容端点 TTS',
 };
 
 /** 设置值 → 展示名；未登记引擎原样回显（不编名字）。 */
@@ -34,6 +36,7 @@ export function isModelFreeEngine(engine: string): boolean {
 /** 设置值 → 该引擎的音色下拉；未登记的引擎没有音色可给。 */
 export function voiceOptions(engine: string, model = ''): DefaultOptionType[] {
   if (engine === 'cosyvoice_cloud') return cloudVoiceOptions(model);
+  if (engine === 'openai_compat') return compatVoiceOptions(model);
   return (TTS_VOICE_OPTIONS as Record<string, DefaultOptionType[]>)[engine] ?? [];
 }
 
@@ -43,6 +46,23 @@ export function cloudVoiceOptions(model: string): DefaultOptionType[] {
   if (model.startsWith('qwen-audio')) return QWEN_AUDIO_TTS_VOICES;
   if (model.includes('v3')) return COSYVOICE_V3_VOICES;
   return COSYVOICE_CLOUD;
+}
+
+/** 兼容端点（SiliconFlow 系）系统音色：值=「模型名:音色名」，克隆音色（speech: uri）走自定义手填。
+ *  模型名不含「/」时按 CosyVoice2 官方示范模型回前缀——其他服务商按各自音色体系手填。 */
+export function compatVoiceOptions(model: string): DefaultOptionType[] {
+  const prefix = model.includes('/') ? model : 'FunAudioLLM/CosyVoice2-0.5B';
+  const voices: { label: string; value: string }[] = [
+    { label: 'alex · 男声（沉稳）', value: 'alex' },
+    { label: 'benjamin · 男声（低沉）', value: 'benjamin' },
+    { label: 'charles · 男声（磁性）', value: 'charles' },
+    { label: 'david · 男声（欢快）', value: 'david' },
+    { label: 'anna · 女声（沉稳）', value: 'anna' },
+    { label: 'bella · 女声（激情）', value: 'bella' },
+    { label: 'claire · 女声（温柔）', value: 'claire' },
+    { label: 'diana · 女声（欢快）', value: 'diana' },
+  ];
+  return voices.map((voice) => ({ label: voice.label, value: `${prefix}:${voice.value}` }));
 }
 
 /** 引擎 → 音色设置键。切换引擎互不覆盖各自的音色选择。 */

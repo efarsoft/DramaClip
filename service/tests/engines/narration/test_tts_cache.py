@@ -194,8 +194,13 @@ def test_engine_identity_is_cloud_service_boundary() -> None:
     → 空串 → 键不变。"""
     assert synthesis._engine_identity("", "") == ""
     assert synthesis._engine_identity("  ", "  ") == ""  # 纯空白视同空
-    assert synthesis._engine_identity("sk-abc", "cosyvoice-v2") == "sk-abc|cosyvoice-v2"
-    assert synthesis._engine_identity("", "cosyvoice-v2") == "|cosyvoice-v2"  # 只 model 也算边界
+    assert synthesis._engine_identity("sk-abc", "cosyvoice-v2") == "sk-abc|cosyvoice-v2|"
+    assert synthesis._engine_identity("", "cosyvoice-v2") == "|cosyvoice-v2|"  # 只 model 也算边界
+    # base_url 同为身份要素：同 Key 指向不同兼容端点 = 不同服务，旧音频不得冒充
+    assert synthesis._engine_identity("sk-abc", "m", "https://a/v1") != synthesis._engine_identity(
+        "sk-abc", "m", "https://b/v1"
+    )
+    assert synthesis._engine_identity("sk", "m", "") == "sk|m|"
     # 身份进键后与本地键必然不同
     assert (
         synthesis._cache_key("t", "edge", "v", "s", "sk|m")
