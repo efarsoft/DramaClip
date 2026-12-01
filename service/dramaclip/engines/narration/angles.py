@@ -371,6 +371,17 @@ def select_angles(
     excluded_block = (
         f"\n已存在、不得重复的角度：{'、'.join(excluded)}" if excluded else ""
     )
+    # 选段偏移（narration.angle_shift="1"，默认关）：全剧最著名的桥段是全行业
+    # 解说都选的撞车重灾区；开了以后往次级冲突/支线/前期铺垫偏移找切入点。
+    # 是「倾向」不是硬规则，钩子吸引力约束原样生效——对吸引力有张力，所以
+    # 不做默认，交给用户权衡。
+    shift_block = (
+        "\n取材偏移（重要）：全剧最著名、被反复解说的桥段尽量不作主角度，"
+        "优先从次级冲突、支线人物、前期铺垫里找有差异化的切入点；"
+        "钩子吸引力要求不放松，找到的切入点仍必须自带冲突。"
+        if str(settings.get("narration.angle_shift") or "").strip() == "1"
+        else ""
+    )
     user_prompt = (
         f"项目：{str(settings.get('_project_name') or '')}"
         f"\n模式：{mode_label}（{mode}）\n"
@@ -378,6 +389,7 @@ def select_angles(
         "每条角度的 episode_numbers 给出这条片要用到的全部集号（至少一个，可多个）："
         "一条方案可以从多集取画面拼在同一条时间轴上。\n"
         f"{profiles_block}"
+        f"{shift_block}"
         f"{excluded_block}\n"
         f"台词转写：\n{transcript}"
     )

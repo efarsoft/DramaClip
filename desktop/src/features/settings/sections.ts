@@ -121,6 +121,26 @@ function productionSection(dynamic: DynamicOptions): SectionSpec {
         options: () => [{ label: '自动匹配（推荐）', value: 'auto' }, ...dynamic.styles],
         problem: problemOf('styles', '风格目录', dynamic),
       },
+      {
+        key: 'narration.style_seed',
+        label: '风格种子（声口差异化）',
+        type: 'select',
+        help: '每次规划随机抽一种叙事声口（克制白描/热评/悬念倒叙等），同一部剧两次生成的解说天然不同，降低平台「与已发表视频高度相似」判定。不影响风格档与出片质量约束',
+        options: () => [
+          { label: '开（每次随机，推荐）', value: '' },
+          { label: '关', value: 'off' },
+        ],
+      },
+      {
+        key: 'narration.angle_shift',
+        label: '选题避开热门桥段',
+        type: 'select',
+        help: '开启后选题往次级冲突/支线人物/前期铺垫偏移，减少与同行解说选段撞车；经典桥段本身更抓人，与吸引力有取舍，默认关',
+        options: () => [
+          { label: '关（默认，经典桥段优先）', value: '' },
+          { label: '开（偏移避开热门桥段）', value: '1' },
+        ],
+      },
     ],
   };
 }

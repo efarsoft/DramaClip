@@ -227,6 +227,9 @@ def test_pinned_style_survives_a_project_without_transcripts(
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
     context = harness.context
     context.settings["narration.style_id"] = _PLANTED_STYLE_ID
+    # 关风格种子：本用例逐字节断言钉死指令串不被丢，随机声口不应污染判据（同
+    # test_motif_formula... 的 off 隔离口径）。
+    context.settings["narration.style_seed"] = "off"
     _FakeLlm.calls = []
     patch_client_for(monkeypatch, script_driver, _FakeLlm)
     monkeypatch.setattr(
@@ -1450,6 +1453,8 @@ def test_motif_formula_and_genre_directives_never_coexist(
     project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
     harness.context.settings.update(_LLM_SETTINGS)
+    # 风格种子与本测试的节拍互斥判据正交，关掉以隔离原行为（种子存活另测）
+    harness.context.settings["narration.style_seed"] = "off"
     calls: list[tuple[str, str]] = []
     _stub_language_and_tts(monkeypatch, calls)
 

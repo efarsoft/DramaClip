@@ -278,17 +278,22 @@ def _run_plan_variants(
                     # auto+母题配方：清任务级 _style_directives（题材静态映射的
                     # 节拍指令），让母题情绪配方独占文风——两套节拍永不同场；
                     # 人工显式选了风格则保留 directives、配方让位。
+                    # 风格种子不随配方让位：它只管声口细节不碰节拍，配方场合
+                    # 存活才有「同剧不同人」的差异化（该场合恰恰是 auto 大盘）。
                     suppress_directives = (
                         not styles_lib.is_manual_style(settings)
                         and bool(story_arc.card_of(variant.arc))
                     )
                     saved_directives = settings.get("_style_directives")
                     if suppress_directives:
-                        settings["_style_directives"] = ""
+                        settings["_style_directives"] = str(
+                            settings.get("_style_seed_text") or ""
+                        )
                     try:
                         with llm_trace.trace_context(
                             stage="plan", job_id=job_id, project_id=project_id,
                             mode=mode, angle=variant.name, variant_index=index,
+                            style_seed=str(settings.get("_style_seed_id") or ""),
                         ):
                             plan, used_ids = _plan_one(
                                 context, mode, episodes, episode_inputs, settings, variant,

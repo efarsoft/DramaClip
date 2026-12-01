@@ -22,6 +22,7 @@ from dramaclip.engines.narration import (
     copywriter,
     overlap,
     script_driver,
+    style_seed,
     variant_scoring,
 )
 from dramaclip.engines.narration import pipeline as narration_pipeline
@@ -587,7 +588,7 @@ def _inject_run_settings(
     preferred = settings.get("narration.style_id")
     pinned = bool(preferred) and preferred != styles_lib.AUTO_STYLE_ID
     if any(mode in _NARRATION_MODES for mode in modes) and (episode_inputs or pinned):
-        settings["_style_directives"] = str(
+        directives = str(
             script_driver.resolve_run_style(
                 settings,
                 episode_inputs,
@@ -595,6 +596,13 @@ def _inject_run_settings(
                 trace_dir=llm_trace_dir(context),
             ).get("directives", "")
         )
+        # 风格种子（同剧不同人声口差异化）：与风格档正交的声口细节，每次规划
+        # 随机抽一个（narration.style_seed 可钉死/可关）。并进指令串让两条链
+        # （剧本/填词）同源吃到；单独落一份供母题配方场合存活与 trace 记账。
+        seed_id, seed_text = style_seed.resolve(settings)
+        settings["_style_seed_id"] = seed_id
+        settings["_style_seed_text"] = seed_text
+        settings["_style_directives"] = style_seed.merge(directives, seed_text)
     return episode_inputs
 
 
