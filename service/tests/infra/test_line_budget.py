@@ -66,8 +66,9 @@ _FUNC_RATCHET: dict[str, int] = {
     # +10：P1-14 四件归档 SHA256 钉死（常量+调用点带参，2026-11-30）
     "dramaclip/infra/model_manager/tts_runtime.py::install": 161,
     # +1：P2-2 Agent 网关注入 read_router_provider/light_query 两实参（2026-11-30）
-    # +7：P2-4 启动清扫挂两把（trace 轮转+工具产物轮转+打印，2026-11-30）
-    "dramaclip/service_app.py::run": 145,
+    # +9：P2-4 启动清扫挂两把（trace 轮转+工具产物轮转+复位打印，2026-11-30）
+    # 台账据实测对齐 153（P2-4 漏记 8 行致棘轮虚设，2026-12-01 发版门据 AST 口径补账）
+    "dramaclip/service_app.py::run": 153,
 }
 
 

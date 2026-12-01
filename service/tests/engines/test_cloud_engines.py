@@ -28,7 +28,8 @@ def test_dashscope_asr_requires_api_key(tmp_path: Path) -> None:
 
 
 def test_dashscope_tts_requires_api_key() -> None:
-    with pytest.raises(ValueError, match="tts.api_key"):
+    # 构造门缺 Key 即拒（8bf0529 起话术面向用户：导航到引擎中心云端配置，不再含键名）
+    with pytest.raises(ValueError, match="需要 API Key"):
         DashscopeCosyVoiceEngine(api_key="")
 
 
@@ -278,6 +279,36 @@ def test_dashscope_asr_diarization_off_and_wordless_model(
     assert segments[0].speaker is None
     assert segments[0].words[0].word == "整句无字级"
     assert segments[0].words[0].start == 0.0 and segments[0].words[0].end == 1.0
+
+
+def test_dashscope_asr_no_words_response_is_empty_chunk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """静音片/纯 BGM 片：接口回无词不是故障，不能把整集转写连坐失败。"""
+    from dramaclip.engines.analysis import pause_split
+    from dramaclip.engines.analysis import transcriber as mod
+
+    clip = pause_split.Clip(0.0, 2.0)
+    monkeypatch.setattr(mod.pause_split, "speech_clips", lambda _p, **_k: [clip])
+    monkeypatch.setattr(
+        mod.pause_split,
+        "split_wav",
+        lambda _wav, _clips, out_dir: [(clip, out_dir / "clip-0.wav")],
+    )
+
+    class _Resp:
+        status_code = 400
+        code = "CLIENT_ERRORASR_RESPONSE_HAVE_NO_WORDS"
+        message = "ASR_RESPONSE_HAVE_NO_WORDS"
+
+    monkeypatch.setattr(
+        "dashscope.MultiModalConversation",
+        type("MultiModalConversation", (), {"call": staticmethod(lambda **_kw: _Resp())}),
+    )
+    wav = tmp_path / "ep.wav"
+    _write_wav(wav)
+
+    assert DashscopeCloudAsrEngine(api_key="sk-test").transcribe(wav) == []
 
 
 def test_dashscope_asr_carries_the_key_per_call(
