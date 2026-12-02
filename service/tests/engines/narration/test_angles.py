@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from dramaclip.engines.narration import angles, story_arc
+from dramaclip.engines.narration import angles, promo_task, story_arc
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
 from tests.llm_stub import patch_client_for
 
@@ -92,6 +92,26 @@ def _angle(index: int, episode: int) -> dict[str, Any]:
             "cliffhanger": "账本到底在谁手里",
             "cast": ["老周", "厂长"],
             "evidence": [f"第 {episode} 集台词一", f"第 {episode} 集台词二"],
+            "relationships": [
+                {
+                    "source": "老周",
+                    "target": "厂长",
+                    "relation": "债主与扣账本的厂长",
+                    "debt": "厂长扣着老周的账本",
+                    "status": "已经撕破脸",
+                }
+            ],
+            "evidence_props": [
+                {
+                    "prop_id": f"ledger-{episode}",
+                    "name": "账本",
+                    "owner": "厂长",
+                    "target": "老周",
+                    "first_seen": f"第 {episode} 集拍桌",
+                    "payoff": "未兑现",
+                    "status": "被扣",
+                }
+            ],
         },
     }
 
@@ -269,6 +289,22 @@ def test_empty_arc_rejects(llm: Any) -> None:
         _select()
 
 
+def test_prompt_carries_a_promo_task_without_duration(llm: Any) -> None:
+    """一剧三版只进叙事任务，不进秒数：时长让位故事是产品红线。"""
+    llm.queue = [_payload()]
+    _select(promo_task="follow_next")
+    prompt = FakeLlm.calls[0]
+    assert "【本片叙事任务·追更】" in prompt
+    assert "一条片只讲一个证据或一次身份升级" in prompt
+    assert "不锁秒数" in prompt
+    assert "60 秒" not in prompt and "3–5 分钟" not in prompt
+
+
+def test_promo_task_rejects_unknown_id() -> None:
+    with pytest.raises(ValueError, match="未知叙事任务"):
+        promo_task.block("sixty_seconds")
+
+
 def test_prompt_carries_arc_menu(llm: Any) -> None:
     """十二张母题卡进选题 system prompt：模型才知道 arc 能填什么、各是什么骨架。"""
     llm.queue = [_payload()]
@@ -357,6 +393,47 @@ def test_spine_is_injected_into_prompt_block(llm: Any) -> None:
     assert "他要什么：在第1集把账本抢回来" in block
     assert "结尾悬念：账本到底在谁手里" in block
     assert "人物表（统一称呼）：老周、厂长" in block
+    assert "关系账" in block and "老周→厂长：债主与扣账本的厂长" in block
+    assert "证据道具" in block and "账本（ledger-1）" in block
+    assert "状态：被扣" in block
+
+
+def test_spine_relationship_endpoint_must_be_in_cast(llm: Any) -> None:
+    """关系端点不许用人物表外的新称呼：先定 cast，再写关系。"""
+    first = _angle(1, 1)
+    first["spine"]["relationships"][0]["target"] = "龙傲天"
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
+    with pytest.raises(ValueError, match="端点不在 cast"):
+        _select()
+
+
+def test_spine_relationship_needs_a_specific_relation(llm: Any) -> None:
+    """只写「认识」不算关系账：关系必须能解释谁压谁、谁欠谁。"""
+    first = _angle(1, 1)
+    first["spine"]["relationships"][0]["relation"] = "  "
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
+    with pytest.raises(ValueError, match="缺 relation"):
+        _select()
+
+
+def test_spine_evidence_prop_must_exist_in_transcript(llm: Any) -> None:
+    """道具名必须回到转写原文：编一件剧里没有的玉佩，这条角度直接重掷。"""
+    first = _angle(1, 1)
+    first["spine"]["evidence_props"][0]["name"] = "传家玉佩"
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
+    with pytest.raises(ValueError, match="不在转写原文"):
+        _select()
+
+
+def test_spine_evidence_props_need_unique_ids(llm: Any) -> None:
+    """同一件道具在同一角度里出现两次，等于关系账没算清。"""
+    first = _angle(1, 1)
+    first["spine"]["evidence_props"].append(
+        dict(first["spine"]["evidence_props"][0], name="账本")
+    )
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
+    with pytest.raises(ValueError, match="prop_id 重复"):
+        _select()
 
 
 def test_prompt_block_skips_unknown_arc(llm: Any) -> None:

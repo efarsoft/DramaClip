@@ -50,3 +50,11 @@ def test_get_float_raises_for_key_outside_defaults() -> None:
     """
     with pytest.raises(KeyError):
         config.get_float({}, "export.loudness_typo")
+
+
+def test_get_bool_falls_back_to_defaults_on_missing_key() -> None:
+    """布尔键缺省必须按 DEFAULTS 判定：旧设置字典少一个新键，不能把默认开的开关读成关。"""
+    assert config.get_bool({}, "subtitle.burn") is True
+    assert config.get_bool({}, "export.dedup_jitter") is False
+    assert config.get_bool({"subtitle.burn": "0"}, "subtitle.burn") is False
+    assert config.get_bool({"subtitle.burn": "true"}, "subtitle.burn") is True

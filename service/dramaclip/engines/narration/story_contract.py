@@ -108,3 +108,32 @@ def bind_contract(plan: PlanData, spine: StorySpine | None = None) -> PlanData:
         fact = text.fact or _fact_for(role, spine)
         bound.append(text.model_copy(update={"role": role, "fact": fact}))
     return plan.model_copy(update={"narration_texts": bound, "spine": spine})
+
+
+def asset_block(spine: StorySpine | None) -> str:
+    """关系账与证据道具的统一渲染：选题 prompt 与逐槽文案 prompt 共用一份。
+
+    两块都只渲染有内容的项：旧库方案没有新字段时不出现空标题、不占 prompt。
+    关系行写「谁→谁：关系；欠什么；此刻状态」，道具行写「名（id）：在谁手里，
+    指向谁，首次出现/兑现/状态」——文案层据此定立场、找结尾落点。
+    """
+    if spine is None:
+        return ""
+    sections: list[str] = []
+    if spine.relationships:
+        lines = [
+            f"- {edge.source}→{edge.target}：{edge.relation}"
+            + (f"；欠着：{edge.debt}" if edge.debt.strip() else "")
+            + (f"；此刻：{edge.status}" if edge.status.strip() else "")
+            for edge in spine.relationships
+        ]
+        sections.append("关系账（写台词前先按这张表定立场）：\n" + "\n".join(lines))
+    if spine.evidence_props:
+        lines = [
+            f"- {prop.name}（{prop.prop_id}）：在{prop.owner or '未提供'}手里，"
+            f"指向{prop.target or '无'}；首次出现：{prop.first_seen or '未提供'}；"
+            f"兑现：{prop.payoff or '未兑现'}；状态：{prop.status or '未提供'}"
+            for prop in spine.evidence_props
+        ]
+        sections.append("证据道具（结尾必须落在这件东西上）：\n" + "\n".join(lines))
+    return "\n" + "\n".join(sections) if sections else ""

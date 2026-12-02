@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext
+from dramaclip.engines.analysis.asr.endpoint import cloud_engine_for_endpoint as asr_cloud_engine
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
 from dramaclip.engines.tts import factory
 from dramaclip.infra import config
@@ -28,14 +29,18 @@ _ERR_NOT_FOUND = -32311
 _SELFTEST_TIMEOUT_S = 30.0
 
 # 域 → 该域真正被消费的字段；表里没有的字段一律拒收，不静默丢弃。
-# asr_cloud 不带 base_url：转写由服务商 SDK 固定端点发起，收下地址只会让
-# 失败时没人知道跑的是哪个端点。tts_cloud 的地址是形态开关（factory.
-# cloud_engine_for_endpoint）：留空=百炼 SDK 端点，填了=OpenAI 兼容端点。
+# asr_cloud 的地址是形态开关：留空=百炼 SDK 固定端点（qwen-audio 系），
+# 填了=标准 OpenAI 音频转写端点（/audio/transcriptions）；tts_cloud 同理
+# （留空=百炼 SDK 端点，填了=/audio/speech）。music_cloud 的地址是
+# Fun-Music 生成端点（Workspace 级 MaaS 地址，必须可填）。
 _DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
     "llm": ("base_url", "api_key", "model"),
     "image": ("base_url", "api_key", "model"),
-    "asr_cloud": ("api_key", "model"),
+    "asr_cloud": ("base_url", "api_key", "model"),
     "tts_cloud": ("base_url", "api_key", "model"),
+    # 云端配乐：Fun-Music 的服务地址按 Workspace 走，必须可填；BGM 生成
+    # 由 bgm.generate 读 bgm.engine 镜像后走云端分支。
+    "music_cloud": ("base_url", "api_key", "model"),
 }
 _DOMAINS = tuple(_DOMAIN_FIELDS)
 
@@ -74,7 +79,10 @@ _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
         "llm.model": str(cfg["model"]),
     },
     "asr_cloud": lambda cfg: {
-        "asr.engine": "dashscope_cloud",
+        # 引擎选择跟端点形态走（与 runtime/endpoint 同一判据）：百炼固定
+        # 端点留空地址 → dashscope_cloud；兼容端点带地址 → openai_compat_asr
+        "asr.engine": asr_cloud_engine(str(cfg["base_url"])),
+        "asr.base_url": str(cfg["base_url"]),
         "asr.api_key": str(cfg["api_key"]),
         # 云模型走专属键：asr.model 是 faster_whisper 的档位键（small/medium…），
         # 曾被镜像覆写成 qwen 系名字——切回本地后 whisper 拿云模型名当档位直接炸
@@ -96,12 +104,19 @@ _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
         "vision.cloud_api_key": str(cfg["api_key"]),
         "vision.cloud_model": str(cfg["model"]),
     },
+    # 配乐云端：bgm.engine 是生成分支开关；其余三键由 FunMusicEngine 消费
+    "music_cloud": lambda cfg: {
+        "bgm.engine": "music_cloud",
+        "bgm.base_url": str(cfg["base_url"]),
+        "bgm.api_key": str(cfg["api_key"]),
+        "bgm.model": str(cfg["model"]),
+    },
 }
 
 # 切回本地的恢复值 = 各域出厂本地档（_MIRROR 的逆）：引擎键回本地默认，
 # 云端专属键（api_key/cloud_model/vision.cloud*）清零。
 _LOCAL_RESTORE: dict[str, dict[str, str]] = {
-    "asr_cloud": {"asr.engine": "faster_whisper", "asr.api_key": ""},
+    "asr_cloud": {"asr.engine": "faster_whisper", "asr.api_key": "", "asr.base_url": ""},
     "tts_cloud": {
         "tts.engine": "edge",
         "tts.base_url": "",
@@ -109,6 +124,12 @@ _LOCAL_RESTORE: dict[str, dict[str, str]] = {
         "tts.model": "",
     },
     "image": {"vision.cloud": "", "vision.cloud_api_key": "", "vision.cloud_model": ""},
+    "music_cloud": {
+        "bgm.engine": "acestep",
+        "bgm.base_url": "",
+        "bgm.api_key": "",
+        "bgm.model": "",
+    },
 }
 
 
@@ -147,7 +168,7 @@ def update(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     existing = configs_repo.get(context.conn, config_id)
     if existing is None:
         raise RpcDomainError(_ERR_NOT_FOUND, f"配置不存在: {config_id}")
-    base_url = str(params.get("base_url", ""))
+    base_url = str(params.get("base_url", "")).strip().rstrip("/")
     domain = str(existing["domain"])
     _assert_domain(domain)
     _reject_unused_base_url(domain, base_url)
@@ -235,11 +256,19 @@ def test(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if domain in ("", "llm"):
         return _test_llm(base_url, api_key, model)
     if domain == "asr_cloud":
-        return _test_asr(api_key, model)
+        return _test_asr(api_key, model, base_url)
     if domain == "tts_cloud":
         return _test_tts(api_key, model, base_url)
     if domain == "image":
         return _test_vision(base_url, api_key, model)
+    if domain == "music_cloud":
+        # 音乐生成没有零成本探针：真测就是生成一首并计费。界面不提供此按钮，
+        # 直接调 RPC 也如实拒绝，不返回假的「连接正常」。
+        return {
+            "ok": False,
+            "latency_s": None,
+            "error": "音乐生成没有免费连通测试：保存并启用后生成一首验证（会计费）",
+        }
     raise RpcDomainError(_ERR_BAD, f"不支持的能力域: {domain}")
 
 
@@ -260,21 +289,26 @@ def _test_llm(base_url: str, api_key: str, model: str) -> dict[str, Any]:
     return {"ok": True, "latency_s": round(latency, 2), "error": None}
 
 
-def _test_asr(api_key: str, model: str) -> dict[str, Any]:
+def _test_asr(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:
     """ASR 连通：随包真人语音短样例走一次同步切片转写（端到端可信）。
 
-    不能用静音 wav 探路：百炼对无词音频返回
+    引擎按端点形态分派（与镜像/自检同一判据）：空地址走百炼 SDK，非空走
+    标准 OpenAI 音频转写。不能用静音 wav 探路：百炼对无词音频返回
     CLIENT_ERRORASR_RESPONSE_HAVE_NO_WORDS，连通成功也会被误判为失败；
     随包 ``ping_zh.wav`` 是真人语音，能同时验证鉴权、上传、识别与时间戳解析，
     又比 14 秒自检样例短，连接测试不必等完整一段自检音频。
     """
     import time
 
-    from dramaclip.engines.analysis.transcriber import DashscopeCloudAsrEngine
+    from dramaclip.engines.analysis.transcriber import (
+        DashscopeCloudAsrEngine,
+        OpenaiCompatAsrEngine,
+    )
     from dramaclip.engines.selftest import ping_wav
 
     if api_key.strip() == "" or model.strip() == "":
         return {"ok": False, "latency_s": None, "error": "API Key 与模型不能为空"}
+    engine_name = asr_cloud_engine(base_url)
     sample = ping_wav()
     if not sample.is_file():
         return {
@@ -284,7 +318,13 @@ def _test_asr(api_key: str, model: str) -> dict[str, Any]:
         }
     started = time.monotonic()
     try:
-        segments = DashscopeCloudAsrEngine(api_key=api_key, model=model).transcribe(sample)
+        if engine_name == "openai_compat_asr":
+            engine = OpenaiCompatAsrEngine(
+                api_key=api_key, model=model, base_url=base_url
+            )
+        else:
+            engine = DashscopeCloudAsrEngine(api_key=api_key, model=model)
+        segments = engine.transcribe(sample)
     except Exception as exc:  # noqa: BLE001 - 连通失败是一条诚实结果
         return {"ok": False, "latency_s": None, "error": str(exc)[:300]}
     if not any(str(getattr(segment, "text", "")).strip() for segment in segments):

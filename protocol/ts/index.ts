@@ -388,6 +388,43 @@ export interface TimelineSegment {
   readonly subtitle_text?: string | null;
 }
 
+/** 一剧三版的叙事任务：拉新 / 追更 / 留存；不携带秒数目标。 */
+export type PromoTask = 'pull_new' | 'follow_next' | 'retain';
+
+/** 人物关系边：谁和谁、什么关系、谁欠谁（选题期定，文案层只读）。 */
+export interface PlanRelationship {
+  readonly source: string;
+  readonly target: string;
+  readonly relation: string;
+  readonly debt?: string;
+  readonly status?: string;
+}
+
+/** 证据道具：可拍出来的物证/文件/金额/信物，带首次出现与兑现位置。 */
+export interface PlanEvidenceProp {
+  readonly prop_id: string;
+  readonly name: string;
+  readonly owner?: string;
+  readonly target?: string;
+  readonly first_seen?: string;
+  readonly payoff?: string;
+  readonly status?: string;
+}
+
+/** 叙事脊柱：选题期定型的事实合同；旧库行可能只有前六项。 */
+export interface PlanStorySpine {
+  readonly protagonist: string;
+  readonly goal: string;
+  readonly counterpart: string;
+  readonly transaction?: string;
+  readonly turn?: string;
+  readonly cliffhanger: string;
+  readonly cast?: string[];
+  readonly evidence?: string[];
+  readonly relationships?: PlanRelationship[];
+  readonly evidence_props?: PlanEvidenceProp[];
+}
+
 export interface PlanData {
   readonly mode: NarrationMode;
   readonly timeline: TimelineSegment[];
@@ -398,6 +435,10 @@ export interface PlanData {
   readonly arc?: string;
   /** 声口种子中文名（风格种子批）；空串/缺省 = 种子关（旧库行），卡面跳过。 */
   readonly style_seed?: string;
+  /** 选题期定型的叙事脊柱；旧库行/零文案模式可能缺省。 */
+  readonly spine?: PlanStorySpine | null;
+  /** 一剧三版的叙事任务；空串/缺省 = 旧库行/未指定。 */
+  readonly promo_task?: PromoTask | '';
   /** 本次方案配音各引擎的算力回执（只记真实推理过的引擎）。 */
   readonly compute?: readonly ComputeReport[];
 }

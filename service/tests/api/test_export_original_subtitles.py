@@ -18,13 +18,18 @@ import pytest
 
 from dramaclip.api import export as export_api
 from dramaclip.engines.exporter import encoder
-from dramaclip.engines.narration.models import PlanData, TimelineSegment
+from dramaclip.engines.narration.models import (
+    NarrationText,
+    PlanData,
+    TimelineSegment,
+)
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import exports as exports_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.transport.notify import Notifier
+from tests.tts_stub import write_audio
 
 # --- crop_dialogue_lines 纯函数规则 -------------------------------------------
 
@@ -398,3 +403,73 @@ def test_render_reports_zero_comparable_rows_instead_of_passing(
     audit = [m for m in _infos(context) if "台词时钟对账" in m]
     assert len(audit) == 1, f"没出一条对账明账：{_infos(context)}"
     assert "烧录台词 1 行，可对照 0 行" in audit[0], audit[0]
+
+
+def test_burn_switch_off_skips_narration_but_keeps_provider(
+    monkeypatch: pytest.MonkeyPatch, memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """字幕烧录开关（subtitle.burn，0.2.7 收尾业主拍板）：关=成片不含生成的
+    台词/旁白字幕；原声窗的原片台词字幕（provider）不归它管，照常烧。"""
+    # 台词条目落在原声段窗内（30-40s）：provider 只烧自己窗内的行
+    items = [
+        {
+            "start": 32.0,
+            "end": 34.0,
+            "text": "原声窗台词",
+            "words": [_word(32.0, 34.0, "原声窗台词")],
+        }
+    ]
+    def _run(burn_setting: str) -> list[str]:
+        # 每侧独立目录：projects.source_path 唯一约束不吃同路径二次建档
+        side_dir = tmp_path / f"burn-{burn_setting}"
+        side_dir.mkdir(parents=True, exist_ok=True)
+        context, export_id, plan_row, plan_data = _seed(
+            memory_db, side_dir, items, mode="intro_narration"
+        )
+        context.settings["subtitle.burn"] = burn_setting
+        episode_id = str(plan_data.timeline[0].episode_id)
+        # 旁白段要真音频（缺 TTS 音频渲染期会拒），假音频走 tts_stub 落盘+词界边车
+        wav = side_dir / "tts" / "seg.wav"
+        write_audio(wav, b"fake")
+        narration_plan = PlanData(
+            mode="intro_narration",
+            timeline=[
+                TimelineSegment(
+                    episode_id=episode_id,
+                    start=20.0,
+                    end=30.0,
+                    audio="narration",
+                    subtitle_text="这是生成的旁白台词",
+                    narration_id="n1",
+                ),
+                TimelineSegment(
+                    episode_id=episode_id, start=30.0, end=40.0, audio="original"
+                ),
+            ],
+            narration_texts=[
+                NarrationText(id="n1", text="这是生成的旁白台词", audio_path=str(wav))
+            ],
+        )
+        plan_data = narration_plan.model_copy(deep=True)
+        # plan_row 里的 plan_data 与传入的 plan_data 同步成双段形态
+        from dramaclip.infra.storage.repos import plans as plans_repo
+
+        plans_repo.update_plan_data(
+            memory_db, str(plan_row["id"]), plan_data.model_dump()
+        )
+        refreshed = plans_repo.get(memory_db, str(plan_row["id"]))
+        assert refreshed is not None
+        calls = _render(monkeypatch, context, export_id, refreshed, plan_data)
+        return [" ".join(call) for call in calls]
+
+    # 默认开：旁白段带 ass=（烧录生成的台词）
+    on_calls = _run("1")
+    assert any("ass=" in call for call in on_calls), "默认必须烧字幕（现状零变化）"
+    # 关：旁白段不带 ass=；原声段的 provider 字幕照常烧（ass= 仍在）
+    off_calls = _run("0")
+    assert len(off_calls) == 2, f"双段两刀：{len(off_calls)}"
+    narration_call = off_calls[0]
+    provider_call = off_calls[1]
+    assert "ass=" not in narration_call, "烧录关：旁白段不得带字幕"
+    assert "原声窗台词" not in narration_call
+    assert "ass=" in provider_call, "原声窗的原片台词字幕不归开关管，照常烧"

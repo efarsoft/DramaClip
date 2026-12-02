@@ -5,7 +5,7 @@ import type {
   EngineConfig, EpisodeDetailResult, ExportJob, ExportSubmitResult, ExportTranscriptsResult, HealthResult, ImportInspection,
   ImportRecord, JobInfo, JobsListResult, LlmTraceListResult, ModeRecommendation, ModelInfo, NarrationMode,
   NarrationPlan, OrphanCopy, PingResult, PlanDetail, PlanTraceResult, PlanVariantsResult, PlatformPack, Project,
-  ProjectGetResult, PromptsListResult, RevealResult, RelayoutResult, SafeZoneMask, ScannedEpisode, SelftestResult,
+  ProjectGetResult, PromptsListResult, PromoTask, RevealResult, RelayoutResult, SafeZoneMask, ScannedEpisode, SelftestResult,
   SelftestResults, ServiceEvent, StyleInfo, SubtitlePresetInfo, TitleCandidate, TtsAutoVoiceResult,
   ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult, ToolsTtsResult,
   TtsCleanReferenceResult, TtsPreviewResult, VerifyReport, WorkItem as WorksItem,
@@ -203,13 +203,15 @@ export const narrationApi = {
     modes: NarrationMode[],
     k?: number,
     excludePlanIds?: string[],
+    promoTask?: PromoTask,
   ): Promise<PlanVariantsResult> =>
-    rpc<PlanVariantsResult>(
-      'narration.plan_variants',
-      excludePlanIds
-        ? { project_id: projectId, modes, k, exclude_plan_ids: excludePlanIds }
-        : { project_id: projectId, modes, k },
-    ),
+    rpc<PlanVariantsResult>('narration.plan_variants', {
+      project_id: projectId,
+      modes,
+      k,
+      ...(excludePlanIds ? { exclude_plan_ids: excludePlanIds } : {}),
+      ...(promoTask ? { promo_task: promoTask } : {}),
+    }),
   listStyles: (): Promise<StyleInfo[]> => rpc<StyleInfo[]>('narration.list_styles', {}),
   getPlan: (planId: string): Promise<PlanDetail> =>
     rpc<PlanDetail>('narration.get_plan', { plan_id: planId }),

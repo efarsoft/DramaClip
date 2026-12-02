@@ -58,6 +58,8 @@ const PARAMS: readonly { key: string; label: string; options: DefaultOptionType[
 
 const CLOUD_NOTE =
   '云端转写按「配置」接入：可添加多个服务商与模型，同一时刻启用一条，切换即改生效引擎。'
+  + '接口地址留空走百炼 SDK 固定端点（Qwen-Audio 3.1 有时间戳与说话人分离）；'
+  + '填地址走标准 OpenAI /audio/transcriptions（Whisper 系有字级时间戳，SenseVoice 等只回文本、时间轴按停顿切片）。'
   + '密钥只存本机数据库、界面脱敏显示，分析日志与导出物不含密钥；未测通的配置可以保存，但启用前建议先测连接。';
 
 export function AsrTab({

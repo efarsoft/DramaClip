@@ -3,11 +3,11 @@
  * 轮询期间方案**增量可见**（服务端逐条落库）且失败明细即时透出（jobs.error 由
  * 服务端 append_detail 运行中追加）——「规划队列」靠这两路数据逐行点亮状态。
  * 页面重进时按项目找回在跑的规划作业并重新挂上轮询：服务端任务在后台继续，
- * 队列不因导航丢失。提交规格（模式×条数）随项目设置持久化（服务端创建批次时
+ * 队列不因导航丢失。提交规格（模式×条数×叙事任务）随项目设置持久化（服务端创建批次时
  * 写入 last_plan_batch，重进时从项目详情读回）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { NarrationMode, NarrationPlan } from '@dramaclip/protocol';
+import type { NarrationMode, NarrationPlan, PromoTask } from '@dramaclip/protocol';
 import { analysisApi, jobsApi, narrationApi, projectApi } from '../../services/client';
 import { useJobsStore } from '../../stores/jobs';
 import { POLL_INTERVAL_MS, isTerminal, reasonOr, sleep } from './poll';
@@ -16,6 +16,8 @@ import { usePlanReroll } from './usePlanReroll';
 export interface PlanBatchSpec {
   modes: NarrationMode[];
   k: number;
+  /** 一剧三版的叙事任务：每批必须有一个，不设未指定态。 */
+  promoTask: PromoTask;
 }
 
 export interface PlanBatch {
@@ -28,10 +30,10 @@ export interface PlanBatch {
   failDetail: string;
   /** 本批作业 id（规划队列按它过滤方案与读失败明细）。 */
   batchId: string | null;
-  /** 提交规格（模式×条数）：在跑时从项目设置恢复，供规划队列画骨架。 */
+  /** 提交规格（模式×条数×叙事任务）：在跑时从项目设置恢复，供规划队列画骨架。 */
   spec: PlanBatchSpec | null;
   error: string;
-  run: (modes: NarrationMode[], k: number) => Promise<void>;
+  run: (modes: NarrationMode[], k: number, promoTask?: PromoTask) => Promise<void>;
   /** 重掷单条：同模式产出 1 条新方案、排除被掷掉的那条（粒度定案=单条不是整批）。 */
   rerollOne: (plan: NarrationPlan) => Promise<void>;
   cancel: () => Promise<void>;
@@ -57,9 +59,14 @@ async function restoreSpec(projectId: string): Promise<PlanBatchSpec | null> {
     return null;
   }
   const k: unknown = (stored as { k?: unknown }).k;
+  const promoTask: unknown = (stored as { promo_task?: unknown }).promo_task;
   return {
     modes: (stored as { modes: NarrationMode[] }).modes,
     k: typeof k === 'number' ? k : 1,
+    promoTask:
+      promoTask === 'pull_new' || promoTask === 'follow_next' || promoTask === 'retain'
+        ? promoTask
+        : 'pull_new',
   };
 }
 
@@ -160,7 +167,7 @@ export function usePlanBatch(projectId: string): PlanBatch {
   );
 
   const run = useCallback(
-    async (modes: NarrationMode[], k: number): Promise<void> => {
+    async (modes: NarrationMode[], k: number, promoTask: PromoTask = 'pull_new'): Promise<void> => {
       if (modes.length === 0 || planning) return;
       setPlanning(true);
       setPlans([]);
@@ -173,10 +180,12 @@ export function usePlanBatch(projectId: string): PlanBatch {
           projectId,
           modes,
           k,
+          undefined,
+          promoTask,
         );
         jobIdRef.current = jobId;
         setBatchId(batch);
-        setSpec({ modes: [...modes], k });
+        setSpec({ modes: [...modes], k, promoTask });
         await pollUntilTerminal(jobId, batch);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));

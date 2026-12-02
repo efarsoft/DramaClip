@@ -189,43 +189,36 @@ def test_enabling_a_retired_domain_row_fails_loudly(memory_db: sqlite3.Connectio
     assert harness.error_code("engine_configs.enable", {"id": legacy["id"]}) == -32310
 
 
-def test_domain_without_an_endpoint_rejects_a_base_url(memory_db: sqlite3.Connection) -> None:
-    """asr_cloud 由服务商 SDK 写死端点：收下地址字段就是「界面能填、后端不认」的死键。
+def test_asr_cloud_accepts_endpoint_switch_and_mirrors_it(memory_db: sqlite3.Connection) -> None:
+    """asr_cloud 地址是形态开关：空=百炼 SDK，非空=标准 OpenAI 转写。
 
-    拒收而不是静默丢弃——业主填了地址却按 SDK 默认端点跑，失败时没人知道为什么。
-    tts_cloud 的地址有真实生效路径（端点形态开关），不再属于拒收面。
+    不能静默丢弃地址——业主填了兼容端点却按 SDK 默认端点跑，失败时没人知道
+    为什么。这里同时验写库与启用镜像，避免界面/后端两本账。
     """
-    harness = Harness(memory_db, {})
-    assert harness.error_code(
-        "engine_configs.create",
-        {
-            "domain": "asr_cloud",
-            "name": "x",
-            "base_url": "https://x",
-            "api_key": "k",
-            "model": "m",
-        },
-    ) == -32310
-    created = _create(harness, domain="asr_cloud", base_url="", model="qwen-audio-3.1-asr-flash")
-    assert harness.error_code(
-        "engine_configs.update",
-        {
-            "id": created["id"],
-            "name": "x",
-            "base_url": "https://x",
-            "api_key": "",
-            "model": "m",
-        },
-    ) == -32310
-    # 空地址照旧能建能改：域不是不要这个字段，是这个域不消费它
-    changed = harness.rpc(
-        "engine_configs.update",
-        {"id": created["id"], "name": "改名", "base_url": "", "api_key": "", "model": "m"},
+    settings: dict[str, str] = {}
+    harness = Harness(memory_db, settings)
+    config = _create(
+        harness,
+        domain="asr_cloud",
+        base_url="https://api.siliconflow.cn/v1",
+        model="FunAudioLLM/SenseVoiceSmall",
     )
-    assert changed["name"] == "改名"
-    # tts_cloud 对照：地址照收（形态开关），不再拒
-    tts = _create(harness, domain="tts_cloud", base_url="https://api.siliconflow.cn/v1", model="m")
-    assert tts["base_url"] == "https://api.siliconflow.cn/v1"
+    assert config["base_url"] == "https://api.siliconflow.cn/v1"
+    harness.rpc("engine_configs.enable", {"id": config["id"]})
+    mirrored = settings_repo.get_all(memory_db)
+    assert mirrored["asr.engine"] == "openai_compat_asr"
+    assert mirrored["asr.base_url"] == "https://api.siliconflow.cn/v1"
+    assert mirrored["asr.cloud_model"] == "FunAudioLLM/SenseVoiceSmall"
+
+    # 同一域再启用百炼固定端点：引擎键与地址一起翻回 SDK 形态
+    bailian = _create(
+        harness, name="b", domain="asr_cloud", base_url="", model="qwen-audio-3.1-asr-flash"
+    )
+    harness.rpc("engine_configs.enable", {"id": bailian["id"]})
+    mirrored = settings_repo.get_all(memory_db)
+    assert mirrored["asr.engine"] == "dashscope_cloud"
+    assert mirrored["asr.base_url"] == ""
+    assert mirrored["asr.cloud_model"] == "qwen-audio-3.1-asr-flash"
 
 
 def test_llm_key_names_have_a_single_home() -> None:
@@ -302,6 +295,7 @@ def test_enable_asr_cloud_mirrors_three_keys(memory_db: sqlite3.Connection) -> N
     mirrored = settings_repo.get_all(memory_db)
     assert mirrored["asr.engine"] == "dashscope_cloud"
     assert mirrored["asr.api_key"] == "sk-test-1234"
+    assert mirrored["asr.base_url"] == ""
     assert mirrored["asr.cloud_model"] == "qwen-audio-3.1-asr-flash"
     assert settings["asr.model"] == "medium", "云端启用不得覆写本地 whisper 档位"
 
@@ -395,6 +389,43 @@ def test_tts_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:
     assert captured["engine"] == "cosyvoice_cloud"
 
 
+def test_asr_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:
+    """ASR 连通与镜像同一判据：带地址构造兼容引擎，空地址构造百炼 SDK。"""
+    from dramaclip.engines.analysis import transcriber
+
+    captured: dict[str, Any] = {}
+
+    class _FakeCompat:
+        def __init__(self, *, api_key: str, model: str, base_url: str) -> None:
+            captured.update(engine="compat", api_key=api_key, model=model, base_url=base_url)
+
+        def transcribe(self, _sample: Any, language: str = "zh") -> list[Any]:
+            captured["language"] = language
+            return [SimpleNamespace(text="兼容端点")]
+
+    class _FakeDashscope:
+        def __init__(self, *, api_key: str, model: str) -> None:
+            captured.update(engine="dashscope", api_key=api_key, model=model)
+
+        def transcribe(self, _sample: Any, language: str = "zh") -> list[Any]:
+            captured["language"] = language
+            return [SimpleNamespace(text="百炼")]
+
+    monkeypatch.setattr(transcriber, "OpenaiCompatAsrEngine", _FakeCompat)
+    monkeypatch.setattr(transcriber, "DashscopeCloudAsrEngine", _FakeDashscope)
+
+    result = engine_configs_api._test_asr(
+        "sk-x", "whisper-large-v3-turbo", "https://api.groq.com/openai/v1"
+    )
+    assert result["ok"] is True
+    assert captured["engine"] == "compat"
+    assert captured["base_url"] == "https://api.groq.com/openai/v1"
+
+    result = engine_configs_api._test_asr("sk-x", "qwen-audio-3.1-asr-flash", "")
+    assert result["ok"] is True
+    assert captured["engine"] == "dashscope"
+
+
 def test_enable_vision_cloud_mirrors_four_keys(memory_db: sqlite3.Connection) -> None:
     settings: dict[str, str] = {}
     harness = Harness(memory_db, settings)
@@ -405,6 +436,31 @@ def test_enable_vision_cloud_mirrors_four_keys(memory_db: sqlite3.Connection) ->
     assert mirrored["vision.cloud_base_url"] == "https://api.example.com/v1"
     assert mirrored["vision.cloud_api_key"] == "sk-test-1234"
     assert mirrored["vision.cloud_model"] == "qwen-vl-max"
+
+
+def test_music_cloud_enable_and_local_restore_mirror_bgm_keys(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """云端配乐启用 → bgm.engine=music_cloud + 地址/密钥/模型；切本地 → 全部还原。"""
+    settings: dict[str, str] = {}
+    harness = Harness(memory_db, settings)
+    config = _create(
+        harness,
+        domain="music_cloud",
+        base_url="https://ws.cn-beijing.maas.aliyuncs.com/api/v1",
+        model="fun-music-v1",
+    )
+    harness.rpc("engine_configs.enable", {"id": config["id"]})
+    assert settings["bgm.engine"] == "music_cloud"
+    assert settings["bgm.base_url"] == "https://ws.cn-beijing.maas.aliyuncs.com/api/v1"
+    assert settings["bgm.api_key"] == "sk-test-1234"
+    assert settings["bgm.model"] == "fun-music-v1"
+
+    harness.rpc("engine_configs.enable", {"domain": "music_cloud", "local": True})
+    assert settings["bgm.engine"] == "acestep"
+    assert settings["bgm.base_url"] == ""
+    assert settings["bgm.api_key"] == ""
+    assert settings["bgm.model"] == ""
 
 
 def test_enable_local_restores_local_engines_and_clears_cloud_keys(
@@ -427,6 +483,7 @@ def test_enable_local_restores_local_engines_and_clears_cloud_keys(
     harness.rpc("engine_configs.enable", {"domain": "asr_cloud", "local": True})
     assert settings["asr.engine"] == "faster_whisper"
     assert settings["asr.api_key"] == ""
+    assert settings["asr.base_url"] == ""
     assert settings["asr.model"] == "medium", "whisper 档位经云端往返零损失"
 
     harness.rpc("engine_configs.enable", {"domain": "tts_cloud", "local": True})

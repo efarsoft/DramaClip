@@ -78,6 +78,44 @@ class SceneCandidate(BaseModel):
     end: float
 
 
+class RelationshipEdge(BaseModel):
+    """人物关系边：谁和谁、什么关系、谁欠谁。
+
+    关系不是装饰：同一句台词，放在「夫妻」和「上下级」里含义完全不同。选题期
+    先把关系账定下来，文案层才能把「谁怕谁、谁欠谁、谁有资格说这句话」讲对，
+    而不是每段重新猜人物立场。``source``/``target`` 必须落在 ``StorySpine.cast``。
+    """
+
+    source: str
+    target: str
+    relation: str
+    # 这段关系里未结的债/把柄/承诺：推动下一步的压力来源；没有就留空。
+    debt: str = ""
+    # 关系此刻的状态（如「表面和睦/已经破裂/当众翻脸」），供文案判断语气。
+    status: str = ""
+
+
+class EvidenceProp(BaseModel):
+    """可拍出来的证据道具：物证/文件/金额/信物，不是抽象情绪。
+
+    观众记住一条片，往往不是因为剧情梗概，而是因为一件能被镜头指认的东西。
+    选题期把它定成资产：谁持有、指向谁、第一次在哪出现、最后在哪兑现。
+    ``name`` 必须能在转写原文里找到，防止模型编一件剧里没有的物证。
+    """
+
+    prop_id: str
+    name: str
+    owner: str = ""
+    # 这件道具指向/压住的人：证据的价值在于「能证明谁」。
+    target: str = ""
+    # 第一次出现的位置（集号/时间/事件），如「第 3 集分家宴」。
+    first_seen: str = ""
+    # 最后一次兑现的位置，如「第 10 集公堂对质」；未兑现留空。
+    payoff: str = ""
+    # 此刻的状态：埋下/被抢/亮出/被调包/已兑现。
+    status: str = ""
+
+
 class StorySpine(BaseModel):
     """一条片的叙事脊柱：选题期定型，全篇文案共用同一份事实。
 
@@ -96,6 +134,9 @@ class StorySpine(BaseModel):
     # 统一称呼，避免同一人一会儿「白纱女人」一会儿「洛依」；不是角色小传。
     cast: list[str] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)
+    # 关系账与证据道具：旧库行没有这两个键时为空表，文案层优雅跳过。
+    relationships: list[RelationshipEdge] = Field(default_factory=list)
+    evidence_props: list[EvidenceProp] = Field(default_factory=list)
 
 
 class PlanData(BaseModel):
@@ -118,6 +159,9 @@ class PlanData(BaseModel):
     style_seed: str = ""
     # 选题期定型的叙事脊柱（StorySpine）：文案层只读、不重写；旧库行/零文案模式为空。
     spine: StorySpine | None = None
+    # 一剧三版的叙事任务：pull_new/follow_next/retain；空串=旧库行/未指定。
+    # 只锁任务/素材范围/结尾类型，不存目标秒数——长度由故事决定。
+    promo_task: str = ""
     # 候选冲突窗（分值序）：超短钩子出片时按实测旁白时长二次选景用。
     # 旧库行缺该键 → 空表，布局退回时间轴里的冲突窗原位放置。
     scene_pool: list[SceneCandidate] = Field(default_factory=list)

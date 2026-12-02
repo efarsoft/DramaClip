@@ -1,7 +1,7 @@
 /** 阶段·选模式（规格 §6 的 ③）：选模式、定每个模式出几条，发起规划并显示进度。 */
 import { Alert, Button, Card, Select, Tag } from 'antd';
 import { PageSection } from '../../components/layout/PageKit';
-import type { ModeRecommendation, NarrationMode } from '@dramaclip/protocol';
+import type { ModeRecommendation, NarrationMode, PromoTask } from '@dramaclip/protocol';
 import { MODE_INFO, modeLabel } from '../../components/modeMeta';
 import { layout, tokens } from '../../styles/theme';
 import type { PlanBatch } from './usePlanBatch';
@@ -10,10 +10,22 @@ import { StageProgress } from './StageProgress';
 /** 与服务端 `_MAX_VARIANTS` 同口径；默认 3 = config 的 narration.variants_per_mode。 */
 const K_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
 
+/** 一剧三版：三种叙事任务，不设秒数档——长度由冲突弧/故事决定。 */
+const PROMO_TASK_OPTIONS: readonly { value: PromoTask; label: string; hint: string }[] = [
+  { value: 'pull_new', label: '拉新', hint: '只打一个最强冲突，结尾停在证据' },
+  { value: 'follow_next', label: '追更', hint: '一集一个证据/身份升级，结尾卡下一集' },
+  { value: 'retain', label: '留存', hint: '多集因果完整，让没看过的人也看懂' },
+];
+
+function promoTaskHint(task: PromoTask): string {
+  return PROMO_TASK_OPTIONS.find((item) => item.value === task)?.hint ?? '';
+}
+
 export function ModePicker({
   batch,
   modes,
   k,
+  promoTask,
   llmConfigured = true,
   recommendation = null,
   recLoading = false,
@@ -22,31 +34,40 @@ export function ModePicker({
   onToggleMode,
   onSelectAll,
   onKChange,
+  onPromoTaskChange,
 }: {
   batch: PlanBatch;
   modes: NarrationMode[];
   k: number;
+  promoTask: PromoTask;
   /** LLM 配置状态：false=确认未配置才转警示；null=读取失败不误导（按已配置展示）。 */
   llmConfigured?: boolean | null;
   recommendation?: ModeRecommendation | null;
   recLoading?: boolean;
-  /** 生成方案入口：页面先定格规格（模式×条数）再启动（规格供规划队列画骨架）。 */
-  onGenerate: (modes: NarrationMode[], k: number) => void;
+  /** 生成方案入口：页面先定格规格（模式×条数×叙事任务）再启动（规格供规划队列画骨架）。 */
+  onGenerate: (modes: NarrationMode[], k: number, promoTask: PromoTask) => void;
   onReroll?: () => void;
   onToggleMode: (mode: NarrationMode) => void;
   onSelectAll: () => void;
   onKChange: (k: number) => void;
+  onPromoTaskChange: (task: PromoTask) => void;
 }) {
   return (
     <PageSection title="选模式，出方案">
       {recommendation !== null && recommendation.modes.length > 0 && (
         <RecommendationLine recommendation={recommendation} recLoading={recLoading} onReroll={onReroll} />
       )}
+      <PromoTaskPicker
+        task={promoTask}
+        disabled={batch.planning}
+        onChange={onPromoTaskChange}
+      />
       <ModeGrid modes={modes} onToggleMode={onToggleMode} llmConfigured={llmConfigured} />
       <PlanToolbar
         batch={batch}
         modes={modes}
         k={k}
+        promoTask={promoTask}
         onSelectAll={onSelectAll}
         onKChange={onKChange}
         onGenerate={onGenerate}
@@ -62,7 +83,7 @@ export function ModePicker({
               size="small"
               danger
               onClick={() => {
-                onGenerate(modes, k);
+                onGenerate(modes, k, promoTask);
               }}
             >
               按当前选择整批重跑
@@ -71,6 +92,39 @@ export function ModePicker({
         />
       )}
     </PageSection>
+  );
+}
+
+/** 叙事任务选择：只改「这条片要完成什么」，不出现任何秒数预设。 */
+function PromoTaskPicker({
+  task,
+  disabled,
+  onChange,
+}: {
+  task: PromoTask;
+  disabled: boolean;
+  onChange: (task: PromoTask) => void;
+}): React.ReactElement {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, marginBottom: tokens.spaceMd, flexWrap: 'wrap' }}>
+      <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
+        这条片要干什么
+      </span>
+      <Select
+        size="small"
+        style={{ width: 96 }}
+        disabled={disabled}
+        value={task}
+        onChange={onChange}
+        options={PROMO_TASK_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
+      />
+      <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
+        {promoTaskHint(task)}
+      </span>
+      <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
+        只锁任务/素材范围/结尾，不锁时长
+      </span>
+    </div>
   );
 }
 
@@ -107,6 +161,7 @@ function PlanToolbar({
   batch,
   modes,
   k,
+  promoTask,
   onSelectAll,
   onKChange,
   onGenerate,
@@ -114,9 +169,10 @@ function PlanToolbar({
   batch: PlanBatch;
   modes: NarrationMode[];
   k: number;
+  promoTask: PromoTask;
   onSelectAll: () => void;
   onKChange: (k: number) => void;
-  onGenerate: (modes: NarrationMode[], k: number) => void;
+  onGenerate: (modes: NarrationMode[], k: number, promoTask: PromoTask) => void;
 }) {
   return (
     <>
@@ -148,7 +204,7 @@ function PlanToolbar({
           disabled={modes.length === 0}
           loading={batch.planning}
           onClick={() => {
-            onGenerate(modes, k);
+            onGenerate(modes, k, promoTask);
           }}
         >
           {batch.planning ? '规划中…' : '生成方案'}

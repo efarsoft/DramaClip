@@ -282,7 +282,7 @@ function FieldControl(props: {
     case 'info':
       return <InfoControl label={spec.label} help={spec.help ?? ''} />;
     case 'switch':
-      return <SwitchControl value={value} onChange={onChange} />;
+      return <SwitchControl label={spec.label} value={value} onChange={onChange} />;
     case 'password':
       return <TextField password spec={spec} value={value} onChange={onChange} />;
     default:
@@ -301,20 +301,28 @@ function InfoControl({ label, help }: { label: string; help: string }): React.Re
 }
 
 function SwitchControl({
+  label,
   value,
   onChange,
 }: {
+  label: string;
   value: string;
   onChange: (next: string) => void;
 }) {
   return (
     <Switch
-      checked={value === 'true'}
+      aria-label={label}
+      checked={switchOn(value)}
       onChange={(checked) => {
         onChange(String(checked));
       }}
     />
   );
+}
+
+/** 与服务端 config.get_bool 同一真值集：存量 "1"/"on"/"yes" 不能显示成关。 */
+function switchOn(value: string): boolean {
+  return ['1', 'true', 'on', 'yes'].includes(value.trim().toLowerCase());
 }
 
 function TextField({

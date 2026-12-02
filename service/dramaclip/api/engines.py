@@ -82,7 +82,9 @@ def _vision(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> 
     )
 
 
-_CLOUD_ENGINES = frozenset({"dashscope_cloud", "cosyvoice_cloud", "openai_compat"})
+_CLOUD_ENGINES = frozenset(
+    {"dashscope_cloud", "cosyvoice_cloud", "openai_compat", "openai_compat_asr"}
+)
 
 
 def _asr(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> dict[str, Any]:
@@ -91,6 +93,7 @@ def _asr(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> dic
         return selftest_mod.run_asr_cloud(
             str(context.settings.get("asr.api_key") or ""),
             str(context.settings.get("asr.cloud_model") or ""),
+            str(context.settings.get("asr.base_url") or ""),
         )
     if registry.find(spec, models_dir) is None:
         raise RpcDomainError(

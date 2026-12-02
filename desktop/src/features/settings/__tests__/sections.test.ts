@@ -17,6 +17,7 @@ const KNOWN_KEYS = new Set([
   'narration.angle_shift',
   'subtitle.default_preset',
   'subtitle.smart_match',
+  'subtitle.burn',
   'export.loudness_target_lufs',
   'export.loudness_true_peak_dbtp',
   'export.encoder',
@@ -65,8 +66,17 @@ describe('两分区补入', () => {
 
   it('「字幕」分区接回 default_preset（有真消费端：export 渲染烧录）', () => {
     const fields = section('subtitle').fields;
-    expect(fields.map((field) => field.key)).toEqual(['subtitle.default_preset']);
+    expect(fields.map((field) => field.key)).toEqual([
+      'subtitle.default_preset',
+      'subtitle.burn',
+    ]);
     expect(fields[0]?.options?.({})).toEqual(dynamic.presets);
+  });
+
+  it('「字幕」分区的烧录开关（有真消费端：export 渲染只门 generated burner）', () => {
+    const field = section('subtitle').fields.find((candidate) => candidate.key === 'subtitle.burn');
+    expect(field?.type).toBe('switch');
+    expect(field?.label).toBe('烧录生成字幕');
   });
 
   it('subtitle.smart_match 无消费端：不摆假控件', () => {

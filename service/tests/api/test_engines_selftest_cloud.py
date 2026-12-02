@@ -91,6 +91,34 @@ def test_asr_cloud_selftest_real_roundtrip(
     assert captured["wav"].name == "ping_zh.wav", "自检吃随包短样例，不是 14 秒正式样例"
 
 
+def test_asr_cloud_selftest_dispatches_compat_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    class _FakeCompat:
+        def __init__(self, *, api_key: str, model: str, base_url: str) -> None:
+            captured.update(api_key=api_key, model=model, base_url=base_url)
+            self.name = f"openai_compat_asr:{model}"
+
+        def transcribe(self, wav: Path, language: str) -> list[Any]:
+            captured["wav"] = wav
+            captured["language"] = language
+            return [SimpleNamespace(text="兼容端点转写成功")]
+
+    import dramaclip.engines.analysis.asr.openai_compat as compat
+
+    monkeypatch.setattr(compat, "OpenaiCompatAsrEngine", _FakeCompat)
+    result = selftest_mod.run_asr_cloud(
+        "sk-test", "whisper-large-v3-turbo", "https://api.groq.com/openai/v1"
+    )
+
+    assert result["ok"] is True
+    assert result["engine"] == "openai_compat_asr:whisper-large-v3-turbo"
+    assert captured["base_url"] == "https://api.groq.com/openai/v1"
+    assert captured["wav"].name == "ping_zh.wav"
+
+
 def test_asr_cloud_selftest_empty_transcription_is_red(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -198,9 +226,10 @@ def test_asr_route_branches_to_cloud_roundtrip(
 ) -> None:
     captured: dict[str, Any] = {}
 
-    def _fake(api_key: str, model: str) -> dict[str, Any]:
+    def _fake(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:
         captured["api_key"] = api_key
         captured["model"] = model
+        captured["base_url"] = base_url
         return {"ok": True, "engine": "dashscope_cloud"}
 
     monkeypatch.setattr(selftest_mod, "run_asr_cloud", _fake)

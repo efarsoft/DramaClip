@@ -415,6 +415,9 @@ def render_export(
 
     tts_segments = tts_audio_by_segment(plan_data)
     preset = subtitle_presets.get_preset(context.settings.get("subtitle.default_preset"))
+    # 字幕烧录开关（subtitle.burn，默认开）：关=成片不含生成的台词/旁白字幕；
+    # 原声窗的原片台词字幕（provider）不归它管，照常烧。
+    burn_narration = config.get_bool(context.settings, "subtitle.burn")
     # 画布跟随首个源集画幅（16:9 进→16:9 出，不裁不拉；settings 尺寸只当上限盒）。
     # ASS 的 PlayRes/字号/拆行上限与编码器 out_size 必须同一画布——两边各算一份
     # 就是「字幕超出屏幕」的新产房。
@@ -530,7 +533,11 @@ def render_export(
             tts_audio_by_segment=tts_segments or None,
             cancel=cancel_event,
             on_progress=report,
-            subtitle_burner=burn_subtitle if plan_data.mode != "raw_clip" else None,
+            subtitle_burner=(
+                burn_subtitle
+                if plan_data.mode != "raw_clip" and burn_narration
+                else None
+            ),
             original_subtitle_provider=(
                 dialogue_subtitle if plan_data.mode != "raw_clip" else None
             ),

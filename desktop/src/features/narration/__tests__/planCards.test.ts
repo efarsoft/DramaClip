@@ -107,6 +107,74 @@ describe('声口徽标', () => {
   });
 });
 
+describe('关系与证据资产', () => {
+  it('有资产时压成一行：关系取第一条，证据带状态', () => {
+    const withAssets = plan({
+      plan_data: {
+        mode: 'full_narration',
+        timeline: [],
+        narration_texts: [],
+        spine: {
+          protagonist: '沈修远',
+          goal: '夺回药方',
+          counterpart: '族长',
+          cliffhanger: '真药方在谁手里',
+          relationships: [
+            { source: '沈修远', target: '族长', relation: '被逐出族谱的亲子与族长' },
+            { source: '族长', target: '药铺掌柜', relation: '上下级' },
+          ],
+          evidence_props: [{ prop_id: 'recipe', name: '药方', status: '被调包' }],
+        },
+      },
+    });
+    expect(planCardView(withAssets).assets).toBe(
+      '关系 沈修远→族长（被逐出族谱的亲子与族长） 等2条｜证据 药方·被调包',
+    );
+  });
+
+  it('旧库方案没有 spine → 空串，卡片不占行', () => {
+    expect(planCardView(plan({})).assets).toBe('');
+    const emptySpine = plan({
+      plan_data: {
+        mode: 'full_narration',
+        timeline: [],
+        narration_texts: [],
+        spine: { protagonist: '沈修远', goal: '夺回药方', counterpart: '族长', cliffhanger: '药方在哪' },
+      },
+    });
+    expect(planCardView(emptySpine).assets).toBe('');
+  });
+});
+
+describe('叙事任务徽标', () => {
+  it('三种任务逐一映射人读名', () => {
+    expect(
+      planCardView(
+        plan({ plan_data: { mode: 'full_narration', timeline: [], narration_texts: [], promo_task: 'pull_new' } }),
+      ).task,
+    ).toBe('拉新');
+    expect(
+      planCardView(
+        plan({ plan_data: { mode: 'full_narration', timeline: [], narration_texts: [], promo_task: 'follow_next' } }),
+      ).task,
+    ).toBe('追更');
+    expect(
+      planCardView(
+        plan({ plan_data: { mode: 'full_narration', timeline: [], narration_texts: [], promo_task: 'retain' } }),
+      ).task,
+    ).toBe('留存');
+  });
+
+  it('旧库方案没有任务 → 空串，不占徽标', () => {
+    expect(planCardView(plan({})).task).toBe('');
+    expect(
+      planCardView(
+        plan({ plan_data: { mode: 'full_narration', timeline: [], narration_texts: [], promo_task: '' } }),
+      ).task,
+    ).toBe('');
+  });
+});
+
 describe('重叠率', () => {
   it('null = 组内首条，没有兄弟可比，说清楚而不是显示空白', () => {
     expect(planCardView(plan({ overlap_max: null })).overlap).toBe('组内首条');

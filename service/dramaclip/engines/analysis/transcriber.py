@@ -1,8 +1,8 @@
-"""ASR 引擎族门面：faster-whisper / SenseVoice / Paraformer / Dashscope 云端。
+"""ASR 引擎族门面：faster-whisper / SenseVoice / Paraformer / 百炼云端 / OpenAI 兼容端点。
 
 自拆分专项（2026-11）：引擎实现已拆到 engines/analysis/asr/ 子包——
 common（Protocol + 设备解析 + 文本工具）、funasr（worker 桥）、
-whisper/sensevoice/paraformer/cloud（四个引擎类 + 解析函数）。
+whisper/sensevoice/paraformer/cloud/openai_compat（引擎类 + 解析函数）。
 本文件只做总 re-export，保持 `from dramaclip.engines.analysis.transcriber
 import X` 的既有引用面不变（as 语法显式 re-export，mypy 认得）。
 """
@@ -70,6 +70,9 @@ from dramaclip.engines.analysis.asr.funasr import (
 )
 from dramaclip.engines.analysis.asr.funasr import (
     shutdown_funasr_workers as shutdown_funasr_workers,
+)
+from dramaclip.engines.analysis.asr.openai_compat import (
+    OpenaiCompatAsrEngine as OpenaiCompatAsrEngine,
 )
 
 # ---- paraformer ----

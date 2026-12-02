@@ -4,7 +4,7 @@ import { App as AntdApp, Alert, Button, Input, Modal, Select } from 'antd';
 import { useState, type ChangeEvent, type ReactElement } from 'react';
 import { engineConfigsApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
-import { usesSdkEndpoint } from './cloudDomains';
+import { isFixedEndpointDefault } from './cloudDomains';
 
 export interface FormState {
   readonly name: string;
@@ -26,6 +26,31 @@ const FIELDS = [
   { key: 'api_key', label: 'API Key', placeholder: 'sk-…', secret: true },
   { key: 'model', label: '模型名', placeholder: 'qwen-plus' },
 ] as const;
+
+/** 每个域的字段占位符：ASR/TTS/视觉的默认模型各不相同，不能拿 LLM 的 qwen-plus 冒充。 */
+const PLACEHOLDERS: Record<string, Partial<Record<keyof FormState, string>>> = {
+  asr_cloud: {
+    name: '如 百炼 Qwen-Audio 3.1 ASR',
+    base_url: '留空走百炼固定端点；兼容端点填如 https://api.siliconflow.cn/v1',
+    model: 'qwen-audio-3.1-asr-flash',
+  },
+  tts_cloud: {
+    name: '如 百炼 CosyVoice v3 Flash',
+    base_url: '留空走百炼固定端点；兼容端点填如 https://api.siliconflow.cn/v1',
+    model: 'cosyvoice-v3-flash',
+  },
+  image: { name: '如 百炼 qwen3-vl-plus', model: 'qwen3-vl-plus' },
+  music_cloud: {
+    name: '如 百炼 Fun-Music v1',
+    base_url: 'https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1',
+    model: 'fun-music-v1',
+  },
+};
+
+function placeholderFor(domain: string, key: keyof FormState): string {
+  return PLACEHOLDERS[domain]?.[key] ?? FIELDS.find((spec) => spec.key === key)?.placeholder ?? '';
+}
+
 
 /** 连通性测试：按当前草稿直测端点（保存前即可验证）；失败原因进弹窗内横幅。
  * editingId 存在时随请求带上——出参已无明文 key，编辑态草稿里 key 留空，
@@ -70,6 +95,11 @@ function useConnectionTest(draft: FormState, domain: string, editingId?: string)
   return { testing, testError, test };
 }
 
+function modalTitle(domain: string, fixedEndpoint: boolean): string {
+  if (domain === 'music_cloud') return '云端配置（音乐生成）';
+  return fixedEndpoint ? '云端配置（服务商固定端点）' : '端点配置（OpenAI 兼容）';
+}
+
 export function ConfigModal({
   initial,
   saving,
@@ -77,6 +107,7 @@ export function ConfigModal({
   presets,
   domain = 'llm',
   editingId,
+  testable = true,
   onSave,
   onClose,
 }: {
@@ -88,33 +119,54 @@ export function ConfigModal({
   domain?: string;
   /** 编辑态的建档 id：决定「测试连接」是否走服务端取密钥、密钥框留空语义。 */
   editingId?: string;
+  /** 音乐生成没有免费连通探针：不展示「测试连接」，避免一测就生成一首计费。 */
+  testable?: boolean;
   onSave: (form: FormState) => void;
   onClose: () => void;
 }): ReactElement {
-  const [draft, setDraft] = useState<FormState>(initial);
-  // SDK 固定端点的域：地址框不给，旧行里存过的地址也不往外送（送即保存失败）
-  const sdkEndpoint = usesSdkEndpoint(domain);
-  const form: FormState = sdkEndpoint ? { ...draft, base_url: '' } : draft;
-  const { testing, testError, test } = useConnectionTest(form, domain, editingId);
+  const hasInitialValue =
+    initial.name.trim() !== '' || initial.model.trim() !== '' || initial.base_url.trim() !== '';
+  const defaultPreset = hasInitialValue ? undefined : presets?.[0];
+  const [draft, setDraft] = useState<FormState>(() => {
+    if (defaultPreset === undefined) return initial;
+    return {
+      ...initial,
+      name: defaultPreset.label,
+      base_url: defaultPreset.base_url,
+      model: defaultPreset.model,
+    };
+  });
+  const [presetLabel, setPresetLabel] = useState<string | undefined>(defaultPreset?.label);
+  // 名称一旦被用户手改，就不该再被「换服务商」覆盖；未改过时跟预设走。
+  const [nameEdited, setNameEdited] = useState(hasInitialValue);
+  // 地址留空=百炼 SDK 固定端点；填了=OpenAI 兼容。只用于标题/提示，
+  // 不再据此隐藏地址框——地址现在有真实生效路径。
+  const fixedEndpoint = isFixedEndpointDefault(domain, draft.base_url);
+  const { testing, testError, test } = useConnectionTest(draft, domain, editingId);
   const field = (key: keyof FormState) => ({
     value: draft[key],
     onChange: (event: ChangeEvent<HTMLInputElement>) => {
+      if (key === 'name') setNameEdited(true);
+      if (key === 'base_url' || key === 'model') setPresetLabel(undefined);
       setDraft({ ...draft, [key]: event.target.value });
     },
   });
+  const title = modalTitle(domain, fixedEndpoint);
   return (
     <Modal
-      title={sdkEndpoint ? '云端配置（服务商固定端点）' : '端点配置（OpenAI 兼容）'}
+      title={title}
       open
       onCancel={onClose}
       footer={[
-        <Button key="test" loading={testing} onClick={test}>
-          测试连接
-        </Button>,
+        testable ? (
+          <Button key="test" loading={testing} onClick={test}>
+            测试连接
+          </Button>
+        ) : null,
         <Button key="cancel" onClick={onClose}>
           取消
         </Button>,
-        <Button key="save" type="primary" loading={saving} onClick={() => { onSave(form); }}>
+        <Button key="save" type="primary" loading={saving} onClick={() => { onSave(draft); }}>
           保存
         </Button>,
       ]}
@@ -129,34 +181,44 @@ export function ConfigModal({
             <Select
               size="small"
               style={{ flex: 1 }}
-              placeholder={sdkEndpoint ? '选预设自动填默认模型' : '选预设自动填地址与默认模型'}
+              value={presetLabel}
+              placeholder={fixedEndpoint ? '选预设自动填默认模型（地址留空）' : '选预设自动填地址与默认模型'}
               options={presets.map((preset) => ({ label: preset.label, value: preset.label }))}
               onChange={(label: string) => {
                 const preset = presets.find((item) => item.label === label);
                 if (preset === undefined) return;
+                const autoName = label.startsWith('自定义') ? '' : label;
                 setDraft({
                   ...draft,
-                  name: draft.name === '' ? preset.label : draft.name,
-                  base_url: sdkEndpoint ? '' : preset.base_url,
+                  name: nameEdited ? draft.name : autoName,
+                  base_url: preset.base_url,
                   model: preset.model,
                 });
+                setPresetLabel(label);
               }}
             />
           </label>
         )}
-        {FIELDS.filter((spec) => spec.key !== 'base_url' || !sdkEndpoint).map((spec) => (
+        {FIELDS.map((spec) => (
           <LabeledInput
             key={spec.key}
             label={spec.label}
             placeholder={
               spec.key === 'api_key' && editingId !== undefined
                 ? '留空即保持库中现值'
-                : spec.placeholder
+                : placeholderFor(domain, spec.key)
             }
             type={'secret' in spec ? 'password' : 'text'}
             {...field(spec.key)}
           />
         ))}
+        {domain === 'asr_cloud' && (
+          <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
+            {fixedEndpoint
+              ? '地址留空 = 百炼 SDK 固定端点（Qwen-Audio 3.1 有时间戳与说话人分离）；填服务商地址 = 标准 /audio/transcriptions。'
+              : '当前按标准 /audio/transcriptions：Whisper 系有字级时间戳；SenseVoice 等只回文本，时间轴按停顿切片。'}
+          </span>
+        )}
       </div>
     </Modal>
   );

@@ -576,6 +576,26 @@ def _stub_language_and_tts(
                                     f"第 {2 * idx - 1} 集台词一",
                                     f"第 {2 * idx - 1} 集台词二",
                                 ],
+                                "relationships": [
+                                    {
+                                        "source": "沈修远",
+                                        "target": "族长",
+                                        "relation": "被夺产的亲子与掌族权的族长",
+                                        "debt": "族长扣着证据",
+                                        "status": "已经当众翻脸",
+                                    }
+                                ],
+                                "evidence_props": [
+                                    {
+                                        "prop_id": f"evidence-{idx}",
+                                        "name": "证据",
+                                        "owner": "族长",
+                                        "target": "沈修远",
+                                        "first_seen": f"第 {2 * idx - 1} 集抢证据",
+                                        "payoff": "未兑现",
+                                        "status": "被扣",
+                                    }
+                                ],
                             },
                         }
                         for idx, name in enumerate(names, start=1)
@@ -1524,3 +1544,60 @@ def test_motif_formula_and_genre_directives_never_coexist(
     }
     assert "" not in seeds, f"配方场合每条方案的声口徽标都必须有值：{seeds}"
     assert seeds <= set(style_seed.SEED_NAMES.values()), f"声口名必须出自抽样空间：{seeds}"
+
+
+def test_plan_variants_rejects_unknown_promo_task(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+) -> None:
+    project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    with pytest.raises(AssertionError, match="叙事任务暂未支持"):
+        harness.rpc(
+            "narration.plan_variants",
+            {
+                "project_id": project_id,
+                "modes": ["full_narration"],
+                "k": 1,
+                "promo_task": "sixty_seconds",
+            },
+        )
+
+
+def test_plan_variants_persists_promo_task_without_duration(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """一剧三版：任务随批次落库、进 prompt，但不带任何秒数目标。"""
+    project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    harness.context.settings.update(_LLM_SETTINGS)
+    calls: list[tuple[str, str]] = []
+    _stub_language_and_tts(monkeypatch, calls)
+
+    result = harness.rpc(
+        "narration.plan_variants",
+        {
+            "project_id": project_id,
+            "modes": ["full_narration"],
+            "k": 1,
+            "promo_task": "retain",
+        },
+    )
+    status = _wait_terminal(harness, str(result["job_id"]))
+    assert status["status"] == "completed", status.get("error")
+
+    plans = plans_repo.list_by_batch(memory_db, project_id, str(result["job_id"]))
+    assert plans, "批内应有落库方案"
+    plan_data = plans[0]["plan_data"]
+    data = plan_data if isinstance(plan_data, dict) else json.loads(str(plan_data))
+    assert data.get("promo_task") == "retain"
+
+    users = [user for _system, user in calls]
+    assert any("【本片叙事任务·留存】" in user for user in users), "任务未进选题/成稿 prompt"
+    assert all("60 秒" not in user and "3–5 分钟" not in user for user in users), (
+        "叙事任务不得夹带时长档：时长让位故事"
+    )

@@ -90,6 +90,9 @@ export function PlanCard({
         <CardHeader card={card} recommended={recommended} checked={checked} onReroll={onReroll} rerolling={rerolling} />
         {card.hook !== '' && <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, color: tokens.textPrimary }}>{card.hook}</span>}
         {card.reason !== '' && <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, color: tokens.textSecondary }}>{card.reason}</span>}
+        {card.assets !== '' && (
+          <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textSecondary }}>{card.assets}</span>
+        )}
         {card.gate !== '' && (
           <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.colorWarning }}>{card.gate}</span>
         )}
@@ -122,6 +125,7 @@ function CardHeader({
           <Tag color="gold" style={{ marginRight: 0 }}>
             {card.angle}
           </Tag>
+          {card.task !== '' && <Tag color="blue" style={{ marginRight: 0 }}>{card.task}</Tag>}
           {card.arc !== '' && <Tag color="purple" style={{ marginRight: 0 }}>{card.arc}</Tag>}
           <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>{modeLabel(card.mode)}</strong>
         </>

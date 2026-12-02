@@ -20,7 +20,7 @@ const COPY: Record<'asr' | 'tts', { hint: string; placeholder: string }> = {
 };
 
 const DEFAULT_MODELS: Record<'asr' | 'tts', string> = {
-  asr: 'qwen3.8-asr-flash',
+  asr: 'qwen-audio-3.1-asr-flash',
   tts: 'cosyvoice-v2',
 };
 

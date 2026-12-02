@@ -382,6 +382,24 @@ def builtin_specs() -> list[ModelSpec]:
             desc="云端 qwen-audio-3.1-asr-flash：无 GPU/弱机的 ASR 跃升路径，句级时间戳+说话人分离",
         ),
         ModelSpec(
+            model_id="openai-compat-asr",
+            kind="asr",
+            engine="openai_compat_asr",
+            repo_id="",
+            ms_repo="",
+            placement="asr/openai-compat",
+            name="兼容端点语音识别（云端）",
+            notes="需 API Key（asr.api_key）与接口地址（asr.base_url，"
+            "/audio/transcriptions 形态）；"
+            "按服务商计费；Whisper 系可给字级时间戳，SenseVoice 等只回文本、时间轴按停顿切片；"
+            "标准协议无统一说话人字段，不做分离；需联网",
+            size_label="—（云端）",
+            tier="balanced",
+            speed=5,
+            quality=4,
+            desc="标准 OpenAI 音频转写兼容：Groq/SiliconFlow/自建 whisper.cpp 等改地址与模型即接入",
+        ),
+        ModelSpec(
             model_id="cosyvoice-cloud",
             kind="tts",
             engine="cosyvoice_cloud",

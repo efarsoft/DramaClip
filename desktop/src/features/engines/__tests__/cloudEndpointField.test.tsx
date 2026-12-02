@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * 接口地址这个框只该出现在真消费它的域：asr_cloud/tts_cloud 由服务商 SDK 固定端点发起，
- * 后端对这两个域拒收地址值。界面留着框就是「填了不生效」的死控件，
- * 留着旧行里的地址原样回送就是保存必失败——口径与后端 _DOMAIN_FIELDS 同一份。
+ * 接口地址这个框只该出现在真消费它的域：asr_cloud 的地址是端点形态开关
+ * （留空=百炼 SDK 固定端点，填了=标准 OpenAI 音频转写）；tts_cloud 同理。
+ * 地址不再是死控件，界面/后端口径保持一致。
  */
 import { App as AntdApp } from 'antd';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -88,11 +88,43 @@ function pane(domain: string, over: Partial<EngineConfigActions> = {}): void {
 describe('云端配置弹窗的接口地址字段', () => {
   afterEach(cleanup);
 
-  it('SDK 固定端点的域不给接口地址框，按钮文案里也不提它', () => {
+  it('asr_cloud 给接口地址框：留空=百炼固定端点，填了=兼容端点', () => {
     pane('asr_cloud');
-    expect(screen.queryByLabelText('API 地址')).toBeNull();
-    expect(screen.queryByRole('button', { name: /接口地址/ })).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'API 地址' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /接口地址/ })).toBeTruthy();
+    expect(screen.getByText('云端配置（服务商固定端点）')).toBeTruthy();
     expect(screen.getByLabelText('模型名')).toBeTruthy();
+  });
+
+  it('ASR 新增自动选中首个 ASR 预设，模型不再是 LLM 的 qwen-plus 占位', () => {
+    pane('asr_cloud');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '名称' }).value)
+      .toBe('阿里百炼 Qwen-Audio 3.1 ASR（默认·说话人分离）');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '模型名' }).value)
+      .toBe('qwen-audio-3.1-asr-flash');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'API 地址' }).value)
+      .toBe('');
+  });
+
+  it('ASR 切到兼容端点预设时，地址与模型一起填，名称跟着换', () => {
+    pane('asr_cloud');
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.click(screen.getByText('Groq Whisper Large V3 Turbo（兼容端点·字级时间戳）'));
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '名称' }).value)
+      .toBe('Groq Whisper Large V3 Turbo（兼容端点·字级时间戳）');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'API 地址' }).value)
+      .toBe('https://api.groq.com/openai/v1');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '模型名' }).value)
+      .toBe('whisper-large-v3-turbo');
+    expect(screen.getByText('端点配置（OpenAI 兼容）')).toBeTruthy();
+  });
+
+  it('切换 TTS 服务商时，自动填入的名称跟着换，不再留着上一家的名字', () => {
+    pane('tts_cloud');
+    fireEvent.mouseDown(screen.getByRole('combobox'));
+    fireEvent.click(screen.getByText('阿里百炼 Qwen-Audio TTS Flash（新代）'));
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '名称' }).value)
+      .toBe('阿里百炼 Qwen-Audio TTS Flash（新代）');
   });
 
   it('tts_cloud 给接口地址框：地址是端点形态开关（留空=百炼，填了=兼容端点）', () => {
@@ -105,16 +137,22 @@ describe('云端配置弹窗的接口地址字段', () => {
     expect(screen.getByLabelText('API 地址')).toBeTruthy();
   });
 
-  it('旧行里存着的地址不再原样送回：保存交回的 base_url 必须是空', () => {
+  it('music_cloud 给 Workspace 地址框，但不放「测连接」——真测就是生成一首计费', () => {
+    pane('music_cloud');
+    expect(screen.getByLabelText('API 地址')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /测连接/ })).toBeNull();
+  });
+
+  it('旧行里存着的地址照原样回送：地址已是形态开关，不能再强制清空', () => {
     const save = vi.fn();
     const legacy: FormState = {
       name: '旧配置',
-      base_url: 'https://dashscope.aliyuncs.com',
+      base_url: 'https://api.siliconflow.cn/v1',
       api_key: '',
-      model: 'qwen-audio-3.1-asr-flash',
+      model: 'FunAudioLLM/SenseVoiceSmall',
     };
     pane('asr_cloud', { adding: false, editing: { id: 'cfg-1', form: legacy }, save });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
-    expect(save).toHaveBeenCalledWith({ ...legacy, base_url: '' });
+    expect(save).toHaveBeenCalledWith(legacy);
   });
 });

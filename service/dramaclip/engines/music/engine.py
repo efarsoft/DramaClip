@@ -89,6 +89,8 @@ def _ensure_checkpoints_view(models_dir: Path) -> Path:
 class AceStepEngine:
     """BGM 单曲生成（duck protocol：is_available/generate/compute）。"""
 
+    is_cloud = False
+
     def __init__(self, models_dir: Path, device: str = "auto") -> None:
         self._models_dir = models_dir
         self._device = compute.normalize_requested(device)

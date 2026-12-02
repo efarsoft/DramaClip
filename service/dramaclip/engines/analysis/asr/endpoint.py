@@ -1,0 +1,37 @@
+"""ASR 云端端点形态：空地址=百炼 SDK 固定端点，填地址=标准 OpenAI 音频转写。
+
+单独成文件是为了让 runtime（构建引擎）、engine_configs（启用镜像）和
+自检共用同一份判定，避免「界面按兼容端点存、运行时仍走 SDK」的两本账。
+"""
+
+from __future__ import annotations
+
+_TRANSCRIPTIONS_SUFFIX = "/audio/transcriptions"
+
+
+def cloud_engine_for_endpoint(base_url: str) -> str:
+    """地址是形态开关：留空→dashscope_cloud，填了→openai_compat_asr。"""
+    return "openai_compat_asr" if base_url.strip() != "" else "dashscope_cloud"
+
+
+def resolve_transcription_endpoint(base_url: str) -> str:
+    """把用户填的 base_url 归一成完整转写端点。
+
+    接受四种写法：空（调用方应拒绝）、Workspace/服务根地址、以 /v1 结尾的
+    兼容地址、以及已经写全的 ``/audio/transcriptions``。不在 URL 里塞 key，
+    也不猜服务商私有路径。
+    """
+    raw = base_url.strip().rstrip("/")
+    if raw == "":
+        return ""
+    if raw.endswith(_TRANSCRIPTIONS_SUFFIX):
+        return raw
+    if raw.endswith("/v1"):
+        return f"{raw}{_TRANSCRIPTIONS_SUFFIX}"
+    if raw.endswith("/openai"):
+        return f"{raw}/v1{_TRANSCRIPTIONS_SUFFIX}"
+    # 根地址（如 https://api.openai.com）补 /v1；带其它路径的地址按原样接，
+    # 让自建网关自己决定前缀——猜错路径比让用户填全更难排查。
+    if "://" in raw and raw.split("://", 1)[1].count("/") == 0:
+        return f"{raw}/v1{_TRANSCRIPTIONS_SUFFIX}"
+    return f"{raw}{_TRANSCRIPTIONS_SUFFIX}"

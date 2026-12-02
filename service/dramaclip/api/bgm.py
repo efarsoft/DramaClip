@@ -14,6 +14,7 @@ from typing import Any
 
 from dramaclip.engines.bgm import library as bgm_library
 from dramaclip.engines.music import generator as music_generator
+from dramaclip.engines.music.cloud import FunMusicEngine
 from dramaclip.engines.music.engine import AceStepEngine
 from dramaclip.infra.ffmpeg.binaries import resolve_ffmpeg
 from dramaclip.infra.paths import resolve_data_dir
@@ -22,6 +23,9 @@ from dramaclip.infra.storage.repos import bgm as bgm_repo
 _LICENSE = "MIT·本地生成"
 _ATTRIBUTION = "ACE-Step v1.5"
 _SOURCE_URL = "https://github.com/ace-step/ACE-Step-1.5"
+_CLOUD_LICENSE = "Fun-Music·云端生成"
+_CLOUD_ATTRIBUTION = "阿里百炼 Fun-Music"
+_CLOUD_SOURCE_URL = "https://help.aliyun.com/zh/model-studio/fun-music"
 _EMOTIONS = ("default", "anger", "triumph", "suspense", "sadness")
 
 
@@ -32,17 +36,27 @@ def _bgm_dir(context: Any) -> Path:
     return bgm_dir
 
 
-def _engine(context: Any) -> AceStepEngine:
+def _engine(context: Any) -> AceStepEngine | FunMusicEngine:
+    """生成引擎：云端配置启用时走 Fun-Music，否则走本地 ACE-Step。
+
+    `bgm.engine` 是 engine_configs.music_cloud 域的镜像键（启用即写、切回本地
+    即还原）。云端密钥只在本进程内传给引擎，不进 job payload / 日志。
+    """
+    if str(context.settings.get("bgm.engine", "acestep")) == "music_cloud":
+        return FunMusicEngine(
+            api_key=str(context.settings.get("bgm.api_key", "")),
+            model=str(context.settings.get("bgm.model", "")),
+            base_url=str(context.settings.get("bgm.base_url", "")),
+        )
     return AceStepEngine(context.data_dir / "models")
 
 
-def _next_index(directory: Path, emotion: str) -> int:
-    """曲库文件自增序号：只认自家产物前缀 acestep_<emotion>_NN.ogg。
+def _next_index(directory: Path, prefix: str) -> int:
+    """曲库文件自增序号：只认指定前缀的自家产物。
 
-    扫描前缀必须与写入文件名同构——早先扫 `{emotion}_` 会看不见自己的
-    acestep_ 前缀产物，per_emotion≥2 时序号永远算 1，同路径静默互相覆盖。
+    本地是 acestep_<emotion>_NN.ogg，云端是 funmusic_<emotion>_NN.ogg；
+    两套前缀互不抢号，也不会把手工投放文件算进去。
     """
-    prefix = f"acestep_{emotion}_"
     highest = 0
     if directory.is_dir():
         for f in directory.iterdir():
@@ -53,13 +67,13 @@ def _next_index(directory: Path, emotion: str) -> int:
 
 
 def _transcode_to_library(
-    context: Any, wav_path: Path, emotion: str
+    context: Any, wav_path: Path, emotion: str, prefix: str
 ) -> tuple[Path, float, float | None]:
-    """wav → ogg 落曲库情绪子目录，返回 (落位, 时长, bpm)。源 wav 转完即删。"""
+    """音频 → ogg 落曲库情绪子目录，返回 (落位, 时长, bpm)。源文件转完即删。"""
     directory = _bgm_dir(context) / emotion
     directory.mkdir(parents=True, exist_ok=True)
-    index = _next_index(directory, emotion)
-    dest = directory / f"acestep_{emotion}_{index:02d}.ogg"
+    index = _next_index(directory, prefix)
+    dest = directory / f"{prefix}{index:02d}.ogg"
     result = subprocess_run_ffmpeg(wav_path, dest)
     if not dest.is_file() or dest.stat().st_size == 0:
         # 半截 ogg 不许留在曲库目录：重扫会跳过但试听会 403/静音，当场清掉
@@ -93,6 +107,10 @@ def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None
     duration_s = float(payload.get("duration_s") or 120)
     caption = str(payload.get("caption") or "").strip() or None
     engine = _engine(context)
+    cloud = engine.is_cloud
+    license = _CLOUD_LICENSE if cloud else _LICENSE
+    attribution = _CLOUD_ATTRIBUTION if cloud else _ATTRIBUTION
+    source_url = _CLOUD_SOURCE_URL if cloud else _SOURCE_URL
     total = len(emotions) * per_emotion
     done = 0
     failures: list[str] = []
@@ -115,16 +133,17 @@ def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None
                     work = context.work_dir / "bgm-gen"
                     work.mkdir(parents=True, exist_ok=True)
                     wav = engine.synthesize(request, work)
-                    dest, duration, bpm = _transcode_to_library(context, wav, emotion)
+                    prefix = f"{'funmusic' if cloud else 'acestep'}_{emotion}_"
+                    dest, duration, bpm = _transcode_to_library(context, wav, emotion, prefix)
                     bgm_repo.upsert_track(
                         context.conn,
                         file_path=str(dest),
                         emotion=emotion,
                         duration_s=duration,
                         bpm=bpm,
-                        license=_LICENSE,
-                        attribution=_ATTRIBUTION,
-                        source_url=_SOURCE_URL,
+                        license=license,
+                        attribution=attribution,
+                        source_url=source_url,
                     )
                     context.notifier.log(
                         "info",
@@ -195,17 +214,25 @@ def register(router: Any, context: Any) -> None:
 
     def bgm_rescan(_params: dict[str, Any]) -> dict[str, Any]:
         """全库重扫入库（生成曲之外的素材交接通道：手工投放/业主整理曲一并收编）。"""
+        existing = {row["file_path"]: row for row in bgm_repo.list_all(context.conn)}
         result = bgm_library.scan_library(_bgm_dir(context))
         for track in result.tracks:
+            path = str(track.file)
+            prior = existing.get(path)
+            # 重扫只补机器测得出的时长/BPM；生成来源（MIT / 云端）和手写授权
+            # 不是扫描能重建的，manifest 没写就用库里原值，别把来源洗成空。
+            license = track.license or (str(prior["license"]) if prior else "")
+            attribution = track.attribution or (str(prior["attribution"]) if prior else "")
+            source_url = track.source_url or (str(prior["source_url"]) if prior else "")
             bgm_repo.upsert_track(
                 context.conn,
-                file_path=str(track.file),
+                file_path=path,
                 emotion=track.emotion,
                 duration_s=track.duration_s,
                 bpm=track.bpm,
-                license=track.license,
-                attribution=track.attribution,
-                source_url=track.source_url,
+                license=license,
+                attribution=attribution,
+                source_url=source_url,
             )
         return {
             "tracks": len(result.tracks),

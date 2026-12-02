@@ -14,6 +14,7 @@ from dramaclip.engines.analysis import runtime
 from dramaclip.engines.analysis.transcriber import (
     DashscopeCloudAsrEngine,
     FasterWhisperEngine,
+    OpenaiCompatAsrEngine,
     ParaformerEngine,
     SenseVoiceEngine,
 )
@@ -27,6 +28,7 @@ _BUILDS: dict[str, type] = {
     "sensevoice": SenseVoiceEngine,
     "paraformer": ParaformerEngine,
     "dashscope_cloud": DashscopeCloudAsrEngine,
+    "openai_compat_asr": OpenaiCompatAsrEngine,
 }
 
 
@@ -125,6 +127,42 @@ def test_diarization_true_on_an_unsupported_engine_fails_loud(tmp_path: Path) ->
         runtime._build_transcriber(
             _settings(**{"asr.engine": "faster_whisper", "asr.diarization": "true"}), tmp_path
         )
+
+
+def test_diarization_true_on_compat_asr_fails_loud(tmp_path: Path) -> None:
+    """标准兼容协议没有统一说话人字段：显式 true 必须报错，不能伪造角色。"""
+    with pytest.raises(ValueError, match="openai_compat_asr 不支持说话人分离"):
+        runtime._build_transcriber(
+            _settings(
+                **{
+                    "asr.engine": "openai_compat_asr",
+                    "asr.base_url": "https://api.siliconflow.cn/v1",
+                    "asr.diarization": "true",
+                }
+            ),
+            tmp_path,
+        )
+
+
+def test_transcriber_rebuilds_when_base_url_changes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """端点形态切换必须重建：地址从空到有，不能继续用百炼 SDK 旧实例。"""
+    builds: list[str] = []
+
+    def _fake_build(settings, models_dir, data_dir=None):  # noqa: ANN001 - 测试桩
+        builds.append(f"{settings.get('asr.engine')}|{settings.get('asr.base_url', '')}")
+        return object()
+
+    monkeypatch.setattr(runtime, "_build_transcriber", _fake_build)
+    settings = _settings(
+        **{"asr.engine": "dashscope_cloud", "asr.base_url": ""}
+    )
+    rt = runtime.AnalysisRuntime(settings, Path("models"))
+    first = rt.transcriber()
+    settings["asr.engine"] = "openai_compat_asr"
+    settings["asr.base_url"] = "https://api.groq.com/openai/v1"
+    rebuilt = rt.transcriber()
+    assert rebuilt is not first
+    assert builds[-1] == "openai_compat_asr|https://api.groq.com/openai/v1"
 
 
 def test_diarization_false_switches_off_a_capable_engine(tmp_path: Path) -> None:

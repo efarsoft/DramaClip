@@ -25,6 +25,9 @@ from dramaclip.engines.narration import (
     style_seed,
 )
 from dramaclip.engines.narration import pipeline as narration_pipeline
+from dramaclip.engines.narration import (
+    promo_task as promo_task_rules,
+)
 from dramaclip.engines.narration import styles as styles_lib
 from dramaclip.engines.narration.conversion import grade
 from dramaclip.engines.narration.mode_vocab import _ZERO_COPY_MODES
@@ -178,6 +181,7 @@ def _traced_angle_variants(
     excluded_angles: list[str],
     job_id: str,
     project_id: str,
+    promo_task: str = "",
 ) -> list[_Variant]:
     """一次选题往返包进 plan 业务头：角度 token 归到本批 job/mode，不留无主账。"""
     with llm_trace.trace_context(
@@ -188,7 +192,7 @@ def _traced_angle_variants(
             try:
                 return _angle_variants(
                     context, mode, label, episode_inputs, settings, k, excluded_angles,
-                    zero_copy=True,
+                    zero_copy=True, promo_task=promo_task,
                 )
             except Exception as exc:  # noqa: BLE001 - 选线失败回落单集锚定
                 context.notifier.log(
@@ -198,7 +202,8 @@ def _traced_angle_variants(
                     context, mode, label, episode_inputs, k, excluded_angles
                 )
         return _angle_variants(
-            context, mode, label, episode_inputs, settings, k, excluded_angles
+            context, mode, label, episode_inputs, settings, k, excluded_angles,
+            promo_task=promo_task,
         )
 
 
@@ -212,6 +217,7 @@ def _run_plan_variants(
     excluded_angles: list[str],
     rerolled: bool,
     cancel_event: threading.Event,
+    promo_task: str = "",
 ) -> None:
     """逐模式取 K 条方案意图 → 逐条成稿落库（配音推迟到勾选出片）。"""
     try:
@@ -254,7 +260,7 @@ def _run_plan_variants(
             try:
                 variants = _traced_angle_variants(
                     context, mode, label, episode_inputs, settings, k, excluded_angles,
-                    job_id, project_id,
+                    job_id, project_id, promo_task=promo_task,
                 )
             except Exception as exc:  # noqa: BLE001 - 取意图失败 = 这个模式的 K 条全没了
                 # 按 K 条记账：界面才不会把「这个模式一条都没出」显示成「这个模式本来就没有方案」
@@ -301,6 +307,7 @@ def _run_plan_variants(
                                 past_copies=past_copies or None,
                                 speaker_mapping=speaker_mapping,
                                 accepted_plans=accepted,
+                                promo_task=promo_task,
                             )
                     finally:
                         if suppress_directives:
@@ -401,10 +408,13 @@ def _plan_one(
     past_copies: list[str] | None = None,
     speaker_mapping: dict[str, str] | None = None,
     accepted_plans: list[tuple[_Variant, PlanData]] | None = None,
+    promo_task: str = "",
 ) -> tuple[PlanData, list[str]]:
     """按取材意图产出一条方案（未配音、未落库）。返回 (方案, **实际用到**的集 id)。
     """
     trace_dir = llm_trace_dir(context)
+    # 叙事任务只锁任务/素材范围/结尾类型，不携带秒数；空串=零文案/试跑未指定。
+    angle_block = variant.angle_block + promo_task_rules.block(promo_task)
     if mode == "dialogue_narration":
         wanted = set(variant.episode_numbers)
         scoped = [
@@ -420,7 +430,7 @@ def _plan_one(
         plan, used_ids = script_driver.script_dialogue_plan(
             scoped,
             settings,
-            angle_block=variant.angle_block,
+            angle_block=angle_block,
             trace_dir=trace_dir,
             past_copies=past_copies,
         )
@@ -429,6 +439,7 @@ def _plan_one(
                 "spine": variant.spine,
                 "arc": variant.arc,
                 "style_seed": style_seed.label_of(settings),
+                "promo_task": promo_task,
             }
         )
         _reject_overlap(plan, accepted_plans or [])
@@ -471,6 +482,7 @@ def _plan_one(
         raise ValueError(
             f"取材集 {sorted(set(variant.episode_numbers))} 没有可用素材，这条角度出不了片"
         )
+    plan = plan.model_copy(update={"promo_task": promo_task})
     _reject_overlap(plan, accepted_plans or [])
     if plan.narration_texts:
         # 规则类两个模式走不到这里（它们的编排器不产槽位），故 angle_block 恒为空串
@@ -482,7 +494,7 @@ def _plan_one(
             material,
             settings,
             mode_label=mode_label,
-            angle_block=variant.angle_block,
+            angle_block=angle_block,
             trace_dir=trace_dir,
         )
         # 相似度闸门（第一梯队①）：新稿与同模式已产稿高相似 → 换下一张策略卡
@@ -501,7 +513,7 @@ def _plan_one(
                         material,
                         settings,
                         mode_label=mode_label,
-                        angle_block=variant.angle_block,
+                        angle_block=angle_block,
                         trace_dir=trace_dir,
                         rewrite_notes="与旧稿表达过似：换开头方式与组织结构重写，"
                         "事实与取材不变",
@@ -520,9 +532,9 @@ def _plan_one(
             material,
             settings,
             mode_label=narration_pipeline.MODE_LABELS.get(mode, mode),
-            angle_block=variant.angle_block,
+            angle_block=angle_block,
             trace_dir=trace_dir,
             angle_name=variant.name,
         )
     used_ids = sorted({segment.episode_id for segment in plan.timeline})
-    return plan.model_copy(update={"arc": variant.arc}), used_ids
+    return plan.model_copy(update={"arc": variant.arc, "promo_task": promo_task}), used_ids

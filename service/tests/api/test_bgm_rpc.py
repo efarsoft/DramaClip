@@ -59,6 +59,9 @@ class FakeJobStore:
 class FakeEngine:
     """is_available/generate 的替身：generate 按 script 逐次出牌（异常或产 wav）。"""
 
+    name = "acestep"
+    is_cloud = False
+
     def __init__(self, available: bool = True, script: list[Any] | None = None) -> None:
         self.available = available
         self.script = list(script or [])
@@ -149,6 +152,34 @@ def test_generate_full_chain_lands_library_track(
     assert row["duration_s"] > 0
     # 产物 wav 已被转码清理
     assert not list((tmp_path / "cache" / "bgm-gen").glob("*.wav"))
+
+
+def test_generate_cloud_prefix_and_source_metadata(
+    memory_db: sqlite3.Connection, tmp_path: Path, fake_data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """云端分支复用入库链：文件名换 funmusic_ 前缀，来源标云端，不冒充本地 ACE-Step。"""
+    engine = FakeEngine()
+    engine.is_cloud = True
+    _register_engine(monkeypatch, engine)
+    context = _context(memory_db, tmp_path, engine)
+    router = _router(memory_db)
+    bgm_api.register(router, context)
+    result = router.dispatch(RpcRequest(id=1, method="bgm.generate", params={
+        "emotions": ["suspense"], "per_emotion": 1, "duration_s": 120,
+    })).result
+    job_id = str(result["job_id"])
+    import time
+
+    for _ in range(200):
+        if context.job_store.jobs[job_id]["status"] in ("completed", "failed"):
+            break
+        time.sleep(0.05)
+    assert context.job_store.jobs[job_id]["status"] == "completed"
+    row = bgm_repo.list_all(memory_db)[0]
+    assert row["license"] == "Fun-Music·云端生成"
+    assert row["attribution"] == "阿里百炼 Fun-Music"
+    assert Path(str(row["file_path"])).name == "funmusic_suspense_01.ogg"
 
 
 def test_generate_two_successes_land_two_files(
@@ -245,6 +276,38 @@ def test_generate_rejects_bad_params_and_unavailable_engine(
     assert "duration_s" in error_of({"emotions": ["default"], "duration_s": 30})
     assert "运行环境" in error_of({"emotions": ["default"]})
     assert context.job_store.jobs == {}
+
+
+def test_rescan_preserves_generated_source_metadata(
+    memory_db: sqlite3.Connection, tmp_path: Path, fake_data_dir: Path,
+) -> None:
+    """重扫只补时长/BPM，不能把生成来源洗成空——本地 MIT 与云端 Fun-Music 都要留住。"""
+    context = _context(memory_db, tmp_path, FakeEngine())
+    router = _router(memory_db)
+    bgm_api.register(router, context)
+    folder = tmp_path / "bgm" / "default"
+    folder.mkdir(parents=True)
+    track = folder / "funmusic_default_01.ogg"
+    with wave.open(str(track), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(8000)
+        handle.writeframes(b"\x00\x00" * 8000)
+    bgm_repo.upsert_track(
+        memory_db,
+        file_path=str(track),
+        emotion="default",
+        duration_s=1.0,
+        bpm=None,
+        license="Fun-Music·云端生成",
+        attribution="阿里百炼 Fun-Music",
+        source_url="https://help.aliyun.com/zh/model-studio/fun-music",
+    )
+    router.dispatch(RpcRequest(id=1, method="bgm.rescan", params={}))
+    row = bgm_repo.list_all(memory_db)[0]
+    assert row["license"] == "Fun-Music·云端生成"
+    assert row["attribution"] == "阿里百炼 Fun-Music"
+    assert row["source_url"].startswith("https://help.aliyun.com/")
 
 
 def test_rescan_is_idempotent(

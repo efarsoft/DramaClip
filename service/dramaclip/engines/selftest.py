@@ -139,11 +139,16 @@ def run_tts(
     }
 
 
-def run_asr_cloud(api_key: str, model: str) -> dict[str, Any]:
+def run_asr_cloud(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:
     """云端 ASR 自检：随包真人短样例真上传真转写——云端没有本地权重可查，
     「文件校验通过」不等于「链路能跑」，能力自检就是一次真实往返（短样例
-    够出字，比 14 秒自检样例省一半上传与识别时间）。"""
+    够出字，比 14 秒自检样例省一半上传与识别时间）。
+
+    地址是形态开关：空=百炼 SDK 固定端点，非空=标准 OpenAI 音频转写。
+    """
     from dramaclip.engines.analysis.asr.cloud import DashscopeCloudAsrEngine
+    from dramaclip.engines.analysis.asr.endpoint import cloud_engine_for_endpoint
+    from dramaclip.engines.analysis.asr.openai_compat import OpenaiCompatAsrEngine
 
     sample = ping_wav()
     if not sample.is_file():
@@ -153,7 +158,12 @@ def run_asr_cloud(api_key: str, model: str) -> dict[str, Any]:
     started = time.monotonic()
     try:
         # 构造也在自检范围内（云端构造不拦 Key，失败在调用期如实呈现）
-        engine = DashscopeCloudAsrEngine(api_key=api_key, model=model)
+        if cloud_engine_for_endpoint(base_url) == "openai_compat_asr":
+            engine = OpenaiCompatAsrEngine(
+                api_key=api_key, model=model, base_url=base_url
+            )
+        else:
+            engine = DashscopeCloudAsrEngine(api_key=api_key, model=model)
         segments = engine.transcribe(sample, "zh")
     except Exception as exc:  # noqa: BLE001 - 自检要的就是真异常原文，不包装不吞
         return _fail(f"调用/推理失败：{type(exc).__name__}: {exc}")

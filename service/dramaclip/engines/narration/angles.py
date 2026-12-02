@@ -13,7 +13,14 @@ from pydantic import BaseModel, ValidationError
 
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key, trace_path
-from dramaclip.engines.narration import scriptwriter, story_arc
+from dramaclip.engines.narration import (
+    promo_task as promo_task_rules,
+)
+from dramaclip.engines.narration import (
+    scriptwriter,
+    story_arc,
+    story_contract,
+)
 from dramaclip.engines.narration.models import StorySpine
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
 
@@ -23,6 +30,8 @@ _MAX_NAME_CHARS = 12
 _MAX_REASON_CHARS = 60
 _MAX_HOOK_CHARS = 40
 _MAX_SPINE_CHARS = 120
+_MAX_RELATION_CHARS = 40
+_MAX_PROP_NAME_CHARS = 30
 _SPINE_REQUIRED = ("protagonist", "goal", "counterpart", "cliffhanger")
 _PUNCT_RE = re.compile(r"[\s，。！？、：；…—“”‘’（）()·,.:;!?\"']+")
 
@@ -47,19 +56,38 @@ _SYSTEM_PROMPT = (
     ' "transaction": "谁给谁什么/多少/条件；没有就写没有",'
     ' "turn": "哪一刻身份或选择翻了", "cliffhanger": "结尾卡在哪个未决动作",'
     ' "cast": ["这条片里出场的人物名字或稳定称呼，至少 2 个"],'
-    ' "evidence": ["从转写一字不差摘录的 2 句支撑台词"]}}]}，不要其他文字。\n'
+    ' "evidence": ["从转写一字不差摘录的 2 句支撑台词"],'
+    ' "relationships": [{"source": "关系一端（cast 里的名字）",'
+    ' "target": "关系另一端（cast 里的名字）",'
+    ' "relation": "夫妻/父女/上下级/债主与欠债人这类具体关系",'
+    ' "debt": "谁欠谁什么/谁拿住谁什么把柄；没有就写没有",'
+    ' "status": "表面和睦/已经破裂/当众翻脸这类此刻状态"}],'
+    ' "evidence_props": [{"prop_id": "这条片内唯一的短标识",'
+    ' "name": "转写里出现过的物证/文件/金额/信物名",'
+    ' "owner": "此刻在谁手里", "target": "这件东西指向/压住谁；没有就写无",'
+    ' "first_seen": "第几集、什么场合第一次出现",'
+    ' "payoff": "第几集、什么场合最后兑现；没兑现写未兑现",'
+    ' "status": "埋下/被抢/亮出/被调包/已兑现"}]}}]}，不要其他文字。\n'
     "【硬约束（解析器会校验）】\n"
     f"- 角度名互不相同，各不超过 {_MAX_NAME_CHARS} 字；\n"
     f"- reason 不超过 {_MAX_REASON_CHARS} 字，hook 不超过 {_MAX_HOOK_CHARS} 字；\n"
     "- arc 必须是上面列出的母题 id 之一；\n"
     "- spine 六项都不得为空；transaction/turn 确无内容写「没有」；cast 至少 2 个，"
     "每个名字/称呼必须能在给定转写里找到；evidence 至少 2 句，"
-    "必须能在给定转写里一字不差找到——引文对不上，这条角度直接重掷。\n"
+    "必须能在给定转写里一字不差找到——引文对不上，这条角度直接重掷；\n"
+    "- relationships 至少 1 条，source/target 必须是 cast 里的人，relation 不得为空；\n"
+    "- evidence_props 至少 1 件，prop_id 在本条角度内唯一，name 必须能在转写里"
+    "一字不差找到，owner/first_seen/status 不得为空——编一件剧里没有的道具，这条角度直接重掷。\n"
     "【选题质量（决定这条片成不成立）】\n"
     "- hook 必须含具体反差事实（身份/生死/数字/当众打脸），禁止「他竟然…」式空钩；"
     "hook 的下笔角度要符合所选母题的开场（先扬后揭的钩子抛风光、蓄力爆发的钩子抛当众羞辱、"
     "爆点回环的钩子抛最炸一瞬）；\n"
     "- 每个角度必须绑定具体的人物关系与一个明确的反转/爽点事件，禁止「逆袭人生」这类空泛概括；\n"
+    "- 关系要写「谁欠谁、谁压谁、谁有资格说这句话」，不要只写「认识/同事」；"
+    "关系账必须服务这条角度的冲突，不为凑数另开一条无关支线；\n"
+    "- 证据道具优先选能反复出现、能被抢/被调包/当众亮出的东西；"
+    "「误会」「感情」「面子」这类拍不出来的抽象词不算道具；"
+    "道具必须服务同一个冲突，不能一件道具配一条无关支线；\n"
     "- 主角必须是主动方：spine.goal 写他这一条里主动要做成/保住的事；"
     "如果整条只有别人逼他、他全程没有选择或反击，这条角度不成立，换线；\n"
     "- 各条角度的取材集尽量不重叠——共用素材越多，两条片就越像同一部片；\n"
@@ -139,6 +167,7 @@ def prompt_block(
             "「放开头」类的画面重排不执行，把最风光的内容写得更浓就是落点。）"
         )
     spine_block = ""
+    asset_text = ""
     if brief.spine is not None:
         spine = brief.spine
         spine_block = (
@@ -151,11 +180,13 @@ def prompt_block(
             f"\n- 结尾悬念：{spine.cliffhanger}"
             f"\n- 人物表（统一称呼）：{'、'.join(spine.cast) or '未提供'}"
         )
+        asset_text = story_contract.asset_block(spine)
     return (
         f"\n本条片的取材角度：{brief.name}"
         f"\n这条角度为什么成立：{brief.reason}"
         f"\n开场钩子首句（第一个槽位据此下笔，可改写措辞但不得换卖点）：{brief.hook}"
         + spine_block
+        + asset_text
         + arc_block
     )
 
@@ -191,6 +222,79 @@ def _validate_spine(spine: StorySpine, transcript: str) -> None:
             f"spine.evidence 有 {len(missing)} 句不在转写原文里：{missing[0][:40]!r}"
             "——必须一字不差摘录，不能概括或编造"
         )
+
+
+def _validate_relationships(spine: StorySpine) -> None:
+    """关系账不是人物表：两端必须已定称呼，且写出具体关系。
+
+    cast 已在 ``_validate_spine`` 里逐名核对过转写，这里只查两端是否落在同一个人物表；
+    不给模型用「那个女人」「老板」这类未定称呼再开一条无主关系。
+    """
+    if not spine.relationships:
+        raise ValueError("spine.relationships 至少 1 条：这条片靠谁和谁的关系成立")
+    cast = {_norm(name) for name in spine.cast if name.strip()}
+    for edge in spine.relationships:
+        source = edge.source.strip()
+        target = edge.target.strip()
+        relation = edge.relation.strip()
+        if not source or not target:
+            raise ValueError("spine.relationships 有关系边缺 source/target")
+        if _norm(source) == _norm(target):
+            raise ValueError(f"spine.relationships 自指：{source!r} 不能只连自己")
+        if _norm(source) not in cast or _norm(target) not in cast:
+            raise ValueError(
+                f"spine.relationships 端点不在 cast：{source!r}→{target!r}"
+                "——先定人物表，再写关系"
+            )
+        if not relation:
+            raise ValueError(f"spine.relationships 缺 relation：{source}→{target}")
+        if len(relation) > _MAX_RELATION_CHARS:
+            raise ValueError(
+                f"spine.relationships 的 relation 超过 {_MAX_RELATION_CHARS} 字："
+                f"{relation[:20]!r}"
+            )
+
+
+def _validate_evidence_props(spine: StorySpine, transcript: str) -> None:
+    """道具必须是剧里拍得到的东西：名字回到转写原文，首次出现与状态写清。
+
+    抽象词（误会/感情/面子）不是道具；这里不靠提示词自觉，名字对不上转写就整条重掷。
+    """
+    if not spine.evidence_props:
+        raise ValueError("spine.evidence_props 至少 1 件：没有物证，结尾就没有可拍的结果")
+    transcript_norm = _norm(transcript)
+    seen: set[str] = set()
+    for prop in spine.evidence_props:
+        prop_id = prop.prop_id.strip()
+        name = prop.name.strip()
+        if not prop_id:
+            raise ValueError("spine.evidence_props 有道具缺 prop_id")
+        if prop_id in seen:
+            raise ValueError(f"spine.evidence_props 的 prop_id 重复：{prop_id!r}")
+        if not name:
+            raise ValueError(f"证据道具 {prop_id!r} 缺 name")
+        if len(name) > _MAX_PROP_NAME_CHARS:
+            raise ValueError(
+                f"证据道具名超过 {_MAX_PROP_NAME_CHARS} 字：{name[:20]!r}"
+            )
+        if _norm(name) not in transcript_norm:
+            raise ValueError(
+                f"证据道具「{name}」不在转写原文里——必须用剧里出现过的物证名，"
+                "不能编一件新道具"
+            )
+        if not prop.owner.strip():
+            raise ValueError(f"证据道具「{name}」缺 owner：此刻在谁手里")
+        if not prop.first_seen.strip():
+            raise ValueError(f"证据道具「{name}」缺 first_seen：第一次在哪出现")
+        if not prop.status.strip():
+            raise ValueError(f"证据道具「{name}」缺 status：埋下/被抢/亮出/已兑现")
+        seen.add(prop_id)
+
+
+def _validate_assets(spine: StorySpine, transcript: str) -> None:
+    """关系账 + 证据道具：选题期一起验收，缺一层就说明这条角度还没长成。"""
+    _validate_relationships(spine)
+    _validate_evidence_props(spine, transcript)
 
 def _sanitize(
     raw: Any,
@@ -250,6 +354,7 @@ def _sanitize(
             raise ValueError(f"角度「{name}」取材集不存在：{unknown}")
         if not zero_copy and candidate.spine is not None:
             _validate_spine(candidate.spine, transcript)
+            _validate_assets(candidate.spine, transcript)
         arc_seen[arc] = arc_seen.get(arc, 0) + 1
         if not zero_copy and arc_seen[arc] > 2:
             # 批内同母题超过一半：prompt 承诺「母题尽量不重复」——母题轮换本身是
@@ -331,12 +436,14 @@ def select_angles(
     excluded: list[str],
     trace_dir: Path | None = None,
     zero_copy: bool = False,
+    promo_task: str = "",
 ) -> list[AngleBrief]:
     """为一个模式选出 K 条互异角度；答不出互异就抛，不凑数。
 
     ``zero_copy``（raw_clip/字幕金句流）：换零文案专用提示词——只挑
     跨集冲突链并命名，不付母题菜单/钩子/句式约束的成本（那些无处落地）；
-    验收同步放宽 hook/arc（见 _sanitize）。
+    验收同步放宽 hook/arc（见 _sanitize）。``promo_task``（一剧三版）：
+    只影响选题与结尾类型，不携带任何秒数目标。
     """
     if k < 1:
         raise ValueError(f"方案数 k 必须 ≥ 1，实得 {k}")
@@ -386,7 +493,8 @@ def select_angles(
         f"项目：{str(settings.get('_project_name') or '')}"
         f"\n模式：{mode_label}（{mode}）\n"
         f"需要 {k} 条卖点互异的取材角度。\n"
-        "每条角度的 episode_numbers 给出这条片要用到的全部集号（至少一个，可多个）："
+        + promo_task_rules.block(promo_task)
+        + "每条角度的 episode_numbers 给出这条片要用到的全部集号（至少一个，可多个）："
         "一条方案可以从多集取画面拼在同一条时间轴上。\n"
         f"{profiles_block}"
         f"{shift_block}"

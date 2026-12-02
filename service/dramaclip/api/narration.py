@@ -13,6 +13,7 @@ from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import mode_recommend, variant_scoring
 from dramaclip.engines.narration import pipeline as narration_pipeline
+from dramaclip.engines.narration import promo_task as promo_task_rules
 from dramaclip.engines.narration import styles as styles_lib
 from dramaclip.engines.narration.conversion import defects
 from dramaclip.engines.narration.mode_vocab import (  # noqa: F401 - _NO_TTS_MODES 供测试经 narration_api 直读
@@ -37,6 +38,7 @@ _ERR_MODE_UNSUPPORTED = -32302
 _ERR_VARIANTS_OUT_OF_RANGE = -32303
 _ERR_PLAN_NOT_FOUND = -32304
 _ERR_LLM = -32305
+_ERR_TASK_UNSUPPORTED = -32306
 _ERR_PLAN_NOT_RENDERABLE = -32407
 
 # 界面 K 选择器的上限。再往上选题 prompt 会退化成让模型凑数，
@@ -287,6 +289,12 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
         raise RpcDomainError(_ERR_MODE_UNSUPPORTED, f"模式暂未支持: {', '.join(invalid)}")
     if not modes:
         raise RpcDomainError(_ERR_MODE_UNSUPPORTED, "至少选择一个模式")
+    promo_task = str(params.get("promo_task") or "").strip()
+    if promo_task and promo_task not in promo_task_rules.TASK_IDS:
+        raise RpcDomainError(
+            _ERR_TASK_UNSUPPORTED,
+            f"叙事任务暂未支持: {promo_task}（只支持 {'/'.join(promo_task_rules.TASK_IDS)}）",
+        )
     done_episodes = [
         episode
         for episode in episodes_repo.list_by_project(context.conn, project_id)
@@ -315,7 +323,14 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
     projects_repo.update_settings(
         context.conn,
         project_id,
-        {"last_plan_batch": {"batch_id": job_id, "modes": list(modes), "k": int(k)}},
+        {
+            "last_plan_batch": {
+                "batch_id": job_id,
+                "modes": list(modes),
+                "k": int(k),
+                "promo_task": promo_task,
+            }
+        },
     )
     cancel_event = threading.Event()
     context.cancel_events[job_id] = cancel_event
@@ -332,6 +347,7 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
             excluded_angles,
             bool(exclude_plan_ids),
             cancel_event,
+            promo_task,
         )
     )
     return {"job_id": job_id, "k": k, "batch_id": job_id}

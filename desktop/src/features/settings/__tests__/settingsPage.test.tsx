@@ -24,6 +24,7 @@ const VALUES: Record<string, string> = {
   'narration.variants_per_mode': '3',
   'narration.style_id': 'auto',
   'subtitle.default_preset': 'conflict-impact',
+  'subtitle.burn': '1',
 };
 
 beforeAll(() => {
@@ -81,9 +82,20 @@ it('六分区齐备；字幕预设与风格目录取回后按名字显示', asyn
   }
   expect(screen.getByText('每个模式出几条方案 (K)')).toBeTruthy();
   expect(screen.getByText('内封字幕默认预设')).toBeTruthy();
+  expect(screen.getByText('烧录生成字幕')).toBeTruthy();
   // 目录注入后：select 显示的是人读名字，不是裸 id
   expect(await screen.findByText('冲突冲击')).toBeTruthy();
   expect(await screen.findByText('自动匹配（推荐）')).toBeTruthy();
+});
+
+it('烧录字幕开关与服务端 get_bool 同一真值集：存量 1 也显示为开', async () => {
+  api.get.mockResolvedValue(VALUES);
+  api.listStyles.mockResolvedValue([]);
+  api.listPresets.mockResolvedValue([]);
+  page();
+
+  const burnSwitch = await screen.findByRole('switch', { name: '烧录生成字幕' });
+  expect(burnSwitch.getAttribute('aria-checked')).toBe('true');
 });
 
 it('预设目录取不到：不崩、不编选项，但要说「目录取不到」并把原因留在行内（规格 H3 §3.2.2）', async () => {

@@ -30,9 +30,21 @@ const ARC_NAMES: Readonly<Record<string, string>> = {
   regret_hell: '追悔莫及',
 };
 
+/** 一剧三版的叙事任务 id → 人读名（徽标用）；旧库空串不渲染。 */
+const PROMO_TASK_NAMES: Readonly<Record<string, string>> = {
+  pull_new: '拉新',
+  follow_next: '追更',
+  retain: '留存',
+};
+
 /** 母题徽标文案；角度没带母题（旧库行/桩环境）为空串，界面不渲染徽标。 */
 export function arcName(plan: NarrationPlan): string {
   return ARC_NAMES[plan.plan_data.arc ?? ''] ?? '';
+}
+
+/** 叙事任务徽标文案；旧库/未指定任务为空串。 */
+export function promoTaskName(plan: NarrationPlan): string {
+  return PROMO_TASK_NAMES[plan.plan_data.promo_task ?? ''] ?? '';
 }
 
 export interface PlanCardView {
@@ -44,6 +56,8 @@ export interface PlanCardView {
   readonly reason: string;
   /** 叙事母题人读名（徽标）；角度没带母题为空串，界面不渲染。 */
   readonly arc: string;
+  /** 一剧三版叙事任务人读名（徽标）；旧库/未指定为空串。 */
+  readonly task: string;
   /** 声口种子中文名（徽标）；种子关/旧库行为空串，界面不渲染。 */
   readonly seed: string;
   /** 「取材 N 集」。 */
@@ -54,6 +68,8 @@ export interface PlanCardView {
   readonly overlap: string;
   /** 「剧本丢弃 N 段」；0 段或非编剧链为空串，界面不占行。 */
   readonly dropped: string;
+  /** 「关系 A→B｜证据 X」：选题期资产层的卡片预览；旧库无此字段为空串。 */
+  readonly assets: string;
   /** 过了转化门禁才能勾选出片。 */
   readonly pickable: boolean;
   /** 不能出片时的原因；可出片为空串。 */
@@ -67,11 +83,13 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
     angle: plan.angle ?? '',
     reason: plan.angle_reason ?? '',
     arc: arcName(plan),
+    task: promoTaskName(plan),
     seed: plan.plan_data.style_seed ?? '',
     episodes: `取材 ${String(plan.episode_ids.length)} 集`,
     hook: hookLine(plan),
     overlap: overlapText(plan.overlap_max),
     dropped: droppedText(plan.plan_data.dropped_segments),
+    assets: assetLine(plan),
     pickable: plan.status === 'ready',
     gate: plan.status === 'ready' ? '' : (plan.block_reason ?? '过不了转化门禁，不能出片'),
   };
@@ -96,6 +114,28 @@ function overlapText(ratio: number | null | undefined): string {
 function droppedText(count: number | undefined): string {
   if (!count || count <= 0) return '';
   return `剧本丢弃 ${String(count)} 段`;
+}
+
+/** 关系账 + 证据道具的卡片预览：只取第一条，多了报总数，不让卡片变成资产清单。
+ *  旧库方案没有新字段时整行为空串，界面不占位置。 */
+function assetLine(plan: NarrationPlan): string {
+  const spine = plan.plan_data.spine;
+  if (!spine) return '';
+  const parts: string[] = [];
+  const relationships = spine.relationships ?? [];
+  const firstRelation = relationships[0];
+  if (firstRelation) {
+    parts.push(
+      `关系 ${firstRelation.source}→${firstRelation.target}（${firstRelation.relation}）` +
+        (relationships.length > 1 ? ` 等${String(relationships.length)}条` : ''),
+    );
+  }
+  const props = spine.evidence_props ?? [];
+  const firstProp = props[0];
+  if (firstProp) {
+    parts.push(`证据 ${firstProp.name}${firstProp.status ? `·${firstProp.status}` : ''}`);
+  }
+  return parts.join('｜');
 }
 
 /** 每模式默认推荐：前两个可出片方案（列表已按评分降序——有分即分数最高的两条）。

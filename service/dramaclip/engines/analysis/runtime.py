@@ -11,6 +11,7 @@ from dramaclip.engines.analysis.transcriber import (
     AsrEngine,
     DashscopeCloudAsrEngine,
     FasterWhisperEngine,
+    OpenaiCompatAsrEngine,
     ParaformerEngine,
     SenseVoiceEngine,
 )
@@ -41,6 +42,7 @@ class AnalysisRuntime:
         "asr.model",
         "asr.cloud_model",
         "asr.api_key",
+        "asr.base_url",
         "asr.device",
         "asr.compute_type",
         "asr.diarization",
@@ -72,7 +74,7 @@ def supported() -> frozenset[str]:
     funasr 系（sensevoice/paraformer）E-2 起依赖本地运行环境：主 venv 装了 ml 组
     （dev/测试态）或本地智能运行环境带了 funasr 组（打包态按需装）二者其一才上清单。
     """
-    names = {"faster_whisper"}
+    names = {"faster_whisper", "openai_compat_asr"}
     # dashscope 上清单前先验包在场（v0.2.2 曾有发布包缺 dashscope 的事故）：
     # 缺包时不挂清单——选了也只会首轮转写裸 ImportError，不如如实「待接入」。
     if importlib.util.find_spec("dashscope") is not None:
@@ -128,6 +130,14 @@ def _build_transcriber(
             diarization=_resolve_diarization(
                 settings, engine=engine, supports=DashscopeCloudAsrEngine.supports_model(model)
             ),
+        )
+    if engine == "openai_compat_asr":
+        # 标准端点没有统一的说话人字段：auto 关、false 关，显式 true 在核验里炸
+        _resolve_diarization(settings, engine=engine, supports=False)
+        return OpenaiCompatAsrEngine(
+            api_key=settings.get("asr.api_key", ""),
+            model=settings.get("asr.cloud_model", ""),
+            base_url=settings.get("asr.base_url", ""),
         )
     device = resolve_asr_device(engine, settings.get("asr.device", "auto"), data_dir)
     if engine == "paraformer":

@@ -11,7 +11,7 @@ from typing import Any
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.genre_taxonomy import genre_emphasis_block
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key, trace_path
-from dramaclip.engines.narration import casting, conversion, scriptwriter
+from dramaclip.engines.narration import casting, conversion, scriptwriter, story_contract
 from dramaclip.engines.narration.models import (
     NarrationText,
     PlanData,
@@ -298,6 +298,7 @@ def _spine_block(spine: StorySpine | None) -> str:
         f"反转：{spine.turn}\n"
         f"结尾悬念：{spine.cliffhanger}\n"
         f"人物表（统一称呼，不要另起外号）：{'、'.join(spine.cast) or '未提供'}"
+        + story_contract.asset_block(spine)
     )
 
 

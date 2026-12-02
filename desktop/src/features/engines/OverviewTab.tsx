@@ -91,11 +91,12 @@ function DomainCards({
     icon: ReactNode;
     step?: ReadinessStep;
     stats?: DomainStats;
+    optionalNote?: string;
   }[] = [
     { tab: 'asr', name: '语音识别 ASR', icon: <AudioOutlined />, step: stepOf('asr'), stats: domainStats(models, reports, 'asr') },
     { tab: 'tts', name: '配音 TTS', icon: <SoundOutlined />, step: stepOf('tts'), stats: domainStats(models, reports, 'tts') },
     { tab: 'llm', name: '文案 LLM', icon: <EditOutlined />, step: stepOf('llm') },
-    { tab: 'music', name: '配乐 BGM', icon: <PlayCircleOutlined />, stats: domainStats(models, reports, 'music') },
+    { tab: 'music', name: '配乐 BGM', icon: <PlayCircleOutlined />, stats: domainStats(models, reports, 'music'), optionalNote: '可选 · 本地 ACE-Step 或云端 Fun-Music' },
   ];
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: tokens.spaceLg }}>
@@ -106,6 +107,7 @@ function DomainCards({
           icon={domain.icon}
           step={domain.step}
           stats={domain.stats}
+          optionalNote={domain.optionalNote}
           onGo={() => {
             onGo(domain.tab);
           }}
@@ -144,16 +146,20 @@ function DomainCard({
   icon,
   step,
   stats,
+  optionalNote,
   onGo,
 }: {
   name: string;
   icon: ReactNode;
   step: ReadinessStep | undefined;
   stats: DomainStats | undefined;
+  optionalNote?: string;
   onGo: () => void;
 }): ReactElement {
   const ok = step?.ok ?? false;
-  const tint = ok ? tokens.colorSuccess : tokens.colorWarning;
+  const optional = optionalNote !== undefined && step === undefined;
+  const tint = optional ? tokens.colorPrimary : ok ? tokens.colorSuccess : tokens.colorWarning;
+  const detail = step?.detail ?? optionalNote ?? '—';
   return (
     <SectionCard onClick={onGo}>
       <div style={{ display: 'flex', gap: tokens.spaceMd, height: '100%' }}>
@@ -163,7 +169,7 @@ function DomainCard({
             <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: tokens.textPrimary }}>{name}</span>
             <span style={{ ...mixins.statusDot(tint), marginLeft: 'auto' }} />
           </div>
-          <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tint }}>{step?.detail ?? '—'}</div>
+          <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tint }}>{detail}</div>
           <div
             style={{
               marginTop: 'auto',
@@ -175,7 +181,7 @@ function DomainCard({
               color: tokens.colorPrimary,
             }}
           >
-            {ok ? '去调整' : step?.key === 'llm' ? '去配置' : '去处理'}
+            {optional || ok ? '去调整' : step?.key === 'llm' ? '去配置' : '去处理'}
             <RightOutlined style={{ fontSize: tokens.glyph.icon }} />
             {stats !== undefined && (
               <span style={{ marginLeft: 'auto', fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>

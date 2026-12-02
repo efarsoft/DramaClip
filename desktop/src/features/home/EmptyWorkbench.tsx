@@ -59,6 +59,17 @@ export function EmptyWorkbench({
         </div>
       </div>
       <OnboardingSteps models={models} llmBaseUrl={llmBaseUrl} onModelsChanged={onModelsChanged} />
+      <div
+        style={{
+          maxWidth: 440,
+          textAlign: 'left',
+          fontSize: tokens.text.meta.size,
+          lineHeight: tokens.text.meta.leading,
+          color: tokens.textTertiary,
+        }}
+      >
+        配乐不是开工必需：本地 ACE-Step 要单独装 music 运行环境；只用云端 Fun-Music，在「引擎中心 → 配乐 BGM」配好云端即可。
+      </div>
       <Button type="primary" icon={<FolderAddOutlined />} loading={creating} disabled={creating} onClick={onCreate}>
         新增项目
       </Button>

@@ -10,7 +10,12 @@ import pytest
 
 from dramaclip.engines.analysis.models import AsrSegment
 from dramaclip.engines.narration import casting, copywriter
-from dramaclip.engines.narration.models import StorySpine, StrategySpec
+from dramaclip.engines.narration.models import (
+    EvidenceProp,
+    RelationshipEdge,
+    StorySpine,
+    StrategySpec,
+)
 from dramaclip.engines.narration.modes_w8 import build_full
 from dramaclip.engines.narration.story_contract import bind_contract
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
@@ -161,6 +166,26 @@ def test_prompt_carries_the_story_spine(llm: Any) -> None:
         turn="药方早被换成假的",
         cliffhanger="真药方在谁手里",
         cast=["沈修远", "族长"],
+        relationships=[
+            RelationshipEdge(
+                source="沈修远",
+                target="族长",
+                relation="被逐出族谱的亲子与掌族权的族长",
+                debt="族长扣着药方逼他断亲",
+                status="已经当众翻脸",
+            )
+        ],
+        evidence_props=[
+            EvidenceProp(
+                prop_id="medicine-recipe",
+                name="药方",
+                owner="族长",
+                target="沈修远",
+                first_seen="第 3 集断亲宴",
+                payoff="第 10 集公堂对质",
+                status="被调包",
+            )
+        ],
     )
     plan = bind_contract(_plan(), spine)
     llm.queue = [_lines()]
@@ -173,6 +198,9 @@ def test_prompt_carries_the_story_spine(llm: Any) -> None:
     assert "交易：族长用一百两银子换他退出族谱" in prompt
     assert "结尾悬念：真药方在谁手里" in prompt
     assert "人物表（统一称呼，不要另起外号）：沈修远、族长" in prompt
+    assert "关系账" in prompt and "沈修远→族长：被逐出族谱的亲子与掌族权的族长" in prompt
+    assert "证据道具" in prompt and "药方（medicine-recipe）" in prompt
+    assert "状态：被调包" in prompt
     assert "本槽事实：主角：沈修远；他要：夺回父亲留下的药方" in prompt
 
 

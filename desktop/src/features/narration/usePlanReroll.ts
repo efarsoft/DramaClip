@@ -54,12 +54,17 @@ export function usePlanReroll(deps: PlanRerollDeps): (plan: NarrationPlan) => Pr
       setError('');
       setFailDetail('');
       setStageText('重掷此条');
+      const promoTask =
+        plan.plan_data.promo_task === '' || plan.plan_data.promo_task === undefined
+          ? 'pull_new'
+          : plan.plan_data.promo_task;
       try {
         const { job_id: jobId } = await narrationApi.planVariants(
           projectId,
           [plan.narration_mode],
           1,
           [plan.id],
+          promoTask,
         );
         jobIdRef.current = jobId;
         const outcome = await awaitReroll(jobId, projectId, (message, detail) => {

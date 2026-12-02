@@ -48,6 +48,10 @@ DEFAULTS: dict[str, str] = {
     # 点的人名喂进下一部剧），全局行由迁移 028 清除，不再登记在 DEFAULTS。
     # P1 云端引擎凭据（按量计费；空 = 云端引擎不可用，本地引擎不受影响）
     "asr.api_key": "",
+    # 地址是云端 ASR 的形态开关：留空=百炼 SDK 固定端点（qwen-audio 系）；
+    # 填了=标准 OpenAI 音频转写端点（/audio/transcriptions，兼容 Whisper 系
+    # 或只回文本的 SenseVoice 服务）。不登记会让切端点后旧引擎单例继续被读。
+    "asr.base_url": "",
     "tts.api_key": "",
     "tts.base_url": "",
     # 云端 TTS 模型名：tts_cloud 域启用即由 engine_configs 镜像写入（同 llm.model）。
@@ -85,6 +89,12 @@ DEFAULTS: dict[str, str] = {
     # 语速（"1.1" 这类倍率字符串）：空 = 引擎默认。同 tts.model 的口径——
     # 读它的代码存在，键就必须在这里有名字。
     "tts.speed": "",
+    # 云端 BGM（Fun-Music）：engine 是本地/云端分支开关，其余三键由云端引擎消费。
+    # 同 tts.model 的口径——读它的代码存在，键就必须在这里有名字。
+    "bgm.engine": "acestep",
+    "bgm.base_url": "",
+    "bgm.api_key": "",
+    "bgm.model": "",
     "narration.style_id": "auto",
     # 风格种子（同剧不同人声口差异化）：空=每次规划随机抽声口（默认）；
     # "off"=关（M0 对拍基线）；其它任意串=钉死（确定性抽取，跨次复现）。
@@ -92,6 +102,9 @@ DEFAULTS: dict[str, str] = {
     # 选段偏移："1"=选题避开全剧最著名桥段、往次级冲突/支线偏移（默认关——
     # 与钩子吸引力有张力，是用户权衡项不是出厂裁决）。
     "narration.angle_shift": "",
+    # 字幕烧录开关：关（"false"）=成片不含生成的台词/旁白字幕（原声窗的原片台词
+    # 字幕不受影响，照常烧）。默认开=现状零变化；存量 "1" 同样按开处理。
+    "subtitle.burn": "true",
     # 每模式的方案数 K（规格 §4.3「方案数 K 」的全局默认；项目级覆盖走 projects.settings）。
     # 默认 3（2026-11-18 业主裁决·开箱即用）：方案卡批量+评分排序+避重三件套全为
     # K>1 服务——K=1 时候选择优整层闲置；与前端 DEFAULT_K 兜底对齐（曾三处矛盾）。
@@ -178,5 +191,10 @@ def get_float(settings: Settings, key: str) -> float:
 
 
 def get_bool(settings: Settings, key: str) -> bool:
-    """按 bool 读取；真值集 {"1","true","on","yes"}（大小写不敏感），其余皆假。"""
-    return str(settings.get(key, "")).strip().lower() in {"1", "true", "on", "yes"}
+    """按 bool 读取；缺省回退 DEFAULTS，真值集 {"1","true","on","yes"}（大小写不敏感）。"""
+    return str(settings.get(key, DEFAULTS.get(key, ""))).strip().lower() in {
+        "1",
+        "true",
+        "on",
+        "yes",
+    }

@@ -11,17 +11,19 @@ import { engineConfigsApi } from '../../services/client';
 import { PageSection } from '../../components/layout/PageKit';
 import { tokens } from '../../styles/theme';
 import { ConfigModal, type CloudPreset, type FormState } from './CloudConfigModal';
-import { usesSdkEndpoint } from './cloudDomains';
 import { useEngineConfigs, type EngineConfigActions } from './useEngineConfigs';
 
-/** 按域的服务商预设：选中即填默认模型（消费端点的域还填地址）；自定义=手填。
- * asr_cloud 地址没有生效路径（SDK 固定端点）；tts_cloud 的地址是形态开关——
- * 留空走百炼 SDK 端点，填了走 OpenAI 兼容端点（/v1/audio/speech）。 */
+/** 按域的服务商预设：选中即填地址与默认模型；自定义=手填。
+ * asr_cloud/tts_cloud 的地址都是形态开关——留空走百炼 SDK 固定端点，
+ * 填了走标准 OpenAI 兼容端点（ASR=/audio/transcriptions，TTS=/audio/speech）。 */
 export const CLOUD_PRESETS: Record<string, readonly CloudPreset[]> = {
   asr_cloud: [
     { label: '阿里百炼 Qwen-Audio 3.1 ASR（默认·说话人分离）', base_url: '', model: 'qwen-audio-3.1-asr-flash' },
     { label: '阿里百炼 Fun-ASR Flash（方言强）', base_url: '', model: 'fun-asr-flash-2026-06-15' },
-    { label: '自定义', base_url: '', model: '' },
+    { label: 'Groq Whisper Large V3 Turbo（兼容端点·字级时间戳）', base_url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo' },
+    { label: '硅基流动 SenseVoice（兼容端点·仅文本）', base_url: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall' },
+    { label: 'OpenAI Whisper-1（兼容端点·字级时间戳）', base_url: 'https://api.openai.com/v1', model: 'whisper-1' },
+    { label: '自定义（兼容端点请填接口地址）', base_url: '', model: '' },
   ],
   tts_cloud: [
     { label: '阿里百炼 CosyVoice v3 Flash（新代·情感与方言）', base_url: '', model: 'cosyvoice-v3-flash' },
@@ -35,6 +37,10 @@ export const CLOUD_PRESETS: Record<string, readonly CloudPreset[]> = {
     { label: '阿里百炼 qwen3.8-flash（轻量）', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3.8-flash' },
     { label: '阿里百炼 qwen3-vl-plus（旧版）', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3-vl-plus' },
     { label: '自定义', base_url: '', model: '' },
+  ],
+  music_cloud: [
+    { label: '阿里百炼 Fun-Music v1（邀测·填 Workspace 地址）', base_url: '', model: 'fun-music-v1' },
+    { label: '自定义（填百炼 Workspace 音乐端点）', base_url: '', model: 'fun-music-v1' },
   ],
 };
 
@@ -166,6 +172,7 @@ export function CloudConfigsPane({
 }): ReactElement {
   const [tests, setTests] = useState<Readonly<Record<string, TestState>>>({});
   const presets = CLOUD_PRESETS[domain];
+  const testable = domain !== 'music_cloud';
   const onTest = (config: EngineConfig): void => {
     setTests((prev) => ({ ...prev, [config.id]: { ok: true, text: '测试中…' } }));
     engineConfigsApi
@@ -201,6 +208,7 @@ export function CloudConfigsPane({
           key={config.id}
           config={config}
           test={tests[config.id]}
+          testable={testable}
           onEnable={onEnable}
           onTest={onTest}
           onEdit={actions.openEdit}
@@ -214,7 +222,7 @@ export function CloudConfigsPane({
         onClick={actions.openAdd}
         style={{ marginTop: tokens.spaceSm }}
       >
-        {`添加配置（${usesSdkEndpoint(domain) ? '服务商 / 密钥 / 模型' : '服务商 / 接口地址 / 密钥 / 模型'}）`}
+        添加配置（服务商 / 接口地址 / 密钥 / 模型）
       </Button>
       <Alert
         type="info"
@@ -230,6 +238,7 @@ export function CloudConfigsPane({
           presets={presets}
           domain={domain}
           editingId={actions.editing?.id}
+          testable={testable}
           onSave={actions.save}
           onClose={actions.close}
         />
@@ -242,6 +251,7 @@ export function CloudConfigsPane({
 function ConfigRow({
   config,
   test,
+  testable,
   onEnable,
   onTest,
   onEdit,
@@ -249,6 +259,7 @@ function ConfigRow({
 }: {
   config: EngineConfig;
   test: TestState | undefined;
+  testable: boolean;
   onEnable: (config: EngineConfig) => void;
   onTest: (config: EngineConfig) => void;
   onEdit: (config: EngineConfig) => void;
@@ -298,14 +309,16 @@ function ConfigRow({
       >
         {active ? '使用中' : '启用'}
       </Button>
-      <Button
-        size="small"
-        onClick={() => {
-          onTest(config);
-        }}
-      >
-        测连接
-      </Button>
+      {testable && (
+        <Button
+          size="small"
+          onClick={() => {
+            onTest(config);
+          }}
+        >
+          测连接
+        </Button>
+      )}
       <Button
         size="small"
         icon={<EditOutlined />}

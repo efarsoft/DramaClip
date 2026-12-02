@@ -479,11 +479,13 @@ def _angle_variants(
     k: int,
     excluded_angles: list[str],
     zero_copy: bool = False,
+    promo_task: str = "",
 ) -> list[_Variant]:
     """解说类：一次选题调用 → K 条卖点互异的角度（《定案二》）。
 
     ``zero_copy``：换零文案选线提示词（只挑跨集冲突链+命名），且不组装
     angle_block——没有旁白槽位，结构卡无人可读。
+    ``promo_task``：一剧三版的叙事任务，只进选题 prompt，不携带秒数。
     """
     briefs = angles.select_angles(
         mode,
@@ -494,6 +496,7 @@ def _angle_variants(
         excluded=excluded_angles,
         trace_dir=llm_trace_dir(context),
         zero_copy=zero_copy,
+        promo_task=promo_task,
     )
     # 人工显式选了风格：情绪配方让位（两套节拍永不同场，styles.is_manual_style）
     include_style = not styles_lib.is_manual_style(settings)

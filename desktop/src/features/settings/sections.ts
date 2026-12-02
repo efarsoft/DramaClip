@@ -3,8 +3,9 @@
  * 分区口径（09-10 §4.6 / 卷二 #9）：「生产线默认值」与「字幕」两分区补入——
  * 键与消费端同源：K 默认 = narration.variants_per_mode（出片中心 K 下拉初值 + 服务端
  * 缺省 k），风格默认 = narration.style_id（出片中心风格选择器同键），内封字幕预设 =
- * subtitle.default_preset（export 渲染消费）。subtitle.smart_match 至今无消费端，
- * 不做假控件——键留在服务端等裁决，界面不摆没人听的开关。
+ * subtitle.default_preset（export 渲染消费），烧录开关 = subtitle.burn（export 渲染
+ * 只门掉生成的旁白/台词 burner，原声段原片台词字幕照常烧）。subtitle.smart_match
+ * 至今无消费端，不做假控件——键留在服务端等裁决，界面不摆没人听的开关。
  */
 
 export type SettingsMap = Record<string, string>;
@@ -158,6 +159,12 @@ function subtitleSection(dynamic: DynamicOptions): SectionSpec {
         help: '出片时烧录内封字幕所用的预设（取不到目录时此处会另起一行说明）',
         options: () => dynamic.presets,
         problem: problemOf('presets', '预设目录', dynamic),
+      },
+      {
+        key: 'subtitle.burn',
+        label: '烧录生成字幕',
+        type: 'switch',
+        help: '关闭后成片不烧录我们生成的旁白/台词字幕；原声段保留的原片台词字幕不受影响，照常烧。默认开启',
       },
     ],
   };

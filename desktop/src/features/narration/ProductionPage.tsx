@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert } from 'antd';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import type { ExportJob, ModeRecommendation, NarrationMode, Project } from '@dramaclip/protocol';
+import type { ExportJob, ModeRecommendation, NarrationMode, Project, PromoTask } from '@dramaclip/protocol';
 import { PageFooter, PageHeader as PageKitHeader, PageShell } from '../../components/layout/PageKit';
 import { MODE_INFO } from '../../components/modeMeta';
 import { exportApi, narrationApi, projectApi, settingsApi } from '../../services/client';
@@ -147,6 +147,7 @@ export function ProductionPage() {
   const [recommendation, setRecommendation] = useState<ModeRecommendation | null>(null);
   const [recLoading, setRecLoading] = useState(false);
   const [k, setK] = useState<number>(DEFAULT_K);
+  const [promoTask, setPromoTask] = useState<PromoTask>('pull_new');
   const [exports, setExports] = useState<ExportJob[] | null>(null);
   const { project, episodeCount, episodeCovers } = useProductionProject(projectId);
   const { planningRef, exportRef } = useFocusScroll();
@@ -210,9 +211,16 @@ export function ProductionPage() {
 
   const batch = usePlanBatch(projectId);
 
+  // 重进页面恢复在跑批次时，把任务选择同步回选择器；否则界面显示「拉新」，
+  // 后续重跑却按旧批次的另一个任务提交。
+  useEffect(() => {
+    if (batch.spec !== null) setPromoTask(batch.spec.promoTask);
+  }, [batch.spec]);
+
   const onGenerate = useCallback(
-    (modes: NarrationMode[], k: number) => {
-      void batch.run(modes, k); // 规格由 hook 记录（batch.spec），规划队列据此画骨架
+    (modes: NarrationMode[], k: number, task: PromoTask) => {
+      setPromoTask(task);
+      void batch.run(modes, k, task); // 规格由 hook 记录（batch.spec），规划队列据此画骨架
     },
     [batch],
   );
@@ -235,6 +243,8 @@ export function ProductionPage() {
           recLoading={recLoading}
           onReroll={onRerollRecommendation}
           k={k}
+          promoTask={promoTask}
+          onPromoTaskChange={setPromoTask}
           onToggleMode={(mode) => {
             toggleMode(setModes, mode);
           }}

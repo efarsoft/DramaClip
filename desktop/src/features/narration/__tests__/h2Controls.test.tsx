@@ -72,6 +72,8 @@ describe('禁用按钮的可见前置条件', () => {
         batch={idleBatch}
         modes={[]}
         k={3}
+        promoTask="pull_new"
+        onPromoTaskChange={() => undefined}
         onGenerate={() => undefined}
         onToggleMode={() => undefined}
         onSelectAll={() => undefined}
@@ -88,6 +90,8 @@ describe('禁用按钮的可见前置条件', () => {
         batch={idleBatch}
         modes={['full_narration']}
         k={3}
+        promoTask="pull_new"
+        onPromoTaskChange={() => undefined}
         onGenerate={() => undefined}
         onToggleMode={() => undefined}
         onSelectAll={() => undefined}
@@ -96,6 +100,28 @@ describe('禁用按钮的可见前置条件', () => {
     );
     expect(screen.queryByText('先勾选至少一个模式')).toBeNull();
     expect(screen.getByRole('button', { name: /生成方案/ }).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('ModePicker：叙事任务只给三种任务口径，不摆时长档', () => {
+    render(
+      <ModePicker
+        batch={idleBatch}
+        modes={['full_narration']}
+        k={3}
+        promoTask="pull_new"
+        onPromoTaskChange={() => undefined}
+        onGenerate={() => undefined}
+        onToggleMode={() => undefined}
+        onSelectAll={() => undefined}
+        onKChange={() => undefined}
+      />,
+    );
+    expect(screen.getByText('这条片要干什么')).toBeTruthy();
+    expect(screen.getByText('只打一个最强冲突，结尾停在证据')).toBeTruthy();
+    expect(screen.getByText('只锁任务/素材范围/结尾，不锁时长')).toBeTruthy();
+    expect(screen.queryByText('60 秒')).toBeNull();
+    expect(screen.queryByText('3–5 分钟')).toBeNull();
+    expect(screen.queryByText('合集')).toBeNull();
   });
 
   it('PlanPickList：把默认推荐全部取消 → 开始出片禁用并说明缺什么', async () => {

@@ -121,6 +121,8 @@ describe('/engines/:tab 深链选 tab', () => {
 
     expect(await screen.findByText('开工就绪度')).toBeTruthy();
     expect(screen.getByText('模型资产')).toBeTruthy();
+    // 配乐是可选能力：总览不能因为没装本地 ACE-Step 就把它标成红格待处理
+    expect(screen.getByText('可选 · 本地 ACE-Step 或云端 Fun-Music')).toBeTruthy();
   });
 
   it('附录 B①：prompts 深链必须解析到提示词 tab，不得回落总览', async () => {
