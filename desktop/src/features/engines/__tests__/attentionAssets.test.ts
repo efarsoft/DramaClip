@@ -73,6 +73,12 @@ describe('attentionAssets · 三档定性', () => {
     expect(item?.note).toContain('192 MB');
     expect(item?.consequence).toBe('不影响推理，但占磁盘或存疑');
   });
+
+  it('VL 资产的「定位」落到画面理解，不再一律送去配音页', () => {
+    const vl = model({ model_id: 'qwen3-vl', kind: 'vision', engine: 'llama_cpp', name: 'Qwen3-VL' });
+    const [item] = attentionAssets([vl], reportsOf());
+    expect(item?.tab).toBe('vision');
+  });
 });
 
 describe('attentionAssets · 进清单的门槛与排序', () => {

@@ -2,7 +2,7 @@
  *  挑方案列表与规划队列共用——队列里完成的行就是这张卡的实时形态。
  *  另带排期预估（时间轴画面窗之和）与文案全文查看（旁白逐段拼读）。 */
 import { Button, Card, Modal, Tag } from 'antd';
-import { useEffect, useState, type ReactElement } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { AnalysisResults, NarrationPlan } from '@dramaclip/protocol';
 import { analysisApi } from '../../services/client';
 import { copyRowsOf } from './copyRows';
@@ -88,13 +88,25 @@ export function PlanCard({
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm, minHeight: 130, flex: 1, minWidth: 0 }}>
         <CardHeader card={card} recommended={recommended} checked={checked} onReroll={onReroll} rerolling={rerolling} />
-        {card.hook !== '' && <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, color: tokens.textPrimary }}>{card.hook}</span>}
-        {card.reason !== '' && <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, color: tokens.textSecondary }}>{card.reason}</span>}
+        {card.hook !== '' && (
+          <span style={clampLine(tokens.text.body.size, tokens.text.body.leading, tokens.textPrimary)} title={card.hook}>
+            {card.hook}
+          </span>
+        )}
+        {card.reason !== '' && (
+          <span style={clampLine(tokens.text.body.size, tokens.text.body.leading, tokens.textSecondary)} title={card.reason}>
+            {card.reason}
+          </span>
+        )}
         {card.assets !== '' && (
-          <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textSecondary }}>{card.assets}</span>
+          <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.textSecondary)} title={card.assets}>
+            {card.assets}
+          </span>
         )}
         {card.gate !== '' && (
-          <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.colorWarning }}>{card.gate}</span>
+          <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)} title={card.gate}>
+            {card.gate}
+          </span>
         )}
         <CardFooter card={card} plan={plan} materialsLabel={materialsLabel} />
       </div>
@@ -118,18 +130,22 @@ function CardHeader({
 }): ReactElement {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-      {card.angle === '' ? (
-        <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>{modeLabel(card.mode)}</strong>
-      ) : (
-        <>
-          <Tag color="gold" style={{ marginRight: 0 }}>
-            {card.angle}
-          </Tag>
-          {card.task !== '' && <Tag color="blue" style={{ marginRight: 0 }}>{card.task}</Tag>}
-          {card.arc !== '' && <Tag color="purple" style={{ marginRight: 0 }}>{card.arc}</Tag>}
-          <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>{modeLabel(card.mode)}</strong>
-        </>
+      {card.angle !== '' && (
+        <Tag color="gold" style={{ marginRight: 0 }}>
+          {card.angle}
+        </Tag>
       )}
+      {card.task !== '' && (
+        <Tag color="blue" style={{ marginRight: 0 }}>
+          {card.task}
+        </Tag>
+      )}
+      {card.arc !== '' && (
+        <Tag color="purple" style={{ marginRight: 0 }}>
+          {card.arc}
+        </Tag>
+      )}
+      <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>{modeLabel(card.mode)}</strong>
       <CardBadges recommended={recommended} checked={checked} pickable={card.pickable} />
       {onReroll !== undefined && (
         <Button size="small" loading={rerolling === true} onClick={(e) => { e.stopPropagation(); onReroll(); }}>
@@ -140,7 +156,7 @@ function CardHeader({
   );
 }
 
-/** 卡脚（压底）：模式/取材/时长预估/重叠率/丢弃数 + 文案全文入口。 */
+/** 卡脚（压底）：取材/时长预估/重叠率/丢弃数 + 文案全文入口；模式名只在卡头出现一次。 */
 function CardFooter({
   card,
   plan,
@@ -151,17 +167,45 @@ function CardFooter({
   materialsLabel: string;
 }): ReactElement {
   return (
-    <span style={{ display: 'flex', gap: tokens.spaceMd, marginTop: 'auto', fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
-      <span>{modeLabel(card.mode)}</span>
+    <span
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        columnGap: tokens.spaceMd,
+        rowGap: tokens.spaceXs,
+        marginTop: 'auto',
+        fontSize: tokens.text.badge.size,
+        lineHeight: tokens.text.badge.leading,
+        color: tokens.textTertiary,
+      }}
+    >
       <span>{materialsLabel}</span>
       <span>预计 {formatDuration(estimatedDurationS(plan))}</span>
       <span>{card.overlap}</span>
-      {card.dropped !== '' && (
-        <span style={{ color: tokens.colorWarning }}>{card.dropped}</span>
-      )}
+      {card.dropped !== '' && <span style={{ color: tokens.colorWarning }}>{card.dropped}</span>}
       <PlanCopyButton plan={plan} />
     </span>
   );
+}
+
+/** 单行截断的卡面文本：完整内容留在 title，卡片不因为一句长理由被撑高。 */
+function clampLine(
+  fontSize: CSSProperties['fontSize'],
+  lineHeight: CSSProperties['lineHeight'],
+  color: CSSProperties['color'],
+): CSSProperties {
+  return {
+    display: 'block',
+    maxWidth: '100%',
+    minWidth: 0,
+    fontSize,
+    lineHeight,
+    color,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  };
 }
 
 /** 文案全文查看：旁白逐段拼读（段 id 只给运维对账用，正文不打扰阅读）。 */

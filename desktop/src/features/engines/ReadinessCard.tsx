@@ -5,13 +5,14 @@
  * 删副本/自检/校验/重下，由判据召唤，见 RepairActions），按钮名与动作同权重，不做跳转按钮；
  * 「定位」只是真动作之外的补充（切到对应域 tab）。
  */
-import { Button } from 'antd';
-import type { ReactElement } from 'react';
+import { App as AntdApp, Button, Popconfirm } from 'antd';
+import { useState, type ReactElement } from 'react';
 import type { ModelInfo, SelftestResults } from '@dramaclip/protocol';
+import { enginesApi } from '../../services/client';
 import { mixins } from '../../styles/mixins';
 import { tokens , layout } from '../../styles/theme';
 import type { AttentionAsset, EngineTab, Reports } from './assetState';
-import { activeAsset, assetState, attentionAssets, reportFor } from './assetState';
+import { attentionAssets } from './assetState';
 import { RepairActions } from './RepairActions';
 import type { ReadinessStep } from './workReadiness';
 
@@ -31,7 +32,6 @@ export function ReadinessCard({
   models,
   reports,
   selftests,
-  settings,
   onGo,
   onChanged,
   onVerify,
@@ -40,29 +40,92 @@ export function ReadinessCard({
   models: readonly ModelInfo[];
   reports: Reports;
   selftests?: SelftestResults;
-  settings?: Readonly<Record<string, string>>;
   onGo: GoTab;
   onChanged?: () => void;
   onVerify?: (modelId: string) => void;
 }): ReactElement {
   const pending = steps.filter((step) => !step.ok);
-  const unconfirmed = countUnconfirmed(models, reports, selftests, settings ?? {});
+  const attention = attentionAssets(models, reports, selftests);
+  const testable = attention.filter(
+    (item) =>
+      item.report?.ok === true &&
+      item.selftest?.ok !== true &&
+      (item.model.kind === 'asr' || item.model.kind === 'tts' || item.model.kind === 'vision'),
+  );
+  const [expanded, setExpanded] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const { message } = AntdApp.useApp();
+  const visible = expanded ? attention : attention.slice(0, 3);
+  const runAll = async (): Promise<void> => {
+    setBulkBusy(true);
+    let passed = 0;
+    let failed = 0;
+    for (const item of testable) {
+      try {
+        const result = await enginesApi.selftest({ modelId: item.model.model_id });
+        if (result.ok) passed += 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setBulkBusy(false);
+    if (failed === 0) {
+      message.success(`全部自检完成：${String(passed)} 件通过`);
+    } else {
+      message.warning(`全部自检完成：${String(passed)} 件通过，${String(failed)} 件未通过`);
+    }
+    onChanged?.();
+  };
   return (
     <div
       style={{
         padding: `${tokens.spaceMd} ${tokens.spaceLg}`,
         borderRadius: tokens.radiusCard,
-        border: `1px solid ${pending.length === 0 ? tokens.borderSecondary : tokens.colorWarning}`,
+        border: `1px solid ${pending.length === 0 && attention.length === 0 ? tokens.borderSecondary : tokens.colorWarning}`,
         background: tokens.bgContainer,
       }}
     >
-      <Headline pending={pending.length} unconfirmed={unconfirmed} />
+      <Headline pending={pending.length} attention={attention.length} />
       <div style={{ display: 'flex', alignItems: 'stretch', gap: tokens.spaceSm }}>
         {steps.map((step, index) => (
           <StepNode key={step.key} step={step} first={index === 0} onGo={onGo} />
         ))}
       </div>
-      {attentionAssets(models, reports, selftests).map((item) => (
+      {attention.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, marginTop: tokens.spaceMd, flexWrap: 'wrap' }}>
+          {attention.length > 3 && (
+            <Button
+              size="small"
+              type="text"
+              onClick={() => {
+                setExpanded((value) => !value);
+              }}
+            >
+              {expanded ? '收起待办' : `展开其余 ${String(attention.length - 3)} 项`}
+            </Button>
+          )}
+          {testable.length > 0 && (
+            <Popconfirm
+              title="全部自检"
+              description={`顺序真加载 ${String(testable.length)} 件本地资产；CPU 上每件十几秒到几十秒，期间可继续用页面。`}
+              okText="开始自检"
+              cancelText="取消"
+              onConfirm={() => {
+                void runAll();
+              }}
+            >
+              <Button size="small" loading={bulkBusy}>
+                全部自检（{String(testable.length)}）
+              </Button>
+            </Popconfirm>
+          )}
+          <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
+            自检会真加载权重，不是只看文件
+          </span>
+        </div>
+      )}
+      {visible.map((item) => (
         <AttentionRow
           key={item.model.model_id}
           item={item}
@@ -75,14 +138,15 @@ export function ReadinessCard({
   );
 }
 
-/** 标题句（§10.5）：全绿只在参与就绪判定的资产全部 ready 时出现；有未证实能用的就直说。 */
-function Headline({ pending, unconfirmed }: { pending: number; unconfirmed: number }): ReactElement {
+/** 标题句（§10.5）：全绿只在流程节点和资产待办都空时出现；否则先给可开工结论，再交代资产。 */
+function Headline({ pending, attention }: { pending: number; attention: number }): ReactElement {
+  const clear = pending === 0 && attention === 0;
   const text =
-    pending === 0
+    clear
       ? '全绿 · 可提交任务'
-      : unconfirmed > 0
-        ? `${String(unconfirmed)} 项未校验——未确认能用`
-        : `${String(pending)} 项待办`;
+      : pending === 0
+        ? `可开工 · ${String(attention)} 件资产待处理`
+        : `${String(pending)} 项待办${attention > 0 ? ` · ${String(attention)} 件资产待处理` : ''}`;
   return (
     <div style={{ ...mixins.sectionTitleRow(), marginBottom: tokens.spaceMd }}>
       <span style={{ ...mixins.sectionBar(), marginRight: tokens.spaceSm }} />
@@ -94,30 +158,13 @@ function Headline({ pending, unconfirmed }: { pending: number; unconfirmed: numb
           marginLeft: tokens.spaceMd,
           fontSize: tokens.text.badge.size,
           lineHeight: tokens.text.badge.leading,
-          color: pending === 0 ? tokens.colorSuccess : tokens.colorWarning,
+          color: clear ? tokens.colorSuccess : tokens.colorWarning,
         }}
       >
         {text}
       </span>
     </div>
   );
-}
-
-/** 「N 项未校验」的 N：只数参与就绪判定的那两件（当前生效资产）。 */
-function countUnconfirmed(
-  models: readonly ModelInfo[],
-  reports: Reports,
-  selftests: SelftestResults | undefined,
-  settings: Readonly<Record<string, string>>,
-): number {
-  let count = 0;
-  for (const kind of ['asr', 'tts'] as const) {
-    const active = activeAsset(models, kind, settings);
-    if (active === undefined) continue;
-    const state = assetState(active, reportFor(reports, active.model_id), selftests?.[active.model_id]);
-    if (state === 'unverified' || state === 'untested') count += 1;
-  }
-  return count;
 }
 
 /** 待办行：现象 + 后果写在文案里，修法是真按钮（RepairActions 按判据召唤）+ 校验 + 定位。 */
@@ -150,6 +197,8 @@ function AttentionRow({
           lineHeight: tokens.text.meta.leading,
           color: tokens.textSecondary,
           minWidth: 0,
+          flex: '1 1 260px',
+          overflowWrap: 'anywhere',
         }}
         title={`${item.note} —— ${item.consequence}`}
       >
@@ -198,10 +247,17 @@ function AttentionActions({
           onGo(item.tab);
         }}
       >
-        定位
+        {locateLabel(item)}
       </Button>
     </span>
   );
+}
+
+/** 定位按钮说清楚去哪儿：配乐/画面理解现在都有自己的域，不再一律叫「定位」。 */
+function locateLabel(item: AttentionAsset): string {
+  if (item.model.kind === 'tts' && /voice|音色/i.test(item.note)) return '去配置音色';
+  if (item.model.kind === 'vision') return '去画面理解';
+  return '定位';
 }
 
 function StepNode({

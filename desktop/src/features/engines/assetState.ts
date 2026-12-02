@@ -22,6 +22,15 @@ export type AssetState = 'ready' | 'untested' | 'unverified' | 'incomplete' | 'm
 
 export type EngineTab = 'asr' | 'tts' | 'llm' | 'vision' | 'music';
 
+/** 资产类型 → 它自己的域：待办「定位」不能再把所有非 ASR 都送去配音页。 */
+const TAB_OF_KIND: Readonly<Record<string, EngineTab>> = {
+  asr: 'asr',
+  tts: 'tts',
+  vision: 'vision',
+  music: 'music',
+  llm: 'llm',
+};
+
 const LABEL: Record<AssetState, string> = {
   ready: '就绪',
   untested: '待自检',
@@ -271,7 +280,8 @@ export function attentionAssets(
     const report = reportFor(reports, model.model_id);
     const selftest = selftests?.[model.model_id];
     const state = assetState(model, report, selftest);
-    const tab: EngineTab = model.kind === 'asr' ? 'asr' : 'tts';
+    // 待办的「定位」必须落到资产自己的域；此前只分了 asr/tts，VL 资产会被带去配音页。
+    const tab: EngineTab = TAB_OF_KIND[model.kind] ?? 'llm';
     const base = { model, report, selftest, tab };
     if (state === 'incomplete') {
       items.push({

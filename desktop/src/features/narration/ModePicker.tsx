@@ -17,10 +17,6 @@ const PROMO_TASK_OPTIONS: readonly { value: PromoTask; label: string; hint: stri
   { value: 'retain', label: '留存', hint: '多集因果完整，让没看过的人也看懂' },
 ];
 
-function promoTaskHint(task: PromoTask): string {
-  return PROMO_TASK_OPTIONS.find((item) => item.value === task)?.hint ?? '';
-}
-
 export function ModePicker({
   batch,
   modes,
@@ -95,7 +91,7 @@ export function ModePicker({
   );
 }
 
-/** 叙事任务选择：只改「这条片要完成什么」，不出现任何秒数预设。 */
+/** 叙事任务选择：三张并列的任务卡直接说清拉新/追更/留存，不再藏在下拉框里。 */
 function PromoTaskPicker({
   task,
   disabled,
@@ -106,24 +102,60 @@ function PromoTaskPicker({
   onChange: (task: PromoTask) => void;
 }): React.ReactElement {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, marginBottom: tokens.spaceMd, flexWrap: 'wrap' }}>
-      <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-        这条片要干什么
-      </span>
-      <Select
-        size="small"
-        style={{ width: 96 }}
-        disabled={disabled}
-        value={task}
-        onChange={onChange}
-        options={PROMO_TASK_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
-      />
-      <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-        {promoTaskHint(task)}
-      </span>
-      <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-        只锁任务/素材范围/结尾，不锁时长
-      </span>
+    <div style={{ marginBottom: tokens.spaceMd }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, marginBottom: tokens.spaceXs, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
+          这条片要干什么
+        </span>
+        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
+          只锁任务/素材范围/结尾，不锁时长
+        </span>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: tokens.spaceSm }}>
+        {PROMO_TASK_OPTIONS.map((item) => {
+          const active = item.value === task;
+          return (
+            <button
+              key={item.value}
+              type="button"
+              aria-pressed={active}
+              disabled={disabled}
+              onClick={() => {
+                onChange(item.value);
+              }}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: tokens.spaceXs,
+                padding: `${tokens.spaceSm} ${tokens.spaceMd}`,
+                borderRadius: tokens.radiusControl,
+                border: `1px solid ${active ? tokens.colorPrimary : tokens.border}`,
+                background: active ? tokens.accentSoft : tokens.bgContainer,
+                color: 'inherit',
+                font: 'inherit',
+                textAlign: 'left',
+                cursor: disabled ? 'not-allowed' : 'pointer',
+                opacity: disabled ? 0.55 : 1,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: tokens.text.body.size,
+                  lineHeight: tokens.text.body.leading,
+                  fontWeight: 600,
+                  color: active ? tokens.colorPrimary : tokens.textPrimary,
+                }}
+              >
+                {item.label}
+              </span>
+              <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
+                {item.hint}
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

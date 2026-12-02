@@ -98,6 +98,17 @@ it('剧本清洗丢了几段就写在卡上：不说出口，方案看起来像�
   expect(screen.getAllByText(/剧本丢弃/)).toHaveLength(1);
 });
 
+it('没有角度名的方案也照样显示任务与母题徽标', () => {
+  const noAngle: NarrationPlan = {
+    ...plan('a'),
+    angle: '',
+    plan_data: { ...plan('a').plan_data, arc: 'glory_first', promo_task: 'pull_new' },
+  };
+  pickList([noAngle]);
+  expect(screen.getByText('先扬后揭')).not.toBeNull();
+  expect(screen.getByText('拉新')).not.toBeNull();
+});
+
 it('过不了转化门禁的方案不能勾选出片', () => {
   const run = vi.fn();
   const blocked: NarrationPlan = {

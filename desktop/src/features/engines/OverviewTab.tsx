@@ -59,7 +59,6 @@ export function OverviewTab({
         models={models}
         reports={reports}
         selftests={selftests}
-        settings={settings}
         onGo={go}
         onChanged={onChanged}
         onVerify={onVerify}
@@ -71,7 +70,7 @@ export function OverviewTab({
   );
 }
 
-/** 三域现状卡：结论来自就绪度环节 + 域内资产统计，点击落到对应 tab。 */
+/** 四域现状卡：结论来自就绪度环节 + 域内资产统计，点击落到对应 tab。 */
 function DomainCards({
   steps,
   models,
@@ -99,7 +98,7 @@ function DomainCards({
     { tab: 'music', name: '配乐 BGM', icon: <PlayCircleOutlined />, stats: domainStats(models, reports, 'music'), optionalNote: '可选 · 本地 ACE-Step 或云端 Fun-Music' },
   ];
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: tokens.spaceLg }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: tokens.spaceLg }}>
       {domains.map((domain) => (
         <DomainCard
           key={domain.tab}
@@ -165,11 +164,52 @@ function DomainCard({
       <div style={{ display: 'flex', gap: tokens.spaceMd, height: '100%' }}>
         <DomainIcon>{icon}</DomainIcon>
         <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs, minWidth: 0, flex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
-            <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: tokens.textPrimary }}>{name}</span>
-            <span style={{ ...mixins.statusDot(tint), marginLeft: 'auto' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, minWidth: 0 }}>
+            <span
+              style={{
+                fontSize: tokens.text.body.size,
+                lineHeight: tokens.text.body.leading,
+                fontWeight: 600,
+                color: tokens.textPrimary,
+                flex: '1 1 auto',
+                minWidth: 0,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {name}
+            </span>
+            {stats !== undefined && (
+              <span
+                style={{
+                  fontSize: tokens.text.badge.size,
+                  lineHeight: tokens.text.badge.leading,
+                  color: tokens.textTertiary,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                {`${String(stats.wired)} 可用`}
+                {stats.incomplete > 0 ? ` · ${String(stats.incomplete)} 待修` : ''}
+              </span>
+            )}
+            <span style={{ ...mixins.statusDot(tint), flexShrink: 0 }} />
           </div>
-          <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tint }}>{detail}</div>
+          <div
+            style={{
+              fontSize: tokens.text.meta.size,
+              lineHeight: tokens.text.meta.leading,
+              color: tint,
+              minWidth: 0,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+            title={detail}
+          >
+            {detail}
+          </div>
           <div
             style={{
               marginTop: 'auto',
@@ -183,12 +223,6 @@ function DomainCard({
           >
             {optional || ok ? '去调整' : step?.key === 'llm' ? '去配置' : '去处理'}
             <RightOutlined style={{ fontSize: tokens.glyph.icon }} />
-            {stats !== undefined && (
-              <span style={{ marginLeft: 'auto', fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
-                {`${String(stats.wired)} 可用`}
-                {stats.incomplete > 0 ? ` · ${String(stats.incomplete)} 待修` : ''}
-              </span>
-            )}
           </div>
         </div>
       </div>

@@ -172,7 +172,8 @@ export function ConfigModal({
       ]}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceMd, paddingTop: tokens.spaceSm }}>
-        <FailureBanners saveError={saveError} testError={testError} />
+        <FailureBanners saveError={saveError} testError={testError} domain={domain} />
+        {!testable && <NoProbeAlert />}
         {presets !== undefined && (
           <label style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd }}>
             <span style={{ width: 64, flexShrink: 0, fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textSecondary }}>
@@ -228,9 +229,11 @@ export function ConfigModal({
 function FailureBanners({
   saveError,
   testError,
+  domain,
 }: {
   saveError: string | null;
   testError: string | null;
+  domain: string;
 }): ReactElement | null {
   if (saveError === null && testError === null) return null;
   return (
@@ -248,10 +251,35 @@ function FailureBanners({
           type="warning"
           showIcon
           title={`连接测试未通过：${testError}`}
-          description="测试只验当前草稿；仍可保存，但该端点在被选中前不会产文案。"
+          description={failureDescription(domain)}
         />
       )}
     </>
+  );
+}
+
+/** 测试失败的真实后果按域说：ASR 不会转写，TTS 不会配音，不是只有文案。 */
+const FAILURE_SUFFIX: Readonly<Record<string, string>> = {
+  llm: '不会产文案',
+  asr_cloud: '不会参与转写',
+  tts_cloud: '不会参与配音',
+  image: '不会参与画面理解',
+  music_cloud: '不会参与配乐生成',
+};
+
+function failureDescription(domain: string): string {
+  return `测试只验当前草稿；仍可保存，但该端点在真正启用前${FAILURE_SUFFIX[domain] ?? '不会生效'}。`;
+}
+
+/** 音乐生成没有免费探针的说明：不把「测试连接」摆出来，避免一测就烧一首配额。 */
+function NoProbeAlert(): ReactElement {
+  return (
+    <Alert
+      type="info"
+      showIcon
+      title="音乐生成没有免费连通探针"
+      description="保存后首次生成会真调一次；这里不提供「测试连接」，避免一测就白烧一首的配额。"
+    />
   );
 }
 

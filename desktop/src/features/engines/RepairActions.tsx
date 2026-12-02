@@ -38,6 +38,9 @@ export function RepairActions({
   // 「文案让点自检、资产行却没有按钮」——三域一视。
   const localInference =
     model.engine_ready && (model.kind === 'asr' || model.kind === 'tts' || model.kind === 'vision');
+  // 自检失败不等于权重坏了：音色为空、密钥没配这类是配置缺口，重下只会白花流量。
+  const configFailure =
+    selftestFailed && /voice|音色|未配置|为空|api[_ ]?key|密钥/i.test(selftest.error ?? '');
   return (
     <>
       {needs.residue && <ResidueButton model={model} onChanged={onChanged} onVerify={onVerify} />}
@@ -46,7 +49,9 @@ export function RepairActions({
       {localInference && (
         <SelftestButton model={model} selftest={selftest} onChanged={onChanged} />
       )}
-      {(broken || selftestFailed) && <RedownloadButton model={model} onChanged={onChanged} />}
+      {(broken || selftestFailed) && !configFailure && (
+        <RedownloadButton model={model} onChanged={onChanged} />
+      )}
     </>
   );
 }

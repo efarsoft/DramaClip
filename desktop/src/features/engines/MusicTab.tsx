@@ -145,6 +145,19 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
         </>
       ) : (
         <>
+          {activeCloud !== undefined && (
+            <Alert
+              type="warning"
+              showIcon
+              title={`云端配乐「${activeCloud.name}」已启用，本地生成暂不可用`}
+              description="后端按当前设置走云端 Fun-Music；本地 ACE-Step 的运行环境和曲库仍可查看。"
+              action={
+                <Button size="small" onClick={useLocal}>
+                  切回本地
+                </Button>
+              }
+            />
+          )}
           <GeneratePanel
             mode="local"
             activeCloud={activeCloud}
@@ -325,13 +338,8 @@ function GenerateStatus({
   }
   if (activeCloud !== undefined) {
     return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.colorWarning }}>
-          云端配置启用中，后端生成仍走 Fun-Music
-        </span>
-        <Button size="small" onClick={onUseLocal}>
-          切回本地
-        </Button>
+      <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.colorWarning }}>
+        云端配置启用中，后端生成仍走 Fun-Music
       </span>
     );
   }
