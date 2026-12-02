@@ -15,8 +15,8 @@ from dramaclip.engines.narration import (
     modes_p2,
     modes_w5,
     modes_w8,
-    style_seed,
     modes_w9,
+    style_seed,
 )
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
 from dramaclip.engines.narration.conversion import structural_defects
