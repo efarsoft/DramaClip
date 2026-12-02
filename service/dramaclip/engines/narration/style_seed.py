@@ -37,6 +37,26 @@ SEED_SPACE: dict[str, str] = {
 
 _SETTINGS_KEY = "narration.style_seed"
 
+# id → 中文短名（方案卡声口徽标用）。展示名随 plan_data 落库（同 angle 先例）；
+# 稳定 id 留在 trace（style_seed 字段）供复现。
+SEED_NAMES: dict[str, str] = {
+    "cold_eye": "克制白描",
+    "heated": "热评入局",
+    "suspense_weave": "悬念倒叙",
+    "closeup": "贴身近景",
+    "wry": "冷幽默",
+    "chronicle": "编年史笔法",
+}
+
+
+def label_of(settings: dict[str, str]) -> str:
+    """本任务已注入的声口中文名；种子关/未注入回空串（方案卡跳过徽标）。
+
+    只读 ``_style_seed_id``（_inject_run_settings 落的），**不重新抽样**——
+    重抽会让同一次规划的每个方案各拿各的声口，片内连贯性就没了。
+    """
+    return SEED_NAMES.get(str(settings.get("_style_seed_id") or ""), "")
+
 
 def resolve(settings: dict[str, str]) -> tuple[str, str]:
     """按设置解析种子，返回 (id, 注入文本)；关闭时 ("", "")。

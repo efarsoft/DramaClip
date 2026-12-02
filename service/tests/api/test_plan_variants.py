@@ -26,6 +26,7 @@ from dramaclip.engines.narration import (
     pipeline,
     script_driver,
     story_arc,
+    style_seed,
     styles,
 )
 from dramaclip.engines.narration import synthesis as synthesis
@@ -1512,3 +1513,14 @@ def test_motif_formula_and_genre_directives_never_coexist(
     )
     seed_users = [user for _system, user in calls if "风格种子" in user]
     assert seed_users, "种子必须随指令串落到出稿提示词里"
+    # 声口名落 plan_data（方案卡徽标的数据源）；id 只留 trace，展示名随方案走
+    plans = plans_repo.list_by_batch(memory_db, project_id, str(result["job_id"]))
+    assert plans, "批内应有落库方案"
+    # 出参的 plan_data 已是解析后的 dict（_loads_or 口径），不是 JSON 串
+    seeds = {
+        (p["plan_data"].get("style_seed") or "") if isinstance(p["plan_data"], dict)
+        else json.loads(str(p["plan_data"])).get("style_seed") or ""
+        for p in plans
+    }
+    assert "" not in seeds, f"配方场合每条方案的声口徽标都必须有值：{seeds}"
+    assert seeds <= set(style_seed.SEED_NAMES.values()), f"声口名必须出自抽样空间：{seeds}"

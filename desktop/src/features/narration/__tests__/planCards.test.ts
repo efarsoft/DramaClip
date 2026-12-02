@@ -97,6 +97,16 @@ describe('叙事母题徽标', () => {
   });
 });
 
+describe('声口徽标', () => {
+  it('种子中文名随方案透传（服务端落 plan_data.style_seed）', () => {
+    const withSeed = plan({
+      plan_data: { mode: 'cross_narration', timeline: [], narration_texts: [], style_seed: '热评入局' },
+    });
+    expect(planCardView(withSeed).seed).toBe('热评入局');
+    expect(planCardView(plan({})).seed).toBe('');
+  });
+});
+
 describe('重叠率', () => {
   it('null = 组内首条，没有兄弟可比，说清楚而不是显示空白', () => {
     expect(planCardView(plan({ overlap_max: null })).overlap).toBe('组内首条');

@@ -44,6 +44,8 @@ export interface PlanCardView {
   readonly reason: string;
   /** 叙事母题人读名（徽标）；角度没带母题为空串，界面不渲染。 */
   readonly arc: string;
+  /** 声口种子中文名（徽标）；种子关/旧库行为空串，界面不渲染。 */
+  readonly seed: string;
   /** 「取材 N 集」。 */
   readonly episodes: string;
   /** 钩子首句；原声模式为空串，界面据此不渲染这一行。 */
@@ -65,6 +67,7 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
     angle: plan.angle ?? '',
     reason: plan.angle_reason ?? '',
     arc: arcName(plan),
+    seed: plan.plan_data.style_seed ?? '',
     episodes: `取材 ${String(plan.episode_ids.length)} 集`,
     hook: hookLine(plan),
     overlap: overlapText(plan.overlap_max),

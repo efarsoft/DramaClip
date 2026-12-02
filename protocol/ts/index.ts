@@ -396,6 +396,8 @@ export interface PlanData {
   readonly dropped_segments?: number;
   /** 叙事母题 id（story_arc 九卡之一）；空串/缺省 = 角度没带母题（旧库行），卡面跳过。 */
   readonly arc?: string;
+  /** 声口种子中文名（风格种子批）；空串/缺省 = 种子关（旧库行），卡面跳过。 */
+  readonly style_seed?: string;
   /** 本次方案配音各引擎的算力回执（只记真实推理过的引擎）。 */
   readonly compute?: readonly ComputeReport[];
 }

@@ -15,6 +15,7 @@ from dramaclip.engines.narration import (
     modes_p2,
     modes_w5,
     modes_w8,
+    style_seed,
     modes_w9,
 )
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
@@ -95,6 +96,7 @@ def build_plan(
             update={
                 "timeline": modes.snap_windows_to_dialogue(plan.timeline, material),
                 "spine": spine,
+                "style_seed": style_seed.label_of(settings),
             }
         )
         return bind_contract(apply_transitions(plan))

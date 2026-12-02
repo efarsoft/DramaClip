@@ -22,6 +22,7 @@ from dramaclip.engines.narration import (
     script_driver,
     scriptwriter,
     story_arc,
+    style_seed,
 )
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration import styles as styles_lib
@@ -423,7 +424,13 @@ def _plan_one(
             trace_dir=trace_dir,
             past_copies=past_copies,
         )
-        plan = plan.model_copy(update={"spine": variant.spine, "arc": variant.arc})
+        plan = plan.model_copy(
+            update={
+                "spine": variant.spine,
+                "arc": variant.arc,
+                "style_seed": style_seed.label_of(settings),
+            }
+        )
         _reject_overlap(plan, accepted_plans or [])
         # 复述质检：不达标只留痕不自动重写——整篇重写与首稿同价，是否换血让
         # 不达标率数据说话；卡点进通知面与 trace，人工裁决「重掷此条」。

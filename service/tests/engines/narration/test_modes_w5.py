@@ -271,7 +271,7 @@ def test_build_plan_snaps_cross_original_windows_to_sentences() -> None:
             asr=[AsrSegment(start=5.0, end=17.0, text="一句越过场景尾的台词")],
         )
     }
-    plan = build_plan("cross_narration", scenes, [], material, _STRATEGY)
+    plan = build_plan("cross_narration", scenes, [], material, {})
     original = next(seg for seg in plan.timeline if seg.audio == "original")
     assert (original.start, original.end) == (4.6, 17.0), (
         f"窗尾 12.6 切在句中，该收进整句到 17.0；实得 {(original.start, original.end)}"
