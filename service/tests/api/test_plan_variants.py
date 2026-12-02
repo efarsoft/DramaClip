@@ -1495,3 +1495,20 @@ def test_motif_formula_and_genre_directives_never_coexist(
         "人工风格在场时母题情绪配方必须让位（结构卡保留）"
     )
     assert "母题结构" in manual_users[-1], "结构卡不受人工风格影响"
+
+    # 风格种子（2026-12-01）：auto+母题配方场合种子必须存活——配方管节拍、
+    # 种子管声口，互不争权；存活才有「同剧不同人」的差异化（auto 大盘）。
+    # 回到 auto（清掉第二阶段的手动风格），种子默认随机。
+    harness.context.settings.pop("narration.style_seed", None)
+    harness.context.settings["narration.style_id"] = "auto"
+    result = harness.rpc(
+        "narration.plan_variants",
+        {"project_id": project_id, "modes": ["full_narration"], "k": 1},
+    )
+    status = _wait_terminal(harness, str(result["job_id"]))
+    assert status["status"] == "completed", status.get("error")
+    assert captured[-1].startswith("风格种子（"), (
+        "配方场合种子必须存活（清掉的只是题材节拍指令，不是声口差异化）"
+    )
+    seed_users = [user for _system, user in calls if "风格种子" in user]
+    assert seed_users, "种子必须随指令串落到出稿提示词里"

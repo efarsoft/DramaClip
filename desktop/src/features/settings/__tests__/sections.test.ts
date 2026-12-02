@@ -13,6 +13,8 @@ const KNOWN_KEYS = new Set([
   'analysis.full_threshold',
   'narration.variants_per_mode',
   'narration.style_id',
+  'narration.style_seed',
+  'narration.angle_shift',
   'subtitle.default_preset',
   'subtitle.smart_match',
   'export.loudness_target_lufs',
@@ -55,6 +57,8 @@ describe('两分区补入', () => {
     expect(keys).toEqual([
       'narration.variants_per_mode',
       'narration.style_id',
+      'narration.style_seed',
+      'narration.angle_shift',
     ]);
     expect(section('production').title).toBe('生产线默认值');
   });
