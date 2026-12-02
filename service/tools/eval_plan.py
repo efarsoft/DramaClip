@@ -82,6 +82,11 @@ class _NullJobStore:
     def append_detail(self, job_id: str, detail: str) -> None:
         print(f"  [detail] {detail}", file=sys.stderr)
 
+    def get(self, job_id: str) -> dict[str, Any] | None:
+        # presynth 看门线程（launch_threaded_job._watch）查终态：评测态直接回
+        # 已完成——假账本没有真账可查，缺这个方法会炸掉看门线程（日志噪声）。
+        return {"id": job_id, "status": "completed"}
+
     def list_recent(
         self, *, limit: int = 50, active_only: bool = False
     ) -> list[dict[str, Any]]:
