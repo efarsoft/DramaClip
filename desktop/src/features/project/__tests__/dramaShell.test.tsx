@@ -5,7 +5,7 @@
  * 在跑段进度用服务端数字；阶段条锚点 href 带 ?focus= 真参数。
  * current 由滚动位置派生——jsdom 无几何，滚动派生不在此测（真机三宽度验收覆盖）。
  */
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JobInfo, Project } from '@dramaclip/protocol';
@@ -107,7 +107,70 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+function renderAnchoredDrama(): void {
+  render(
+    <MemoryRouter initialEntries={['/drama/p1']}>
+      <Routes>
+        <Route
+          path="/drama/:projectId"
+          element={
+            <DramaShell
+              analysis={
+                <>
+                  <div id="drama-section-intake">素材头</div>
+                  <div id="drama-section-analysis">分析双栏</div>
+                </>
+              }
+              produce={
+                <>
+                  <div id="drama-section-planning">规划</div>
+                  <div id="drama-section-export">出片</div>
+                </>
+              }
+            />
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function pinTop(id: string, top: number): void {
+  const element = document.getElementById(id);
+  if (element === null) throw new Error(`锚点不存在：${id}`);
+  element.getBoundingClientRect = () =>
+    ({ top, bottom: top, height: 0, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) });
+}
+
 describe('DramaShell 大阶段条（合一单路由）', () => {
+  it('四段各有真实锚点：滚动跨过边界时 ①→②→③→④ 依次成为当前位置', async () => {
+    renderAnchoredDrama();
+    expect(await screen.findByRole('navigation', { name: '生产线阶段' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /① 进素材/ }).getAttribute('aria-current')).toBe('step');
+
+    pinTop('drama-section-analysis', 200);
+    pinTop('drama-section-planning', 500);
+    pinTop('drama-section-export', 700);
+    pinTop('drama-section-produce-block', 500);
+    const scroll = screen.getByTestId('drama-shell-scroll');
+
+    fireEvent.scroll(scroll);
+    expect(screen.getByRole('link', { name: /① 进素材/ }).getAttribute('aria-current')).toBe('step');
+
+    pinTop('drama-section-analysis', 50);
+    fireEvent.scroll(scroll);
+    expect(screen.getByRole('link', { name: /② 分析/ }).getAttribute('aria-current')).toBe('step');
+
+    pinTop('drama-section-planning', 50);
+    pinTop('drama-section-produce-block', 50);
+    fireEvent.scroll(scroll);
+    expect(screen.getByRole('link', { name: /③ 规划/ }).getAttribute('aria-current')).toBe('step');
+
+    pinTop('drama-section-export', 50);
+    fireEvent.scroll(scroll);
+    expect(screen.getByRole('link', { name: /④ 出片/ }).getAttribute('aria-current')).toBe('step');
+  });
+
   it('两区块同屏堆叠，四段锚点 href 都指向 /drama 带 focus', async () => {
     renderDrama();
     expect(await screen.findByRole('navigation', { name: '生产线阶段' })).toBeTruthy();

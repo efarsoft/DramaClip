@@ -231,7 +231,7 @@ export function ProductionPage() {
   return (
     <PageShell>
       <PageHeader projectName={project?.name} />
-      <div ref={planningRef} style={sectionStyle()}>
+      <div ref={planningRef} id="drama-section-planning" style={sectionStyle()}>
         <CapacityReadout llmConfigured={llmConfigured} modeCount={modes.length} k={k} />
         <StyleSelectCard />
         <ModePicker
@@ -265,7 +265,7 @@ export function ProductionPage() {
           />
         )}
       </div>
-      <div ref={exportRef}>
+      <div ref={exportRef} id="drama-section-export">
         <ExportsCard exports={exports} onRefresh={() => void reloadExports()} />
       </div>
       <ProductionFooter projectId={projectId} exports={exports} />

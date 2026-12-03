@@ -40,53 +40,57 @@ export function WorkbenchPage() {
   const doneCount = workspace.episodes.filter((episode) => episode.status === 'done').length;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg, height: '100%' }}>
-      <WorkbenchHeader
-        project={project}
-        total={workspace.episodes.length}
-        doneCount={doneCount}
-        running={running}
-        progressPercent={running && workspace.job !== null ? workspace.job.progress : 0}
-        selectedCount={workspace.selectedIds.length}
-        canStart={workspace.canStart}
-        tier={tierState.tier}
-        onTierChange={tierState.setTier}
-        onBatchAnalyze={() => {
-          const action = tierState.tier === 'recommended' ? workspace.startPrescreen : () => workspace.start(false);
-          startAnalysis(action, message);
-        }}
-        onRetranscribe={() => {
-          startAnalysis(() => workspace.start(true), message);
-        }}
-        onCancel={() => {
-          startAnalysis(workspace.cancel, message);
-        }}
-        onExportTranscripts={() => {
-          exportTranscripts(projectId, message);
-        }}
-      />
-      <HotwordsBar
-        projectId={projectId}
-        value={hotwordsOf(project)}
-        onSaved={() => {
-          void reloadProject();
-        }}
-      />
-      <CoverageAlert results={workspace.results} />
-      <TwoColumns
-        projectId={projectId}
-        episodes={workspace.episodes}
-        results={workspace.results}
-        activeEpisodeId={workspace.activeEpisodeId}
-        selectedIds={workspace.selectedIds}
-        running={running}
-        onActivate={workspace.setActiveEpisodeId}
-        onToggle={workspace.toggleSelected}
-        onReorder={onReorder}
-        onReload={() => {
-          void workspace.reload();
-        }}
-      />
-      <WorkbenchFooter projectId={projectId} doneCount={doneCount} />
+      <div id="drama-section-intake" style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
+        <WorkbenchHeader
+          project={project}
+          total={workspace.episodes.length}
+          doneCount={doneCount}
+          running={running}
+          progressPercent={running && workspace.job !== null ? workspace.job.progress : 0}
+          selectedCount={workspace.selectedIds.length}
+          canStart={workspace.canStart}
+          tier={tierState.tier}
+          onTierChange={tierState.setTier}
+          onBatchAnalyze={() => {
+            const action = tierState.tier === 'recommended' ? workspace.startPrescreen : () => workspace.start(false);
+            startAnalysis(action, message);
+          }}
+          onRetranscribe={() => {
+            startAnalysis(() => workspace.start(true), message);
+          }}
+          onCancel={() => {
+            startAnalysis(workspace.cancel, message);
+          }}
+          onExportTranscripts={() => {
+            exportTranscripts(projectId, message);
+          }}
+        />
+        <HotwordsBar
+          projectId={projectId}
+          value={hotwordsOf(project)}
+          onSaved={() => {
+            void reloadProject();
+          }}
+        />
+        <CoverageAlert results={workspace.results} />
+      </div>
+      <div id="drama-section-analysis" style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
+        <TwoColumns
+          projectId={projectId}
+          episodes={workspace.episodes}
+          results={workspace.results}
+          activeEpisodeId={workspace.activeEpisodeId}
+          selectedIds={workspace.selectedIds}
+          running={running}
+          onActivate={workspace.setActiveEpisodeId}
+          onToggle={workspace.toggleSelected}
+          onReorder={onReorder}
+          onReload={() => {
+            void workspace.reload();
+          }}
+        />
+        <WorkbenchFooter projectId={projectId} doneCount={doneCount} />
+      </div>
     </div>
   );
 }

@@ -13,6 +13,14 @@ import { StageBar } from '../stages/StageBar';
 import { type StageKey } from '../stages/stageState';
 import { useDramaFacts } from './useDramaFacts';
 
+/** 四段在真实内容里的落点：① 素材头 / ② 分析双栏 / ③ 规划 / ④ 出片。 */
+const STAGE_ANCHORS: readonly (readonly [StageKey, string])[] = [
+  ['intake', 'drama-section-intake'],
+  ['analysis', 'drama-section-analysis'],
+  ['planning', 'drama-section-planning'],
+  ['export', 'drama-section-export'],
+];
+
 export function DramaShell({
   analysis,
   produce,
@@ -26,25 +34,35 @@ export function DramaShell({
   const id = projectId ?? '';
   const { state } = useDramaFacts(id);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [current, setCurrent] = useState<StageKey>('analysis');
-
-  // focus 锚点：analysis/intake → 分析区块顶；planning/export → 出片区块内部的
-  // useFocusScroll 自管（它读同一 query），这里只负责滚到区块骨架。
   const focus = searchParams.get('focus');
+  const [current, setCurrent] = useState<StageKey>(
+    focus === 'analysis' ? 'analysis' : focus === 'planning' || focus === 'export' ? 'planning' : 'intake',
+  );
+
+  // focus 锚点：① intake / ② analysis 滚到各自子区块；③④ 由出片页内部的
+  // useFocusScroll 接管（它读同一 query），这里只负责滚到区块骨架。
   useEffect(() => {
     if (focus !== 'analysis' && focus !== 'intake') return;
-    document.getElementById('drama-section-analysis')?.scrollIntoView({ block: 'start' });
+    const id = focus === 'intake' ? 'drama-section-intake' : 'drama-section-analysis';
+    document.getElementById(id)?.scrollIntoView({ block: 'start' });
   }, [focus]);
 
-  // 滚动监听 → current（§3.2-1：current 由实际滚动区块决定，不由路由后缀）
+  // 滚动监听 → current（§3.2-1：current 由实际滚动子区块决定，不由路由后缀）。
+  // 四段各有锚点后 ①④ 才可能成为当前位置；锚点缺席（如域页占位）回退到两段口径。
   const onScroll = (): void => {
     const container = containerRef.current;
     if (container === null) return;
     const boundary = container.getBoundingClientRect().top + 96;
-    let best: StageKey = 'analysis';
-    const production = document.getElementById('drama-section-produce');
+    let best: StageKey = 'intake';
+    for (const [key, anchor] of STAGE_ANCHORS) {
+      const element = document.getElementById(anchor);
+      if (element !== null && element.getBoundingClientRect().top <= boundary) best = key;
+    }
+    const production = document.getElementById('drama-section-produce-block');
     if (production !== null && production.getBoundingClientRect().top <= boundary) {
-      best = 'planning';
+      if (best === 'intake' || best === 'analysis') best = 'planning';
+    } else if (best === 'planning' || best === 'export') {
+      best = 'analysis';
     }
     setCurrent(best);
   };
@@ -82,13 +100,14 @@ export function DramaShell({
       )}
       <div
         ref={containerRef}
+        data-testid="drama-shell-scroll"
         onScroll={onScroll}
         style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: tokens.space2xl }}
       >
-        <section id="drama-section-analysis" style={{ display: 'flex', flexDirection: 'column' }}>
+        <section id="drama-section-analysis-block" style={{ display: 'flex', flexDirection: 'column' }}>
           {analysis}
         </section>
-        <section id="drama-section-produce" style={{ display: 'flex', flexDirection: 'column' }}>
+        <section id="drama-section-produce-block" style={{ display: 'flex', flexDirection: 'column' }}>
           {produce}
         </section>
       </div>
