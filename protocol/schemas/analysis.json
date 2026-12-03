@@ -111,7 +111,10 @@
           "type": "string"
         },
         "error": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "episodes": {
           "type": "array",

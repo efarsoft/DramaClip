@@ -11,9 +11,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from dramaclip.api.context import AppContext
-from dramaclip.engines.analysis import prescreen as prescreen_engine  # noqa: F401 - 测试经 analysis_api.prescreen_engine 打桩，引用面保留
+from dramaclip.engines.analysis import (
+    prescreen as prescreen_engine,  # noqa: F401 - 测试经 analysis_api.prescreen_engine 打桩，引用面保留
+)
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures
-from dramaclip.engines.semantic import pipeline as semantic_pipeline  # noqa: F401 - 测试经 analysis_api.semantic_pipeline 打桩，引用面保留
+from dramaclip.engines.semantic import (
+    pipeline as semantic_pipeline,  # noqa: F401 - 测试经 analysis_api.semantic_pipeline 打桩，引用面保留
+)
 from dramaclip.flows.analysis import (
     _analysis_semaphore,
     _run_analysis_gated,
@@ -126,21 +130,27 @@ def prescreen(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     cancel_event = threading.Event()
     context.cancel_events[job_id] = cancel_event
     then_analyze = bool(params.get("then_analyze", False))
-    context.executor.submit(
-        context.notifier.tracked(
-            job_id,
-            _run_prescreen,
-            context,
-            job_id,
-            project_id,
-            targets,
-            cancel_event,
-            then_analyze,
-            # then_analyze 移交闭包：start 本体在 api（含闸位/无效项校验），
-            # flows 作业体不反向 import，由这里把入口递进去
-            lambda ids: start(context, {"project_id": project_id, "episode_ids": ids}),
+    try:
+        context.executor.submit(
+            context.notifier.tracked(
+                job_id,
+                _run_prescreen,
+                context,
+                job_id,
+                project_id,
+                targets,
+                cancel_event,
+                then_analyze,
+                # then_analyze 移交闭包：start 本体在 api（含闸位/无效项校验），
+                # flows 作业体不反向 import，由这里把入口递进去
+                lambda ids: start(context, {"project_id": project_id, "episode_ids": ids}),
+            )
         )
-    )
+    except BaseException:
+        context.cancel_events.pop(job_id, None)
+        with contextlib.suppress(Exception):
+            context.job_store.mark_failed(job_id, "预筛任务投递失败")
+        raise
     return {"job_id": job_id}
 
 
@@ -186,6 +196,17 @@ def start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
                 )
     if not targets:
         raise RpcDomainError(_ERR_NO_EPISODES, "没有待分析的集")
+    original_statuses = {
+        str(episode["id"]): (
+            "prescreened"
+            if episode["status"] == "analyzing"
+            and prescreen_repo.get(context.conn, str(episode["id"])) is not None
+            else "pending"
+            if episode["status"] == "analyzing"
+            else str(episode["status"])
+        )
+        for episode in targets
+    }
 
     # 4.2 闸位预占（v0.2.5）：acquire 提到全部副作用之前——饱和拒绝零副作用
     # （不建 job、不标集、不占 cancel_events）。旧时序（先建单标集再 acquire）在
@@ -229,7 +250,11 @@ def start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
                 context.job_store.mark_failed(job_id, "分析任务投递失败")
         for episode in targets:
             with contextlib.suppress(Exception):
-                episodes_repo.set_status(context.conn, str(episode["id"]), "pending")
+                episodes_repo.set_status(
+                    context.conn,
+                    str(episode["id"]),
+                    original_statuses[str(episode["id"])],
+                )
         raise
     return {"job_id": job_id}
 
@@ -442,9 +467,17 @@ def resync_semantic(context: AppContext, params: dict[str, Any]) -> dict[str, An
     job_id = context.job_store.create("semantic", ref_id=episode_id)
     cancel_event = threading.Event()
     context.cancel_events[job_id] = cancel_event
-    context.executor.submit(
-        context.notifier.tracked(job_id, _run_resync, context, job_id, episode_id, cancel_event)
-    )
+    try:
+        context.executor.submit(
+            context.notifier.tracked(
+                job_id, _run_resync, context, job_id, episode_id, cancel_event
+            )
+        )
+    except BaseException:
+        context.cancel_events.pop(job_id, None)
+        with contextlib.suppress(Exception):
+            context.job_store.mark_failed(job_id, "语义重算任务投递失败")
+        raise
     return {"job_id": job_id}
 
 

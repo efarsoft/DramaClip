@@ -118,6 +118,54 @@ def test_result_model_blocks_wrong_type_without_leaking_input(
     assert "extra_forbidden" in caplog.text
 
 
+def test_builtin_jobs_cancel_result_model_rejects_contract_drift() -> None:
+    router = Router()
+    router.register("jobs.cancel", lambda _params: {"job_id": "job-1", "cancelling": "yes"})
+
+    response = router.dispatch(RpcRequest(id=7, method="jobs.cancel"))
+
+    assert response.error is not None
+    assert response.error.code == INTERNAL_ERROR
+
+
+def test_builtin_jobs_clear_finished_result_model_accepts_deleted_count() -> None:
+    router = Router()
+    router.register('jobs.clear_finished', lambda _params: {'deleted': 3})
+
+    response = router.dispatch(RpcRequest(id=71, method='jobs.clear_finished'))
+
+    assert response.error is None
+    assert response.result == {'deleted': 3}
+
+
+def test_builtin_jobs_clear_finished_result_model_rejects_missing_deleted() -> None:
+    router = Router()
+    router.register('jobs.clear_finished', lambda _params: {})
+
+    response = router.dispatch(RpcRequest(id=72, method='jobs.clear_finished'))
+
+    assert response.error is not None
+    assert response.error.code == INTERNAL_ERROR
+
+
+def test_builtin_analysis_status_result_model_accepts_nullable_error() -> None:
+    router = Router()
+    router.register(
+        "analysis.status",
+        lambda _params: {
+            "job_id": "job-1",
+            "status": "running",
+            "progress": 25,
+            "error": None,
+            "episodes": [{"episode_id": "episode-1", "status": "analyzing"}],
+        },
+    )
+
+    response = router.dispatch(RpcRequest(id=8, method="analysis.status"))
+
+    assert response.error is None
+
+
 def test_parse_request_valid_line() -> None:
     request = parse_request('{"jsonrpc":"2.0","id":"a1","method":"system.ping","params":{}}')
     assert request.method == "system.ping"

@@ -92,6 +92,11 @@ class Harness:
         raise AssertionError("任务超时")
 
 
+class _ExplodingExecutor:
+    def submit(self, *_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("pool unavailable")
+
+
 def _seed_project_with_analysis(
     memory_db: sqlite3.Connection, tmp_path: Path, sample_video: Path
 ) -> str:
@@ -340,6 +345,29 @@ def test_outer_handler_failure_also_lands_in_the_log_panel(
         f"异常只进了 jobs 表，日志面板零痕迹：{logged}"
     )
     assert job_id not in harness.context.cancel_events, "cancel_events 未释放"
+
+
+def test_plan_submit_failure_terminates_job_and_clears_cancel_event(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+) -> None:
+    """规划线程池拒绝投递时，任务不能停在 pending，取消句柄必须回收。"""
+    project_id = _seed_project_with_analysis(memory_db, tmp_path, sample_video)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    harness.context.executor = _ExplodingExecutor()
+
+    with pytest.raises(RuntimeError, match="pool unavailable"):
+        narration_api.plan_variants(
+            harness.context,
+            {"project_id": project_id, "modes": ["raw_clip"], "k": 1},
+        )
+
+    jobs = harness.context.job_store.list_recent(limit=10)
+    assert len(jobs) == 1
+    assert jobs[0]["status"] == "failed"
+    assert "投递失败" in str(jobs[0]["error"])
+    assert harness.context.cancel_events == {}
 
 
 # `_variant_plan` 只有一条 0→1.25s 的段，120s 是一档真集长度。回填的越界判据按

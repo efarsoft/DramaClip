@@ -603,7 +603,9 @@ def render_export(
     except Exception as exc:  # noqa: BLE001 - 自检失败不许把已拼好的片拖成失败
         _note_degraded(context, "导出期四项自检", "成绩单留 NULL，可在成片列表重测", exc)
     try:
-        from dramaclip.api.export import _extract_cover  # noqa: PLC0415 - 延迟导入防环
+        from dramaclip.api.export import (  # type: ignore[attr-defined]
+            _extract_cover,  # noqa: PLC0415 - 延迟导入防环
+        )
         _extract_cover(
             context,
             export_id,

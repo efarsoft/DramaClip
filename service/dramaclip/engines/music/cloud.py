@@ -127,8 +127,10 @@ class FunMusicEngine:
             return audio
         # 兼容少数把 audio 放在 output.output 里的返回
         inner = output.get("output")
-        if isinstance(inner, dict) and isinstance(inner.get("audio"), dict):
-            return inner["audio"]
+        if isinstance(inner, dict):
+            nested_audio = inner.get("audio")
+            if isinstance(nested_audio, dict):
+                return nested_audio
         return None
 
     @staticmethod

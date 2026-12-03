@@ -12,12 +12,15 @@ work 的契约：跑完返回**完成话术**（运行器记 info 日志），�
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.infra.jobs import STATUS_RUNNING
+
+logger = logging.getLogger(__name__)
 
 
 def launch_threaded_job(
@@ -69,7 +72,12 @@ def launch_threaded_job(
         if cancellable:
             context.cancel_events.pop(job_id, None)
         if on_settled is not None:
-            on_settled()
+            try:
+                on_settled()
+            except Exception:  # noqa: BLE001 - settled hooks must not change job outcome
+                logger.exception(
+                    '\u4f5c\u4e1a\u7ed3\u7b97\u94a9\u5b50\u5931\u8d25: job_id=%s', job_id
+                )
 
     prefix = thread_prefix or job_type
     threading.Thread(target=_run, daemon=True, name=prefix).start()

@@ -2,7 +2,7 @@
 
 字段对齐 ``protocol/schemas``；``extra="allow"`` 保留协议里的开放字段，
 ``strict=True`` 防止把 ``"1"`` 悄悄转成 ``1``。只列稳定核心域，迁移期
-先覆盖项目/任务/模型/导出/健康五个读接口，后续按域补齐。
+先覆盖项目/任务/模型/导出/健康五个读接口，再逐步纳入高风险写接口和任务状态接口。
 """
 
 from __future__ import annotations
@@ -76,6 +76,26 @@ class JobsGetResult(_WireModel):
     job: JobInfo
 
 
+class JobsCancelResult(_WireModel):
+    job_id: str
+    cancelling: bool
+    reason: str | None = None
+
+
+class AnalysisEpisodeStatus(_WireModel):
+    episode_id: str
+    status: str
+
+
+class AnalysisStatusResult(_WireModel):
+    job_id: str
+    status: str
+    progress: float | int
+    message: str | None = None
+    error: str | None = None
+    episodes: list[AnalysisEpisodeStatus] | None = None
+
+
 class ModelInfo(_WireModel):
     model_id: str
     kind: str
@@ -147,6 +167,8 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "project.get": ProjectGetResult,
     "jobs.list": JobsListResult,
     "jobs.get": JobsGetResult,
+    "jobs.cancel": JobsCancelResult,
+    "analysis.status": AnalysisStatusResult,
     "models.list": ModelsListResult,
     "export.list": ExportListResult,
     "system.health": HealthResult,

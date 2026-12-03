@@ -14,6 +14,11 @@ from dramaclip.api import tools as tools_api
 from dramaclip.engines.analysis.models import AsrSegment, OcrSegment
 
 
+class _ExplodingExecutor:
+    def submit(self, *_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("pool unavailable")
+
+
 @pytest.fixture()
 def context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     conn = sqlite3.connect(":memory:")
@@ -106,6 +111,38 @@ def test_extract_job_runs_and_persists_artifacts(
     assert payload is not None and payload["text"].startswith("皇后变卖首饰")
     assert (Path(payload["txt_path"])).is_file()
     assert "-->" in (Path(payload["srt_path"])).read_text(encoding="utf-8")
+
+
+def test_extract_submit_failure_marks_job_failed_and_clears_cancel_event(
+    context: SimpleNamespace, tmp_path: Path
+) -> None:
+    video = tmp_path / "ep1.mp4"
+    video.write_bytes(b"x")
+    context.executor = _ExplodingExecutor()
+
+    with pytest.raises(RuntimeError, match="pool unavailable"):
+        tools_api.extract_start(context, {"video_path": str(video)})
+
+    job = context.job_store.get("j1")
+    assert job is not None and job["status"] == "failed"
+    assert "投递失败" in str(job["error"])
+    assert context.cancel_events == {}
+
+
+def test_asr_submit_failure_marks_job_failed_and_clears_cancel_event(
+    context: SimpleNamespace, tmp_path: Path
+) -> None:
+    audio = tmp_path / "voice.mp3"
+    audio.write_bytes(b"x")
+    context.executor = _ExplodingExecutor()
+
+    with pytest.raises(RuntimeError, match="pool unavailable"):
+        tools_api.asr_start(context, {"media_path": str(audio)})
+
+    job = context.job_store.get("j1")
+    assert job is not None and job["status"] == "failed"
+    assert "投递失败" in str(job["error"])
+    assert context.cancel_events == {}
 
 
 def test_extract_start_rejects_missing_video(context: SimpleNamespace) -> None:

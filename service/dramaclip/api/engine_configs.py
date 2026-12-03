@@ -318,6 +318,7 @@ def _test_asr(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:
         }
     started = time.monotonic()
     try:
+        engine: OpenaiCompatAsrEngine | DashscopeCloudAsrEngine
         if engine_name == "openai_compat_asr":
             engine = OpenaiCompatAsrEngine(
                 api_key=api_key, model=model, base_url=base_url

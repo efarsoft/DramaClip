@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 from collections.abc import Callable
@@ -334,22 +335,28 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
     )
     cancel_event = threading.Event()
     context.cancel_events[job_id] = cancel_event
-    context.executor.submit(
-        context.notifier.tracked(
-            job_id,
-            _run_plan_variants,
-            context,
-            job_id,
-            project_id,
-            done_episodes,
-            modes,
-            k,
-            excluded_angles,
-            bool(exclude_plan_ids),
-            cancel_event,
-            promo_task,
+    try:
+        context.executor.submit(
+            context.notifier.tracked(
+                job_id,
+                _run_plan_variants,
+                context,
+                job_id,
+                project_id,
+                done_episodes,
+                modes,
+                k,
+                excluded_angles,
+                bool(exclude_plan_ids),
+                cancel_event,
+                promo_task,
+            )
         )
-    )
+    except BaseException as exc:
+        context.cancel_events.pop(job_id, None)
+        with contextlib.suppress(Exception):
+            context.job_store.mark_failed(job_id, f"规划任务投递失败: {exc}")
+        raise
     return {"job_id": job_id, "k": k, "batch_id": job_id}
 
 

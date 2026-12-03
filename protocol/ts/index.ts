@@ -231,7 +231,7 @@ export interface AnalysisJobStatus {
   readonly status: string;
   readonly progress: number;
   readonly message?: string;
-  readonly error?: string;
+  readonly error?: string | null;
   readonly episodes?: ReadonlyArray<{ episode_id: string; status: string }>;
 }
 

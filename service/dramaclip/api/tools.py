@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -65,14 +66,28 @@ def _is_audio(media_path: Path) -> bool:
     return media_path.suffix.lower() in _AUDIO_EXTS
 
 
+def _submit_tool_job(
+    context: AppContext,
+    job_id: str,
+    media_path: Path,
+) -> None:
+    try:
+        context.executor.submit(
+            context.notifier.tracked(job_id, _run_extract, context, job_id, media_path)
+        )
+    except BaseException as exc:
+        context.cancel_events.pop(job_id, None)
+        with contextlib.suppress(Exception):
+            context.job_store.mark_failed(job_id, f"工具任务投递失败: {exc}")
+        raise
+
+
 def extract_start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     """对任意视频文件跑「ASR + 硬字幕 OCR → 融合」提取文案（异步作业）。"""
     media_path = _assert_media(params)
     job_id = context.job_store.create(_EXTRACT_JOB_TYPE, ref_id=str(media_path))
     context.cancel_events[job_id] = threading.Event()
-    context.executor.submit(
-        context.notifier.tracked(job_id, _run_extract, context, job_id, media_path)
-    )
+    _submit_tool_job(context, job_id, media_path)
     return {"job_id": job_id}
 
 
@@ -86,9 +101,7 @@ def asr_start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         )
     job_id = context.job_store.create(_ASR_JOB_TYPE, ref_id=str(media_path))
     context.cancel_events[job_id] = threading.Event()
-    context.executor.submit(
-        context.notifier.tracked(job_id, _run_extract, context, job_id, media_path)
-    )
+    _submit_tool_job(context, job_id, media_path)
     return {"job_id": job_id}
 
 

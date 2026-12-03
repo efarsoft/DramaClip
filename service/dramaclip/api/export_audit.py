@@ -258,7 +258,9 @@ def _probe_silence_quality(
     不检查。探测自身失败不挡已成功的导出，但**必须留痕**（P1-7）：「通过」和
     「根本没查」不许在账面上无法区分。
     """
-    from dramaclip.engines.narration.mode_vocab import _NO_TTS_MODES  # noqa: PLC0415 - 保持调用点形状
+    from dramaclip.engines.narration.mode_vocab import (
+        _NO_TTS_MODES,  # noqa: PLC0415 - 保持调用点形状
+    )
 
     if narration_mode in _NO_TTS_MODES:
         return

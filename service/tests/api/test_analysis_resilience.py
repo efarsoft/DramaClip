@@ -21,7 +21,9 @@ from dramaclip.engines.analysis import pipeline as analysis_pipeline
 from dramaclip.flows import analysis as flows_analysis
 from dramaclip.flows import analysis_job as analysis_job
 from dramaclip.infra import jobs as jobs_mod
+from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
+from dramaclip.infra.storage.repos import prescreen as prescreen_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import RpcDomainError
@@ -231,11 +233,22 @@ def test_start_capacity_reject_is_zero_side_effect(
 def test_start_submit_failure_releases_gate_and_terminates_job(
     memory_db: sqlite3.Connection, tmp_path: Path
 ) -> None:
-    """acquire→submit 之间投递失败：闸位归还 + job 终态化 + 集回 pending。
+    """acquire→submit 之间投递失败：闸位归还 + job 终态化 + 集恢复入队前状态。
 
     任何一步漏了都会留僵尸：少一槽=后续全 -32206，活 job=后续全 -32205。
     """
-    project_id, _episodes = _project_with_episodes(memory_db, tmp_path)
+    project_id, episodes = _project_with_episodes(memory_db, tmp_path)
+    episodes_repo.set_status(memory_db, str(episodes[0]["id"]), "prescreened")
+    prescreen_repo.upsert(
+        memory_db,
+        str(episodes[0]["id"]),
+        audio_peak_density=0.1,
+        scene_cut_density=0.2,
+        voice_activity_ratio=0.3,
+        motion_intensity=0.4,
+        prescreen_score=50.0,
+        recommended=False,
+    )
     context = _context(memory_db, tmp_path)
     context.executor = _ExplodingExecutor()
     with pytest.raises(RuntimeError, match="pool unavailable"):
@@ -248,7 +261,88 @@ def test_start_submit_failure_releases_gate_and_terminates_job(
     # job 已终态化：不再被单飞守卫当成活任务，同项目可重新 start
     jobs = context.job_store.list_recent(limit=10)
     assert [str(job["status"]) for job in jobs] == ["failed"]
-    assert _statuses(memory_db, project_id) == ["pending", "pending"]
+    assert _statuses(memory_db, project_id) == ["prescreened", "pending"]
+    assert context.cancel_events == {}
+
+
+def test_start_submit_failure_recovers_stale_analyzing_episode(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """接管崩溃残留的 analyzing 集后再次投递失败，不得把残留状态原样保留。"""
+    project_id, episodes = _project_with_episodes(memory_db, tmp_path, count=1)
+    episode_id = str(episodes[0]["id"])
+    episodes_repo.set_status(memory_db, episode_id, "analyzing")
+    prescreen_repo.upsert(
+        memory_db,
+        episode_id,
+        audio_peak_density=0.1,
+        scene_cut_density=0.2,
+        voice_activity_ratio=0.3,
+        motion_intensity=0.4,
+        prescreen_score=50.0,
+        recommended=False,
+    )
+    context = _context(memory_db, tmp_path)
+    context.executor = _ExplodingExecutor()
+
+    with pytest.raises(RuntimeError, match="pool unavailable"):
+        analysis_api.start(context, {"project_id": project_id})
+
+    assert episodes_repo.get(memory_db, episode_id)["status"] == "prescreened"
+
+
+def test_prescreen_submit_failure_terminates_job_and_keeps_episode_state(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """预筛投递失败不留下 pending job，也不抹掉既有 prescreened 状态。"""
+    project_id, episodes = _project_with_episodes(memory_db, tmp_path, count=1)
+    episode_id = str(episodes[0]["id"])
+    episodes_repo.set_status(memory_db, episode_id, "prescreened")
+    prescreen_repo.upsert(
+        memory_db,
+        episode_id,
+        audio_peak_density=0.1,
+        scene_cut_density=0.2,
+        voice_activity_ratio=0.3,
+        motion_intensity=0.4,
+        prescreen_score=50.0,
+        recommended=False,
+    )
+    context = _context(memory_db, tmp_path)
+    context.executor = _ExplodingExecutor()
+
+    with pytest.raises(RuntimeError, match="pool unavailable"):
+        analysis_api.prescreen(context, {"project_id": project_id})
+
+    jobs = context.job_store.list_recent(limit=10)
+    assert [str(job["status"]) for job in jobs] == ["failed"]
+    assert episodes_repo.get(memory_db, episode_id)["status"] == "prescreened"
+    assert context.cancel_events == {}
+
+
+def test_resync_submit_failure_terminates_job_and_clears_cancel_event(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """语义重算投递失败也必须收口 jobs 与 cancel_events。"""
+    project_id, episodes = _project_with_episodes(memory_db, tmp_path, count=1)
+    episode_id = str(episodes[0]["id"])
+    analysis_repo.upsert(
+        memory_db,
+        episode_id,
+        asr_segments="[]",
+        scene_data="[]",
+        audio_features="{}",
+    )
+    context = _context(memory_db, tmp_path)
+    context.executor = _ExplodingExecutor()
+
+    with pytest.raises(RuntimeError, match="pool unavailable"):
+        analysis_api.resync_semantic(
+            context, {"project_id": project_id, "episode_id": episode_id}
+        )
+
+    jobs = context.job_store.list_recent(limit=10)
+    assert [str(job["status"]) for job in jobs] == ["failed"]
     assert context.cancel_events == {}
 
 

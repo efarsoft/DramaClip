@@ -680,6 +680,11 @@ def _rpc(harness: SimpleNamespace, method: str, params: dict[str, Any]) -> Any:
     return response.result
 
 
+class _ExplodingExecutor:
+    def submit(self, *_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("pool unavailable")
+
+
 def _seed_completed_work(
     memory_db: sqlite3.Connection, tmp_path: Path, sample_video: Path
 ) -> str:
@@ -741,6 +746,23 @@ def test_selfcheck_batch_skips_rows_without_file(
     harness.context.executor.shutdown(wait=True)
     row = exports_repo.get(memory_db, export_id)
     assert row is not None and row["selfcheck"] is None
+
+
+def test_selfcheck_submit_failure_marks_job_failed(
+    memory_db: sqlite3.Connection, tmp_path: Path, sample_video: Path
+) -> None:
+    """自检任务投递失败不留下 pending job。"""
+    harness = _harness(memory_db, tmp_path)
+    harness.context.executor = _ExplodingExecutor()
+    _seed_completed_work(memory_db, tmp_path, sample_video)
+
+    with pytest.raises(RuntimeError, match="pool unavailable"):
+        export_api.selfcheck_batch(harness.context, {})
+
+    jobs = harness.context.job_store.list_recent(limit=10)
+    assert len(jobs) == 1
+    assert jobs[0]["status"] == "failed"
+    assert "投递失败" in str(jobs[0]["error"])
 
 
 # ---- list_works：解码透传 + 自检筛选（#30） ----

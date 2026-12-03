@@ -146,6 +146,30 @@ def test_on_settled_runs_after_terminal(context: _Context) -> None:
     assert runs == ["ok", "bad"]
 
 
+def test_on_settled_failure_does_not_escape_watcher(
+    context: _Context, caplog: pytest.LogCaptureFixture
+) -> None:
+    """结算钩子失败不能让 watcher 线程带着未处理异常退出。"""
+    def broken_settled() -> None:
+        raise RuntimeError("缓存失效失败")
+
+    with caplog.at_level("ERROR", logger="dramaclip.api.job_runner"):
+        job_id = launch_threaded_job(
+            context,  # type: ignore[arg-type]
+            job_type="probe",
+            ref_id="r-hook-error",
+            thread_prefix="jr-hook-error",
+            work=lambda _j, _c: "好了",
+            on_settled=broken_settled,
+        )
+        _drain("jr-hook-error")
+
+    assert context.job_store.get(job_id)["status"] == "completed"
+    assert job_id not in context.cancel_events
+    assert "作业结算钩子失败" in caplog.text
+    assert "缓存失效失败" in caplog.text
+
+
 def _raise(_job_id: str, _cancel: threading.Event) -> str:
     raise RuntimeError("不行")
 
@@ -168,3 +192,21 @@ def test_cancel_event_reaches_work(context: _Context) -> None:
     )
     _drain("jr-cancel")
     assert seen[job_id] is True
+
+
+def test_success_wins_when_work_ignores_cancel_request(context: _Context) -> None:
+    """取消事件只是请求；work 已成功返回时 watcher 不应改写为 cancelled。"""
+    def work(job_id: str, cancel: threading.Event) -> None:
+        cancel.set()
+        assert context.cancel_events[job_id] is cancel
+
+    job_id = launch_threaded_job(
+        context,  # type: ignore[arg-type]
+        job_type="probe",
+        ref_id="r-cancel-after-work",
+        thread_prefix="jr-cancel-after-work",
+        work=work,
+    )
+    _drain("jr-cancel-after-work")
+
+    assert context.job_store.get(job_id)["status"] == "completed"

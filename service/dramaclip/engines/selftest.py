@@ -159,7 +159,7 @@ def run_asr_cloud(api_key: str, model: str, base_url: str = "") -> dict[str, Any
     try:
         # 构造也在自检范围内（云端构造不拦 Key，失败在调用期如实呈现）
         if cloud_engine_for_endpoint(base_url) == "openai_compat_asr":
-            engine = OpenaiCompatAsrEngine(
+            engine: OpenaiCompatAsrEngine | DashscopeCloudAsrEngine = OpenaiCompatAsrEngine(
                 api_key=api_key, model=model, base_url=base_url
             )
         else:
