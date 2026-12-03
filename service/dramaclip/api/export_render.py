@@ -16,31 +16,23 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.api.export_audit import (
     _audit_duration,
-    _clock_audit,
     _emit_note,
     _log_clock_audit,
     _note_degraded,
     _probe_silence_quality,
 )
-from dramaclip.api.export_covers import (
-    SubtitleCover,
-    _cover_title,
-    _dialogue_ass_lines,
-    _subtitle_cover,
-    crop_dialogue_lines,
-)
+from dramaclip.api.export_covers import _cover_title
 from dramaclip.api.render_inputs import (
     ExportRun,
-    _narration_lines,
     _output_size,
     _write_film_map,
     tts_audio_by_segment,
 )
+from dramaclip.api.subtitle_prepare import SubtitlePreparer
 from dramaclip.api.voice_prep import (  # noqa: F401 - re-export 供 api/export.py 打桩直呼
     _VOICE_NEEDED_ENGINES as _VOICE_NEEDED_ENGINES,
 )
@@ -56,7 +48,6 @@ from dramaclip.api.voice_prep import (
 from dramaclip.api.voice_prep import (
     _needs_voice as _needs_voice,
 )
-from dramaclip.engines.analysis.models import SpeechZone
 from dramaclip.engines.bgm import library as bgm_library
 from dramaclip.engines.bgm import selector as bgm_selector
 from dramaclip.engines.exporter import (
@@ -68,8 +59,6 @@ from dramaclip.engines.exporter import (
 )
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic import llm_budget
-from dramaclip.engines.subtitle import presets as subtitle_presets
-from dramaclip.engines.subtitle.ass_generator import Canvas, build_ass, line_char_cap
 from dramaclip.engines.subtitle.srt import SrtCue, format_srt
 from dramaclip.infra import compute, config
 from dramaclip.infra.ffmpeg import probe
@@ -200,59 +189,7 @@ def render_export(
         str(ep["id"]): str(ep["source_path"])
         for ep in episodes_repo.list_by_project(context.conn, project_id)
     }
-    # 台词保护区的库内兜底源：分析层 asr_segments 按集预取一次。
-    # 优先级在编码器里判：源视频同名 .srt（人工校对过的手工字幕）优先，
-    # 该文件不存在时才回退用这里预取的 ASR 区（见 encoder.export_plan 的 zones_cache）
-    dialogue_zones: dict[str, list[SpeechZone]] = {}
-    # 原声段台词字幕的源（批次二）：同一份 asr_segments JSON 的**原始 dict** 视图，
-    # 带 text/words（SpeechZone 只有 start/end，是 jitter 保护区的最小形状，不改它）。
-    dialogue_items: dict[str, list[dict[str, Any]]] = {}
-    subtitle_bands: dict[str, tuple[float, float]] = {}
-    # 行级擦除矩形（2026-10-07 业主追加：只擦检测到的文字行，不擦整带）
-    subtitle_line_rects: dict[str, list[tuple[float, float]]] = {}
-    # 台词驻留窗（2026-10-09 业主追加：擦除只在有字的那几秒挂）：episode_id → 源绝对秒
-    subtitle_erase_windows: dict[str, list[tuple[float, float]]] = {}
-    for segment in plan_data.timeline:
-        episode_id = segment.episode_id
-        if episode_id in dialogue_zones:
-            continue
-        record = analysis_repo.get(context.conn, episode_id)
-        if record is None:
-            continue
-        cover = _subtitle_cover(record)
-        if cover.band is not None:
-            subtitle_bands[episode_id] = cover.band
-        if cover.line_rects:
-            subtitle_line_rects[episode_id] = list(cover.line_rects)
-        if cover.dwell_windows:
-            subtitle_erase_windows[episode_id] = list(cover.dwell_windows)
-        if not record["asr_segments"]:
-            continue
-        try:
-            raw_items = json.loads(record["asr_segments"])
-        except (TypeError, json.JSONDecodeError):
-            continue
-        zones = [
-            SpeechZone(start=float(item["start"]), end=float(item["end"]))
-            for item in raw_items
-            if isinstance(item, dict)
-            and float(item.get("end", 0)) > float(item.get("start", 0))
-        ]
-        if zones:
-            dialogue_zones[episode_id] = zones
-        items = [
-            item
-            for item in raw_items
-            if isinstance(item, dict)
-            and isinstance(item.get("start"), (int, float))
-            and isinstance(item.get("end"), (int, float))
-            and float(item["end"]) > float(item["start"])
-        ]
-        if items:
-            dialogue_items[episode_id] = items
-
     tts_segments = tts_audio_by_segment(plan_data)
-    preset = subtitle_presets.get_preset(context.settings.get("subtitle.default_preset"))
     # 字幕烧录开关（subtitle.burn，默认开）：关=成片不含生成的台词/旁白字幕；
     # 原声窗的原片台词字幕（provider）不归它管，照常烧。
     burn_narration = config.get_bool(context.settings, "subtitle.burn")
@@ -260,90 +197,7 @@ def render_export(
     # ASS 的 PlayRes/字号/拆行上限与编码器 out_size 必须同一画布——两边各算一份
     # 就是「字幕超出屏幕」的新产房。
     out_size = encoder.resolve_canvas(episode_paths, _output_size(context.settings))
-    ass_canvas = Canvas(*out_size)
-
-    def cover_rect(episode_id: str) -> tuple[float, float] | None:
-        """压位定位的目标矩形（并集口径的唯一实现处见 `SubtitleCover.cover_rect`）。"""
-        return SubtitleCover(
-            band=subtitle_bands.get(episode_id),
-            line_rects=tuple(subtitle_line_rects.get(episode_id) or ()),
-        ).cover_rect
-
-    # 台词时钟对账（立案④）：逐段记 (烧录行数, 可对照行数, 零重叠行数)，出片后汇总一条明账。
-    clock_stats: list[tuple[int, int, int]] = []
-    # 逐段收下的**段内相对**字幕行，出片后按 Phase B 实测偏移搬到成片刻度（H1）
-    burned_lines: dict[int, list[tuple[float, float, str]]] = {}
-
-    def burn_subtitle(segment_index: int, text: str, duration_s: float) -> str:
-        """生成段级 ass 文件并返回路径（相对时间轴 0→duration）。
-
-        长文案拆成多行字幕——整段一行会溢出画面。行时间有词界 cue 就跟实际念出的
-        字走，没有就按字数比例分配；亮不够的行延到读得过来为止。
-        每行几个字的上限问预设要（`line_char_cap`）：字号 64 与字号 96 能塞进同一幅
-        1080 宽的画框的字数不是一回事，写死一个数的话大字号预设会「拆了，但每条照样放
-        不下」，真机烧出来整行向两侧溢出、首尾被画框切掉（实测）。
-        """
-        ass_dir = context.work_dir / "export" / export_id
-        ass_dir.mkdir(parents=True, exist_ok=True)
-        ass_path = ass_dir / f"seg_{segment_index:03d}.ass"
-        cap = line_char_cap(preset, ass_canvas)
-        # 词界 cue 优先（T1 字幕批）：段落配音旁有 .cues.json（edge stream 词界）
-        # 时按真实词时切行；无 cue（indextts2/kokoro 等引擎）回退按字数比例。
-        lines = _narration_lines(plan_data, segment_index, text, cap, duration_s)
-
-        burned_lines[segment_index] = [
-            (float(line["start"]), float(line["end"]), str(line["text"])) for line in lines
-        ]
-        ass_path.write_text(
-            build_ass(
-                lines,
-                preset,
-                source_band=cover_rect(
-                    plan_data.timeline[segment_index].episode_id
-                    if 0 <= segment_index < len(plan_data.timeline)
-                    else ""
-                ),
-                play_res=out_size,
-            ),
-            encoding="utf-8",
-        )
-        return str(ass_path)
-
-    def dialogue_subtitle(segment_index: int, win_start: float, win_end: float) -> str | None:
-        """原声段台词字幕（批次二·方案 B 的回调实现）：ASR 句按实际切割窗口做词级
-        裁剪，写成段级 ass（相对时间轴 0→窗口长），窗口内没台词返回 None（不烧）。
-
-        窗口是 encoder 传的 **safe_times 之后的真实切点**：抖动挪过的段，按声明
-        start/end 预生成的字幕会整体错位，所以裁剪必须在这里做、拿这个窗口做。
-        """
-        if not (0 <= segment_index < len(plan_data.timeline)):
-            return None
-        episode_id = plan_data.timeline[segment_index].episode_id
-        items = dialogue_items.get(episode_id) or []
-        cropped = crop_dialogue_lines(items, win_start, win_end)
-        if not cropped:
-            return None
-        cap = line_char_cap(preset, ass_canvas)
-        lines: list[dict[str, Any]] = []
-        for item in cropped:
-            lines.extend(_dialogue_ass_lines(item, cap))
-        if not lines:
-            return None
-        burned_lines[segment_index] = [
-            (float(line["start"]), float(line["end"]), str(line["text"])) for line in lines
-        ]
-        ass_dir = context.work_dir / "export" / export_id
-        ass_dir.mkdir(parents=True, exist_ok=True)
-        ass_path = ass_dir / f"seg_{segment_index:03d}.ass"
-        ass_path.write_text(
-            build_ass(lines, preset, source_band=cover_rect(episode_id), play_res=out_size),
-            encoding="utf-8",
-        )
-        checked, stray = _clock_audit(
-            cropped, win_start, subtitle_erase_windows.get(episode_id) or []
-        )
-        clock_stats.append((len(cropped), checked, stray))
-        return str(ass_path)
+    subtitle_prep = SubtitlePreparer(context, plan_data, export_id, out_size)
 
     # 输出编码：auto=硬编探测（黑帧实编验证，NVENC/QSV/VT 按平台候选），失败/关闭回退 libx264
     codec_setting = str(context.settings.get("export.encoder", "auto") or "auto").lower()
@@ -372,17 +226,17 @@ def render_export(
             cancel=cancel_event,
             on_progress=report,
             subtitle_burner=(
-                burn_subtitle
+                subtitle_prep.burn_subtitle
                 if plan_data.mode != "raw_clip" and burn_narration
                 else None
             ),
             original_subtitle_provider=(
-                dialogue_subtitle if plan_data.mode != "raw_clip" else None
+                subtitle_prep.dialogue_subtitle if plan_data.mode != "raw_clip" else None
             ),
-            dialogue_zones=dialogue_zones,
-            subtitle_bands=subtitle_bands,
-            subtitle_erase_rects=subtitle_line_rects,
-            subtitle_erase_windows=subtitle_erase_windows,
+            dialogue_zones=subtitle_prep.dialogue_zones,
+            subtitle_bands=subtitle_prep.subtitle_bands,
+            subtitle_erase_rects=subtitle_prep.subtitle_line_rects,
+            subtitle_erase_windows=subtitle_prep.subtitle_erase_windows,
             out_size=out_size,
             loudness_target=loudness.LoudnessTarget.from_settings(context.settings),
             # AI 生成标注（业主裁决 2026-10-15：用户开关、默认关闭；键名由 ai_label 模块单持）
@@ -410,11 +264,11 @@ def render_export(
     exports_repo.set_compute(context.conn, export_id, receipt)
     if job_id is not None:
         context.job_store.set_compute(job_id, receipt)
-    _log_clock_audit(context, clock_stats)
+    _log_clock_audit(context, subtitle_prep.clock_stats)
     exports_repo.mark_completed(context.conn, export_id, str(out_path))
     film_map = list(offsets_emitted[-1]) if offsets_emitted else None
     _write_film_srt(
-        context, out_path, burned_lines,
+        context, out_path, subtitle_prep.burned_lines,
         {int(rec["seq"]): float(rec["film_start"]) for rec in film_map}
         if film_map
         else None,
