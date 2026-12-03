@@ -290,6 +290,52 @@ def test_connect_readonly_opens_the_requested_file_when_the_path_has_uri_delimit
     assert list(tmp_path.iterdir()) == [data_dir], "在数据目录之外留下了游离文件"
 
 
+def test_shared_readonly_cursor_survives_concurrent_execute(tmp_path: Path) -> None:
+    """查询池多个 worker 共用只读连接：execute/fetchone 之间不得被别的查询重置。"""
+    db_file = tmp_path / "data.db"
+    writer = db.connect(db_file)
+    writer.execute("CREATE TABLE t (tag TEXT, v INTEGER)")
+    writer.execute("INSERT INTO t VALUES ('target', 42)")
+    writer.commit()
+    writer.close()
+
+    reader = db.connect_readonly(db_file)
+    errors: list[BaseException] = []
+    start = threading.Event()
+
+    def _reader() -> None:
+        start.wait()
+        try:
+            for _ in range(1000):
+                cursor = reader.execute("SELECT v FROM t WHERE tag='target'")
+                # 故意在 execute 与 fetchone 之间让别的查询插进来。
+                threading.Event().wait(0.0)
+                row = cursor.fetchone()
+                assert row is not None, "只读游标被并发查询重置"
+                assert row[0] == 42, f"读到别人的行: {row}"
+        except BaseException as exc:  # noqa: BLE001 - 诊断
+            errors.append(exc)
+
+    def _noise() -> None:
+        start.wait()
+        try:
+            for _ in range(2000):
+                reader.execute("SELECT COUNT(*) FROM t").fetchone()
+        except BaseException as exc:  # noqa: BLE001 - 诊断
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_reader)] + [
+        threading.Thread(target=_noise) for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    start.set()
+    for thread in threads:
+        thread.join(timeout=30)
+    reader.close()
+    assert errors == [], f"只读连接并发下结果集错乱: {errors[:3]}"
+
+
 def test_settings_roundtrip(memory_db: sqlite3.Connection) -> None:
     assert settings_repo.get_all(memory_db) == {}
     settings_repo.set_value(memory_db, "llm.model", "qwen-plus")

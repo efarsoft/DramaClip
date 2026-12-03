@@ -28,7 +28,30 @@ class DatabaseWriterTimeout(sqlite3.OperationalError):
 
 
 class ReadonlyConnection(sqlite3.Connection):
-    """只读连接的薄子类：只为能挂密钥 codec（裸 Connection 没有 __dict__）。"""
+    """只读连接：挂密钥 codec，并把共享连接上的调用与游标消费串行化物化。
+
+    查询池有多个 worker，却共用这一条只读连接。裸连接上
+    ``execute(...).fetchone()`` 是两步，另一 worker 的 execute 会把本线程还没
+    读完的游标重置——读到 None 或别人的行，表现成「任务不存在」。
+    这里只锁单条调用，不参与主连接的写归属；写连接在另一条连接上，读不会被
+    长写事务的 ``_call_lock`` 挡住。
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._call_lock = threading.Lock()
+
+    def execute(self, sql: str, parameters: Any = ()) -> Any:
+        with self._call_lock:
+            return _ResultCursor(super().execute(sql, parameters))
+
+    def executescript(self, sql_script: str) -> sqlite3.Cursor:
+        with self._call_lock:
+            return super().executescript(sql_script)
+
+    def close(self) -> None:
+        with self._call_lock:
+            super().close()
 
 
 class _ResultCursor:
@@ -235,7 +258,8 @@ def connect_readonly(db_file: Path) -> sqlite3.Connection:
     SerializedConnection 的 _call_lock——轻量查询永不被写事务卡住。
 
     与 connect() 的差异：
-    - 裸 sqlite3.Connection（无 SerializedConnection 包装）——读不需要串行化
+    - 不参与写归属，也不与主连接的 ``_call_lock`` 共享锁；
+    - 只读连接内部仍对单次调用加锁并物化游标——查询池多 worker 共用一条连接；
     - URI 模式 readonly=True：驱动层保证不会意外写入
     - 不需要 busy_timeout：WAL 读不碰写锁
     """
