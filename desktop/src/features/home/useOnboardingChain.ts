@@ -148,7 +148,7 @@ export function useOnboardingChain(onChanged: () => void): OnboardingChain {
         settle({ kind: 'error', problem: errorText(error, '一键装齐失败：服务端未给出原因') });
       }
     },
-    [isCancelled, settle, onChanged],
+    [isCancelled, onChanged, settle, waitForModel],
   );
 
   const startRecommended = useCallback((): void => {

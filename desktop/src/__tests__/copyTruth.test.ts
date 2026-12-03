@@ -94,7 +94,19 @@ const DATA_BOUNDARY_BANNED: readonly Phrase[] = [
 ];
 
 /** 第三方产物与只读封存目录不进任何扫描面。 */
-const SKIP_DIRS = ['__pycache__', 'node_modules', '.venv', 'build', 'dist'];
+const SKIP_DIRS = [
+  '__pycache__',
+  '.git',
+  '.mypy_cache',
+  '.pytest_cache',
+  '.ruff_cache',
+  '.tmp-gate',
+  '.tox',
+  '.venv',
+  'build',
+  'dist',
+  'node_modules',
+];
 
 function walkTree(dir: string, exts: readonly string[], extraSkip: readonly string[]): string[] {
   const out: string[] = [];

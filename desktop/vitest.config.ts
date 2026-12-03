@@ -5,6 +5,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
+    setupFiles: ['./src/testSetup.ts'],
     // 网络类测试文件头部用 `// @vitest-environment node` 切换
     include: ['src/**/*.test.{ts,tsx}', 'main/**/*.test.ts'],
     /** 限到 4 是实测值：默认并发（≈核数−1）会让每个文件第一个重渲染用例越过

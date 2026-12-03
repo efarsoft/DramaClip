@@ -37,7 +37,7 @@ async function awaitReroll(
         failure:
           job.status === 'completed'
             ? ''
-            : reasonOr(job.error, reasonOr(job.message, `重掷作业${job.status}`)),
+            : reasonOr(job.error ?? undefined, reasonOr(job.message, `重掷作业${job.status}`)),
       };
     }
     await sleep(POLL_INTERVAL_MS);

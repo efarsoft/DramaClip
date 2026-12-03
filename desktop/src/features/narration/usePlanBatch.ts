@@ -87,7 +87,7 @@ async function pollPlanJob(jobId: string, batch: string, ports: PlanPollPorts): 
     ports.plans(await narrationApi.listPlans(ports.projectId, batch));
     if (job.status === 'completed' || job.status === 'cancelled') return;
     if (isTerminal(job.status)) {
-      ports.fail(reasonOr(job.error, reasonOr(job.message, `规划作业${job.status}`)));
+      ports.fail(reasonOr(job.error ?? undefined, reasonOr(job.message, `规划作业${job.status}`)));
       return;
     }
     await sleep(POLL_INTERVAL_MS);
