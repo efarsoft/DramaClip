@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
-import os
 import random
 import subprocess  # noqa: F401, S404 - 测试经 encoder.subprocess 打桩 run；film_assembly 实际使用
 import threading
@@ -24,7 +23,6 @@ from typing import Any
 
 from dramaclip.engines.analysis.models import SpeechZone
 from dramaclip.engines.dedup import jitter
-from dramaclip.engines.dedup import params as dedup_params
 from dramaclip.engines.exporter import ai_label, aigc_metadata, drama_name_layer, loudness
 
 # 测试桩兼容：subprocess 模块对象共享，patch encoder.subprocess.run 对 film_assembly 同效
@@ -96,8 +94,7 @@ from dramaclip.engines.exporter.signatures import (
     _zones_fingerprint as _zones_fingerprint,
 )
 from dramaclip.engines.narration.models import PlanData
-from dramaclip.engines.subtitle import caption_font
-from dramaclip.infra import compute, config
+from dramaclip.infra import compute
 from dramaclip.infra.ffmpeg import probe as ffprobe_mod  # noqa: F401 - 测试桩经 encoder.ffprobe_mod.probe 打桩
 from dramaclip.infra.ffmpeg import runner
 
@@ -106,125 +103,33 @@ from dramaclip.infra.ffmpeg.probe import probe
 
 _LOGGER = logging.getLogger(__name__)
 
-# 画幅数值不在这里定义（docs/04 §5.2）：源是 infra.config，settings 默认值读的是同一个常量。
-_DEFAULT_OUT_SIZE = (config.EXPORT_WIDTH, config.EXPORT_HEIGHT)
-
-# 段级真峰天花板（dBFS）：每段交付音频过这道限幅，混音与原声直通两分支都算。
-# 演进 -3.0 → -9.0（2026-09-12）：_audio_format_filter 强制 stereo 改变 AAC 编码
-# 模式后采样间过冲变大，-3.0 不再成立；-9.0 实测各分支段真峰稳在 0 dBTP 之下。
-# 边界：进仓已削平的源限得住电平但压不回过冲（削得越深漏得越多），出口保证仍由
-# Phase C 真峰门限+有界重试负责（loudness.py）。对照实验记录见本文件的 git 历史。
-_SEGMENT_PEAK_CEILING_DBFS = -9.0
-
-# 段级音频格式逐字统一（48k/stereo，挂在音频链头一级）：amix 会把 mono 旁白与
-# stereo 原声协商成 mono 下混，布局换点还会让 ebur128 出两块 Summary 且响度读数
-# 不复现（实测整片漂 ~1.2 LU）。aformat 挂头+限幅器收尾是三方案实测最优（挂尾
-# 段真峰高 0.4 dB 破 0）；音量常量被真机门禁按名字读，只在此定义一次。
-_SEGMENT_CHANNEL_LAYOUT = "stereo"
-
-# BGM 床（C 项接线 → 批3 听感治理升级）：床目标响度、回退音量与尾淡出。
-# 床目标 −28 LUFS 的锚：干音契约 −13 LUFS（level_fix 参考带）再低 15 LU——床是
-# 连续情绪层不抢人声；固定 0.15 时代曲目 master 实测 −9~−14 LUFS、线性增益
-# −16.5 dB 落床 −25~−30 LUFS，取其中位为锚（改这两个数要重听，别挑）。
-# 循环接长：多副本 acrossfade 替代 stream_loop 硬循环——非无缝曲目在循环点的
-# 咔哒消除；曲目过短或副本数超帽（超长片×超短曲）回退硬循环。
-_BGM_LOOP_XFADE_S = 0.5
-_BGM_LOOP_MAX_COPIES = 8
-# 人声躲床：成片混音做 sidechain 触发压床（旁白/原声对白开口床自动退让），
-# 与 _SIDECHAIN_COMPRESS 同一模式；attack/release 放慢避免逐音节泵动。
-
-# 压底段的原声音量（旁白段 10% / 全片衬底段 8%）。真机门禁按名字读这两个数——它要用同一个
-# 值算出该段的预测响度再去量实测，所以音量只在这里定义一次。写成字符串是因为它直接拼进滤镜。
-_NARRATION_BED_VOLUME = "0.1"
-_DUCKED_BED_VOLUME = "0.08"
-# 旁白开口时再压原声：threshold 0.05 ≈ -26 dBFS，安静 TTS 不触发（静音旁白的避让深度
-# 仍等于 volume= 声明值，见 test_duck_depth_is_acoustically_real）。限幅器仍收尾。
-_SIDECHAIN_COMPRESS = "sidechaincompress=threshold=0.05:ratio=6:attack=20:release=250"
-
-
-def _audio_format_filter() -> str:
-    """段级音频格式滤镜串——两条分支（含 amix 的两路输入）共用的**唯一**一处构造。
-    """
-    return (
-        f"aformat=sample_rates={_SEGMENT_SAMPLE_RATE}"
-        f":channel_layouts={_SEGMENT_CHANNEL_LAYOUT}"
-    )
-
-
-def _peak_ceiling_filter() -> str:
-    """段级天花板滤镜串——两条分支共用的**唯一**一处构造。
-    """
-    return (
-        f"alimiter=limit={10 ** (_SEGMENT_PEAK_CEILING_DBFS / 20):.4f}"
-        f":level=disabled:latency=true"
-    )
-
-
-def _video_fade_s(transition: str) -> float:
-    """转场词表只有 cut/fade/black；flash 已在编排层停赋（transitions.assign_transitions），
-    未知值一律按 cut 处理，不是静默吞掉——将来加转场必须先来这里登记时长。"""
-    if transition == "fade":
-        return 0.18
-    if transition == "black":
-        return 0.30
-    return 0.0
-
-
-def _audio_fade_s(transition: str) -> float:
-    if transition == "fade":
-        return 0.18
-    if transition == "black":
-        return 0.30
-    return 0.10
-
-
-def _clamp_fades(duration: float, fade_in: float, fade_out: float) -> tuple[float, float]:
-    duration = max(duration, 0.05)
-    total = fade_in + fade_out
-    if total <= 0 or total <= duration - 0.02:
-        return max(fade_in, 0.0), max(fade_out, 0.0)
-    scale = max(duration - 0.02, 0.0) / total
-    return fade_in * scale, fade_out * scale
-
-
-def _xfade_filters(kind: str, duration: float, fade_in: float, fade_out: float) -> list[str]:
-    """kind: fade（画面）或 afade（声音）。两端时长钳在段长以内。
-
-    刻意**不是** ffmpeg 的 `xfade` 溶解滤镜。两阶段架构（Phase A 逐段独立编码、
-    Phase B concat 流复制）下相邻段从不同时存在于一个进程里，做真溶解就得把整条
-    时间轴塞进一个 filter_complex：重叠吃时长、字幕/混音/限幅全部要按新时间轴重排，
-    逐段并行与台词保护区切点也一并报废。成对淡（出段淡黑 + 入段淡入）观感上是
-    一次短促的「换气」，音频另有 afade 交叉，硬切已除；溶解的叠影收益不值这个重构。
-    """
-    fade_in, fade_out = _clamp_fades(duration, fade_in, fade_out)
-    parts: list[str] = []
-    if fade_in > 0.001:
-        parts.append(f"{kind}=t=in:st=0:d={fade_in:.3f}")
-    if fade_out > 0.001:
-        start = max(duration - fade_out, 0.0)
-        parts.append(f"{kind}=t=out:st={start:.3f}:d={fade_out:.3f}")
-    return parts
-
-
-def seam_fades(
-    transition: str,
-    *,
-    is_first: bool,
-    is_last: bool,
-    next_transition: str | None,
-    audio_change_in: bool,
-    audio_change_out: bool,
-) -> tuple[float, float, float, float]:
-    """返回 (video_in, video_out, afade_in, afade_out)。片头钩子不淡入，片尾 0.30s 收黑。"""
-    video_in = 0.0 if is_first else _video_fade_s(transition)
-    video_out = 0.30 if is_last else _video_fade_s(next_transition or "cut")
-    audio_in = 0.0 if is_first else _audio_fade_s(transition)
-    audio_out = 0.30 if is_last else _audio_fade_s(next_transition or "cut")
-    if audio_change_in:
-        audio_in = max(audio_in, 0.15)
-    if audio_change_out:
-        audio_out = max(audio_out, 0.15)
-    return video_in, video_out, audio_in, audio_out
+# 单段命令拼装拆去 segment_command（2026-12-03 第一刀）；旧名在这里原样
+# re-export——外部调用方、验证脚本与测试桩按 encoder.<name> 取的契约不变。
+from dramaclip.engines.exporter.segment_command import (  # noqa: E402, F401
+    _DEFAULT_OUT_SIZE,
+    _DUCKED_BED_VOLUME,
+    _ERASE_RECT_H_MAX,
+    _ERASE_RECT_H_MIN,
+    _ERASE_SPAN_MERGE_S,
+    _ERASE_SPAN_MIN_S,
+    _FALLBACK_FPS,
+    _NARRATION_BED_VOLUME,
+    _SEGMENT_CHANNEL_LAYOUT,
+    _SEGMENT_PEAK_CEILING_DBFS,
+    _SIDECHAIN_COMPRESS,
+    _audio_fade_s,
+    _audio_format_filter,
+    _clamp_fades,
+    _erase_enable_suffix,
+    _escape_filter_path,
+    _peak_ceiling_filter,
+    _usable_erase_rect,
+    _usable_erase_rects,
+    _video_fade_s,
+    _xfade_filters,
+    cut_segment_args,
+    seam_fades,
+)
 
 
 class EpisodeSourceMissing(Exception):
@@ -255,7 +160,6 @@ def resolve_canvas(episode_paths: dict[str, str], cap: tuple[int, int]) -> tuple
 # 常见帧率白名单：probe 报出奇异值（坏容器/可变帧率均值）时回退 30 而不是
 # 把怪数钉进全批段的签名——段签名一致是 -c copy 拼接的前置。
 _KNOWN_FPS = (23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 60.0)
-_FALLBACK_FPS = 30.0
 
 
 def resolve_output_fps(episode_paths: dict[str, str]) -> float:
@@ -272,311 +176,6 @@ def resolve_output_fps(episode_paths: dict[str, str]) -> float:
     if fps <= 0:
         return _FALLBACK_FPS
     return min(_KNOWN_FPS, key=lambda known: abs(known - fps))
-
-
-# 擦除时间窗的收口常量：短于 50ms 的一闪不值得挂 delogo（它在邻帧间做插值，
-# 闪一帧只会让补丁边缘抖）；间隙 ≤200ms 的两段并成一段——同一句台词的 OCR 条
-# 在采样边界上常被劈成两条，enable 碎片化不改变画面却增加解析成本。
-_ERASE_SPAN_MIN_S = 0.05
-_ERASE_SPAN_MERGE_S = 0.20
-
-# 行框可用性形状闸（单一真相源）：调用端「剔完是否回退整带」与滤镜循环内
-# 「逐框跳过」必须用同一把尺，两边永不漂移。
-_ERASE_RECT_H_MIN = 0.01
-_ERASE_RECT_H_MAX = 0.16
-
-
-def _usable_erase_rect(rect: tuple[float, float]) -> bool:
-    """这条框像不像值得擦的矩形：过矮是退化框，超高是满幅文字背景误检。
-
-    超高（>16% 画布高 ≈ 台词行最高 9% 的近两倍）是片头字幕墙/竖排题字聚合，
-    不是台词行——擦它等于糊大半个屏幕（2026-10-09 真机 16:9 源反馈）。
-    """
-    top = min(max(float(rect[0]), 0.0), 1.0)
-    bottom = min(max(float(rect[1]), 0.0), 1.0)
-    return _ERASE_RECT_H_MIN < bottom - top <= _ERASE_RECT_H_MAX
-
-
-def _usable_erase_rects(
-    rects: list[tuple[float, float]] | None,
-) -> list[tuple[float, float]] | None:
-    """行框集中过形状闸：剔完非空原样回，剔空返回 None——调用端据此回退整带。
-
-    真机 2026-11-13 成片体检 277s：两行字幕被 OCR 合成一条超高框，是行框集中
-    唯一条目——上游「列表非空」不触发整带回退、滤镜循环内逐框剔除后又全跳，
-    结果零 delogo、原字幕带内完整裸奔。闸必须在整带回退判定**之前**生效。
-    """
-    usable = [rect for rect in (rects or []) if _usable_erase_rect(rect)]
-    return usable or None
-
-
-def _erase_enable_suffix(
-    windows: list[tuple[float, float]] | None, start: float, end: float
-) -> tuple[str, bool]:
-    """台词驻留窗（源绝对秒）→ delogo 的 `:enable=` 片段 + 这段到底擦不擦。
-
-    源字幕是间歇出现的，而 delogo 默认整段挂着——没字的画面上糊一块动过的补丁，
-    就是业主反馈的「大幅遮盖画面」（2026-10-09 裁决③：擦除按台词时间窗开合）。
-
-    时间基（易错）：滤镜链里 delogo 排在 `setpts=PTS/speed` **之前**，它看到的 t
-    是「裁剪后、变速前」= 源时间 − 段起点，dedup 微变速不参与折算。
-
-    返回 `(后缀, 有交集)`：
-    - 窗缺失/空 → `("", True)`：不收窄，整段擦（OCR 未跑时与现状逐字节一致，
-      宁多擦不漏擦——漏擦等于源台词留在屏上，是可见缺陷）；
-    - 夹到段内后无一段有效 → `("", False)`：这段画面里一帧台词都没有，矩形整框跳过；
-    - 单扇窗本就盖住整段 → `("", True)`：不加无意义的 enable 文本。
-    """
-    if not windows:
-        return "", True
-    clip = max(end - start, 0.0)
-    clipped = sorted(
-        (max(w_start - start, 0.0), min(w_end - start, clip))
-        for w_start, w_end in windows
-        if w_end - w_start > 0.0
-    )
-    spans: list[tuple[float, float]] = []
-    for lo, hi in clipped:
-        if hi - lo <= _ERASE_SPAN_MIN_S:
-            continue
-        if spans and lo <= spans[-1][1] + _ERASE_SPAN_MERGE_S:
-            spans[-1] = (spans[-1][0], max(spans[-1][1], hi))
-        else:
-            spans.append((lo, hi))
-    if not spans:
-        return "", False
-    if len(spans) == 1 and spans[0][0] <= 0.001 and spans[0][1] >= clip - 0.001:
-        return "", True
-    terms = "+".join(f"between(t,{lo:.3f},{hi:.3f})" for lo, hi in spans)
-    return f":enable='{terms}'", True
-
-
-def cut_segment_args(
-    source: str,
-    out_path: str,
-    *,
-    start: float,
-    end: float,
-    audio: str,
-    tts_audio: str | None,
-    rng: random.Random,
-    transition: str = "cut",
-    ass_path: str | None = None,
-    out_size: tuple[int, int] = _DEFAULT_OUT_SIZE,
-    video_codec: str = "libx264",
-    fade_in_s: float | None = None,
-    fade_out_s: float | None = None,
-    afade_in_s: float | None = None,
-    afade_out_s: float | None = None,
-    erase_rects: list[tuple[float, float]] | None = None,
-    erase_windows: list[tuple[float, float]] | None = None,
-    ai_label_vf: str | None = None,
-    drama_name_vf: str | None = None,
-    fps: float = _FALLBACK_FPS,
-    jitter_enabled: bool = False,
-) -> list[str]:
-    """构建单段切割命令（Phase A）。
-
-    画布语义（业主裁决「16:9 就是 16:9，不要拉伸到 9:16」）：等比缩放进画布
-    （force_original_aspect_ratio=decrease），不足处补黑——内容完整、比例忠实，
-    不再覆盖裁切也不再要人脸裁窗（那是把横屏源塞竖屏画布的旧形状）。
-
-    `erase_rects`：源硬字幕**逐行**归一化 (top, bottom)——delogo 涂抹擦除
-    （2026-10-06 业主裁决「直接覆盖原始字幕」推翻 90004e4；2026-10-07 追加
-    「只擦检测到的文字行」——矩形贴行不贴带，行间空隙与带边缘画面保留）。
-    每个矩形按 dedup 微缩放后的内容区折算成画布坐标（pad 居中的偏移计入），
-    且必须紧贴 pad 之后：缩放与居中 pad 定了内容在画布里的实际位置，后面
-    eq/fade 不改几何。横屏源被补黑时行比例相对源画面高、落在画布中部——与
-    ASS 带内压位共用同一假设（核心素材是 9:16 原生短剧，画布与源同比例）。
-
-    `erase_windows`：该集台词在屏上的驻留窗（源绝对秒，OCR 通道产物）。给了它
-    就把 delogo 用 `enable` 收成「只在有字的那几秒挂」——整段涂抹会在无字画面上
-    留一块动过的补丁（2026-10-09 业主裁决③）。逐行框的时间窗没有单独落库
-    （OCR 条按帧拼接整行文本，`OcrSegment` 只有 start/end/text/conf），所以窗是
-    **整带级**的：多行台词时，某行不在屏上的那几秒照样被同扇窗盖住擦——比整段
-    挂着的旧行为窄，比逐行精确粗，取中间值是有意的（要逐行窗须先改生产者）。
-    """
-    out_w, out_h = out_size
-    # 微扰动默认关（export.dedup_jitter，2026-11-18 业主裁决）：关=恒等参数走原滤镜链
-    # （eq 1.0/0.0、setpts=/1.0、scale=画布尺寸均零效果），同输入渲染确定；开关状态进段签名
-    # （见 _export_plan_once），扰动抽样值不入——每次渲染本就不同，复用=接受上次抽样。
-    dedup = (
-        dedup_params.generate(rng) if jitter_enabled else dedup_params.neutral()
-    )
-    speed = dedup.speed_factor
-    scaled_w = int(out_w * dedup.scale_factor) // 2 * 2
-    scaled_h = int(out_h * dedup.scale_factor) // 2 * 2
-    out_dur = max((end - start) / speed, 0.05)
-    vin = _video_fade_s(transition) if fade_in_s is None else fade_in_s
-    vout = _video_fade_s(transition) if fade_out_s is None else fade_out_s
-    ain = _audio_fade_s(transition) if afade_in_s is None else afade_in_s
-    aout = _audio_fade_s(transition) if afade_out_s is None else afade_out_s
-    # 音频收尾链：成对 afade + 限幅器（限幅器必须是进 AAC 前的最后一级，见混音分支注释）
-    audio_tail = ",".join([*_xfade_filters("afade", out_dur, ain, aout), _peak_ceiling_filter()])
-
-    enable_suffix, has_subtitle = _erase_enable_suffix(erase_windows, start, end)
-    band_filter: list[str] = []
-    for rect_top, rect_bottom in (erase_rects or []) if has_subtitle else []:
-        top = min(max(float(rect_top), 0.0), 1.0)
-        bottom = min(max(float(rect_bottom), 0.0), 1.0)
-        if not _usable_erase_rect((rect_top, rect_bottom)):
-            # 形状闸与调用端回退共用同一把尺（_usable_erase_rect）；剔空兜底
-            # 在调用端（_usable_erase_rects 剔完返回 None → 回退整带）。
-            continue
-        content_x = max(1, round((out_w - scaled_w) / 2))
-        content_y = max(1, round((out_h - scaled_h) / 2))
-        delogo_y = min(max(1, content_y + round(top * scaled_h)), out_h - 2)
-        delogo_h = min(max(2, round((bottom - top) * scaled_h)), out_h - delogo_y - 1)
-        delogo_w = max(2, scaled_w - 2 * content_x)
-        band_filter.append(
-            f"delogo=x={content_x}:y={delogo_y}:w={delogo_w}:h={delogo_h}{enable_suffix}"
-        )
-
-    filters = [
-        f"scale={scaled_w}:{scaled_h}:force_original_aspect_ratio=decrease",
-        f"pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:color=black",
-        # delogo 紧贴 pad：矩形在「缩放后内容 + 居中 pad」的画布坐标系里折算，
-        # 计入微缩放的居中偏移（见 band_filter 注释）
-        *band_filter,
-        f"eq=contrast={dedup.contrast}:brightness={dedup.brightness}",
-        # 像素比必须在这里钉平：`scale` 保留输入 SAR，非方形源的段会带着它编进成片
-        # ——存储尺寸对、显示比例错，播放器横向拉伸，烧进去的 ASS（PlayRes 出画尺寸）
-        # 跟着变形。且它逐段漂移（末级 scale 目标跟着微缩放取整变），Phase B 又是
-        # `-c copy`，一条片子里换几何完全静默。实测与量法见 test_pixel_geometry。
-        "setsar=1",
-        f"setpts=PTS/{speed}",
-        *_xfade_filters("fade", out_dur, vin, vout),
-    ]
-    if ass_path:
-        filters.append(
-            f"ass={_escape_filter_path(ass_path)}"
-            f":{caption_font.fontsdir_option(caption_font.caption_font())}"
-        )
-    if drama_name_vf:
-        # 剧名层在 AI 标注之前挂（左上/右上各占一角，顺序稳定供单测钉形状）。
-        filters.append(drama_name_vf)
-    if ai_label_vf:
-        # AI 标注在每段烧一次：Phase B 流复制拼接，硬编成果不再整片重编。
-        # 失败即该段失败，交给现有段级回退/整片统一重跑——不允许无标注成片。
-        filters.append(ai_label_vf)
-
-    args = [
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-ss",
-        f"{start:.3f}",
-        "-to",
-        f"{end:.3f}",
-        "-i",
-        source,
-    ]
-    if audio in ("narration", "ducked") and tts_audio:
-        # 旁白/压底段：TTS 主音 + 原声压低（旁白段原声 10%，全片衬底 8%）
-        # normalize=0 必须显式给：ffmpeg 的 amix 默认把每路除以输入数（此处各砍 6dB），
-        # 那样上面的 bg_volume 声明值与实际听感差一倍，响度无人负责。最终响度由 Phase C 统一收口。
-        #
-        # 求和之后必须挂限幅器：normalize=0 也把 amix 那 6 dB 的意外余量一起去掉了，
-        # 旁白 + 原声可以直接冲过 0 dBFS。滤镜选型与 `level=disabled` / `latency=true`
-        # 为什么不可省，见 `_peak_ceiling_filter`；实测数字见 test_mix。
-        #
-        # 这两个音量真机门禁按名字读（scripts/verify_modes.py 逐段核对滤镜里真的写了
-        # volume=，并按它算出"这一段应当有多响"去量实测）：写成字面量的话，改了这里只有
-        # 成片听得出差别，而那是业主立案④「解说与原声同音量叠放」的形状。
-        bg_volume = _NARRATION_BED_VOLUME if audio == "narration" else _DUCKED_BED_VOLUME
-        args += ["-i", tts_audio]
-        args += [
-            "-filter_complex",
-            f"[0:v]{','.join(filters)}[v];"
-            # 两路输入都先过 `_audio_format_filter()`：amix 的格式协商在"一路 mono 一路
-            # stereo"时会选 mono，把原声**下混**掉（实测数字与该选 stereo 的理由见常量注释）。
-            # 两路都钉成 stereo 之后 amix 无需协商，求和保持 stereo。
-            f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg];"
-            f"[1:a]{_audio_format_filter()},atempo={speed},asplit=2[tts][sc];"
-            f"[bg][sc]{_SIDECHAIN_COMPRESS}[bed];"
-            f"[bed][tts]amix=inputs=2:duration=first:normalize=0,"
-            f"{audio_tail}[a]",
-            "-map",
-            "[v]",
-            "-map",
-            "[a]",
-        ]
-    else:
-        # 原声直通段：以前这里只有 atempo，源素材自己的热度原样进成片（真机实测
-        # `intro_narration_c3eb30` 整片 +3.38 dBTP / `ultra_short_hook_2c9b87` +1.88 dBTP，
-        # 九部里就这两部带 original 段，也就只有这两部超门限）。
-        #
-        # 限幅器挂在 atempo **之后**，即"进 AAC 前的最后一级"：alimiter 的 `limit` 只约束
-        # 它**自己的输出**，后面再接重采样会重新长出采样间过冲，天花板就被下游悄悄作废。
-        # 诚实记账：实测这三档素材上"先限后变"反而低 0.06–0.65 dB（平顶源 -1.52 vs -0.87），
-        # 那是素材巧合、不是可依赖的保证；而"限幅器收尾"是有语义的——atempo 在前与
-        # **只挂限幅器**逐档同值（-0.87 / +0.37 / -2.31 vs -0.87 / +0.37 / -2.32），
-        # 说明前置的微变速不扰动天花板。混音分支同理（amix → 限幅器 → 编码器）。
-        # 顺序被 test_mix 与 test_encoder 双向钉住，翻转即红。
-        args += [
-            "-vf",
-            ",".join(filters),
-            # 格式统一挂头、限幅器收尾：`_audio_format_filter()` 放在 atempo 之前，
-            # 保证 alimiter 仍是"进 AAC 前的最后一级"（挂尾实测把段真峰从 -0.3 抬到
-            # +0.1 dBTP，见常量注释）。这一级也让 **mono 源集**的直通段落到 stereo，
-            # 布局统一不再取决于素材。
-            "-af",
-            f"{_audio_format_filter()},atempo={speed},{audio_tail}",
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
-        ]
-    args += [
-        "-c:v",
-        video_codec,
-        *_video_codec_params(video_codec),
-        *_COLOR_ARGS,
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        # 帧率跟源（resolve_output_fps 批内一致）：恒 30 对 25/24fps 源靠补帧/
-        # 丢帧凑数，摇移镜头顿挫；混合批次以首集为准，探测失败回退 30=旧行为
-        "-r",
-        f"{fps:g}",
-        # 像素格式钉 8bit 4:2:0：10-bit 源会编出 High 10 profile，部分平台/
-        # 播放器不收；显式落 yuv420p 也让全批段签名在这一维恒一致
-        "-pix_fmt",
-        "yuv420p",
-        # 音频采样率统一 48k：TTS（24k）与源素材（48k）混流后 concat 流复制
-        # 以首段采样率解读全部包，采样率不一致会把时长/语速翻倍或减半。
-        # 与 `_audio_format_filter()` 里的 `sample_rates` 同源读一个常量：滤镜侧钉 48k
-        # 是为了让段与段布局/采样率逐字相同，输出侧这个 `-ar` 是同一件事的封装层保险。
-        "-ar",
-        str(_SEGMENT_SAMPLE_RATE),
-        "-map_metadata",
-        "-1",
-        # AAC priming 会写出负起点/编辑列表，concat demuxer 流复制时音频时长
-        # 被逐段双倍累计（真机实证：195s 计划渲染出 416s 成片）——归零时间戳
-        "-avoid_negative_ts",
-        "make_zero",
-        out_path,
-    ]
-    return args
-
-
-def _escape_filter_path(path: str) -> str:
-    """ass 滤镜路径处理：优先相对路径（规避盘符冒号的转义地狱），绝对路径双转义保底。"""
-
-    normalized = path.replace("\\", "/")
-    if ":" not in normalized:
-        return normalized.replace("'", r"\'")
-    try:
-        relative = os.path.relpath(normalized).replace("\\", "/")
-    except ValueError:
-        # 跨盘符（数据目录与工作目录不同盘）根本没有相对路径可算：必须落到下面
-        # 转义盘符那一支，交出去的 `C:/…` 会被 ffmpeg 在冒号处切开当选项值。
-        relative = ""
-    if relative and not relative.startswith(".."):
-        return relative.replace("'", r"\'")
-    return normalized.replace(":", r"\\:").replace("'", r"\'")
 
 
 # ---- A4-1 硬编探测：平台候选序 + 同形状质量参数真试编 + 会话级缓存 ----

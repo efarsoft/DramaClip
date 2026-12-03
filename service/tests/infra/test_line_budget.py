@@ -22,7 +22,8 @@ PACKAGE = SERVICE / "dramaclip"
 # 并写明欠账理由——「先合再还」可以，「不记账」不行。
 _FILE_RATCHET: dict[str, int] = {
     # +6：P1-11 取消贯穿——post-render 增强项前置检查 + concat/BGM/响度/AIGC 透传（2026-11-30）
-    "dramaclip/engines/exporter/encoder.py": 1246,
+    # −400：单段命令拼装拆去 exporter/segment_command（2026-12-03 第一刀，函数体逐字搬运）
+    "dramaclip/engines/exporter/encoder.py": 845,
     # +13：P2-3 结算 CSV 限额+两遍式攒账（超限拒收/单字段上限/updates 单事务，2026-11-30）
     "dramaclip/api/export.py": 813,
     # +3：P1-13 删除诚实报告（存活点名+撤登记挪到删净之后，2026-11-30）
@@ -46,7 +47,7 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/flows/plan_runner.py::_plan_one": 136,
     "dramaclip/flows/analysis_job.py::_analyze_one": 204,
     "dramaclip/api/export_render.py::render_export": 297,
-    "dramaclip/engines/exporter/encoder.py::cut_segment_args": 209,
+    "dramaclip/engines/exporter/segment_command.py::cut_segment_args": 209,
     # +10：P1-11 取消贯穿（增强项 cancel 检查/透传多行化，2026-11-30）
     "dramaclip/engines/exporter/encoder.py::_export_plan_once": 436,
     # +3：P1-11 取消贯穿（cancel 参数与两处透传行，2026-11-30）

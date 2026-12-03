@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from dramaclip.engines.exporter import encoder, loudness
+from dramaclip.engines.exporter import encoder, loudness, segment_command
 
 
 def _args(audio: str, tts: str | None) -> list[str]:
@@ -170,7 +170,7 @@ def test_ceiling_constant_drives_both_branches(
     的话，上面那些字符串断言全都照绿，而调天花板只会调一半——正是本批次被咬过两次的
     那种"测试断言假象"。10**(-6/20)=0.501187 → `limit=0.5012`。
     """
-    monkeypatch.setattr(encoder, "_SEGMENT_PEAK_CEILING_DBFS", -6.0)
+    monkeypatch.setattr(segment_command, "_SEGMENT_PEAK_CEILING_DBFS", -6.0)
     want = "alimiter=limit=0.5012:level=disabled:latency=true"
     for args in (_args("original", None), _args("narration", "n1.mp3")):
         joined = " ".join(args)
