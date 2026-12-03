@@ -148,6 +148,47 @@ def test_builtin_jobs_clear_finished_result_model_rejects_missing_deleted() -> N
     assert response.error.code == INTERNAL_ERROR
 
 
+def test_builtin_export_list_works_result_model_accepts_work_items() -> None:
+    router = Router()
+    router.register(
+        'export.list_works',
+        lambda _params: [
+            {
+                'id': 'export-1',
+                'project_id': 'project-1',
+                'project_name': '示例项目',
+                'output_path': 'D:/data/export-1.mp4',
+            }
+        ],
+    )
+
+    response = router.dispatch(RpcRequest(id=73, method='export.list_works'))
+
+    assert response.error is None
+    assert response.result[0]['id'] == 'export-1'
+
+
+def test_builtin_export_list_works_result_model_rejects_wrong_size_type() -> None:
+    router = Router()
+    router.register(
+        'export.list_works',
+        lambda _params: [
+            {
+                'id': 'export-1',
+                'project_id': 'project-1',
+                'project_name': '示例项目',
+                'output_path': 'D:/data/export-1.mp4',
+                'size_bytes': '1024',
+            }
+        ],
+    )
+
+    response = router.dispatch(RpcRequest(id=74, method='export.list_works'))
+
+    assert response.error is not None
+    assert response.error.code == INTERNAL_ERROR
+
+
 def test_builtin_analysis_status_result_model_accepts_nullable_error() -> None:
     router = Router()
     router.register(
