@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from dramaclip.api import jobs as jobs_api
 from dramaclip.infra import jobs as jobs_mod
 from dramaclip.transport.notify import Notifier
-from dramaclip.transport.rpc import Router, RpcRequest
+from dramaclip.transport.rpc import INVALID_PARAMS, Router, RpcRequest
 
 
 def _router(conn: sqlite3.Connection, store: jobs_mod.JobStore) -> Router:
@@ -53,14 +53,16 @@ def test_list_active_only_filter(memory_db: sqlite3.Connection) -> None:
     assert [item["id"] for item in result["jobs"]] == [live]
 
 
-def test_list_limit_clamped_to_at_least_one(memory_db: sqlite3.Connection) -> None:
-    """limit 下钳：0 会返回空列表，负数更糟——SQLite 负 LIMIT 语义是不限量。"""
+def test_list_limit_rejects_out_of_range_values(memory_db: sqlite3.Connection) -> None:
+    """schema 已声明 1..200；边界模型直接拒绝，避免负 LIMIT 变成不限量。"""
     store = jobs_mod.JobStore(memory_db)
     for index in range(3):
         store.create("export", ref_id=f"e{index}")
     router = _router(memory_db, store)
-    assert len(_call(router, "jobs.list", {"limit": 0})["jobs"]) == 1
-    assert len(_call(router, "jobs.list", {"limit": -1})["jobs"]) == 1
+    for value in (0, -1, 201):
+        response = router.dispatch(RpcRequest(id=1, method="jobs.list", params={"limit": value}))
+        assert response.error is not None
+        assert response.error.code == INVALID_PARAMS
 
 
 def test_get_returns_single_job_with_error(memory_db: sqlite3.Connection) -> None:

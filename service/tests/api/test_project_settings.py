@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from dramaclip.api import project as project_api
 from dramaclip.infra import jobs as jobs_mod
 from dramaclip.transport.notify import Notifier
-from dramaclip.transport.rpc import Router, RpcRequest
+from dramaclip.transport.rpc import INVALID_PARAMS, Router, RpcRequest
 
 
 def _router(memory_db: sqlite3.Connection, tmp_path: Path) -> Router:
@@ -120,7 +120,7 @@ def test_non_object_settings_is_rejected(memory_db: sqlite3.Connection, tmp_path
         params={"project_id": project["id"], "settings": [1, 2]}
     ))
     assert response.error is not None
-    assert response.error.code == -32104
+    assert response.error.code == INVALID_PARAMS
 
 
 def test_missing_project_is_domain_error(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
