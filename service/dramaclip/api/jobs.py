@@ -67,4 +67,6 @@ def cancel(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
 
 def clear_finished(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
     """清空全部已结束（完成/失败/取消）的任务记录；在跑与排队中的原样保留。"""
-    return {"deleted": context.job_store.clear_finished()}
+    deleted = context.job_store.clear_finished()
+    context.notifier.jobs_cleared(deleted)
+    return {"deleted": deleted}

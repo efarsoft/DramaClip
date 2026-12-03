@@ -74,6 +74,11 @@
       "description": "任务行状态/错误明细/算力回执变更（create、mark_*、append_detail、set_compute、set_ref_id 落库后即时推送）。完整字段见 jobs.json#/x-models/JobInfo；高频 progress 仍走 progress.update。"
     },
     {
+      "name": "jobs.cleared",
+      "params": { "deleted": "integer" },
+      "description": "终态任务被 jobs.clear_finished 清空：多窗口/他端据此同步摘掉本地终态行，不靠各自下一次轮询；在跑与排队中的行不受影响。"
+    },
+    {
       "name": "models.download_progress",
       "params": {
         "model_id": "string",

@@ -144,5 +144,9 @@ class Notifier:
         """任务行状态/明细/算力变更：渲染层直接 upsert，轮询只做兜底。"""
         self._emit("jobs.changed", {"job": job})
 
+    def jobs_cleared(self, deleted: int) -> None:
+        """终态任务被清空：多窗口/他端据此同步摘掉终态行，不靠各自下一次轮询。"""
+        self._emit("jobs.cleared", {"deleted": deleted})
+
     def _emit(self, method: str, params: dict[str, Any]) -> None:
         self._send(RpcNotification(method=method, params=params).model_dump())

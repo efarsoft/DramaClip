@@ -121,4 +121,17 @@ describe('任务事件订阅', () => {
     useJobsStore.getState().removeFinished();
     expect(useJobsStore.getState().jobs.map((item) => item.id)).toEqual(['running', 'pending']);
   });
+
+  it('jobs.cleared：他端清空终态行时本地同步摘掉，在跑/排队不动', () => {
+    useJobsStore.getState().setSnapshot(
+      [
+        job({ id: 'running', status: 'running' }),
+        job({ id: 'pending', status: 'pending' }),
+        job({ id: 'done', status: 'completed' }),
+      ],
+      999,
+    );
+    emit({ type: 'notification', method: 'jobs.cleared', params: { deleted: 1 } });
+    expect(useJobsStore.getState().jobs.map((item) => item.id)).toEqual(['running', 'pending']);
+  });
 });

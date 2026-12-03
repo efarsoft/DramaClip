@@ -184,6 +184,10 @@ export function subscribeLiveJobs(): () => void {
       if (job !== null) state.upsertJob(job);
       return;
     }
+    if (event.method === 'jobs.cleared') {
+      state.removeFinished();
+      return;
+    }
     if (event.method === 'progress.update') {
       if (typeof event.params.job_id !== 'string' || typeof event.params.percent !== 'number') return;
       state.patchJobProgress(
