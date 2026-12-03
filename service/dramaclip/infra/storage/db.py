@@ -22,6 +22,10 @@ def _is_write(sql: str) -> bool:
     return sql.lstrip().lower().startswith(_WRITE_PREFIXES)
 
 
+class ReadonlyConnection(sqlite3.Connection):
+    """只读连接的薄子类：只为能挂密钥 codec（裸 Connection 没有 __dict__）。"""
+
+
 class _ResultCursor:
     """物化结果集：行在 execute 的锁内一次取完。
 
@@ -183,7 +187,9 @@ def connect_readonly(db_file: Path) -> sqlite3.Connection:
     # 路径必须转义后再进 URI：``#`` 起片段、``?`` 起查询、``%`` 起转义——裸拼的话
     # 数据目录名里带一个 ``#`` 就打开另一个（新建的空）库，查询一律「没有这张表」。
     uri = f"file:{urllib.parse.quote(db_file.as_posix(), safe='/:')}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+    conn = sqlite3.connect(
+        uri, uri=True, check_same_thread=False, factory=ReadonlyConnection
+    )
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
 

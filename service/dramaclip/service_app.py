@@ -21,7 +21,7 @@ from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis.runtime import AnalysisRuntime
 from dramaclip.engines.tts.engines import indextts2
-from dramaclip.infra import config, gpu, jobs, paths
+from dramaclip.infra import config, gpu, jobs, paths, secrets
 from dramaclip.infra import logging as logging_setup
 from dramaclip.infra.model_manager import cuda_runtime, registry
 from dramaclip.infra.storage import backup, db
@@ -89,6 +89,20 @@ EXPLICIT_LIGHT_QUERIES = frozenset(
         "system.ping",
     }
 )
+
+
+def _open_db(data_dir: Path) -> sqlite3.Connection:
+    """主连接：绑密钥并把存量明文密钥转密——备份前完成，备份里只落密文。"""
+    conn = db.connect(paths.db_path(data_dir))
+    secrets.attach(conn, data_dir, migrate=True)
+    return conn
+
+
+def _open_read_db(data_dir: Path) -> sqlite3.Connection:
+    """只读连接：同一把密钥，只解不建；prompts 等读设置时不会撞上密文。"""
+    conn = db.connect_readonly(paths.db_path(data_dir))
+    secrets.attach(conn, data_dir, create=False)
+    return conn
 
 
 def _purge_trash(trash_dir: Path, *, keep_days: int) -> None:
@@ -172,7 +186,7 @@ class ServiceApp:
         # 日志先挂再动库；横幅进日志：只发 backend.log 也带得上环境与启动失败原因
         logging.getLogger(__name__).info(
             "服务启动 v%s | 数据目录 %s | 平台 %s", __version__, data_dir, sys.platform)
-        conn = db.connect(paths.db_path(data_dir))
+        conn = _open_db(data_dir)
         try:
             backup.backup_database(paths.db_path(data_dir), pending=db.migrations_pending(conn))
         except (OSError, sqlite3.Error) as exc:  # 备份失败不阻塞启动
@@ -275,7 +289,7 @@ class ServiceApp:
         # 读写分离（批②）：轻量查询走独立只读连接（WAL 下读写天然并发），
         # 完全绕开 SerializedConnection 的 _call_lock——分析/导出高频写进度
         # 时查询不再被卡（「服务查询经常卡死」的根治）。
-        read_conn = db.connect_readonly(paths.db_path(data_dir))
+        read_conn = _open_read_db(data_dir)
         import dataclasses
 
         read_context = dataclasses.replace(context, conn=read_conn)

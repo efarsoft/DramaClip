@@ -16,6 +16,8 @@ dependencies = [
   "jieba>=0.42",
   # pypinyin：转写精炼的拼音护栏（同音/近音校验，防 LLM 幻觉改写）
   "pypinyin>=0.53",
+  # 设置里的 API Key 落盘加密（AES-GCM，密钥文件 0600；备份只含密文）
+  "cryptography>=43",
 ]
 
 [project.optional-dependencies]

@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from dramaclip.api.context import AppContext
-from dramaclip.infra import config
+from dramaclip.infra import config, secrets
 from dramaclip.infra.storage.repos import settings as settings_repo
 from dramaclip.transport.rpc import Router, RpcDomainError
 
@@ -25,12 +25,9 @@ MASK_SENTINEL = "••••••••"
 #: `vision.cloud_api_key`（engine_configs 的 image 域镜像写入）尾段是
 #: `cloud_api_key`，旧判据 `.api_key` 匹配不到它，实测 settings.get 对它原样回显明文
 #: （同期 `llm.api_key` 出掩码）。键名风格混用是既成事实，脱敏判据必须跟着事实走。
-_SECRET_SUFFIXES = ("api_key", "token")
-
-
+#: 判据的唯一实现放在 infra.secrets：写库加密与出参脱敏必须是同一张名单。
 def _is_secret(key: str) -> bool:
-    tail = key.rsplit(".", 1)[-1]
-    return tail.endswith(_SECRET_SUFFIXES)
+    return secrets.is_secret_key(key)
 
 
 def register(router: Router, context: AppContext) -> None:

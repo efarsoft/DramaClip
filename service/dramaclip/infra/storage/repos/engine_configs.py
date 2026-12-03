@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any
 from uuid import uuid4
 
+from dramaclip.infra import secrets
 from dramaclip.infra.clock import now_ms
 
 _COLUMNS = ("id", "domain", "name", "base_url", "api_key", "model", "enabled", "created_at")
@@ -17,10 +18,11 @@ def _mask(value: str) -> str:
     return value[:4] + "••••" + value[-4:]
 
 
-def _row_to_dict(row: tuple[Any, ...]) -> dict[str, Any]:
+def _row_to_dict(conn: sqlite3.Connection, row: tuple[Any, ...]) -> dict[str, Any]:
     """出参口径：明文 api_key 一律不出仓（裁决：密钥不回显）。消费方要真值走 get_secret。"""
     data = dict(zip(_COLUMNS, row, strict=True))
-    data["api_key_masked"] = _mask(str(data["api_key"]))
+    plain = secrets.reveal(conn, "engine_configs.api_key", str(data["api_key"]))
+    data["api_key_masked"] = _mask(plain)
     data.pop("api_key")
     return data
 
@@ -30,7 +32,9 @@ def get_secret(conn: sqlite3.Connection, config_id: str) -> str:
     row = conn.execute(
         "SELECT api_key FROM engine_configs WHERE id = ?", (config_id,)
     ).fetchone()
-    return "" if row is None else str(row[0])
+    if row is None:
+        return ""
+    return secrets.reveal(conn, "engine_configs.api_key", str(row[0]))
 
 
 def list_by_domain(conn: sqlite3.Connection, domain: str) -> list[dict[str, Any]]:
@@ -39,7 +43,7 @@ def list_by_domain(conn: sqlite3.Connection, domain: str) -> list[dict[str, Any]
         " FROM engine_configs WHERE domain = ? ORDER BY created_at",
         (domain,),
     ).fetchall()
-    return [_row_to_dict(row) for row in rows]
+    return [_row_to_dict(conn, row) for row in rows]
 
 
 def get(conn: sqlite3.Connection, config_id: str) -> dict[str, Any] | None:
@@ -48,7 +52,7 @@ def get(conn: sqlite3.Connection, config_id: str) -> dict[str, Any] | None:
         " FROM engine_configs WHERE id = ?",
         (config_id,),
     ).fetchone()
-    return _row_to_dict(row) if row else None
+    return _row_to_dict(conn, row) if row else None
 
 
 def create(
@@ -60,11 +64,12 @@ def create(
     model: str,
 ) -> dict[str, Any]:
     config_id = uuid4().hex
+    stored_key = secrets.protect(conn, "engine_configs.api_key", api_key)
     conn.execute(
         "INSERT INTO engine_configs"
         " (id, domain, name, base_url, api_key, model, enabled, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
-        (config_id, domain, name, base_url, api_key, model, now_ms()),
+        (config_id, domain, name, base_url, stored_key, model, now_ms()),
     )
     conn.commit()
     config = get(conn, config_id)
@@ -81,9 +86,10 @@ def update(
     api_key: str,
     model: str,
 ) -> None:
+    stored_key = secrets.protect(conn, "engine_configs.api_key", api_key)
     conn.execute(
         "UPDATE engine_configs SET name = ?, base_url = ?, api_key = ?, model = ? WHERE id = ?",
-        (name, base_url, api_key, model, config_id),
+        (name, base_url, stored_key, model, config_id),
     )
     conn.commit()
 
