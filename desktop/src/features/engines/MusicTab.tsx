@@ -139,7 +139,7 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
               domain="music_cloud"
               actions={cloud}
               onChanged={domain.onChanged}
-              note="云端配乐走百炼 Fun-Music（邀测）：先在百炼控制台开通，接口地址填控制台给的 Workspace 专属音乐端点；启用后生成走云端，按模型实际时长计费，本地 ACE-Step 与曲库不受影响。"
+              note="云端配乐走百炼 Fun-Music（邀测）：先在百炼控制台开通，接口地址填控制台给的 Workspace 专属音乐端点；启用后生成走云端，按模型实际时长计费。云端只接收风格描述与纯器乐开关，不上传剧集视频、音频或歌词；本地 ACE-Step 与曲库不受影响。"
             />
           </PageSection>
         </>

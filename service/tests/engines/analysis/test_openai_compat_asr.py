@@ -44,6 +44,20 @@ def test_endpoint_shape_is_the_only_engine_switch() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///C:/private/audio.wav",
+        "ftp://example.com/v1",
+        "https://user:password@example.com/v1",
+        "not-a-url",
+    ],
+)
+def test_endpoint_resolver_rejects_non_http_or_embedded_credentials(url: str) -> None:
+    with pytest.raises(ValueError):
+        resolve_transcription_endpoint(url)
+
+
 def test_requires_key_and_address_at_call_time() -> None:
     engine = OpenaiCompatAsrEngine(api_key="", model="whisper-1", base_url="https://x/v1")
     with pytest.raises(ValueError, match="API Key"):
@@ -176,3 +190,42 @@ def test_verbose_json_rejection_falls_back_to_json_once(
     assert len(captured["calls"]) == 2
     assert b'name="response_format"\r\n\r\njson' in captured["calls"][1].data
     assert b'timestamp_granularities' not in captured["calls"][1].data
+
+
+def test_upload_contains_only_audio_and_transcription_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """数据边界：只上传切片音频与转写参数，不带源路径、项目名或视频元数据。"""
+    wav = _stub_wave(monkeypatch, tmp_path)
+    captured = _stub_urlopen(monkeypatch, [{"text": "结果"}])
+    OpenaiCompatAsrEngine(
+        api_key="sk-test", model="whisper-1", base_url="https://api.example.com/v1"
+    ).transcribe(wav, hotwords="小明 姐姐")
+
+    request = captured["calls"][0]
+    body = request.data
+    assert b'name="file"' in body
+    assert b'name="prompt"\r\n\r\n' in body
+    assert str(wav).encode("utf-8") not in body
+    for forbidden in (b"source_path", b"episode_id", b"project_name", b"video_path"):
+        assert forbidden not in body
+
+
+def test_http_error_detail_redacts_api_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wav = _stub_wave(monkeypatch, tmp_path)
+    error = urllib.error.HTTPError(
+        "https://api.example.com/v1/audio/transcriptions",
+        401,
+        "Unauthorized",
+        {},
+        io.BytesIO(b'{"error":"bad token sk-test"}'),
+    )
+    _stub_urlopen(monkeypatch, [error])
+    with pytest.raises(RuntimeError) as caught:
+        OpenaiCompatAsrEngine(
+            api_key="sk-test", model="whisper-1", base_url="https://api.example.com/v1"
+        ).transcribe(wav)
+    assert "sk-test" not in str(caught.value)
+    assert "[REDACTED]" in str(caught.value)

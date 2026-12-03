@@ -6,7 +6,18 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 _TRANSCRIPTIONS_SUFFIX = "/audio/transcriptions"
+
+
+def _validate_http_url(raw: str) -> None:
+    """云端端点只允许 HTTP(S)，拒绝 file:// 与 URL 内嵌凭据。"""
+    parsed = urlsplit(raw)
+    if parsed.scheme not in {"http", "https"} or parsed.netloc == "":
+        raise ValueError("ASR 云端接口地址必须是完整的 http:// 或 https:// 地址")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("ASR 云端接口地址不能内嵌用户名或密码，请使用 API Key 字段")
 
 
 def cloud_engine_for_endpoint(base_url: str) -> str:
@@ -24,6 +35,7 @@ def resolve_transcription_endpoint(base_url: str) -> str:
     raw = base_url.strip().rstrip("/")
     if raw == "":
         return ""
+    _validate_http_url(raw)
     if raw.endswith(_TRANSCRIPTIONS_SUFFIX):
         return raw
     if raw.endswith("/v1"):

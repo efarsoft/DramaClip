@@ -17,11 +17,23 @@ import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from dramaclip.engines.music.generator import GenerateRequest
 
 _DEFAULT_ENDPOINT = "https://dashscope.aliyuncs.com/api/v1/services/audio/music/generation"
 _ENDPOINT_SUFFIX = "/services/audio/music/generation"
+_MAX_AUDIO_BYTES = 100 * 1024 * 1024
+_DOWNLOAD_CHUNK_BYTES = 64 * 1024
+
+
+def _validate_http_url(raw: str) -> None:
+    """云端端点与音频 URL 只允许 HTTP(S)，拒绝本地文件和 URL 内嵌凭据。"""
+    parsed = urlsplit(raw)
+    if parsed.scheme not in {"http", "https"} or parsed.netloc == "":
+        raise ValueError("云端配乐地址必须是完整的 http:// 或 https:// 地址")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("云端配乐地址不能内嵌用户名或密码，请使用 API Key 字段")
 
 
 def resolve_endpoint(base_url: str) -> str:
@@ -33,6 +45,7 @@ def resolve_endpoint(base_url: str) -> str:
     base = base_url.strip().rstrip("/")
     if base == "":
         return _DEFAULT_ENDPOINT
+    _validate_http_url(base)
     if base.endswith(_ENDPOINT_SUFFIX):
         return base
     if base.endswith("/api/v1"):
@@ -53,6 +66,12 @@ class FunMusicEngine:
     @property
     def name(self) -> str:
         return "funmusic"
+
+    def _safe_detail(self, detail: str) -> str:
+        """服务商错误体可能回显 Authorization，离开引擎前替换本密钥。"""
+        if not detail:
+            return ""
+        return detail.replace(self._api_key, "[REDACTED]") if self._api_key else detail
 
     def is_available(self) -> tuple[bool, str]:
         if self._api_key == "":
@@ -91,7 +110,7 @@ class FunMusicEngine:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:300]
             raise RuntimeError(
-                f"云端配乐请求失败（HTTP {exc.code}）：{detail}"
+                f"云端配乐请求失败（HTTP {exc.code}）：{self._safe_detail(detail)}"
             ) from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"云端配乐连接失败：{exc.reason}") from exc
@@ -100,13 +119,16 @@ class FunMusicEngine:
 
         audio = self._audio_of(body)
         if audio is None:
-            raise RuntimeError(f"云端配乐没有返回音频：{str(body)[:300]}")
+            raise RuntimeError(f"云端配乐没有返回音频：{self._safe_detail(str(body))[:300]}")
         dest = out_dir / f"funmusic-{uuid.uuid4().hex}.mp3"
         data = audio.get("data")
         if isinstance(data, str) and data.strip() != "":
+            if len(data) > (_MAX_AUDIO_BYTES * 4 // 3) + 4:
+                raise RuntimeError("云端配乐返回的 base64 音频超过大小上限")
             try:
-                dest.write_bytes(base64.b64decode(data))
+                dest.write_bytes(base64.b64decode(data, validate=True))
             except ValueError as exc:
+                dest.unlink(missing_ok=True)
                 raise RuntimeError("云端配乐返回的 base64 音频无法解码") from exc
         else:
             url = audio.get("url")
@@ -135,11 +157,26 @@ class FunMusicEngine:
 
     @staticmethod
     def _download(url: str, dest: Path) -> None:
+        _validate_http_url(url)
         req = urllib.request.Request(url, method="GET")
         try:
             with urllib.request.urlopen(req, timeout=300) as response:  # noqa: S310 - 服务端返回的音频 URL
-                dest.write_bytes(response.read())
+                total = 0
+                with dest.open("wb") as handle:
+                    while True:
+                        chunk = response.read(_DOWNLOAD_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > _MAX_AUDIO_BYTES:
+                            raise RuntimeError("云端配乐音频下载超过大小上限")
+                        handle.write(chunk)
         except urllib.error.HTTPError as exc:
+            dest.unlink(missing_ok=True)
             raise RuntimeError(f"云端配乐音频下载失败（HTTP {exc.code}）") from exc
         except urllib.error.URLError as exc:
+            dest.unlink(missing_ok=True)
             raise RuntimeError(f"云端配乐音频下载失败：{exc.reason}") from exc
+        except Exception:
+            dest.unlink(missing_ok=True)
+            raise

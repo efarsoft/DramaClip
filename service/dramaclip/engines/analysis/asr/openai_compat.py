@@ -132,6 +132,12 @@ class OpenaiCompatAsrEngine:
                 )
         return chunks
 
+    def _safe_detail(self, detail: str) -> str:
+        """服务商错误体可能回显 Authorization，离开引擎前替换本密钥。"""
+        if not detail:
+            return ""
+        return detail.replace(self._api_key, "[REDACTED]") if self._api_key else detail
+
     def _call(self, clip_path: Path, language: str, hotwords: str) -> dict[str, Any]:
         """单片请求；verbose_json 被拒时回退 json，网络/限流短退避。"""
         last_error: str | None = None
@@ -144,7 +150,7 @@ class OpenaiCompatAsrEngine:
                         _LOGGER.info(
                             "兼容端点拒绝 verbose_json（HTTP %s），回退 json：%s",
                             exc.status,
-                            exc.detail[:120],
+                            self._safe_detail(exc.detail)[:120],
                         )
                         return self._post(clip_path, language, hotwords, verbose=False)
                     raise
@@ -161,7 +167,9 @@ class OpenaiCompatAsrEngine:
                     )
                     time.sleep(pause)
                     continue
-                raise RuntimeError(f"兼容端点转写失败：{exc}") from exc
+                raise RuntimeError(
+                    f"兼容端点转写失败：HTTP {exc.status}: {self._safe_detail(exc.detail)[:300]}"
+                ) from exc
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
                 if attempt < len(self._NET_BACKOFF):
