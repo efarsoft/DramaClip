@@ -36,20 +36,22 @@ from dramaclip.api.export_render import (
     _ERR_AIGC_CONFIG,
     _VL_MOOD_TO_BGM,  # noqa: F401 - 测试经 export_api 直呼
     _VOICE_NEEDED_ENGINES,
-    ExportRun,
     _cleanup_export_segments,
     _ensure_clone_voice,  # noqa: F401 - 测试经 export_api 直呼
     _ensure_titles,
     _ensure_voiced,
-    _episode_paths_of,
-    _film_ending_of,
-    _load_film_map,
     _needs_voice,
     _pick_bgm_track,  # noqa: F401 - 测试经 export_api 直呼
     render_export,
-    tts_audio_by_segment,  # noqa: F401 - 测试经 export_api 直呼
 )
 from dramaclip.api.export_selfcheck import selfcheck_batch
+from dramaclip.api.render_inputs import (
+    ExportRun,
+    _episode_paths_of,
+    _film_ending_of,
+    _load_film_map,
+    tts_audio_by_segment,  # noqa: F401 - 测试经 export_api 直呼
+)
 from dramaclip.engines.exporter import (
     aigc_metadata,
     encoder,  # noqa: F401 - 测试经 export_api.encoder 打桩 export_plan
