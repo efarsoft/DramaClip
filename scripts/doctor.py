@@ -82,7 +82,7 @@ def _check_python() -> list[Check]:
 def _check_venv() -> list[Check]:
     cfg = SERVICE / ".venv" / "pyvenv.cfg"
     if not cfg.exists():
-        return [Check("venv", False, f"未找到 {cfg}", required=False)]
+        return [Check("venv", False, f"未找到 {cfg}（先跑 npm run bootstrap）")]
     home = ""
     for line in cfg.read_text(encoding="utf-8").splitlines():
         if line.strip().startswith("home ="):
@@ -93,13 +93,11 @@ def _check_venv() -> list[Check]:
             "venv",
             sys.prefix != sys.base_prefix,
             "当前解释器在 venv 内" if sys.prefix != sys.base_prefix else "当前是系统 Python",
-            required=False,
         ),
         Check(
             "venv home",
-            bool(home) and Path(home, "python.exe").exists(),
+            bool(home) and Path(home, "python.exe" if os.name == "nt" else "bin/python").exists(),
             home or "pyvenv.cfg 缺 home",
-            required=False,
         ),
     ]
 
