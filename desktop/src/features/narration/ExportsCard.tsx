@@ -1,5 +1,6 @@
 /** 出片记录：本项目历次导出的终态列表，点开进成片详情；失败行带重试（规格 §1.3）。 */
 import { Button, Empty, Tag, Tooltip } from 'antd';
+import { CardActionButton } from '../../components/CardActionButton';
 import { PageSection } from '../../components/layout/PageKit';
 import { useNavigate } from 'react-router-dom';
 import { useState } from 'react';
@@ -120,7 +121,13 @@ function ExportRow({ job, onRefresh }: { job: ExportJob; onRefresh: () => void }
           重试
         </Button>
       ) : null}
-      <span style={{ color: tokens.textPrimary }}>{modeLabel(job.narration_mode)}</span>
+      <CardActionButton
+        ariaLabel={`打开成片详情：${modeLabel(job.narration_mode)}`}
+        onClick={() => { void navigate(`/works/${job.id}`); }}
+        disabled={!openable}
+      >
+        <span style={{ color: tokens.textPrimary }}>{modeLabel(job.narration_mode)}</span>
+      </CardActionButton>
       {degraded.length > 0 ? (
         <Tooltip
           title={degraded.map((note, index) => (

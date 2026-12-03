@@ -88,6 +88,14 @@ describe('出片记录行的去向', () => {
     expect(navigated).toHaveBeenCalledWith('/works/ok1');
   });
 
+  it('成功的成片：模式名是原生按钮，键盘用户也能进详情', () => {
+    card([job('completed')]);
+    const open = screen.getByRole('button', { name: '打开成片详情：全片解说' });
+    expect(open.tagName).toBe('BUTTON');
+    fireEvent.click(open);
+    expect(navigated).toHaveBeenCalledWith('/works/ok1');
+  });
+
   it('失败的成片：点整行不进详情页（就地给原因与重试，不把人送进黑房子）', () => {
     card([job('failed')]);
     fireEvent.click(row('失败'));
