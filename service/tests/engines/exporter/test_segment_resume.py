@@ -16,7 +16,6 @@ import hashlib
 import json
 import os
 import subprocess  # noqa: S404 - 参数为受控列表
-import time
 from pathlib import Path
 from typing import Any
 
@@ -573,12 +572,10 @@ def test_real_ffmpeg_second_run_skips_and_reuses_bytes(
     work = tmp_path / "work"
     out1, out2 = tmp_path / "out1.mp4", tmp_path / "out2.mp4"
 
-    t0 = time.perf_counter()
     encoder.export_plan(
         plan, {"ep1": str(source)}, out1, work,
         video_codec="libx264", out_size=(360, 640), parallel=2,
     )
-    first_s = time.perf_counter() - t0
     assert len(calls) == 3
     seg_hashes = {
         p.name: hashlib.sha256(p.read_bytes()).hexdigest()
@@ -588,16 +585,15 @@ def test_real_ffmpeg_second_run_skips_and_reuses_bytes(
     film1 = out1.read_bytes()
 
     calls.clear()
-    t0 = time.perf_counter()
     encoder.export_plan(
         plan, {"ep1": str(source)}, out2, work,
         video_codec="libx264", out_size=(360, 640), parallel=2,
     )
-    second_s = time.perf_counter() - t0
+    # 不看墙钟：续跑仍要 concat 整片，短样本上首跑并行切割可能更快；
+    # 零重编 + 段文件逐字节未动 + 成片一致，已经足以证明缓存命中。
     assert calls == [], f"真机第二次运行必须零段重编：{_seg_names(calls)}"
     assert {
         p.name: hashlib.sha256(p.read_bytes()).hexdigest()
         for p in sorted(work.glob("seg_*.mp4"))
     } == seg_hashes, "段文件不许被动过"
     assert out2.read_bytes() == film1, "同一批段 concat 出的成片必须逐字节一致"
-    assert second_s < first_s, f"续跑必须更快（首跑 {first_s:.2f}s vs 续跑 {second_s:.2f}s）"
