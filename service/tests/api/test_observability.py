@@ -24,6 +24,7 @@ from dramaclip.engines.analysis.models import EpisodeRawAnalysis
 from dramaclip.engines.narration import titles
 from dramaclip.engines.semantic.llm_client import LlmClient
 from dramaclip.flows import analysis as flows_analysis
+from dramaclip.flows import analysis_episode as analysis_episode
 from dramaclip.flows import analysis_job as analysis_job
 from dramaclip.flows import narration as flows_narration
 from dramaclip.infra import jobs as jobs_mod
@@ -281,7 +282,7 @@ def test_start_job_leaves_conflict_and_genre_traces(
     # 融合桩 = 原样透传：`fusion.fuse` 的每一条回落分支都返回入参段列表，非空转写
     # 不可能被掏空；桩成 [] 会造出「库里空、语义非空」这个生产里不存在的双真相。
     monkeypatch.setattr(
-        analysis_job, "_fuse_ocr", lambda _c, _e, asr, *_a, **_k: (asr, None, None, None)
+        analysis_episode, "_fuse_ocr", lambda _c, _e, asr, *_a, **_k: (asr, None, None, None)
     )
 
     _rpc(harness, "analysis.start", {"project_id": project_id})

@@ -15,7 +15,7 @@ import pytest
 from dramaclip.api import analysis as analysis_api
 from dramaclip.engines.analysis import pipeline
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures, EpisodeRawAnalysis
-from dramaclip.flows import analysis_job
+from dramaclip.flows import analysis_episode
 from dramaclip.infra import jobs
 from dramaclip.infra.compute import ComputeReport
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -60,10 +60,10 @@ def env(memory_db: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Simpl
         lambda **_kw: EpisodeRawAnalysis(asr_segments=[_seg()], audio=AudioFeatures()),
     )
     monkeypatch.setattr(
-        analysis_job, "_fuse_ocr", lambda *_a, **_k: ([_seg()], None, None, None)
+        analysis_episode, "_fuse_ocr", lambda *_a, **_k: ([_seg()], None, None, None)
     )
-    monkeypatch.setattr(analysis_job, "_contact_sheet", lambda *_a: None)
-    monkeypatch.setattr(analysis_job, "_describe_frames", lambda *_a, **_k: [])
+    monkeypatch.setattr(analysis_episode, "_contact_sheet", lambda *_a: None)
+    monkeypatch.setattr(analysis_episode, "_describe_frames", lambda *_a, **_k: [])
     monkeypatch.setattr(
         analysis_api.semantic_pipeline,
         "enhance",

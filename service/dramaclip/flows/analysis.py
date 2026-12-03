@@ -26,7 +26,8 @@ from dramaclip.engines.analysis.models import (
     SceneInfo,
 )
 from dramaclip.engines.semantic import pipeline as semantic_pipeline
-from dramaclip.flows.analysis_job import _current_signature, _run_job
+from dramaclip.flows.analysis_job import _run_job
+from dramaclip.flows.analysis_signatures import _current_signature
 from dramaclip.infra import config
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo

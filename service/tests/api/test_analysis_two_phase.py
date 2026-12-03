@@ -20,7 +20,7 @@ from dramaclip.engines.analysis import pipeline
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures
 from dramaclip.engines.analysis.pipeline import EpisodeRawAnalysis
 from dramaclip.engines.semantic.models import SemanticResult
-from dramaclip.flows import analysis_job as analysis_job
+from dramaclip.flows import analysis_episode as analysis_episode
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
@@ -88,7 +88,7 @@ def _run_analyze(
 
     monkeypatch.setattr(pipeline, "analyze_episode", fake_pipeline)
     monkeypatch.setattr(analysis_api.semantic_pipeline, "enhance", fake_enhance)
-    monkeypatch.setattr(analysis_job, "_current_signature", lambda _ctx, _ep: _SIG)
+    monkeypatch.setattr(analysis_episode, "_current_signature", lambda _ctx, _ep: _SIG)
     ok = analysis_api._analyze_one(
         context, "job1", episode, 0, 1, "zh", threading.Event()
     )
@@ -201,7 +201,7 @@ def test_llm_stamp_change_resumes_first_layer(
 
     monkeypatch.setattr(pipeline, "analyze_episode", fake_pipeline)
     monkeypatch.setattr(analysis_api.semantic_pipeline, "enhance", fake_enhance)
-    monkeypatch.setattr(analysis_job, "_current_signature", _signature)
+    monkeypatch.setattr(analysis_episode, "_current_signature", _signature)
 
     assert analysis_api._analyze_one(context, "job1", episode, 0, 1, "zh", threading.Event())
     assert calls["pipeline"] == 1 and calls["enhance"] == 1
@@ -237,7 +237,7 @@ def test_strict_reanalyze_reruns_first_layer(
 
     monkeypatch.setattr(pipeline, "analyze_episode", fake_pipeline)
     monkeypatch.setattr(analysis_api.semantic_pipeline, "enhance", fake_enhance)
-    monkeypatch.setattr(analysis_job, "_current_signature", lambda _ctx, _ep: "src-1|stamp-a")
+    monkeypatch.setattr(analysis_episode, "_current_signature", lambda _ctx, _ep: "src-1|stamp-a")
 
     assert analysis_api._analyze_one(context, "job1", episode, 0, 1, "zh", threading.Event())
     done = episodes_repo.get(memory_db, str(episode["id"]))

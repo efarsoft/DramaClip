@@ -21,7 +21,7 @@ import pytest
 from dramaclip.api import analysis as analysis_api
 from dramaclip.engines.analysis import llm_refine, pipeline
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures, EpisodeRawAnalysis
-from dramaclip.flows import analysis_job as analysis_job
+from dramaclip.flows import analysis_episode as analysis_episode
 from dramaclip.infra import jobs
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -70,10 +70,10 @@ def env(
     )
     # 融合：返回新列表（真实实现就是不改 raw，语义层的坑正在这）
     monkeypatch.setattr(
-        analysis_job, "_fuse_ocr", lambda *_a, **_k: ([_seg(FUSED)], None, None, None)
+        analysis_episode, "_fuse_ocr", lambda *_a, **_k: ([_seg(FUSED)], None, None, None)
     )
-    monkeypatch.setattr(analysis_job, "_contact_sheet", lambda *_a: None)
-    monkeypatch.setattr(analysis_job, "_describe_frames", lambda *_a, **_k: [])
+    monkeypatch.setattr(analysis_episode, "_contact_sheet", lambda *_a: None)
+    monkeypatch.setattr(analysis_episode, "_describe_frames", lambda *_a, **_k: [])
     # 语义层：记录它真正吃到了哪份转写
     seen: dict[str, list[str]] = {}
 

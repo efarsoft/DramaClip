@@ -19,6 +19,7 @@ import pytest
 from dramaclip.api import analysis as analysis_api
 from dramaclip.engines.analysis import pipeline as analysis_pipeline
 from dramaclip.flows import analysis as flows_analysis
+from dramaclip.flows import analysis_episode as analysis_episode
 from dramaclip.flows import analysis_job as analysis_job
 from dramaclip.infra import jobs as jobs_mod
 from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -125,7 +126,7 @@ def test_episode_failure_reason_lands_in_job_row(
         raise RuntimeError("音频文件损坏")
 
     monkeypatch.setattr(analysis_pipeline, "analyze_episode", boom)
-    ok = analysis_job._analyze_one(
+    ok = analysis_episode._analyze_one(
         context, "job-1", episode, 0, 1, "zh", threading.Event()
     )
     assert ok is False
@@ -169,7 +170,7 @@ def test_cancel_restores_episode_status_not_failed(
         raise RuntimeError("已取消")
 
     monkeypatch.setattr(analysis_pipeline, "analyze_episode", boom)
-    ok = analysis_job._analyze_one(
+    ok = analysis_episode._analyze_one(
         context, "job-1", episode, 0, 1, "zh", cancel_event
     )
     assert ok is False

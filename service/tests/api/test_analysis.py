@@ -18,7 +18,6 @@ from dramaclip.api import analysis as analysis_api
 from dramaclip.api import project as project_api
 from dramaclip.engines.analysis import pipeline, subtitle_ocr
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures, OcrSegment
-from dramaclip.flows import analysis_job as analysis_job
 from dramaclip.flows import analysis_signatures
 from dramaclip.infra import jobs
 from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -560,7 +559,7 @@ def _expected_signature(harness: Harness, source: Path) -> str | None:
     if base is None:
         return None
     # 语义层 stamp 拼尾（第二梯队③）：换 LLM 模型/提示词时签名失配重跑语义
-    return f"{base}|{analysis_job._llm_stamp(harness.context.settings)}"
+    return f"{base}|{analysis_signatures._llm_stamp(harness.context.settings)}"
 
 
 def test_changed_source_forces_reanalysis_of_done_episode(
@@ -646,7 +645,7 @@ def test_ocr_capability_change_invalidates_done_episode(
     episode = episodes_repo.list_by_project(memory_db, project_id)[0]
     source = Path(str(episode["source_path"]))
     _base = pipeline.source_signature(source, ocr_channel=False)
-    _stamp = analysis_job._llm_stamp(harness.context.settings)
+    _stamp = analysis_signatures._llm_stamp(harness.context.settings)
     assert episode["source_signature"] == f"{_base}|{_stamp}"
     logs = [m["params"]["message"] for m in harness.sent if m["method"] == "log.append"]
     assert any("降级" in message for message in logs), "降级产物必须打标留痕"
@@ -828,22 +827,24 @@ def test_signature_predicates_split_raw_and_semantic(
 ) -> None:
     """三判据分家：源段失配=源失效（重算第一层）；仅 stamp 失配=语义重跑。"""
     episode = {"source_path": str(sample_video), "status": "done", "source_signature": None}
-    base = analysis_job._raw_signature(harness.context, episode)
+    base = analysis_signatures._raw_signature(harness.context, episode)
     assert base is not None, "sample_video 可读，源签名必须取得到"
-    stamp = analysis_job._llm_stamp(harness.context.settings)
+    stamp = analysis_signatures._llm_stamp(harness.context.settings)
 
     episode["source_signature"] = None
-    assert analysis_job._source_stale(harness.context, episode), "旧库 NULL：源失效"
-    assert not analysis_job._semantic_stale(harness.context, episode)
+    assert analysis_signatures._source_stale(harness.context, episode), "旧库 NULL：源失效"
+    assert not analysis_signatures._semantic_stale(harness.context, episode)
     episode["source_signature"] = "other-source|whatever"
-    assert analysis_job._source_stale(harness.context, episode), "源变了：失效"
-    assert not analysis_job._semantic_stale(harness.context, episode), "源都变了，语义跟新源重算"
+    assert analysis_signatures._source_stale(harness.context, episode), "源变了：失效"
+    assert not analysis_signatures._semantic_stale(
+        harness.context, episode
+    ), "源都变了，语义跟新源重算"
     episode["source_signature"] = f"{base}|otherstamp"
-    assert not analysis_job._source_stale(harness.context, episode), "源段相同：第一层保留"
-    assert analysis_job._semantic_stale(harness.context, episode), "仅 stamp 失配：语义重跑"
+    assert not analysis_signatures._source_stale(harness.context, episode), "源段相同：第一层保留"
+    assert analysis_signatures._semantic_stale(harness.context, episode), "仅 stamp 失配：语义重跑"
     episode["source_signature"] = f"{base}|{stamp}"
-    assert not analysis_job._source_stale(harness.context, episode)
-    assert not analysis_job._semantic_stale(harness.context, episode)
+    assert not analysis_signatures._source_stale(harness.context, episode)
+    assert not analysis_signatures._semantic_stale(harness.context, episode)
 
 
 def test_explicit_reanalyze_reruns_transcription(

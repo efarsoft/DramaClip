@@ -24,8 +24,10 @@ from dramaclip.flows.analysis import (
     _run_prescreen,
     _run_resync,
 )
-from dramaclip.flows.analysis_job import (
+from dramaclip.flows.analysis_episode import (
     _analyze_one,  # noqa: F401 - 测试经 analysis_api._analyze_one 直调，引用面保留
+)
+from dramaclip.flows.analysis_signatures import (
     _semantic_stale,
     _source_stale,
 )
