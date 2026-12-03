@@ -6,6 +6,7 @@ import json
 import logging
 import sqlite3
 import time
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -71,6 +72,31 @@ class JobStore:
         self._conn = conn
         # 进度写节流缓存：job_id → (monotonic 时刻, percent, label)
         self._progress_cache: dict[str, tuple[float, float, str | None]] = {}
+        # 任务状态推送：装配期由 service_app 注入 Notifier.job_changed；测试/启动
+        # 清扫阶段没有订阅者，保持 None 即不发包。
+        self._on_change: Callable[[dict[str, Any]], None] | None = None
+
+    def set_on_change(self, callback: Callable[[dict[str, Any]], None] | None) -> None:
+        """注入任务行变更回调；回调只在落库成功后调用，且不参与事务。"""
+        self._on_change = callback
+
+    def _notify_change(self, job_id: str) -> None:
+        """把提交后的完整任务行推给订阅者。
+
+        只推状态/明细/算力变化；高频 progress 走 Notifier.progress 的 500ms 合并
+        通道，不在这里重复发包。回调异常不能反咬任务本身——账已落库，推送失败
+        只留日志，轮询兜底仍能取到。
+        """
+        callback = self._on_change
+        if callback is None:
+            return
+        job = self.get(job_id)
+        if job is None:
+            return
+        try:
+            callback(job)
+        except Exception:  # noqa: BLE001 - 推送失败不能阻断任务落库后的主流程
+            _LOGGER.warning("job change notify failed: %s", job_id, exc_info=True)
 
     def create(self, job_type: str, ref_id: str | None = None) -> str:
         job_id = uuid4().hex
@@ -81,6 +107,7 @@ class JobStore:
             (job_id, job_type, ref_id, STATUS_PENDING, now, now),
         )
         self._conn.commit()
+        self._notify_change(job_id)
         return job_id
 
     def mark_running(self, job_id: str) -> None:
@@ -109,6 +136,7 @@ class JobStore:
             (line, line, now_ms(), job_id),
         )
         self._conn.commit()
+        self._notify_change(job_id)
 
     def mark_cancelled(self, job_id: str) -> None:
         self._transition(job_id, "cancelled")
@@ -157,6 +185,7 @@ class JobStore:
             (json.dumps(reports, ensure_ascii=False), now_ms(), job_id),
         )
         self._conn.commit()
+        self._notify_change(job_id)
 
     def set_ref_id(self, job_id: str, ref_id: str) -> None:
         """补写 ref_id：产物路径要到洗完才知道（自动提取的音色文件名带时间戳）。"""
@@ -165,6 +194,7 @@ class JobStore:
             (ref_id, now_ms(), job_id),
         )
         self._conn.commit()
+        self._notify_change(job_id)
 
     def get(self, job_id: str) -> dict[str, Any] | None:
         row = self._conn.execute(
@@ -274,3 +304,4 @@ class JobStore:
                 (status, error, progress, now_ms(), job_id),
             )
         self._conn.commit()
+        self._notify_change(job_id)

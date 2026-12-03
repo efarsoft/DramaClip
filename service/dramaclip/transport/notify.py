@@ -1,4 +1,4 @@
-"""服务端通知：progress.update / log.append / models.download_progress。
+"""服务端通知：progress.update / log.append / jobs.changed / models.*。
 
 通知层节流（长跑稳定性②）：progress.update 在分析/导出期间每秒多次，
 每次一条 TCP 写——50 集批量分析时 IPC 开销放大。改为按 job_id 缓冲
@@ -139,6 +139,10 @@ class Notifier:
     def sizes_ready(self) -> None:
         """模型磁盘实占后台补算完成：资产列表页据此重拉 models.list 补上体积列。"""
         self._emit("models.sizes_ready", {})
+
+    def job_changed(self, job: dict[str, Any]) -> None:
+        """任务行状态/明细/算力变更：渲染层直接 upsert，轮询只做兜底。"""
+        self._emit("jobs.changed", {"job": job})
 
     def _emit(self, method: str, params: dict[str, Any]) -> None:
         self._send(RpcNotification(method=method, params=params).model_dump())

@@ -72,6 +72,50 @@ def test_terminal_state_rejects_transition(memory_db: sqlite3.Connection) -> Non
         store.mark_running(job_id)
 
 
+def test_on_change_receives_committed_job_rows(memory_db: sqlite3.Connection) -> None:
+    """任务变更只在落库后推完整行：pending → running → 失败明细 → failed。"""
+    store = JobStore(memory_db)
+    seen: list[dict[str, object]] = []
+    store.set_on_change(seen.append)
+
+    job_id = store.create("analysis", ref_id="p1")
+    store.mark_running(job_id)
+    store.append_detail(job_id, "第 1 集失败")
+    store.set_compute(job_id, [{"component": "asr", "actual": "cpu"}])
+    store.mark_failed(job_id, "第 1 集失败")
+
+    assert [row["status"] for row in seen] == ["pending", "running", "running", "running", "failed"]
+    assert seen[3]["compute"] == [{"component": "asr", "actual": "cpu"}]
+    assert seen[2]["error"] == "第 1 集失败"
+    assert seen[-1]["error"] == "第 1 集失败"
+
+
+def test_on_change_failure_does_not_break_job_writes(memory_db: sqlite3.Connection) -> None:
+    """推送失败不能反咬任务：账已落库，订阅者异常只留日志。"""
+    store = JobStore(memory_db)
+    calls: list[str] = []
+
+    def broken(job: dict[str, object]) -> None:
+        calls.append(str(job["id"]))
+        raise RuntimeError("pipe gone")
+
+    store.set_on_change(broken)
+    job_id = store.create("export")
+    store.mark_running(job_id)
+    assert len(calls) == 2
+    assert store.get(job_id)["status"] == "running"  # type: ignore[index]
+
+
+def test_on_change_can_be_detached(memory_db: sqlite3.Connection) -> None:
+    store = JobStore(memory_db)
+    seen: list[dict[str, object]] = []
+    store.set_on_change(seen.append)
+    store.set_on_change(None)
+    job_id = store.create("export")
+    store.mark_running(job_id)
+    assert seen == []
+
+
 def test_sweep_interrupted_marks_running_and_pending_failed(
     memory_db: sqlite3.Connection,
 ) -> None:

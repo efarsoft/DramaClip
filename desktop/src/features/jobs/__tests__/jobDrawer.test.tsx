@@ -322,6 +322,9 @@ describe('任务中心清空记录', () => {
     await waitFor(() => {
       expect(api.clearFinished).toHaveBeenCalledTimes(1);
     });
+    await waitFor(() => {
+      expect(useJobsStore.getState().jobs.map((item) => item.id)).toEqual([RUNNING_EXPORT.id]);
+    });
   });
 });
 

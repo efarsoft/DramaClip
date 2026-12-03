@@ -1247,6 +1247,7 @@ export const METHOD_NAMES = [
 export const NOTIFICATION_NAMES = [
   'progress.update',
   'log.append',
+  'jobs.changed',
   'models.download_progress',
   'models.sizes_ready',
 ] as const;

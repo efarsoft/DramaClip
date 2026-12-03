@@ -4,6 +4,15 @@ import { onServiceEvent } from '../services/client';
 import type { JobInfo, JobStatus } from '@dramaclip/protocol';
 
 const ACTIVE_STATUSES: ReadonlySet<JobStatus> = new Set(['pending', 'running']);
+const JOB_STATUSES: ReadonlySet<string> = new Set([
+  'pending',
+  'running',
+  'completed',
+  'failed',
+  'cancelled',
+]);
+/** 与服务端 jobs.list limit 上限同值：事件 upsert 也不能把抽屉撑过这个数。 */
+const MAX_JOBS = 200;
 
 export function isActiveJob(job: JobInfo): boolean {
   return ACTIVE_STATUSES.has(job.status);
@@ -64,6 +73,12 @@ interface JobsState {
   /** 登记 fast 消费；返回释放函数（useEffect 清理直接返回它）。 */
   enterFast: () => (() => void);
   setSnapshot: (jobs: readonly JobInfo[], serverTimeMs: number) => void;
+  /** 单条任务行变更（jobs.changed）：按 id 替换并按服务端同序重排。 */
+  upsertJob: (job: JobInfo) => void;
+  /** 高频进度（progress.update）：只改已有行，绝不凭一条进度消息新建任务。 */
+  patchJobProgress: (jobId: string, percent: number, message?: string) => void;
+  /** 清空记录成功后立即摘掉终态行：轮询已降频，不能等下一拍才消失。 */
+  removeFinished: () => void;
   setUnavailable: (error: string) => void;
   setDrawerOpen: (open: boolean) => void;
 }
@@ -93,6 +108,44 @@ export const useJobsStore = create<JobsState>((set) => ({
   setSnapshot: (jobs, serverTimeMs) => {
     set({ jobs, available: true, error: null, serverTimeMs });
   },
+  upsertJob: (job) => {
+    set((state) => {
+      const previous = state.jobs.find((item) => item.id === job.id);
+      // 事件可能乱序（旧状态迟到）；同一 id 只认 updated_at 更新的那一份。
+      const chosen = previous !== undefined && previous.updated_at > job.updated_at ? previous : job;
+      const next = state.jobs
+        .filter((item) => item.id !== chosen.id)
+        .concat(chosen)
+        .sort(
+          (a, b) =>
+            b.updated_at - a.updated_at ||
+            b.created_at - a.created_at ||
+            a.id.localeCompare(b.id),
+        )
+        .slice(0, MAX_JOBS);
+      return { jobs: next, available: true, error: null };
+    });
+  },
+  patchJobProgress: (jobId, percent, message) => {
+    if (!Number.isFinite(percent)) return;
+    set((state) => {
+      const target = state.jobs.find((item) => item.id === jobId);
+      if (target === undefined) return state;
+      const next = state.jobs.map((item) =>
+        item.id === jobId
+          ? {
+              ...item,
+              progress: Math.max(0, Math.min(100, percent)),
+              label: message !== undefined && message !== '' ? message : item.label,
+            }
+          : item,
+      );
+      return { jobs: next };
+    });
+  },
+  removeFinished: () => {
+    set((state) => ({ jobs: state.jobs.filter(isActiveJob) }));
+  },
   setUnavailable: (error) => {
     set({ available: false, error });
   },
@@ -101,6 +154,46 @@ export const useJobsStore = create<JobsState>((set) => ({
   },
 }));
 
+
+/** 从通知参数里取一份可用的 JobInfo；字段不齐就当没收到，不把坏数据塞进账。 */
+function parseJob(raw: unknown): JobInfo | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.id !== 'string' || typeof value.type !== 'string') return null;
+  if (typeof value.status !== 'string' || !JOB_STATUSES.has(value.status)) return null;
+  if (typeof value.progress !== 'number' || typeof value.created_at !== 'number') return null;
+  if (typeof value.updated_at !== 'number') return null;
+  for (const key of ['ref_id', 'label', 'error'] as const) {
+    const field = value[key];
+    if (field !== undefined && field !== null && typeof field !== 'string') return null;
+  }
+  if (value.compute !== undefined && value.compute !== null && !Array.isArray(value.compute)) {
+    return null;
+  }
+  return value as unknown as JobInfo;
+}
+
+/** 订阅任务事件：jobs.changed 做行 upsert，progress.update 只 patch 进度。
+ *  JobsFeed 的轮询仍保留，作为事件丢失/服务重连后的兜底。 */
+export function subscribeLiveJobs(): () => void {
+  return onServiceEvent((event) => {
+    if (event.type !== 'notification') return;
+    const state = useJobsStore.getState();
+    if (event.method === 'jobs.changed') {
+      const job = parseJob(event.params.job);
+      if (job !== null) state.upsertJob(job);
+      return;
+    }
+    if (event.method === 'progress.update') {
+      if (typeof event.params.job_id !== 'string' || typeof event.params.percent !== 'number') return;
+      state.patchJobProgress(
+        event.params.job_id,
+        event.params.percent,
+        typeof event.params.message === 'string' ? event.params.message : undefined,
+      );
+    }
+  });
+}
 
 /** 订阅 log.append → notifyLog（在 App 装配一次，返回取消函数）。 */
 export function subscribeNotifyLog(): () => void {

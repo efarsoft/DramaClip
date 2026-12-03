@@ -1,4 +1,5 @@
 /** 任务喂数：全局唯一轮询点，快照写 stores/jobs；顺带挂载任务抽屉。
+ *  状态变化靠 jobs.changed，高频进度靠 progress.update；轮询只做兜底。
  *  页面隐藏（最小化/切走）时 tick 直接空转不发包，回前台 visibilitychange 立即补一发——
  *  看不见的页面不该持续打扰服务；完成通知等回前台一并到，不丢账。 */
 import { useEffect, type ReactElement } from 'react';
@@ -8,9 +9,11 @@ import { useUiStore } from '../../stores/ui';
 import { JobDrawer } from './JobDrawer';
 import { ExportToast } from './ExportToast';
 
-/** 抽屉开着看进度走 2s；关着只养状态栏角标，10s 足够（卷三意见 09：事件驱动是 backlog）。 */
-const OPEN_INTERVAL_MS = 2_000;
-const CLOSED_INTERVAL_MS = 10_000;
+/** 事件（jobs.changed / progress.update）已即时进 store；轮询降级为丢事件/重连兜底。
+ *  抽屉开着 15s、有快消费 5s、关着 30s——原来的 2s/10s 主要是在替通知面打工。 */
+const OPEN_INTERVAL_MS = 15_000;
+const FAST_INTERVAL_MS = 5_000;
+const CLOSED_INTERVAL_MS = 30_000;
 /** 服务端对 limit 的上限就是 200；超出部分抽屉里如实写「仅显示最近 200 条」。 */
 const LIST_LIMIT = 200;
 
@@ -43,7 +46,12 @@ export function JobsFeed(): ReactElement {
         });
     };
     tick();
-    const timer = setInterval(tick, drawerOpen || fast > 0 ? OPEN_INTERVAL_MS : CLOSED_INTERVAL_MS);
+    const interval = drawerOpen
+      ? OPEN_INTERVAL_MS
+      : fast > 0
+        ? FAST_INTERVAL_MS
+        : CLOSED_INTERVAL_MS;
+    const timer = setInterval(tick, interval);
     const onVisibility = (): void => {
       if (!document.hidden) tick();
     };

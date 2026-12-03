@@ -1,6 +1,6 @@
 /** 剧壳数据（P-C 第二刀：状态提升）：项目行 + 成品账自取，任务账订阅全局 store。
  *
- * JobsFeed 是全局唯一轮询点（开抽屉 2s / 关着 10s）写 stores/jobs——壳不再自拉
+ * JobsFeed 是全局唯一轮询点（开抽屉 15s / 快消费 5s / 关着 30s，事件即时补）写 stores/jobs——壳不再自拉
  * jobs.list：少一路 RPC，且阶段灯随每次快照实时点亮，不用等壳自己刷。
  * 项目行用 project.get 单剧接口（不再 list+find 全表扫）。
  * 取不到就说取不到：项目行对不上账 kind='missing' 带原因原文；成品账/任务账缺

@@ -79,6 +79,7 @@ def test_notifier_payloads_match_declared_notifications(repo_root: Path) -> None
     notifier.model_download("model-1", 42.0, speed="3MB/s", eta="00:10")
     notifier.model_download("model-1", 0.0, status="failed", message="网络超时——稍后重试")
     notifier.sizes_ready()
+    notifier.job_changed({"id": "job-1", "type": "analysis", "status": "running", "progress": 10.0})
 
     assert {str(item["method"]) for item in sent} == set(declared), (
         "声明的通知与实际发出的不是一套"

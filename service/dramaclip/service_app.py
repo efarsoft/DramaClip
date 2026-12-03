@@ -239,6 +239,7 @@ class ServiceApp:
         ).start()
 
         notifier = Notifier(self._send)
+        job_store.set_on_change(notifier.job_changed)
         work_dir = data_dir / "cache" / "analysis"
         work_dir.mkdir(parents=True, exist_ok=True)
         # +2 余量：长任务占满并发额度时，status/ping 类查询仍可执行；查询另走

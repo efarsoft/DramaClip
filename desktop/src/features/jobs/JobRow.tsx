@@ -92,6 +92,7 @@ export function JobsToolbar({
             jobsApi
               .clearFinished()
               .then((result) => {
+                useJobsStore.getState().removeFinished();
                 message.success(`已清空 ${String(result.deleted)} 条记录`);
               })
               .catch((error: unknown) => {
