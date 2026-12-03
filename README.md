@@ -308,7 +308,7 @@ AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面�
 ### 前置要求
 
 - Windows 10/11
-- Node.js 20+（CI 固定 24）
+- Node.js 24+（CI 固定 24）
 - Python 3.12+ 与 [uv](https://docs.astral.sh/uv/)（管理 `service/.venv`，依赖真相源）
 - FFmpeg **无需安装**（已随包内置 `resources/ffmpeg/`）
 - 显卡全可选——无独显全流程照跑（详见上方「GPU 支持」：NVIDIA 全量加速，AMD/Intel 视频硬编 + 部分加速，其余走云端）

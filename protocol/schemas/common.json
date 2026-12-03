@@ -44,7 +44,7 @@
     }
   },
   "x-wire": {
-    "transport": "named-pipe (win) / unix-socket (other); Electron 监听，Python 客户端",
+    "transport": "127.0.0.1 loopback TCP; Electron listens, Python connects",
     "framing": "ndjson",
     "max-line-bytes": 16777216,
     "handshake": "Python 首条 {type:'hello', token(env DRAMACLIP_AUTH_TOKEN), service_version, protocol_version}；Electron 回 hello-ack；10s 未握手断开"

@@ -66,12 +66,12 @@ Electron 校验:
 
 分段表本身登记于 `protocol/schemas/common.json` 的 `x-error-codes`，**以该文件为权威**，本文是其中
 文说明；新增分段两处同改。
-其中 `-32600 / -32602` 仅在 `transport/rpc.py` 里定义为常量、**当前没有任何抛出路径**：
-Router 不做 schema 校验，参数问题一律由各 handler 抛业务域码（如 `-32102` 目录非法、
-`-32104` settings 不是对象）。客户端按「保留码」处理即可，不要指望收到它们。
-核心读方法（`project.list/get`、`jobs.list/get`、`models.list`、`export.list`、`system.health`）
-另挂 Pydantic 出参模型：handler 返回后按 `protocol/schemas` 的 required 字段与类型校验，
-漂移按 `-32603` 拦截，日志只记字段定位与错误类型、不回传原始值；其余方法迁移期仍透传。
+`-32600` 当前仍只定义为常量；`-32602` 已用于 `project` / `jobs` 核心入参模型校验。
+模型只拒绝协议层错误（缺必填、类型错误、越界、jobs 域多余字段），目录不存在、项目不存在等
+业务判断仍由各 handler 抛业务域码（如 `-32101` / `-32102`）。客户端应按「保留码」处理。
+核心读方法与写入口另挂 Pydantic 出参模型：handler 返回后按 `protocol/schemas` 的 required
+字段与类型校验，漂移按 `-32603` 拦截，日志只记字段定位与错误类型、不回传原始值；其余方法
+迁移期仍透传。
 
 **已注册的具体码**（`service/dramaclip/api/*.py` 的 `_ERR_*` 常量实测）：
 
