@@ -6,6 +6,7 @@ import logging
 import sqlite3
 import sys
 import threading
+import traceback
 import urllib.parse
 from pathlib import Path
 from typing import Any, Literal
@@ -20,6 +21,10 @@ _WRITE_PREFIXES = ("insert", "update", "delete", "replace", "create", "drop", "a
 def _is_write(sql: str) -> bool:
     """按首个关键字判写语句：写才开事务，才需要整段归属。"""
     return sql.lstrip().lower().startswith(_WRITE_PREFIXES)
+
+
+class DatabaseWriterTimeout(sqlite3.OperationalError):
+    """写归属被一个仍存活的线程长期占住；调用方应快速失败，不得抢锁。"""
 
 
 class ReadonlyConnection(sqlite3.Connection):
@@ -82,33 +87,83 @@ class SerializedConnection(sqlite3.Connection):
       `execute(...).fetchone()` 两步之间会被别的线程的 execute 重置游标，
       读出 None 或别人的行（「任务不存在」假象与 zip 长度错配的来源）。
 
-    写失败即回滚并交还归属：不回滚会把半个事务留给下个线程，
-    不释放归属则等于永久饿死所有后续作业。
+    写归属超时不抢活线程的锁：owner 仍存活时抛 ``DatabaseWriterTimeout``，
+    不把两个线程的半截事务混在一起。只有 owner 线程**已退出**才回滚它遗留的
+    未提交事务并接管；旧实现直接释放锁，会让下一位写者把死线程的半截事务
+    一起提交。写失败仍立即回滚并交还归属，不把半个事务留给下个线程。
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._call_lock = threading.Lock()
         self._tx_lock = threading.Lock()
+        self._recovery_lock = threading.Lock()
         self._LEAK_TIMEOUT_S = 60.0
         self._tx_depth: dict[int, int] = {}
+        self._tx_owner_thread: threading.Thread | None = None
 
     def _begin_own(self) -> None:
         owner = threading.get_ident()
         depth = self._tx_depth.get(owner, 0)
-        if depth == 0 and not self._tx_lock.acquire(timeout=self._LEAK_TIMEOUT_S):
-            # 泄漏自愈：持锁线程 60s 未收口（正常单条 execute 毫秒级）视为已消亡，
-            # 强制重置锁与归属记录——永久死锁比短暂互斥破坏更致命。留 error 供追因。
-            self._tx_depth.clear()
-            # Lock（非 RLock）才允许他线程代释放——这是自愈能成立的前提
-            self._tx_lock.release()
-            print("[error] db tx_lock 等待超时，判定事务归属泄漏，已强制重置", file=sys.stderr)
-            self._tx_lock.acquire()
+        if depth == 0:
+            self._acquire_ownership(owner)
         self._tx_depth[owner] = depth + 1
+
+    def _acquire_ownership(self, waiter: int) -> None:
+        """拿写归属；超时后只接管已退出线程的事务，绝不抢活线程的锁。"""
+        if self._tx_lock.acquire(timeout=self._LEAK_TIMEOUT_S):
+            self._tx_owner_thread = threading.current_thread()
+            return
+        with self._recovery_lock:
+            # 超时与真正释放可能擦肩而过；恢复动作也要串行，避免两个 waiter
+            # 同时认定 owner 已死、重复 release。
+            if self._tx_lock.acquire(timeout=0.2):
+                self._tx_owner_thread = threading.current_thread()
+                return
+            owner_thread = self._tx_owner_thread
+            frames = sys._current_frames()
+            owner_ident = owner_thread.ident if owner_thread is not None else None
+            stack = ""
+            if owner_ident is not None and owner_ident in frames:
+                stack = "".join(traceback.format_stack(frames[owner_ident]))
+            if owner_thread is not None and owner_thread.is_alive():
+                _logger.error(
+                    "db 写归属等待超时：owner 线程仍存活，拒绝抢锁（waiter=%s owner=%s）\n%s",
+                    waiter,
+                    owner_ident,
+                    stack,
+                )
+                raise DatabaseWriterTimeout(
+                    f"database writer busy: thread {owner_ident} held write ownership "
+                    f"for more than {self._LEAK_TIMEOUT_S}s"
+                )
+            # owner 已退出但事务还开着：必须先回滚它留下的半截事务，再交还归属。
+            # 旧实现只释放锁不回滚，下一位写者会把这半截一起 commit。
+            _logger.error(
+                "db 写归属线程已退出：回滚其未提交事务后接管（waiter=%s owner=%s）\n%s",
+                waiter,
+                owner_ident,
+                stack,
+            )
+            try:
+                with self._call_lock:
+                    super().rollback()
+            except sqlite3.Error:
+                self._tx_depth.clear()
+                self._tx_owner_thread = None
+                self._tx_lock.release()
+                raise
+            self._tx_depth.clear()
+            self._tx_owner_thread = None
+            self._tx_lock.release()
+            self._tx_lock.acquire()
+            self._tx_owner_thread = threading.current_thread()
 
     def _end_own(self) -> None:
         owner = threading.get_ident()
         if self._tx_depth.pop(owner, 0) > 0:
+            if not self._tx_depth:
+                self._tx_owner_thread = None
             self._tx_lock.release()
 
     def execute(self, sql: str, parameters: Any = ()) -> Any:

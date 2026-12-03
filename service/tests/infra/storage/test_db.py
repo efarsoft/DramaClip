@@ -493,14 +493,71 @@ def test_context_manager_commits_and_rolls_back() -> None:
     conn.close()
 
 
+def test_live_owner_past_timeout_is_not_preempted(memory_db: sqlite3.Connection) -> None:
+    """owner 线程还活着，只是事务慢：等待者必须失败，不得抢锁混事务。"""
+    memory_db._LEAK_TIMEOUT_S = 0.15  # type: ignore[attr-defined]
+    entered = threading.Event()
+    release = threading.Event()
+    contender_done = threading.Event()
+    errors: list[BaseException] = []
+    rejected: list[BaseException] = []
+
+    def _slow_owner() -> None:
+        try:
+            memory_db.execute(
+                "INSERT INTO projects (id, name, source_path, status, settings,"
+                " created_at, updated_at)"
+                " VALUES ('slow', 's', ?, 'pending', '{}', 1, 1)",
+                ("slow-src",),
+            )
+            entered.set()
+            release.wait(5)
+            memory_db.commit()
+        except BaseException as exc:  # noqa: BLE001 - 诊断
+            errors.append(exc)
+
+    def _contender() -> None:
+        assert entered.wait(5), "owner 没进事务"
+        try:
+            memory_db.execute(
+                "INSERT INTO projects (id, name, source_path, status, settings,"
+                " created_at, updated_at)"
+                " VALUES ('intruder', 'i', ?, 'pending', '{}', 2, 2)",
+                ("intruder-src",),
+            )
+            memory_db.commit()
+            errors.append(AssertionError("活线程的写归属被抢走"))
+        except db.DatabaseWriterTimeout as exc:
+            rejected.append(exc)
+        except BaseException as exc:  # noqa: BLE001 - 诊断
+            errors.append(exc)
+        finally:
+            contender_done.set()
+
+    owner = threading.Thread(target=_slow_owner)
+    owner.start()
+    contender = threading.Thread(target=_contender)
+    contender.start()
+    assert contender_done.wait(8), "等待者没有在超时后快速失败"
+    release.set()
+    owner.join(timeout=10)
+    contender.join(timeout=10)
+    rows = [
+        row[0]
+        for row in memory_db.execute("SELECT name FROM projects ORDER BY rowid").fetchall()
+    ]
+    assert errors == [], f"并发写归属出错: {errors[:3]}"
+    assert len(rejected) == 1, "活 owner 超时后没有拒绝抢锁"
+    assert rows == ["s"], f"等待者把事务混进 owner 里: {rows}"
+
+
 def test_leaked_ownership_is_healed_by_another_thread(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """持有归属的线程「死亡」（不再有任何动作）→ 另一线程超时后强制收复并继续写。
+    """持有归属的线程「死亡」（不再有任何动作）→ 另一线程回滚其半截事务后接管。
 
-    RLock 时代这里的自愈是空操作：release() 由非持有线程调用必 RuntimeError，
-    被吞掉之后的无超时 acquire 就永久等一个已消失的线程（2026-09-30 全量分析
-    卡死 30 分钟的根因）。换 Lock 后代释放真正生效。
+    旧实现只 release、不 rollback：死线程未提交的 INSERT 会被下一位写者的
+    commit 一起提交。自愈必须先回滚，再交还归属。
     """
     memory_db._LEAK_TIMEOUT_S = 0.2  # type: ignore[attr-defined]
     done = threading.Event()
@@ -512,8 +569,7 @@ def test_leaked_ownership_is_healed_by_another_thread(
             " VALUES ('dead', 'd', ?, 'pending', '{}', 1, 1)",
             (str(tmp_path / "dead-src"),),
         )
-        memory_db.commit()
-        done.set()  # 这条线程到此「死亡」：不再有任何动作（故意不收尾什么）
+        done.set()  # 这条线程到此「死亡」：写事务故意不提交、不回滚
 
     threading.Thread(target=_dead_owner, daemon=True).start()
     done.wait(5)
@@ -531,4 +587,6 @@ def test_leaked_ownership_is_healed_by_another_thread(
     assert healed.wait(5), "泄漏归属未在超时后被另一线程收复"
 
     row = memory_db.execute("SELECT name FROM projects WHERE id = 'heal'").fetchone()
+    dead = memory_db.execute("SELECT name FROM projects WHERE id = 'dead'").fetchone()
     assert row is not None and row[0] == "h"
+    assert dead is None, "死线程未提交的半截事务被自愈者一起提交了"
