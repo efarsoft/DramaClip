@@ -238,4 +238,7 @@ def migrate(conn: sqlite3.Connection) -> list[str]:
         done.append(sql_file.name)
     # 收尾释放建表语句占的写归属：不让启动线程在整个启动流程里攥着写锁
     conn.commit()
+    # 迁移可能新增索引：让 planner 立刻用上统计，别等下一次每日 ANALYZE。
+    # PRAGMA optimize 自带阈值，无新统计需求时是廉价 no-op。
+    conn.execute("PRAGMA optimize")
     return done
