@@ -3,6 +3,7 @@ import { app, BrowserWindow, nativeTheme, protocol, screen, shell } from 'electr
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { isAllowedExternalUrl, isAllowedNavigation } from './security';
 import { registerIpc, broadcastEvent, resolveDataPaths, type IpcContext } from './ipc';
 import { loadAppConfig, resolveDataDir } from './services/storage';
 import { registerDataDirForUninstaller } from './uninstaller-reg';
@@ -12,6 +13,7 @@ import { ServiceManager, type ServiceManagerOptions } from './services/service-m
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 // dist-electron/main/index.js → 上三级即仓库根
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+const APP_INDEX = path.join(__dirname, '..', '..', 'dist', 'index.html');
 
 let mainWindow: BrowserWindow | null = null;
 let manager: ServiceManager | null = null;
@@ -51,7 +53,9 @@ function createMainWindow(): void {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      // P5-4：preload 只用 contextBridge + ipcRenderer（sandbox 兼容），渲染层
+      // 不该为了“能跑”保留 Node 主进程同权。开启后渲染进程进 Chromium 沙箱。
+      sandbox: true,
     },
   });
   mainWindow.once('ready-to-show', () => mainWindow?.show());
@@ -72,15 +76,29 @@ function createMainWindow(): void {
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
-  // 外部链接一律交给系统浏览器
+  // 应用内整页导航：只许 dev server / 自己的 index.html；越界一律拦下
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedNavigation(url, DEV_SERVER_URL, APP_INDEX)) {
+      event.preventDefault();
+      console.warn(`[security] blocked navigation: ${url}`);
+    }
+  });
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+  // 外部链接一律交给系统浏览器，但只放 http/https（见 isAllowedExternalUrl）
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    if (isAllowedExternalUrl(url)) {
+      void shell.openExternal(url);
+    } else {
+      console.warn(`[security] blocked external open: ${url}`);
+    }
     return { action: 'deny' };
   });
   if (DEV_SERVER_URL !== undefined && DEV_SERVER_URL.length > 0) {
     void mainWindow.loadURL(DEV_SERVER_URL);
   } else {
-    void mainWindow.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'));
+    void mainWindow.loadFile(APP_INDEX);
   }
 }
 

@@ -31,6 +31,7 @@ from dramaclip.api.export_covers import (
     ensure_covers,
     generate_platform_covers,
 )
+from dramaclip.api.export_metrics import record_result as record_export_result
 from dramaclip.api.export_render import (
     _AIGC_MISSING_PRODUCER_MSG,
     _ERR_AIGC_CONFIG,
@@ -67,6 +68,7 @@ from dramaclip.infra.ffmpeg import (
     cover as ffmpeg_cover,  # noqa: F401 - 测试经 export_api.ffmpeg_cover 取模块对象打桩，引用面保留
 )
 from dramaclip.infra.ffmpeg import probe
+from dramaclip.infra.stage_clock import StageClock
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import exports as exports_repo
@@ -697,12 +699,14 @@ def delete_export(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
 def _run_export(context: AppContext, job_id: str, run: ExportRun) -> None:
     """执行池入口：把一次 ExportRun 跑成 jobs 表里的一条终态记录。
     """
+    clock = StageClock()
     context.job_store.mark_running(job_id)
     exports_repo.mark_running(context.conn, run.export_id)
     # 任务级 LLM 等待预算（第一梯队⑤）：30 分钟只计等云端响应的时间（渲染
     # 段在 render_export 内 paused 冻结）——端点慢死时任务在预算内失败并
     # 明说「LLM 等待预算耗尽」，而不是小时级磨完占着执行池。
     budget_saved = llm_budget.open_budget(_LLM_WAIT_BUDGET_S)
+    tts_needed = False
 
     def report(percent: float, message: str) -> None:
         context.job_store.set_progress(job_id, round(percent, 1), message)
@@ -718,36 +722,51 @@ def _run_export(context: AppContext, job_id: str, run: ExportRun) -> None:
         # 进度波段：需配音时 TTS 占 0~35%、渲染占 35~100；纯剪辑渲染独占 0~100
         tts_needed = _needs_voice(run.plan_data)
         voice_reports: list[dict[str, Any]] = []
-        voiced = ExportRun(
-            export_id=run.export_id,
-            project_id=run.project_id,
-            plan_row=run.plan_row,
-            plan_data=_ensure_voiced(
-                context, run.plan_row, run.plan_data,
-                report=report if tts_needed else None,
+        with clock.stage("配音"):
+            voiced = ExportRun(
+                export_id=run.export_id,
+                project_id=run.project_id,
+                plan_row=run.plan_row,
+                plan_data=_ensure_voiced(
+                    context, run.plan_row, run.plan_data,
+                    report=report if tts_needed else None,
+                    voice_reports=voice_reports,
+                    cancel=run.cancel_event,
+                ),
+                cancel_event=run.cancel_event,
                 voice_reports=voice_reports,
-                cancel=run.cancel_event,
-            ),
-            cancel_event=run.cancel_event,
-            voice_reports=voice_reports,
-        )
+            )
         # 标题先生成再渲染：render_export 尾部的封面字层要用第一条标题，
         # 而 titles 生成不依赖渲染产物（LLM 只吃 plan_data），顺序对调零副作用。
-        _ensure_titles(context, run.plan_row)
+        with clock.stage("标题"):
+            _ensure_titles(context, run.plan_row)
         # TTS 回环校验（开关 export.tts_verify 默认关）：合成旁白过本地 ASR 比对
         # 文案，错读/漏字留痕点名——渲染前做，账面跟片走；失败不挡导出（函数内兜）。
-        _verify_tts_by_asr(context, run.plan_data)
+        with clock.stage("TTS校对"):
+            _verify_tts_by_asr(context, run.plan_data)
         render_report = (
             (lambda pct, label: report(35 + pct * 0.65, label)) if tts_needed else report
         )
-        out_path = render_export(context, voiced, report=render_report, job_id=job_id)
+        with clock.stage("渲染"):
+            out_path = render_export(context, voiced, report=render_report, job_id=job_id)
         # 导出成功后收走段文件（长跑稳定性④）：每条导出在 work/export/<id>/
         # 留 seg_*.mp4 + concat.txt，几十条后 GB 级——成功即清（sig 签名保留
         # 供断点续跑判定，只有几百字节）。
-        _cleanup_export_segments(context, str(run.export_id))
+        with clock.stage("清理"):
+            _cleanup_export_segments(context, str(run.export_id))
         context.job_store.mark_completed(job_id)
         context.notifier.log("info", f"导出完成: {out_path.name}")
+        record_export_result(
+            context, clock, status="completed", tts_needed=tts_needed
+        )
     except Exception as exc:
+        record_export_result(
+            context,
+            clock,
+            status="cancelled" if run.cancel_event.is_set() else "failed",
+            tts_needed=tts_needed,
+            exc=exc,
+        )
         if run.cancel_event.is_set() or bool(getattr(exc, "cancelled", False)):
             exports_repo.mark_cancelled(context.conn, run.export_id)
             context.job_store.mark_cancelled(job_id)

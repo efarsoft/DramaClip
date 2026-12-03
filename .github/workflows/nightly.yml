@@ -1,0 +1,47 @@
+name: Windows nightly
+
+# P5-3：九模式真媒体 smoke。**不能**跑在 GitHub 托管 runner 上——它需要
+# 真实的 data/data.db、模型 / TTS 运行环境、已配置的 LLM，以及一份短剧素材；
+# 这些都不该也不能塞进仓库。所以用自托管 Windows runner，runner 上预先放好
+# 仓库工作区（data/models/runtimes）与素材目录（仓库变量 DRAMACLIP_NIGHTLY_MEDIA）。
+#
+# runner 标签：self-hosted, windows, dramaclip-nightly。
+# 首次部署：在 runner 上手动跑一次 scripts/run_nightly_windows.ps1，确认全绿后
+# 用 verify_modes.py --write-baseline 建立同机基线；nightly 只对比、不写基线。
+
+on:
+  schedule:
+    # 02:30 Asia/Shanghai（UTC 18:30 前一天）——错开白天开发机的渲染占用
+    - cron: "30 18 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-windows
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: 九模式真媒体回归
+    runs-on: [self-hosted, windows, dramaclip-nightly]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 保留 data/、models/、runtimes/ 与上次基线：checkout 的 clean 会删掉
+          # 未跟踪文件，nightly 工作区不能按无状态 runner 对待。
+          clean: false
+
+      - name: 真机门禁
+        shell: pwsh
+        env:
+          DRAMACLIP_NIGHTLY_MEDIA: ${{ vars.DRAMACLIP_NIGHTLY_MEDIA }}
+        run: ./scripts/run_nightly_windows.ps1
+
+      - name: 上传报告（无论成败）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-report-${{ github.run_number }}
+          path: nightly-reports/**
+          if-no-files-found: warn
+          retention-days: 30

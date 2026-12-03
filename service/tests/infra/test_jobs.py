@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -149,6 +151,25 @@ def test_sweep_interrupted_marks_running_and_pending_failed(
 
 def test_get_missing_returns_none(memory_db: sqlite3.Connection) -> None:
     assert JobStore(memory_db).get("nope") is None
+
+
+def test_job_timing_metrics_record_queue_and_total(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """P5-2：running 记队列等待、终态记总耗时；指标不落 ref_id 等业务字段。"""
+    path = tmp_path / "logs" / "metrics.jsonl"
+    store = JobStore(memory_db, metrics_path=path)
+    job_id = store.create("analysis", ref_id="secret-project")
+    store.mark_running(job_id)
+    store.mark_completed(job_id)
+
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert [row["event"] for row in rows] == ["job_started", "job_finished"]
+    assert rows[0]["job_type"] == "analysis"
+    assert rows[0]["queue_ms"] >= 0
+    assert rows[1]["status"] == "completed"
+    assert rows[1]["total_ms"] >= 0
+    assert "secret-project" not in path.read_text(encoding="utf-8")
 
 
 def test_set_ref_id_points_row_at_the_artifact(memory_db: sqlite3.Connection) -> None:

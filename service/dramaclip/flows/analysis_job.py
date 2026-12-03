@@ -21,6 +21,7 @@ from dramaclip.engines.analysis.models import OcrSegment
 from dramaclip.engines.vision import runtime as vision_engine
 from dramaclip.flows import analysis_signatures
 from dramaclip.flows.analysis_episode import _analyze_one, _dumps, _extract_bars
+from dramaclip.infra import metrics
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
@@ -91,17 +92,24 @@ def _mine_hotwords(
     bands_by_episode: dict[str, tuple[float, float]] = {}
     lines_by_episode: dict[str, list[tuple[float, float]]] = {}
     if context.settings.get("analysis.ocr_enabled", "1") != "1":
+        metrics.record(
+            context.data_dir, "analysis_mining", episodes=len(targets), cache_hits=0,
+            ocr_enabled=False,
+        )
         return (
             bars_by_episode,
             bands_by_episode,
             lines_by_episode,
             hotwords_engine.merge_extra("", extra),
         )
+    cache_hits = 0
     for index, episode in enumerate(targets):
         if cancel_event.is_set():
             break
         episode_id = str(episode["id"])
         cached = _cached_mining(context, episode, ocr_enabled=ocr_enabled)
+        if cached is not None:
+            cache_hits += 1
         bars, band, lines = cached if cached is not None else _extract_bars(context, episode)
         if on_episode is not None:
             on_episode(index + 1, len(targets))
@@ -124,6 +132,13 @@ def _mine_hotwords(
     )
     if hotwords:
         context.notifier.log("info", f"全剧热词表：{hotwords}")
+    metrics.record(
+        context.data_dir,
+        "analysis_mining",
+        episodes=len(targets),
+        cache_hits=cache_hits,
+        ocr_enabled=True,
+    )
     return bars_by_episode, bands_by_episode, lines_by_episode, hotwords
 
 

@@ -36,6 +36,7 @@ from dramaclip.flows.analysis_signatures import (
     _current_signature,
     _raw_matches,
 )
+from dramaclip.infra import metrics
 from dramaclip.infra.stage_clock import StageClock
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -270,6 +271,30 @@ def _run_semantic(
         )
 
 
+def _record_episode_metrics(
+    context: AppContext,
+    index: int,
+    total: int,
+    stored: EpisodeRawAnalysis | None,
+    clock: StageClock,
+    *,
+    error: Exception | None = None,
+) -> None:
+    """落一条单集指标：成功/失败共用字段，失败只多异常类名，不带异常正文。"""
+    event = "analysis_episode_failed" if error is not None else "analysis_episode"
+    fields: dict[str, Any] = {
+        "job_type": "analysis",
+        "episode_index": index,
+        "total": total,
+        "resumed": stored is not None,
+        "duration_s": round(sum(seconds for _, seconds in clock.spans), 3),
+        "stages": metrics.span_totals(clock.spans),
+    }
+    if error is not None:
+        fields["error_class"] = type(error).__name__
+    metrics.record(context.data_dir, event, **fields)
+
+
 def _analyze_one(
     context: AppContext,
     job_id: str,
@@ -313,6 +338,7 @@ def _analyze_one(
         level, message = notice
         context.notifier.log(level, f"{label} {message}", job_id=job_id)
     episodes_repo.set_status(context.conn, episode_id, "analyzing")
+    stored: EpisodeRawAnalysis | None = None
     try:
         stored = _resumable_raw(context, episode, raw_part, strict=resume_strict)
         if stored is not None:
@@ -456,8 +482,10 @@ def _analyze_one(
         if clock.spans:
             context.notifier.log("info", f"{label} 阶段耗时：{clock.summary()}", job_id=job_id)
         episodes_repo.mark_done(context.conn, episode_id)
+        _record_episode_metrics(context, index, total, stored, clock)
         return True
     except Exception as exc:
+        _record_episode_metrics(context, index, total, stored, clock, error=exc)
         if cancel_event.is_set():
             # 用户取消（ffmpeg/管线抛出的取消异常也走这里）：集恢复进任务前的
             # 状态，job 由循环头的 mark_cancelled 收口——把取消记成「分析失败」

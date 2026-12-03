@@ -1,0 +1,53 @@
+"""导出侧结构化指标：把异常归到稳定粗类，并按阶段账落一条完成事件。
+
+从 ``api/export.py`` 抽出来的唯一理由是行帽：``_run_export`` 已在 800 行边缘，
+指标记录不该再占编排函数的位置。行为边界不变——指标异常一律不反咬导出。
+"""
+
+from __future__ import annotations
+
+from dramaclip.api.context import AppContext
+from dramaclip.infra import metrics
+from dramaclip.infra.stage_clock import StageClock
+
+
+def failure_category(exc: Exception) -> str:
+    """把异常归到稳定的粗类，供指标聚合；**不**把异常文本写进指标。
+
+    分类只认类型名与少量关键词：具体文案会随端点/引擎漂，做成趋势项只会每周换桶。
+    归不到就 ``unknown``，宁可粗也不猜。
+    """
+    name = type(exc).__name__.lower()
+    text = str(exc).lower()
+    if isinstance(exc, TimeoutError) or "timeout" in name or "timed out" in text:
+        return "timeout"
+    if "llm" in name or "llm" in text or "api key" in text:
+        return "llm"
+    if "tts" in name or "tts" in text or "voice" in name:
+        return "tts"
+    if "ffmpeg" in text or "render" in name or "loudness" in name:
+        return "render"
+    if isinstance(exc, OSError):
+        return "file"
+    return "unknown"
+
+
+def record_result(
+    context: AppContext,
+    clock: StageClock,
+    *,
+    status: str,
+    tts_needed: bool,
+    exc: Exception | None = None,
+) -> None:
+    """落一条 ``export_finished``；失败时只带类名与粗类，不带错误正文。"""
+    fields: dict[str, object] = {
+        "job_type": "export",
+        "status": status,
+        "tts_needed": tts_needed,
+        "stages": metrics.span_totals(clock.spans),
+    }
+    if exc is not None:
+        fields["error_class"] = type(exc).__name__
+        fields["error_category"] = failure_category(exc)
+    metrics.record(context.data_dir, "export_finished", **fields)

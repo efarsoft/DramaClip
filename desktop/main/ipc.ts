@@ -55,11 +55,36 @@ function uniqueDest(destDir: string, fileName: string): string {
   return candidate;
 }
 
-async function copyFiles(files: readonly string[], destDir: string): Promise<CopyFilesResult> {
+/** 目标是否真的落在数据目录内（先解析 symlink 再比，词法前缀挡不住目录联接）。
+ * 只用于「把本机文件交出去」的读路径（reveal / copyFiles 的源）：写目标由用户在
+ * 原生目录选择器里定，不受数据目录限制。 */
+function isWithinDataDir(dataDir: string, target: string): boolean {
+  try {
+    const realRoot = fs.realpathSync(dataDir);
+    const realTarget = fs.realpathSync(target);
+    const rel = path.relative(realRoot, realTarget);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  } catch {
+    return false;
+  }
+}
+
+async function copyFiles(
+  files: readonly string[],
+  destDir: string,
+  dataDir: string,
+): Promise<CopyFilesResult> {
   const copied: string[] = [];
   const failed: { path: string; reason: string }[] = [];
+  if (!path.isAbsolute(destDir) || path.parse(destDir).root === destDir) {
+    return { copied, failed: [{ path: destDir, reason: '目标目录不合法' }] };
+  }
   await fsp.mkdir(destDir, { recursive: true });
   for (const file of files) {
+    if (!isWithinDataDir(dataDir, file)) {
+      failed.push({ path: file, reason: '源文件不在数据目录内' });
+      continue;
+    }
     try {
       const dest = uniqueDest(destDir, path.basename(file));
       await fsp.copyFile(file, dest);
@@ -102,6 +127,9 @@ export function registerIpc(context: IpcContext): void {
     if (!fs.existsSync(targetPath)) {
       return { ok: false, reason: '路径不存在（可能已被移动或删除）' };
     }
+    if (!isWithinDataDir(context.dataPaths().root, targetPath)) {
+      return { ok: false, reason: '路径不在数据目录内' };
+    }
     shell.showItemInFolder(targetPath);
     return { ok: true };
   });
@@ -114,7 +142,7 @@ export function registerIpc(context: IpcContext): void {
     ) {
       return Promise.reject(new Error('copyFiles 参数不合法'));
     }
-    return copyFiles(files as string[], destDir);
+    return copyFiles(files as string[], destDir, context.dataPaths().root);
   });
   ipcMain.handle('service:restart', () => {
     context.restartService();

@@ -7,9 +7,11 @@ import logging
 import sqlite3
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from dramaclip.infra import metrics
 from dramaclip.infra.clock import now_ms
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,8 +70,13 @@ _PROGRESS_CAP = 99.0
 class JobStore:
     """jobs 表仓储：创建、状态迁移、进度更新、启动清扫。"""
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(
+        self, conn: sqlite3.Connection, *, metrics_path: Path | None = None
+    ) -> None:
         self._conn = conn
+        # 指标 JSONL 路径：装配期由 service_app 注入；测试/门禁不传即不落指标
+        # （构造签名保持兼容，指标是傍观者，缺了它任务照跑）。
+        self._metrics_path = metrics_path
         # 进度写节流缓存：job_id → (monotonic 时刻, percent, label)
         self._progress_cache: dict[str, tuple[float, float, str | None]] = {}
         # 任务状态推送：装配期由 service_app 注入 Notifier.job_changed；测试/启动
@@ -293,15 +300,34 @@ class JobStore:
             raise ValueError(f"任务不存在: {job_id}")
         if current["status"] in _TERMINAL_STATUSES:
             raise ValueError(f"任务已终态({current['status']}), 不可迁移: {job_id}")
+        now = now_ms()
         if progress is None:
             self._conn.execute(
                 "UPDATE jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?",
-                (status, error, now_ms(), job_id),
+                (status, error, now, job_id),
             )
         else:
             self._conn.execute(
                 "UPDATE jobs SET status = ?, error = ?, progress = ?, updated_at = ? WHERE id = ?",
-                (status, error, progress, now_ms(), job_id),
+                (status, error, progress, now, job_id),
             )
         self._conn.commit()
+        # 结构化任务指标（P5-2）：running 记队列等待，终态记总耗时。只记类型/状态/
+        # 毫秒，不记 ref_id 与 error 文本——指标文件要能随手外发做趋势，不带业务隐私。
+        created_at = int(current["created_at"])
+        if status == STATUS_RUNNING:
+            metrics.record_path(
+                self._metrics_path,
+                "job_started",
+                job_type=str(current["type"]),
+                queue_ms=max(0, now - created_at),
+            )
+        elif is_terminal(status):
+            metrics.record_path(
+                self._metrics_path,
+                "job_finished",
+                job_type=str(current["type"]),
+                status=status,
+                total_ms=max(0, now - created_at),
+            )
         self._notify_change(job_id)

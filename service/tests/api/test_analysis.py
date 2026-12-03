@@ -96,7 +96,11 @@ class Harness:
             )
         return response.result
 
-    def wait_done(self, job_id: str, timeout_s: float = 30.0) -> dict[str, Any]:
+    def wait_done(self, job_id: str, timeout_s: float | None = None) -> dict[str, Any]:
+        # 覆盖率插桩会把 jieba 首次冷导入拉长到 30s 量级（正常 <1s），任务线程还没
+        # 进入落库就被诊断超时误杀。只放宽“带插桩的诊断跑”，普通门禁仍用 30s。
+        if timeout_s is None:
+            timeout_s = float(os.environ.get("DRAMACLIP_TEST_JOB_TIMEOUT", "30"))
         deadline = time.time() + timeout_s
         status: dict[str, Any] | None = None
         while time.time() < deadline:
@@ -174,6 +178,16 @@ def test_start_completes_and_persists(
     assert results["asr_segments"][episode_id][0]["text"] == "测试台词"
     progresses = [m for m in harness.sent if m["method"] == "progress.update"]
     assert progresses and progresses[-1]["params"]["percent"] == 100.0
+
+    # P5-2 接线：单集指标必须真的落盘，且只带阶段/时长，不带台词正文
+    metrics_file = tmp_path / "logs" / "metrics.jsonl"
+    rows = [json.loads(line) for line in metrics_file.read_text(encoding="utf-8").splitlines()]
+    episodes = [row for row in rows if row["event"] == "analysis_episode"]
+    assert len(episodes) == 2
+    assert set(episodes[0]["stages"]) == {
+        "转写/场景/音频", "字幕OCR融合", "拼图", "画面理解", "转写精炼", "语义层"
+    }
+    assert "测试台词" not in metrics_file.read_text(encoding="utf-8")
 
 
 def test_failed_engine_marks_episode_only(

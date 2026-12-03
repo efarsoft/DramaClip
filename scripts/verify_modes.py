@@ -58,6 +58,7 @@ from dramaclip.engines.semantic.llm_client import LlmClient, LlmConfig
 from dramaclip.engines.tts.factory import create as create_tts
 from dramaclip.infra import config
 from dramaclip.infra import jobs as jobs_mod
+from dramaclip.infra import metrics
 from dramaclip.infra.storage import db
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import Router, RpcRequest
@@ -383,7 +384,7 @@ def build_context(data_dir: Path, models_dir: Path) -> tuple[AppContext, ThreadP
     # 新加的列在门禁里恒读不到——被测的功能整条静默旁路，报表照样全绿。
     db.migrate(conn)
     settings = config.load(conn)
-    store = jobs_mod.JobStore(conn)
+    store = jobs_mod.JobStore(conn, metrics_path=metrics.metrics_path(data_dir))
     executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="verify")
     ctx = AppContext(
         conn=conn, settings=settings, notifier=Notifier(lambda _m: None),

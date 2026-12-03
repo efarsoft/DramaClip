@@ -21,7 +21,7 @@ from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis.runtime import AnalysisRuntime
 from dramaclip.engines.tts.engines import indextts2
-from dramaclip.infra import config, gpu, jobs, paths, secrets
+from dramaclip.infra import config, gpu, jobs, metrics, paths, secrets
 from dramaclip.infra import logging as logging_setup
 from dramaclip.infra.model_manager import cuda_runtime, registry
 from dramaclip.infra.storage import backup, db
@@ -233,7 +233,8 @@ class ServiceApp:
         healed = remirror_enabled(conn, settings)
         if healed:
             print(f"[startup] 云端配置镜像自愈：{healed} 个键重新同步")
-        job_store = jobs.JobStore(conn)
+        metrics.rotate(data_dir)
+        job_store = jobs.JobStore(conn, metrics_path=metrics.metrics_path(data_dir))
         interrupted = job_store.sweep_interrupted()
         stale_episodes = episodes_repo.reset_stale_analyzing(conn)
         stale_exports = exports_repo.reset_stale_pending(conn)

@@ -42,21 +42,25 @@ import path from 'node:path';
 import type { IpcContext } from './ipc';
 import { broadcastEvent, registerIpc, resolveDataPaths } from './ipc';
 
+let dataRoot = '';
+
 const context = {
   rpc: vi.fn((method: string) => Promise.resolve({ method, ok: true })),
   restartService: vi.fn(),
   appVersion: () => '0.2.5',
-  dataPaths: () => resolveDataPaths('C:\\data'),
+  dataPaths: () => resolveDataPaths(dataRoot),
   windows: () => [],
 };
 
 beforeEach(() => {
+  dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-data-'));
   handles.clear();
   registerIpc(context);
 });
 
 afterEach(() => {
   vi.clearAllMocks();
+  fs.rmSync(dataRoot, { recursive: true, force: true });
 });
 
 describe('resolveDataPaths', () => {
@@ -115,28 +119,59 @@ describe('rpc 通道白名单', () => {
 
 describe('shell:copyFiles 撞名后缀', () => {
   it('同名文件加 -1 后缀，不覆盖既有文件', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-test-'));
-    try {
-      const srcA = path.join(dir, 'a.txt');
-      const srcB = path.join(dir, 'b.txt');
-      fs.writeFileSync(srcA, 'first');
-      fs.writeFileSync(srcB, 'second');
-      const destDir = path.join(dir, 'dest');
-      fs.mkdirSync(destDir);
-      const existing = path.join(destDir, 'a.txt');
-      fs.writeFileSync(existing, 'do-not-overwrite');
+    const dir = path.join(dataRoot, 'src');
+    fs.mkdirSync(dir, { recursive: true });
+    const srcA = path.join(dir, 'a.txt');
+    const srcB = path.join(dir, 'b.txt');
+    fs.writeFileSync(srcA, 'first');
+    fs.writeFileSync(srcB, 'second');
+    const destDir = path.join(dataRoot, 'dest');
+    fs.mkdirSync(destDir);
+    const existing = path.join(destDir, 'a.txt');
+    fs.writeFileSync(existing, 'do-not-overwrite');
 
+    const handler = handles.get('shell:copyFiles');
+    const result = (await handler?.(null, [srcA, srcB], destDir)) as {
+      copied: string[];
+      failed: unknown[];
+    };
+    expect(result.failed).toEqual([]);
+    expect(fs.readFileSync(path.join(destDir, 'a.txt'), 'utf8')).toBe('do-not-overwrite');
+    expect(fs.readFileSync(path.join(destDir, 'a-1.txt'), 'utf8')).toBe('first');
+    expect(fs.readFileSync(path.join(destDir, 'b.txt'), 'utf8')).toBe('second');
+  });
+
+  it('数据目录外的源文件拒绝复制（不把本机任意文件交给渲染层）', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-outside-'));
+    try {
+      const secret = path.join(outside, 'secret.txt');
+      fs.writeFileSync(secret, 'secret');
+      const destDir = path.join(dataRoot, 'dest-outside');
       const handler = handles.get('shell:copyFiles');
-      const result = (await handler?.(null, [srcA, srcB], destDir)) as {
+      const result = (await handler?.(null, [secret], destDir)) as {
         copied: string[];
-        failed: unknown[];
+        failed: { reason: string }[];
       };
-      expect(result.failed).toEqual([]);
-      expect(fs.readFileSync(path.join(destDir, 'a.txt'), 'utf8')).toBe('do-not-overwrite');
-      expect(fs.readFileSync(path.join(destDir, 'a-1.txt'), 'utf8')).toBe('first');
-      expect(fs.readFileSync(path.join(destDir, 'b.txt'), 'utf8')).toBe('second');
+      expect(result.copied).toEqual([]);
+      expect(result.failed[0]?.reason).toContain('数据目录');
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('shell:reveal 路径范围', () => {
+  it('数据目录外返回失败，不调用系统资源管理器', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-reveal-'));
+    try {
+      const file = path.join(outside, 'a.txt');
+      fs.writeFileSync(file, 'x');
+      const handler = handles.get('shell:reveal');
+      const result = (await handler?.(null, file)) as { ok: boolean; reason?: string };
+      expect(result.ok).toBe(false);
+      expect(result.reason).toContain('数据目录');
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
     }
   });
 });

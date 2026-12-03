@@ -24,6 +24,9 @@ dependencies = [
 # 依赖准入制（docs/04 质量规约）：重依赖随阶段逐个登记理由
 dev = [
   "pytest>=8.0",
+  # 覆盖率只做趋势观测，不进门禁：pytest-cov 是测试工装，不进运行时安装包
+  # （准入理由同 ruff/mypy）。基线口径见 docs/04 质量规约。
+  "pytest-cov>=5.0",
   "ruff>=0.6",
   "mypy>=1.11",
 ]
@@ -128,3 +131,22 @@ ignore_errors = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.coverage.run]
+# 只量生产代码：tests/tools/scripts 进覆盖率会把工装当产品，分数虚高。
+source = ["dramaclip.api", "dramaclip.flows", "dramaclip.infra"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+# 以下分支是声明/平台兼容兜底，不是产品决策点：计入分母只会制造无意义波动。
+exclude_also = [
+  "if TYPE_CHECKING:",
+  "raise NotImplementedError",
+  "except ImportError:",
+  "if __name__ == .__main__.:",
+]
+
+[tool.coverage.json]
+pretty_print = true

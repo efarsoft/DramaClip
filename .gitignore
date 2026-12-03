@@ -19,6 +19,8 @@ __pycache__/
 .mypy_cache/
 .coverage
 htmlcov/
+coverage/
+nightly-reports/
 
 # ── 运行时数据 / 参考资料（永不入库）──
 data/
