@@ -55,6 +55,11 @@ def update(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         if _is_secret(key) and str(value) == MASK_SENTINEL:
             kept += 1  # 前端把掩码原样送回：保持库中真值，不覆写
             continue
+        if key in config.ENGINE_SECRET_KEYS:
+            raise RpcDomainError(
+                _ERR_BAD_VALUE,
+                f"{key} 由引擎中心配置管理，请在「引擎」页修改对应云端配置",
+            )
         settings_repo.set_value(context.conn, key, str(value))
         context.settings[key] = str(value)
     gateway = getattr(context, "gateway", None)

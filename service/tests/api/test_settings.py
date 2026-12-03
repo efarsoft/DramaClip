@@ -71,6 +71,21 @@ def test_get_replaces_secret_values_with_the_sentinel(memory_db: sqlite3.Connect
     assert harness.context.settings["llm.api_key"] == "sk-real-secret"  # type: ignore[attr-defined]
 
 
+def test_update_rejects_direct_engine_secret_write(memory_db: sqlite3.Connection) -> None:
+    harness = Harness(memory_db, {"llm.api_key": "sk-current"})
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="settings.update",
+            params={"values": {"llm.api_key": "sk-direct-write"}},
+        )
+    )
+    assert response.error is not None
+    assert response.error.code == -32002
+    assert "引擎中心" in response.error.message
+    assert harness.context.settings["llm.api_key"] == "sk-current"  # type: ignore[attr-defined]
+
+
 def test_update_treats_the_sentinel_as_keep_current(
     memory_db: sqlite3.Connection,
 ) -> None:

@@ -1,7 +1,8 @@
 """engine_configs 命名空间：云端/服务端点配置的多实例管理（单启用）。
 
-启用即镜像：配置生效时把连接要素写进对应域的既有设置键（llm.* / asr.* / tts.* /
-vision.cloud*），运行时消费方零改动——引擎选择仍是设置键语义，配置表只是另一只手。
+启用即同步：配置生效时把非敏感连接要素写进对应域的既有设置键（llm.* / asr.* /
+tts.* / vision.cloud* / bgm.*），密钥只在运行时 settings 快照中覆盖，DB 真相源仍是
+engine_configs——运行时消费方零改动，settings 不再保存第二份密钥。
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
 from dramaclip.engines.tts import factory
 from dramaclip.infra import config
 from dramaclip.infra.storage.repos import engine_configs as configs_repo
+from dramaclip.infra.storage.repos import settings as settings_repo
 from dramaclip.transport.rpc import Router, RpcDomainError
 
 _ERR_BAD = -32310
@@ -45,17 +47,23 @@ _DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
 _DOMAINS = tuple(_DOMAIN_FIELDS)
 
 
-def remirror_enabled(conn: sqlite3.Connection, settings: dict[str, str]) -> int:
-    """启动自愈：启用中的云端配置重镜像到 settings 键，返回有变化的域数。
+def _store_setting(
+    conn: sqlite3.Connection, settings: dict[str, str], key: str, value: str
+) -> None:
+    """非敏感配置落库；引擎密钥只更新运行时快照，DB 真相源留在 engine_configs。"""
+    if key in config.ENGINE_SECRET_KEYS:
+        settings_repo.delete_value(conn, key)
+    else:
+        settings_repo.set_value(conn, key, value)
+    settings[key] = value
 
-    修「配置卡密钥有效、settings 键空/陈旧」的历史失同步（装测实锤：镜像键
-    与配置库两张账，任务侧读 settings——不同步时引擎中心处处正常、出片报
-    需要 API Key）。镜像只是缓存，引擎配置库才是真相源；本地态（该域无启用
+
+def remirror_enabled(conn: sqlite3.Connection, settings: dict[str, str]) -> int:
+    """启动自愈：启用中的云端配置重新同步运行时 settings，返回有变化的键数。
+
+    非敏感连接要素落库；密钥只覆盖内存快照，不写 settings。本地态（该域无启用
     配置，enable(local) 已清零）不碰，不会把云端复活过本地选择。
     """
-    from dramaclip.infra.storage.repos import engine_configs as configs_repo  # noqa: PLC0415
-    from dramaclip.infra.storage.repos import settings as settings_repo  # noqa: PLC0415
-
     healed = 0
     for domain in _DOMAINS:
         for cfg_row in configs_repo.list_by_domain(conn, domain):
@@ -65,8 +73,7 @@ def remirror_enabled(conn: sqlite3.Connection, settings: dict[str, str]) -> int:
             for key, value in _MIRROR[domain](cfg).items():
                 value = str(value)
                 if settings.get(key) != value:
-                    settings_repo.set_value(conn, key, value)
-                    settings[key] = value
+                    _store_setting(conn, settings, key, value)
                     healed += 1
     return healed
 
@@ -213,8 +220,6 @@ def enable(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         # 运行时继续把素材送进云端（P1-2 实锤：清启用后 asr.engine 仍是
         # dashscope_cloud——开关显示本地、计费与外发照旧）。恢复值 = 出厂
         # 本地档；界面在切回后紧接着显式选本地模型，会再覆盖一遍。
-        from dramaclip.infra.storage.repos import settings as settings_repo
-
         restore = dict(_LOCAL_RESTORE.get(domain, {}))
         # 旧库兼容：云端镜像曾把 whisper 档位覆写成 qwen 系名字——识别后
         # 回出厂档（升级一次性自愈；新库走专属键后不再发生）
@@ -223,8 +228,7 @@ def enable(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         ):
             restore["asr.model"] = str(config.DEFAULTS["asr.model"])
         for key, value in restore.items():
-            settings_repo.set_value(context.conn, key, value)
-            context.settings[key] = value
+            _store_setting(context.conn, context.settings, key, value)
         return {"ok": True}
     config_id = str(params.get("id", ""))
     existing = configs_repo.get(context.conn, config_id)
@@ -435,13 +439,10 @@ def _enable(context: AppContext, domain: str, config_id: str) -> None:
 
 
 def _mirror(context: AppContext, domain: str, config: dict[str, Any]) -> None:
-    """启用配置镜像到既有设置键：消费方读的还是原设置键，零改动。
+    """启用配置同步到既有设置键：非敏感值落库，密钥只更新运行时快照。
 
-    出参 dict 已脱敏（无明文 api_key），镜像在建库取真值——内部通道，不外发。
+    出参 dict 已脱敏（无明文 api_key），真值从 engine_configs 内部取得，不外发。
     """
-    from dramaclip.infra.storage.repos import settings as settings_repo
-
     cfg = {**config, "api_key": configs_repo.get_secret(context.conn, str(config["id"]))}
     for key, value in _MIRROR[domain](cfg).items():
-        settings_repo.set_value(context.conn, key, value)
-        context.settings[key] = value
+        _store_setting(context.conn, context.settings, key, str(value))

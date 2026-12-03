@@ -27,8 +27,18 @@ def _row_to_dict(conn: sqlite3.Connection, row: tuple[Any, ...]) -> dict[str, An
     return data
 
 
+def get_enabled(conn: sqlite3.Connection, domain: str) -> dict[str, Any] | None:
+    """取某域当前启用配置；settings 运行时密钥覆盖只认这一份真相。"""
+    row = conn.execute(
+        "SELECT id, domain, name, base_url, api_key, model, enabled, created_at"
+        " FROM engine_configs WHERE domain = ? AND enabled = 1 LIMIT 1",
+        (domain,),
+    ).fetchone()
+    return _row_to_dict(conn, row) if row else None
+
+
 def get_secret(conn: sqlite3.Connection, config_id: str) -> str:
-    """服务端内部取明文 key（镜像 settings / 连通测试用），绝不并入 RPC 出参。"""
+    """服务端内部取明文 key（settings 运行时覆盖 / 连通测试用），绝不并入 RPC 出参。"""
     row = conn.execute(
         "SELECT api_key FROM engine_configs WHERE id = ?", (config_id,)
     ).fetchone()

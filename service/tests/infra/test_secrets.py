@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from dramaclip.infra import secrets
 from dramaclip.infra.storage import backup, db
 from dramaclip.infra.storage.repos import engine_configs
@@ -109,4 +111,47 @@ def test_backup_contains_only_ciphertext(tmp_path: Path) -> None:
         backup_conn.close()
 
 
+def test_missing_key_with_encrypted_database_fails_without_creating_new_key(
+    tmp_path: Path,
+) -> None:
+    db_file = tmp_path / "dramaclip.db"
+    write_conn = db.connect(db_file)
+    db.migrate(write_conn)
+    secrets.attach(write_conn, tmp_path)
+    settings_repo.set_value(write_conn, "llm.api_key", "sk-needs-key")
+    write_conn.close()
+    (tmp_path / "secrets.key").unlink()
+
+    reopened = db.connect(db_file)
+    try:
+        with pytest.raises(secrets.SecretStorageError, match="secrets.key.*缺失"):
+            secrets.attach(reopened, tmp_path, migrate=True)
+        assert not (tmp_path / "secrets.key").exists()
+    finally:
+        reopened.close()
+
+
+def test_wrong_key_fails_during_startup_validation(tmp_path: Path) -> None:
+    db_file = tmp_path / "dramaclip.db"
+    write_conn = db.connect(db_file)
+    db.migrate(write_conn)
+    secrets.attach(write_conn, tmp_path)
+    settings_repo.set_value(write_conn, "llm.api_key", "sk-wrong-key")
+    write_conn.close()
+    (tmp_path / "secrets.key").write_bytes(b"x" * 32)
+
+    reopened = db.connect(db_file)
+    try:
+        with pytest.raises(secrets.SecretStorageError, match="不匹配|损坏"):
+            secrets.attach(reopened, tmp_path, migrate=True)
+    finally:
+        reopened.close()
+
+
+def test_corrupted_key_length_fails_before_database_use(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    (tmp_path / "secrets.key").write_bytes(b"short")
+    with pytest.raises(secrets.SecretStorageError, match="损坏"):
+        secrets.attach(memory_db, tmp_path)
 

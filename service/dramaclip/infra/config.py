@@ -3,9 +3,13 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 
+from dramaclip.infra.storage.repos import engine_configs as engine_configs_repo
 from dramaclip.infra.storage.repos import settings as settings_repo
+
+_LOGGER = logging.getLogger(__name__)
 
 # 单一真相源（docs/04 §5.2）：以下数值只在此处定义一次，别处一律 import 不再各写一份。
 # 放在 infra 而非渲染层，是因为依赖方向恒为 engines → infra——
@@ -162,14 +166,37 @@ DEFAULTS: dict[str, str] = {
 
 Settings = dict[str, str]
 
+#: 这些键的明文只存在于运行时 settings 快照；DB 真相源是 engine_configs。
+ENGINE_SECRET_KEYS: dict[str, str] = {
+    "llm.api_key": "llm",
+    "asr.api_key": "asr_cloud",
+    "tts.api_key": "tts_cloud",
+    "vision.cloud_api_key": "image",
+    "bgm.api_key": "music_cloud",
+}
+
+
+def _overlay_engine_secrets(conn: sqlite3.Connection, settings: Settings) -> None:
+    """用启用中的 engine_configs 覆盖运行时密钥，并清理旧版 settings 密钥副本。"""
+    for key, domain in ENGINE_SECRET_KEYS.items():
+        legacy = settings.get(key, "")
+        if legacy:
+            # 旧版镜像可能是密文；get_all 已解密，这里只负责删副本，不再落明文。
+            settings_repo.delete_value(conn, key)
+        enabled = engine_configs_repo.get_enabled(conn, domain)
+        settings[key] = (
+            engine_configs_repo.get_secret(conn, str(enabled["id"])) if enabled else ""
+        )
+
 
 def load(conn: sqlite3.Connection) -> Settings:
-    """缺省键全量落库，返回完整设置（默认值 + 用户覆盖）。"""
+    """缺省键全量落库，返回完整设置（默认值 + 用户覆盖 + 引擎密钥运行时覆盖）。"""
     stored = settings_repo.get_all(conn)
     for key, value in DEFAULTS.items():
         if key not in stored:
             settings_repo.set_value(conn, key, value)
             stored[key] = value
+    _overlay_engine_secrets(conn, stored)
     return stored
 
 

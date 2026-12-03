@@ -133,6 +133,8 @@ def test_enable_llm_mirrors_settings(memory_db: sqlite3.Connection) -> None:
     mirrored = settings_repo.get_all(memory_db)
     assert mirrored["llm.base_url"] == "https://api.example.com/v1"
     assert mirrored["llm.model"] == "qwen-plus"
+    assert mirrored.get("llm.api_key", "") == ""
+    assert settings["llm.api_key"] == "sk-test-1234"
 
 
 def test_delete_enabled_config_rejected(memory_db: sqlite3.Connection) -> None:
@@ -160,6 +162,8 @@ def test_update_active_config_resyncs_mirror(memory_db: sqlite3.Connection) -> N
     mirrored = settings_repo.get_all(memory_db)
     assert mirrored["llm.base_url"] == "https://new.example.com/v1"
     assert mirrored["llm.model"] == "qwen-max"
+    assert mirrored.get("llm.api_key", "") == ""
+    assert settings["llm.api_key"] == "sk-2"
 
 
 def test_unknown_domain_rejected(memory_db: sqlite3.Connection) -> None:
@@ -294,9 +298,10 @@ def test_enable_asr_cloud_mirrors_three_keys(memory_db: sqlite3.Connection) -> N
     harness.rpc("engine_configs.enable", {"id": config["id"]})
     mirrored = settings_repo.get_all(memory_db)
     assert mirrored["asr.engine"] == "dashscope_cloud"
-    assert mirrored["asr.api_key"] == "sk-test-1234"
+    assert mirrored.get("asr.api_key", "") == ""
     assert mirrored["asr.base_url"] == ""
     assert mirrored["asr.cloud_model"] == "qwen-audio-3.1-asr-flash"
+    assert settings["asr.api_key"] == "sk-test-1234"
     assert settings["asr.model"] == "medium", "云端启用不得覆写本地 whisper 档位"
 
 
@@ -307,8 +312,9 @@ def test_enable_tts_cloud_mirrors_three_keys(memory_db: sqlite3.Connection) -> N
     harness.rpc("engine_configs.enable", {"id": config["id"]})
     mirrored = settings_repo.get_all(memory_db)
     assert mirrored["tts.engine"] == "cosyvoice_cloud"
-    assert mirrored["tts.api_key"] == "sk-test-1234"
+    assert mirrored.get("tts.api_key", "") == ""
     assert mirrored["tts.model"] == "cosyvoice-v2"
+    assert settings["tts.api_key"] == "sk-test-1234"
 
 
 def test_enable_tts_compat_endpoint_mirrors_engine_and_base_url(
@@ -356,7 +362,7 @@ def test_enable_local_tts_clears_compat_endpoint_address(memory_db: sqlite3.Conn
     mirrored = settings_repo.get_all(memory_db)
     assert mirrored["tts.engine"] == "edge"
     assert mirrored["tts.base_url"] == ""
-    assert mirrored["tts.api_key"] == ""
+    assert mirrored.get("tts.api_key", "") == ""
 
 
 def test_tts_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:
@@ -434,8 +440,9 @@ def test_enable_vision_cloud_mirrors_four_keys(memory_db: sqlite3.Connection) ->
     mirrored = settings_repo.get_all(memory_db)
     assert mirrored["vision.cloud"] == "1"
     assert mirrored["vision.cloud_base_url"] == "https://api.example.com/v1"
-    assert mirrored["vision.cloud_api_key"] == "sk-test-1234"
+    assert mirrored.get("vision.cloud_api_key", "") == ""
     assert mirrored["vision.cloud_model"] == "qwen-vl-max"
+    assert settings["vision.cloud_api_key"] == "sk-test-1234"
 
 
 def test_music_cloud_enable_and_local_restore_mirror_bgm_keys(
@@ -455,6 +462,7 @@ def test_music_cloud_enable_and_local_restore_mirror_bgm_keys(
     assert settings["bgm.base_url"] == "https://ws.cn-beijing.maas.aliyuncs.com/api/v1"
     assert settings["bgm.api_key"] == "sk-test-1234"
     assert settings["bgm.model"] == "fun-music-v1"
+    assert settings_repo.get_all(memory_db).get("bgm.api_key", "") == ""
 
     harness.rpc("engine_configs.enable", {"domain": "music_cloud", "local": True})
     assert settings["bgm.engine"] == "acestep"

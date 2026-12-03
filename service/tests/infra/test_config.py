@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 import pytest
 
-from dramaclip.infra import config
+from dramaclip.infra import config, secrets
+from dramaclip.infra.storage.repos import engine_configs as engine_configs_repo
 
 
 def test_load_persists_defaults_and_merges(memory_db: sqlite3.Connection) -> None:
@@ -50,6 +52,46 @@ def test_get_float_raises_for_key_outside_defaults() -> None:
     """
     with pytest.raises(KeyError):
         config.get_float({}, "export.loudness_typo")
+
+
+def test_load_overlays_enabled_engine_secret_without_settings_copy(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    secrets.attach(memory_db, tmp_path)
+    config_row = engine_configs_repo.create(
+        memory_db, "llm", "主配置", "https://api.example.com/v1", "sk-engine-only", "m"
+    )
+    engine_configs_repo.set_enabled(memory_db, "llm", str(config_row["id"]))
+
+    settings = config.load(memory_db)
+
+    assert settings["llm.api_key"] == "sk-engine-only"
+    row = memory_db.execute(
+        "SELECT value FROM settings WHERE key = 'llm.api_key'"
+    ).fetchone()
+    assert row is None or str(row[0]) == ""
+
+
+def test_load_cleans_legacy_settings_secret_copy(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    secrets.attach(memory_db, tmp_path)
+    memory_db.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES ('llm.api_key', 'sk-legacy', 0)"
+    )
+    memory_db.commit()
+    config_row = engine_configs_repo.create(
+        memory_db, "llm", "主配置", "https://api.example.com/v1", "sk-current", "m"
+    )
+    engine_configs_repo.set_enabled(memory_db, "llm", str(config_row["id"]))
+
+    settings = config.load(memory_db)
+
+    assert settings["llm.api_key"] == "sk-current"
+    row = memory_db.execute(
+        "SELECT value FROM settings WHERE key = 'llm.api_key'"
+    ).fetchone()
+    assert row is None
 
 
 def test_get_bool_falls_back_to_defaults_on_missing_key() -> None:

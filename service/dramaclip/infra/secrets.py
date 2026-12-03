@@ -18,6 +18,7 @@ import os
 import sqlite3
 from pathlib import Path
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 _PREFIX = "enc:v1:"
@@ -58,12 +59,43 @@ class SecretBox:
             nonce = base64.b64decode(nonce_b64)
             cipher = base64.b64decode(cipher_b64)
             return self._aead.decrypt(nonce, cipher, None).decode("utf-8")
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError, InvalidTag) as exc:
             raise SecretStorageError("密钥字段解密失败：secrets.key 与库不匹配或内容损坏") from exc
 
 
 class SecretStorageError(RuntimeError):
     """密钥文件/密文损坏：宁可启动失败，也不把密文当明文回给引擎。"""
+
+
+def _encrypted_secret_rows(conn: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    """列出库内密文密钥；表不存在（首启迁移前）按空处理。"""
+    rows: list[tuple[str, str, str]] = []
+    try:
+        for key, value in conn.execute("SELECT key, value FROM settings").fetchall():
+            key_text, value_text = str(key), str(value)
+            if is_secret_key(key_text) and is_encrypted(value_text):
+                rows.append(("settings", key_text, value_text))
+    except sqlite3.OperationalError:
+        pass
+    try:
+        for row_id, value in conn.execute("SELECT id, api_key FROM engine_configs").fetchall():
+            value_text = str(value)
+            if is_encrypted(value_text):
+                rows.append(("engine_configs", str(row_id), value_text))
+    except sqlite3.OperationalError:
+        pass
+    return rows
+
+
+def validate(conn: sqlite3.Connection, box: SecretBox) -> None:
+    """启动时验证现有密文都能解开，错误 key 在业务启动前明确失败。"""
+    for table, row_id, stored in _encrypted_secret_rows(conn):
+        try:
+            box.decrypt(stored)
+        except SecretStorageError as exc:
+            raise SecretStorageError(
+                f"secrets.key 与数据库不匹配或密文损坏（{table} {row_id}）"
+            ) from exc
 
 
 def attach(
@@ -76,9 +108,18 @@ def attach(
     """给连接绑定数据目录的 key；生产启动与只读连接各调一次。
 
     ``migrate=True`` 时同一入口把存量明文密钥转密文，启动装配不必写两行。
+    库内已有密文而 key 缺失时绝不新建 key：宁可以明确错误退出，也不生成一把
+    永远解不开旧数据的新钥匙。
     """
-    box = load_or_create(data_dir / "secrets.key", create=create)
+    key_path = data_dir / "secrets.key"
+    if not key_path.exists() and _encrypted_secret_rows(conn):
+        raise SecretStorageError(
+            "数据库包含加密密钥，但 secrets.key 缺失；请从完整数据目录备份恢复 "
+            "secrets.key，或使用迁移前的数据库备份"
+        )
+    box = load_or_create(key_path, create=create)
     setattr(conn, _CODEC_ATTR, box)
+    validate(conn, box)
     if migrate:
         migrate_settings(conn)
         migrate_engine_configs(conn)
