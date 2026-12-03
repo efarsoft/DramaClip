@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+/**
+ * 核心回归一键门禁：用一组小而关键的测试保护任务、契约、分析、规划、导出与安全链路。
+ * 用法：
+ *   npm run test:core
+ *   npm run test:core -- --frontend-only
+ *   npm run test:core -- --service-only
+ *   npm run test:core -- --skip-static
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(fileURLToPath(import.meta.url), '..', '..');
+const args = new Set(process.argv.slice(2));
+const frontendOnly = args.has('--frontend-only');
+const serviceOnly = args.has('--service-only');
+const skipStatic = args.has('--skip-static');
+
+if (args.has('--help')) {
+  console.log('用法：npm run test:core [--frontend-only | --service-only] [--skip-static]');
+  process.exit(0);
+}
+
+const results = [];
+const npmCli = process.env.npm_execpath;
+const npmCommand = npmCli
+  ? process.execPath
+  : process.platform === 'win32'
+    ? 'npm.cmd'
+    : 'npm';
+const npmPrefix = npmCli ? [npmCli] : [];
+
+function run(label, command, commandArgs, cwd) {
+  const started = Date.now();
+  console.log(`\n[core] ${label}`);
+  const result = spawnSync(command, commandArgs, {
+    cwd,
+    stdio: 'inherit',
+    shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(command),
+  });
+  const ok = result.status === 0;
+  const seconds = ((Date.now() - started) / 1000).toFixed(1);
+  results.push({ label, ok, seconds });
+  if (!ok) {
+    console.error(`[core] ✗ ${label}（${seconds}s）`);
+    if (result.error) console.error(result.error.message);
+  } else {
+    console.log(`[core] ✓ ${label}（${seconds}s）`);
+  }
+  return ok;
+}
+
+function pythonCommand() {
+  const candidates = [
+    path.join(repoRoot, 'service', '.venv', 'Scripts', 'python.exe'),
+    path.join(repoRoot, '.venv', 'Scripts', 'python.exe'),
+    path.join(repoRoot, 'service', '.venv', 'bin', 'python'),
+    path.join(repoRoot, '.venv', 'bin', 'python'),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? 'python';
+}
+
+function runFrontend() {
+  if (!skipStatic) {
+    run('frontend lint', npmCommand, [...npmPrefix, 'run', 'lint'], repoRoot);
+    run('frontend typecheck', npmCommand, [...npmPrefix, 'run', 'typecheck'], repoRoot);
+  }
+  run(
+    'frontend core tests',
+    npmCommand,
+    [...npmPrefix, 'run', 'test:core', '--workspace', '@dramaclip/desktop'],
+    repoRoot,
+  );
+}
+
+function runService() {
+  const python = pythonCommand();
+  const serviceDir = path.join(repoRoot, 'service');
+  if (!skipStatic) {
+    run('service ruff', python, ['-m', 'ruff', 'check', 'dramaclip/'], serviceDir);
+    run('service mypy', python, ['-m', 'mypy', 'dramaclip/'], serviceDir);
+  }
+  run(
+    'service core tests',
+    python,
+    [
+      '-m',
+      'pytest',
+      '-q',
+      'tests/infra/test_jobs.py',
+      'tests/api/test_jobs_clear.py',
+      'tests/transport/test_contract_sync.py',
+      'tests/transport/test_docs_truth.py',
+      'tests/transport/test_rpc.py',
+      'tests/infra/storage/test_startup_recovery.py',
+      'tests/infra/storage/test_db.py',
+      'tests/infra/test_line_budget.py',
+      'tests/infra/test_secrets.py',
+      'tests/engines/exporter/test_segment_command_snapshot.py',
+      'tests/engines/exporter/test_segment_resume.py',
+      'tests/api/test_export_submit.py',
+      'tests/api/test_analysis_resilience.py',
+      'tests/engines/analysis/test_openai_compat_asr.py',
+      'tests/engines/music/test_cloud_engine.py',
+    ],
+    serviceDir,
+  );
+}
+
+if (!serviceOnly) runFrontend();
+if (!frontendOnly) runService();
+
+console.log('\n[core] 结果汇总');
+for (const item of results) {
+  console.log(`  ${item.ok ? '✓' : '✗'} ${item.label}（${item.seconds}s）`);
+}
+const failed = results.filter((item) => !item.ok);
+console.log(`\n[core] ${results.length - failed.length}/${results.length} 项通过`);
+if (failed.length > 0) process.exitCode = 1;
