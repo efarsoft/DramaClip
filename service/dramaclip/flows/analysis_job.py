@@ -8,7 +8,6 @@ _run_prescreen 与本模块 _analyze_one）读同一份实现，测试打桩统�
 
 from __future__ import annotations
 
-import importlib
 import json
 import threading
 import time
@@ -37,6 +36,28 @@ from dramaclip.engines.analysis.models import (
 from dramaclip.engines.semantic import pipeline as semantic_pipeline
 from dramaclip.engines.semantic.models import SemanticResult
 from dramaclip.engines.vision import runtime as vision_engine
+from dramaclip.flows import analysis_signatures
+from dramaclip.flows.analysis_signatures import (
+    _current_signature as _current_signature,
+)
+from dramaclip.flows.analysis_signatures import (
+    _llm_stamp as _llm_stamp,  # noqa: F401 - 兼容旧导入/测试入口
+)
+from dramaclip.flows.analysis_signatures import (
+    _raw_matches,
+)
+from dramaclip.flows.analysis_signatures import (
+    _raw_signature as _raw_signature,  # noqa: F401 - 兼容旧导入/测试入口
+)
+from dramaclip.flows.analysis_signatures import (
+    _semantic_stale as _semantic_stale,  # noqa: F401 - 兼容旧导入
+)
+from dramaclip.flows.analysis_signatures import (
+    _source_stale as _source_stale,  # noqa: F401 - 兼容旧导入
+)
+from dramaclip.flows.analysis_signatures import (
+    _stored_raw_part as _stored_raw_part,  # noqa: F401 - 兼容旧导入/测试入口
+)
 from dramaclip.infra.stage_clock import StageClock
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -64,97 +85,6 @@ def _jsonable(value: Any) -> Any:
 
 def _dumps(payload: Any) -> str:
     return json.dumps(payload, default=_jsonable)
-
-
-def _ocr_channel_available(context: AppContext) -> bool:
-    """OCR 字幕通道是否可用：设置开关开启 + rapidocr（ml extras）已安装。
-
-    可用性参与源签名：通道缺失时产物是纯 ASR 降级版，依赖装好后签名失配即强制重算，
-    降级结果不会在「条件已修复」后永久滞留。
-    """
-    if context.settings.get("analysis.ocr_enabled", "1") != "1":
-        return False
-    try:
-        importlib.import_module("rapidocr")
-    except ImportError:
-        return False
-    return True
-
-
-def _llm_stamp(settings: dict[str, str]) -> str:
-    """语义层配置签名（模型+提示词当前值的摘要）——换配置后签名失配，语义自动重跑。
-
-    提示词取 llm_prompts 注册表而非裸 settings 键（settings 扫描器会报
-    未登记读键）：注册表的 default/override 就是语义层实际吃到的文本。
-    """
-    import hashlib
-
-    from dramaclip.engines import llm_prompts
-
-    def _prompt_text(key: str) -> str:
-        spec = llm_prompts.SPEC_BY_KEY.get(key)
-        if spec is None:
-            return ""
-        override = str(settings.get(key, "")).strip()
-        return override if override and override != spec.default else spec.default
-
-    basis = "|".join([
-        str(settings.get("llm.model", "")),
-        _prompt_text("prompt.conflict_system"),
-        _prompt_text("prompt.genre_system"),
-    ])
-    return hashlib.md5(basis.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
-
-
-def _current_signature(context: AppContext, episode: dict[str, Any]) -> str | None:
-    base = _raw_signature(context, episode)
-    if base is None:
-        return None
-    # 语义 stamp 拼尾：源签名相同时 LLM 配置变化也会让签名失配——语义列
-    # （冲突分/高光/题材）按新配置重跑，转写/OCR/场景保留（不依赖 LLM）。
-    return f"{base}|{_llm_stamp(context.settings)}"
-
-
-def _raw_signature(context: AppContext, episode: dict[str, Any]) -> str | None:
-    """源签名（不含语义 stamp）：转写/OCR/场景/音频属于源，不随语义配置变。"""
-    return pipeline.source_signature(
-        Path(str(episode["source_path"])),
-        ocr_channel=_ocr_channel_available(context),
-    )
-
-
-def _stored_raw_part(episode: dict[str, Any]) -> str:
-    """库内签名的源段（语义 stamp 上线前的旧库整串就是源段）。"""
-    return str(episode.get("source_signature") or "").split("|")[0]
-
-
-def _raw_matches(episode: dict[str, Any], raw_signature: str | None) -> bool:
-    """库内签名的源段 == 当前源签名（语义 stamp 不参与）。"""
-    return bool(raw_signature) and _stored_raw_part(episode) == raw_signature
-
-
-def _source_stale(context: AppContext, episode: dict[str, Any]) -> bool:
-    """源文件变了（或旧库 NULL 签名）→ 第一层产物不可信，需重算（B8）。
-
-    只看源段：语义 stamp 变化（换 LLM 模型/语义提示词）不算源失效——那是
-    `_semantic_stale`，重跑语义层即可，转写/OCR/场景不必陪跑。
-    源文件不可读时返回 False：缺文件的失败交给分析引擎自己报错留痕，不做签名失效。
-    """
-    base = _raw_signature(context, episode)
-    if base is None:
-        return False
-    return _stored_raw_part(episode) != base
-
-
-def _semantic_stale(context: AppContext, episode: dict[str, Any]) -> bool:
-    """换 LLM 模型/语义提示词而源未变 → 语义列需按新配置重跑（第一层保留）。
-
-    旧库无 stamp 段（stamp 上线前的存量）也判 stale：语义层按当前配置补跑一次。
-    """
-    base = _raw_signature(context, episode)
-    if base is None or _stored_raw_part(episode) != base:
-        return False
-    return episode.get("source_signature") != _current_signature(context, episode)
 
 
 def _project_name_of(context: AppContext, episode: dict[str, Any]) -> str:
@@ -374,8 +304,7 @@ def _mine_hotwords(
     下一部剧的转写引导（真机：明朝人名混进现代言情剧的热词表）。
     """
     extra = str(
-        projects_repo.get_settings(context.conn, project_id).get("asr.hotwords_extra")
-        or ""
+        projects_repo.get_settings(context.conn, project_id).get("asr.hotwords_extra") or ""
     )
     bars_by_episode: dict[str, list[OcrSegment]] = {}
     bands_by_episode: dict[str, tuple[float, float]] = {}
@@ -461,9 +390,9 @@ def _run_job(
                 "info", f"视觉轨启用（{vision.model_id}）：逐集画面理解将随分析进行", job_id=job_id
             )
         language = runtime.language(context.settings)
-        if context.settings.get("analysis.ocr_enabled", "1") == "1" and not _ocr_channel_available(
-            context
-        ):
+        if context.settings.get(
+            "analysis.ocr_enabled", "1"
+        ) == "1" and not analysis_signatures._ocr_channel_available(context):
             # 降级打标：OCR 通道缺失 → 本轮产物是纯 ASR 降级版（无硬字幕融合）。
             # ocr_channel 参与源签名，装好 rapidocr 后签名失配自动强制重算。
             context.notifier.log(
@@ -472,6 +401,7 @@ def _run_job(
                 "依赖就绪后相关集将自动重新分析",
                 job_id=job_id,
             )
+
         # 挖掘阶段逐集播报：任务标签/进度通知可见（此前整批分析前几分钟毫无动静）
         # 挖掘阶段计入总进度前 30%：OCR 逐集要数分钟，恒 0% 会被当成卡死（业主实测反馈）
         def mining_report(done: int, count: int) -> None:
@@ -485,7 +415,8 @@ def _run_job(
             context, targets, cancel_event, on_episode=mining_report, project_id=project_id
         )
         context.notifier.log(
-            "info", f"全剧挖掘（字幕OCR/热词）耗时 {time.monotonic() - _mining_started:.0f}s",
+            "info",
+            f"全剧挖掘（字幕OCR/热词）耗时 {time.monotonic() - _mining_started:.0f}s",
             job_id=job_id,
         )
         # 精炼熔断计数（稳定收尾批）：连续 2 集调用失败后跳过 LLM 精炼
@@ -579,9 +510,7 @@ def _run_semantic(
     raw: EpisodeRawAnalysis, context: AppContext, job_id: str, episode_id: str
 ) -> SemanticResult:
     """语义层带业务头留痕：集号/任务归属进 trace，用量才追得到具体一集。"""
-    with llm_trace.trace_context(
-        stage="analysis", job_id=job_id, episode_id=episode_id
-    ):
+    with llm_trace.trace_context(stage="analysis", job_id=job_id, episode_id=episode_id):
         return semantic_pipeline.enhance(
             raw,
             context.settings,
@@ -726,9 +655,7 @@ def _analyze_one(
                     )
             if refine_outcome is not None and refine_state is not None:
                 failed = not refine_outcome.applied and "attempt" in refine_outcome.detail
-                refine_state["failures"] = (
-                    int(refine_state.get("failures", 0)) + 1 if failed else 0
-                )
+                refine_state["failures"] = int(refine_state.get("failures", 0)) + 1 if failed else 0
                 if refine_state["failures"] >= 2 and not refine_state.get("tripped"):
                     refine_state["tripped"] = True
                     context.notifier.log(
@@ -748,7 +675,8 @@ def _analyze_one(
                     _dumps([seg.model_dump() for seg in asr_segments]),
                 )
                 context.notifier.log(
-                    "info", f"{label} 转写精炼：{len(asr_segments)} 句（{refine_outcome.detail}）",
+                    "info",
+                    f"{label} 转写精炼：{len(asr_segments)} 句（{refine_outcome.detail}）",
                     job_id=job_id,
                 )
             elif refine_outcome is not None and refine_outcome.detail not in ("LLM 未配置",):

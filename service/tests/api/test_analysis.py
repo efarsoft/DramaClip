@@ -19,6 +19,7 @@ from dramaclip.api import project as project_api
 from dramaclip.engines.analysis import pipeline, subtitle_ocr
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures, OcrSegment
 from dramaclip.flows import analysis_job as analysis_job
+from dramaclip.flows import analysis_signatures
 from dramaclip.infra import jobs
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -115,9 +116,7 @@ class Harness:
         for future in self._futures:
             if future.done() and future.exception() is not None:
                 dump.write("--- 作业线程未落库的异常 ---\n")
-                dump.write("".join(
-                    traceback.format_exception(future.exception())
-                ))
+                dump.write("".join(traceback.format_exception(future.exception())))
         for thread_id, frame in sys._current_frames().items():  # noqa: SLF001 - 诊断
             name = next(
                 (t.name for t in threading.enumerate() if t.ident == thread_id), str(thread_id)
@@ -304,9 +303,7 @@ def test_start_rejects_unknown_project(harness: Harness) -> None:
     assert response.error is not None and response.error.code == -32101
 
 
-def _analyzed_project(
-    harness: Harness, tmp_path: Path, sample_video: Path
-) -> tuple[str, str]:
+def _analyzed_project(harness: Harness, tmp_path: Path, sample_video: Path) -> tuple[str, str]:
     project_id = _make_project(harness, tmp_path, sample_video, copies=1)
     result = harness.rpc("analysis.start", {"project_id": project_id})
     status = harness.wait_done(str(result["job_id"]))
@@ -558,7 +555,7 @@ def _force_mtime(path: Path, seconds: int = 1_800_000_000) -> None:
 
 def _expected_signature(harness: Harness, source: Path) -> str | None:
     base = pipeline.source_signature(
-        source, ocr_channel=analysis_job._ocr_channel_available(harness.context)
+        source, ocr_channel=analysis_signatures._ocr_channel_available(harness.context)
     )
     if base is None:
         return None
@@ -642,7 +639,7 @@ def test_ocr_capability_change_invalidates_done_episode(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """降级路径：OCR 通道不可用 → 纯 ASR 产物打降级留痕；依赖就绪后签名失配强制重算。"""
-    monkeypatch.setattr(analysis_job, "_ocr_channel_available", lambda _context: False)
+    monkeypatch.setattr(analysis_signatures, "_ocr_channel_available", lambda _context: False)
     project_id = _make_project(harness, tmp_path, sample_video, copies=1)
     first = harness.rpc("analysis.start", {"project_id": project_id})
     assert harness.wait_done(str(first["job_id"]))["status"] == "completed"
@@ -655,7 +652,7 @@ def test_ocr_capability_change_invalidates_done_episode(
     assert any("降级" in message for message in logs), "降级产物必须打标留痕"
     calls_before = harness.transcriber.calls
 
-    monkeypatch.setattr(analysis_job, "_ocr_channel_available", lambda _context: True)
+    monkeypatch.setattr(analysis_signatures, "_ocr_channel_available", lambda _context: True)
     second = harness.rpc("analysis.start", {"project_id": project_id})
     assert harness.wait_done(str(second["job_id"]))["status"] == "completed"
     assert harness.transcriber.calls > calls_before, "OCR 就绪后纯 ASR 降级产物必须重算"
@@ -771,9 +768,7 @@ def test_ocr_cache_invalidated_when_engine_generation_changes(
 ) -> None:
     """存量条目缺 engine 标记（旧代际产物）→ 跨轮缓存不复用，重挖打上新代际。"""
     calls: list[int] = []
-    monkeypatch.setattr(
-        subtitle_ocr, "extract_subtitles", _fake_extract(None, calls)
-    )
+    monkeypatch.setattr(subtitle_ocr, "extract_subtitles", _fake_extract(None, calls))
     project_id = _make_project(harness, tmp_path, sample_video, copies=1)
     first = harness.rpc("analysis.start", {"project_id": project_id})
     assert harness.wait_done(str(first["job_id"]))["status"] == "completed"
@@ -918,14 +913,10 @@ def test_stage_timings_reach_the_log_panel(
     assert any("语义层" in line for line in timing), "六段里语义层必须在账"
 
 
-def test_cancel_receipt_is_honest(
-    memory_db: sqlite3.Connection, tmp_path: Path
-) -> None:
+def test_cancel_receipt_is_honest(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
     """P2-5：analysis.cancel 回执诚实——已终态/不可中断如实说，不谎报已取消。"""
     # 回执测试只需要 job_store + cancel_events：不建项目、不触分析链
-    harness = Harness(
-        memory_db, tmp_path / "work", FakeTranscriber(), data_dir=tmp_path
-    )
+    harness = Harness(memory_db, tmp_path / "work", FakeTranscriber(), data_dir=tmp_path)
     context = harness.context
 
     # 任务不存在 → RPC 错误（-32201）
