@@ -132,6 +132,20 @@ describe('migrateDataDir 编排', () => {
     }
   });
 
+  it('加密数据目录迁移必须逐字节复制 secrets.key', async () => {
+    const userData = dir('mig-key-user');
+    fs.mkdirSync(userData, { recursive: true });
+    const source = makeSource('mig-key-src');
+    const key = Buffer.alloc(32, 7);
+    fs.writeFileSync(path.join(source, 'secrets.key'), key);
+    const target = dir('mig-key-dst');
+
+    const result = await migrateDataDir(userData, source, target, idle);
+
+    expect(result.ok).toBe(true);
+    expect(fs.readFileSync(path.join(target, 'secrets.key')).equals(key)).toBe(true);
+  });
+
   it('相同目录与非空目标拒绝', async () => {
     const userData = dir('mig-user2');
     const source = makeSource('mig-src2');

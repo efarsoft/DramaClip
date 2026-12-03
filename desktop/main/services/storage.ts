@@ -224,6 +224,28 @@ export async function migrateDataDir(
   if (!fs.existsSync(path.join(target, 'data.db'))) {
     return { ok: false, reason: '校验失败：新目录里没有 data.db（复制不完整），已保留原目录' };
   }
+  // 加密数据库依赖 secrets.key；源目录有时必须逐字节复制成功，不能只验 data.db。
+  const sourceKey = path.join(source, 'secrets.key');
+  if (fs.existsSync(sourceKey)) {
+    const targetKey = path.join(target, 'secrets.key');
+    if (!fs.existsSync(targetKey)) {
+      return { ok: false, reason: '校验失败：新目录缺少 secrets.key，已保留原目录' };
+    }
+    try {
+      const [sourceBytes, targetBytes] = await Promise.all([
+        fsp.readFile(sourceKey),
+        fsp.readFile(targetKey),
+      ]);
+      if (!sourceBytes.equals(targetBytes)) {
+        return { ok: false, reason: '校验失败：secrets.key 复制不一致，已保留原目录' };
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        reason: `校验失败：无法读取 secrets.key（${error instanceof Error ? error.message : String(error)}）`,
+      };
+    }
+  }
   // 配置最后写：之前任何失败都等于没迁移
   const config = loadAppConfig(userData);
   await saveAppConfig(userData, { ...config, dataDir: target });
