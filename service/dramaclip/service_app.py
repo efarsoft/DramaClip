@@ -166,6 +166,37 @@ def _wal_maintenance(conn: sqlite3.Connection, job_store: jobs.JobStore) -> None
             continue  # 维护失败不挡服务：下轮再试
 
 
+def _start_warmers(
+    data_dir: Path, conn: sqlite3.Connection, job_store: jobs.JobStore
+) -> None:
+    """启动后台维护/预热线程：WAL 维护、GPU、模型缓存、本地运行环境。"""
+    threading.Thread(
+        target=_wal_maintenance,
+        args=(conn, job_store),
+        name="wal-maintenance",
+        daemon=True,
+    ).start()
+    gpu.prefetch()  # GPU 探测慢（nvidia-smi），启动即后台预热，health 不阻塞
+    # 模型库状态/体积缓存预热（同 gpu.prefetch 模式）：placement 树首触扫描在冷盘
+    # 环境是十秒级（真机 2026-10-19），不预热则引擎中心首开必等一次
+    threading.Thread(
+        target=registry.warm_caches,
+        args=(data_dir / "models",),
+        name="model-warm",
+        daemon=True,
+    ).start()
+    # 本地运行环境探测预热（同上）：子进程 import 探测秒级，首开引擎中心
+    # 时 models.local_runtime_status 会因 query 池排队超时（2026-11-12 实测）
+    from dramaclip.infra.model_manager import tts_runtime as _tts_rt
+
+    threading.Thread(
+        target=_tts_rt.warm_status_cache,
+        args=(data_dir,),
+        name="runtime-warm",
+        daemon=True,
+    ).start()
+
+
 class ServiceApp:
     """单实例服务。run() 阻塞直到 shutdown/EOF/SIGTERM，返回进程退出码。"""
 
@@ -223,34 +254,8 @@ class ServiceApp:
         tools_pruned = tools_api.purge_tool_outputs(data_dir)
         if tools_pruned:
             print(f"[startup] 工具产物轮转：清理 {tools_pruned} 个超期作业目录")
-        # WAL 定期维护（长跑稳定性①）：长分析跑几小时 WAL 只增不清，膨胀到
-        # 几百 MB 后读也会变慢。每 5 分钟查一次：无在跑任务时做 checkpoint
-        # TRUNCATE（WAL 归零）；每日首次做 ANALYZE（查询计划优化）。
-        threading.Thread(
-            target=_wal_maintenance,
-            args=(conn, job_store),
-            name="wal-maintenance",
-            daemon=True,
-        ).start()
-        gpu.prefetch()  # GPU 探测慢（nvidia-smi），启动即后台预热，health 不阻塞
-        # 模型库状态/体积缓存预热（同 gpu.prefetch 模式）：placement 树首触扫描在冷盘
-        # 环境是十秒级（真机 2026-10-19），不预热则引擎中心首开必等一次
-        threading.Thread(
-            target=registry.warm_caches,
-            args=(data_dir / "models",),
-            name="model-warm",
-            daemon=True,
-        ).start()
-        # 本地运行环境探测预热（同上）：子进程 import 探测秒级，首开引擎中心
-        # 时 models.local_runtime_status 会因 query 池排队超时（2026-11-12 实测）
-        from dramaclip.infra.model_manager import tts_runtime as _tts_rt
-
-        threading.Thread(
-            target=_tts_rt.warm_status_cache,
-            args=(data_dir,),
-            name="runtime-warm",
-            daemon=True,
-        ).start()
+        # WAL 定期维护、GPU/模型/运行环境预热统一交给后台线程启动器。
+        _start_warmers(data_dir, conn, job_store)
 
         notifier = Notifier(self._send)
         job_store.set_on_change(notifier.job_changed)

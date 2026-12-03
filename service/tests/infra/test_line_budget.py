@@ -24,8 +24,6 @@ _FILE_RATCHET: dict[str, int] = {
     # +6：P1-11 取消贯穿——post-render 增强项前置检查 + concat/BGM/响度/AIGC 透传（2026-11-30）
     # −400：单段命令拼装拆去 exporter/segment_command（2026-12-03 第一刀，函数体逐字搬运）
     "dramaclip/engines/exporter/encoder.py": 845,
-    # +13：P2-3 结算 CSV 限额+两遍式攒账（超限拒收/单字段上限/updates 单事务，2026-11-30）
-    "dramaclip/api/export.py": 813,
     # +3：P1-13 删除诚实报告（存活点名+撤登记挪到删净之后，2026-11-30）
     "dramaclip/api/models.py": 803,
     "dramaclip/engines/narration/audit.py": 841,  # +34：包外集号告警规则（W14-A）
@@ -64,8 +62,6 @@ _FUNC_RATCHET: dict[str, int] = {
     # +9：分离 cap 点亮 DML 实况（intel_xpu 块——徽标漏报 DirectML，2026-11-19 Arc 实测批）
     # +12：funasr 双实况门（dev 主进程 torch 无 XPU 只熄自己的灯——自检实锤批）
     "dramaclip/infra/device_profile.py::profile": 285,
-    # +17：兼容端点 TTS 资产行（openai-compat-tts ModelSpec，2026-12-01）
-    "dramaclip/infra/model_manager/builtin_specs.py::builtin_specs": 401,
     # +10：P1-14 四件归档 SHA256 钉死（常量+调用点带参，2026-11-30）
     "dramaclip/infra/model_manager/tts_runtime.py::install": 161,
     # +1：P2-2 Agent 网关注入 read_router_provider/light_query 两实参（2026-11-30）

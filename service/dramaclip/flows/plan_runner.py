@@ -397,6 +397,24 @@ def _reject_overlap(plan: PlanData, accepted: list[tuple[_Variant, PlanData]]) -
         )
 
 
+def _pick_golden(
+    mode: str, settings: dict[str, str], material: dict[str, Any]
+) -> dict[str, list[tuple[float, float]]] | None:
+    """字幕金句流交给 LLM 判定（2026-10-08 业主裁决）：按集编号回填，LLM 不可用回退规则。"""
+    if mode != "subtitle_flow":
+        return None
+    from dramaclip.engines.narration import golden_lines as golden_mod
+
+    dialogue_by_episode = {
+        episode_id: [
+            (no, seg.start, seg.end, seg.text)
+            for no, seg in enumerate(entry.asr, start=1)
+        ]
+        for episode_id, entry in material.items()
+    }
+    return golden_mod.pick_for_material(settings, dialogue_by_episode)
+
+
 def _plan_one(
     context: AppContext,
     mode: str,
@@ -450,19 +468,7 @@ def _plan_one(
     scenes, highlights, material = _casting_for(
         context, episodes, variant, speaker_mapping=speaker_mapping
     )
-    # 字幕金句流交给 LLM 判定（2026-10-08 业主裁决）：按集编号回填，LLM 不可用回退规则
-    golden = None
-    if mode == "subtitle_flow":
-        from dramaclip.engines.narration import golden_lines as golden_mod
-
-        dialogue_by_episode = {
-            episode_id: [
-                (no, seg.start, seg.end, seg.text)
-                for no, seg in enumerate(entry.asr, start=1)
-            ]
-            for episode_id, entry in material.items()
-        }
-        golden = golden_mod.pick_for_material(settings, dialogue_by_episode)
+    golden = _pick_golden(mode, settings, material)
     plan = narration_pipeline.build_plan(
         mode,
         scenes,

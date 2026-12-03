@@ -95,7 +95,7 @@ from dramaclip.engines.exporter.signatures import (
 )
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.infra import compute
-from dramaclip.infra.ffmpeg import probe as ffprobe_mod  # noqa: F401 - 测试桩经 encoder.ffprobe_mod.probe 打桩
+from dramaclip.infra.ffmpeg import probe as ffprobe_mod  # noqa: F401 - 测试桩经 encoder 打桩
 from dramaclip.infra.ffmpeg import runner
 
 # 测试桩兼容：模块对象共享，patch encoder.ffprobe_mod.probe 对 film_assembly 同效

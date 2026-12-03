@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
@@ -24,12 +25,12 @@ from dramaclip.api.export_audit import (
 )
 from dramaclip.api.export_covers import (
     _cover_title,  # noqa: F401 - 测试经 export_api 直呼
+    _extract_cover,  # noqa: F401 - re-export 供 export_render 延迟导入 + 测试打桩
     _plan_cover_promise,
     crop_dialogue_lines,  # noqa: F401 - 测试经 export_api.crop_dialogue_lines 直呼
     ensure_covers,
     generate_platform_covers,
 )
-from dramaclip.api.export_covers import _extract_cover as _extract_cover  # noqa: F401 - re-export 供 export_render 延迟导入 + 测试打桩
 from dramaclip.api.export_render import (
     _AIGC_MISSING_PRODUCER_MSG,
     _ERR_AIGC_CONFIG,
@@ -48,6 +49,7 @@ from dramaclip.api.export_render import (
     render_export,
     tts_audio_by_segment,  # noqa: F401 - 测试经 export_api 直呼
 )
+from dramaclip.api.export_selfcheck import selfcheck_batch
 from dramaclip.engines.exporter import (
     aigc_metadata,
     encoder,  # noqa: F401 - 测试经 export_api.encoder 打桩 export_plan
@@ -117,21 +119,29 @@ def _submit_export(
     job_id = context.job_store.create("export", ref_id=export_id)
     cancel_event = threading.Event()
     context.cancel_events[job_id] = cancel_event
-    context.executor.submit(
-        context.notifier.tracked(
-            job_id,
-            _run_export,
-            context,
-            job_id,
-            ExportRun(
-                export_id=export_id,
-                project_id=project_id,
-                plan_row=plan_row,
-                plan_data=plan_data,
-                cancel_event=cancel_event,
-            ),
+    try:
+        context.executor.submit(
+            context.notifier.tracked(
+                job_id,
+                _run_export,
+                context,
+                job_id,
+                ExportRun(
+                    export_id=export_id,
+                    project_id=project_id,
+                    plan_row=plan_row,
+                    plan_data=plan_data,
+                    cancel_event=cancel_event,
+                ),
+            )
         )
-    )
+    except BaseException as exc:
+        context.cancel_events.pop(job_id, None)
+        with contextlib.suppress(Exception):
+            context.job_store.mark_failed(job_id, f"导出任务投递失败: {exc}")
+        with contextlib.suppress(Exception):
+            exports_repo.mark_failed(context.conn, export_id, f"导出任务投递失败: {exc}")
+        raise
     return job_id
 
 
@@ -637,69 +647,6 @@ def _selfcheck_one(context: AppContext, export_id: str) -> bool:
     return True
 
 
-def selfcheck_batch(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """历史成片补测四项自检（幂等，job 化）：默认只处理已完成且从未自检的记录。
-
-    与 ensure_covers 的同步形状不同：四项度量要整片解码（合并一遍也是秒到分钟
-    级），同步 RPC 会卡住界面，所以走作业池由抽屉呈现进度。显式给 export_ids
-    则重测指定条目（已有成绩单也覆盖重跑）。
-    """
-    raw_ids = params.get("export_ids")
-    limit = max(min(int(params.get("limit", 200)), 500), 1)
-    if isinstance(raw_ids, list) and raw_ids:
-        wanted = list(dict.fromkeys(str(item) for item in raw_ids))
-        targets = [
-            export_id
-            for export_id in wanted
-            if _selfcheck_target(context, export_id)
-        ]
-    else:
-        missing_rows = exports_repo.list_missing_selfcheck(context.conn, limit)
-        targets = [str(row["id"]) for row in missing_rows]
-    if not targets:
-        return {"ok": True, "job_id": None, "queued": 0}
-    job_id = context.job_store.create("export_selfcheck")
-    context.executor.submit(
-        context.notifier.tracked(job_id, _run_selfcheck_batch, context, job_id, targets)
-    )
-    return {"ok": True, "job_id": job_id, "queued": len(targets)}
-
-
-def _selfcheck_target(context: AppContext, export_id: str) -> bool:
-    """指定重测的资格：行在、已完成、有产物路径（盘上文件由 _selfcheck_one 再验）。"""
-    row = exports_repo.get(context.conn, export_id)
-    return bool(
-        row is not None
-        and row["status"] == exports_repo.STATUS_COMPLETED
-        and row["output_path"]
-    )
-
-
-def _run_selfcheck_batch(context: AppContext, job_id: str, export_ids: list[str]) -> None:
-    """作业体：逐条自检，单条失败不断批（那条保持 NULL 灰），进度按条报。"""
-    context.job_store.mark_running(job_id)
-    total = len(export_ids)
-    checked = 0
-    try:
-        for index, export_id in enumerate(export_ids, start=1):
-            context.job_store.set_progress(
-                job_id, round((index - 1) / total * 100, 1), f"成片自检 {index}/{total}"
-            )
-            try:
-                if _selfcheck_one(context, export_id):
-                    checked += 1
-            except Exception as exc:  # noqa: BLE001 - 单条量不了不断整批，但要点名是哪条
-                _note_degraded(
-                    context, f"成片自检（第 {index}/{total} 条 {export_id}）",
-                    "该行成绩单留 NULL（徽章灰）", exc,
-                )
-        context.job_store.mark_completed(job_id)
-        context.notifier.log("info", f"成片自检完成：{checked}/{total} 条拿到成绩单")
-    except Exception as exc:
-        context.job_store.mark_failed(job_id, str(exc))
-        context.notifier.log("error", f"成片自检批次失败: {exc}")
-
-
 def delete_export(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     """删除一条成片（09-10 §3.4 危险操作规矩）：文件先移入 <data>/.trash/<日期>/ 再删行。
 
@@ -749,6 +696,7 @@ def _run_export(context: AppContext, job_id: str, run: ExportRun) -> None:
     """执行池入口：把一次 ExportRun 跑成 jobs 表里的一条终态记录。
     """
     context.job_store.mark_running(job_id)
+    exports_repo.mark_running(context.conn, run.export_id)
     # 任务级 LLM 等待预算（第一梯队⑤）：30 分钟只计等云端响应的时间（渲染
     # 段在 render_export 内 paused 冻结）——端点慢死时任务在预算内失败并
     # 明说「LLM 等待预算耗尽」，而不是小时级磨完占着执行池。

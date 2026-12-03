@@ -88,6 +88,7 @@ def set_publish_data_many(
 # 渲染进同一产物路径。写入侧一并命名，否则改了常量就是标记函数写进没人比较的孤立值。
 # 注意这是 export_jobs 自己的词表，与 jobs 表（infra.jobs.is_terminal）不是同一概念。
 STATUS_PENDING = "pending"
+STATUS_RUNNING = "running"
 STATUS_FAILED = "failed"
 STATUS_COMPLETED = "completed"
 STATUS_CANCELLED = "cancelled"
@@ -111,6 +112,14 @@ def create(
 
 def set_progress(conn: sqlite3.Connection, export_id: str, percent: float) -> None:
     conn.execute("UPDATE export_jobs SET progress = ? WHERE id = ?", (percent, export_id))
+    conn.commit()
+
+
+def mark_running(conn: sqlite3.Connection, export_id: str) -> None:
+    conn.execute(
+        "UPDATE export_jobs SET status = ? WHERE id = ?",
+        (STATUS_RUNNING, export_id),
+    )
     conn.commit()
 
 
@@ -161,8 +170,12 @@ def reset_stale_pending(conn: sqlite3.Connection) -> int:
         "UPDATE export_jobs SET status = ?, error = '服务中断' WHERE status = ?",
         (STATUS_FAILED, STATUS_PENDING),
     )
+    running = conn.execute(
+        "UPDATE export_jobs SET status = ?, error = ? WHERE status = ?",
+        (STATUS_FAILED, "服务中断", STATUS_RUNNING),
+    )
     conn.commit()
-    return cursor.rowcount or 0
+    return (cursor.rowcount or 0) + (running.rowcount or 0)
 
 
 def reset_for_retry(conn: sqlite3.Connection, export_id: str) -> bool:

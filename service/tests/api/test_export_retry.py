@@ -91,6 +91,25 @@ def test_reset_stale_pending_leaves_terminal_rows_alone(
     assert exports_repo.get(memory_db, done_id)["status"] == "completed"
 
 
+def test_reset_stale_running_marks_crash_leftover_failed(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """running export rows are crash leftovers too, and keep their progress."""
+    project_id, plan_id, export_id, _data = _seed_export(memory_db, tmp_path)
+    memory_db.execute(
+        "UPDATE export_jobs SET status = 'running', progress = 58 WHERE id = ?",
+        (export_id,),
+    )
+    memory_db.commit()
+
+    assert exports_repo.reset_stale_pending(memory_db) == 1
+    row = exports_repo.get(memory_db, export_id)
+    assert row is not None
+    assert row["status"] == "failed"
+    assert row["error"] == "服务中断"
+    assert row["progress"] == 58
+
+
 def test_inprocess_failure_still_records_error(
     memory_db: sqlite3.Connection, tmp_path: Path
 ) -> None:

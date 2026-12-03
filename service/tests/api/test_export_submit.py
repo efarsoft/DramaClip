@@ -54,6 +54,11 @@ def _dispatch(harness: SimpleNamespace, method: str, params: dict[str, Any]) -> 
     return harness.router.dispatch(RpcRequest(id=method, method=method, params=params))
 
 
+class _ExplodingExecutor:
+    def submit(self, *_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("pool unavailable")
+
+
 def _voiced_plan(tmp_path: Path, mode: str = "full_narration") -> PlanData:
     """一条已配音的方案：音频文件真的落在盘上（守卫要 stat 它）。"""
     audio = tmp_path / "tts" / "full-1.mp3"
@@ -113,6 +118,30 @@ def test_submit_creates_one_export_job_per_plan(
     jobs_row = harness.context.job_store.get(str(entry["job_id"]))
     assert jobs_row is not None and jobs_row["type"] == "export"
     assert len(exports_repo.list_by_project(memory_db, project_id)) == 1
+
+
+def test_submit_failure_terminates_both_job_rows_and_clears_cancel_event(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """线程池拒绝导出投递时，jobs 与 export_jobs 不得都停在 pending。"""
+    project_id, plan_id = _seed_plan(memory_db, tmp_path, _voiced_plan(tmp_path))
+    harness = _harness(memory_db, tmp_path)
+    harness.context.executor = _ExplodingExecutor()
+
+    with pytest.raises(RuntimeError, match="pool unavailable"):
+        export_api.submit(harness.context, {"plan_ids": [plan_id]})
+
+    export_rows = exports_repo.list_by_project(memory_db, project_id)
+    assert len(export_rows) == 1
+    export_row = export_rows[0]
+    assert export_row["status"] == exports_repo.STATUS_FAILED
+    assert "投递失败" in str(export_row["error"])
+
+    jobs = harness.context.job_store.list_recent(limit=10)
+    assert len(jobs) == 1
+    assert jobs[0]["status"] == "failed"
+    assert "投递失败" in str(jobs[0]["error"])
+    assert harness.context.cancel_events == {}
 
 
 def test_submit_dedupes_plan_ids_within_one_call(
@@ -347,6 +376,8 @@ def test_cancelled_export_is_not_a_failure(
     job_id = harness.context.job_store.create("export", ref_id=export_id)
 
     def boom(*_a: object, **_k: object) -> None:
+        row = exports_repo.get(memory_db, export_id)
+        assert row is not None and row["status"] == "running"
         raise FfmpegError("已取消", cancelled=True)
 
     monkeypatch.setattr(export_api, "render_export", boom)
