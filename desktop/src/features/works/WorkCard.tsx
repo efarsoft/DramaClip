@@ -8,6 +8,7 @@ import { Button, Checkbox, Tag, Tooltip } from 'antd';
 import { PlayCircleOutlined } from '@ant-design/icons';
 import type { WorkItem } from '@dramaclip/protocol';
 import { modeLabel } from '../../components/modeMeta';
+import { CardActionButton } from '../../components/CardActionButton';
 import { mediaUrl } from '../../services/client';
 import { layout, tokens } from '../../styles/theme';
 import {
@@ -77,7 +78,7 @@ function CardBody({ work, actions }: { work: WorkItem; actions: WorkCardActions 
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
-        <AngleName work={work} />
+        <AngleName work={work} onOpen={actions.onOpen} />
         <span
           style={{
             marginLeft: 'auto',
@@ -110,22 +111,30 @@ function CardBody({ work, actions }: { work: WorkItem; actions: WorkCardActions 
   );
 }
 
-/** 角度名（金）：与方案卡同款 Tag color="gold"；无角度（原声模式/方案已删）退到模式名。 */
-function AngleName({ work }: { work: WorkItem }): ReactElement {
-  if (work.angle !== null && work.angle !== undefined && work.angle !== '') {
-    return <Tag color="gold" style={{ marginRight: 0 }}>{work.angle}</Tag>;
-  }
+/** 角度名（金）：与方案卡同款 Tag color="gold"；无角度（原声模式/方案已删）退到模式名。
+ *  这里也是卡面的键盘入口：整卡点击留给鼠标，Tab 用户按这个真按钮打开详情。 */
+function AngleName({ work, onOpen }: { work: WorkItem; onOpen: () => void }): ReactElement {
+  const label = work.angle !== null && work.angle !== undefined && work.angle !== ''
+    ? work.angle
+    : modeLabel(work.narration_mode);
+  const content = work.angle !== null && work.angle !== undefined && work.angle !== ''
+    ? <Tag color="gold" style={{ marginRight: 0 }}>{work.angle}</Tag>
+    : (
+      <strong
+        style={{
+          color: tokens.textPrimary,
+          fontSize: tokens.text.meta.size,
+          lineHeight: tokens.text.meta.leading,
+          fontWeight: tokens.text.body.weightActive,
+        }}
+      >
+        {modeLabel(work.narration_mode)}
+      </strong>
+    );
   return (
-    <strong
-      style={{
-        color: tokens.textPrimary,
-        fontSize: tokens.text.meta.size,
-        lineHeight: tokens.text.meta.leading,
-        fontWeight: tokens.text.body.weightActive,
-      }}
-    >
-      {modeLabel(work.narration_mode)}
-    </strong>
+    <CardActionButton ariaLabel={`打开成片详情：${label}`} onClick={onOpen} style={{ display: 'inline-flex' }}>
+      {content}
+    </CardActionButton>
   );
 }
 

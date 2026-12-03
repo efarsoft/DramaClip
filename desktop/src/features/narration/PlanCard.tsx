@@ -5,6 +5,7 @@ import { Button, Card, Modal, Tag } from 'antd';
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import type { AnalysisResults, NarrationPlan } from '@dramaclip/protocol';
 import { analysisApi } from '../../services/client';
+import { CardActionButton } from '../../components/CardActionButton';
 import { copyRowsOf } from './copyRows';
 import { modeLabel } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
@@ -87,7 +88,14 @@ export function PlanCard({
       }}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm, minHeight: 130, flex: 1, minWidth: 0 }}>
-        <CardHeader card={card} recommended={recommended} checked={checked} onReroll={onReroll} rerolling={rerolling} />
+        <CardHeader
+          card={card}
+          recommended={recommended}
+          checked={checked}
+          onReroll={onReroll}
+          rerolling={rerolling}
+          onToggle={onToggle}
+        />
         {card.hook !== '' && (
           <span style={clampLine(tokens.text.body.size, tokens.text.body.leading, tokens.textPrimary)} title={card.hook}>
             {card.hook}
@@ -121,12 +129,14 @@ function CardHeader({
   checked,
   onReroll,
   rerolling,
+  onToggle,
 }: {
   card: PlanCardView;
   recommended: boolean;
   checked: boolean;
   onReroll?: () => void;
   rerolling?: boolean;
+  onToggle: () => void;
 }): ReactElement {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
@@ -145,7 +155,16 @@ function CardHeader({
           {card.arc}
         </Tag>
       )}
-      <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>{modeLabel(card.mode)}</strong>
+      <CardActionButton
+        ariaLabel={`${checked ? '取消选择' : '选择'}方案：${card.angle || modeLabel(card.mode)}`}
+        onClick={onToggle}
+        disabled={!card.pickable}
+        style={{ display: 'inline-flex' }}
+      >
+        <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>
+          {modeLabel(card.mode)}
+        </strong>
+      </CardActionButton>
       <CardBadges recommended={recommended} checked={checked} pickable={card.pickable} />
       {onReroll !== undefined && (
         <Button size="small" loading={rerolling === true} onClick={(e) => { e.stopPropagation(); onReroll(); }}>

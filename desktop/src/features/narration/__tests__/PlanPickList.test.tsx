@@ -75,6 +75,15 @@ it('取消一条推荐后，另一条保持勾选', () => {
   expect(run).toHaveBeenCalledWith(['b']);
 });
 
+it('方案卡主标签是原生按钮：键盘用户不走整卡 onClick 也能取消', () => {
+  pickList([plan('a'), plan('b')]);
+  const toggle = screen.getByRole('button', { name: '取消选择方案：角度 a' });
+  expect(toggle.tagName).toBe('BUTTON');
+  fireEvent.click(toggle);
+  expect(screen.getByText('已选 1 / 2 条方案')).not.toBeNull();
+  expect(screen.getByRole('button', { name: '选择方案：角度 a' })).toBeTruthy();
+});
+
 it('换了批次，勾选按新批次的默认推荐重置', () => {
   const { rerender } = render(
     <PlanPickList batch={{ ...idleBatch, plans: [plan('a')] }} queue={idleQueue} episodeCount={2} avgBytes={null} />,

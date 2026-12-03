@@ -14,6 +14,7 @@ import { tokens } from '../../styles/theme';
 import type { MatrixRow } from '../home/matrixRows';
 import type { BlockNote } from '../stages/stageState';
 import { BlockNoteLine, StageMicro } from '../stages/StageMicro';
+import { CardActionButton } from '../../components/CardActionButton';
 import { menuFor, type MenuHandlers } from './dramaMenuItems';
 import { MoreButton } from './MoreButton';
 
@@ -50,7 +51,7 @@ export const DramaCard = memo(function DramaCard({ row, factsMissing, onOpen, on
       }}
     >
       <CoverArea project={project} handlers={{ onRename, onDuplicate, onDelete }} />
-      <CardBody row={row} factsMissing={factsMissing} onGoto={onGoto} />
+      <CardBody row={row} factsMissing={factsMissing} onGoto={onGoto} onOpen={() => { onOpen(project); }} />
       {analysisPercent !== null && (
         <CardProgress percent={analysisPercent} label={analysisLabel} />
       )}
@@ -111,10 +112,12 @@ function CardBody({
   row,
   factsMissing,
   onGoto,
+  onOpen,
 }: {
   row: MatrixRow;
   factsMissing: boolean;
   onGoto: (route: string, project: Project) => void;
+  onOpen: () => void;
 }): ReactElement {
   const { project, note } = row;
   return (
@@ -126,8 +129,13 @@ function CardBody({
         gap: tokens.spaceXs,
       }}
     >
-      <div
+      <CardActionButton
+        ariaLabel={`打开剧《${project.name}》`}
+        title={project.name}
+        onClick={onOpen}
         style={{
+          display: 'block',
+          width: '100%',
           fontSize: tokens.text.body.size,
           lineHeight: tokens.text.body.leading,
           fontWeight: 600,
@@ -136,10 +144,9 @@ function CardBody({
           overflow: 'hidden',
           textOverflow: 'ellipsis',
         }}
-        title={project.name}
       >
         {project.name}
-      </div>
+      </CardActionButton>
       <StageMicro stages={row.stages} note={note} />
       <div
         style={{
