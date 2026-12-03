@@ -11,7 +11,7 @@ AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面�
 ![platform](https://img.shields.io/badge/platform-Windows-4A5568)
 ![python](https://img.shields.io/badge/Python-3.12%2B-3776AB)
 ![node](https://img.shields.io/badge/Node.js-24%2B-339933)
-![modes](https://img.shields.io/badge/出片模式-10-34D399)
+![modes](https://img.shields.io/badge/出片模式-9-34D399)
 ![voice](https://img.shields.io/badge/音色克隆-角色原声-F59E0B)
 ![speaker](https://img.shields.io/badge/说话人分离-角色真名-9B7BFF)
 ![gpu](https://img.shields.io/badge/显卡-可选-9B7BFF)
@@ -308,7 +308,7 @@ AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面�
 ### 前置要求
 
 - Windows 10/11
-- Node.js 24+
+- Node.js 20+（CI 固定 24）
 - Python 3.12+ 与 [uv](https://docs.astral.sh/uv/)（管理 `service/.venv`，依赖真相源）
 - FFmpeg **无需安装**（已随包内置 `resources/ffmpeg/`）
 - 显卡全可选——无独显全流程照跑（详见上方「GPU 支持」：NVIDIA 全量加速，AMD/Intel 视频硬编 + 部分加速，其余走云端）
@@ -316,6 +316,7 @@ AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面�
 ### 安装步骤
 
 ```bash
+# 全新机器：npm run bootstrap 可代替下面 2-4 步（安装 + 环境体检，不启动应用）
 # 1. 克隆仓库
 git clone https://github.com/efarsoft/DramaClip.git
 cd DramaClip
@@ -328,7 +329,10 @@ cd service
 uv sync --all-extras
 cd ..
 
-# 4. 一键启动开发栈（Vite + Electron + Python 服务）
+# 4. 环境体检（Python/包/FFmpeg/Node 一次查清，缺什么直接点名）
+npm run doctor
+
+# 5. 一键启动开发栈（Vite + Electron + Python 服务）
 npm run dev
 ```
 
@@ -359,9 +363,10 @@ npm run dist                      # electron-builder → NSIS 安装包 + zip（
 ### 运行测试
 
 ```bash
-npm run lint                      # 前端门禁一：ESLint（strict 型约束 + 300 行/60 行红线）
+npm run lint                      # 前端门禁一：ESLint（strict 型约束 + 800 行/120 行红线）
 npm run typecheck                 # 前端门禁二：tsc --noEmit
 npm test                          # 前端门禁三：Vitest（含文案真值与样式契约扫描）
+npm run test:core                 # 前后端核心回归一键门禁（任务/契约/分析/规划/导出/安全）
 
 cd service
 uv run ruff check dramaclip/      # Python 门禁一

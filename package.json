@@ -10,14 +10,18 @@
   ],
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "doctor": "service\\.venv\\Scripts\\python.exe scripts\\doctor.py",
+    "doctor:ci": "python scripts\\doctor.py --allow-system-python",
+    "bootstrap": "powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1",
     "lint": "npm run lint --workspace @dramaclip/desktop --if-present",
     "typecheck": "npm run typecheck --workspace @dramaclip/desktop --if-present",
     "test": "npm run test --workspace @dramaclip/desktop --if-present",
+    "test:core": "node scripts/verify_core_regression.mjs",
     "dist:service": ".venv\\Scripts\\python.exe scripts/build-service.py",
     "dist": "npm run dist:service && npm run dist --workspace @dramaclip/desktop"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "allowScripts": {
     "electron@44.2.0": true
