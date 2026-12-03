@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import BaseModel, ConfigDict
 
 from dramaclip.transport.rpc import (
     INTERNAL_ERROR,
@@ -12,6 +13,11 @@ from dramaclip.transport.rpc import (
     RpcRequest,
     parse_request,
 )
+
+
+class _TinyResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ok: bool
 
 
 def _router_with_ping() -> Router:
@@ -79,6 +85,37 @@ def test_register_duplicate_rejected() -> None:
     router = _router_with_ping()
     with pytest.raises(ValueError, match="重复注册"):
         router.register("system.ping", lambda _params: None)
+
+
+def test_result_model_accepts_valid_result() -> None:
+    router = Router()
+    router.register("system.ping", lambda _params: {"ok": True}, result_model=_TinyResult)
+    response = router.dispatch(RpcRequest(id=5, method="system.ping"))
+    assert response.error is None
+    assert response.result == {"ok": True}
+
+
+def test_result_model_blocks_wrong_type_without_leaking_input(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """出参类型漂移按内部错误拦截：回传只有稳定文案 + 关联号，日志不带原值。"""
+    secret = "sk-abcdef1234567890"
+
+    router = Router()
+    router.register(
+        "system.ping",
+        lambda _params: {"ok": "yes", "secret": secret},
+        result_model=_TinyResult,
+    )
+    with caplog.at_level("ERROR", logger="dramaclip.transport.rpc"):
+        response = router.dispatch(RpcRequest(id=6, method="system.ping"))
+
+    assert response.error is not None
+    assert response.error.code == INTERNAL_ERROR
+    assert "内部错误" in response.error.message
+    assert secret not in response.error.message
+    assert secret not in caplog.text
+    assert "extra_forbidden" in caplog.text
 
 
 def test_parse_request_valid_line() -> None:

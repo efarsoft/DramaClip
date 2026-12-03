@@ -48,8 +48,8 @@
           "type": "string"
         },
         "size_bytes": {
-          "type": "integer",
-          "description": "磁盘实占字节数（未安装为 0）；与标称 size_label 无关"
+          "type": ["integer", "null"],
+          "description": "磁盘实占字节数（未安装为 0；已安装但后台统计未完成时为 null，sizes_ready 后补上）；与标称 size_label 无关"
         },
         "tier": {
           "type": "string"

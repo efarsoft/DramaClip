@@ -69,6 +69,9 @@ Electron 校验:
 其中 `-32600 / -32602` 仅在 `transport/rpc.py` 里定义为常量、**当前没有任何抛出路径**：
 Router 不做 schema 校验，参数问题一律由各 handler 抛业务域码（如 `-32102` 目录非法、
 `-32104` settings 不是对象）。客户端按「保留码」处理即可，不要指望收到它们。
+核心读方法（`project.list/get`、`jobs.list/get`、`models.list`、`export.list`、`system.health`）
+另挂 Pydantic 出参模型：handler 返回后按 `protocol/schemas` 的 required 字段与类型校验，
+漂移按 `-32603` 拦截，日志只记字段定位与错误类型、不回传原始值；其余方法迁移期仍透传。
 
 **已注册的具体码**（`service/dramaclip/api/*.py` 的 `_ERR_*` 常量实测）：
 

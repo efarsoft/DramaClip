@@ -10,6 +10,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from dramaclip.transport.result_models import RESULT_MODELS
+
 logger = logging.getLogger("dramaclip.transport.rpc")
 
 PARSE_ERROR = -32700
@@ -20,6 +22,20 @@ INTERNAL_ERROR = -32603
 APP_ERROR_BASE = -32000  # 业务错误段起点（分段见 docs/03-IPC协议规范.md 第 5 节）
 
 Handler = Callable[[dict[str, Any]], Any]
+
+
+class ResultValidationError(Exception):
+    """handler 出参与协议模型不一致：内部错误，不把原始值回传。"""
+
+
+def _summarize_validation_errors(exc: ValidationError) -> str:
+    """只留定位与错误类型，不带 input/value——出参里可能有路径与密钥。"""
+    parts = []
+    for error in exc.errors()[:5]:
+        loc = ".".join(str(part) for part in error.get("loc", ())) or "<root>"
+        parts.append(f"{loc}:{error.get('type', 'invalid')}")
+    return "; ".join(parts) or "invalid result"
+
 
 
 class RpcDomainError(Exception):
@@ -67,15 +83,34 @@ class Router:
 
     def __init__(self) -> None:
         self._handlers: dict[str, Handler] = {}
+        # 核心读接口的出参模型统一从 result_models 装载；未登记的方法透传。
+        self._result_models: dict[str, type[BaseModel]] = dict(RESULT_MODELS)
 
     @property
     def method_names(self) -> tuple[str, ...]:
         return tuple(sorted(self._handlers))
 
-    def register(self, method: str, handler: Handler) -> None:
+    def register(
+        self,
+        method: str,
+        handler: Handler,
+        *,
+        result_model: type[BaseModel] | None = None,
+    ) -> None:
         if method in self._handlers:
             raise ValueError(f"RPC 方法重复注册: {method}")
         self._handlers[method] = handler
+        if result_model is not None:
+            self._result_models[method] = result_model
+
+    def _check_result(self, method: str, result: Any) -> None:
+        model = self._result_models.get(method)
+        if model is None:
+            return
+        try:
+            model.model_validate(result)
+        except ValidationError as exc:
+            raise ResultValidationError(_summarize_validation_errors(exc)) from exc
 
     def dispatch(self, request: RpcRequest) -> RpcResponse:
         handler = self._handlers.get(request.method)
@@ -83,6 +118,20 @@ class Router:
             return error_response(request.id, METHOD_NOT_FOUND, f"方法不存在: {request.method}")
         try:
             result = handler(request.params)
+            self._check_result(request.method, result)
+        except ResultValidationError as exc:
+            ref = uuid.uuid4().hex[:8]
+            logger.error(
+                "RPC 出参校验失败 %s: method=%s detail=%s",
+                ref,
+                request.method,
+                exc,
+            )
+            return error_response(
+                request.id,
+                INTERNAL_ERROR,
+                f"内部错误（详见服务端日志 {ref}）",
+            )
         except RpcDomainError as exc:
             return error_response(request.id, exc.code, exc.message)
         except ValueError as exc:

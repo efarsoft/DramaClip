@@ -59,3 +59,16 @@ def test_list_works_limit(memory_db: sqlite3.Connection) -> None:
 def test_list_works_empty(memory_db: sqlite3.Connection) -> None:
     harness = Harness(memory_db)
     assert harness.rpc("export.list_works", {}) == []
+
+
+def test_list_exports_passes_result_guard(memory_db: sqlite3.Connection) -> None:
+    """export.list 实际记录要能过核心出参模型：DB 行解码后的字段不能缺。"""
+    project_id = str(projects_repo.create(memory_db, "丙项目", "D:/c")["id"])
+    plan_id = str(plans_repo.create(memory_db, project_id, "raw_clip", [], {"timeline": []})["id"])
+    export_id = exports_repo.create(memory_db, project_id, plan_id, "raw_clip")
+    exports_repo.mark_completed(memory_db, export_id, "D:/out/c.mp4")
+
+    rows = Harness(memory_db).rpc("export.list", {"project_id": project_id})
+
+    assert [row["id"] for row in rows] == [export_id]
+    assert rows[0]["status"] == "completed"
