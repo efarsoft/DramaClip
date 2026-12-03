@@ -5,8 +5,11 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel, ConfigDict
 
+from dramaclip.transport.request_models import REQUEST_MODELS
+from dramaclip.transport.result_models import RESULT_MODELS
 from dramaclip.transport.rpc import (
     INTERNAL_ERROR,
+    INVALID_PARAMS,
     METHOD_NOT_FOUND,
     Router,
     RpcDomainError,
@@ -87,6 +90,27 @@ def test_register_duplicate_rejected() -> None:
         router.register("system.ping", lambda _params: None)
 
 
+def test_critical_write_methods_have_result_models() -> None:
+    """写接口的出参门禁不许悄悄掉队：异步入口至少都得回一个 job_id。"""
+    required = {
+        "analysis.start",
+        "analysis.resync_semantic",
+        "analysis.cancel",
+        "export.submit",
+        "export.retry",
+        "models.download",
+        "models.install_runtime",
+        "models.install_local_runtime",
+        "models.install_music_runtime",
+        "models.llama_install",
+        "project.delete",
+        "settings.update",
+        "tools.extract_start",
+        "tools.asr_start",
+    }
+    assert required <= set(RESULT_MODELS)
+
+
 def test_result_model_accepts_valid_result() -> None:
     router = Router()
     router.register("system.ping", lambda _params: {"ok": True}, result_model=_TinyResult)
@@ -122,7 +146,7 @@ def test_builtin_jobs_cancel_result_model_rejects_contract_drift() -> None:
     router = Router()
     router.register("jobs.cancel", lambda _params: {"job_id": "job-1", "cancelling": "yes"})
 
-    response = router.dispatch(RpcRequest(id=7, method="jobs.cancel"))
+    response = router.dispatch(RpcRequest(id=7, method="jobs.cancel", params={"job_id": "job-1"}))
 
     assert response.error is not None
     assert response.error.code == INTERNAL_ERROR
@@ -189,6 +213,92 @@ def test_builtin_export_list_works_result_model_rejects_wrong_size_type() -> Non
     assert response.error.code == INTERNAL_ERROR
 
 
+def test_core_domain_read_methods_have_result_models() -> None:
+    required = {
+        "analysis.results",
+        "analysis.episodes",
+        "analysis.episode_detail",
+        "analysis.export_transcripts",
+        "analysis.speaker_mapping",
+        "narration.list_plans",
+        "narration.get_plan",
+        "narration.plan_variants",
+        "narration.recommend_modes",
+        "narration.list_styles",
+        "narration.generate_titles",
+        "narration.update_titles",
+        "narration.publish_pack",
+        "narration.llm_traces",
+        "narration.plan_trace",
+        "export.get",
+    }
+    assert required <= set(RESULT_MODELS)
+
+
+def test_builtin_analysis_results_accepts_summary_and_segment_maps() -> None:
+    router = Router()
+    router.register(
+        "analysis.results",
+        lambda _params: {
+            "episodes": [
+                {
+                    "episode_id": "ep-1",
+                    "episode_number": 1,
+                    "status": "done",
+                    "asr_segment_count": 1,
+                    "scene_count": 2,
+                    "highlight_count": 1,
+                    "recommended": True,
+                }
+            ],
+            "asr_segments": {
+                "ep-1": [{"start": 0, "end": 1.5, "text": "你好", "speaker": None}]
+            },
+            "highlights": {"ep-1": [{"start": 0, "end": 2, "score": 90}]},
+            "conflict_scores": {
+                "ep-1": [{"scene_index": 0, "start": 0, "end": 2, "score": 8}]
+            },
+        },
+    )
+    response = router.dispatch(RpcRequest(id=81, method="analysis.results", params={}))
+    assert response.error is None
+
+
+def test_builtin_narration_plan_list_accepts_plan_rows() -> None:
+    router = Router()
+    router.register(
+        "narration.list_plans",
+        lambda _params: [
+            {
+                "id": "plan-1",
+                "project_id": "project-1",
+                "narration_mode": "full_narration",
+                "status": "ready",
+                "created_at": 1,
+                "plan_data": {"mode": "full_narration"},
+            }
+        ],
+    )
+    response = router.dispatch(RpcRequest(id=82, method="narration.list_plans", params={}))
+    assert response.error is None
+
+
+def test_builtin_export_get_accepts_export_row() -> None:
+    router = Router()
+    router.register(
+        "export.get",
+        lambda _params: {
+            "id": "export-1",
+            "project_id": "project-1",
+            "status": "completed",
+            "progress": 100,
+            "created_at": 1,
+        },
+    )
+    response = router.dispatch(RpcRequest(id=83, method="export.get", params={}))
+    assert response.error is None
+
+
 def test_builtin_analysis_status_result_model_accepts_nullable_error() -> None:
     router = Router()
     router.register(
@@ -205,6 +315,79 @@ def test_builtin_analysis_status_result_model_accepts_nullable_error() -> None:
     response = router.dispatch(RpcRequest(id=8, method="analysis.status"))
 
     assert response.error is None
+
+
+def test_request_model_accepts_valid_params_and_applies_defaults() -> None:
+    seen: list[dict[str, object]] = []
+    router = Router()
+    router.register(
+        "jobs.list",
+        lambda params: seen.append(params) or {"jobs": [], "server_time_ms": 0},
+    )
+
+    response = router.dispatch(RpcRequest(id=75, method="jobs.list", params={}))
+
+    assert response.error is None
+    assert seen == [{"limit": 50, "active_only": False}]
+
+
+def test_request_model_blocks_wrong_type_without_calling_handler() -> None:
+    called = False
+    router = Router()
+
+    def handler(_params: dict[str, object]) -> object:
+        nonlocal called
+        called = True
+        return {}
+
+    router.register("jobs.get", handler)
+    response = router.dispatch(RpcRequest(id=76, method="jobs.get", params={"job_id": 123}))
+
+    assert response.error is not None
+    assert response.error.code == INVALID_PARAMS
+    assert "job_id" in response.error.message
+    assert called is False
+
+
+def test_builtin_jobs_list_rejects_out_of_range_limit() -> None:
+    router = Router()
+    router.register("jobs.list", lambda _params: {"jobs": [], "server_time_ms": 0})
+    for value in (0, -1, 201):
+        response = router.dispatch(RpcRequest(id=77, method="jobs.list", params={"limit": value}))
+        assert response.error is not None
+        assert response.error.code == INVALID_PARAMS
+
+
+def test_builtin_jobs_rejects_extra_params() -> None:
+    router = Router()
+    router.register("jobs.get", lambda _params: {"job": {}})
+    response = router.dispatch(
+        RpcRequest(id=78, method="jobs.get", params={"job_id": "job-1", "typo": True})
+    )
+    assert response.error is not None
+    assert response.error.code == INVALID_PARAMS
+    assert "extra_forbidden" in response.error.message
+
+
+def test_project_and_jobs_methods_have_request_models() -> None:
+    required = {
+        "project.create",
+        "project.list",
+        "project.get",
+        "project.delete",
+        "project.rename",
+        "project.update_settings",
+        "project.duplicate",
+        "project.dashboard_summary",
+        "project.scan_episodes",
+        "project.ensure_covers",
+        "project.reorder_episodes",
+        "jobs.list",
+        "jobs.get",
+        "jobs.cancel",
+        "jobs.clear_finished",
+    }
+    assert required <= set(REQUEST_MODELS)
 
 
 def test_parse_request_valid_line() -> None:

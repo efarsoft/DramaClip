@@ -100,6 +100,79 @@ class AnalysisStatusResult(_WireModel):
     episodes: list[AnalysisEpisodeStatus] | None = None
 
 
+class AsrSegmentWire(_WireModel):
+    start: float | int
+    end: float | int
+    text: str
+    speaker: str | None = None
+    emotion: str | None = None
+
+
+class HighlightWire(_WireModel):
+    start: float | int
+    end: float | int
+    score: float | int
+    reason: str | None = None
+
+
+class ConflictScoreWire(_WireModel):
+    scene_index: int
+    start: float | int
+    end: float | int
+    score: int
+    reason: str | None = None
+
+
+class EpisodeAnalysisSummary(_WireModel):
+    episode_id: str
+    episode_number: int
+    status: str
+    asr_segment_count: int
+    scene_count: int
+    highlight_count: int
+    genre: str | None = None
+    error: str | None = None
+    prescreen_score: float | int | None = None
+    recommended: bool | None = None
+    clipping: bool | None = None
+    peak_dbfs: float | int | None = None
+
+
+class AnalysisResultsResult(_WireModel):
+    episodes: list[EpisodeAnalysisSummary]
+    asr_segments: dict[str, list[AsrSegmentWire]] | None = None
+    highlights: dict[str, list[HighlightWire]] | None = None
+    conflict_scores: dict[str, list[ConflictScoreWire]] | None = None
+    visual_tracks: dict[str, dict[str, Any]] | None = None
+    prescreen: dict[str, dict[str, Any]] | None = None
+
+
+class AnalysisEpisodesResult(_WireModel):
+    episodes: list[EpisodeAnalysisSummary]
+
+
+class AnalysisEpisodeDetailResult(_WireModel):
+    episode_id: str
+    asr_segments: list[AsrSegmentWire]
+    highlights: list[HighlightWire]
+    conflict_scores: list[ConflictScoreWire]
+    prescreen: dict[str, Any] | None = None
+    visual_track: dict[str, Any] | None = None
+
+
+class AnalysisExportTranscriptsResult(_WireModel):
+    ok: bool
+    dir: str
+    txt_path: str
+    files: list[str]
+    exported: int
+    skipped: int
+
+
+class SpeakerMappingResult(_WireModel):
+    mapping: dict[str, str]
+
+
 class ModelInfo(_WireModel):
     model_id: str
     kind: str
@@ -175,6 +248,154 @@ class ExportWorksResult(RootModel[list[WorkItem]]):
     """export.list_works 的顶层数组。"""
 
 
+class NarrationPlanWire(_WireModel):
+    id: str
+    project_id: str
+    narration_mode: str
+    status: str
+    created_at: int
+    episode_ids: list[str] | None = None
+    plan_data: dict[str, Any] | None = None
+    angle: str | None = None
+    angle_reason: str | None = None
+    variant_index: int | None = None
+    overlap_max: float | int | None = None
+    batch_id: str | None = None
+    publish_meta: dict[str, Any] | None = None
+
+
+class NarrationPlanListResult(RootModel[list[NarrationPlanWire]]):
+    """narration.list_plans 的顶层数组。"""
+
+
+class PlanCostWire(_WireModel):
+    copy_llm_calls: int
+    tts_calls: int
+
+
+class PlanDetailResult(_WireModel):
+    plan: NarrationPlanWire
+    cost: PlanCostWire
+
+
+class PlanVariantsResult(_WireModel):
+    job_id: str
+    k: int
+    batch_id: str
+
+
+class ModeRecommendationWire(_WireModel):
+    mode: str
+    reason: str
+
+
+class RecommendModesResult(_WireModel):
+    modes: list[ModeRecommendationWire]
+
+
+class TitleCandidateWire(_WireModel):
+    text: str
+    selected: bool | None = None
+
+
+class TitlesResult(_WireModel):
+    titles: list[TitleCandidateWire]
+    caption: str | None = None
+    tags: list[str] | None = None
+
+
+class UpdateTitlesResult(_WireModel):
+    titles: list[TitleCandidateWire]
+
+
+class PublishPackResult(_WireModel):
+    title: str
+    caption: str | None = None
+    tags: list[str]
+    platforms: dict[str, dict[str, Any]]
+    checklist: list[dict[str, Any]] | None = None
+
+
+class LlmTraceItemWire(_WireModel):
+    name: str
+    size: int
+    mtime: int
+
+
+class LlmTracesResult(_WireModel):
+    traces: list[LlmTraceItemWire]
+
+
+class PlanTraceResult(_WireModel):
+    name: str
+    content: str
+
+
+class StyleInfoWire(_WireModel):
+    style_id: str
+    name: str
+    directives: str
+    desc: str | None = None
+
+
+class StyleListResult(RootModel[list[StyleInfoWire]]):
+    """narration.list_styles 的顶层数组。"""
+
+
+class JobAcceptedResult(_WireModel):
+    """异步入口的稳定回执：只要 job_id，后续状态走 jobs.* 与通知流。"""
+
+    job_id: str
+
+
+class ExportSubmitEntry(_WireModel):
+    """成功受理的一条方案。"""
+
+    plan_id: str
+    export_id: str
+    job_id: str
+
+
+class ExportSubmitRejected(_WireModel):
+    """被受理守卫拒绝的一条方案及原因。"""
+
+    plan_id: str
+    reason: str
+
+
+class ExportSubmitResult(_WireModel):
+    """批量提交导出：成功与拒绝分列，不能假设一定全部成功。"""
+
+    exports: list[ExportSubmitEntry]
+    rejected: list[ExportSubmitRejected]
+
+
+class ExportRetryResult(_WireModel):
+    """重试导出：任务号 + 成片行号，两者都必须在。"""
+
+    job_id: str
+    export_id: str
+
+
+class AnalysisCancelResult(_WireModel):
+    """取消分析：不可中断/已终态也要如实回 cancelling=False 与原因。"""
+
+    job_id: str
+    cancelling: bool
+    reason: str | None = None
+
+
+class OkResult(_WireModel):
+    """无负载写操作的成功回执。"""
+
+    ok: bool
+
+
+class SettingsUpdateResult(_WireModel):
+    ok: bool
+    updated: int
+
+
 class HealthResult(_WireModel):
     status: str
     uptime_s: float | int
@@ -198,8 +419,38 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "jobs.cancel": JobsCancelResult,
     "jobs.clear_finished": JobsClearFinishedResult,
     "analysis.status": AnalysisStatusResult,
+    "analysis.start": JobAcceptedResult,
+    "analysis.resync_semantic": JobAcceptedResult,
+    "analysis.cancel": AnalysisCancelResult,
+    "analysis.results": AnalysisResultsResult,
+    "analysis.episodes": AnalysisEpisodesResult,
+    "analysis.episode_detail": AnalysisEpisodeDetailResult,
+    "analysis.export_transcripts": AnalysisExportTranscriptsResult,
+    "analysis.speaker_mapping": SpeakerMappingResult,
     "models.list": ModelsListResult,
+    "models.download": JobAcceptedResult,
+    "models.install_runtime": JobAcceptedResult,
+    "models.install_local_runtime": JobAcceptedResult,
+    "models.install_music_runtime": JobAcceptedResult,
+    "models.llama_install": JobAcceptedResult,
+    "export.submit": ExportSubmitResult,
+    "export.retry": ExportRetryResult,
     "export.list": ExportListResult,
+    "export.get": ExportJob,
     "export.list_works": ExportWorksResult,
+    "narration.list_plans": NarrationPlanListResult,
+    "narration.get_plan": PlanDetailResult,
+    "narration.plan_variants": PlanVariantsResult,
+    "narration.recommend_modes": RecommendModesResult,
+    "narration.list_styles": StyleListResult,
+    "narration.generate_titles": TitlesResult,
+    "narration.update_titles": UpdateTitlesResult,
+    "narration.publish_pack": PublishPackResult,
+    "narration.llm_traces": LlmTracesResult,
+    "narration.plan_trace": PlanTraceResult,
+    "project.delete": OkResult,
+    "settings.update": SettingsUpdateResult,
+    "tools.extract_start": JobAcceptedResult,
+    "tools.asr_start": JobAcceptedResult,
     "system.health": HealthResult,
 }

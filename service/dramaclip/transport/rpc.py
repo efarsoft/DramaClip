@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from dramaclip.transport.request_models import REQUEST_MODELS
 from dramaclip.transport.result_models import RESULT_MODELS
 
 logger = logging.getLogger("dramaclip.transport.rpc")
@@ -26,6 +27,10 @@ Handler = Callable[[dict[str, Any]], Any]
 
 class ResultValidationError(Exception):
     """handler 出参与协议模型不一致：内部错误，不把原始值回传。"""
+
+
+class ParamsValidationError(Exception):
+    """入参不符合协议模型：返回 -32602，只带字段定位与错误类型。"""
 
 
 def _summarize_validation_errors(exc: ValidationError) -> str:
@@ -83,7 +88,8 @@ class Router:
 
     def __init__(self) -> None:
         self._handlers: dict[str, Handler] = {}
-        # 核心读接口的出参模型统一从 result_models 装载；未登记的方法透传。
+        # 核心入/出参模型统一装载；未登记的方法或字段保持迁移期透传。
+        self._request_models: dict[str, type[BaseModel]] = dict(REQUEST_MODELS)
         self._result_models: dict[str, type[BaseModel]] = dict(RESULT_MODELS)
 
     @property
@@ -95,13 +101,25 @@ class Router:
         method: str,
         handler: Handler,
         *,
+        request_model: type[BaseModel] | None = None,
         result_model: type[BaseModel] | None = None,
     ) -> None:
         if method in self._handlers:
             raise ValueError(f"RPC 方法重复注册: {method}")
         self._handlers[method] = handler
+        if request_model is not None:
+            self._request_models[method] = request_model
         if result_model is not None:
             self._result_models[method] = result_model
+
+    def _check_params(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        model = self._request_models.get(method)
+        if model is None:
+            return params
+        try:
+            return model.model_validate(params).model_dump()
+        except ValidationError as exc:
+            raise ParamsValidationError(_summarize_validation_errors(exc)) from exc
 
     def _check_result(self, method: str, result: Any) -> None:
         model = self._result_models.get(method)
@@ -117,8 +135,11 @@ class Router:
         if handler is None:
             return error_response(request.id, METHOD_NOT_FOUND, f"方法不存在: {request.method}")
         try:
-            result = handler(request.params)
+            params = self._check_params(request.method, request.params)
+            result = handler(params)
             self._check_result(request.method, result)
+        except ParamsValidationError as exc:
+            return error_response(request.id, INVALID_PARAMS, f"参数校验失败：{exc}")
         except ResultValidationError as exc:
             ref = uuid.uuid4().hex[:8]
             logger.error(
