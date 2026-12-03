@@ -1,7 +1,7 @@
 /** 本机运行条件面板：GPU / 内存 / 磁盘 / 运行环境 + 整机结论——回答"本地模型我能不能跑"。 */
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button } from 'antd';
+import { Button, Popover } from 'antd';
 import type { DeviceProfile, GpuVendor, HealthResult, ModelInfo } from '@dramaclip/protocol';
 import { localRuntimeApi, runtimeApi, systemApi } from '../../services/client';
 import { mixins } from '../../styles/mixins';
@@ -59,17 +59,28 @@ export function MachinePanel({ models }: { models: readonly ModelInfo[] }): Reac
   const probeCuda = useCallback(() => runtimeApi.status(), []);
   const probeLocal = useCallback(() => localRuntimeApi.status(), []);
   const { status: cuda, reload: reloadCuda } = useEnvStatus(probeCuda);
-  const localRuntime = useEnvStatus(probeLocal).status;
+  const localEnv = useEnvStatus(probeLocal);
+  const localRuntime = localEnv.status;
   const cudaInstall = useCudaInstall(reloadCuda);
   const gpu = health?.gpu_info;
   const specs = specsFromHealth(health);
   const maxSizeGb = maxLocalModelSizeGb(models);
   const verdict = judgeMachine(specs, maxSizeGb);
   const cells = specCellsOf(health, probing);
+  const recheck = (): void => {
+    setTick((prev) => prev + 1);
+    reloadCuda();
+    localEnv.reload();
+  };
   return (
     <SectionCard>
-      <div style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: tokens.textPrimary }}>
-        本机运行条件
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spaceSm }}>
+        <div style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: tokens.textPrimary }}>
+          本机运行条件
+        </div>
+        <Button size="small" type="text" loading={probing} onClick={recheck}>
+          重新检测
+        </Button>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: tokens.spaceLg, marginTop: tokens.spaceMd }}>
         {cells.map((cell) => (
@@ -115,11 +126,55 @@ export function MachinePanel({ models }: { models: readonly ModelInfo[] }): Reac
       />
       {health?.device_profile !== undefined && <TierLine profile={health.device_profile} />}
       {verdict.verdict !== 'unknown' && <VerdictLine verdict={verdict} maxSizeGb={maxSizeGb} />}
-      <div style={{ marginTop: tokens.spaceSm, fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
-        本卡回答硬件「装得下 / 跑得动」与两个运行环境在不在；修复动作各有其家：CUDA
-        运行库的下载就在本卡运行环境这一行，本地智能运行环境在 ASR / 配音 TTS 页。某次转写实际走了哪张卡，看语音识别域内的转写加速卡。
-      </div>
+      <ScopeNote />
     </SectionCard>
+  );
+}
+
+/** 卡底口径：只留一句结论，完整分工收进弹层，避免正文被四行小字压住。 */
+function ScopeNote(): ReactElement {
+  return (
+    <div
+      style={{
+        marginTop: tokens.spaceSm,
+        paddingTop: tokens.spaceSm,
+        borderTop: `1px solid ${tokens.borderSecondary}`,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: tokens.spaceSm,
+        fontSize: tokens.text.badge.size,
+        lineHeight: tokens.text.badge.leading,
+        color: tokens.textTertiary,
+      }}
+    >
+      <span>只报检测结果，不替安装后的状态打包票</span>
+      <Popover
+        trigger="click"
+        placement="topRight"
+        content={
+          <div
+            style={{
+              maxWidth: 340,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: tokens.spaceXs,
+              fontSize: tokens.text.badge.size,
+              lineHeight: tokens.text.badge.leading,
+              color: tokens.textSecondary,
+            }}
+          >
+            <span>本卡回答硬件「装得下 / 跑得动」与两个运行环境在不在。</span>
+            <span>修复动作各有其家：CUDA 运行库的下载就在本卡运行环境这一行，本地智能运行环境在 ASR / 配音 TTS 页。</span>
+            <span>某次转写实际走了哪张卡，看语音识别域内的转写加速卡。</span>
+          </div>
+        }
+      >
+        <Button type="link" size="small" style={{ padding: 0, height: 'auto' }}>
+          判定口径
+        </Button>
+      </Popover>
+    </div>
   );
 }
 
@@ -323,8 +378,8 @@ function VerdictLine({
 }): ReactElement {
   const tail =
     verdict.verdict === 'ok'
-      ? '；本地引擎均为 CPU 可跑，视频导出会真试编选择硬件编码器（NVENC / AMF / QSV）'
-      : `——${verdict.reason}`;
+      ? '本地引擎均可 CPU 运行；视频导出会真试编选择硬件编码器（NVENC / AMF / QSV）'
+      : verdict.reason;
   return (
     <div
       style={{
@@ -332,26 +387,28 @@ function VerdictLine({
         paddingTop: tokens.spaceMd,
         borderTop: `1px solid ${tokens.borderSecondary}`,
         display: 'flex',
-        alignItems: 'center',
-        gap: tokens.spaceSm,
+        flexDirection: 'column',
+        gap: tokens.spaceXs,
         fontSize: tokens.text.meta.size,
         lineHeight: tokens.text.meta.leading,
       }}
     >
-      <span
-        style={{
-          width: 7,
-          height: 7,
-          borderRadius: tokens.radiusThumb,
-          background: FIT_VERDICT_COLOR[verdict.verdict],
-          flexShrink: 0,
-        }}
-      />
-      <span style={{ color: tokens.textSecondary }}>
-        本机{FIT_VERDICT_LABEL[verdict.verdict]}
-        {maxSizeGb !== undefined ? `全部本地模型（最大约 ${String(maxSizeGb)}GB）` : ''}
-        {tail}
-      </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, minWidth: 0 }}>
+        <span
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: tokens.radiusThumb,
+            background: FIT_VERDICT_COLOR[verdict.verdict],
+            flexShrink: 0,
+          }}
+        />
+        <span style={{ color: tokens.textSecondary, fontWeight: 500 }}>
+          本机{FIT_VERDICT_LABEL[verdict.verdict]}
+          {maxSizeGb !== undefined ? `全部本地模型（最大约 ${String(maxSizeGb)}GB）` : ''}
+        </span>
+      </div>
+      <span style={{ color: tokens.textTertiary, paddingLeft: tokens.spaceLg }}>{tail}</span>
     </div>
   );
 }
@@ -395,39 +452,55 @@ function TierLine({ profile }: { profile: DeviceProfile }): ReactElement {
         paddingTop: tokens.spaceMd,
         borderTop: `1px solid ${tokens.borderSecondary}`,
         display: 'flex',
-        alignItems: 'center',
-        gap: tokens.spaceSm,
-        flexWrap: 'wrap',
+        flexDirection: 'column',
+        gap: tokens.spaceXs,
         fontSize: tokens.text.meta.size,
         lineHeight: tokens.text.meta.leading,
       }}
     >
-      <span style={{ width: 7, height: 7, borderRadius: tokens.radiusThumb, background: dot, flexShrink: 0 }} />
-      <span style={{ color: tokens.textSecondary }}>
-        {`${profile.tier_label}${vram !== '' ? ` · ${vram}` : ''} · ${profile.recommendation}${tail !== '' ? ` · ${tail}` : ''}`}
-        {blocked.length > 0 && (
-          <>
-            {' · '}
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, minWidth: 0 }}>
+        <span style={{ width: 7, height: 7, borderRadius: tokens.radiusThumb, background: dot, flexShrink: 0 }} />
+        <span style={{ color: tokens.textSecondary }}>
+          {`${profile.tier_label}${vram !== '' ? ` · ${vram}` : ''} · ${profile.recommendation}`}
+        </span>
+      </div>
+      {(tail !== '' || blocked.length > 0) && (
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: tokens.spaceXs,
+            paddingLeft: tokens.spaceLg,
+            fontSize: tokens.text.badge.size,
+            lineHeight: tokens.text.badge.leading,
+            color: tokens.textTertiary,
+          }}
+        >
+          {tail !== '' && <span>{tail}</span>}
+          {blocked.length > 0 && (
             <span
               title={blockedHint}
               style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}
             >
               {`此卡不支持：${blockedList.join('、')}`}
             </span>
-          </>
-        )}
-      </span>
+          )}
+        </div>
+      )}
       {profile.driver_guidance.needed && (
-        <Button
-          size="small"
-          type="link"
-          style={{ padding: 0, height: 'auto' }}
-          onClick={() => {
-            void window.open(profile.driver_guidance.url, '_blank');
-          }}
-        >
-          更新驱动（需 {profile.driver_guidance.min_driver}+）
-        </Button>
+        <div style={{ paddingLeft: tokens.spaceLg }}>
+          <Button
+            size="small"
+            type="link"
+            style={{ padding: 0, height: 'auto' }}
+            onClick={() => {
+              void window.open(profile.driver_guidance.url, '_blank');
+            }}
+          >
+            更新驱动（需 {profile.driver_guidance.min_driver}+）
+          </Button>
+        </div>
       )}
     </div>
   );

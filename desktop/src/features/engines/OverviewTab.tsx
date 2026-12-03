@@ -160,7 +160,7 @@ function DomainCard({
   const tint = optional ? tokens.colorPrimary : ok ? tokens.colorSuccess : tokens.colorWarning;
   const detail = step?.detail ?? optionalNote ?? '—';
   return (
-    <SectionCard onClick={onGo}>
+    <SectionCard onClick={onGo} label={`打开${name}资产库`}>
       <div style={{ display: 'flex', gap: tokens.spaceMd, height: '100%' }}>
         <DomainIcon>{icon}</DomainIcon>
         <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs, minWidth: 0, flex: 1 }}>

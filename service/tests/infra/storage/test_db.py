@@ -63,11 +63,50 @@ def test_migrate_idempotent() -> None:
             "027_remove_highlight_cut_plans.sql",
             "028_hotwords_project_level.sql",
             "029_plan_defects.sql",
+            "030_query_indexes.sql",
         ]
         assert db.migrate(conn) == expected_migrations
         assert db.migrate(conn) == []  # 第二次全量跳过
     finally:
         conn.close()
+
+
+def test_query_indexes_cover_hot_paths(memory_db: sqlite3.Connection) -> None:
+    """030 的索引必须被真实查询计划选中——只建了名、查询仍全表扫，等于没建。"""
+    sql = (
+        "SELECT id FROM export_jobs WHERE project_id = ?"
+        " ORDER BY created_at DESC"
+    )
+    plan = " ".join(str(row[-1]) for row in memory_db.execute(f"EXPLAIN QUERY PLAN {sql}", ("p1",)))
+    assert "idx_export_jobs_project_created" in plan
+
+    plan = " ".join(
+        str(row[-1])
+        for row in memory_db.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM export_jobs"
+            " WHERE json_extract(publish_data, '$.video_id') = ?",
+            ("v1",),
+        )
+    )
+    assert "idx_export_jobs_video_id" in plan
+
+    plan = " ".join(
+        str(row[-1])
+        for row in memory_db.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM jobs ORDER BY updated_at DESC, created_at DESC, id"
+        )
+    )
+    assert "idx_jobs_updated_at" in plan
+
+    plan = " ".join(
+        str(row[-1])
+        for row in memory_db.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM narration_plans WHERE project_id = ?"
+            " ORDER BY created_at DESC",
+            ("p1",),
+        )
+    )
+    assert "idx_narration_plans_project_created" in plan
 
 
 def test_migration_027_drops_highlight_cut_plans_only(memory_db: sqlite3.Connection) -> None:

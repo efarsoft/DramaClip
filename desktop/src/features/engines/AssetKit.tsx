@@ -119,19 +119,36 @@ export function GroupHead({
   );
 }
 
-/** 总览用的浅色卡壳：可选整卡点击（点对卡即跳对应域）。 */
+/** 总览用的浅色卡壳：可选整卡点击（点对卡即跳对应域）。
+ *  `label` 给整卡一个可朗读的动作名；键盘 Enter / Space 与鼠标点击同路。 */
 export function SectionCard({
   onClick,
+  label,
   children,
 }: {
   onClick?: () => void;
+  label?: string;
   children: ReactNode;
 }): React.ReactElement {
+  const interactive = onClick !== undefined;
   return (
     <Card
       size="small"
-      hoverable={onClick !== undefined}
+      hoverable={interactive}
+      role={interactive ? 'button' : undefined}
+      tabIndex={interactive ? 0 : undefined}
+      aria-label={interactive ? label : undefined}
+      style={interactive ? { cursor: 'pointer' } : undefined}
       onClick={onClick}
+      onKeyDown={
+        onClick === undefined
+          ? undefined
+          : (event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              onClick();
+            }
+      }
       styles={{ body: { padding: `${tokens.spaceMd} ${tokens.spaceLg}`, height: '100%' } }}
     >
       {children}

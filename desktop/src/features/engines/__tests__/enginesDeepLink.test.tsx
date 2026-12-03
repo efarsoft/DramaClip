@@ -142,7 +142,7 @@ describe('/engines/:tab 深链选 tab', () => {
     page('/engines');
     await screen.findByText('开工就绪度');
 
-    fireEvent.click(screen.getByRole('button', { name: /语音识别 ASR/ }));
+    fireEvent.click(screen.getByRole('button', { name: /audio 语音识别 ASR/ }));
 
     expect(await screen.findByText('资产库')).toBeTruthy();
     expect(screen.queryByText('开工就绪度')).toBeNull();

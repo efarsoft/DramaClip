@@ -156,6 +156,30 @@ describe('总览页 · 设备档位行', () => {
   });
 });
 
+describe('总览页 · 本机运行条件刷新', () => {
+  afterEach(cleanup);
+
+  it('点「重新检测」→ 重新拉本机健康与两个运行环境，不用重启页面', async () => {
+    vi.mocked(systemApi.health).mockClear();
+    vi.mocked(runtimeApi.status).mockClear();
+    vi.mocked(localRuntimeApi.status).mockClear();
+    renderPanel();
+    await screen.findByText(/CUDA 运行库：已安装/);
+    await waitFor(() => {
+      const button = screen.getByText('重新检测').closest('button');
+      expect(button?.classList.contains('ant-btn-loading')).toBe(false);
+    });
+    const recheck = screen.getByText('重新检测').closest('button');
+    if (recheck === null) throw new Error('重新检测按钮不在场');
+    fireEvent.click(recheck);
+    await waitFor(() => {
+      expect(systemApi.health).toHaveBeenCalledTimes(2);
+      expect(runtimeApi.status).toHaveBeenCalledTimes(2);
+      expect(localRuntimeApi.status).toHaveBeenCalledTimes(2);
+    });
+  });
+});
+
 describe('总览页 · 运行环境状态行', () => {
   afterEach(cleanup);
 
