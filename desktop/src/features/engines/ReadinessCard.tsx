@@ -270,15 +270,32 @@ function StepNode({
   onGo: GoTab;
 }): ReactElement {
   const tone = step.ok ? tokens.colorSuccess : tokens.colorError;
+  const tab = step.tab;
   return (
     <>
       {!first && (
         <span style={{ alignSelf: 'center', color: tokens.textTertiary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>›</span>
       )}
       <div
-        onClick={() => {
-          if (step.tab !== null) onGo(step.tab);
-        }}
+        role={tab !== null ? 'button' : undefined}
+        tabIndex={tab !== null ? 0 : undefined}
+        aria-label={tab !== null ? `${step.index} ${step.label}：${step.detail}` : undefined}
+        onClick={
+          tab === null
+            ? undefined
+            : () => {
+                onGo(tab);
+              }
+        }
+        onKeyDown={
+          tab === null
+            ? undefined
+            : (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                onGo(tab);
+              }
+        }
         style={{
           flex: 1,
           minWidth: 0,

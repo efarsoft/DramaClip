@@ -4,7 +4,8 @@
  * 也就是 models.list + models.verify + system.health 三份真实数据；
  * 域卡只给结论与落点，修复动作在待修清单行内与域内资产库里发生。
  */
-import { AudioOutlined, EditOutlined, PlayCircleOutlined, RightOutlined, SoundOutlined } from '@ant-design/icons';
+import { InfoCircleOutlined, AudioOutlined, EditOutlined, PlayCircleOutlined, RightOutlined, SoundOutlined } from '@ant-design/icons';
+import { Button, Popover } from 'antd';
 import type { ReactElement, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ModelInfo, SelftestResults } from '@dramaclip/protocol';
@@ -280,7 +281,25 @@ function AssetSummaryCard({
   ];
   return (
     <SectionCard>
-      <div style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: tokens.textPrimary }}>模型资产</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceXs }}>
+        <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: tokens.textPrimary }}>模型资产</span>
+        <Popover
+          title="统计口径"
+          content={
+            <div style={{ maxWidth: 300, fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textSecondary }}>
+              磁盘实占按落盘文件的真实字节统计，与清单标称体积不是一回事；逐件判据在域内资产库的「体检」里。
+            </div>
+          }
+        >
+          <Button
+            type="text"
+            size="small"
+            aria-label="模型资产统计口径"
+            icon={<InfoCircleOutlined />}
+            style={{ color: tokens.textTertiary }}
+          />
+        </Popover>
+      </div>
       <div style={{ display: 'flex', gap: tokens.space2xl, marginTop: tokens.spaceMd, flexWrap: 'wrap' }}>
         {cells.map((cell) => (
           <div key={cell.label} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
@@ -288,9 +307,6 @@ function AssetSummaryCard({
             <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>{cell.label}</span>
           </div>
         ))}
-      </div>
-      <div style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary, marginTop: tokens.spaceMd }}>
-        磁盘实占按落盘文件真实字节统计，与清单标称体积不是一回事；逐件判据在域内资产库的「体检」里。
       </div>
     </SectionCard>
   );
