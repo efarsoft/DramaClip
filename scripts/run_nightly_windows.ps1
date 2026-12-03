@@ -36,6 +36,15 @@ function Exit-Setup([string]$reason) {
 if (-not (Test-Path $python)) { Exit-Setup "缺少 service/.venv Python：$python" }
 if (-not (Test-Path $verify)) { Exit-Setup "缺少 scripts/verify_modes.py" }
 if (-not (Test-Path $dataDb)) { Exit-Setup "缺少 data/data.db（先在真机完成一次分析）" }
+# 仅“数据库文件存在”不够：空库也会让 verify_modes 跑到编排阶段才失败，被误读成产品红灯。
+# 这里先只读点一下项目/集数，0 数据直接归到“环境未就绪”。
+$dbCounts = & $python -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro', uri=True); print(c.execute('select count(*) from projects').fetchone()[0]); print(c.execute('select count(*) from episodes').fetchone()[0])" $dataDb 2>$null
+if ($LASTEXITCODE -ne 0) { Exit-Setup "无法读取 data/data.db（先在真机完成一次分析）" }
+$projectCount = [int]($dbCounts | Select-Object -First 1)
+$episodeCount = [int]($dbCounts | Select-Object -Skip 1 -First 1)
+if ($projectCount -lt 1 -or $episodeCount -lt 1) {
+  Exit-Setup "data/data.db 没有可回归的真实项目（projects=$projectCount, episodes=$episodeCount）"
+}
 if (-not (Test-Path $ffmpeg)) { Exit-Setup "缺少 resources/ffmpeg/ffmpeg.exe" }
 if ([string]::IsNullOrWhiteSpace($Media)) {
   $Media = "D:\BaiduNetdiskDownload\小小球神不好惹"

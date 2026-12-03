@@ -21,6 +21,7 @@ __pycache__/
 htmlcov/
 coverage/
 nightly-reports/
+/nightly-test/
 
 # ── 运行时数据 / 参考资料（永不入库）──
 data/
