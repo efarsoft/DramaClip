@@ -82,6 +82,10 @@ class JobsCancelResult(_WireModel):
     reason: str | None = None
 
 
+class JobsClearFinishedResult(_WireModel):
+    deleted: int
+
+
 class AnalysisEpisodeStatus(_WireModel):
     episode_id: str
     status: str
@@ -147,6 +151,30 @@ class ExportListResult(RootModel[list[ExportJob]]):
     """export.list 的顶层数组。"""
 
 
+class WorkItem(_WireModel):
+    """作品库行：跨项目已完成成片，附项目名与方案追溯字段。"""
+
+    id: str
+    project_id: str
+    project_name: str
+    output_path: str
+    narration_mode: str | None = None
+    duration_s: float | int | None = None
+    size_bytes: int | None = None
+    completed_at: int | None = None
+    cover_path: str | None = None
+    narration_plan_id: str | None = None
+    selfcheck: dict[str, Any] | None = None
+    selfcheck_state: str | None = None
+    publish_data: dict[str, Any] | None = None
+    angle: str | None = None
+    episode_ids: list[str] | None = None
+
+
+class ExportWorksResult(RootModel[list[WorkItem]]):
+    """export.list_works 的顶层数组。"""
+
+
 class HealthResult(_WireModel):
     status: str
     uptime_s: float | int
@@ -168,8 +196,10 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "jobs.list": JobsListResult,
     "jobs.get": JobsGetResult,
     "jobs.cancel": JobsCancelResult,
+    "jobs.clear_finished": JobsClearFinishedResult,
     "analysis.status": AnalysisStatusResult,
     "models.list": ModelsListResult,
     "export.list": ExportListResult,
+    "export.list_works": ExportWorksResult,
     "system.health": HealthResult,
 }
