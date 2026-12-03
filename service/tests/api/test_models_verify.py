@@ -81,6 +81,7 @@ def test_verify_without_id_covers_installed_only(tmp_path: Path) -> None:
     assert [r["model_id"] for r in reports] == [
         _SENSEVOICE,
         "dashscope-cloud-asr",
+        "openai-compat-asr",
         "cosyvoice-cloud",
         "openai-compat-tts",
     ]
