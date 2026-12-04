@@ -1,4 +1,4 @@
-import { Button, Input, Modal } from 'antd';
+import { App as AntdApp, Button, Input, Modal } from 'antd';
 import { useState } from 'react';
 import type { Project } from '@dramaclip/protocol';
 import { pickFolder } from '../../services/client';
@@ -87,6 +87,7 @@ export function CreateProjectModal({
   const [name, setName] = useState('');
   const [folder, setFolder] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const { message } = AntdApp.useApp();
 
   const onPick = async () => {
     const picked = await pickFolder();
@@ -105,6 +106,17 @@ export function CreateProjectModal({
       setName('');
       setFolder('');
       onClose();
+    } catch (error: unknown) {
+      // 失败必须说话：此前只有 try/finally，创建/扫集失败时弹窗停在原地、按钮转完
+      // 就复位，用户看到的是「点了新建项目没反应」（含 RPC 超时/目录里没视频）。
+      // 弹窗不关，用户改完目录可以直接重试。
+      const reason = error instanceof Error && error.message !== '' ? error.message : String(error);
+      const timedOut = reason.includes('RPC 超时');
+      message.error(
+        timedOut
+          ? `建项目/扫集超时：服务可能正忙着出片。项目若已建好，可在详情页重新扫描；失败原因：${reason}`
+          : `建项目失败：${reason}`,
+      );
     } finally {
       setSubmitting(false);
     }

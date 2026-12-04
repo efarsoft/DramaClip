@@ -82,6 +82,7 @@ Electron 校验:
 | -32101 | project / analysis / narration | 项目不存在 |
 | -32102 / -32103 | project | 目录非法 / 项目无集 |
 | -32104 | project | `project.update_settings` 的 settings 不是对象 |
+| -32105 | project | `project.create` 的源目录已建过项目（`source_path` UNIQUE；含尾斜杠/分隔符变体） |
 | -32201 ~ -32204 | analysis | 任务不存在 / 无集 / 无分析结果 / 段非法 |
 | -32301 / -32302 | narration | 无分析结果 / 模式不支持 |
 | -32310 / -32311 | engine_configs | 参数或状态非法（含「启用中的配置不可删」） / 配置不存在 |

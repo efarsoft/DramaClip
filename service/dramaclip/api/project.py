@@ -18,6 +18,10 @@ _ERR_PROJECT_NOT_FOUND = -32101
 _ERR_SOURCE_INVALID = -32102
 _ERR_NO_EPISODES = -32103
 _ERR_INVALID_SETTINGS = -32104
+_ERR_SOURCE_DUPLICATE = -32105
+"""源目录已建过项目。projects.source_path 是 UNIQUE：第二次建同目录必撞约束，
+以前落成「内部错误（详见服务端日志 xxxx）」，用户完全看不出原因——这条把它变成
+可操作的一句话（打开已有项目 / 换个目录 / 先删旧项目）。"""
 
 _VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".webm", ".flv"}
 
@@ -46,6 +50,13 @@ def create(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     directory = Path(source_path)
     if not directory.is_dir():
         raise RpcDomainError(_ERR_SOURCE_INVALID, f"目录不存在：{source_path}")
+    existing = projects_repo.find_by_source_path(context.conn, source_path)
+    if existing is not None:
+        raise RpcDomainError(
+            _ERR_SOURCE_DUPLICATE,
+            f"这个目录已经建过剧「{existing['name']}」（项目 {existing['id']}）："
+            "直接打开它继续做即可；要重建同名目录的新项目，请先删除旧项目。",
+        )
     return projects_repo.create(context.conn, name, source_path)
 
 
@@ -133,13 +144,27 @@ def scan_episodes(context: AppContext, params: dict[str, Any]) -> list[dict[str,
             }
         )
     episodes_repo.replace_all(context.conn, project_id, scanned)
-    _ensure_cover(context, project)
+    # 封面限预算拍：扫集是「创建并扫描」链路的一环，客户端每次 RPC 只有有限预算
+    # （30s 兜底，见 desktop/main/services/rpc-timeouts.ts）。封面是增强项，拍不完
+    # 的交给 project.ensure_covers 的涓流续拍（渲染层 scheduleCoverBackfill），
+    # 绝不把建项目卡在封面上。
+    deadline = time.monotonic() + _SCAN_COVER_BUDGET_S
+    if time.monotonic() < deadline:
+        _ensure_cover(context, project)
     for episode in episodes_repo.list_by_project(context.conn, project_id):
+        if time.monotonic() >= deadline:
+            break
         _ensure_episode_cover(context, episode)
     from dramaclip.api.analysis import autostart_after_scan
 
     autostart_after_scan(context, project_id, len(scanned))
     return scanned
+
+
+_SCAN_COVER_BUDGET_S = 10.0
+"""扫集时自拍封面的时间预算（秒）：新剧首屏要有封面，但一集三段 seek 的 ffprobe
+拉起在满负载（正在出片）时单集就能到秒级，集数一多就把 scan_episodes 顶过客户端
+调用预算。超预算的集留给 ensure_covers 涓流。"""
 
 
 _COVER_BUDGET_S = 8.0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from typing import Any
 from uuid import uuid4
@@ -44,6 +45,20 @@ def _row_to_dict(
         "last_episode_at": last_episode_at,
         "latest_plan_at": latest_plan_at,
     }
+
+
+def find_by_source_path(conn: sqlite3.Connection, source_path: str) -> dict[str, Any] | None:
+    """按源目录找已建的项目（路径忽略大小写与分隔符差异）。
+
+    `projects.source_path` 是 UNIQUE：同一个目录第二次建项目会撞约束，落在 RPC 边界
+    上变成「内部错误（详见服务端日志 xxxx）」——用户完全不知道为什么建不了。这里
+    先给出人话再拦。Windows 盘符/大小写天然不敏感，用 normcase 归一化后比对。
+    """
+    key = os.path.normcase(os.path.normpath(source_path))
+    for row in conn.execute("SELECT id, name, source_path FROM projects").fetchall():
+        if os.path.normcase(os.path.normpath(str(row[2]))) == key:
+            return {"id": str(row[0]), "name": str(row[1]), "source_path": str(row[2])}
+    return None
 
 
 def create(conn: sqlite3.Connection, name: str, source_path: str) -> dict[str, Any]:

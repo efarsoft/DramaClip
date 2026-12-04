@@ -40,6 +40,16 @@ from dramaclip.transport.rpc import (
 
 _STOP_POLL_SECONDS = 1.0
 
+RPC_WORKERS = 6
+"""RPC 执行池线程数（与作业池分开，2026-12-04 立案）。
+
+事故形状：作业（analysis/export/narration/selfcheck 的作业体）与 RPC 分发原先
+共用一个池（`max_parallel_jobs + 2`）。出片时 6 条导出各占一条线程跑一两个小时，
+池满后**每一条 RPC 都在作业后面排队**——`project.create` 这种毫秒级调用也会在
+客户端 30s 超时，用户看到的就是「出片时创建不了项目」「到处 RPC 远程错误」。
+池分开后：作业再满也不影响 RPC；RPC 自己重也只拖慢自己那一池。
+"""
+
 
 
 # 纯读查询显式清单：决定请求走**只读连接**，错收一个写方法就是生产上的
@@ -262,11 +272,16 @@ class ServiceApp:
         job_store.set_on_change(notifier.job_changed)
         work_dir = data_dir / "cache" / "analysis"
         work_dir.mkdir(parents=True, exist_ok=True)
-        # +2 余量：长任务占满并发额度时，status/ping 类查询仍可执行；查询另走
-        # 专用小池（2026-10-28 实测立案：批量重掷时规划链分钟级同步调用把池占满，
-        # jobs.list 排队到客户端超时——「任务状态取不到」）
+        # 三个池各管一摊，互不借线程（2026-12-04 分池）：
+        # - job_executor：作业体（分析/导出/规划的分钟~小时级长活）。+2 余量是给
+        #   排队作业的，不再兼职跑 RPC。
+        # - rpc_executor：RPC 分发。作业池满时 RPC 仍能立刻拿到线程——此前共用一池，
+        #   出片把池占满后连 project.create 都要排队到客户端 30s 超时。
+        # - query_executor：只读轻查询（2026-10-28 立案：分钟级规划调用占满池时
+        #   jobs.list 排队超时，「任务状态取不到」）。
         workers = config.get_int(settings, "hardware.max_parallel_jobs") + 2
-        executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="rpc")
+        job_executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="job")
+        rpc_executor = ThreadPoolExecutor(max_workers=RPC_WORKERS, thread_name_prefix="rpc")
         query_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="rpc-query")
 
         # 线程看门狗（T1 诊断）：每 60s 把全线程调用栈写入 stderr——服务僵死时
@@ -285,7 +300,7 @@ class ServiceApp:
             conn=conn,
             settings=settings,
             notifier=notifier,
-            executor=executor,
+            executor=job_executor,
             job_store=job_store,
             analysis_runtime=AnalysisRuntime(settings, data_dir / "models", data_dir),
             work_dir=work_dir,
@@ -314,7 +329,7 @@ class ServiceApp:
             print(f"[agent-gateway] {state}")
         self._install_signal_handlers()
         try:
-            self._serve(router, read_router, executor, query_executor)
+            self._serve(router, read_router, rpc_executor, query_executor)
             if interrupted or stale_episodes or stale_exports:
                 notifier.log(
                     "warn",
@@ -325,7 +340,10 @@ class ServiceApp:
             while not self._stop.is_set():
                 self._stop.wait(_STOP_POLL_SECONDS)
         finally:
-            executor.shutdown(wait=True)
+            # 先收 RPC（秒级收手），再等作业体跑完：作业还在写进度时把连接断了，
+            # 收尾会变成一批 no such connection 的噪音日志。
+            rpc_executor.shutdown(wait=True)
+            job_executor.shutdown(wait=True)
             # 先等作业收尾再收 worker：合成中的段先落完，避免最后一问没有应答；
             # 常驻 worker 不收会在 Windows 上留占着模型内存的孤儿进程
             indextts2.shutdown_worker()
@@ -343,7 +361,7 @@ class ServiceApp:
         self,
         router: Router,
         read_router: Router,
-        executor: ThreadPoolExecutor,
+        rpc_executor: ThreadPoolExecutor,
         query_executor: ThreadPoolExecutor,
     ) -> None:
         import logging as _lm
@@ -351,7 +369,7 @@ class ServiceApp:
         self._connection = ServiceConnection(
             self._address,
             on_message=lambda payload: self._on_message(
-                payload, router, read_router, executor, query_executor
+                payload, router, read_router, rpc_executor, query_executor
             ),
             on_disconnect=self._shutdown,
         )
@@ -379,7 +397,7 @@ class ServiceApp:
         payload: dict[str, Any],
         router: Router,
         read_router: Router,
-        executor: ThreadPoolExecutor,
+        rpc_executor: ThreadPoolExecutor,
         query_executor: ThreadPoolExecutor,
     ) -> None:
         if payload.get("type") == "hello-ack":
@@ -393,14 +411,16 @@ class ServiceApp:
             self._send(error_response(None, PARSE_ERROR, f"请求解析失败: {exc}").model_dump())
             return
         if request.method == "system.ping":
-            # 心跳快路径：读线程内联执行。执行池被长任务占满时若 ping 也排队，
+            # 心跳快路径：读线程内联执行。RPC 池被重活占满时若 ping 也排队，
             # Electron 会因心跳饿死判失联并 kill 本进程（真实事故）。
             self._send(router.dispatch(request).model_dump(exclude_none=True))
             return
         if _is_light_query(request.method):
             query_executor.submit(self._dispatch_and_reply, read_router, request)
         else:
-            executor.submit(self._dispatch_and_reply, router, request)
+            # RPC 自己的池：作业池（分钟~小时级）再满也不许把创建项目这类
+            # 毫秒级调用堵到客户端超时。
+            rpc_executor.submit(self._dispatch_and_reply, router, request)
 
     def _dispatch_and_reply(self, router: Router, request: RpcRequest) -> None:
         import time as _time

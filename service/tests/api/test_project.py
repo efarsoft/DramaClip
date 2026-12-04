@@ -37,6 +37,24 @@ def test_create_and_get_roundtrip(memory_db: sqlite3.Connection, tmp_path: Path)
     assert detail.result["episodes"] == []
 
 
+def test_create_rejects_duplicate_source_path(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
+    """同一个目录再建一次要给「已经建过剧」，不能落成内部错误。
+
+    事故形状（2026-12-04）：projects.source_path UNIQUE，第二次建同目录撞约束，
+    RPC 边界兜成「内部错误（详见服务端日志 xxxx）」——用户以为程序坏了。更常见的
+    触发是首建扫集超时、用户原地重试：项目其实已建好，重试必失败。
+    """
+    router = _router(memory_db)
+    router.dispatch(_request(1, "project.create", {"name": "绝境守护家人", "source_path": str(tmp_path)}))
+    for variant in (str(tmp_path), str(tmp_path) + "\\", str(tmp_path).replace("\\", "/")):
+        response = router.dispatch(
+            _request(2, "project.create", {"name": "重试", "source_path": variant})
+        )
+        assert response.error is not None
+        assert response.error.code == -32105, f"分隔符/尾斜杠变体也要判成同一目录：{variant}"
+        assert "已经建过剧「绝境守护家人」" in response.error.message
+
+
 def test_create_rejects_missing_dir(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
     router = _router(memory_db)
     response = router.dispatch(

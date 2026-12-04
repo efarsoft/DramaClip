@@ -142,6 +142,52 @@ def test_every_protocol_rpc_is_classified() -> None:
     assert not (light & WRITE_OR_HEAVY)
 
 
+def test_rpc_lane_is_not_starved_by_a_full_job_pool() -> None:
+    """作业池占满时 RPC 仍要能立刻执行（2026-12-04 立 case）。
+
+    事故形状：作业体与 RPC 分发共用一个池。出片时 6 条导出各占一条线程跑一两小时，
+    池满 → 每条 RPC 都在作业后面排队 → `project.create` 这种毫秒级调用也超时，
+    用户看到的是「出片时创建不了项目」「到处 RPC 远程错误」。
+    """
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from dramaclip.service_app import ServiceApp
+    from dramaclip.transport.rpc import Router, RpcRequest
+
+    app = ServiceApp("127.0.0.1:0", "t")
+    delivered: list[dict] = []
+    app._connection = SimpleNamespace(send=lambda payload: delivered.append(payload))
+    router = Router()
+    # 非轻量方法 → 必须走 RPC 工作池（轻量清单之外的都归这条道）
+    router.register("project.create", lambda _params: {"ok": True})
+
+    job_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="job")
+    rpc_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rpc")
+    query_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="rpc-query")
+    gate = threading.Event()
+    job_executor.submit(gate.wait)  # 唯一的作业线程被一条「长任务」占死
+    try:
+        request = RpcRequest(id="c1", method="project.create", params={})
+        app._on_message(
+            request.model_dump(exclude_none=True), router, router, rpc_executor, query_executor
+        )
+        # 旧实现下这条 RPC 会排在 gate.wait 后面，直到测试超时才拿到线程
+        for _ in range(100):
+            if delivered:
+                break
+            threading.Event().wait(0.05)
+        assert delivered, "作业池占满时 RPC 被饿死：分发没有走独立池"
+        assert delivered[0]["id"] == "c1"
+    finally:
+        gate.set()
+        app._connection = None
+        job_executor.shutdown(wait=True)
+        rpc_executor.shutdown(wait=True)
+        query_executor.shutdown(wait=True)
+
+
 def test_readonly_connection_physically_rejects_writes(tmp_path: pathlib.Path) -> None:
     """P0-1 物理根基：写方法走写连接、读方法走只读连接，整个策略成立的底层假设
     是 connect_readonly 的连接**确实拒绝写**——11-25 §5.2 临时库复现过但没固化。

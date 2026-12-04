@@ -41,11 +41,12 @@ import os from 'node:os';
 import path from 'node:path';
 import type { IpcContext } from './ipc';
 import { broadcastEvent, registerIpc, resolveDataPaths } from './ipc';
+import { DEFAULT_RPC_TIMEOUT_MS, timeoutFor } from './services/rpc-timeouts';
 
 let dataRoot = '';
 
 const context = {
-  rpc: vi.fn((method: string) => Promise.resolve({ method, ok: true })),
+  rpc: vi.fn(() => Promise.resolve({ ok: true })),
   restartService: vi.fn(),
   appVersion: () => '0.2.5',
   dataPaths: () => resolveDataPaths(dataRoot),
@@ -109,11 +110,30 @@ describe('rpc 通道白名单', () => {
   });
 
   it('已知方法原样转发且 params 非对象时兜成空对象', async () => {
-    const result = (await callRpc('jobs.list', { limit: 5 })) as { method: string };
-    expect(result.method).toBe('jobs.list');
-    expect(context.rpc).toHaveBeenCalledWith('jobs.list', { limit: 5 });
+    const result = (await callRpc('jobs.list', { limit: 5 })) as { ok: boolean };
+    expect(result.ok).toBe(true);
+    // 第三个参数是按方法给的预算（rpc-timeouts.ts），不再一律 30s
+    expect(context.rpc).toHaveBeenCalledWith('jobs.list', { limit: 5 }, 30_000);
     await callRpc('jobs.list', '脏参数');
-    expect(context.rpc).toHaveBeenLastCalledWith('jobs.list', {});
+    expect(context.rpc).toHaveBeenLastCalledWith('jobs.list', {}, 30_000);
+  });
+
+  it('重活方法带更长的预算（扫集/规划不再假超时）', async () => {
+    await callRpc('project.scan_episodes', { project_id: 'p1' });
+    expect(context.rpc).toHaveBeenCalledWith(
+      'project.scan_episodes',
+      { project_id: 'p1' },
+      expect.any(Number),
+    );
+    expect(timeoutFor('project.scan_episodes')).toBeGreaterThan(DEFAULT_RPC_TIMEOUT_MS);
+  });
+
+  it('转发失败在主进程留一行痕迹（用户报错的唯一对账依据）', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    context.rpc.mockRejectedValueOnce(new Error('RPC 超时: jobs.list'));
+    await expect(callRpc('jobs.list')).rejects.toThrow('RPC 超时');
+    expect(spy).toHaveBeenCalledWith(expect.stringContaining('[rpc] jobs.list 失败'));
+    spy.mockRestore();
   });
 });
 

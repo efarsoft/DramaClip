@@ -21,6 +21,7 @@ import {
   storageUsage,
 } from './services/storage';
 import { pickAudioFile, pickFolder, pickVideoFile, saveTextFile } from './services/dialog';
+import { timeoutFor } from './services/rpc-timeouts';
 
 export interface IpcContext {
   /** RPC 转发目标（ServiceManager.rpc）。 */
@@ -96,15 +97,35 @@ async function copyFiles(
   return { copied, failed };
 }
 
-export function registerIpc(context: IpcContext): void {
-  ipcMain.handle('rpc', (_event, method: unknown, params: unknown) => {
-    if (typeof method !== 'string' || !(METHOD_NAMES as readonly string[]).includes(method)) {
-      return Promise.reject(new Error(`未知 RPC 方法: ${String(method)}`));
-    }
-    const safeParams: Record<string, unknown> =
-      typeof params === 'object' && params !== null ? (params as Record<string, unknown>) : {};
-    return context.rpc(method, safeParams);
+/** rpc 通道：白名单 → 按方法取预算 → 转发 → 失败留痕。
+ *
+ * 抽成模块级函数只为压 registerIpc 的体量（max-lines-per-function 120）；
+ * 行为与内联时一字不差。 */
+function forwardRpc(context: IpcContext, method: unknown, params: unknown): Promise<unknown> {
+  if (typeof method !== 'string' || !(METHOD_NAMES as readonly string[]).includes(method)) {
+    return Promise.reject(new Error(`未知 RPC 方法: ${String(method)}`));
+  }
+  const safeParams: Record<string, unknown> =
+    typeof params === 'object' && params !== null ? (params as Record<string, unknown>) : {};
+  // 预算按方法给（rpc-timeouts.ts）：渲染层不该被迫记住哪个调用慢，此前一律
+  // 30s，扫几十集的项目、规划、自检在满负载下必然假超时。
+  const budget = timeoutFor(method);
+  const started = Date.now();
+  return context.rpc(method, safeParams, budget).catch((error: unknown) => {
+    // 失败留痕：主进程控制台此前不记 RPC 失败，用户报「RPC 远程错误」时无从对账
+    // （是超时、是断开、还是服务端业务错误）。方法 + 耗时 + 预算一行说完。
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(
+      `[rpc] ${method} 失败（${String(Date.now() - started)}ms / 预算 ${String(budget)}ms）: ${reason}`,
+    );
+    throw error;
   });
+}
+
+export function registerIpc(context: IpcContext): void {
+  ipcMain.handle('rpc', (_event, method: unknown, params: unknown) =>
+    forwardRpc(context, method, params),
+  );
   ipcMain.handle('app:version', () => context.appVersion());
   ipcMain.handle('app:paths', () => context.dataPaths());
   ipcMain.handle('dialog:pickFolder', (event) => pickFolder(BrowserWindow.fromWebContents(event.sender)));
