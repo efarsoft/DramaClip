@@ -1,5 +1,6 @@
 /** 分析页数据与任务编排（UI 解耦）。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type {
   AnalysisJobStatus,
   AnalysisResults,
@@ -32,6 +33,48 @@ function placed<T>(
     Object.entries(map ?? {}).filter(([key]) => key !== episodeId),
   );
   return value === null || value === undefined ? others : { ...others, [episodeId]: value };
+}
+
+/**
+ * 摘掉「摘要说有台词、缓存却是空表」的详情键。
+ *
+ * 转写被重写的那一刻拉到的是空详情，空列表照样落键（见 mergeEpisodeDetail），
+ * 于是那集永远显示「尚未转写」——用户看到的就是「刚才还有，现在没了」。
+ * 键摘掉后选中集会被重新拉一次；真没台词的集摘要段数为 0，不会进这张名单。
+ */
+export function dropEmptyAsr(
+  prev: AnalysisResults | null,
+  episodeIds: readonly string[],
+): AnalysisResults | null {
+  if (prev === null || episodeIds.length === 0) return prev;
+  const drop = new Set(episodeIds);
+  const kept = Object.entries(prev.asr_segments ?? {}).filter(([key]) => !drop.has(key));
+  if (kept.length === Object.keys(prev.asr_segments ?? {}).length) return prev;
+  return { ...prev, asr_segments: Object.fromEntries(kept) };
+}
+
+/** 摘要说这集有台词、缓存却是空表 → 丢掉空键让选中集重拉一次。
+ *
+ * 转写被重写的那一刻拉到的空详情会落键（见 mergeEpisodeDetail），那集从此
+ * 一直显示「尚未转写」——用户看到的就是「刚才还有，现在没了」。同一代只重试
+ * 一次：服务端真读不到时也不反复打接口。
+ */
+function useStaleAsrRetry(
+  results: AnalysisResults | null,
+  setResults: Dispatch<SetStateAction<AnalysisResults | null>>,
+  retried: RefObject<Set<string>>,
+): void {
+  useEffect(() => {
+    if (results === null) return;
+    const stale = results.episodes
+      .filter((item) => item.asr_segment_count > 0)
+      .filter((item) => (results.asr_segments?.[item.episode_id]?.length ?? -1) === 0)
+      .map((item) => item.episode_id)
+      .filter((id) => !retried.current.has(id));
+    if (stale.length === 0) return;
+    for (const id of stale) retried.current.add(id);
+    setResults((prev) => dropEmptyAsr(prev, stale));
+  }, [results, retried, setResults]);
 }
 
 /**
@@ -164,6 +207,8 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
    *  的库（空列表），并进来会把「尚未转写」钉在刚转完的集上。 */
   const generation = useRef(0);
   const pendingDetail = useRef<Set<string>>(new Set());
+  /** 已为重拉丢弃过一次空转写键的集（同一代只重试一次）。 */
+  const emptiedRetry = useRef<Set<string>>(new Set());
 
   const loadAll = useCallback(async (): Promise<void> => {
     applyDetail(await projectApi.get(projectId));
@@ -173,6 +218,7 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
     // 已拉的详情一并作废（重跑会改它们）；选中集的那份由下方 effect 立刻补拉
     generation.current += 1;
     pendingDetail.current.clear();
+    emptiedRetry.current.clear();
     setResults({ episodes: summary.episodes });
     const active = await fetchActiveJob(projectId);
     if (active !== null) setJob(active);
@@ -192,6 +238,9 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
       if (born === generation.current) pendingDetail.current.delete(episodeId);
     }
   }, []);
+
+  // 摘要说这集有台词、缓存却是空表 → 丢空键重拉一次（同一代只试一次）。
+  useStaleAsrRetry(results, setResults, emptiedRetry);
 
   // 选中集的详情按需拉：状态里没有这集的键就拉。首屏默认选中、点击切集、整页重载
   // 清空之后——三条路共用这一处。此前只有「点击」会拉，默认选中的那集和每次重载

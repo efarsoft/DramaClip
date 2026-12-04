@@ -516,6 +516,21 @@ def test_gateway_failure_retries_then_raises(llm: Any) -> None:
     assert len(FakeLlm.calls) == 2
 
 
+def test_retry_tells_the_model_what_failed(llm: Any) -> None:
+    """第二次尝试必须带上一轮的失败原因：模型看不见校验器，同题重问只会重犯
+    （实机：两轮都把转写里没有的「寡妇」写进人物表）。"""
+    bad = _payload()
+    bad["angles"][0]["spine"]["cast"] = ["寡妇", "厂长"]
+    llm.queue = [bad, _payload()]
+    briefs = _select()
+    assert len(briefs) == 3
+    assert len(FakeLlm.calls) == 2
+    assert "上一轮输出没通过校验" not in FakeLlm.calls[0]
+    assert "上一轮输出没通过校验" in FakeLlm.calls[1]
+    assert "寡妇" in FakeLlm.calls[1]
+    assert "必须是" in FakeLlm.calls[1]
+
+
 def test_prompt_block_names_the_selling_point(llm: Any) -> None:
     """成稿 prompt 的角度块：三要素齐备，且措辞由本模块独家持有（两条成稿链共用）。"""
     brief = angles.AngleBrief(

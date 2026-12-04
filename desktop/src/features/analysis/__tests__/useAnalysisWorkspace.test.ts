@@ -1,7 +1,7 @@
 /** useAnalysisWorkspace 的纯函数：轮询集状态合并（运行中徽章翻动的唯一通道）+ 单集详情归位。 */
 import { describe, expect, it } from 'vitest';
 import type { Episode, EpisodeDetailResult } from '@dramaclip/protocol';
-import { mergeEpisodeDetail, mergeEpisodeStatuses } from '../useAnalysisWorkspace';
+import { dropEmptyAsr, mergeEpisodeDetail, mergeEpisodeStatuses } from '../useAnalysisWorkspace';
 
 function episode(id: string, status: string): Episode {
   return {
@@ -96,5 +96,17 @@ describe('mergeEpisodeDetail', () => {
     const stale = mergeEpisodeDetail(mergeEpisodeDetail(null, detail), empty);
     expect(stale.visual_tracks).toEqual({});
     expect(stale.prescreen).toEqual({});
+  });
+
+  it('dropEmptyAsr：摘要说有台词、缓存为空 → 摘键让选中集重拉', () => {
+    const withEmpty = mergeEpisodeDetail({ episodes: [] }, {
+      episode_id: 'e2', asr_segments: [], highlights: [], conflict_scores: [],
+      prescreen: null, visual_track: null,
+    });
+    const fixed = dropEmptyAsr(withEmpty, ['e2']);
+    expect(fixed?.asr_segments?.e2).toBeUndefined();
+    // 没有要摘的键：原引用返回，React 跳过重渲染
+    expect(dropEmptyAsr(fixed, ['e2'])).toBe(fixed);
+    expect(dropEmptyAsr(null, ['e2'])).toBeNull();
   });
 });

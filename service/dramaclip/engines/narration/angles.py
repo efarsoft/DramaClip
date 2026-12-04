@@ -504,13 +504,23 @@ def select_angles(
     llm = client_for(settings, min_timeout_s=ANGLE_LLM_TIMEOUT_S, site="取材角度")
     attempts: list[dict[str, Any]] = []
     briefs: list[AngleBrief] | None = None
+    last_error = ""
     for _ in range(_ATTEMPTS):
+        # 重试必须带上一轮的失败原因：模型看不见校验器，同一段提示词重问一遍
+        # 只会重复同一个错（实机：两次都写「寡妇」这类转写里没有的角色名）。
+        prompt = user_prompt
+        if last_error:
+            prompt += (
+                f"\n\n上一轮输出没通过校验：{last_error}\n"
+                "请按上面的要求重出：只输出完整 JSON；人物表里的每个名字都必须是"
+                "台词转写里出现过的称呼，不许自己起名或写身份代称。"
+            )
         try:
             system = llm_prompts.system_override(settings, "prompt.angles_system") or (
                 _REEL_SYSTEM_PROMPT if zero_copy else _SYSTEM_PROMPT
             )
             set_prompt_key("prompt.angles_system")
-            raw = llm.chat_json(system, user_prompt)
+            raw = llm.chat_json(system, prompt)
             briefs = _sanitize(
                 raw,
                 k=k,
@@ -520,14 +530,15 @@ def select_angles(
                 transcript=transcript,
             )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
-            attempts.append({"error": f"{type(exc).__name__}: {exc}"})
+            last_error = f"{type(exc).__name__}: {exc}"
+            attempts.append({"error": last_error})
             continue
         attempts.append({"raw": raw, "accepted": True})
         break
     stamp = time.strftime("%m%d_%H%M%S")
     dump_trace(
         trace_path(trace_dir, f"llm_angles_{mode}_{stamp}.json"),
-        {"system": system, "user": user_prompt, "attempts": attempts},
+        {"system": system, "user": prompt, "attempts": attempts},
     )
     if briefs is None:
         detail = "；".join(str(item["error"]) for item in attempts)

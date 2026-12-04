@@ -435,7 +435,10 @@ def parse_json_blob(content: str) -> dict[str, Any] | list[Any]:
             continue
         if isinstance(parsed, (dict, list)):
             return parsed
-    raise LlmUnavailable("LLM 未返回有效 JSON")
+    # 报错要带上模型到底吐了什么：只写「未返回有效 JSON」的账，
+    # 事后翻 trace 只知道失败、不知道为什么（截断/寒暄/被审核替换都长这样）。
+    head = " ".join(text.split())[:120]
+    raise LlmUnavailable(f"LLM 未返回有效 JSON（输出开头：{head or '空响应'}）")
 
 
 def _json_candidates(text: str) -> list[str]:
