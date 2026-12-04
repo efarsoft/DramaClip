@@ -197,20 +197,21 @@ export const narrationApi = {
   /** 读一份往返留痕原文（system/user/attempts）。 */
   planTrace: (name: string): Promise<PlanTraceResult> =>
     rpc<PlanTraceResult>('narration.plan_trace', { name }),
-  /** 阶段③：为选中模式各产出 K 条角度互异的方案，只规划不渲染。 */
+  /** 阶段③：为选中模式各产出 K 条角度互异的方案，只规划不渲染。
+   * promo_tasks 可多选：每个目标各出 K 条（旧版单值 promo_task 服务端仍兼容）。 */
   planVariants: (
     projectId: string,
     modes: NarrationMode[],
     k?: number,
     excludePlanIds?: string[],
-    promoTask?: PromoTask,
+    promoTasks?: PromoTask[],
   ): Promise<PlanVariantsResult> =>
     rpc<PlanVariantsResult>('narration.plan_variants', {
       project_id: projectId,
       modes,
       k,
       ...(excludePlanIds ? { exclude_plan_ids: excludePlanIds } : {}),
-      ...(promoTask ? { promo_task: promoTask } : {}),
+      ...(promoTasks && promoTasks.length > 0 ? { promo_tasks: promoTasks } : {}),
     }),
   listStyles: (): Promise<StyleInfo[]> => rpc<StyleInfo[]>('narration.list_styles', {}),
   getPlan: (planId: string): Promise<PlanDetail> =>

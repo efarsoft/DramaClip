@@ -21,7 +21,7 @@ export function ModePicker({
   batch,
   modes,
   k,
-  promoTask,
+  promoTasks,
   llmConfigured = true,
   recommendation = null,
   recLoading = false,
@@ -30,23 +30,24 @@ export function ModePicker({
   onToggleMode,
   onSelectAll,
   onKChange,
-  onPromoTaskChange,
+  onTogglePromoTask,
 }: {
   batch: PlanBatch;
   modes: NarrationMode[];
   k: number;
-  promoTask: PromoTask;
+  /** 已选目标，可多选：每个目标各出 k 条（2 个目标 = 每模式 2 条）。 */
+  promoTasks: PromoTask[];
   /** LLM 配置状态：false=确认未配置才转警示；null=读取失败不误导（按已配置展示）。 */
   llmConfigured?: boolean | null;
   recommendation?: ModeRecommendation | null;
   recLoading?: boolean;
-  /** 生成方案入口：页面先定格规格（模式×条数×叙事任务）再启动（规格供规划队列画骨架）。 */
-  onGenerate: (modes: NarrationMode[], k: number, promoTask: PromoTask) => void;
+  /** 生成方案入口：页面先定格规格（模式×条数×目标）再启动（规格供规划队列画骨架）。 */
+  onGenerate: (modes: NarrationMode[], k: number, promoTasks: PromoTask[]) => void;
   onReroll?: () => void;
   onToggleMode: (mode: NarrationMode) => void;
   onSelectAll: () => void;
   onKChange: (k: number) => void;
-  onPromoTaskChange: (task: PromoTask) => void;
+  onTogglePromoTask: (task: PromoTask) => void;
 }) {
   return (
     <PageSection title="选模式，出方案">
@@ -58,14 +59,10 @@ export function ModePicker({
         batch={batch}
         modes={modes}
         k={k}
-        promoTask={promoTask}
-        onSelectAll={() => {
-          onSelectAll();
-          // 全选 = 9 个模式一起出：条数默认抬到 3，省得用户再点一次；抬完仍可手动改
-          onKChange(3);
-        }}
+        promoTasks={promoTasks}
+        onSelectAll={onSelectAll}
         onKChange={onKChange}
-        onPromoTaskChange={onPromoTaskChange}
+        onTogglePromoTask={onTogglePromoTask}
         onGenerate={onGenerate}
       />
       {batch.error !== '' && (
@@ -79,7 +76,7 @@ export function ModePicker({
               size="small"
               danger
               onClick={() => {
-                onGenerate(modes, k, promoTask);
+                onGenerate(modes, k, promoTasks);
               }}
             >
               按当前选择整批重跑
@@ -124,45 +121,61 @@ function PlanToolbar({
   batch,
   modes,
   k,
-  promoTask,
+  promoTasks,
   onSelectAll,
   onKChange,
-  onPromoTaskChange,
+  onTogglePromoTask,
   onGenerate,
 }: {
   batch: PlanBatch;
   modes: NarrationMode[];
   k: number;
-  promoTask: PromoTask;
+  promoTasks: PromoTask[];
   onSelectAll: () => void;
   onKChange: (k: number) => void;
-  onPromoTaskChange: (task: PromoTask) => void;
-  onGenerate: (modes: NarrationMode[], k: number, promoTask: PromoTask) => void;
+  onTogglePromoTask: (task: PromoTask) => void;
+  onGenerate: (modes: NarrationMode[], k: number, promoTasks: PromoTask[]) => void;
 }) {
-  const taskHint = PROMO_TASK_OPTIONS.find((item) => item.value === promoTask)?.hint ?? '';
   const metaStyle = {
     fontSize: tokens.text.meta.size,
     lineHeight: tokens.text.meta.leading,
     color: tokens.textTertiary,
   } as const;
+  // 纯剪辑/字幕流没有旁白，目标对它不生效（只出 k 条）：总数与服务端 task_axis_of 同口径
+  const total = modes.reduce((sum, mode) => {
+    const needsCopy = MODE_INFO.find((item) => item.mode === mode)?.needs.includes('copy') ?? false;
+    return sum + k * (needsCopy ? promoTasks.length : 1);
+  }, 0);
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', marginTop: tokens.spaceLg, gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-        {/* 目标收进底栏：和「出几条」同属生成前的规格，不再和模式网格争视觉权重 */}
+        {/* 目标收进底栏：和「出几条」同属生成前的规格，不再和模式网格争视觉权重。
+            三个目标做成可见芯片（不是下拉）：多选看着就成立，点一下即知选了哪几个。 */}
         <span title="只锁任务/素材范围/结尾，不锁时长" style={metaStyle}>
           目标
         </span>
-        <Select<PromoTask>
-          size="small"
-          style={{ width: 84 }}
-          disabled={batch.planning}
-          value={promoTask}
-          onChange={(value) => {
-            onPromoTaskChange(value);
-          }}
-          options={PROMO_TASK_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
-        />
-        <span style={{ ...metaStyle, minWidth: 0 }}>{taskHint}</span>
+        {PROMO_TASK_OPTIONS.map((item) => {
+          const active = promoTasks.includes(item.value);
+          return (
+            <Tag.CheckableTag
+              key={item.value}
+              checked={active}
+              onChange={() => {
+                if (!batch.planning) onTogglePromoTask(item.value);
+              }}
+              style={{
+                marginInlineEnd: 0,
+                opacity: batch.planning ? 0.5 : 1,
+                border: `1px solid ${active ? tokens.colorPrimary : tokens.border}`,
+                background: active ? tokens.accentSoft : 'transparent',
+                color: active ? tokens.colorPrimary : tokens.textSecondary,
+                fontWeight: active ? 600 : 400,
+              }}
+            >
+              {/* 口径解释挂在 chip 上（悬停可读），底栏不铺第三行说明 */}
+              <span title={item.hint}>{active ? `✓ ${item.label}` : item.label}</span>
+            </Tag.CheckableTag>          );
+        })}
         <span style={{ ...metaStyle, marginLeft: tokens.spaceMd }}>
           已选 {String(modes.length)} / {String(MODE_INFO.length)} 个模式
         </span>
@@ -171,10 +184,20 @@ function PlanToolbar({
             先勾选至少一个模式
           </span>
         )}
-        <Button size="small" disabled={batch.planning || modes.length === MODE_INFO.length} onClick={onSelectAll}>
+        <Button
+          size="small"
+          disabled={
+            batch.planning
+            || (modes.length === MODE_INFO.length && promoTasks.length === PROMO_TASK_OPTIONS.length)
+          }
+          title="勾上全部模式与三个目标"
+          onClick={onSelectAll}
+        >
           全选
         </Button>
-        <span style={{ ...metaStyle, marginLeft: tokens.spaceSm }}>每个模式</span>
+        <span style={{ ...metaStyle, marginLeft: tokens.spaceSm }} title="每个已选目标各出这么多条">
+          每个目标
+        </span>
         <Select
           size="small"
           style={{ width: 92 }}
@@ -185,12 +208,13 @@ function PlanToolbar({
           }}
           options={K_OPTIONS.map((n) => ({ value: n, label: `${String(n)} 条` }))}
         />
+        <span style={metaStyle}>共 {String(total)} 条</span>
         <Button
           style={{ marginLeft: 'auto' }}
           disabled={modes.length === 0}
           loading={batch.planning}
           onClick={() => {
-            onGenerate(modes, k, promoTask);
+            onGenerate(modes, k, promoTasks);
           }}
         >
           {batch.planning ? '规划中…' : '生成方案'}

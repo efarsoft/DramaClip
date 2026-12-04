@@ -4,7 +4,7 @@
  * 完整骨架，页面重进/重启后照样还原。批次结束本组件让位给「挑方案」列表。 */
 import { useState } from 'react';
 import { Alert, Button, Tag } from 'antd';
-import type { NarrationMode, NarrationPlan } from '@dramaclip/protocol';
+import type { NarrationMode, NarrationPlan, PromoTask } from '@dramaclip/protocol';
 import { PageSection } from '../../components/layout/PageKit';
 import { MODE_INFO, modeLabel } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
@@ -14,6 +14,8 @@ import { LlmTraceModal } from './LlmTraceModal';
 export interface BatchSpec {
   modes: NarrationMode[];
   k: number;
+  /** 已选目标数：每模式行数 = k × 目标数（variant_index 在模式内连续编号）。 */
+  promoTasks?: PromoTask[];
 }
 
 interface FailureLine {
@@ -67,9 +69,13 @@ export function buildQueueRows(
   }
   const failures = parseFailures(failDetail);
   const rows: QueueRow[] = [];
+  const taskCount = Math.max(1, spec.promoTasks?.length ?? 1);
   for (const mode of spec.modes) {
     const label = modeLabel(mode);
-    for (let index = 1; index <= spec.k; index += 1) {
+    // 纯剪辑/字幕流没有旁白，目标对它不生效：只出 k 条（与服务端 task_axis_of 同口径）
+    const needsCopy = MODE_INFO.find((item) => item.mode === mode)?.needs.includes('copy') ?? false;
+    const perMode = spec.k * (needsCopy ? taskCount : 1);
+    for (let index = 1; index <= perMode; index += 1) {
       const plan = byKey.get(`${mode}#${String(index)}`);
       rows.push(
         plan !== undefined

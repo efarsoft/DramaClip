@@ -37,6 +37,24 @@ const idleQueue: ExportQueue = {
   run: vi.fn(resolved),
 };
 
+/** 一条最小方案：文案只有一句拐点钩子，够 PlanPickList 画出勾选行。 */
+function plan(id: string): NarrationPlan {
+  return {
+    id,
+    project_id: 'proj',
+    narration_mode: 'cross_narration',
+    episode_ids: ['e1'],
+    plan_data: {
+      mode: 'cross_narration',
+      timeline: [],
+      narration_texts: [{ id: 'n0', text: `第 ${id} 条的钩子。` }],
+    },
+    status: 'ready',
+    created_at: 0,
+    angle: `角度 ${id}`,
+  };
+}
+
 describe('PlanCard 死 Modal 实例', () => {
   it('只留 PlanCopyButton 那一处 Modal：`copyOpen` 与它的常驻实例一并删除', () => {
     const source = readFileSync('src/features/narration/PlanCard.tsx', 'utf-8');
@@ -49,31 +67,14 @@ describe('PlanCard 死 Modal 实例', () => {
 describe('禁用按钮的可见前置条件', () => {
   afterEach(cleanup);
 
-  function plan(id: string): NarrationPlan {
-    return {
-      id,
-      project_id: 'proj',
-      narration_mode: 'cross_narration',
-      episode_ids: ['e1'],
-      plan_data: {
-        mode: 'cross_narration',
-        timeline: [],
-        narration_texts: [{ id: 'n0', text: `第 ${id} 条的钩子。` }],
-      },
-      status: 'ready',
-      created_at: 0,
-      angle: `角度 ${id}`,
-    };
-  }
-
   it('ModePicker：一个模式都没勾 → 生成方案禁用并说明缺什么', () => {
     render(
       <ModePicker
         batch={idleBatch}
         modes={[]}
         k={3}
-        promoTask="pull_new"
-        onPromoTaskChange={() => undefined}
+        promoTasks={['pull_new']}
+        onTogglePromoTask={() => undefined}
         onGenerate={() => undefined}
         onToggleMode={() => undefined}
         onSelectAll={() => undefined}
@@ -90,8 +91,8 @@ describe('禁用按钮的可见前置条件', () => {
         batch={idleBatch}
         modes={['full_narration']}
         k={3}
-        promoTask="pull_new"
-        onPromoTaskChange={() => undefined}
+        promoTasks={['pull_new']}
+        onTogglePromoTask={() => undefined}
         onGenerate={() => undefined}
         onToggleMode={() => undefined}
         onSelectAll={() => undefined}
@@ -101,32 +102,59 @@ describe('禁用按钮的可见前置条件', () => {
     expect(screen.queryByText('先勾选至少一个模式')).toBeNull();
     expect(screen.getByRole('button', { name: /生成方案/ }).hasAttribute('disabled')).toBe(false);
   });
+});
 
-  it('ModePicker：叙事任务只给三种任务口径，不摆时长档', () => {
+describe('选模式底栏：目标多选与条数', () => {
+  afterEach(cleanup);
+
+  it('ModePicker：目标三个芯片可见、可多选，不摆时长档', () => {
     render(
       <ModePicker
         batch={idleBatch}
         modes={['full_narration']}
         k={3}
-        promoTask="pull_new"
-        onPromoTaskChange={() => undefined}
+        promoTasks={['pull_new']}
+        onTogglePromoTask={() => undefined}
         onGenerate={() => undefined}
         onToggleMode={() => undefined}
         onSelectAll={() => undefined}
         onKChange={() => undefined}
       />,
     );
-    // 目标已收进底栏：下拉里三个口径，选中项的解释常驻，范围说明挂在标签 title 上
+    // 目标收进底栏且不再是下拉：三个口径都是可见芯片，范围说明挂在「目标」title 上
     const goalLabel = screen.getByText('目标');
     expect(goalLabel.getAttribute('title')).toContain('不锁时长');
-    expect(screen.getByText('拉新')).toBeTruthy();
-    expect(screen.getByText('只打一个最强冲突，结尾停在证据')).toBeTruthy();
+    expect(screen.getByText(/拉新/)).toBeTruthy();
+    expect(screen.getByText(/追更/)).toBeTruthy();
+    expect(screen.getByText(/留存/)).toBeTruthy();
+    expect(document.querySelector('.ant-select-selection-item[title="拉新"]')).toBeNull();
     expect(screen.queryByText('60 秒')).toBeNull();
     expect(screen.queryByText('3–5 分钟')).toBeNull();
     expect(screen.queryByText('合集')).toBeNull();
   });
 
-  it('ModePicker：全选一次把条数抬到 3，之后仍可手改', () => {
+  it('ModePicker：点第二个目标 → 只报这一个目标（多选由页面状态合并）', () => {
+    const onTogglePromoTask = vi.fn();
+    render(
+      <ModePicker
+        batch={idleBatch}
+        modes={['full_narration']}
+        k={2}
+        promoTasks={['pull_new', 'follow_next']}
+        onTogglePromoTask={onTogglePromoTask}
+        onGenerate={() => undefined}
+        onToggleMode={() => undefined}
+        onSelectAll={() => undefined}
+        onKChange={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByText('留存'));
+    expect(onTogglePromoTask).toHaveBeenCalledWith('retain');
+    // 2 个目标 × 每目标 2 条 × 1 个模式 = 共 4 条
+    expect(screen.getByText('共 4 条')).toBeTruthy();
+  });
+
+  it('ModePicker：全选只负责勾满模式与目标，不再偷改条数', () => {
     const onSelectAll = vi.fn();
     const onKChange = vi.fn();
     render(
@@ -134,8 +162,8 @@ describe('禁用按钮的可见前置条件', () => {
         batch={idleBatch}
         modes={['full_narration']}
         k={1}
-        promoTask="pull_new"
-        onPromoTaskChange={() => undefined}
+        promoTasks={['pull_new']}
+        onTogglePromoTask={() => undefined}
         onGenerate={() => undefined}
         onToggleMode={() => undefined}
         onSelectAll={onSelectAll}
@@ -144,7 +172,7 @@ describe('禁用按钮的可见前置条件', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /全\s*选/ }));
     expect(onSelectAll).toHaveBeenCalledTimes(1);
-    expect(onKChange).toHaveBeenCalledWith(3);
+    expect(onKChange).not.toHaveBeenCalled();
   });
 
   it('PlanPickList：把默认推荐全部取消 → 开始出片禁用并说明缺什么', async () => {

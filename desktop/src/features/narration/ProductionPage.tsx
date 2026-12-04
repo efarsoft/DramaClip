@@ -22,6 +22,8 @@ import { useFocusScroll } from './useFocusScroll';
 import { usePlanBatch } from './usePlanBatch';
 
 const ALL_MODES = MODE_INFO.map((item) => item.mode) as NarrationMode[];
+/** 全选一次满配：9 个模式 × 三个目标（每目标 k 条，默认 1 → 每模式 3 条）。 */
+const ALL_PROMO_TASKS: PromoTask[] = ['pull_new', 'follow_next', 'retain'];
 /** K 的兜底值：设置读不到/读脏时用，与服务端 narration.variants_per_mode 默认值同口径。 */
 const DEFAULT_K = 3;
 /** K 下拉的合法区间（ModePicker K_OPTIONS 1–8）；设置值越界就不采用。 */
@@ -30,6 +32,13 @@ const K_MAX = 8;
 
 function toggleMode(setModes: React.Dispatch<React.SetStateAction<NarrationMode[]>>, mode: NarrationMode): void {
   setModes((prev) => (prev.includes(mode) ? prev.filter((m) => m !== mode) : [...prev, mode]));
+}
+
+/** 目标多选的最小状态机：至少留一个（点掉最后一个是「取消提交」，不是「没有目标」）。 */
+function togglePromoTask(prev: PromoTask[], task: PromoTask): PromoTask[] {
+  return prev.includes(task)
+    ? (prev.length > 1 ? prev.filter((item) => item !== task) : prev)
+    : [...prev, task];
 }
 
 /** K 默认初值读设置页同键 narration.variants_per_mode（键与消费端同源）；
@@ -147,7 +156,7 @@ export function ProductionPage() {
   const [recommendation, setRecommendation] = useState<ModeRecommendation | null>(null);
   const [recLoading, setRecLoading] = useState(false);
   const [k, setK] = useState<number>(DEFAULT_K);
-  const [promoTask, setPromoTask] = useState<PromoTask>('pull_new');
+  const [promoTasks, setPromoTasks] = useState<PromoTask[]>(['pull_new']);
   const [exports, setExports] = useState<ExportJob[] | null>(null);
   const { project, episodeCount, episodeCovers } = useProductionProject(projectId);
   const { planningRef, exportRef } = useFocusScroll();
@@ -211,16 +220,16 @@ export function ProductionPage() {
 
   const batch = usePlanBatch(projectId);
 
-  // 重进页面恢复在跑批次时，把任务选择同步回选择器；否则界面显示「拉新」，
-  // 后续重跑却按旧批次的另一个任务提交。
+  // 重进页面恢复在跑批次时，把目标选择同步回选择器；否则界面显示「拉新」，
+  // 后续重跑却按旧批次的目标集合提交。
   useEffect(() => {
-    if (batch.spec !== null) setPromoTask(batch.spec.promoTask);
+    if (batch.spec !== null) setPromoTasks(batch.spec.promoTasks);
   }, [batch.spec]);
 
   const onGenerate = useCallback(
-    (modes: NarrationMode[], k: number, task: PromoTask) => {
-      setPromoTask(task);
-      void batch.run(modes, k, task); // 规格由 hook 记录（batch.spec），规划队列据此画骨架
+    (modes: NarrationMode[], k: number, tasks: PromoTask[]) => {
+      setPromoTasks(tasks);
+      void batch.run(modes, k, tasks); // 规格由 hook 记录（batch.spec），规划队列据此画骨架
     },
     [batch],
   );
@@ -243,13 +252,16 @@ export function ProductionPage() {
           recLoading={recLoading}
           onReroll={onRerollRecommendation}
           k={k}
-          promoTask={promoTask}
-          onPromoTaskChange={setPromoTask}
+          promoTasks={promoTasks}
+          onTogglePromoTask={(task) => {
+            setPromoTasks((prev) => togglePromoTask(prev, task));
+          }}
           onToggleMode={(mode) => {
             toggleMode(setModes, mode);
           }}
           onSelectAll={() => {
             setModes(ALL_MODES);
+            setPromoTasks(ALL_PROMO_TASKS);
           }}
           onKChange={setK}
         />

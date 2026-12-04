@@ -1629,3 +1629,86 @@ def test_plan_variants_persists_promo_task_without_duration(
     assert all("60 秒" not in user and "3–5 分钟" not in user for user in users), (
         "叙事任务不得夹带时长档：时长让位故事"
     )
+
+
+def test_plan_variants_multi_task_yields_one_batch_per_task(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """目标多选：拉新+留存 各出 1 条，同批落库，每条方案只带自己的目标。"""
+    project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    harness.context.settings.update(_LLM_SETTINGS)
+    calls: list[tuple[str, str]] = []
+    _stub_language_and_tts(monkeypatch, calls)
+
+    result = harness.rpc(
+        "narration.plan_variants",
+        {
+            "project_id": project_id,
+            "modes": ["full_narration"],
+            "k": 1,
+            "promo_tasks": ["pull_new", "retain"],
+        },
+    )
+    status = _wait_terminal(harness, str(result["job_id"]))
+    assert status["status"] == "completed", status.get("error")
+
+    plans = plans_repo.list_by_batch(memory_db, project_id, str(result["job_id"]))
+    tasks = []
+    for row in plans:
+        data = row["plan_data"]
+        payload = data if isinstance(data, dict) else json.loads(str(data))
+        tasks.append(payload.get("promo_task"))
+    assert tasks == ["pull_new", "retain"], f"每个目标各出一条且按点击顺序：{tasks}"
+
+    users = [user for _system, user in calls]
+    assert any("【本片叙事任务·拉新】" in user for user in users)
+    assert any("【本片叙事任务·留存】" in user for user in users)
+
+
+def test_plan_variants_rejects_unknown_task_in_list(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+) -> None:
+    project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    with pytest.raises(AssertionError, match="叙事任务暂未支持"):
+        harness.rpc(
+            "narration.plan_variants",
+            {
+                "project_id": project_id,
+                "modes": ["full_narration"],
+                "k": 1,
+                "promo_tasks": ["pull_new", "sixty_seconds"],
+            },
+        )
+
+
+def test_zero_copy_mode_ignores_the_task_axis(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+) -> None:
+    """纯原片剪辑没有旁白：多选目标也不该把同一条原片重复出两遍。"""
+    project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+
+    result = harness.rpc(
+        "narration.plan_variants",
+        {
+            "project_id": project_id,
+            "modes": ["raw_clip"],
+            "k": 1,
+            "promo_tasks": ["pull_new", "retain"],
+        },
+    )
+    status = _wait_terminal(harness, str(result["job_id"]))
+    assert status["status"] == "completed", status.get("error")
+
+    plans = plans_repo.list_by_batch(memory_db, project_id, str(result["job_id"]))
+    assert len(plans) == 1, f"零文案模式不随目标数复制：{len(plans)}"
+

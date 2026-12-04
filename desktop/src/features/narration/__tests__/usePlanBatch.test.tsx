@@ -19,8 +19,13 @@ const status = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../services/client', () => ({
   narrationApi: {
-    planVariants: (projectId: string, modes: string[], k: number): unknown =>
-      planVariants(projectId, modes, k),
+    planVariants: (
+      projectId: string,
+      modes: string[],
+      k: number,
+      _exclude?: string[],
+      promoTasks?: string[],
+    ): unknown => planVariants(projectId, modes, k, promoTasks),
     listPlans: (projectId: string, batchId?: string): unknown => listPlans(projectId, batchId),
   },
   analysisApi: { status: (jobId: string): unknown => status(jobId) },
@@ -56,10 +61,11 @@ it('规划走 narration.plan_variants，并按本次批次取回方案', async (
 
   const { result } = renderHook(() => usePlanBatch('p1'), { wrapper });
   await act(async () => {
-    await result.current.run(['full_narration'], 3);
+    await result.current.run(['full_narration'], 3, ['pull_new', 'follow_next']);
   });
 
-  expect(planVariants).toHaveBeenCalledWith('p1', ['full_narration'], 3);
+  expect(planVariants).toHaveBeenCalledWith('p1', ['full_narration'], 3, ['pull_new', 'follow_next']);
+  expect(result.current.spec?.promoTasks).toEqual(['pull_new', 'follow_next']);
   expect(listPlans).toHaveBeenCalledWith('p1', 'job-1');
   expect(result.current.plans).toEqual([PLAN]);
   expect(result.current.planning).toBe(false);

@@ -290,12 +290,7 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
         raise RpcDomainError(_ERR_MODE_UNSUPPORTED, f"模式暂未支持: {', '.join(invalid)}")
     if not modes:
         raise RpcDomainError(_ERR_MODE_UNSUPPORTED, "至少选择一个模式")
-    promo_task = str(params.get("promo_task") or "").strip()
-    if promo_task and promo_task not in promo_task_rules.TASK_IDS:
-        raise RpcDomainError(
-            _ERR_TASK_UNSUPPORTED,
-            f"叙事任务暂未支持: {promo_task}（只支持 {'/'.join(promo_task_rules.TASK_IDS)}）",
-        )
+    promo_tasks = _promo_tasks_of(params)
     done_episodes = [
         episode
         for episode in episodes_repo.list_by_project(context.conn, project_id)
@@ -329,7 +324,9 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
                 "batch_id": job_id,
                 "modes": list(modes),
                 "k": int(k),
-                "promo_task": promo_task,
+                # 一剧三版可多选：promo_tasks 是权威形状；promo_task 留给旧版页面恢复
+                "promo_tasks": list(promo_tasks),
+                "promo_task": promo_tasks[0] if promo_tasks else "",
             }
         },
     )
@@ -349,7 +346,7 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
                 excluded_angles,
                 bool(exclude_plan_ids),
                 cancel_event,
-                promo_task,
+                promo_tasks,
             )
         )
     except BaseException as exc:
@@ -358,6 +355,29 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
             context.job_store.mark_failed(job_id, f"规划任务投递失败: {exc}")
         raise
     return {"job_id": job_id, "k": k, "batch_id": job_id}
+
+
+def _promo_tasks_of(params: dict[str, Any]) -> list[str]:
+    """一剧三版的目标可多选：promo_tasks 优先，旧版单值 promo_task 兼容；空=不注入。
+    """
+    raw = params.get("promo_tasks")
+    if raw is None:
+        single = str(params.get("promo_task") or "").strip()
+        raw_list = [single] if single else []
+    elif isinstance(raw, list):
+        raw_list = [str(item).strip() for item in raw]
+    else:
+        raise RpcDomainError(_ERR_TASK_UNSUPPORTED, "promo_tasks 必须是数组")
+    tasks = [task for task in raw_list if task]
+    invalid = [task for task in tasks if task not in promo_task_rules.TASK_IDS]
+    if invalid:
+        raise RpcDomainError(
+            _ERR_TASK_UNSUPPORTED,
+            f"叙事任务暂未支持: {', '.join(invalid)}"
+            f"（只支持 {'/'.join(promo_task_rules.TASK_IDS)}）",
+        )
+    # 去重但保留用户点击顺序：方案列表按目标顺序排，页面不用再排一次
+    return list(dict.fromkeys(tasks))
 
 
 def _excluded_angle_names(context: AppContext, exclude_plan_ids: list[str]) -> list[str]:

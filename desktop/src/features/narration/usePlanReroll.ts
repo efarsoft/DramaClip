@@ -64,7 +64,8 @@ export function usePlanReroll(deps: PlanRerollDeps): (plan: NarrationPlan) => Pr
           [plan.narration_mode],
           1,
           [plan.id],
-          promoTask,
+          // 重掷单条：只按这一条自己的目标再出 1 条（多目标批里各条目标不同）
+          [promoTask],
         );
         jobIdRef.current = jobId;
         const outcome = await awaitReroll(jobId, projectId, (message, detail) => {

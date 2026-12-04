@@ -171,6 +171,11 @@ def _settle_plan_batch(
             )
 
 
+def _task_axis_for(mode: str, tasks: list[str]) -> list[str]:
+    """该模式要吃哪些叙事目标：纯剪辑/字幕流没有旁白，一个目标就够（不重复出片）。"""
+    return [""] if mode in _ZERO_COPY_MODES else tasks
+
+
 def _traced_angle_variants(
     context: AppContext,
     mode: str,
@@ -217,9 +222,14 @@ def _run_plan_variants(
     excluded_angles: list[str],
     rerolled: bool,
     cancel_event: threading.Event,
-    promo_task: str = "",
+    promo_tasks: list[str] | None = None,
 ) -> None:
-    """逐模式取 K 条方案意图 → 逐条成稿落库（配音推迟到勾选出片）。"""
+    """逐模式取 K 条方案意图 → 逐条成稿落库（配音推迟到勾选出片）。
+
+    一剧三版可多选：promo_tasks 里每个目标各出一批（每模式每目标 k 条），
+    每条方案仍只带一个 promo_task，数据模型不变。
+    """
+    task_axis = list(promo_tasks or []) or [""]
     try:
         context.job_store.mark_running(job_id)
         settings = _effective_settings(context, project_id)
@@ -237,7 +247,11 @@ def _run_plan_variants(
             context.notifier.log("error", f"任务上下文装配失败: {exc}")
             return
 
-        total = len(modes) * k
+        # 纯剪辑/字幕流没有旁白，「拉新/留存」对它不生效：只出 1 条，不按目标数重复出片
+        axes = {mode: _task_axis_for(mode, task_axis) for mode in modes}
+        total = 0
+        for mode in modes:
+            total += len(axes[mode]) * k
         done_count = 0
         failures: list[str] = []
         # 规划熔断（第二梯队②）：连续 3 条方案失败 → 停批（费钱的 LLM 调用
@@ -246,10 +260,23 @@ def _run_plan_variants(
         consecutive_failures = 0
         # C1 预合成的候选：本批成功落库的方案（失败/超重叠的不预热）。
         presynth_candidates: list[PlanData] = []
-        for mode in modes:
+        # 模式×目标 展开成一维任务轴：每个 (模式,目标) 各摊 k 条；variant_index 在模式内
+        # 连续编号（目标 2 从 k+1 起），队列骨架与失败行才对得上号
+        units = [
+            (mode, task, task_pos * k)
+            for mode in modes
+            for task_pos, task in enumerate(axes[mode])
+        ]
+        for pos, (mode, task, index_base) in enumerate(units):
             if cancel_event.is_set():
                 break
             label = narration_pipeline.MODE_LABELS.get(mode, mode)
+            # 多目标批的标签带目标后缀，用户才分得清这条是拉新还是留存
+            head = (
+                label
+                if len(axes[mode]) == 1
+                else f"{label}·{promo_task_rules.LABELS[task]}"
+            )
             # 批内已产文案做避重与闸门基准。
             past_copies: list[str] = []
             # 跨任务历史预填（W9·跨片避重）：批内三件套只看得到本批——追更场景
@@ -260,26 +287,26 @@ def _run_plan_variants(
             try:
                 variants = _traced_angle_variants(
                     context, mode, label, episode_inputs, settings, k, excluded_angles,
-                    job_id, project_id, promo_task=promo_task,
+                    job_id, project_id, promo_task=task,
                 )
             except Exception as exc:  # noqa: BLE001 - 取意图失败 = 这个模式的 K 条全没了
                 # 按 K 条记账：界面才不会把「这个模式一条都没出」显示成「这个模式本来就没有方案」
-                for i in range(1, k + 1):
-                    line = f"{label}·第{i}条: {exc}"
+                for i in range(index_base + 1, index_base + k + 1):
+                    line = f"{head}·第{i}条: {exc}"
                     failures.append(line)
                     context.job_store.append_detail(job_id, line)
-                context.notifier.log("error", f"{label} 取方案意图失败: {exc}")
+                context.notifier.log("error", f"{head} 取方案意图失败: {exc}")
                 done_count += k
                 context.job_store.set_progress(
-                    job_id, round(done_count / total * 100, 1), f"{label} 选题失败"
+                    job_id, round(done_count / total * 100, 1), f"{head} 选题失败"
                 )
                 continue
 
             accepted: list[tuple[_Variant, PlanData]] = []
-            for index, variant in enumerate(variants, start=1):
+            for index, variant in enumerate(variants, start=index_base + 1):
                 if cancel_event.is_set():
                     break
-                tag = f"{label}·{_slot_label(variant, index)}"
+                tag = f"{head}·{_slot_label(variant, index)}"
                 try:
                     _reject_same_episode_sibling(mode, variant, accepted)
                     # auto+母题配方：清任务级 _style_directives（题材静态映射的
@@ -307,7 +334,7 @@ def _run_plan_variants(
                                 past_copies=past_copies or None,
                                 speaker_mapping=speaker_mapping,
                                 accepted_plans=accepted,
-                                promo_task=promo_task,
+                                promo_task=task,
                             )
                     finally:
                         if suppress_directives:
@@ -365,7 +392,7 @@ def _run_plan_variants(
                 context.job_store.set_progress(
                     job_id, round(done_count / total * 100, 1), tag
                 )
-                if mode != modes[-1] or index < len(variants):
+                if pos < len(units) - 1:
                     # 变体间隔见 _VARIANT_GAP_S 注释：取消即醒；末条之后无下一条，不再等
                     cancel_event.wait(_VARIANT_GAP_S)
 

@@ -16,8 +16,8 @@ import { usePlanReroll } from './usePlanReroll';
 export interface PlanBatchSpec {
   modes: NarrationMode[];
   k: number;
-  /** 一剧三版的叙事任务：每批必须有一个，不设未指定态。 */
-  promoTask: PromoTask;
+  /** 一剧三版的叙事任务，可多选：每个目标各出 k 条，至少选一个。 */
+  promoTasks: PromoTask[];
 }
 
 export interface PlanBatch {
@@ -33,7 +33,7 @@ export interface PlanBatch {
   /** 提交规格（模式×条数×叙事任务）：在跑时从项目设置恢复，供规划队列画骨架。 */
   spec: PlanBatchSpec | null;
   error: string;
-  run: (modes: NarrationMode[], k: number, promoTask?: PromoTask) => Promise<void>;
+  run: (modes: NarrationMode[], k: number, promoTasks?: PromoTask[]) => Promise<void>;
   /** 重掷单条：同模式产出 1 条新方案、排除被掷掉的那条（粒度定案=单条不是整批）。 */
   rerollOne: (plan: NarrationPlan) => Promise<void>;
   cancel: () => Promise<void>;
@@ -50,6 +50,22 @@ function latestBatch(all: NarrationPlan[]): { batchId: string | null; plans: Nar
   return { batchId, plans: batchId === null ? all : all.filter((p) => p.batch_id === batchId) };
 }
 
+/** 一剧三版的目标值域（与 protocol 的 PromoTask 同形）。 */
+const PROMO_TASKS: readonly PromoTask[] = ['pull_new', 'follow_next', 'retain'];
+
+/** 把设置里读回的目标收成合法数组：新批次是 promo_tasks，旧批次只有单值 promo_task。 */
+function restoredTasks(stored: object): PromoTask[] {
+  const list: unknown = (stored as { promo_tasks?: unknown }).promo_tasks;
+  const raw = Array.isArray(list)
+    ? list
+    : [(stored as { promo_task?: unknown }).promo_task];
+  const tasks = raw.filter(
+    (item): item is PromoTask => PROMO_TASKS.some((task) => task === item),
+  );
+  const unique = [...new Set(tasks)];
+  return unique.length > 0 ? unique : ['pull_new'];
+}
+
 /** 在跑批次的提交规格从项目设置恢复（服务端创建批次时写入 last_plan_batch）；
  * 键缺失/形状不对返回 null（骨架显示退化，不报错）。 */
 async function restoreSpec(projectId: string): Promise<PlanBatchSpec | null> {
@@ -59,14 +75,10 @@ async function restoreSpec(projectId: string): Promise<PlanBatchSpec | null> {
     return null;
   }
   const k: unknown = (stored as { k?: unknown }).k;
-  const promoTask: unknown = (stored as { promo_task?: unknown }).promo_task;
   return {
     modes: (stored as { modes: NarrationMode[] }).modes,
     k: typeof k === 'number' ? k : 1,
-    promoTask:
-      promoTask === 'pull_new' || promoTask === 'follow_next' || promoTask === 'retain'
-        ? promoTask
-        : 'pull_new',
+    promoTasks: restoredTasks(stored),
   };
 }
 
@@ -167,8 +179,9 @@ export function usePlanBatch(projectId: string): PlanBatch {
   );
 
   const run = useCallback(
-    async (modes: NarrationMode[], k: number, promoTask: PromoTask = 'pull_new'): Promise<void> => {
+    async (modes: NarrationMode[], k: number, promoTasks: PromoTask[] = ['pull_new']): Promise<void> => {
       if (modes.length === 0 || planning) return;
+      const tasks: PromoTask[] = promoTasks.length > 0 ? [...promoTasks] : ['pull_new'];
       setPlanning(true);
       setPlans([]);
       setError('');
@@ -181,11 +194,11 @@ export function usePlanBatch(projectId: string): PlanBatch {
           modes,
           k,
           undefined,
-          promoTask,
+          tasks,
         );
         jobIdRef.current = jobId;
         setBatchId(batch);
-        setSpec({ modes: [...modes], k, promoTask });
+        setSpec({ modes: [...modes], k, promoTasks: tasks });
         await pollUntilTerminal(jobId, batch);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
