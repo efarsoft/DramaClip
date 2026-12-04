@@ -73,7 +73,7 @@ _SYSTEM_PROMPT = (
     f"- reason 不超过 {_MAX_REASON_CHARS} 字，hook 不超过 {_MAX_HOOK_CHARS} 字；\n"
     "- arc 必须是上面列出的母题 id 之一；\n"
     "- spine 六项都不得为空；transaction/turn 确无内容写「没有」；cast 至少 2 个，"
-    "每个名字/称呼必须能在给定转写里找到；evidence 至少 2 句，"
+    "每个名字/称呼必须能在给定转写、或提示里列出的本剧字幕称呼里找到；evidence 至少 2 句，"
     "必须能在给定转写里一字不差找到——引文对不上，这条角度直接重掷；\n"
     "- relationships 至少 1 条，source/target 必须是 cast 里的人，relation 不得为空；\n"
     "- evidence_props 至少 1 件，prop_id 在本条角度内唯一，name 必须能在转写里"
@@ -195,11 +195,26 @@ def _norm(text: str) -> str:
     return _PUNCT_RE.sub("", text)
 
 
-def _validate_spine(spine: StorySpine, transcript: str) -> None:
+def _cast_hints_of(settings: dict[str, str]) -> list[str]:
+    """settings 里注入的本剧称呼候选（顿号/逗号/空格分隔）；没有就空表。"""
+    raw = str(settings.get("_cast_hints") or "").strip()
+    if not raw:
+        return []
+    for sep in ("，", ",", " "):
+        raw = raw.replace(sep, "、")
+    return [word.strip() for word in raw.split("、") if word.strip()]
+
+
+def _validate_spine(
+    spine: StorySpine, transcript: str, *, allowed: tuple[str, ...] = ()
+) -> None:
     """脊柱不是文案：只核对「事实齐全 + 引文真的来自转写」。
 
     引文是防编造的硬证据。允许模型把转写里的标点/换行改写，不允许换词；
     对不上的角度在选题期就重掷，比写完整篇再复述失败便宜得多。
+
+    ``allowed``：本剧字幕（OCR）里出现过的称呼。转写因说话人聚类塌缩只剩
+    「角色A」时，这些是唯一可落地的写法——它们有出处（对白字幕），不是编的。
     """
     for key in _SPINE_REQUIRED:
         value = str(getattr(spine, key) or "").strip()
@@ -211,7 +226,12 @@ def _validate_spine(spine: StorySpine, transcript: str) -> None:
     if len(cast) < 2:
         raise ValueError("spine.cast 至少 2 人：主角、对手/关键人要先定称呼")
     transcript_norm = _norm(transcript)
-    invented = [name for name in cast if _norm(name) not in transcript_norm]
+    allowed_norm = {_norm(name) for name in allowed if name.strip()}
+    invented = [
+        name
+        for name in cast
+        if _norm(name) not in transcript_norm and _norm(name) not in allowed_norm
+    ]
     if invented:
         raise ValueError(f"spine.cast 有名字不在转写里：{invented[0]!r}——不许给角色起新名")
     if len(spine.evidence) < 2:
@@ -304,6 +324,7 @@ def _sanitize(
     excluded: list[str],
     zero_copy: bool = False,
     transcript: str = "",
+    allowed_cast: tuple[str, ...] = (),
 ) -> list[AngleBrief]:
     """逐条验收；任何一条不合格即整批不合格（重试或抛），绝不拿残缺的凑够 K 条。
     """
@@ -353,7 +374,7 @@ def _sanitize(
         if unknown:
             raise ValueError(f"角度「{name}」取材集不存在：{unknown}")
         if not zero_copy and candidate.spine is not None:
-            _validate_spine(candidate.spine, transcript)
+            _validate_spine(candidate.spine, transcript, allowed=allowed_cast)
             _validate_assets(candidate.spine, transcript)
         arc_seen[arc] = arc_seen.get(arc, 0) + 1
         if not zero_copy and arc_seen[arc] > 2:
@@ -426,6 +447,55 @@ def _top_windows(raw: Any, limit: int) -> list[dict[str, Any]]:
     ]
 
 
+def _shift_block(settings: dict[str, str]) -> str:
+    """选段偏移（narration.angle_shift="1"，默认关）：全剧最著名的桥段是全行业
+    解说都选的撞车重灾区；开了以后往次级冲突/支线/前期铺垫偏移找切入点。
+    是「倾向」不是硬规则，钩子吸引力约束原样生效——对吸引力有张力，所以
+    不做默认，交给用户权衡。
+    """
+    if str(settings.get("narration.angle_shift") or "").strip() != "1":
+        return ""
+    return (
+        "\n取材偏移（重要）：全剧最著名、被反复解说的桥段尽量不作主角度，"
+        "优先从次级冲突、支线人物、前期铺垫里找有差异化的切入点；"
+        "钩子吸引力要求不放松，找到的切入点仍必须自带冲突。"
+    )
+
+
+def _prompt(
+    *,
+    settings: dict[str, str],
+    mode: str,
+    mode_label: str,
+    k: int,
+    promo_task: str,
+    profiles_block: str,
+    shift_block: str,
+    excluded_block: str,
+    cast_hints: list[str],
+    transcript: str,
+) -> str:
+    """选题的 user prompt：拼装与取样规则分开，规则块各由调用方算好传进来。"""
+    hints_block = (
+        f"\n本剧字幕里出现过的称呼（可直接当人物表用）：{'、'.join(cast_hints)}\n"
+        if cast_hints
+        else ""
+    )
+    return (
+        f"项目：{str(settings.get('_project_name') or '')}"
+        f"\n模式：{mode_label}（{mode}）\n"
+        f"需要 {k} 条卖点互异的取材角度。\n"
+        + promo_task_rules.block(promo_task)
+        + "每条角度的 episode_numbers 给出这条片要用到的全部集号（至少一个，可多个）："
+        "一条方案可以从多集取画面拼在同一条时间轴上。\n"
+        f"{profiles_block}"
+        f"{hints_block}"
+        f"{shift_block}"
+        f"{excluded_block}\n"
+        f"台词转写：\n{transcript}"
+    )
+
+
 def select_angles(
     mode: str,
     *,
@@ -478,28 +548,21 @@ def select_angles(
     excluded_block = (
         f"\n已存在、不得重复的角度：{'、'.join(excluded)}" if excluded else ""
     )
-    # 选段偏移（narration.angle_shift="1"，默认关）：全剧最著名的桥段是全行业
-    # 解说都选的撞车重灾区；开了以后往次级冲突/支线/前期铺垫偏移找切入点。
-    # 是「倾向」不是硬规则，钩子吸引力约束原样生效——对吸引力有张力，所以
-    # 不做默认，交给用户权衡。
-    shift_block = (
-        "\n取材偏移（重要）：全剧最著名、被反复解说的桥段尽量不作主角度，"
-        "优先从次级冲突、支线人物、前期铺垫里找有差异化的切入点；"
-        "钩子吸引力要求不放松，找到的切入点仍必须自带冲突。"
-        if str(settings.get("narration.angle_shift") or "").strip() == "1"
-        else ""
-    )
-    user_prompt = (
-        f"项目：{str(settings.get('_project_name') or '')}"
-        f"\n模式：{mode_label}（{mode}）\n"
-        f"需要 {k} 条卖点互异的取材角度。\n"
-        + promo_task_rules.block(promo_task)
-        + "每条角度的 episode_numbers 给出这条片要用到的全部集号（至少一个，可多个）："
-        "一条方案可以从多集取画面拼在同一条时间轴上。\n"
-        f"{profiles_block}"
-        f"{shift_block}"
-        f"{excluded_block}\n"
-        f"台词转写：\n{transcript}"
+    shift_block = _shift_block(settings)
+    # 剧里怎么喊人（OCR 字幕条派生）：转写只有「角色A」时，这是模型唯一能
+    # 落地的合法称呼；不提供就只能自己编「寡妇」「老板」这类身份代称。
+    cast_hints = _cast_hints_of(settings)
+    user_prompt = _prompt(
+        settings=settings,
+        mode=mode,
+        mode_label=mode_label,
+        k=k,
+        promo_task=promo_task,
+        profiles_block=profiles_block,
+        shift_block=shift_block,
+        excluded_block=excluded_block,
+        cast_hints=cast_hints,
+        transcript=transcript,
     )
     llm = client_for(settings, min_timeout_s=ANGLE_LLM_TIMEOUT_S, site="取材角度")
     attempts: list[dict[str, Any]] = []
@@ -528,6 +591,7 @@ def select_angles(
                 excluded=excluded,
                 zero_copy=zero_copy,
                 transcript=transcript,
+                allowed_cast=tuple(cast_hints),
             )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
             last_error = f"{type(exc).__name__}: {exc}"

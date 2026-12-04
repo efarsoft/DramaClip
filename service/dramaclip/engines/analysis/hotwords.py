@@ -74,3 +74,61 @@ def merge_extra(mined: str, extra_raw: str) -> str:
     if not extras:
         return mined
     return " ".join(extras + [w for w in mined.split() if w not in extras])
+
+
+# 剧里喊人的称呼：字幕（OCR）里出现，就等于台词里出现过，可直接当人物表的写法。
+# 只收两字及以上——「妈」「爸」是「妈妈」「爸爸」的子串，单字统计会把一个词算两遍。
+_APPELLATIONS = (
+    "老公", "老婆", "媳妇", "丈夫", "妻子", "儿子", "女儿", "爸爸", "妈妈",
+    "哥哥", "姐姐", "弟弟", "妹妹", "叔叔", "阿姨", "爷爷", "奶奶", "外公",
+    "外婆", "老板", "总裁", "经理", "嫂子", "姐夫", "妹夫", "婆婆", "公公",
+    "岳父", "岳母", "孩子", "宝贝", "医生", "警察", "律师", "老师", "师父",
+)
+
+_PREFIX_SEP = ("：", ":")
+
+
+def _named_prefix(text: str) -> str:
+    """字幕条「苏晚：你放开我」里冒号前的人名；不是这个形状就回空串。"""
+    for sep in _PREFIX_SEP:
+        if sep in text:
+            head = text.split(sep, 1)[0].strip()
+            if 2 <= len(head) <= 4 and _is_cjk(head):
+                return head
+            return ""
+    return ""
+
+
+def cast_hints(bars: list[OcrSegment], *, top_n: int = 8) -> list[str]:
+    """全剧字幕条 → 人物表候选称呼（OCR 派生的「剧里怎么喊人」）。
+
+    ASR 说话人聚类塌成一簇时转写里只有「角色A」，模型只能自己编「寡妇」「老板」
+    这类身份代称，人物表校验一拦就整模式零条。字幕条是逐句台词，里面的人名
+    前缀与称呼（老公/妈妈/老板…）是现成的合法称呼——按出现次数取前几个交给
+    选题，比让模型猜可靠。
+    """
+    if not bars:
+        return []
+    prefix_counts: Counter[str] = Counter()
+    term_counts: Counter[str] = Counter()
+    for bar in bars:
+        text = str(bar.text or "").strip()
+        if not text:
+            continue
+        prefix = _named_prefix(text)
+        if prefix:
+            prefix_counts[prefix] += 1
+        for term in _APPELLATIONS:
+            if term in text:
+                term_counts[term] += 1
+    # 冒号前缀是「字幕里写明了谁在说」，比称呼更强，排前面。
+    ordered = [word for word, count in prefix_counts.most_common() if count >= 2]
+    ordered += [
+        word
+        for word, count in term_counts.most_common()
+        if count >= 2 and word not in ordered
+    ]
+    hints = ordered[:top_n]
+    if hints:
+        logger.info("人物表候选称呼 %d 个：%s", len(hints), "、".join(hints))
+    return hints

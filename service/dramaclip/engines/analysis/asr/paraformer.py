@@ -9,8 +9,11 @@ _pair/_group_by_gap、_punc_false_alarm_silenced）与 funasr（worker 桥）
 from __future__ import annotations
 
 import shutil
+import wave
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from dramaclip.engines.analysis import pause_split
 from dramaclip.engines.analysis.asr.common import (
@@ -33,6 +36,7 @@ from dramaclip.engines.analysis.asr.funasr import (
 from dramaclip.engines.analysis.diarize import (
     _assign_speakers,
     _spk_spans,
+    global_labels,
     install_small_sample_clustering,
 )
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
@@ -96,6 +100,10 @@ class ParaformerEngine:
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
     ) -> list[AsrSegment]:
         model = self._ensure_model()
+        # 说话人身份必须在全片嵌入上一次定完：停顿切分把一集切成十几个片段，
+        # 每片各聚一次（嵌入 2~7 条），片与片之间的角色号互不可比——这是「全片
+        # 只有角色A」的一半原因（真机 2026-12-04 第2集：9 次聚类，每次 2~7 条）。
+        # 所以片段只负责文本与时间轴，聚类统一在末尾对全片嵌入做。
         try:
             clips = pause_split.speech_clips(wav_path)
         except (OSError, pause_split.PauseAnalysisUnavailable) as exc:
@@ -120,12 +128,19 @@ class ParaformerEngine:
                 )
         with _punc_false_alarm_silenced():
             if len(clips) <= 1:
-                return self._transcribe_one(model, wav_path, language, hotwords)
+                whole_segments, whole_spans, whole_embeddings = self._transcribe_one(
+                    model, wav_path, language, hotwords
+                )
+                return _label_with_whole_episode(
+                    whole_segments, whole_spans, whole_embeddings, model, wav_path
+                )
             # 停顿切分：BGM 素材下 funasr 内部 VAD 分不清「人声停了」与「安静」，
             # 跨停顿并句 + 字戳插值漂移都源于整条直喂。按能量谷切短语片段逐段转写，
             # 时间戳以片段起点为锚（真实切分位置），并句/串音物理消失。
             work = wav_path.parent / f"{wav_path.stem}-clips"
             segments: list[AsrSegment] = []
+            spans_all: list[tuple[float, float, int]] = []
+            embeddings_all: list[Any] = []
             failures: list[str] = []
             try:
                 for index, (clip, clip_path) in enumerate(
@@ -137,7 +152,7 @@ class ParaformerEngine:
                     # 一个坏切片曾连坐整集。跳过该切片留痕，其余照常出词——
                     # 全部切片都失败才让最后的错误出去（诚实失败，不静默出空转写）。
                     try:
-                        clip_segments = self._transcribe_one(
+                        clip_segments, clip_spans, clip_embeddings = self._transcribe_one(
                             model, clip_path, language, hotwords
                         )
                     except Exception as exc:  # noqa: BLE001 - 上游天书在切片级收口
@@ -176,6 +191,12 @@ class ParaformerEngine:
                                 }
                             )
                         )
+                    spans_all.extend(
+                        (start + clip.start, end + clip.start, label)
+                        for start, end, label in clip_spans
+                    )
+                    if clip_embeddings is not None:
+                        embeddings_all.append(clip_embeddings)
                 if failures and not segments:
                     raise RuntimeError(
                         f"全部 {len(failures)} 个切片转写失败，首个原因：{failures[0]}"
@@ -190,11 +211,19 @@ class ParaformerEngine:
             finally:
                 shutil.rmtree(work, ignore_errors=True)
             segments.sort(key=lambda s: s.start)
-            return segments
+            return _label_with_whole_episode(
+                segments, spans_all, _stack(embeddings_all), model, wav_path
+            )
 
     def _transcribe_one(
         self, model: Any, wav_path: Path, language: str, hotwords: str
-    ) -> list[AsrSegment]:
+    ) -> tuple[list[AsrSegment], list[tuple[float, float, int]], Any | None]:
+        """一个音频片段 → (句级段未带说话人, 说话人区间, 句级嵌入)。
+
+        说话人标签**不在这里定**：片段内的聚类只看得见这一片的几条嵌入，片与片
+        之间的角色号互不可比。调用方攒齐全片嵌入后统一聚类（见
+        ``_label_with_whole_episode``）。
+        """
         with _punc_false_alarm_silenced():
             raw = model.generate(
                 input=str(wav_path),
@@ -209,9 +238,11 @@ class ParaformerEngine:
                     else {}
                 ),
             )
-        segments = _parse_paraformer(raw, self._SENTENCE_GAP_S)
-        spans = _spk_spans(raw)
-        return _assign_speakers(segments, spans) if spans else segments
+        return (
+            _parse_paraformer(raw, self._SENTENCE_GAP_S),
+            _spk_spans(raw),
+            _spk_embeddings(raw),
+        )
 
     def _ensure_model(self) -> Any:
         if self._model is None:
@@ -320,6 +351,165 @@ class ParaformerEngine:
         self._fallback_reason = (
             str(hello.get("reason") or "") if hello.get("fallback") else ""
         )
+
+
+def _spk_embeddings(raw: list) -> Any | None:  # type: ignore[type-arg]
+    """funasr 结果里的句级说话人嵌入（n_utt × D）；没有（未挂 spk 模型）回 None。"""
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        embedding = item.get("spk_embedding")
+        if embedding is None:
+            continue
+        try:
+            if hasattr(embedding, "detach"):
+                embedding = embedding.detach().cpu().numpy()
+            return np.asarray(embedding, dtype="float32")
+        except (TypeError, ValueError, RuntimeError):
+            return None
+    return None
+
+
+def _read_wav_mono(wav_path: Path) -> tuple[Any, int] | None:
+    """读 16k 单声道 wav → (float32 归一化波形, 采样率)；读不了回 None。"""
+    try:
+        with wave.open(str(wav_path)) as handle:
+            rate = int(handle.getframerate() or 0)
+            frames = handle.readframes(handle.getnframes())
+            width = handle.getsampwidth()
+    except (OSError, wave.Error, EOFError):
+        return None
+    if rate <= 0 or width != 2 or not frames:
+        return None
+    return np.frombuffer(frames, dtype="int16").astype("float32") / 32768.0, rate
+
+
+def _sentence_embeddings(
+    model: Any, wav_path: Path, spans: list[tuple[float, float, int]]
+) -> tuple[Any, Any] | None:
+    """按 1.5s/0.75s 滑窗切音频、提 CAM++ 嵌入，连同「属于哪句」一起返回。
+
+    funasr 的返回值里没有嵌入（`spk_embedding` 只在它内部用），但它把 CAM++
+    模型挂在 ``model.spk_model`` 上——自己切窗再送一次即可。训练时 CAM++ 吃的
+    就是 1.5s 窗，整句送进去分布对不上、BGM 一压声纹就飘；一句拆成多窗既能多
+    拿几个样本（聚类比句数稳），又不丢「这一句是谁」的归属。
+    """
+    speaker_model = getattr(model, "spk_model", None)
+    if speaker_model is None:
+        return None
+    inference = getattr(speaker_model, "inference", None)
+    if inference is None:
+        return None
+    loaded = _read_wav_mono(wav_path)
+    if loaded is None:
+        return None
+    audio, rate = loaded
+    try:
+        device = str(next(speaker_model.parameters()).device)
+    except (AttributeError, StopIteration, TypeError):
+        return None
+    vectors: list[Any] = []
+    owners: list[int] = []
+    minimum = int(rate * 0.2)  # 太短的一段提不出稳定声纹：宁可整体放弃聚类
+    window = int(rate * 1.5)
+    hop = int(rate * 0.75)
+    for index, (start, end, _label) in enumerate(spans):
+        lo = max(0, int(start * rate))
+        hi = min(audio.size, int(end * rate))
+        if hi - lo < minimum:
+            return None
+        windows: list[Any] = []
+        position = lo
+        while position < hi and len(windows) < 6:
+            head = min(position + window, hi)
+            if head - position >= minimum:
+                windows.append(audio[position:head])
+            if head >= hi:
+                break
+            position += hop
+        if not windows:
+            return None
+        try:
+            for one in windows:
+                # CAM++ 的 inference 一次只认一条（传多条只回第一条），且裸 1-D
+                # 数组会取错维：统一包成 batch 形状的单元素 list 逐条送。
+                results, _meta = inference([one], fs=rate, device=device)
+                tensor = results[0]["spk_embedding"]
+                vector = tensor.detach().cpu().numpy().reshape(-1)
+                vectors.append(vector / max(float(np.linalg.norm(vector)), 1e-8))
+                owners.append(index)
+        except (AttributeError, IndexError, KeyError, RuntimeError, TypeError):
+            return None
+    if not vectors:
+        return None
+    return np.vstack(vectors).astype("float32"), np.array(owners, dtype="int")
+
+
+def _vote_sentences(labels: Any, owners: Any, count: int) -> Any:
+    """窗级标签按句投票成句级标签（平票取先出现的那一簇，结果确定）。"""
+    votes: list[dict[int, int]] = [{} for _ in range(count)]
+    for label, owner in zip(labels.tolist(), owners.tolist(), strict=True):
+        bucket = votes[owner]
+        bucket[label] = bucket.get(label, 0) + 1
+    chosen = []
+    for bucket in votes:
+        if not bucket:
+            chosen.append(0)
+            continue
+        ranked = sorted(bucket.items(), key=lambda item: (-item[1], item[0]))
+        chosen.append(int(ranked[0][0]))
+    return np.array(chosen, dtype="int")
+
+
+def _stack(parts: list[Any]) -> Any | None:
+    """各片嵌入按顺序拼成整集矩阵；一片缺就整体放弃（不做半截聚类）。"""
+    if not parts:
+        return None
+    try:
+        return np.vstack(parts)
+    except ValueError:
+        return None
+
+
+def _spectral_of(model: Any) -> Any | None:
+    """取 funasr 聚类后端的谱聚类入口（我们的包装类持有 inner）。"""
+    backend = getattr(model, "cb_model", None)
+    inner = getattr(backend, "_inner", backend)
+    return getattr(inner, "spectral_cluster", None)
+
+
+def _label_with_whole_episode(
+    segments: list[AsrSegment],
+    spans: list[tuple[float, float, int]],
+    embeddings: Any | None,
+    model: Any,
+    wav_path: Path,
+) -> list[AsrSegment]:
+    """用全片嵌入定说话人，再按时间重叠落回每个句级段。
+
+    嵌入优先取 funasr 返回的（测试桩/funasr 新版本可能回传，一句一个）；没有就
+    按 spans 切 1.5s 滑窗现算，窗级聚类后按句投票——句数少的小集靠每句多几个
+    样本才估得稳人数。两条路都拿不到嵌入、或条数对不上时退回片段内的局部分簇
+    结果（角色号不跨片一致，但仍有标签）。
+    """
+    if not spans:
+        return segments
+    spectral = _spectral_of(model)
+    if spectral is None:
+        return _assign_speakers(segments, spans)
+    extracted: tuple[Any, Any] | None = None
+    labels: Any | None = None
+    if embeddings is not None and len(spans) == int(embeddings.shape[0]):
+        labels = global_labels(embeddings, spectral)
+    else:
+        extracted = _sentence_embeddings(model, wav_path, spans)
+        if extracted is not None:
+            windows, owners = extracted
+            labels = _vote_sentences(global_labels(windows, spectral), owners, len(spans))
+    if labels is None or len(labels) != len(spans):
+        return _assign_speakers(segments, spans)
+    merged = [(start, end, int(labels[index])) for index, (start, end, _) in enumerate(spans)]
+    return _assign_speakers(segments, merged)
 
 
 def _parse_paraformer(raw: list, gap_s: float) -> list[AsrSegment]:  # type: ignore[type-arg]

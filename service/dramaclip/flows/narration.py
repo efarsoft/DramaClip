@@ -569,6 +569,38 @@ def _casting_for(
     return casting.stamp(scenes_by_episode), highlights, material
 
 
+def _cast_hints_of_project(
+    context: AppContext, episodes: list[dict[str, Any]]
+) -> str:
+    """全剧 OCR 字幕条 → 人物表候选称呼（顿号分隔）；没有 OCR 就空串。
+
+    字幕是逐句台词且带「谁在说」的冒号前缀（部分片源），比 ASR 转写更接近
+    播出稿；说话人聚类塌缩、转写只剩「角色A」时，这是选题唯一能用的合法称呼。
+    """
+    from dramaclip.engines.analysis import hotwords as hotwords_engine
+    from dramaclip.engines.analysis.models import OcrSegment
+
+    bars: list[Any] = []
+    for episode in episodes:
+        record = analysis_repo.get(context.conn, str(episode["id"]))
+        raw = (record or {}).get("ocr_segments")
+        if not raw:
+            continue
+        try:
+            items = json.loads(raw)
+        except (TypeError, ValueError):
+            continue  # 坏 JSON 不拖垮规划：候选称呼是增强不是义务
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if isinstance(item, dict) and str(item.get("text") or "").strip():
+                try:
+                    bars.append(OcrSegment.model_validate(item))
+                except Exception:  # noqa: BLE001 - 单条形状不对就跳过
+                    continue
+    return "、".join(hotwords_engine.cast_hints(bars))
+
+
 def _inject_run_settings(
     context: AppContext,
     settings: dict[str, str],
@@ -588,6 +620,8 @@ def _inject_run_settings(
     episode_inputs = _collect_episode_inputs(
         context, episodes, _speaker_mapping_of(settings)
     )
+    # 剧里怎么喊人（OCR 字幕派生）：转写只有「角色A」时唯一可落地的合法称呼。
+    settings["_cast_hints"] = _cast_hints_of_project(context, episodes)
     preferred = settings.get("narration.style_id")
     pinned = bool(preferred) and preferred != styles_lib.AUTO_STYLE_ID
     if any(mode in _NARRATION_MODES for mode in modes) and (episode_inputs or pinned):

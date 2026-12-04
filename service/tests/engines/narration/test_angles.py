@@ -549,3 +549,47 @@ def test_same_arc_majority_rejects_batch(llm: Any) -> None:
     llm.queue.append({"angles": same})
     with pytest.raises(ValueError, match="母题"):
         _select()
+
+
+def _payload_with_cast(names: list[str]) -> dict[str, Any]:
+    """把三条角度的 cast 与关系端点换成给定名单（转写里不一定有这些词）。"""
+    payload = _payload()
+    for item in payload["angles"]:
+        item["spine"]["cast"] = list(names)
+        item["spine"]["relationships"] = [
+            {
+                "source": names[0],
+                "target": names[1],
+                "relation": "夫妻",
+                "debt": "没有",
+                "status": "表面和睦",
+            }
+        ]
+    return payload
+
+
+def test_cast_from_ocr_hints_passes(llm: Any) -> None:
+    """转写只剩「角色A」时，字幕里喊过的称呼（老公/老婆）是合法人物表写法。"""
+    llm.queue.append(_payload_with_cast(["老周", "老婆"]))
+    briefs = _select(settings={**_SETTINGS, "_cast_hints": "老婆、老公"})
+
+    assert briefs[0].spine is not None
+    assert "本剧字幕里出现过的称呼" in llm.calls[0]
+    assert "老婆" in llm.calls[0]
+
+
+def test_cast_hints_do_not_open_the_door_to_invented_names(llm: Any) -> None:
+    """放行的是字幕里有出处的称呼，不是任意身份代称：寡妇照样被拒。"""
+    llm.queue.append(_payload_with_cast(["老周", "寡妇"]))
+    with pytest.raises(ValueError, match="不许给角色起新名"):
+        _select(settings={**_SETTINGS, "_cast_hints": "老婆、老公"})
+
+
+def test_hint_retry_tells_the_model_where_names_may_come_from(llm: Any) -> None:
+    """第二次 prompt 要说清合法称呼的两个来源，别让模型继续猜。"""
+    llm.queue.append(_payload_with_cast(["老周", "寡妇"]))
+    with pytest.raises(ValueError):
+        _select(settings={**_SETTINGS, "_cast_hints": "老婆、老公"})
+
+    retry_prompt = llm.calls[1]
+    assert "上一轮输出没通过校验" in retry_prompt and "必须是" in retry_prompt

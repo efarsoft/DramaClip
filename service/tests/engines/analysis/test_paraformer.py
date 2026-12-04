@@ -385,3 +385,188 @@ def test_pause_split_shifts_word_timestamps_with_clip_anchor(
     assert [(w.start, w.end) for w in first.words] == [
         (0.0, 0.3), (0.3, 0.6), (1.0, 1.4), (1.4, 1.8),
     ]
+
+def _kmeans_backend() -> Any:
+    """funasr 聚类后端替身：谱聚类位用 KMeans 按 k 切真实嵌入。"""
+
+    class _Backend:
+        def spectral_cluster(self, X: Any, k: int | None = None) -> Any:
+            from sklearn.cluster import KMeans
+
+            return KMeans(n_clusters=int(k or 2), n_init=10, random_state=0).fit_predict(X)
+
+    return _Backend()
+
+
+class _ClipSpkModel:
+    """每次 generate 返回一个 clip 的原始结果（含句级嵌入与 sentence_info）。"""
+
+    def __init__(self, per_clip: list[list[list[float]]]) -> None:
+        self._per_clip = per_clip
+        self.calls = 0
+        self.cb_model = _kmeans_backend()
+
+    def generate(self, **_kw: Any) -> list[dict[str, Any]]:
+        import numpy as np
+
+        embeddings = np.asarray(self._per_clip[self.calls], dtype="float32")
+        self.calls += 1
+        items: list[dict[str, Any]] = []
+        for index, start in enumerate((0, 800, 1600)):
+            items.append(
+                {
+                    "text": f"第{index}句",
+                    "timestamp": [[start, start + 300]],
+                    "sentence_info": [{"start": start, "end": start + 300, "spk": 0}],
+                }
+            )
+        # funasr 把嵌入挂在结果条目上（result["spk_embedding"]），这里照抄形状
+        items[0]["spk_embedding"] = embeddings
+        return items
+
+
+def _spk_engine(tmp_path: Path, per_clip: list[list[list[float]]]) -> ParaformerEngine:
+    spk = tmp_path / "asr" / "campplus"
+    spk.mkdir(parents=True)
+    engine = ParaformerEngine(models_dir=tmp_path / "nope", spk_model_dir=spk)
+    engine._model = _ClipSpkModel(per_clip)  # noqa: SLF001 - 直注入，绕过 funasr 构造
+    return engine
+
+
+def _two_clips(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from dramaclip.engines.analysis import pause_split
+
+    clips = [
+        pause_split.Clip(start=0.0, end=2.0),
+        pause_split.Clip(start=10.0, end=12.0),
+    ]
+    monkeypatch.setattr(pause_split, "speech_clips", lambda _wav, **_kw: clips)
+    monkeypatch.setattr(
+        pause_split,
+        "split_wav",
+        lambda _wav, _clips, _work: [
+            (clip, tmp_path / f"clip-{index}.wav") for index, clip in enumerate(_clips)
+        ],
+    )
+
+
+def test_speaker_identity_holds_across_pause_clips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """两片各是不同声音 → 全局判成两个角色（角色号跨片一致）。
+
+    片段内聚类只看得到本片的几条嵌入，角色号互不可比（真机每片 2~7 条）——
+    身份必须在全片嵌入上一次定完。
+    """
+    _two_clips(monkeypatch, tmp_path)
+    engine = _spk_engine(
+        tmp_path,
+        [
+            [[1, 0, 0, 0], [0.95, 0.05, 0, 0], [1, 0, 0.05, 0]],
+            [[0, 1, 0, 0], [0.05, 0.95, 0, 0], [0, 0.9, 0.1, 0]],
+        ],
+    )
+
+    segments = engine.transcribe(Path("a.wav"))
+
+    first = [seg.speaker for seg in segments if seg.start < 5]
+    second = [seg.speaker for seg in segments if seg.start >= 5]
+    assert set(first) == {"角色A"} and set(second) == {"角色B"}, (
+        f"跨片角色号必须一致：第一片 {first} / 第二片 {second}"
+    )
+
+
+def test_one_voice_across_clips_stays_one_character(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """两片是同一个声音：不因为分片就拆成两个角色。"""
+    _two_clips(monkeypatch, tmp_path)
+    engine = _spk_engine(
+        tmp_path,
+        [
+            [[1, 0, 0, 0], [0.98, 0.02, 0, 0], [1, 0, 0.02, 0]],
+            [[0.99, 0.01, 0, 0], [1, 0, 0.01, 0], [0.97, 0.03, 0, 0]],
+        ],
+    )
+
+    segments = engine.transcribe(Path("a.wav"))
+
+    assert {seg.speaker for seg in segments} == {"角色A"}
+
+
+def test_vote_sentences_takes_majority_per_sentence() -> None:
+    """窗级标签按句投票：一句里多数窗归谁就归谁，标签条数回到句数。"""
+    import numpy as np
+
+    from dramaclip.engines.analysis.asr import paraformer as module
+
+    labels = np.array([0, 0, 0, 1, 1, 1, 0, 1], dtype="int")
+    owners = np.array([0, 0, 0, 1, 2, 2, 2, 2], dtype="int")
+
+    voted = module._vote_sentences(labels, owners, 3)
+
+    assert voted.tolist() == [0, 1, 1], "第 3 句 1:3 少票归 1；第 2 句三窗分裂取多数"
+
+
+def test_sentence_window_labels_map_back_to_sentences(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """整集按窗聚类后按句投票：同一句的窗归同一人，句与句之间能换人。
+
+    CAM++ 一句拆多窗（1.5s/0.75s），窗级聚类样本更多、人数估得稳；但段标签只
+    能落在句上，所以必须投票回句——投票错了会看到「一句话被劈成两个人」。
+    """
+    import numpy as np
+
+    from dramaclip.engines.analysis import pause_split
+    from dramaclip.engines.analysis.asr import paraformer as module
+
+    clips = [pause_split.Clip(start=0.0, end=2.0)]
+    monkeypatch.setattr(pause_split, "speech_clips", lambda _wav, **_kw: clips)
+    monkeypatch.setattr(
+        pause_split, "split_wav", lambda _wav, _clips, _work: [(_clips[0], tmp_path / "c.wav")]
+    )
+
+    class _NoEmbeddingModel:
+        """generate 只回句级结果、不带嵌入：逼出「自己切窗提嵌入」那条路。"""
+
+        def __init__(self) -> None:
+            self.cb_model = _kmeans_backend()
+
+        def generate(self, **_kw: Any) -> list[dict[str, Any]]:
+            items = []
+            for index, start in enumerate((0, 800, 1600)):
+                items.append(
+                    {
+                        "text": f"第{index}句",
+                        "timestamp": [[start, start + 300]],
+                        "sentence_info": [{"start": start, "end": start + 300, "spk": 0}],
+                    }
+                )
+            return items
+
+    engine = ParaformerEngine(models_dir=tmp_path / "nope")
+    engine._model = _NoEmbeddingModel()  # noqa: SLF001 - 直注入，绕过 funasr 构造
+
+    def fake_windows(
+        _model: Any, _wav: Any, spans: list[tuple[float, float, int]]
+    ) -> Any:
+        rows = []
+        owners = []
+        for index, _span in enumerate(spans):
+            # 前两句同一个声音，第三句另一个人——每句 4 个窗
+            vector = [0.0, 1.0, 0.0, 0.0] if index == 2 else [1.0, 0.0, 0.0, 0.0]
+            for _ in range(4):
+                rows.append(list(vector))
+                owners.append(index)
+        return np.array(rows, dtype="float32"), np.array(owners, dtype="int")
+
+    monkeypatch.setattr(module, "_sentence_embeddings", fake_windows)
+
+    segments = engine.transcribe(Path("a.wav"))
+
+    speakers = [seg.speaker for seg in segments]
+    assert len(speakers) == 3, f"应保留三句：{speakers}"
+    assert speakers[0] == speakers[1] != speakers[2], (
+        f"同一句的窗必须投回一个人、第三句另一个人：{speakers}"
+    )
