@@ -79,6 +79,15 @@ body {
     var(--dc-bg-layout);
 }
 
+/* ── 卡片正文默认可收缩（尺寸兼容护栏）──
+   Card 根节点一旦被当 flex 容器用，`.ant-card-body` 就是 flex item，默认
+   min-width:auto 不允许它窄于内容最小宽度：卡内任何 nowrap 文本都会把正文撑出
+   卡片边框、盖到相邻列上（方案卡在窄列高 DPI 下曾整屏文字互相穿透）。
+   这里统一给正文 min-width:0，让省略号在任意列宽下都能生效。 */
+.ant-card-body {
+  min-width: 0;
+}
+
 /* ── 卡片质感：顶部 1px 高光 + 悬浮上浮 ── */
 .ant-card {
   box-shadow: inset 0 1px 0 var(--dc-card-top-highlight);

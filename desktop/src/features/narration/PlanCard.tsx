@@ -77,10 +77,11 @@ export function PlanCard({
       onClick={() => {
         if (card.pickable) onToggle();
       }}
+      // Card 根节点不要设 display:flex：antd 的 `.ant-card-body` 会变成 flex item，
+      // 默认 min-width:auto 不允许收缩到内容最小宽度，卡内的单行截断文本（nowrap）
+      // 就会把 body 撑得比卡片还宽，文字直接压到相邻的卡上（1696×1058 实机复现）。
+      styles={{ body: { minWidth: 0 } }}
       style={{
-        display: 'flex',
-        flexDirection: 'row',
-        gap: tokens.spaceSm,
         borderColor: checked ? tokens.colorPrimary : tokens.border,
         background: checked ? tokens.accentSoft : undefined,
         opacity: card.pickable ? 1 : 0.55,

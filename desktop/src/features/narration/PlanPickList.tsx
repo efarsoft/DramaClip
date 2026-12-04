@@ -59,7 +59,8 @@ export function PlanPickList({
       dense
       extra={coverage === null ? undefined : <CoverageChip coverage={coverage} />}
     >
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: tokens.spaceMd }}>
+      {/* minmax(min(280px, 100%), 1fr)：窗口窄于 280 时列宽跟容器走，而不是顶出横向滚动 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))', gap: tokens.spaceMd }}>
         {plans.map((plan) => (
           <PlanCard
             key={plan.id}
