@@ -116,16 +116,35 @@ describe('禁用按钮的可见前置条件', () => {
         onKChange={() => undefined}
       />,
     );
-    // 目标压成一行分段控件：三个口径在，选中项的解释与范围说明常驻
-    expect(screen.getByText('本次目标')).toBeTruthy();
+    // 目标已收进底栏：下拉里三个口径，选中项的解释常驻，范围说明挂在标签 title 上
+    const goalLabel = screen.getByText('目标');
+    expect(goalLabel.getAttribute('title')).toContain('不锁时长');
     expect(screen.getByText('拉新')).toBeTruthy();
-    expect(screen.getByText('追更')).toBeTruthy();
-    expect(screen.getByText('留存')).toBeTruthy();
     expect(screen.getByText('只打一个最强冲突，结尾停在证据')).toBeTruthy();
-    expect(screen.getByText('只锁任务/素材范围/结尾，不锁时长')).toBeTruthy();
     expect(screen.queryByText('60 秒')).toBeNull();
     expect(screen.queryByText('3–5 分钟')).toBeNull();
     expect(screen.queryByText('合集')).toBeNull();
+  });
+
+  it('ModePicker：全选一次把条数抬到 3，之后仍可手改', () => {
+    const onSelectAll = vi.fn();
+    const onKChange = vi.fn();
+    render(
+      <ModePicker
+        batch={idleBatch}
+        modes={['full_narration']}
+        k={1}
+        promoTask="pull_new"
+        onPromoTaskChange={() => undefined}
+        onGenerate={() => undefined}
+        onToggleMode={() => undefined}
+        onSelectAll={onSelectAll}
+        onKChange={onKChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /全\s*选/ }));
+    expect(onSelectAll).toHaveBeenCalledTimes(1);
+    expect(onKChange).toHaveBeenCalledWith(3);
   });
 
   it('PlanPickList：把默认推荐全部取消 → 开始出片禁用并说明缺什么', async () => {

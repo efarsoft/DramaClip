@@ -1,5 +1,5 @@
 /** 阶段·选模式（规格 §6 的 ③）：选模式、定每个模式出几条，发起规划并显示进度。 */
-import { Alert, Button, Card, Segmented, Select, Tag } from 'antd';
+import { Alert, Button, Card, Select, Tag } from 'antd';
 import { PageSection } from '../../components/layout/PageKit';
 import type { ModeRecommendation, NarrationMode, PromoTask } from '@dramaclip/protocol';
 import { MODE_INFO, modeLabel } from '../../components/modeMeta';
@@ -53,19 +53,19 @@ export function ModePicker({
       {recommendation !== null && recommendation.modes.length > 0 && (
         <RecommendationLine recommendation={recommendation} recLoading={recLoading} onReroll={onReroll} />
       )}
-      <PromoTaskPicker
-        task={promoTask}
-        disabled={batch.planning}
-        onChange={onPromoTaskChange}
-      />
       <ModeGrid modes={modes} onToggleMode={onToggleMode} llmConfigured={llmConfigured} />
       <PlanToolbar
         batch={batch}
         modes={modes}
         k={k}
         promoTask={promoTask}
-        onSelectAll={onSelectAll}
+        onSelectAll={() => {
+          onSelectAll();
+          // 全选 = 9 个模式一起出：条数默认抬到 3，省得用户再点一次；抬完仍可手动改
+          onKChange(3);
+        }}
         onKChange={onKChange}
+        onPromoTaskChange={onPromoTaskChange}
         onGenerate={onGenerate}
       />
       {batch.error !== '' && (
@@ -88,51 +88,6 @@ export function ModePicker({
         />
       )}
     </PageSection>
-  );
-}
-
-/**
- * 叙事任务选择：一行分段控件 + 一行口径说明，取代原来的三张大卡。
- *
- * 2026-12-04 调整：三张同权重大卡和模式网格并排时，视觉上像 10 个平级选项，
- * 用户读不出「目标」和「模式」是两层决策。改成「本次目标 [拉新|追更|留存]」，
- * 选中项的差异跟在右侧，范围说明收成一行脚注；模式网格才是这一节的主角。
- */
-function PromoTaskPicker({
-  task,
-  disabled,
-  onChange,
-}: {
-  task: PromoTask;
-  disabled: boolean;
-  onChange: (task: PromoTask) => void;
-}): React.ReactElement {
-  // 缺省口径 = 拉新：与页面初始值、服务端默认值同一条
-  const currentHint =
-    PROMO_TASK_OPTIONS.find((item) => item.value === task)?.hint ?? '只打一个最强冲突，结尾停在证据';
-  return (
-    <div style={{ marginBottom: tokens.spaceMd }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-          本次目标
-        </span>
-        <Segmented
-          size="small"
-          disabled={disabled}
-          value={task}
-          onChange={(value) => {
-            onChange(value);
-          }}
-          options={PROMO_TASK_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
-        />
-        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary, minWidth: 0 }}>
-          {currentHint}
-        </span>
-      </div>
-      <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary, marginTop: tokens.spaceXs }}>
-        只锁任务/素材范围/结尾，不锁时长
-      </div>
-    </div>
   );
 }
 
@@ -172,6 +127,7 @@ function PlanToolbar({
   promoTask,
   onSelectAll,
   onKChange,
+  onPromoTaskChange,
   onGenerate,
 }: {
   batch: PlanBatch;
@@ -180,12 +136,34 @@ function PlanToolbar({
   promoTask: PromoTask;
   onSelectAll: () => void;
   onKChange: (k: number) => void;
+  onPromoTaskChange: (task: PromoTask) => void;
   onGenerate: (modes: NarrationMode[], k: number, promoTask: PromoTask) => void;
 }) {
+  const taskHint = PROMO_TASK_OPTIONS.find((item) => item.value === promoTask)?.hint ?? '';
+  const metaStyle = {
+    fontSize: tokens.text.meta.size,
+    lineHeight: tokens.text.meta.leading,
+    color: tokens.textTertiary,
+  } as const;
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', marginTop: tokens.spaceLg, gap: tokens.spaceMd, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
+      <div style={{ display: 'flex', alignItems: 'center', marginTop: tokens.spaceLg, gap: tokens.spaceSm, flexWrap: 'wrap' }}>
+        {/* 目标收进底栏：和「出几条」同属生成前的规格，不再和模式网格争视觉权重 */}
+        <span title="只锁任务/素材范围/结尾，不锁时长" style={metaStyle}>
+          目标
+        </span>
+        <Select<PromoTask>
+          size="small"
+          style={{ width: 84 }}
+          disabled={batch.planning}
+          value={promoTask}
+          onChange={(value) => {
+            onPromoTaskChange(value);
+          }}
+          options={PROMO_TASK_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
+        />
+        <span style={{ ...metaStyle, minWidth: 0 }}>{taskHint}</span>
+        <span style={{ ...metaStyle, marginLeft: tokens.spaceMd }}>
           已选 {String(modes.length)} / {String(MODE_INFO.length)} 个模式
         </span>
         {modes.length === 0 && (
@@ -193,10 +171,10 @@ function PlanToolbar({
             先勾选至少一个模式
           </span>
         )}
-        <Button size="small" disabled={batch.planning} onClick={onSelectAll}>
+        <Button size="small" disabled={batch.planning || modes.length === MODE_INFO.length} onClick={onSelectAll}>
           全选
         </Button>
-        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary, marginLeft: tokens.spaceMd }}>每个模式</span>
+        <span style={{ ...metaStyle, marginLeft: tokens.spaceSm }}>每个模式</span>
         <Select
           size="small"
           style={{ width: 92 }}
