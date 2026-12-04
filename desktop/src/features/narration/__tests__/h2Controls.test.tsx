@@ -116,7 +116,11 @@ describe('禁用按钮的可见前置条件', () => {
         onKChange={() => undefined}
       />,
     );
-    expect(screen.getByText('这条片要干什么')).toBeTruthy();
+    // 目标压成一行分段控件：三个口径在，选中项的解释与范围说明常驻
+    expect(screen.getByText('本次目标')).toBeTruthy();
+    expect(screen.getByText('拉新')).toBeTruthy();
+    expect(screen.getByText('追更')).toBeTruthy();
+    expect(screen.getByText('留存')).toBeTruthy();
     expect(screen.getByText('只打一个最强冲突，结尾停在证据')).toBeTruthy();
     expect(screen.getByText('只锁任务/素材范围/结尾，不锁时长')).toBeTruthy();
     expect(screen.queryByText('60 秒')).toBeNull();

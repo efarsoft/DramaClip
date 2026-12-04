@@ -1,5 +1,5 @@
 /** 阶段·选模式（规格 §6 的 ③）：选模式、定每个模式出几条，发起规划并显示进度。 */
-import { Alert, Button, Card, Select, Tag } from 'antd';
+import { Alert, Button, Card, Segmented, Select, Tag } from 'antd';
 import { PageSection } from '../../components/layout/PageKit';
 import type { ModeRecommendation, NarrationMode, PromoTask } from '@dramaclip/protocol';
 import { MODE_INFO, modeLabel } from '../../components/modeMeta';
@@ -91,7 +91,13 @@ export function ModePicker({
   );
 }
 
-/** 叙事任务选择：三张并列的任务卡直接说清拉新/追更/留存，不再藏在下拉框里。 */
+/**
+ * 叙事任务选择：一行分段控件 + 一行口径说明，取代原来的三张大卡。
+ *
+ * 2026-12-04 调整：三张同权重大卡和模式网格并排时，视觉上像 10 个平级选项，
+ * 用户读不出「目标」和「模式」是两层决策。改成「本次目标 [拉新|追更|留存]」，
+ * 选中项的差异跟在右侧，范围说明收成一行脚注；模式网格才是这一节的主角。
+ */
 function PromoTaskPicker({
   task,
   disabled,
@@ -101,60 +107,30 @@ function PromoTaskPicker({
   disabled: boolean;
   onChange: (task: PromoTask) => void;
 }): React.ReactElement {
+  // 缺省口径 = 拉新：与页面初始值、服务端默认值同一条
+  const currentHint =
+    PROMO_TASK_OPTIONS.find((item) => item.value === task)?.hint ?? '只打一个最强冲突，结尾停在证据';
   return (
     <div style={{ marginBottom: tokens.spaceMd }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, marginBottom: tokens.spaceXs, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
         <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-          这条片要干什么
+          本次目标
         </span>
-        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-          只锁任务/素材范围/结尾，不锁时长
+        <Segmented
+          size="small"
+          disabled={disabled}
+          value={task}
+          onChange={(value) => {
+            onChange(value);
+          }}
+          options={PROMO_TASK_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
+        />
+        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary, minWidth: 0 }}>
+          {currentHint}
         </span>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: tokens.spaceSm }}>
-        {PROMO_TASK_OPTIONS.map((item) => {
-          const active = item.value === task;
-          return (
-            <button
-              key={item.value}
-              type="button"
-              aria-pressed={active}
-              disabled={disabled}
-              onClick={() => {
-                onChange(item.value);
-              }}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-start',
-                gap: tokens.spaceXs,
-                padding: `${tokens.spaceSm} ${tokens.spaceMd}`,
-                borderRadius: tokens.radiusControl,
-                border: `1px solid ${active ? tokens.colorPrimary : tokens.border}`,
-                background: active ? tokens.accentSoft : tokens.bgContainer,
-                color: 'inherit',
-                font: 'inherit',
-                textAlign: 'left',
-                cursor: disabled ? 'not-allowed' : 'pointer',
-                opacity: disabled ? 0.55 : 1,
-              }}
-            >
-              <span
-                style={{
-                  fontSize: tokens.text.body.size,
-                  lineHeight: tokens.text.body.leading,
-                  fontWeight: 600,
-                  color: active ? tokens.colorPrimary : tokens.textPrimary,
-                }}
-              >
-                {item.label}
-              </span>
-              <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-                {item.hint}
-              </span>
-            </button>
-          );
-        })}
+      <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary, marginTop: tokens.spaceXs }}>
+        只锁任务/素材范围/结尾，不锁时长
       </div>
     </div>
   );
