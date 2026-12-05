@@ -21,7 +21,7 @@ from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis.runtime import AnalysisRuntime
 from dramaclip.engines.tts.engines import indextts2
-from dramaclip.infra import config, gpu, jobs, metrics, paths, secrets
+from dramaclip.infra import config, device_profile, gpu, jobs, metrics, paths, secrets
 from dramaclip.infra import logging as logging_setup
 from dramaclip.infra.model_manager import cuda_runtime, registry
 from dramaclip.infra.storage import backup, db
@@ -92,7 +92,6 @@ EXPLICIT_LIGHT_QUERIES = frozenset(
         "settings.get",
         "subtitle.list_presets",
         "subtitle.safe_zone",
-        "system.health",
         "system.ping",
     }
 )
@@ -184,6 +183,10 @@ def _start_warmers(
         daemon=True,
     ).start()
     gpu.prefetch()  # GPU 探测慢（nvidia-smi），启动即后台预热，health 不阻塞
+    # torch 探针同理（import torch + 一次真算，真机 4.5s）：health 首开与后续分析都命中缓存
+    threading.Thread(
+        target=device_profile.prefetch, name="torch-warm", daemon=True
+    ).start()
     # 模型库状态/体积缓存预热（同 gpu.prefetch 模式）：placement 树首触扫描在冷盘
     # 环境是十秒级（真机 2026-10-19），不预热则引擎中心首开必等一次
     threading.Thread(

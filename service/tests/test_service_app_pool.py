@@ -17,6 +17,10 @@ from dramaclip.service_app import EXPLICIT_LIGHT_QUERIES, _is_light_query
 WRITE_OR_HEAVY = frozenset(
     {
         "system.shutdown",
+        # 聚合入口：GPU 快照 + device_profile（dev 态探针要 import torch 并真算一次，
+        # 真机冷启 4.5s）+ ffmpeg 版本子进程。留在只读小池会把 3 个工人占住，
+        # project.list 跟着排队（2026-12-05 实锤启动期 0.8s 排队警告）。
+        "system.health",
         "project.create",
         "project.delete",
         "project.rename",
@@ -106,7 +110,6 @@ def test_job_and_status_queries_are_light() -> None:
     assert _is_light_query("analysis.status")
     assert _is_light_query("export.get")
     assert _is_light_query("system.ping")
-    assert _is_light_query("system.health")
 
 
 def test_write_methods_never_route_to_read_lane() -> None:

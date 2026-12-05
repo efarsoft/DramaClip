@@ -11,6 +11,7 @@ fp16 估算 6/8/16GB，首跑以 verify 为准）。
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 # cuda_runtime 钉 cu12：CUDA 12.x 官方矩阵的 Windows 最低驱动（551.61，取整 551）
@@ -515,3 +516,14 @@ def profile(
         "driver_guidance": driver_guidance,
         "recommendation": recommendation,
     }
+
+
+def prefetch() -> None:
+    """启动预热：torch 探针（import torch + 一次真算）在一台机器上实测 4.5s。
+
+    system.health 的档位结论要它，dev 态分析也要它。以前这 4.5s 全压在第一次
+    ``system.health`` 上（真机 2026-12-05 实测 5.3s 的慢查询，还顺手把只读小池
+    排满）。启动时后台先付一次，界面首开与后来的分析都直接命中进程内缓存。
+    """
+    with contextlib.suppress(Exception):
+        _service_torch_state()
