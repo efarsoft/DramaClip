@@ -23,7 +23,6 @@ from typing import Any
 from dramaclip.engines.music.generator import GenerateRequest
 from dramaclip.infra import compute
 from dramaclip.infra.model_manager import music_runtime, worker_bridge
-from dramaclip.infra.paths import resolve_data_dir
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,9 +63,9 @@ def _worker_module() -> Any:
     return module
 
 
-def _ensure_checkpoints_view(models_dir: Path) -> Path:
+def _ensure_checkpoints_view(models_dir: Path, data_dir: Path) -> Path:
     """建/复用注册名 junction 视图，返回 checkpoints 根（worker config 消费）。"""
-    root = resolve_data_dir() / "runtimes" / "acestep-checkpoints"
+    root = data_dir / "runtimes" / "acestep-checkpoints"
     root.mkdir(parents=True, exist_ok=True)
     for name, rel in _VIEW.items():
         target = models_dir / rel
@@ -91,8 +90,15 @@ class AceStepEngine:
 
     is_cloud = False
 
-    def __init__(self, models_dir: Path, device: str = "auto") -> None:
+    def __init__(
+        self,
+        models_dir: Path,
+        device: str = "auto",
+        *,
+        data_dir: Path | None = None,
+    ) -> None:
         self._models_dir = models_dir
+        self._data_dir = data_dir or models_dir.parent
         self._device = compute.normalize_requested(device)
         self._worker: worker_bridge.VenvWorker | None = None
         self._hello: dict[str, Any] | None = None
@@ -104,7 +110,7 @@ class AceStepEngine:
         return "acestep"
 
     def is_available(self) -> tuple[bool, str]:
-        if not _acestep_importable() and not music_runtime.installed(resolve_data_dir()):
+        if not _acestep_importable() and not music_runtime.installed(self._data_dir):
             return False, "未装配乐运行环境（引擎页「配乐 BGM · 安装运行环境」）"
         for name, files in _REQUIRED_FILES.items():
             base = self._models_dir / _VIEW[name]
@@ -142,7 +148,9 @@ class AceStepEngine:
         with self._lock:
             if self._inproc_ctx is None:
                 self._inproc_ctx = module.setup({
-                    "checkpoints": str(_ensure_checkpoints_view(self._models_dir)),
+                    "checkpoints": str(
+                        _ensure_checkpoints_view(self._models_dir, self._data_dir)
+                    ),
                     "device": self._device,
                 })
             produced: dict[str, Any] = module.generate_one(self._inproc_ctx, kwargs)
@@ -164,7 +172,9 @@ class AceStepEngine:
         self._worker = worker_bridge.spawn_venv_worker(
             Path(acestep_worker.__file__),
             {
-                "checkpoints": str(_ensure_checkpoints_view(self._models_dir)),
+                "checkpoints": str(
+                    _ensure_checkpoints_view(self._models_dir, self._data_dir)
+                ),
                 "device": self._device,
             },
         )

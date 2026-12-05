@@ -290,9 +290,13 @@
 
 ### R3-2 · P2-5：BGM 中段取消与 data_dir 真值
 
-- [ ] BGM 合成/转码中段接入取消，或在不可取消时明确回执。
-- [ ] `bgm_runtime_status()` 使用 context.data_dir，消除全局目录第二真相源。
-- [ ] 两个 data_dir 的曲库互不串；取消状态统一为 cancelled。
+**状态：** 已完成（2026-12-05）。BGM 合成明确取消回执，转码可立即中止；曲库与运行时路径统一跟随 `context.data_dir`。
+
+- [x] BGM 合成/转码中段接入取消，或在不可取消时明确回执。
+- [x] `bgm_runtime_status()` 使用 context.data_dir，消除全局目录第二真相源。
+- [x] 两个 data_dir 的曲库互不串；取消状态统一为 cancelled。
+
+验收证据：单曲合成前明确记录“本曲结束后生效；转码阶段可立即中止”，合成返回后立即检查取消，不再转码或入库；ffmpeg 转码改为 `Popen + communicate(timeout)` 轮询，取消时 terminate/kill 并清除 wav/半截 ogg。`bgm.runtime_status` 与 ACE-Step 安装态/checkpoint junction 均使用注入的 `context.data_dir`。新增合成后取消、转码中段杀进程与半成品清理、runtime status 目录真值、ACE-Step 目录注入、双 data_dir 重扫隔离回归；BGM 专项 58 项通过，Ruff/Mypy/差异检查通过，`npm run test:core` 7/7 全绿。
 
 ### R3-3 · P1-15：OCR/融合长集资源预算
 

@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import sqlite3
+import subprocess
+import threading
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -105,7 +107,6 @@ def fake_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     from dramaclip.infra import paths
 
     monkeypatch.setattr(paths, "resolve_data_dir", lambda: tmp_path)
-    monkeypatch.setattr(bgm_api, "resolve_data_dir", lambda: tmp_path)
     return tmp_path
 
 
@@ -348,6 +349,162 @@ def test_library_groups_cover_five_emotions(
     triumph = next(g for g in result["groups"] if g["emotion"] == "triumph")
     assert triumph["count"] == 1 and triumph["total_s"] == 120.0
     assert result["tracks"][0]["bpm"] == 100.0
+
+
+def test_runtime_status_uses_context_data_dir(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.infra.model_manager import music_runtime
+
+    seen: list[Path] = []
+
+    def status(data_dir: Path) -> dict[str, Any]:
+        seen.append(data_dir)
+        return {"installed": False, "dir": str(data_dir), "torch_variant": "unknown"}
+
+    monkeypatch.setattr(music_runtime, "status", status)
+    context = _context(memory_db, tmp_path, FakeEngine())
+    context.data_dir = tmp_path / "custom-data"
+    router = _router(memory_db)
+    bgm_api.register(router, context)
+
+    result = router.dispatch(RpcRequest(id=1, method="bgm.runtime_status", params={})).result
+
+    assert seen == [context.data_dir]
+    assert result["dir"] == str(context.data_dir)
+
+
+def test_acestep_engine_uses_injected_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.engines.music import engine as music_engine
+
+    seen: list[Path] = []
+    monkeypatch.setattr(music_engine, "_acestep_importable", lambda: False)
+    monkeypatch.setattr(
+        music_engine.music_runtime,
+        "installed",
+        lambda data_dir: seen.append(data_dir) or False,
+    )
+    engine = music_engine.AceStepEngine(
+        tmp_path / "models", data_dir=tmp_path / "custom-data"
+    )
+
+    available, _reason = engine.is_available()
+
+    assert available is False
+    assert seen == [tmp_path / "custom-data"]
+
+
+def test_bgm_dirs_are_context_scoped(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    first = _context(memory_db, tmp_path / "first", FakeEngine())
+    second = _context(memory_db, tmp_path / "second", FakeEngine())
+
+    assert bgm_api._bgm_dir(first) == tmp_path / "first" / "bgm"
+    assert bgm_api._bgm_dir(second) == tmp_path / "second" / "bgm"
+
+
+def test_rescan_does_not_cross_data_dirs(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    first = _context(memory_db, tmp_path / "first", FakeEngine())
+    second = _context(memory_db, tmp_path / "second", FakeEngine())
+    folder = first.data_dir / "bgm" / "default"
+    folder.mkdir(parents=True)
+    track = folder / "default_01.wav"
+    with wave.open(str(track), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(8000)
+        handle.writeframes(b"\x00\x00" * 8000)
+
+    first_router = _router(memory_db)
+    second_router = _router(memory_db)
+    bgm_api.register(first_router, first)
+    bgm_api.register(second_router, second)
+
+    first_result = first_router.dispatch(
+        RpcRequest(id=1, method="bgm.rescan", params={})
+    ).result
+    second_result = second_router.dispatch(
+        RpcRequest(id=2, method="bgm.rescan", params={})
+    ).result
+
+    assert first_result["tracks"] == 1
+    assert second_result["tracks"] == 0
+    assert [row["file_path"] for row in bgm_repo.list_all(memory_db)] == [str(track)]
+
+
+def test_cancel_during_synth_lands_cancelled_and_skips_library(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cancel = threading.Event()
+
+    class CancelDuringSynth(FakeEngine):
+        def synthesize(self, request: Any, out_dir: Path) -> Path:
+            cancel.set()
+            return super().synthesize(request, out_dir)
+
+    engine = CancelDuringSynth()
+    monkeypatch.setattr(bgm_api, "_engine", lambda _ctx: engine)
+    context = _context(memory_db, tmp_path, engine)
+    job_id = context.job_store.create("bgm_generate", ref_id="suspense")
+    context.job_store.mark_running(job_id)
+    context.cancel_events[job_id] = cancel
+
+    bgm_api._generate_worker(context, job_id, {"emotions": ["suspense"]})
+
+    assert context.job_store.jobs[job_id]["status"] == "cancelled"
+    assert bgm_repo.list_all(memory_db) == []
+    assert any("本曲结束后生效" in str(m["params"]["message"]) for m in context.sent)
+
+
+def test_cancel_during_transcode_kills_process_and_cleans_partial(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cancel = threading.Event()
+
+    class HungFfmpeg:
+        def __init__(self) -> None:
+            self.killed = False
+            self.calls = 0
+            self.returncode = 0
+
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            self.calls += 1
+            if self.calls == 1:
+                cancel.set()
+                raise subprocess.TimeoutExpired("ffmpeg", timeout or 0)
+            return "", ""
+
+        def poll(self) -> int | None:
+            return 0 if self.killed else None
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def terminate(self) -> None:
+            self.killed = True
+
+        def kill(self) -> None:
+            self.killed = True
+
+    proc = HungFfmpeg()
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: proc)
+    context = _context(memory_db, tmp_path, FakeEngine())
+    wav = tmp_path / "source.wav"
+    wav.write_bytes(b"wav")
+
+    with pytest.raises(bgm_api.BgmCancelled, match="取消"):
+        bgm_api._transcode_to_library(
+            context, wav, "suspense", "acestep_suspense_", cancel
+        )
+
+    assert proc.killed
+    assert not wav.exists()
+    assert not list((tmp_path / "bgm" / "suspense").glob("*.ogg"))
 
 
 def test_generate_cancelled_lands_cancelled_not_failed(

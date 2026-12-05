@@ -8,6 +8,7 @@ upsert 进 bgm_tracks——导出选曲链（selector/_pick_bgm_track）零改�
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,6 @@ from dramaclip.engines.music import generator as music_generator
 from dramaclip.engines.music.cloud import FunMusicEngine
 from dramaclip.engines.music.engine import AceStepEngine
 from dramaclip.infra.ffmpeg.binaries import resolve_ffmpeg
-from dramaclip.infra.paths import resolve_data_dir
 from dramaclip.infra.storage.repos import bgm as bgm_repo
 
 _LICENSE = "MIT·本地生成"
@@ -27,6 +27,10 @@ _CLOUD_LICENSE = "Fun-Music·云端生成"
 _CLOUD_ATTRIBUTION = "阿里百炼 Fun-Music"
 _CLOUD_SOURCE_URL = "https://help.aliyun.com/zh/model-studio/fun-music"
 _EMOTIONS = ("default", "anger", "triumph", "suspense", "sadness")
+
+
+class BgmCancelled(RuntimeError):
+    """BGM 生成/转码在可中断边界收到取消。"""
 
 
 def _bgm_dir(context: Any) -> Path:
@@ -48,7 +52,7 @@ def _engine(context: Any) -> AceStepEngine | FunMusicEngine:
             model=str(context.settings.get("bgm.model", "")),
             base_url=str(context.settings.get("bgm.base_url", "")),
         )
-    return AceStepEngine(context.data_dir / "models")
+    return AceStepEngine(context.data_dir / "models", data_dir=context.data_dir)
 
 
 def _next_index(directory: Path, prefix: str) -> int:
@@ -67,14 +71,23 @@ def _next_index(directory: Path, prefix: str) -> int:
 
 
 def _transcode_to_library(
-    context: Any, wav_path: Path, emotion: str, prefix: str
+    context: Any,
+    wav_path: Path,
+    emotion: str,
+    prefix: str,
+    cancel: threading.Event | None = None,
 ) -> tuple[Path, float, float | None]:
     """音频 → ogg 落曲库情绪子目录，返回 (落位, 时长, bpm)。源文件转完即删。"""
     directory = _bgm_dir(context) / emotion
     directory.mkdir(parents=True, exist_ok=True)
     index = _next_index(directory, prefix)
     dest = directory / f"{prefix}{index:02d}.ogg"
-    result = subprocess_run_ffmpeg(wav_path, dest)
+    try:
+        result = subprocess_run_ffmpeg(wav_path, dest, cancel)
+    except BgmCancelled:
+        dest.unlink(missing_ok=True)
+        wav_path.unlink(missing_ok=True)
+        raise
     if not dest.is_file() or dest.stat().st_size == 0:
         # 半截 ogg 不许留在曲库目录：重扫会跳过但试听会 403/静音，当场清掉
         dest.unlink(missing_ok=True)
@@ -85,19 +98,49 @@ def _transcode_to_library(
     return dest, duration, bpm
 
 
-def subprocess_run_ffmpeg(wav_path: Path, dest: Path) -> str:
-    """wav→ogg 转码（q6 质量档，48kHz 单声道降混交给 amix 阶段——床混音只取一路）。"""
+def subprocess_run_ffmpeg(
+    wav_path: Path, dest: Path, cancel: threading.Event | None = None
+) -> str:
+    """wav→ogg 转码；取消时杀进程并清半成品，返回非零退出诊断。"""
     import subprocess
 
-    result = subprocess.run(  # noqa: S603 - 固定二进制受控参数
+    if cancel is not None and cancel.is_set():
+        raise BgmCancelled("BGM 转码已取消")
+    proc = subprocess.Popen(  # noqa: S603 - 固定二进制受控参数
         [
             resolve_ffmpeg(), "-y", "-i", str(wav_path),
             "-c:a", "libvorbis", "-q:a", "6", str(dest),
         ],
         # ffmpeg 写的是 UTF-8：显式解码，不跟着系统 locale（中文 Windows=GBK）走
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    return (result.stderr or "")[-300:] if result.returncode != 0 else ""
+    try:
+        while True:
+            if cancel is not None and cancel.is_set():
+                with contextlib.suppress(OSError):
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    with contextlib.suppress(OSError):
+                        proc.kill()
+                    proc.wait(timeout=1)
+                raise BgmCancelled("BGM 转码已取消")
+            try:
+                _stdout, stderr = proc.communicate(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.kill()
+    return (stderr or "")[-300:] if proc.returncode != 0 else ""
 
 
 def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None:
@@ -114,16 +157,17 @@ def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None
     total = len(emotions) * per_emotion
     done = 0
     failures: list[str] = []
+    cancel = context.cancel_events.get(job_id, threading.Event())
     try:
         # 取消检查提到引擎构造之前：已取消的任务不该再加载 18GB 权重才退出
-        if context.cancel_events.get(job_id, threading.Event()).is_set():
+        if cancel.is_set():
             context.job_store.mark_cancelled(job_id)
             context.cancel_events.pop(job_id, None)
             return
         for emotion in emotions:
             request = music_generator.build_request(emotion, duration_s, caption)
             for _ in range(per_emotion):
-                if context.cancel_events.get(job_id, threading.Event()).is_set():
+                if cancel.is_set():
                     # 取消落 cancelled 不落 failed：失败账留给真失败——终态语义
                     # 与 jobs/analysis 域一致（P2-5 取消回执统一）
                     context.job_store.mark_cancelled(job_id)
@@ -132,9 +176,21 @@ def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None
                 try:
                     work = context.work_dir / "bgm-gen"
                     work.mkdir(parents=True, exist_ok=True)
+                    context.notifier.log(
+                        "info",
+                        "BGM 单曲合成不可中断，取消将在本曲结束后生效；转码阶段可立即中止",
+                    )
                     wav = engine.synthesize(request, work)
+                    if cancel.is_set():
+                        wav.unlink(missing_ok=True)
+                        raise BgmCancelled("BGM 合成已取消")
                     prefix = f"{'funmusic' if cloud else 'acestep'}_{emotion}_"
-                    dest, duration, bpm = _transcode_to_library(context, wav, emotion, prefix)
+                    dest, duration, bpm = _transcode_to_library(
+                        context, wav, emotion, prefix, cancel
+                    )
+                    if cancel.is_set():
+                        dest.unlink(missing_ok=True)
+                        raise BgmCancelled("BGM 转码已取消")
                     bgm_repo.upsert_track(
                         context.conn,
                         file_path=str(dest),
@@ -150,7 +206,15 @@ def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None
                         f"BGM 生成入库：{dest.name}（{emotion}，{duration:.0f}s，"
                         f"bpm {bpm if bpm is not None else '—'}）",
                     )
+                except BgmCancelled:
+                    context.job_store.mark_cancelled(job_id)
+                    context.notifier.log("info", "BGM 生成已取消")
+                    return
                 except Exception as exc:  # noqa: BLE001 - 单首失败留痕继续
+                    if cancel.is_set():
+                        context.job_store.mark_cancelled(job_id)
+                        context.notifier.log("info", "BGM 生成已取消")
+                        return
                     failures.append(f"{emotion}: {type(exc).__name__}: {exc}")
                     context.notifier.log("warn", f"BGM 生成失败（{emotion}）：{exc}")
                 done += 1
@@ -169,9 +233,16 @@ def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None
             if failures:
                 context.notifier.log("warn", f"BGM 生成部分失败（{len(failures)}/{done}）")
             context.job_store.mark_completed(job_id)
+    except BgmCancelled:
+        context.job_store.mark_cancelled(job_id)
+        context.notifier.log("info", "BGM 生成已取消")
     except Exception as exc:  # noqa: BLE001 - 任务体任何意外都必须落终态，不留 running
-        context.job_store.mark_failed(job_id, f"BGM 生成任务失败: {exc}")
-        context.notifier.log("error", f"BGM 生成任务失败: {exc}")
+        if cancel.is_set():
+            context.job_store.mark_cancelled(job_id)
+            context.notifier.log("info", "BGM 生成已取消")
+        else:
+            context.job_store.mark_failed(job_id, f"BGM 生成任务失败: {exc}")
+            context.notifier.log("error", f"BGM 生成任务失败: {exc}")
     finally:
         context.cancel_events.pop(job_id, None)
 
@@ -258,7 +329,7 @@ def register(router: Any, context: Any) -> None:
     def bgm_runtime_status(_params: dict[str, Any]) -> dict[str, Any]:
         from dramaclip.infra.model_manager import music_runtime
 
-        return music_runtime.status(resolve_data_dir())
+        return music_runtime.status(context.data_dir)
 
     router.register("bgm.generate", bgm_generate)
     router.register("bgm.rescan", bgm_rescan)
