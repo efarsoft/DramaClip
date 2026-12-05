@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -54,6 +55,26 @@ def trace_context(**fields: Any) -> Iterator[None]:
 def current_trace_id() -> str:
     """当前业务动作的 trace_id；不在 `trace_context` 内返回空串。"""
     return str((_HEADER.get() or {}).get("trace_id") or "")
+
+
+def _filename_part(value: Any, default: str) -> str:
+    text = str(value or "").strip()
+    text = re.sub(r"[^\w.-]+", "_", text, flags=re.UNICODE).strip("._-")
+    return (text or default)[:48]
+
+
+def trace_filename(prefix: str, *, round_index: int) -> str:
+    """按当前业务身份生成 trace 文件名；无 trace_id 时用随机后缀保证唯一。"""
+    header = _HEADER.get() or {}
+    parts = [
+        _filename_part(prefix, "trace"),
+        _filename_part(header.get("job_id"), "job"),
+        _filename_part(header.get("angle"), "angle"),
+        _filename_part(header.get("variant_index"), "0"),
+        f"r{int(round_index)}",
+        _filename_part(header.get("trace_id"), uuid.uuid4().hex[:12]),
+    ]
+    return "_".join(parts) + ".json"
 
 
 def set_prompt_key(key: str) -> None:

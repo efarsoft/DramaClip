@@ -13,9 +13,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from dramaclip.api.context import AppContext, llm_trace_dir
+from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import (
     angles,
     casting,
@@ -51,7 +51,6 @@ from dramaclip.engines.semantic.models import ConflictScore, HighlightSegment
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
-from dramaclip.transport import notify as notify_mod
 
 # 真名映射（v0.2.5 2.2）：project.settings 单键（JSON 串，角色标签→真名）。
 # 存放裁决=强项目归属数据挂 projects.settings（migration 028 热词同款先例：
@@ -325,8 +324,8 @@ def _retell_gate(
 
     裁判读的文本=旁白全文+原声窗台词摘录（context 可得时）：cross/对谈等
     模式剧情大量由原声对白承载，只听旁白必然误报 jump/人物记混，卡点定位
-    失真（2026-11-04 审查 #2）。trace 按轮次落盘 retell_N.json——重写循环
-    的改前/改后对比证据不再被第二轮覆盖（#3）。
+    失真（2026-11-04 审查 #2）。trace 按 job/angle/variant/round/trace_id 命名，
+    重写循环的改前/改后对比证据不会互相覆盖（#3）。
     返回 RetellReport 供重写循环取卡点；关闭/跳过/失败返回 None——retell 走
     真实 LLM 客户端，桩覆盖不到就别让它等（如测试桩环境）。
     """
@@ -348,12 +347,9 @@ def _retell_gate(
         notifier.log("warning", f"复述测试跳过：{str(exc)[:120]}")
         return None
     if trace_dir is not None:
-        # P1-8：trace 名必须唯一——固定 retell_N.json 在两个并发任务间互覆审计
-        # 证据；按作业上下文取名，旁路调用退随机 hex。
-        stamp = notify_mod.current_job_id() or uuid4().hex[:8]
-        trace_dir.mkdir(parents=True, exist_ok=True)
-        (trace_dir / f"retell_{round_index}_{stamp}.json").write_text(
-            json.dumps(report.to_json(), ensure_ascii=False, indent=1), encoding="utf-8"
+        llm_trace.dump_trace(
+            trace_dir / llm_trace.trace_filename("retell", round_index=round_index),
+            report.to_json(),
         )
     notifier.log(
         "info" if report.passed else "warning",

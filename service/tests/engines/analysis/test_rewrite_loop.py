@@ -7,11 +7,14 @@ gate/write_plan_copy 的 setattr 都打在 flows.narration 上（调用发生的
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from dramaclip.engines import llm_trace
 from dramaclip.engines.narration.models import (
     NarrationText,
     PlanData,
@@ -133,12 +136,17 @@ def test_gate_returns_report_and_writes_trace(tmp_path, monkeypatch):
     monkeypatch.setattr(retell_mod, "retell_check", fake_retell)
     monkeypatch.setattr(llm_client_mod, "client_for", lambda _settings: _Client())
 
-    report = narration_plans._retell_gate(
-        _plan("文本"), {"narration.retell_check": "1"}, tmp_path, _FakeNotifier()
-    )
+    with llm_trace.trace_context(
+        job_id="job-a",
+        angle="逆袭",
+        variant_index=3,
+        trace_id="trace-a",
+    ):
+        report = narration_plans._retell_gate(
+            _plan("文本"), {"narration.retell_check": "1"}, tmp_path, _FakeNotifier()
+        )
     assert report is not None and report.passed is False
-    # P1-8 后名带唯一后缀，glob 取
-    saved_path = next(tmp_path.glob("retell_1*.json"))
+    saved_path = tmp_path / "retell_job-a_逆袭_3_r1_trace-a.json"
     saved = json.loads(saved_path.read_text(encoding="utf-8"))
     assert saved["confusions"][0]["note"] == "没听懂"
 
@@ -269,17 +277,10 @@ def test_rewrite_loop_keeps_original_when_rewrite_worse(tmp_path, monkeypatch):
 def test_retell_trace_names_stay_unique_without_trace_id(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """P1-8：trace 名必须唯一——固定 retell_N.json 在并发任务间互覆审计证据。
-
-    两个「任务」先后各写一份 retell_1：固定名会让第二份覆盖第一份；按作业
-    上下文取名后两份共存。无作业上下文（旁路调用）退随机 hex，照样不撞名。
-    """
-    import json as _json
-
+    """无 trace_context 的旁路调用也必须生成不同文件并能回读。"""
     import dramaclip.engines.semantic.llm_client as llm_client_mod
     from dramaclip.engines.narration import retell as retell_mod
     from dramaclip.flows import narration as narration_plans
-    from dramaclip.transport import notify as notify_mod
 
     def fake_retell(text, client, *, audio_context=""):
         return RetellReport(retell="复述", confusions=[{"note": "没听懂"}], passed=False)
@@ -292,17 +293,59 @@ def test_retell_trace_names_stay_unique_without_trace_id(
     monkeypatch.setattr(llm_client_mod, "client_for", lambda _settings: _Client())
 
     settings = {"narration.retell_check": "1"}
-    for job_id in ("job-a", "job-b"):
-        token = notify_mod._JOB_ID.set(job_id)
-        try:
+    for _ in range(2):
+        narration_plans._retell_gate(
+            _plan("文本"), settings, tmp_path, _FakeNotifier()
+        )
+    names = [path.name for path in tmp_path.glob("retell_*_r1_*.json")]
+    assert len(names) == 2 and len(set(names)) == 2, names
+    assert all(
+        json.loads(path.read_text(encoding="utf-8"))["retell"] == "复述"
+        for path in tmp_path.glob("*.json")
+    )
+
+
+def test_concurrent_retell_traces_are_distinct_and_readable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """两个并发方案各自落一份复述 trace，文件名带完整身份且不含正文。"""
+    import dramaclip.engines.semantic.llm_client as llm_client_mod
+    from dramaclip.engines.narration import retell as retell_mod
+    from dramaclip.flows import narration as narration_plans
+
+    def fake_retell(text, client, *, audio_context=""):
+        return RetellReport(retell=text, passed=True)
+
+    class _Client:
+        def chat_json(self, *args, **kwargs):
+            return {}
+
+    monkeypatch.setattr(retell_mod, "retell_check", fake_retell)
+    monkeypatch.setattr(llm_client_mod, "client_for", lambda _settings: _Client())
+    barrier = threading.Barrier(2)
+
+    def run(index: int) -> None:
+        with llm_trace.trace_context(
+            job_id=f"job-{index}",
+            angle="角度/甲",
+            variant_index=index + 1,
+            trace_id=f"trace-{index}",
+        ):
+            barrier.wait(timeout=5)
             narration_plans._retell_gate(
-                _plan("文本"), settings, tmp_path, _FakeNotifier()
+                _plan(f"敏感正文-{index}"),
+                {"narration.retell_check": "1"},
+                tmp_path,
+                _FakeNotifier(),
             )
-        finally:
-            notify_mod._JOB_ID.reset(token)
-        saved = next(tmp_path.glob(f"retell_1_{job_id}.json"))
-        assert _json.loads(saved.read_text(encoding="utf-8"))["retell"] == "复述"
-    # 无作业上下文：退随机 hex，照样不撞名
-    narration_plans._retell_gate(_plan("文本"), settings, tmp_path, _FakeNotifier())
-    names = [p_.name for p_ in tmp_path.glob("retell_1*.json")]
-    assert len(names) == 3 and all(n != "retell_1.json" for n in names), names
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(run, range(2)))
+
+    files = list(tmp_path.glob("retell_job-*_角度_甲_*_r1_trace-*.json"))
+    assert len(files) == 2, [path.name for path in files]
+    assert {json.loads(path.read_text(encoding="utf-8"))["retell"] for path in files} == {
+        "敏感正文-0",
+        "敏感正文-1",
+    }
+    assert all("敏感正文" not in path.name for path in files)

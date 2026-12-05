@@ -37,7 +37,7 @@
 | P1-5 | 部分 | R1-1 |
 | P1-6 | 完成 | 关闭 |
 | P1-7 | 部分 | R2-4 |
-| P1-8 | 部分 | R2-7 |
+| P1-8 | 完成（代码/单测层） | 关闭 |
 | P1-9 | 部分 | R2-3 |
 | P1-10 | 完成 | 关闭 |
 | P1-11 | 部分 | R3-1 |
@@ -222,9 +222,13 @@
 
 ### R2-7 · P1-8：复述 trace 并发不覆盖
 
-- [ ] 文件名使用 job_id + angle + variant_index + round；有 trace_id 时一并带入。
-- [ ] 无 trace_id 时仍保证唯一，不得固定文件名覆盖。
-- [ ] 两个并发任务生成不同文件且可回读；文件名不含敏感正文。
+**状态：** 已完成（2026-12-05）。复述 trace 按方案身份命名，并发写入原子且唯一。
+
+- [x] 文件名使用 job_id + angle + variant_index + round；有 trace_id 时一并带入。
+- [x] 无 trace_id 时仍保证唯一，不得固定文件名覆盖。
+- [x] 两个并发任务生成不同文件且可回读；文件名不含敏感正文。
+
+验收证据：新增 `llm_trace.trace_filename()`，从当前 `trace_context` 读取 job_id/angle/variant_index/trace_id，生成 `retell_job_angle_variant_rN_traceId.json`；角度中的路径字符会清理，无 trace_id 时使用随机后缀。`_retell_gate` 改走统一 `dump_trace`，复用原子写、脱敏与同路径唯一化。新增文件名身份、无 trace_id 唯一、双并发文件不同且可回读、文件名不含正文回归；R2-7 相关专项 78 项通过，Ruff/Mypy/差异检查通过，`npm run test:core` 7/7 全绿。
 
 ---
 
