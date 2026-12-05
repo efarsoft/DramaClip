@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,8 +73,15 @@ def _seed_media(monkeypatch: pytest.MonkeyPatch, video: Path) -> None:
     tools_api, "extract_audio",
     lambda v, w, *, cancel=None: Path(w).write_bytes(b"x"),
 )
-    monkeypatch.setattr(
-        tools_api.subtitle_ocr, "extract_subtitles", lambda v, w, *, duration_s, cancel=None: (
+    def fake_extract(
+        _video: Path,
+        _work: Path,
+        *,
+        duration_s: float,
+        cancel: threading.Event | None = None,
+        **_kwargs: Any,
+    ) -> tuple[list[OcrSegment], None, None]:
+        return (
             [
                 OcrSegment(start=1.0, end=5.0, text="皇后变卖首饰"),
                 OcrSegment(start=6.0, end=9.0, text="才凑出五千两"),
@@ -81,7 +89,8 @@ def _seed_media(monkeypatch: pytest.MonkeyPatch, video: Path) -> None:
             None,
             None,
         )
-    )
+
+    monkeypatch.setattr(tools_api.subtitle_ocr, "extract_subtitles", fake_extract)
 
 
 class _FakeTranscriber:

@@ -6,8 +6,8 @@ from __future__ import annotations
 import logging
 import shutil
 import threading
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -33,6 +33,9 @@ _TAIL_PAD_S = 1.0         # 字幕条结尾向后补（采样间隔 + 消失延�
 _OCR_WORKERS = 4        # 帧识别并行度（onnxruntime session 线程安全）
 _MERGE_RATIO = 0.85       # 相邻帧文本相似度阈值（OCR 抖动容差）
 _MAX_SAMPLE_FRAMES = 7200       # 1fps 抽帧帽（2 小时）：长视频不再无限落盘（P1-15）
+_MAX_OCR_CHARS = 200_000   # 单集 OCR 字符预算：到帽即停，ASR 仍全量覆盖
+_OCR_CHUNK_S = 300.0       # 每 5 分钟一块抽帧，块内识别后立即删帧
+_OCR_CHUNK_FRAMES = 300    # 1fps 下与 _OCR_CHUNK_S 对齐
 _MIN_BAR_CHARS = 2        # 字幕条最短字数：单字残条=切镜半帧噪声
 # 引擎代际标记：跨轮缓存按它判新旧（换代即失效）；-r2=带包络行距吸收（v0.2.5 6.1）
 ENGINE_TAG = "rapidocr3-ppocrv6-r2"
@@ -102,6 +105,8 @@ def extract_subtitles(
     ocr: OcrCallable | None = None,
     band: tuple[float, float] | None = None,
     cancel: threading.Event | None = None,
+    max_frames: int = _MAX_SAMPLE_FRAMES,
+    max_chars: int = _MAX_OCR_CHARS,
 ) -> tuple[list[OcrSegment], tuple[float, float] | None, list[tuple[float, float]] | None]:
     """抽取全集硬字幕条，并回传 (segments, band, 行框列表)。
 
@@ -115,37 +120,133 @@ def extract_subtitles(
         ocr = _rapidocr()
     picked_band: _Band | None = None
     lines: list[_Band] | None = None
-    if band is not None:
-        picked_band = _Band(top=band[0], bottom=band[1])
-    if picked_band is None:
-        probes = _probe_frames(video_path, work_dir, duration_s, ocr, cancel=cancel)
-        candidates = _dialogue_candidates([boxes for _t, boxes in probes])
-        picked_band = _band_from(candidates)
-        lines = _cluster_lines(candidates, picked_band)
-    if picked_band is None:
-        _LOGGER.info("未定位到字幕带，跳过 OCR 通道：%s", video_path.name)
-        return [], None, None
-    frames = _sample_frames(video_path, work_dir, picked_band, cancel=cancel)
+    try:
+        if band is not None:
+            picked_band = _Band(top=band[0], bottom=band[1])
+        if picked_band is None:
+            probes = _probe_frames(video_path, work_dir, duration_s, ocr, cancel=cancel)
+            candidates = _dialogue_candidates([boxes for _t, boxes in probes])
+            picked_band = _band_from(candidates)
+            lines = _cluster_lines(candidates, picked_band)
+        if picked_band is None:
+            _LOGGER.info("未定位到字幕带，跳过 OCR 通道：%s", video_path.name)
+            return [], None, None
 
-    def _recognize(indexed: tuple[int, Path]) -> tuple[float, FrameResult, Path]:
+        results_by_index, _chars_used, _budget_hit = _recognize_frames(
+            video_path,
+            work_dir,
+            picked_band,
+            duration_s=duration_s,
+            ocr=ocr,
+            max_frames=max_frames,
+            max_chars=max_chars,
+            cancel=cancel,
+        )
+        line_rects = (
+            [(float(b.top), float(b.bottom)) for b in lines] if lines is not None else None
+        )
+        ordered_results = [
+            (index / _SAMPLE_FPS, results_by_index[index])
+            for index in sorted(results_by_index)
+        ]
+        return (
+            _merge_runs(ordered_results),
+            (float(picked_band.top), float(picked_band.bottom)),
+            line_rects,
+        )
+    finally:
+        # 成功、失败、取消都必须清走临时帧；探针帧同样不留。
+        shutil.rmtree(work_dir / "ocr_frames", ignore_errors=True)
+        for probe in work_dir.glob("_ocr_probe_*.jpg"):
+            probe.unlink(missing_ok=True)
+
+
+def _recognize_frames(
+    video_path: Path,
+    work_dir: Path,
+    band: _Band,
+    *,
+    duration_s: float,
+    ocr: OcrCallable,
+    max_frames: int,
+    max_chars: int,
+    cancel: threading.Event | None,
+) -> tuple[dict[int, FrameResult], int, bool]:
+    """分块抽帧并有界在途识别；返回逐帧结果、已用字符与是否触顶。"""
+    results_by_index: dict[int, FrameResult] = {}
+    chars_used = 0
+    budget_hit = False
+
+    def _recognize(indexed: tuple[int, Path]) -> tuple[int, FrameResult]:
         index, frame = indexed
+        if cancel is not None and cancel.is_set():
+            raise runner.FfmpegError("已取消", cancelled=True)
         boxes = [(t, top, bottom, c) for t, top, bottom, c in ocr(str(frame))]
-        return (index / _SAMPLE_FPS, boxes, frame)
+        return index, boxes
 
-    # 帧级并行：onnxruntime 的 session.run 线程安全，4 路在 CPU 档约 3 倍提速
-    results: list[tuple[float, FrameResult]] = []
+    processed = 0
     with ThreadPoolExecutor(max_workers=_OCR_WORKERS) as pool:
-        for t0, boxes, frame in pool.map(_recognize, enumerate(frames)):
-            results.append((t0, boxes))
-            frame.unlink(missing_ok=True)
-    line_rects = (
-        [(float(b.top), float(b.bottom)) for b in lines] if lines is not None else None
-    )
-    return (
-        _merge_runs(results),
-        (float(picked_band.top), float(picked_band.bottom)),
-        line_rects,
-    )
+        for chunk in _iter_sample_frame_chunks(
+            video_path,
+            work_dir,
+            band,
+            duration_s=duration_s,
+            max_frames=max_frames,
+            cancel=cancel,
+        ):
+            remaining = max_frames - processed
+            items = iter(chunk[:remaining])
+            pending: dict[Future[tuple[int, FrameResult]], None] = {}
+
+            def submit_one(
+                items: Iterator[tuple[int, Path]] = items,
+                pending: dict[Future[tuple[int, FrameResult]], None] = pending,
+                pool: ThreadPoolExecutor = pool,
+            ) -> bool:
+                try:
+                    item = next(items)
+                except StopIteration:
+                    return False
+                pending[pool.submit(_recognize, item)] = None
+                return True
+
+            for _ in range(min(_OCR_WORKERS, remaining)):
+                if not submit_one():
+                    break
+            while pending:
+                done, _not_done = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    pending.pop(future, None)
+                    index, boxes = future.result()
+                    if cancel is not None and cancel.is_set():
+                        raise runner.FfmpegError("已取消", cancelled=True)
+                    frame_chars = sum(
+                        len(_strip_punctuation(t)) for t, _t, _b, _c in boxes
+                    )
+                    if chars_used + frame_chars > max_chars:
+                        budget_hit = True
+                        break
+                    chars_used += frame_chars
+                    results_by_index[index] = boxes
+                    processed += 1
+                    if not budget_hit and processed < max_frames:
+                        submit_one()
+                if budget_hit or processed >= max_frames:
+                    for future in pending:
+                        future.cancel()
+                    break
+            if budget_hit or processed >= max_frames:
+                break
+    if budget_hit:
+        _LOGGER.warning(
+            "OCR 预算触顶（frames=%d/%d, chars=%d/%d）：停止后续帧，"
+            "台词仍由 ASR 全量覆盖",
+            processed,
+            max_frames,
+            chars_used,
+            max_chars,
+        )
+    return results_by_index, chars_used, budget_hit
 
 
 def _probe_frames(
@@ -165,9 +266,11 @@ def _probe_frames(
         frame = _extract_frame(video_path, work_dir, second, cancel=cancel)
         if frame is None:
             continue
-        boxes = [(t, top, bottom, c) for t, top, bottom, c in ocr(str(frame))]
+        try:
+            boxes = [(t, top, bottom, c) for t, top, bottom, c in ocr(str(frame))]
+        finally:
+            frame.unlink(missing_ok=True)
         out.append((second, boxes))
-        frame.unlink(missing_ok=True)
     return out
 
 
@@ -350,10 +453,69 @@ def _extract_frame(
     return out_path if out_path.is_file() else None
 
 
+def _iter_sample_frame_chunks(
+    video_path: Path,
+    work_dir: Path,
+    band: _Band,
+    *,
+    duration_s: float,
+    max_frames: int,
+    cancel: threading.Event | None = None,
+) -> Iterator[list[tuple[int, Path]]]:
+    """按 5 分钟一块抽帧并裁剪字幕带；每块识别后由调用方删帧。"""
+    out_dir = work_dir / "ocr_frames"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    crop = (
+        f"crop=iw:ih*{(band.bottom - band.top) * 100:.0f}/100:0:ih*{band.top * 100:.0f}/100,"
+        f"scale={_ROI_WIDTH}:-1"
+    )
+    produced = 0
+    chunk_index = 0
+    try:
+        while produced < max_frames and chunk_index * _OCR_CHUNK_S < duration_s:
+            if cancel is not None and cancel.is_set():
+                raise runner.FfmpegError("已取消", cancelled=True)
+            for old in out_dir.glob("f*.jpg"):
+                old.unlink(missing_ok=True)
+            start_s = chunk_index * _OCR_CHUNK_S
+            chunk_s = min(_OCR_CHUNK_S, duration_s - start_s)
+            cap = min(_OCR_CHUNK_FRAMES, max_frames - produced)
+            runner.run(
+                [
+                    "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", f"{start_s:.3f}", "-t", f"{chunk_s:.3f}",
+                    "-i", str(video_path),
+                    "-vf", f"fps={_SAMPLE_FPS},{crop}",
+                    "-frames:v", str(cap),
+                    str(out_dir / "f%04d.jpg"),
+                ],
+                timeout_s=600,
+                cancel=cancel,
+            )
+            frames = sorted(
+                out_dir.glob("f*.jpg"),
+                key=lambda p: int(p.stem[1:]) if p.stem[1:].isdigit() else 0,
+            )
+            if not frames:
+                break
+            indexed = [(produced + offset, frame) for offset, frame in enumerate(frames)]
+            produced += len(indexed)
+            yield indexed
+            chunk_index += 1
+    finally:
+        shutil.rmtree(out_dir, ignore_errors=True)
+
+
 def _sample_frames(
-    video_path: Path, work_dir: Path, band: _Band, *, cancel: threading.Event | None = None
+    video_path: Path,
+    work_dir: Path,
+    band: _Band,
+    *,
+    duration_s: float = _MAX_SAMPLE_FRAMES / _SAMPLE_FPS,
+    max_frames: int = _MAX_SAMPLE_FRAMES,
+    cancel: threading.Event | None = None,
 ) -> list[Path]:
-    """按 1fps 抽帧并裁剪字幕带（时间戳 = 帧序号 / 采样率）。"""
+    """兼容入口：一次性抽帧；生产路径使用流式 `_iter_sample_frame_chunks`。"""
     out_dir = work_dir / "ocr_frames"
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("f*.jpg"):
@@ -367,28 +529,16 @@ def _sample_frames(
             "-hide_banner", "-loglevel", "error", "-y",
             "-i", str(video_path),
             "-vf", f"fps={_SAMPLE_FPS},{crop}",
-            # 帧数帽：1fps 下 7200=2h。超长视频截断在帽处并如实告警（尾段字幕
-            # 不进 OCR 通道），换取临时帧落盘与识别耗时都有界
-            "-frames:v", str(_MAX_SAMPLE_FRAMES),
+            "-frames:v", str(max_frames),
             str(out_dir / "f%04d.jpg"),
         ],
         timeout_s=600,
         cancel=cancel,
     )
-    # 帧序按解析出的序号排，不按文件名字典序：%04d 在超万帧（约 2h47m+）后
-    # 产出 f10000.jpg 这类名字，字典序会把时间轴彻底排乱。
-    frames = sorted(
+    return sorted(
         out_dir.glob("f*.jpg"),
         key=lambda p: int(p.stem[1:]) if p.stem[1:].isdigit() else 0,
     )
-    if len(frames) >= _MAX_SAMPLE_FRAMES:
-        _LOGGER.warning(
-            "OCR 抽帧触顶 %d 帧（≈%d 分钟）：超出部分字幕不进 OCR 通道，"
-            "台词仍由 ASR 全量覆盖（分行/时间回转写段）",
-            _MAX_SAMPLE_FRAMES,
-            _MAX_SAMPLE_FRAMES // 60,
-        )
-    return frames
 
 
 def _merge_runs(results: list[tuple[float, FrameResult]]) -> list[OcrSegment]:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -127,6 +128,140 @@ def test_merge_runs_keeps_padding_across_blank_frames() -> None:
 # ffmpeg 探针/裁帧不打真帧：monkeypatch 掉 _probe_frames/_sample_frames，
 # 只验「探到的 band 必须跟着 segments 一起回来」这条数据链。
 
+def test_extract_subtitles_cleans_frames_on_ocr_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frames_dir = tmp_path / "ocr_frames"
+    frames_dir.mkdir()
+    (frames_dir / "f0001.jpg").write_bytes(b"frame")
+    monkeypatch.setattr(subtitle_ocr, "_probe_frames", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        subtitle_ocr,
+        "_iter_sample_frame_chunks",
+        lambda *_a, **_k: iter([[(0, frames_dir / "f0001.jpg")]]),
+    )
+
+    def boom(_path: str) -> list[tuple[str, float, float, float]]:
+        raise RuntimeError("OCR 引擎炸了")
+
+    with pytest.raises(RuntimeError, match="OCR 引擎炸了"):
+        subtitle_ocr.extract_subtitles(
+            Path("fake.mp4"),
+            tmp_path,
+            duration_s=1.0,
+            ocr=boom,
+            band=(0.6, 0.72),
+        )
+
+    assert not frames_dir.exists()
+
+
+def test_extract_subtitles_cleans_frames_on_cancel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frames_dir = tmp_path / "ocr_frames"
+    frames_dir.mkdir()
+    frame = frames_dir / "f0001.jpg"
+    frame.write_bytes(b"frame")
+    cancel = threading.Event()
+    monkeypatch.setattr(subtitle_ocr, "_probe_frames", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        subtitle_ocr,
+        "_iter_sample_frame_chunks",
+        lambda *_a, **_k: iter([[(0, frame)]]),
+    )
+
+    def cancel_ocr(_path: str) -> list[tuple[str, float, float, float]]:
+        cancel.set()
+        return [("台词", 0.65, 0.68, 0.9)]
+
+    with pytest.raises(subtitle_ocr.runner.FfmpegError, match="取消"):
+        subtitle_ocr.extract_subtitles(
+            Path("fake.mp4"),
+            tmp_path,
+            duration_s=1.0,
+            ocr=cancel_ocr,
+            band=(0.6, 0.72),
+            cancel=cancel,
+        )
+
+    assert not frames_dir.exists()
+
+
+def test_extract_subtitles_honors_frame_and_char_budgets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frames_dir = tmp_path / "ocr_frames"
+    frames_dir.mkdir()
+    frames = []
+    for index in range(4):
+        frame = frames_dir / f"f{index:04d}.jpg"
+        frame.write_bytes(b"frame")
+        frames.append((index, frame))
+    monkeypatch.setattr(subtitle_ocr, "_probe_frames", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        subtitle_ocr,
+        "_iter_sample_frame_chunks",
+        lambda *_a, **_k: iter([frames]),
+    )
+    seen: list[str] = []
+
+    def ocr(path: str) -> list[tuple[str, float, float, float]]:
+        seen.append(path)
+        return [("台词很长", 0.65, 0.68, 0.9)]
+
+    segments, _band, _lines = subtitle_ocr.extract_subtitles(
+        Path("fake.mp4"),
+        tmp_path,
+        duration_s=4.0,
+        ocr=ocr,
+        band=(0.6, 0.72),
+        max_frames=2,
+        max_chars=8,
+    )
+
+    assert len(seen) == 2
+    assert len(segments) == 1
+    assert not frames_dir.exists()
+
+
+def test_char_budget_stops_submitting_new_frames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frames_dir = tmp_path / "ocr_frames"
+    frames_dir.mkdir()
+    frames = []
+    for index in range(20):
+        frame = frames_dir / f"f{index:04d}.jpg"
+        frame.write_bytes(b"frame")
+        frames.append((index, frame))
+    monkeypatch.setattr(subtitle_ocr, "_probe_frames", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        subtitle_ocr,
+        "_iter_sample_frame_chunks",
+        lambda *_a, **_k: iter([frames]),
+    )
+    seen: list[str] = []
+
+    def ocr(path: str) -> list[tuple[str, float, float, float]]:
+        seen.append(path)
+        return [("台词很长", 0.65, 0.68, 0.9)]
+
+    segments, _band, _lines = subtitle_ocr.extract_subtitles(
+        Path("fake.mp4"),
+        tmp_path,
+        duration_s=20.0,
+        ocr=ocr,
+        band=(0.6, 0.72),
+        max_frames=20,
+        max_chars=4,
+    )
+
+    assert len(seen) <= subtitle_ocr._OCR_WORKERS
+    assert len(segments) == 1
+    assert not frames_dir.exists()
+
+
 def test_extract_subtitles_returns_detected_band(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -134,7 +269,9 @@ def test_extract_subtitles_returns_detected_band(
     monkeypatch.setattr(
         subtitle_ocr, "_probe_frames", lambda *_a, **_k: [(0.5, p) for p in probes]
     )
-    monkeypatch.setattr(subtitle_ocr, "_sample_frames", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        subtitle_ocr, "_iter_sample_frame_chunks", lambda *_a, **_k: iter([])
+    )
     segments, band, lines = subtitle_ocr.extract_subtitles(
         Path("fake.mp4"), tmp_path, duration_s=3.0, ocr=lambda _p: []
     )
@@ -148,7 +285,9 @@ def test_extract_subtitles_band_none_when_not_detected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(subtitle_ocr, "_probe_frames", lambda *_a, **_k: [])
-    monkeypatch.setattr(subtitle_ocr, "_sample_frames", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        subtitle_ocr, "_iter_sample_frame_chunks", lambda *_a, **_k: iter([])
+    )
     segments, band, lines = subtitle_ocr.extract_subtitles(
         Path("fake.mp4"), tmp_path, duration_s=3.0, ocr=lambda _p: []
     )
@@ -164,7 +303,9 @@ def test_extract_subtitles_passes_through_given_band(
         raise AssertionError("外部已给 band，不应再探")
 
     monkeypatch.setattr(subtitle_ocr, "_probe_frames", forbidden_probe)
-    monkeypatch.setattr(subtitle_ocr, "_sample_frames", lambda *_a, **_k: [])
+    monkeypatch.setattr(
+        subtitle_ocr, "_iter_sample_frame_chunks", lambda *_a, **_k: iter([])
+    )
     segments, band, lines = subtitle_ocr.extract_subtitles(
         Path("fake.mp4"), tmp_path, duration_s=3.0, ocr=lambda _p: [], band=(0.5, 0.6)
     )

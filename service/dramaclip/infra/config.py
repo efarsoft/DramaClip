@@ -26,6 +26,9 @@ DEFAULTS: dict[str, str] = {
     "analysis.full_threshold": "15",
     "analysis.prescreen_threshold": str(PRESCREEN_THRESHOLD),
     "analysis.ocr_enabled": "1",
+    # OCR 长集资源预算：1fps 抽帧到 2h 帽即停；字符到帽停止后续帧，ASR 仍全量覆盖。
+    "analysis.ocr_max_frames": "7200",
+    "analysis.ocr_max_chars": "200000",
     "asr.engine": "faster_whisper",
     "asr.model": "small",  # paraformer 用户曾切；默认档见引擎页推荐卡
     # 云端转写模型走专属键（P1-2）：asr.model 是 faster_whisper 的档位键，

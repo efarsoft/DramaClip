@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 from dramaclip.engines.analysis.fusion import fuse
@@ -366,6 +368,62 @@ def test_clock_disagreement_does_not_steal_a_row_from_the_wrong_segment() -> Non
     assert [r.text for r in result] == ["一个是富可敌国", "敛财无度的东厂提督"]
     assert [(r.start, r.end) for r in result] == [(17.5, 19.5), (19.5, 21.0)]
     assert [r.source for r in result] == [None, None], "单字之差不刷徽标，也不改文本"
+
+
+def test_fuse_cancel_stops_before_alignment(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dramaclip.engines.analysis import fusion
+
+    cancel = threading.Event()
+    cancel.set()
+
+    def forbidden(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("取消后不应进入对齐矩阵")
+
+    monkeypatch.setattr(fusion, "_needleman_wunsch", forbidden)
+    with pytest.raises(fusion.FusionCancelled, match="取消"):
+        fuse([_seg("你好")], _bars("你好", 9.8, 14.2), cancel=cancel)
+
+
+def test_fuse_cancel_during_bounded_alignment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dramaclip.engines.analysis import fusion
+
+    cancel = threading.Event()
+    original = fusion._score_rows
+    calls = 0
+
+    def cancel_after_first(*args: object, **kwargs: object) -> list[int]:
+        nonlocal calls
+        calls += 1
+        result = original(*args, **kwargs)  # type: ignore[arg-type]
+        if calls == 1:
+            cancel.set()
+        return result
+
+    monkeypatch.setattr(fusion, "_ALIGN_CELL_BUDGET", 12)
+    monkeypatch.setattr(fusion, "_score_rows", cancel_after_first)
+    text = "这是一条很长的字幕用来验证融合中段取消"
+    with pytest.raises(fusion.FusionCancelled, match="取消"):
+        fuse([_long_seg(0.0, 20.0, text)], _bars(text, 0.0, 20.0), cancel=cancel)
+
+
+def test_single_oversized_run_stays_bounded_and_matches_global(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dramaclip.engines.analysis import fusion
+
+    text = "这是一条很长的字幕用来验证单条超预算时仍然有界对齐"
+    seg = _long_seg(0.0, 20.0, text)
+    bars = _bars(text, 0.0, 20.0)
+    global_result = fuse([seg], bars)
+
+    monkeypatch.setattr(fusion, "_ALIGN_CELL_BUDGET", 12)
+    chunked_result = fuse([seg], bars)
+
+    assert [(row.text, row.start, row.end, row.source) for row in chunked_result] == [
+        (row.text, row.start, row.end, row.source) for row in global_result
+    ]
 
 
 def test_chunked_alignment_matches_global_on_long_input(monkeypatch: pytest.MonkeyPatch) -> None:

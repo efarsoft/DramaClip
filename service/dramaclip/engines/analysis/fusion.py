@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass, field
 
 from dramaclip.engines.analysis.models import AsrSegment, OcrSegment, WordSpan
@@ -127,11 +128,25 @@ _ALIGN_WINDOW_S = 300.0
 _ALIGN_CELL_BUDGET = 8_000_000  # 单块字流积上限（≈200MB 峰值，~8s 纯 Python DP）
 
 
+class FusionCancelled(RuntimeError):
+    """fusion 在可检查点收到取消。"""
+
+    cancelled = True
+
+
+def _check_cancel(cancel: threading.Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise FusionCancelled("融合已取消")
+
+
 def fuse(
     asr_segments: list[AsrSegment],
     ocr_segments: list[OcrSegment],
+    *,
+    cancel: threading.Event | None = None,
 ) -> list[AsrSegment]:
     """融合主入口：返回逐字幕条成行的段列表（文本取 ASR，时间取条窗）。"""
+    _check_cancel(cancel)
     runs = _dwell_runs(ocr_segments)
     units = _char_units(asr_segments)
     if units is None:
@@ -143,7 +158,7 @@ def fuse(
     if not runs or not units:
         return asr_segments
     ocr, line_of = _flatten(runs)
-    cells = _align_cells(runs, units, asr_segments, ocr)
+    cells = _align_cells(runs, units, asr_segments, ocr, cancel=cancel)
     align = _Align(
         cells=cells,
         ocr=ocr,
@@ -154,6 +169,7 @@ def fuse(
         lines=[_Line() for _ in runs],
         sizes=_segment_sizes(units),
     )
+    _check_cancel(cancel)
     _tally(align)
     claimed = set(align.claimable)
     if not claimed:
@@ -165,7 +181,9 @@ def fuse(
             len(units),
         )
         return asr_segments
+    _check_cancel(cancel)
     _assign_units(align, claimed)
+    _check_cancel(cancel)
     return [align.row(index) for index in sorted(claimed)]
 
 
@@ -275,6 +293,8 @@ def _align_cells(
     units: list[_Unit],
     segments: list[AsrSegment],
     ocr: list[str],
+    *,
+    cancel: threading.Event | None = None,
 ) -> list[tuple[int | None, int | None]]:
     """整集对齐入口：放得下就整集 NW（短剧常态，逐字节同旧行为），放不下按时间窗分块（P1-15）。
 
@@ -295,7 +315,7 @@ def _align_cells(
         running += unit_counts.get(seg_index, 0)
 
     if sum(chars_per_run) * len(units) <= _ALIGN_CELL_BUDGET:
-        return _needleman_wunsch(ocr, [unit.char for unit in units])
+        return _needleman_wunsch_bounded(ocr, [unit.char for unit in units], cancel=cancel)
 
     # 窗按 ASR 段时间序切：段 mid 归窗（=转写字流的时间归属）
     windows: list[tuple[float, float, int, int]] = []  # (窗起, 窗止, seg_from, seg_to 含)
@@ -325,6 +345,7 @@ def _align_cells(
     cells: list[tuple[int | None, int | None]] = []
     run_cursor = 0
     for wi, (_wstart, _wend, seg_lo, seg_hi) in enumerate(windows):
+        _check_cancel(cancel)
         win_from = run_cursor
         while run_cursor < len(runs) and run_window[run_cursor] == wi:
             run_cursor += 1
@@ -339,6 +360,7 @@ def _align_cells(
         sub_from = win_from
         sub_u_from = u_from
         while sub_from < run_cursor:
+            _check_cancel(cancel)
             sub_to = sub_from
             sub_chars = 0
             while sub_to < run_cursor:
@@ -348,7 +370,8 @@ def _align_cells(
                 sub_chars += take
                 sub_to += 1
             if sub_to == sub_from:
-                sub_to = sub_from + 1  # 单条超预算：孤块放行（宁可慢不可丢条）
+                # 单条本身超预算：不丢条、也不允许大矩阵；下面走线性空间精确对齐。
+                sub_to = sub_from + 1
             ocr_from = ocr_offsets[sub_from]
             ocr_to = ocr_offsets[sub_to]
             if sub_to < run_cursor:
@@ -357,8 +380,10 @@ def _align_cells(
                 sub_u_to = max(sub_u_from + 1, _unit_cut(units, segments, sub_u_from, u_to, t_cut))
             else:
                 sub_u_to = u_to
-            pairs = _needleman_wunsch(
-                ocr[ocr_from:ocr_to], [unit.char for unit in units[sub_u_from:sub_u_to]]
+            pairs = _needleman_wunsch_bounded(
+                ocr[ocr_from:ocr_to],
+                [unit.char for unit in units[sub_u_from:sub_u_to]],
+                cancel=cancel,
             )
             for oi, ai in pairs:
                 cells.append(
@@ -386,14 +411,64 @@ def _unit_cut(
     return lo
 
 
+def _needleman_wunsch_bounded(
+    ocr: list[str],
+    asr: list[str],
+    *,
+    cancel: threading.Event | None = None,
+) -> list[tuple[int | None, int | None]]:
+    """矩阵放得下用原实现；放不下用 Hirschberg 线性空间精确对齐。"""
+    _check_cancel(cancel)
+    if len(ocr) * len(asr) <= _ALIGN_CELL_BUDGET or not ocr or not asr:
+        return _needleman_wunsch(ocr, asr, cancel=cancel)
+    if len(ocr) == 1 or len(asr) == 1:
+        return _needleman_wunsch(ocr, asr, cancel=cancel)
+    mid = len(ocr) // 2
+    left = _score_rows(ocr[:mid], asr, cancel=cancel)
+    right = _score_rows(list(reversed(ocr[mid:])), list(reversed(asr)), cancel=cancel)
+    split = max(
+        range(len(asr) + 1),
+        key=lambda column: left[column] + right[len(asr) - column],
+    )
+    first = _needleman_wunsch_bounded(ocr[:mid], asr[:split], cancel=cancel)
+    second = _needleman_wunsch_bounded(ocr[mid:], asr[split:], cancel=cancel)
+    return first + [
+        (None if oi is None else oi + mid, None if ai is None else ai + split)
+        for oi, ai in second
+    ]
+
+
+def _score_rows(
+    ocr: list[str], asr: list[str], *, cancel: threading.Event | None
+) -> list[int]:
+    """只保留最后一行的 NW 分数，供 Hirschberg 找切点。"""
+    gap = -1
+    previous = [column * gap for column in range(len(asr) + 1)]
+    for row, char in enumerate(ocr, start=1):
+        _check_cancel(cancel)
+        current = [row * gap] + [0] * len(asr)
+        for column, other in enumerate(asr, start=1):
+            current[column] = max(
+                previous[column - 1] + (1 if char == other else gap),
+                previous[column] + gap,
+                current[column - 1] + gap,
+            )
+        previous = current
+    return previous
+
+
 def _needleman_wunsch(
-    ocr: list[str], asr: list[str]
+    ocr: list[str],
+    asr: list[str],
+    *,
+    cancel: threading.Event | None = None,
 ) -> list[tuple[int | None, int | None]]:
     """整集字级对齐（匹配 +1、错配/缺口 -1），回溯成 (ocr 下标, asr 下标) 配对序列。"""
     n, m = len(ocr), len(asr)
     gap = -1
     score = [[0] * (m + 1) for _ in range(n + 1)]
     for i in range(1, n + 1):
+        _check_cancel(cancel)
         score[i][0] = score[i - 1][0] + gap
     for j in range(1, m + 1):
         score[0][j] = score[0][j - 1] + gap

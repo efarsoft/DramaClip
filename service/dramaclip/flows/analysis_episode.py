@@ -36,7 +36,7 @@ from dramaclip.flows.analysis_signatures import (
     _current_signature,
     _raw_matches,
 )
-from dramaclip.infra import metrics
+from dramaclip.infra import config, metrics
 from dramaclip.infra.stage_clock import StageClock
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -163,7 +163,9 @@ def _resumable_raw(
 
 
 def _extract_bars(
-    context: AppContext, episode: dict[str, Any]
+    context: AppContext,
+    episode: dict[str, Any],
+    cancel: threading.Event | None = None,
 ) -> tuple[
     list[OcrSegment] | None,
     tuple[float, float] | None,
@@ -182,10 +184,15 @@ def _extract_bars(
             Path(str(episode["source_path"])),
             context.work_dir / f"ocr_{episode['id']}",
             duration_s=duration,
+            cancel=cancel,
+            max_frames=config.get_int(context.settings, "analysis.ocr_max_frames"),
+            max_chars=config.get_int(context.settings, "analysis.ocr_max_chars"),
         )
     except ImportError:
         return None, None, None  # rapidocr 未安装：ml extras 约定的纯 ASR 路径
     except Exception as exc:  # noqa: BLE001 - OCR 失败不影响分析主链路
+        if (cancel is not None and cancel.is_set()) or bool(getattr(exc, "cancelled", False)):
+            raise
         context.notifier.log("warn", f"OCR 字幕通道失败（不影响分析）: {exc}")
         return None, None, None
 
@@ -197,6 +204,7 @@ def _fuse_ocr(
     ocr_bars: list[OcrSegment] | None = None,
     ocr_band: tuple[float, float] | None = None,
     ocr_lines: list[tuple[float, float]] | None = None,
+    cancel: threading.Event | None = None,
 ) -> tuple[
     list[AsrSegment],
     list[OcrSegment] | None,
@@ -211,13 +219,13 @@ def _fuse_ocr(
     if context.settings.get("analysis.ocr_enabled", "1") != "1":
         return asr, None, ocr_band, ocr_lines
     if ocr_bars is None:
-        extracted = _extract_bars(context, episode)
+        extracted = _extract_bars(context, episode, cancel=cancel)
         if extracted is None:
             return asr, None, ocr_band, ocr_lines
         ocr_bars, ocr_band, ocr_lines = extracted
     if not ocr_bars:
         return asr, None, ocr_band, ocr_lines
-    return fusion.fuse(asr, ocr_bars), ocr_bars, ocr_band, ocr_lines
+    return fusion.fuse(asr, ocr_bars, cancel=cancel), ocr_bars, ocr_band, ocr_lines
 
 
 def _reentry_signature(
@@ -321,7 +329,6 @@ def _analyze_one(
     episode_id = str(episode["id"])
     label = f"第{episode['episode_number']}集"
     clock = StageClock()
-
     # 单调钳制：转写管线报完「分析完成 100%」后视觉轨还会续报——不钳会 100%→48% 回跳
     peak = [float("-inf")]
 
@@ -368,7 +375,8 @@ def _analyze_one(
                 context.notifier.log("warn", f"{label} {warning}", job_id=job_id)
             with clock.stage("字幕OCR融合"):
                 asr_segments, ocr_segments, band, band_lines = _fuse_ocr(
-                    context, episode, raw.asr_segments, ocr_bars, ocr_band, ocr_lines
+                    context, episode, raw.asr_segments, ocr_bars, ocr_band, ocr_lines,
+                    cancel=cancel_event,
                 )  # noqa: F841 - band_lines 落库见下方 subtitle_band
             ocr_json = _dumps([o.model_dump() for o in ocr_segments]) if ocr_segments else None
             with clock.stage("拼图"):

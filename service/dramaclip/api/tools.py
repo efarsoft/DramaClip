@@ -27,6 +27,7 @@ from dramaclip.engines.narration import scriptwriter
 from dramaclip.engines.subtitle.srt import SrtCue, format_srt
 from dramaclip.engines.tts import factory
 from dramaclip.engines.tts.cache_identity import tools_key
+from dramaclip.infra import config
 from dramaclip.infra.atomic_file import atomic_write_json, atomic_write_text
 from dramaclip.infra.ffmpeg import runner
 from dramaclip.transport.rpc import Router, RpcDomainError
@@ -147,12 +148,17 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
         if want_ocr:
             context.notifier.progress(job_id, 50, "识别硬字幕")
             ocr_segments, _band, _lines = subtitle_ocr.extract_subtitles(
-                media_path, out_dir / "ocr", duration_s=duration, cancel=cancel
+                media_path,
+                out_dir / "ocr",
+                duration_s=duration,
+                cancel=cancel,
+                max_frames=config.get_int(context.settings, "analysis.ocr_max_frames"),
+                max_chars=config.get_int(context.settings, "analysis.ocr_max_chars"),
             )
 
         _raise_if_cancelled()
         context.notifier.progress(job_id, 75, "文本融合（ASR × 硬字幕）")
-        lines = fusion.fuse(asr_segments, ocr_segments)
+        lines = fusion.fuse(asr_segments, ocr_segments, cancel=cancel)
 
         text = "\n".join(segment.text.strip() for segment in lines if segment.text.strip())
         srt = format_srt([SrtCue(segment.start, segment.end, segment.text) for segment in lines])
