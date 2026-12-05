@@ -178,6 +178,26 @@ def test_auto_silent_fallback_records_cpu_with_reason(
     assert "cpu" in report.reason
 
 
+@pytest.mark.parametrize("engine_cls", [SenseVoiceEngine, ParaformerEngine])
+def test_auto_xpu_fallback_reports_the_actual_attempted_backend(
+    engine_cls: type, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_funasr(monkeypatch, placement="cpu", resolved="cpu")
+    problem = "模拟：XPU 算子不可用"
+    _stub_probe(monkeypatch, engine_cls, problem=problem)
+    monkeypatch.setattr(
+        _reader(engine_cls), "_resolve_torch_device", lambda _device: "xpu"
+    )
+
+    engine = engine_cls(models_dir=tmp_path, device="auto")
+    engine._ensure_model()
+    report = engine.compute()
+
+    assert report is not None
+    assert (report.requested, report.resolved, report.actual) == ("auto", "xpu", "cpu")
+    assert report.fallback is True and problem in report.reason
+
+
 def test_cuda_placement_evidence_is_reported_as_cuda(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -204,6 +224,33 @@ def test_model_device_prefers_physical_placement_over_funasr_resolution() -> Non
     assert transcriber._model_device(SimpleNamespace()) is None
 
 
+def test_sensevoice_rejects_hotwords_instead_of_dropping_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = SenseVoiceEngine(models_dir=tmp_path)
+    monkeypatch.setattr(
+        engine,
+        "_ensure_model",
+        lambda: pytest.fail("热词不支持时应在加载模型前明确拒绝"),
+    )
+
+    with pytest.raises(ValueError, match="SenseVoice 不支持热词"):
+        engine.transcribe(Path("x.wav"), hotwords="骆养性 崇祯")
+
+
+def test_sensevoice_parser_keeps_word_timestamps_for_fusion() -> None:
+    segments = transcriber._parse_sensevoice([
+        {"text": "铺垫 反转", "timestamp": [[100, 400], [400, 900]]}
+    ])
+
+    assert len(segments) == 1
+    assert segments[0].text == "铺垫反转"
+    assert [(word.word, word.start, word.end) for word in segments[0].words] == [
+        ("铺垫", 0.1, 0.4),
+        ("反转", 0.4, 0.9),
+    ]
+
+
 def test_worker_hello_xpu_reports_xpu_not_cpu(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -223,6 +270,32 @@ def test_worker_hello_xpu_reports_xpu_not_cpu(
     pf = ParaformerEngine(models_dir=tmp_path, device="gpu")
     pf._adopt_worker_hello(_FakeWorker())
     assert pf._actual_device == "xpu"
+
+    for engine in (sv, pf):
+        report = engine.compute()
+        assert report is not None
+        assert (report.requested, report.resolved, report.actual) == ("gpu", "xpu", "xpu")
+        assert report.fallback is False
+
+
+def test_worker_hello_xpu_fallback_keeps_xpu_as_resolved() -> None:
+    class _FakeWorker:
+        device = "cpu"
+        ready = {
+            "ready": True,
+            "device": "cpu",
+            "resolved": "xpu",
+            "fallback": True,
+            "reason": "XPU 加载失败",
+        }
+
+    engine = SenseVoiceEngine(models_dir=Path("unused"), device="auto")
+    engine._adopt_worker_hello(_FakeWorker())
+    report = engine.compute()
+
+    assert report is not None
+    assert (report.requested, report.resolved, report.actual) == ("auto", "xpu", "cpu")
+    assert report.fallback is True
 
 
 def test_compute_device_kind_is_the_single_source() -> None:

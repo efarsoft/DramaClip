@@ -172,6 +172,78 @@ class _HungProc:
         self.killed.set()
 
 
+@pytest.mark.parametrize(
+    ("requested", "probed", "actual", "expected"),
+    [
+        ("xpu", "cpu", None, "XPU"),
+        ("xpu", "cuda:0", None, "XPU"),
+        ("xpu", "xpu", "cpu", "XPU"),
+        ("cuda", "cpu", None, "CUDA"),
+        ("cuda", "cuda:0", "cpu", "CUDA"),
+        ("cuda", "cuda:0", "cuda", None),
+        ("xpu", "xpu", "xpu", None),
+        ("gpu", "cpu", None, "GPU"),
+        ("gpu", "cuda:0", "cpu", "GPU"),
+        ("gpu", "xpu", "xpu", None),
+        ("auto", "xpu", "cpu", None),
+        ("cpu", "cpu", "cpu", None),
+    ],
+)
+def test_worker_device_contract_is_fail_closed_for_backend_pins(
+    requested: str,
+    probed: str,
+    actual: str | None,
+    expected: str | None,
+) -> None:
+    from dramaclip.engines.tts.workers import funasr_worker
+
+    error = funasr_worker._device_contract_error(requested, probed, actual)
+
+    if expected is None:
+        assert error is None
+    else:
+        assert error is not None and expected in error
+
+
+@pytest.mark.parametrize(
+    ("requested", "probed", "reason", "expected"),
+    [
+        (
+            "auto",
+            "cpu",
+            "torch.cuda.is_available() = False；torch.xpu.is_available() = False",
+            "cpu",
+        ),
+        (
+            "auto",
+            "cpu",
+            "RuntimeError: CUDA 算子失败；torch.xpu.is_available() = False",
+            "cuda",
+        ),
+        (
+            "auto",
+            "cpu",
+            "torch.cuda.is_available() = False；RuntimeError: XPU 算子失败",
+            "xpu",
+        ),
+        ("gpu", "cpu", "RuntimeError: CUDA 算子失败", "cuda"),
+        ("xpu", "cpu", "RuntimeError: XPU 算子失败", "xpu"),
+    ],
+)
+def test_worker_probe_result_keeps_the_attempted_backend(
+    requested: str,
+    probed: str,
+    reason: str,
+    expected: str,
+) -> None:
+    from dramaclip.engines.tts.workers import funasr_worker
+
+    resolved, fallback = funasr_worker._probe_outcome(requested, probed, reason)
+
+    assert resolved == expected
+    assert fallback is (expected != "cpu")
+
+
 def test_venv_worker_uses_shared_watchdog_and_keeps_recovery_message() -> None:
     hung = _HungProc()
     worker = worker_bridge.VenvWorker(Path("unused"), {})

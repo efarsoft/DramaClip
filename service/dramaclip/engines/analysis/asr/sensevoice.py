@@ -47,6 +47,7 @@ class SenseVoiceEngine:
         self._model_dir = resolved
         self._requested = compute.normalize_requested(device)
         self._model: Any = None
+        self._resolved_device: str | None = None
         self._actual_device: str | None = None
         self._fallback_reason = ""
 
@@ -57,6 +58,10 @@ class SenseVoiceEngine:
     def transcribe(
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
     ) -> list[AsrSegment]:
+        if hotwords.strip():
+            raise ValueError(
+                "SenseVoice 不支持热词：请切换到 Paraformer，或关闭热词后重试"
+            )
         model = self._ensure_model()
         raw = model.generate(
             input=str(wav_path),
@@ -73,6 +78,7 @@ class SenseVoiceEngine:
                 self._model = self._venv_model()
                 return self._model
             device = _resolve_torch_device(self._requested)
+            self._resolved_device = compute.device_kind(device)
             if device.startswith("cuda") or device.startswith("xpu"):
                 problem = _probe_cuda_op(device)
                 if problem:
@@ -112,16 +118,23 @@ class SenseVoiceEngine:
                 )
                 if reason:
                     self._fallback_reason = reason
+                elif not self._fallback_reason:
+                    self._resolved_device = self._actual_device
         return self._model
 
     def compute(self) -> compute.ComputeReport | None:
         return _report_from_state(
-            "asr.funasr", self._requested, self._actual_device, self._fallback_reason
+            "asr.funasr",
+            self._requested,
+            self._actual_device,
+            self._fallback_reason,
+            self._resolved_device,
         )
 
     def close(self) -> None:
         """退役 FunASR worker 或释放进程内模型引用；重复调用安全。"""
         model, self._model = self._model, None
+        self._resolved_device = None
         self._actual_device = None
         self._fallback_reason = ""
         if isinstance(model, _FunasrWorker):
@@ -146,6 +159,9 @@ class SenseVoiceEngine:
     def _adopt_worker_hello(self, worker: _FunasrWorker) -> None:
         """worker 就绪行是运行态唯一证据：父进程曾把 device 读出来又丢了。"""
         hello = worker.ready
+        self._resolved_device = compute.device_kind(
+            str(hello.get("resolved") or worker.device)
+        )
         self._actual_device = compute.device_kind(worker.device)
         self._fallback_reason = (
             str(hello.get("reason") or "") if hello.get("fallback") else ""

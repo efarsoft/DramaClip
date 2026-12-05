@@ -78,6 +78,50 @@ def _model_device(model: Any) -> str | None:
     return None
 
 
+def _device_contract_error(
+    requested: str, probed: str, actual: str | None = None
+) -> str | None:
+    """显式后端承诺的 fail-closed 判据；auto/gpu 的 CPU 回退由调用方记账。"""
+    expected = {"cuda": "cuda:0", "xpu": "xpu", "cpu": "cpu"}.get(requested)
+    if expected is not None and probed != expected:
+        return f"请求 {requested.upper()} 但探针返回 {probed}"
+    if requested == "gpu" and probed == "cpu":
+        return "请求 GPU 但探针返回 cpu"
+    if actual is None:
+        return None
+    if requested == "cpu" and actual != "cpu":
+        return f"请求 CPU 但 funasr 把模型落在 {actual}"
+    if requested == "cuda" and actual != "cuda":
+        return f"请求 CUDA 但 funasr 把模型落在 {actual}（静默回退）"
+    if requested == "xpu" and actual != "xpu":
+        return f"请求 XPU 但 funasr 把模型落在 {actual}（静默回退）"
+    if requested == "gpu" and actual == "cpu":
+        return "请求 GPU 但 funasr 把模型落在 cpu（静默回退）"
+    return None
+
+
+def _probe_outcome(
+    requested: str, probed: str, reason: str
+) -> tuple[str, bool]:
+    """返回 (resolved, fallback)；GPU 不可用不等于试过 GPU 后失败。"""
+    if probed != "cpu":
+        return ("cuda" if probed.startswith("cuda") else "xpu"), False
+    if requested == "cpu" or not reason:
+        return "cpu", False
+    lines = (
+        ("xpu",)
+        if requested.startswith("xpu")
+        else ("cuda",)
+        if requested in ("cuda", "dml")
+        else ("cuda", "xpu")
+    )
+    details = [part.strip() for part in reason.replace(";", "；").split("；") if part.strip()]
+    for line, detail in zip(lines, details, strict=False):
+        if "is_available() = False" not in detail:
+            return line, True
+    return "cpu", False
+
+
 def _build_kwargs(cfg: dict[str, Any], device: str) -> dict[str, Any]:
     """与主进程两引擎的 _ensure_model 同一套构造语义（镜像实现，别分叉）。"""
     if cfg["engine"] == "sensevoice":
@@ -152,12 +196,11 @@ def main() -> int:
 
     requested = str(cfg.get("device") or "auto")
     device, probe_reason = _probe_device(requested)
-    if requested == "cuda" and device != "cuda:0":
-        _emit({"ready": False, "error": f"请求 CUDA 但探针失败：{probe_reason}"})
+    contract_error = _device_contract_error(requested, device)
+    if contract_error:
+        _emit({"ready": False, "error": contract_error})
         return 1
-    # 机器没有 CUDA 不算「试过 GPU 后失败」：fallback 只在真探针失败时为真。
-    no_cuda = probe_reason.startswith("torch.cuda.is_available")
-    fallback = bool(probe_reason) and requested != "cpu" and not no_cuda
+    resolved_device, fallback = _probe_outcome(requested, device, probe_reason)
     reason = probe_reason if fallback else ""
     kwargs = _build_kwargs(cfg, device)
     try:
@@ -165,8 +208,11 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 - CUDA 类失败按请求语义处理
         if device == "cpu" or not _CUDA_PROBLEM.search(str(exc)):
             raise
-        if requested == "cuda":
-            _emit({"ready": False, "error": f"CUDA 加载失败：{type(exc).__name__}: {exc}"})
+        if requested in ("cuda", "gpu", "xpu"):
+            _emit({
+                "ready": False,
+                "error": f"{requested.upper()} 加载失败：{type(exc).__name__}: {exc}",
+            })
             return 1
         print(f">> CUDA 加载失败回退 CPU: {str(exc)[:160]}", file=sys.stderr)
         device = "cpu"
@@ -179,23 +225,27 @@ def main() -> int:
 
     actual = _model_device(model)
     if actual is not None:
-        if requested == "cpu" and actual != "cpu":
-            _emit({"ready": False, "error": f"请求 CPU 但 funasr 把模型落在 {actual}"})
+        contract_error = _device_contract_error(requested, device, actual)
+        if contract_error:
+            _emit({"ready": False, "error": contract_error})
             return 1
-        if device.startswith("cuda") and actual != "cuda":
-            if requested == "cuda":
-                _emit({
-                    "ready": False,
-                    "error": f"请求 CUDA 但 funasr 把模型落在 {actual}（静默回退）",
-                })
-                return 1
+        if actual == "cpu" and (device.startswith("cuda") or device.startswith("xpu")):
             fallback = True
             reason = f"funasr 把模型落在 {actual}"
+        elif actual != "cpu":
+            resolved_device = actual
         device = actual
+    elif requested in ("cuda", "xpu", "gpu"):
+        _emit({
+            "ready": False,
+            "error": f"请求 {requested.upper()} 但无法确认模型的实际落点",
+        })
+        return 1
 
     _emit({
         "ready": True,
         "device": device,
+        "resolved": resolved_device,
         "requested": requested,
         "fallback": fallback,
         "reason": reason,

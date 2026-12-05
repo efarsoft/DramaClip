@@ -36,18 +36,26 @@ def _ct2_cuda_available() -> bool:
 
 
 def _report_from_state(
-    component: str, requested: str, actual: str | None, fallback_reason: str
+    component: str,
+    requested: str,
+    actual: str | None,
+    fallback_reason: str,
+    resolved_device: str | None = None,
 ) -> compute.ComputeReport | None:
-    """引擎状态 → 回执：没真加载过就返回 None；回退时 resolved 记曾尝试的 cuda。"""
+    """引擎状态 → 回执：resolved 必须来自探针/hello，不能从请求字符串猜。"""
     if actual is None:
         return None
-    resolved = "cpu" if requested == "cpu" or actual == "cpu" else "cuda"
-    if fallback_reason:
-        resolved = "cuda"
-    if actual.startswith("xpu") or requested.startswith("xpu"):
-        resolved = "xpu"
+    if resolved_device is not None:
+        resolved = compute.device_kind(resolved_device)
+    else:
+        # 兼容只记录 CUDA 回退的旧引擎；FunASR 始终显式传 resolved_device。
+        resolved = "cpu" if requested == "cpu" or actual == "cpu" else "cuda"
         if fallback_reason:
-            resolved = "cpu"
+            resolved = "cuda"
+        if actual.startswith("xpu") or requested.startswith("xpu"):
+            resolved = "xpu"
+            if fallback_reason:
+                resolved = "cpu"
     return compute.ComputeReport(
         component=component,
         requested=requested,

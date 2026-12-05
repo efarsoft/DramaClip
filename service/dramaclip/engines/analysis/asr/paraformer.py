@@ -111,6 +111,7 @@ class ParaformerEngine:
         self._num_speakers = num_speakers
         self._requested = compute.normalize_requested(device)
         self._model: Any = None
+        self._resolved_device: str | None = None
         self._actual_device: str | None = None
         self._fallback_reason = ""
 
@@ -346,6 +347,7 @@ class ParaformerEngine:
                     spk_kwargs["spk_model"] = "cam++"
                 spk_kwargs["spk_mode"] = "vad_segment"
             device = _resolve_torch_device(self._requested)
+            self._resolved_device = compute.device_kind(device)
             if device.startswith("cuda") or device.startswith("xpu"):
                 problem = _probe_cuda_op(device)
                 if problem:
@@ -391,6 +393,8 @@ class ParaformerEngine:
                 )
                 if reason:
                     self._fallback_reason = reason
+                elif not self._fallback_reason:
+                    self._resolved_device = self._actual_device
         # 小样本聚类兜底（装不上=模型没有聚类后端，无影响）：funasr 的
         # 「嵌入<20 全判一人」硬门槛在重 BGM 的短剧集上必踩，0.2.5 装测实锤
         install_small_sample_clustering(self._model)
@@ -398,12 +402,17 @@ class ParaformerEngine:
 
     def compute(self) -> compute.ComputeReport | None:
         return _report_from_state(
-            "asr.funasr", self._requested, self._actual_device, self._fallback_reason
+            "asr.funasr",
+            self._requested,
+            self._actual_device,
+            self._fallback_reason,
+            self._resolved_device,
         )
 
     def close(self) -> None:
         """退役 FunASR worker 或释放进程内模型引用；重复调用安全。"""
         model, self._model = self._model, None
+        self._resolved_device = None
         self._actual_device = None
         self._fallback_reason = ""
         if isinstance(model, _FunasrWorker):
@@ -430,6 +439,9 @@ class ParaformerEngine:
 
     def _adopt_worker_hello(self, worker: _FunasrWorker) -> None:
         hello = worker.ready
+        self._resolved_device = compute.device_kind(
+            str(hello.get("resolved") or worker.device)
+        )
         self._actual_device = compute.device_kind(worker.device)
         self._fallback_reason = (
             str(hello.get("reason") or "") if hello.get("fallback") else ""

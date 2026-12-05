@@ -311,9 +311,13 @@
 
 ### R3-4 · P2-11：设备真值与 SenseVoice 融合边界
 
-- [ ] 统一 XPU/CUDA/CPU 实际设备回执。
-- [ ] SenseVoice 提供字级时间戳，或明确标记无法做字级 OCR 融合并走纯 ASR。
-- [ ] hotwords 能力如实转发或明确不支持，不得静默丢弃。
+**状态：** 已完成（2026-12-05）。FunASR 双路径统一显式设备回执，SenseVoice 字戳保留且热词不支持时明确拒绝。
+
+- [x] 统一 XPU/CUDA/CPU 实际设备回执。
+- [x] SenseVoice 提供字级时间戳，或明确标记无法做字级 OCR 融合并走纯 ASR。
+- [x] hotwords 能力如实转发或明确不支持，不得静默丢弃。
+
+验收证据：`_report_from_state` 新增显式 `resolved_device`，SenseVoice/Paraformer 在进程内探针与 worker hello 两条路径都记录“尝试过的后端”，成功时以模型实际落点为准；auto 从 XPU/CUDA 回退 CPU 不再误记为其他 GPU。worker 对显式 CPU/CUDA/XPU/GPU 承诺 fail-closed，并区分“GPU 不可用”与“尝试 GPU 后失败”。SenseVoice 继续输出字级 `words` 供 OCR 融合；非空 hotwords 在加载模型前明确报“不支持”，不再静默丢弃。新增 XPU 回退、显式 GPU 落 CPU、worker 后端承诺、SenseVoice 字戳与热词拒绝回归；专项 101 项通过，Ruff/Mypy/差异检查通过，`npm run test:core` 7/7 全绿。
 
 ---
 
