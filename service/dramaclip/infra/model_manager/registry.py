@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -166,8 +169,85 @@ _STATUS_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 _STATUS_LOCK = threading.Lock()
 
 
+# 落盘快照（2026-12-05）：placement 树首触扫描一台机器上实测 19s（23 个 spec 全走一遍
+# 目录树）。进程内 TTL 只救同一进程，桌面端每次重启第一屏都重付一次税，模型列表跟着
+# 卡在 RPC 里。把上一进程的结论落到 <data>/runtime-cache/model_status.json：重启后
+# 第一次查立刻回旧值，后台再把 23 个 spec 重扫一遍纠偏（下载/删除/导入仍走
+# invalidate_model_caches 即时失效，连盘一起删）。
+_STATUS_DISK_NAME = "model_status.json"
+_STATUS_DISK_LOADED: dict[str, bool] = {}
+
+
+def status_cache_path(models_dir: Path) -> Path:
+    """快照位置：<data>/runtime-cache/model_status.json（models_dir 的上级就是 data）。"""
+    return models_dir.parent / "runtime-cache" / _STATUS_DISK_NAME
+
+
+def _read_status_disk(models_dir: Path) -> dict[str, Any]:
+    try:
+        raw = json.loads(status_cache_path(models_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _write_status_disk(models_dir: Path) -> None:
+    """把当前进程内的状态缓存落盘；写不了不算错（缓存是加速，不是权威）。"""
+    prefix = str(models_dir)
+    with _STATUS_LOCK:
+        snapshot = {
+            key[1]: value for key, (_stamp, value) in _STATUS_CACHE.items() if key[0] == prefix
+        }
+    if not snapshot:
+        return
+    path = status_cache_path(models_dir)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except (OSError, TypeError, ValueError):
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+def _hydrate_status_disk(models_dir: Path) -> bool:
+    """首次访问时把盘上快照装进内存（记为刚探过），并返回是否装到了东西。"""
+    key = str(models_dir)
+    with _STATUS_LOCK:
+        if _STATUS_DISK_LOADED.get(key):
+            return False
+        _STATUS_DISK_LOADED[key] = True
+    snapshot = _read_status_disk(models_dir)
+    if not snapshot:
+        return False
+    now = time.monotonic()
+    with _STATUS_LOCK:
+        for model_id, value in snapshot.items():
+            if isinstance(value, dict):
+                _STATUS_CACHE.setdefault((key, str(model_id)), (now, value))
+    return True
+
+
+def _refresh_statuses_async(models_dir: Path) -> None:
+    """后台把全部 spec 重扫一遍并落盘——盘上的旧结论只负责让首屏不等。"""
+
+    def _work() -> None:
+        for spec in builtin_specs():
+            with contextlib.suppress(Exception):
+                fresh = detect_status(models_dir, spec, size="cached")
+                with _STATUS_LOCK:
+                    _STATUS_CACHE[(str(models_dir), spec.model_id)] = (time.monotonic(), fresh)
+        _write_status_disk(models_dir)
+
+    with contextlib.suppress(RuntimeError):
+        threading.Thread(target=_work, name="model-status-refresh", daemon=True).start()
+
+
 def _cached_detect(models_dir: Path, spec: ModelSpec) -> dict[str, Any]:
     """带缓存的探测（cached 档专用）：TTL 内直接回缓存副本，过期重扫。"""
+    if _hydrate_status_disk(models_dir):
+        _refresh_statuses_async(models_dir)
     key = (str(models_dir), spec.model_id)
     now = time.monotonic()
     with _STATUS_LOCK:
@@ -177,6 +257,7 @@ def _cached_detect(models_dir: Path, spec: ModelSpec) -> dict[str, Any]:
     fresh = detect_status(models_dir, spec, size="cached")
     with _STATUS_LOCK:
         _STATUS_CACHE[key] = (now, fresh)
+    _write_status_disk(models_dir)
     return dict(fresh)
 
 
@@ -189,6 +270,10 @@ def invalidate_model_caches(models_dir: Path) -> None:
     with _SIZE_LOCK:
         for path in [p for p in _SIZE_CACHE if p.startswith(prefix)]:
             del _SIZE_CACHE[path]
+    # 盘上的快照同样作废：装/卸/导入之后重启，旧结论不许再回给界面。
+    with contextlib.suppress(OSError):
+        status_cache_path(models_dir).unlink()
+    _STATUS_DISK_LOADED[str(models_dir)] = True  # 别再把它装回来
 
 
 def warm_caches(models_dir: Path) -> None:
@@ -231,13 +316,18 @@ def fill_size_cache(models_dir: Path) -> None:
                     break
         if asset is not None:
             _SIZE_CACHE[str(asset)] = _dir_bytes(asset)
+        # 锁外重扫再回填（2026-12-05）：detect_status 是秒级目录树扫描，捏在
+        # _STATUS_LOCK 里会让同时读列表的请求排队等 23 个 spec 全扫完——真机实锤
+        # models.list 被这里顶了 23s。锁只保护字典换值，不做 IO。
         key = (str(models_dir), spec.model_id)
         with _STATUS_LOCK:
+            present = key in _STATUS_CACHE
+        if not present:
+            continue
+        fresh = detect_status(models_dir, spec, size="cached")
+        with _STATUS_LOCK:
             if key in _STATUS_CACHE:
-                _STATUS_CACHE[key] = (
-                    time.monotonic(),
-                    detect_status(models_dir, spec, size="cached"),
-                )
+                _STATUS_CACHE[key] = (time.monotonic(), fresh)
 
 
 def prefetch_sizes(models_dir: Path, on_done: Callable[[], None] | None = None) -> None:
