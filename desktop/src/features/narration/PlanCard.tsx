@@ -1,10 +1,11 @@
 /** 只读方案卡（规格 §4.3 四要素 + 重叠率）：用户不挑角度，只判断「K 条是不是 K 个卖点」。
  *  挑方案列表与规划队列共用——队列里完成的行就是这张卡的实时形态。
  *  另带排期预估（时间轴画面窗之和）与文案全文查看（旁白逐段拼读）。 */
-import { Button, Card, Modal, Tag } from 'antd';
-import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
+import { Button, Card, Modal, Tag, Tooltip } from 'antd';
+import { SoundOutlined } from '@ant-design/icons';
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
 import type { AnalysisResults, NarrationPlan } from '@dramaclip/protocol';
-import { analysisApi } from '../../services/client';
+import { analysisApi, mediaUrl, narrationApi } from '../../services/client';
 import { CardActionButton } from '../../components/CardActionButton';
 import { copyRowsOf } from './copyRows';
 import { modeLabel } from '../../components/modeMeta';
@@ -291,6 +292,9 @@ function PlanCopyModal({ plan, open, onClose }: { plan: NarrationPlan; open: boo
       styles={{ body: { maxHeight: '60vh', overflow: 'auto' } }}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceMd }}>
+        <span style={{ color: tokens.textTertiary, fontSize: tokens.text.badge.size }}>
+          旁白行可点「草稿音」即时试听（快引擎出声，只判文案与断句）；出片仍走克隆音色。
+        </span>
         {rows.map((row, index) => (
           <div key={index}>
             <div style={{ marginBottom: tokens.spaceXs, display: 'flex', gap: tokens.spaceSm, alignItems: 'center' }}>
@@ -301,6 +305,9 @@ function PlanCopyModal({ plan, open, onClose }: { plan: NarrationPlan; open: boo
                 <span style={{ color: tokens.textSecondary, fontSize: tokens.text.badge.size }}>
                   第{row.episodeNumber}集 {clockOf(row.start)}-{clockOf(row.end)}
                 </span>
+              )}
+              {row.kind === 'narration' && row.narrationId !== undefined && (
+                <DraftPlayButton planId={plan.id} narrationId={row.narrationId} />
               )}
             </div>
             <div
@@ -318,6 +325,70 @@ function PlanCopyModal({ plan, open, onClose }: { plan: NarrationPlan; open: boo
         ))}
       </div>
     </Modal>
+  );
+}
+
+/** 草稿音试听：快引擎（edge/kokoro）即时出声，只回答「这句读着顺不顺、断句对不对」。
+ *  音色不是克隆音、出片仍走 indexTTS，所以按钮写「草稿音」而不写「试听成片」——
+ *  失败原因（模型缺、引擎不可用）原样摆在提示里，不换个引擎糊过去。 */
+function DraftPlayButton({
+  planId,
+  narrationId,
+}: {
+  planId: string;
+  narrationId: string;
+}): ReactElement {
+  const [busy, setBusy] = useState(false);
+  const [engine, setEngine] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | undefined>(undefined);
+  const playing = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    return () => {
+      playing.current?.pause();
+    };
+  }, []);
+  const start = (event: { stopPropagation: () => void }): void => {
+    event.stopPropagation();
+    setBusy(true);
+    setFailed(undefined);
+    narrationApi
+      .draftAudio(planId, [narrationId])
+      .then(
+        (result) => {
+          const item = result.items[0];
+          if (item === undefined) {
+            setFailed('这段还没有草稿音');
+            return;
+          }
+          setEngine(result.engine);
+          playing.current?.pause(); // 两句叠着放就成了杂音，听不出断句
+          const element = new Audio(mediaUrl(item.path));
+          playing.current = element;
+          void Promise.resolve(element.play()).catch(() => undefined);
+        },
+        (error: unknown) => {
+          setFailed(error instanceof Error ? error.message : '草稿音失败');
+        },
+      )
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+  const hint =
+    failed ?? (engine === null ? '快引擎即时出声，不是成片音' : `草稿音引擎：${engine}（不是成片音）`);
+  return (
+    <Tooltip title={hint}>
+      <Button
+        size="small"
+        type="text"
+        icon={<SoundOutlined />}
+        loading={busy}
+        onClick={start}
+        style={{ padding: 0, height: 'auto', color: failed === undefined ? tokens.textTertiary : tokens.colorError }}
+      >
+        草稿音
+      </Button>
+    </Tooltip>
   );
 }
 

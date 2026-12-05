@@ -581,8 +581,15 @@ class _EnginePool:
         speed: str,
         work_dir: Path,
         cache_dir: Path,
+        *,
+        normalize_level: bool = True,
     ) -> Path:
-        """合成一段，返回落位后的音频路径；全链失败抛 RuntimeError（逐因带出）。"""
+        """合成一段，返回落位后的音频路径；全链失败抛 RuntimeError（逐因带出）。
+
+        `normalize_level=False` 只给草稿音用：干音电平契约是出片混音的前提（旁白要
+        压到参考响度再和 BGM 混），草稿音只进耳机不进成片，为它跑一遍 loudnorm
+        每次要 2~3 秒，正好把「即时出声」拖成「等半分钟」。
+        """
         _warn_stage_directions(item_id, text, self._log)
         speech_text = flatten_speech_text(text)
         reasons: list[str] = []
@@ -627,6 +634,8 @@ class _EnginePool:
             )
             # 干音电平契约收在唯一的落位出口：`_synthesize_into` 三条路里只有真合成经过
             # 引擎，缓存命中与工作目录复用那两条的带外干音也得进带。失败只上屏，不判死。
+            if not normalize_level:
+                return target
             report = level_fix.normalize_dry_level(target)
             _emit(
                 self._log,

@@ -4,7 +4,7 @@ import type {
   BgmRuntimeStatus, CopyFilesResult, DashboardSummary, DataPaths, DramaClipBridge,
   EngineConfig, EpisodeDetailResult, ExportJob, ExportSubmitResult, ExportTranscriptsResult, HealthResult, ImportInspection,
   ImportRecord, JobInfo, JobsListResult, LlmTraceListResult, ModeRecommendation, ModelInfo, NarrationMode,
-  NarrationPlan, OrphanCopy, PingResult, PlanDetail, PlanTraceResult, PlanVariantsResult, PlatformPack, Project,
+  NarrationDraftResult, NarrationPlan, OrphanCopy, PingResult, PlanDetail, PlanTraceResult, PlanVariantsResult, PlatformPack, Project,
   ProjectGetResult, PromptsListResult, PromoTask, RevealResult, RelayoutResult, SafeZoneMask, ScannedEpisode, SelftestResult,
   RecheckResult,
   SelftestResults, ServiceEvent, StyleInfo, SubtitlePresetInfo, TitleCandidate, TtsAutoVoiceResult,
@@ -238,6 +238,18 @@ export const narrationApi = {
       k,
       ...(excludePlanIds ? { exclude_plan_ids: excludePlanIds } : {}),
       ...(promoTasks && promoTasks.length > 0 ? { promo_tasks: promoTasks } : {}),
+    }),
+  /** 草稿配音：调方案时用快引擎（edge/kokoro）秒级出音；不是成片音，出片仍走 indexTTS。
+   *  narrationIds 给了只做那几段（单句试听）。 */
+  draftAudio: (
+    planId: string,
+    narrationIds?: string[],
+    engine?: string,
+  ): Promise<NarrationDraftResult> =>
+    rpc<NarrationDraftResult>('narration.draft_audio', {
+      plan_id: planId,
+      ...(narrationIds && narrationIds.length > 0 ? { narration_ids: narrationIds } : {}),
+      ...(engine ? { engine } : {}),
     }),
   listStyles: (): Promise<StyleInfo[]> => rpc<StyleInfo[]>('narration.list_styles', {}),
   getPlan: (planId: string): Promise<PlanDetail> =>

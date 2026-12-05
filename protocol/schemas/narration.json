@@ -481,6 +481,49 @@
           }
         }
       }
-    }
-  ]
+    },
+    {
+      "name": "narration.draft_audio",
+      "summary": "方案草稿配音：用快引擎（edge/kokoro）秒级出音，供调方案时逐句试听——不是成片音",
+      "params": {
+        "type": "object",
+        "required": ["plan_id"],
+        "properties": {
+          "plan_id": { "type": "string" },
+          "narration_ids": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "只做这几段（单句试听用）；缺省整条方案的旁白"
+          },
+          "engine": {
+            "type": "string",
+            "description": "临时指定草稿引擎（edge | kokoro）；缺省取设置项 tts.draft_engine，空/auto 按 edge→kokoro 顺序试，绝不回落 indextts2"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["engine", "items", "total_s"],
+        "properties": {
+          "engine": { "type": "string", "description": "实际出声的草稿引擎；空串=该方案没有旁白" },
+          "total_s": { "type": "number", "description": "本次草稿配音用的墙钟秒数" },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["narration_id", "path", "duration_s", "engine", "voice", "text"],
+              "properties": {
+                "narration_id": { "type": "string" },
+                "path": { "type": "string", "description": "本机绝对路径，经 dramaclip:// 直接给 <audio> 播" },
+                "duration_s": { "type": "number" },
+                "engine": { "type": "string" },
+                "voice": { "type": "string" },
+                "text": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }  ]
 }

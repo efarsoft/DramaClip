@@ -6,6 +6,8 @@ export interface CopyRow {
   readonly start: number;
   readonly end: number;
   readonly text: string;
+  /** 旁白行的槽位 id（草稿配音逐句试听要它；原声行为 undefined）。 */
+  readonly narrationId?: string;
 }
 
 /**
@@ -29,7 +31,7 @@ export function copyRowsOf(
       const item = plan.narration_texts[slotIndex];
       slotIndex += 1;
       if (item?.text) {
-        rows.push({ kind: 'narration', episodeNumber, start: segment.start, end: segment.end, text: item.text });
+        rows.push({ kind: 'narration', episodeNumber, start: segment.start, end: segment.end, text: item.text, narrationId: item.id });
       }
       continue;
     }

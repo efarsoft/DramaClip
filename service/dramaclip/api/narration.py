@@ -48,6 +48,11 @@ _MAX_VARIANTS = 8
 
 
 def register(router: Router, context: AppContext) -> None:
+    from dramaclip.api import draft_audio as draft_audio_api  # 同命名空间，实现在独立模块
+
+    router.register(
+        "narration.draft_audio", lambda params: draft_audio_api.draft_audio(context, params)
+    )
     router.register("narration.plan_variants", lambda params: plan_variants(context, params))
     router.register("narration.list_plans", lambda params: list_plans(context, params))
     router.register("narration.get_plan", lambda params: get_plan(context, params))

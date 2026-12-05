@@ -500,6 +500,23 @@ export interface PlanVariantsResult {
   readonly batch_id: string;
 }
 
+/** narration.draft_audio 的单段草稿音：本机绝对路径，经 dramaclip:// 直接播。 */
+export interface NarrationDraftItem {
+  readonly narration_id: string;
+  readonly path: string;
+  readonly duration_s: number;
+  readonly engine: string;
+  readonly voice: string;
+  readonly text: string;
+}
+
+/** narration.draft_audio 返回体：engine 为空串 = 该方案没有旁白。 */
+export interface NarrationDraftResult {
+  readonly engine: string;
+  readonly items: readonly NarrationDraftItem[];
+  readonly total_s: number;
+}
+
 /** export.submit 接受的一条：方案 → 导出记录 → 任务。 */
 export interface ExportSubmission {
   readonly plan_id: string;
@@ -1197,6 +1214,7 @@ export const METHOD_NAMES = [
   'analysis.episode_detail',
   'analysis.export_transcripts',
   'narration.plan_variants',
+  'narration.draft_audio',
   'narration.recommend_modes',
   'narration.llm_traces',
   'narration.plan_trace',
