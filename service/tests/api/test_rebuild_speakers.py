@@ -47,7 +47,8 @@ class _FakeTranscriber:
                     "label": label,
                     "centroid": centroid,
                     "seconds": 10.0,
-                    "seg_count": 2,
+                    "seg_count": 5,
+                    "purity": 0.9,
                 }
             )
         return out

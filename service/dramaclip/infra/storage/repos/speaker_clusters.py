@@ -27,8 +27,8 @@ def replace_for_episode(
     stamp = now_ms()
     conn.executemany(
         "INSERT INTO speaker_clusters"
-        " (episode_id, project_id, label, centroid, seconds, seg_count, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        " (episode_id, project_id, label, centroid, seconds, seg_count, purity, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
             (
                 episode_id,
@@ -37,6 +37,7 @@ def replace_for_episode(
                 np.asarray(row["centroid"], dtype="float32").tobytes(),
                 float(row["seconds"]),
                 int(row["seg_count"]),
+                float(row.get("purity", 0.0)),
                 stamp,
             )
             for row in rows
@@ -49,7 +50,7 @@ def list_by_project(conn: sqlite3.Connection, project_id: str) -> list[dict[str,
     """项目全部集全部标签的质心；episode_number 一并取出（对齐按集序推进）。"""
     rows = conn.execute(
         "SELECT c.episode_id, c.label, c.centroid, c.seconds, c.seg_count,"
-        "       e.episode_number"
+        "       c.purity, e.episode_number"
         " FROM speaker_clusters c JOIN episodes e ON e.id = c.episode_id"
         " WHERE c.project_id = ?"
         " ORDER BY e.episode_number, c.label",
@@ -62,7 +63,8 @@ def list_by_project(conn: sqlite3.Connection, project_id: str) -> list[dict[str,
             "centroid": np.frombuffer(row[2], dtype="float32").tolist(),
             "seconds": float(row[3]),
             "seg_count": int(row[4]),
-            "episode_number": int(row[5]),
+            "purity": float(row[5]),
+            "episode_number": int(row[6]),
         }
         for row in rows
     ]

@@ -117,17 +117,19 @@ class ParaformerEngine:
         vectors, owners = extracted
         buckets: dict[str, list[int]] = {}
         seconds: dict[str, float] = {}
-        for index, (_start, end, label) in enumerate(spans):
-            start = spans[index][0]
+        for index, (start, end, label) in enumerate(spans):
             buckets.setdefault(str(label), []).append(index)
             seconds[str(label)] = seconds.get(str(label), 0.0) + max(end - start, 0.0)
         labels = np.asarray(owners, dtype="int")
+        norms = np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-8)
+        units = vectors / norms
         out: list[dict[str, Any]] = []
         for label, members in buckets.items():
             mask = np.isin(labels, np.asarray(members, dtype="int"))
             if not bool(mask.any()):
                 continue
-            centroid = vectors[mask].mean(axis=0)
+            block = units[mask]
+            centroid = block.mean(axis=0)
             norm = float(np.linalg.norm(centroid))
             out.append(
                 {
@@ -135,6 +137,11 @@ class ParaformerEngine:
                     "centroid": (centroid / max(norm, 1e-8)).astype("float32").tolist(),
                     "seconds": round(seconds[label], 3),
                     "seg_count": len(members),
+                    # 簇纯度＝本标签句嵌入两两余弦均值。真机（《莞城》）实测：
+                    # 分离干净的集 0.52~0.59，塌成一团的集 0.16~0.34——塌掉的
+                    # 质心是「所有人的平均」，跟谁都能到 0.8，必须靠这个数拦在
+                    # 跨集对齐之外，否则一个「石头」会套满全剧。
+                    "purity": round(_purity_of(block), 4),
                 }
             )
         return out or None
@@ -430,12 +437,13 @@ def _read_wav_mono(wav_path: Path) -> tuple[Any, int] | None:
 def _sentence_embeddings(
     model: Any, wav_path: Path, spans: list[tuple[float, float, Any]]
 ) -> tuple[Any, Any] | None:
-    """按 1.5s/0.75s 滑窗切音频、提 CAM++ 嵌入，连同「属于哪句」一起返回。
+    """按已存句段逐句提 CAM++ 嵌入，连同「属于哪句」一起返回。
 
     funasr 的返回值里没有嵌入（`spk_embedding` 只在它内部用），但它把 CAM++
-    模型挂在 ``model.spk_model`` 上——自己切窗再送一次即可。训练时 CAM++ 吃的
-    就是 1.5s 窗，整句送进去分布对不上、BGM 一压声纹就飘；一句拆成多窗既能多
-    拿几个样本（聚类比句数稳），又不丢「这一句是谁」的归属。
+    模型挂在 ``model.spk_model`` 上——自己再送一次即可。真机对比（《莞城》三集，
+    2026-12-05）：1.5s 滑窗的簇内一致性 0.28~0.52，整句送 0.34~0.59，句子越长越
+    稳；且整句一次前向比一句拆六窗快五倍。太短的段（<0.2s）提不出稳定声纹，
+    直接丢——让它参与平均只会把质心拖向「平均人」。
     """
     speaker_model = getattr(model, "spk_model", None)
     if speaker_model is None:
@@ -453,39 +461,35 @@ def _sentence_embeddings(
         return None
     vectors: list[Any] = []
     owners: list[int] = []
-    minimum = int(rate * 0.2)  # 太短的一段提不出稳定声纹：宁可整体放弃聚类
-    window = int(rate * 1.5)
-    hop = int(rate * 0.75)
+    minimum = int(rate * 0.2)  # 太短的一句提不出稳定声纹：跳过这句，不污染簇心
     for index, (start, end, _label) in enumerate(spans):
         lo = max(0, int(start * rate))
         hi = min(audio.size, int(end * rate))
         if hi - lo < minimum:
-            return None
-        windows: list[Any] = []
-        position = lo
-        while position < hi and len(windows) < 6:
-            head = min(position + window, hi)
-            if head - position >= minimum:
-                windows.append(audio[position:head])
-            if head >= hi:
-                break
-            position += hop
-        if not windows:
-            return None
+            continue
         try:
-            for one in windows:
-                # CAM++ 的 inference 一次只认一条（传多条只回第一条），且裸 1-D
-                # 数组会取错维：统一包成 batch 形状的单元素 list 逐条送。
-                results, _meta = inference([one], fs=rate, device=device)
-                tensor = results[0]["spk_embedding"]
-                vector = tensor.detach().cpu().numpy().reshape(-1)
-                vectors.append(vector / max(float(np.linalg.norm(vector)), 1e-8))
-                owners.append(index)
+            # CAM++ 的 inference 一次只认一条（传多条只回第一条），且裸 1-D
+            # 数组会取错维：统一包成 batch 形状的单元素 list 送。
+            results, _meta = inference([audio[lo:hi]], fs=rate, device=device)
+            tensor = results[0]["spk_embedding"]
+            vector = tensor.detach().cpu().numpy().reshape(-1)
         except (AttributeError, IndexError, KeyError, RuntimeError, TypeError):
             return None
+        vectors.append(vector / max(float(np.linalg.norm(vector)), 1e-8))
+        owners.append(index)
     if not vectors:
         return None
     return np.vstack(vectors).astype("float32"), np.array(owners, dtype="int")
+
+
+def _purity_of(block: Any) -> float:
+    """一簇嵌入的平均两两余弦；单句簇没有「内部一致」可言，记 0。"""
+    count = int(block.shape[0])
+    if count < 2:
+        return 0.0
+    similarity = block @ block.T
+    upper = similarity[np.triu_indices(count, k=1)]
+    return float(upper.mean()) if upper.size else 0.0
 
 
 def _vote_sentences(labels: Any, owners: Any, count: int) -> Any:

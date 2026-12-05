@@ -13,10 +13,17 @@ from typing import Any
 
 import numpy as np
 
-# 同一个人跨集的余弦下限。CAM++ 1.5s 窗在带 BGM 的短剧里同人常见 0.6-0.85，
-# 不同人常见 0.2-0.5；取 0.68 偏保守——错并（两个人并成一个）比错分（同一人两个号）
-# 更难被发现，也更容易把解说词写错人。
-DEFAULT_THRESHOLD = 0.68
+# 同一个人跨集的余弦下限。真机（《莞城那条街》①⑨⑫ 集，2026-12-05）实测：
+# 分离干净的簇之间不同人 0.49，而**塌成一团的混合簇**与谁都能到 0.80——所以
+# 单看阈值一定误并。两道闸一起用：簇纯度低于 MIN_PURITY 的（分离失败）永远不
+# 参与跨集合并，剩下的再要求 0.75 以上才认成同一个人。
+DEFAULT_THRESHOLD = 0.75
+
+# 簇纯度（句嵌入两两余弦均值）：干净集实测 0.52~0.59，塌掉的集 0.16~0.34。
+MIN_PURITY = 0.45
+
+# 少于 3 句的角色没有足够样本证明「这是一个人」，只给编号、不跨集合并。
+MIN_SEGMENTS = 3
 
 # 自报姓名：「我叫石头」「我是苏婉清」「我石头，山东临沂人」（后一句是 ASR 把
 # 「我是石头」吃掉「是」的常见形态，短剧自报家门高频）。
@@ -62,16 +69,20 @@ def align(rows: list[dict[str, Any]], *, threshold: float = DEFAULT_THRESHOLD) -
     )
     persons: list[np.ndarray] = []
     weights: list[float] = []
+    trustworthy: list[bool] = []
     out = [0] * len(rows)
     for index in order:
         row = rows[index]
         vector = _unit(row["centroid"])
         weight = max(float(row.get("seconds", 1.0)), 1e-3)
         best, best_score = -1, -1.0
-        for person, centroid in enumerate(persons):
-            score = float(vector @ centroid)
-            if score > best_score:
-                best, best_score = person, score
+        if _trustworthy(row):
+            for person, centroid in enumerate(persons):
+                if not trustworthy[person]:
+                    continue
+                score = float(vector @ centroid)
+                if score > best_score:
+                    best, best_score = person, score
         if best >= 0 and best_score >= threshold:
             total = weights[best] + weight
             persons[best] = _unit(
@@ -82,8 +93,20 @@ def align(rows: list[dict[str, Any]], *, threshold: float = DEFAULT_THRESHOLD) -
         else:
             persons.append(vector)
             weights.append(weight)
+            trustworthy.append(_trustworthy(row))
             out[index] = len(persons) - 1
     return out
+
+
+def _trustworthy(row: dict[str, Any]) -> bool:
+    """这一簇够不够「像一个人」：样本够多、而且簇内不是一盘散沙。
+
+    没有 purity 字段的调用方（老数据/单测）按「不知道就信」处理；真实数据里
+    speaker_centroids 一定会给。
+    """
+    purity = float(row.get("purity", 1.0))
+    segments = int(row.get("seg_count", MIN_SEGMENTS))
+    return purity >= MIN_PURITY and segments >= MIN_SEGMENTS
 
 
 def who_is_who(

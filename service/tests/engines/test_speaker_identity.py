@@ -132,3 +132,61 @@ def test_mapping_keys_are_episode_scoped_and_always_filled() -> None:
     assert mapping["1|角色A"] == "石头"
     assert mapping["9|角色B"] == "石头", "同一个人换了标签，名字要跟着人走"
     assert mapping["9|角色A"].startswith("角色"), "没证据的人给统一编号，不硬猜"
+
+
+def test_mixed_cluster_never_merges_even_with_high_cosine() -> None:
+    """真机坑：塌成「全员角色A」的簇心跟谁都能到 0.8。纯度不够就只给编号。"""
+    base = _vec(1.0, 0.0, 0.0)
+    rows = [
+        {
+            "episode_number": 1,
+            "label": "角色A",
+            "centroid": base,
+            "seconds": 90.0,
+            "seg_count": 81,
+            "purity": 0.17,
+        },
+        {
+            "episode_number": 9,
+            "label": "角色A",
+            "centroid": _jitter(base, 0.01),
+            "seconds": 40.0,
+            "seg_count": 11,
+            "purity": 0.58,
+        },
+    ]
+    persons = align(rows)
+    assert persons[0] != persons[1], "混合簇不能当锚，也不能被并进去"
+
+
+def test_clean_clusters_still_merge_and_tiny_roles_do_not() -> None:
+    base = _vec(1.0, 0.0, 0.0)
+    rows = [
+        {
+            "episode_number": 1,
+            "label": "角色A",
+            "centroid": base,
+            "seconds": 60.0,
+            "seg_count": 20,
+            "purity": 0.55,
+        },
+        {
+            "episode_number": 9,
+            "label": "角色B",
+            "centroid": _jitter(base, 0.02),
+            "seconds": 30.0,
+            "seg_count": 8,
+            "purity": 0.52,
+        },
+        {
+            "episode_number": 9,
+            "label": "角色C",
+            "centroid": base,
+            "seconds": 3.0,
+            "seg_count": 1,
+            "purity": 0.55,
+        },
+    ]
+    persons = align(rows)
+    assert persons[0] == persons[1], "干净簇之间才允许跨集合并"
+    assert persons[2] != persons[0], "只有一句的路人不能并进别人身上"
