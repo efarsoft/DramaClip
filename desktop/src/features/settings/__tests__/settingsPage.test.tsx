@@ -112,6 +112,18 @@ it('预设目录取不到：不崩、不编选项，但要说「目录取不到�
   expect(await screen.findByText('自动匹配（推荐）')).toBeTruthy();
 });
 
+it('首次 settings.get 失败可重试恢复', async () => {
+  api.get.mockRejectedValueOnce(new Error('服务未就绪')).mockResolvedValueOnce(VALUES);
+  api.listStyles.mockResolvedValue([]);
+  api.listPresets.mockResolvedValue([]);
+  page();
+
+  expect(await screen.findByText('服务未就绪')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+  expect(await screen.findByText('出片')).toBeTruthy();
+  expect(api.get).toHaveBeenCalledTimes(2);
+});
+
 it('目录重试取回了：故障行消失，控件按名字显示', async () => {
   api.get.mockResolvedValue(VALUES);
   api.listStyles.mockRejectedValue(new Error('管道断开'));

@@ -335,9 +335,13 @@
 
 ### R4-2 · P2-8：轮询请求生命周期
 
-- [ ] JobsFeed guard 不因 effect 重建而失效，或旧请求在重建时 abort。
-- [ ] 慢响应不产生重叠请求；设置页失败可 retry。
-- [ ] 清空任务失败有局部反馈并可刷新恢复。
+**状态：** 已完成（2026-12-05）。JobsFeed 的在途 guard 跨 effect 存活，清空失败有持久行内反馈、刷新与重试，设置页首次加载失败可重试。
+
+- [x] JobsFeed guard 不因 effect 重建而失效，或旧请求在重建时 abort。
+- [x] 慢响应不产生重叠请求；设置页失败可 retry。
+- [x] 清空任务失败有局部反馈并可刷新恢复。
+
+验收证据：`inFlight`/`pending` 改为 ref，drawer/fast/手动刷新重建 effect 时旧请求不会被重入，旧请求结束后由最新 tick 补刷；store 新增 `refreshToken`/`requestRefresh`。清空失败显示带原文的 Alert，保留“刷新”和“重试”，刷新只对账列表、不吞掉失败原因。新增 effect 重建、慢响应定时器/visibility 不重叠、设置页首次 `settings.get` 失败重试、清空失败刷新/重试恢复回归；定向 29 项通过，ESLint（0 error）、TypeScript 与差异检查通过，`npm run test:core` 7/7 全绿。
 
 ### R4-3 · P2-10 文档真值
 

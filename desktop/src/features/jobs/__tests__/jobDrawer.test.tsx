@@ -3,7 +3,7 @@
  * 任务中心三件套（P-A）：抽屉渲染纪律 / JobsFeed 门控轮询 / StatusBar 任务角标。
  * 钉的是行为不是像素：取不到 ≠ 空列表、失败原文全量上屏、取消被拒说 reason。
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
@@ -93,7 +93,8 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  useJobsStore.setState({ jobs: [], available: false, error: null, serverTimeMs: null, drawerOpen: false });
+  for (const mock of Object.values(api)) mock.mockReset();
+  useJobsStore.setState({ jobs: [], available: false, error: null, serverTimeMs: null, drawerOpen: false, fast: 0, refreshToken: 0 });
   useUiStore.setState({ serviceState: 'starting' });
   api.projectList.mockResolvedValue([
     { id: 'p1', name: '替嫁新娘', source_path: 'D:\\素材', status: 'active', created_at: 0, episode_count: 32, settings: {} },
@@ -276,6 +277,64 @@ describe('JobsFeed（门控轮询）', () => {
     expect(useJobsStore.getState().error).toBe('管道断开');
   });
 
+  it('effect 重建不重置在途 guard：旧请求回来前不发第二发', async () => {
+    useUiStore.setState({ serviceState: 'ready' });
+    let resolveFirst!: (value: { jobs: JobInfo[]; server_time_ms: number }) => void;
+    const first = new Promise<{ jobs: JobInfo[]; server_time_ms: number }>((resolve) => {
+      resolveFirst = resolve;
+    });
+    api.listJobs.mockReturnValueOnce(first).mockResolvedValue({ jobs: [], server_time_ms: SERVER_NOW });
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    feed();
+    await waitFor(() => {
+      expect(api.listJobs).toHaveBeenCalledTimes(1);
+    });
+
+    act(() => {
+      useJobsStore.setState({ drawerOpen: true });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(api.listJobs).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirst({ jobs: [], server_time_ms: SERVER_NOW });
+      await first;
+    });
+    await waitFor(() => {
+      expect(api.listJobs).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('慢响应不重叠：定时器与 visibility 都不能重入', async () => {
+    vi.useFakeTimers();
+    try {
+      useUiStore.setState({ serviceState: 'ready' });
+      let resolveFirst!: (value: { jobs: JobInfo[]; server_time_ms: number }) => void;
+      const first = new Promise<{ jobs: JobInfo[]; server_time_ms: number }>((resolve) => {
+        resolveFirst = resolve;
+      });
+      api.listJobs.mockReturnValue(first);
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      feed();
+      expect(api.listJobs).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        vi.advanceTimersByTime(120_000);
+        fireEvent(document, new Event('visibilitychange'));
+      });
+      expect(api.listJobs).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        resolveFirst({ jobs: [], server_time_ms: SERVER_NOW });
+        await first;
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('后台页不打扰：hidden 时 tick 空转不发包，回前台立即补一发', async () => {
     useUiStore.setState({ serviceState: 'ready' });
     api.listJobs.mockResolvedValue({ jobs: [], server_time_ms: SERVER_NOW });
@@ -300,6 +359,50 @@ describe('JobsFeed（门控轮询）', () => {
 });
 
 describe('任务中心清空记录', () => {
+  it('清空失败有行内反馈，可刷新列表并重试恢复', async () => {
+    useUiStore.setState({ serviceState: 'ready' });
+    useJobsStore.setState({
+      jobs: [RUNNING_EXPORT, FAILED_JOB],
+      available: true,
+      serverTimeMs: SERVER_NOW,
+      drawerOpen: true,
+    });
+    api.listJobs
+      .mockResolvedValueOnce({ jobs: [RUNNING_EXPORT, FAILED_JOB], server_time_ms: SERVER_NOW })
+      .mockResolvedValue({ jobs: [RUNNING_EXPORT], server_time_ms: SERVER_NOW });
+    api.clearFinished
+      .mockRejectedValueOnce(new Error('数据库忙'))
+      .mockResolvedValueOnce({ deleted: 1 });
+    render(
+      <AntdApp>
+        <MemoryRouter>
+          <JobsFeed />
+        </MemoryRouter>
+      </AntdApp>,
+    );
+    await waitFor(() => {
+      expect(api.listJobs).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(await screen.findByText('清空记录'));
+    fireEvent.click(await screen.findByText('清 空'));
+    expect(await screen.findByText('清空失败：数据库忙')).toBeTruthy();
+    expect(useJobsStore.getState().jobs.map((item) => item.id)).toEqual([RUNNING_EXPORT.id, FAILED_JOB.id]);
+
+    fireEvent.click(screen.getByRole('button', { name: /刷\s*新/ }));
+    await waitFor(() => {
+      expect(api.listJobs).toHaveBeenCalledTimes(2);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    await waitFor(() => {
+      expect(api.clearFinished).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(useJobsStore.getState().jobs.map((item) => item.id)).toEqual([RUNNING_EXPORT.id]);
+    });
+  });
+
   it('有已结束记录时给「清空记录」，量化确认后清掉，在跑的不动', async () => {
     useUiStore.setState({ serviceState: 'ready' });
     useJobsStore.setState({

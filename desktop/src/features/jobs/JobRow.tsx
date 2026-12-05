@@ -1,9 +1,9 @@
 /** 任务行一族：状态行/标题行/元信息行 + 抽屉顶部的过滤清空工具条。
  *  从 JobDrawer 拆出（300 行红线）：行内三段各管一件事，工具条只管「看哪些、删哪些」。
  */
-import { App as AntdApp, Button, Popconfirm, Progress, Segmented } from 'antd';
+import { Alert, App as AntdApp, Button, Popconfirm, Progress, Segmented } from 'antd';
 import { useNavigate } from 'react-router-dom';
-import { memo, type CSSProperties, type ReactElement } from 'react';
+import { memo, useState, type CSSProperties, type ReactElement } from 'react';
 import type { JobInfo, JobStatus } from '@dramaclip/protocol';
 import { jobsApi } from '../../services/client';
 import { mixins } from '../../styles/mixins';
@@ -66,44 +66,75 @@ export function JobsToolbar({
 }): ReactElement {
   const { message } = AntdApp.useApp();
   const finishedCount = total - active;
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState('');
+  const clearFinished = async (): Promise<void> => {
+    setClearing(true);
+    setClearError('');
+    try {
+      const result = await jobsApi.clearFinished();
+      useJobsStore.getState().removeFinished();
+      message.success(`已清空 ${String(result.deleted)} 条记录`);
+    } catch (error) {
+      setClearError(error instanceof Error && error.message !== '' ? error.message : String(error));
+    } finally {
+      setClearing(false);
+    }
+  };
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
-      <Segmented
-        size="small"
-        value={filter}
-        onChange={(value) => {
-          onFilter(value as 'all' | 'failed' | 'active');
-        }}
-        options={[
-          { label: `全部 ${String(total)}`, value: 'all' },
-          { label: `失败 ${String(failed)}`, value: 'failed' },
-          { label: `在跑 ${String(active)}`, value: 'active' },
-        ]}
-      />
-      <span style={{ flex: 1 }} />
-      {finishedCount > 0 && (
-        <Popconfirm
-          title={`清空 ${String(finishedCount)} 条已结束记录？`}
-          description="完成/失败/取消的都会删掉，失败原因原文一并清除；在跑与排队中的不受影响。"
-          okText="清空"
-          cancelText="取消"
-          onConfirm={() => {
-            // 局部反馈（P2-8）：成功报条数，失败报原文——不能只依赖 2s 轮询悄悄对账
-            jobsApi
-              .clearFinished()
-              .then((result) => {
-                useJobsStore.getState().removeFinished();
-                message.success(`已清空 ${String(result.deleted)} 条记录`);
-              })
-              .catch((error: unknown) => {
-                message.error(`清空失败：${error instanceof Error ? error.message : String(error)}`);
-              });
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
+        <Segmented
+          size="small"
+          value={filter}
+          onChange={(value) => {
+            onFilter(value as 'all' | 'failed' | 'active');
           }}
-        >
-          <Button size="small" type="text">清空记录</Button>
-        </Popconfirm>
+          options={[
+            { label: `全部 ${String(total)}`, value: 'all' },
+            { label: `失败 ${String(failed)}`, value: 'failed' },
+            { label: `在跑 ${String(active)}`, value: 'active' },
+          ]}
+        />
+        <span style={{ flex: 1 }} />
+        {finishedCount > 0 && (
+          <Popconfirm
+            title={`清空 ${String(finishedCount)} 条已结束记录？`}
+            description="完成/失败/取消的都会删掉，失败原因原文一并清除；在跑与排队中的不受影响。"
+            okText="清空"
+            cancelText="取消"
+            okButtonProps={{ loading: clearing }}
+            onConfirm={() => {
+              void clearFinished();
+            }}
+          >
+            <Button size="small" type="text">清空记录</Button>
+          </Popconfirm>
+        )}
+      </div>
+      {clearError !== '' && (
+        <Alert
+          type="error"
+          showIcon
+          title={`清空失败：${clearError}`}
+          action={
+            <>
+              <Button
+                size="small"
+                onClick={() => {
+                  useJobsStore.getState().requestRefresh();
+                }}
+              >
+                刷新
+              </Button>
+              <Button size="small" loading={clearing} onClick={() => { void clearFinished(); }}>
+                重试
+              </Button>
+            </>
+          }
+        />
       )}
-    </div>
+    </>
   );
 }
 

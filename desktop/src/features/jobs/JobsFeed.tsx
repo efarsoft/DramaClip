@@ -2,7 +2,7 @@
  *  状态变化靠 jobs.changed，高频进度靠 progress.update；轮询只做兜底。
  *  页面隐藏（最小化/切走）时 tick 直接空转不发包，回前台 visibilitychange 立即补一发——
  *  看不见的页面不该持续打扰服务；完成通知等回前台一并到，不丢账。 */
-import { useEffect, type ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { jobsApi } from '../../services/client';
 import { useJobsStore } from '../../stores/jobs';
 import { useUiStore } from '../../stores/ui';
@@ -21,16 +21,23 @@ export function JobsFeed(): ReactElement {
   const serviceState = useUiStore((state) => state.serviceState);
   const drawerOpen = useJobsStore((state) => state.drawerOpen);
   const fast = useJobsStore((state) => state.fast);
+  const refreshToken = useJobsStore((state) => state.refreshToken);
+  // guard 必须跨 effect 存活：drawer/fast/refresh 变化会重建 effect，旧 RPC 仍在途时
+  // 新 effect 不能立刻再发一发。pending 保证旧请求结束后由最新 tick 补上刷新。
+  const inFlight = useRef(false);
+  const pending = useRef(false);
+  const tickRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     if (serviceState !== 'ready') return;
     let stopped = false;
-    // in-flight 防重入（P2-8）：RPC 慢于间隔时定时器会堆叠请求——上一发没回来
-    // 就不发下一发，服务端只见到串行查询。
-    let inFlight = false;
     const tick = (): void => {
-      if (document.hidden || inFlight) return;
-      inFlight = true;
+      if (document.hidden) return;
+      if (inFlight.current) {
+        pending.current = true;
+        return;
+      }
+      inFlight.current = true;
       jobsApi
         .list(LIST_LIMIT)
         .then((result) => {
@@ -42,9 +49,14 @@ export function JobsFeed(): ReactElement {
           useJobsStore.getState().setUnavailable(reason);
         })
         .finally(() => {
-          inFlight = false;
+          inFlight.current = false;
+          if (pending.current) {
+            pending.current = false;
+            tickRef.current();
+          }
         });
     };
+    tickRef.current = tick;
     tick();
     const interval = drawerOpen
       ? OPEN_INTERVAL_MS
@@ -60,8 +72,9 @@ export function JobsFeed(): ReactElement {
       stopped = true;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
+      if (tickRef.current === tick) tickRef.current = () => undefined;
     };
-  }, [serviceState, drawerOpen, fast]);
+  }, [serviceState, drawerOpen, fast, refreshToken]);
 
   return (
     <>

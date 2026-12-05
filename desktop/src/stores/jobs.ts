@@ -68,6 +68,9 @@ interface JobsState {
   drawerOpen: boolean;
   /** 快消费档计数（分析在跑/规划在跑等）：>0 时轮询节距 2s，否则 10s。 */
   fast: number;
+  /** 手动刷新令牌：JobsFeed 监听后立即补一轮串行查询。 */
+  refreshToken: number;
+  requestRefresh: () => void;
   notifyLog: readonly StoredNotifyLogEntry[];
   appendNotifyLog: (entry: NotifyLogEntry) => void;
   /** 登记 fast 消费；返回释放函数（useEffect 清理直接返回它）。 */
@@ -93,6 +96,10 @@ export const useJobsStore = create<JobsState>((set) => ({
   serverTimeMs: null,
   drawerOpen: false,
   fast: 0,
+  refreshToken: 0,
+  requestRefresh: () => {
+    set((state) => ({ refreshToken: state.refreshToken + 1 }));
+  },
   notifyLog: [],
   appendNotifyLog: (entry) => {
     set((state) => ({
