@@ -479,7 +479,7 @@ def test_scan_above_threshold_prescreens_then_analyzes_recommended(
     """>N 集先预筛，入选的再全量分析。"""
     harness.context.settings["analysis.full_threshold"] = "1"
 
-    def fake_prescreen(video_path: Path, wav_path: Path, *, threshold: float) -> dict[str, float]:
+    def fake_prescreen(video_path: Path, wav_path: Path) -> dict[str, float]:
         wav_path.parent.mkdir(parents=True, exist_ok=True)
         wav_path.write_bytes(b"")
         return {
@@ -488,7 +488,6 @@ def test_scan_above_threshold_prescreens_then_analyzes_recommended(
             "voice_activity_ratio": 1.0,
             "motion_intensity": 1.0,
             "prescreen_score": 90.0,
-            "recommended": 1.0,
         }
 
     monkeypatch.setattr(analysis_api.prescreen_engine, "prescreen_episode", fake_prescreen)
@@ -514,6 +513,83 @@ def test_scan_above_threshold_prescreens_then_analyzes_recommended(
     assert analysis_jobs, "预筛入选后应自动开全量分析"
     status = harness.wait_done(str(analysis_jobs[0]["id"]))
     assert status["status"] == "completed"
+
+
+def test_prescreen_releases_contiguous_prefix_not_top_scores(
+    harness: Harness,
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """放行集按集序连续取前 N，不按分数跳集（业主裁定 2026-12-05：断档集剧情会崩）。
+
+    造一个「后面几集分更高」的局面：若还按分数放行，放行的就是第 4/5 集；
+    正确行为是前 2 集（N=2）进精转，高分但断档的第 5 集只留预筛分。
+    """
+    harness.context.settings["analysis.full_threshold"] = "2"
+    scores = {1: 40.0, 2: 41.0, 3: 42.0, 4: 99.0, 5: 99.5}
+
+    def fake_prescreen(video_path: Path, wav_path: Path) -> dict[str, float]:
+        wav_path.parent.mkdir(parents=True, exist_ok=True)
+        wav_path.write_bytes(b"")
+        stem = video_path.name.split(".")[0]
+        number = int("".join(ch for ch in stem if ch.isdigit()) or "0")
+        return {
+            "audio_peak_density": 1.0,
+            "scene_cut_density": 1.0,
+            "voice_activity_ratio": 1.0,
+            "motion_intensity": 1.0,
+            "prescreen_score": scores.get(number, 50.0),
+        }
+
+    monkeypatch.setattr(analysis_api.prescreen_engine, "prescreen_episode", fake_prescreen)
+    project_id = _make_project(harness, tmp_path, sample_video, copies=5)
+    prescreen_jobs = [
+        job
+        for job in harness.context.job_store.list_recent()
+        if job["type"] == "prescreen" and job["ref_id"] == project_id
+    ]
+    assert len(prescreen_jobs) == 1
+    harness.wait_done(str(prescreen_jobs[0]["id"]))
+
+    rows = {
+        int(episode["episode_number"]): str(episode["id"])
+        for episode in episodes_repo.list_by_project(memory_db, project_id)
+    }
+    from dramaclip.infra.storage.repos import prescreen as prescreen_repo
+
+    flags = {
+        number: prescreen_repo.get(memory_db, episode_id)["recommended"]
+        for number, episode_id in rows.items()
+    }
+    assert flags == {1: 1, 2: 1, 3: 0, 4: 0, 5: 0}, "放行必须是按集序连续的前 N 集"
+
+    deadline = time.time() + 30.0
+    analysis_job: dict[str, Any] | None = None
+    while time.time() < deadline and analysis_job is None:
+        found = [
+            job
+            for job in harness.context.job_store.list_recent()
+            if job["type"] == "analysis" and job["ref_id"] == project_id
+        ]
+        analysis_job = found[0] if found else None
+        if analysis_job is None:
+            time.sleep(0.05)
+    assert analysis_job is not None, "预筛后应自动接精转"
+    assert harness.wait_done(str(analysis_job["id"]))["status"] == "completed"
+
+    final = {
+        int(ep["episode_number"]): ep["status"]
+        for ep in episodes_repo.list_by_project(memory_db, project_id)
+    }
+    assert final == {
+        1: "done",
+        2: "done",
+        3: "prescreened",
+        4: "prescreened",
+        5: "prescreened",
+    }
 
 
 def test_scan_without_threshold_setting_does_not_autostart(
@@ -689,7 +765,7 @@ def test_prescreen_repcreens_done_episode_with_changed_source(
     source = Path(str(episode["source_path"]))
     _force_mtime(source)
 
-    def fake_prescreen(video_path: Path, wav_path: Path, *, threshold: float) -> dict[str, float]:
+    def fake_prescreen(video_path: Path, wav_path: Path) -> dict[str, float]:
         wav_path.parent.mkdir(parents=True, exist_ok=True)
         wav_path.write_bytes(b"")
         return {
@@ -698,7 +774,6 @@ def test_prescreen_repcreens_done_episode_with_changed_source(
             "voice_activity_ratio": 1.0,
             "motion_intensity": 1.0,
             "prescreen_score": 90.0,
-            "recommended": 1.0,
         }
 
     monkeypatch.setattr(analysis_api.prescreen_engine, "prescreen_episode", fake_prescreen)
@@ -722,7 +797,7 @@ def test_prescreen_persists_per_episode_progress_and_status_reports_job_type(
     「自动全量分析集数上限失效、43 集全进了精转」。分母（x/43）也必须进 label。
     """
 
-    def fake_prescreen(video_path: Path, wav_path: Path, *, threshold: float) -> dict[str, float]:
+    def fake_prescreen(video_path: Path, wav_path: Path) -> dict[str, float]:
         wav_path.parent.mkdir(parents=True, exist_ok=True)
         wav_path.write_bytes(b"")
         return {
@@ -731,7 +806,6 @@ def test_prescreen_persists_per_episode_progress_and_status_reports_job_type(
             "voice_activity_ratio": 1.0,
             "motion_intensity": 1.0,
             "prescreen_score": 90.0,
-            "recommended": 1.0,
         }
 
     project_id = _make_project(harness, tmp_path, sample_video)

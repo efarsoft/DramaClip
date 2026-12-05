@@ -19,6 +19,21 @@ export function parseFullThreshold(raw: string | undefined): number {
   return Math.max(1, Math.min(parsed, 80));
 }
 
+/** 全局设置键：预筛高分线。它只做标注——谁能进精转由服务端按集序连续取前
+ *  `analysis.full_threshold` 集决定（业主裁定 2026-12-05：跳集断剧情）。
+ *  留着这个数是让「放行不足」时人能看见哪几集本来很值钱，自己改「全部精转」补齐。 */
+export const PRESCREEN_HIGHLINE_KEY = 'analysis.prescreen_threshold';
+
+/** 读不到设置时的兜底：与服务端 `infra/config.py` 默认值同数（同一枚数字的镜像）。 */
+export const DEFAULT_PRESCREEN_HIGHLINE = 70;
+
+/** 设置值 → 高分线；脏值/缺省回默认，取 0..100（分数本身就是 0-100）。 */
+export function parsePrescreenHighline(raw: string | undefined): number {
+  const parsed = Number.parseInt(raw ?? '', 10);
+  if (!Number.isFinite(parsed)) return DEFAULT_PRESCREEN_HIGHLINE;
+  return Math.max(0, Math.min(parsed, 100));
+}
+
 export type TranscribeTier = 'all' | 'recommended';
 
 export interface TierOption {
@@ -32,7 +47,9 @@ export interface TierOption {
  * 灰掉并写明原因，不摆没人听的开关（宁灰勿假绿）。 */
 export const TIER_OPTIONS: readonly TierOption[] = [
   { value: 'all', label: '全部精转（默认推荐）', disabledReason: '' },
-  { value: 'recommended', label: '仅推荐集精转', disabledReason: '' },
+  // 第二档曾叫「仅推荐集精转」，按分数挑集——43 集会放出第 2/7/19/31 集，剧情断裂
+  // （业主裁定 2026-12-05）。服务端放行规则改成「按集序连续取前 N 集」，文案跟着说实话。
+  { value: 'recommended', label: '仅前 N 集精转（按集序）', disabledReason: '' },
   {
     value: 'coarse',
     label: '未精转集走粗档',
@@ -68,8 +85,19 @@ export function highlightCountsOf(results: AnalysisResults | null): Record<strin
   return out;
 }
 
-export interface PrescreenCoverage {
-  /** 预筛过的集数（recommended 非 null）。 */
+/** 集 id → 预筛分（行内「预筛 52」+ 高分标注的数据源）。没预筛过的集缺席——
+ *  `null` 是「没筛」，0 分是「筛了但很差」，两者不能并成一档。 */
+export function prescreenScoresOf(results: AnalysisResults | null): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const item of results?.episodes ?? []) {
+    if (item.prescreen_score !== undefined && item.prescreen_score !== null) {
+      out[item.episode_id] = item.prescreen_score;
+    }
+  }
+  return out;
+}
+
+export interface PrescreenCoverage {  /** 预筛过的集数（recommended 非 null）。 */
   readonly prescreened: number;
   readonly recommended: number;
   readonly notRecommended: number;

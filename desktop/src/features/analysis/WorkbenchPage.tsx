@@ -6,7 +6,12 @@ import type { AnalysisResults, Project } from '@dramaclip/protocol';
 import { dramaProducePath } from '../../app/routes';
 import { analysisApi, revealInFolder } from '../../services/client';
 import { layout, tokens } from '../../styles/theme';
-import { analysisErrorsOf, highlightCountsOf, prescreenCoverage } from './analysisView';
+import {
+  analysisErrorsOf,
+  highlightCountsOf,
+  prescreenCoverage,
+  prescreenScoresOf,
+} from './analysisView';
 import { useAnalysisWorkspace } from './useAnalysisWorkspace';
 import { useEpisodeOrder } from './useEpisodeOrder';
 import { useProjectDetail, useEpisodeReorder } from './useProjectDetail';
@@ -86,6 +91,7 @@ export function WorkbenchPage() {
           running={running}
           jobType={workspace.job?.job_type}
           defaultLimit={workspace.defaultSelectionLimit}
+          prescreenHighline={workspace.prescreenHighline}
           onActivate={workspace.setActiveEpisodeId}
           onToggle={workspace.toggleSelected}
           onReorder={onReorder}
@@ -108,7 +114,7 @@ export function CoverageAlert({ results }: { results: AnalysisResults | null }):
     <Alert
       type="warning"
       showIcon
-      title={`预筛只放行 ${String(coverage.recommended)}/${String(coverage.prescreened)} 集进入精转——其余 ${String(coverage.notRecommended)} 集的台词没有进入模型视野；改选「全部精转」重跑可补齐`}
+      title={`预筛只放行 ${String(coverage.recommended)}/${String(coverage.prescreened)} 集进入精转——放行按集序连续取前 N 集；其余 ${String(coverage.notRecommended)} 集的台词没有进入模型视野，改选「全部精转」重跑可补齐`}
     />
   );
 }
@@ -173,6 +179,8 @@ interface TwoColumnsProps {
   jobType: string | undefined;
   /** 首进默认勾选集数（`analysis.full_threshold`），列表头明写，别让「为什么只勾了 15 集」靠猜。 */
   defaultLimit: number;
+  /** 预筛高分线（`analysis.prescreen_threshold`）：行内「高分」标注用，不决定放行。 */
+  prescreenHighline: number;
   onActivate: (id: string) => void;
   onToggle: (id: string, checked: boolean) => void;
   onReorder: (orderedIds: string[]) => void;
@@ -186,6 +194,7 @@ function TwoColumns(props: TwoColumnsProps): React.ReactElement {
   // 两个 memo 化 pane 的跳渲染击穿（宽度动画只该动 wrapper，不动集行与详情）。
   const highlightCounts = useMemo(() => highlightCountsOf(props.results), [props.results]);
   const errors = useMemo(() => analysisErrorsOf(props.results), [props.results]);
+  const prescreenScores = useMemo(() => prescreenScoresOf(props.results), [props.results]);
   return (
     <div
       ref={containerRef}
@@ -202,6 +211,8 @@ function TwoColumns(props: TwoColumnsProps): React.ReactElement {
           running={props.running}
           jobType={props.jobType}
           defaultLimit={props.defaultLimit}
+          prescreenScores={prescreenScores}
+          prescreenHighline={props.prescreenHighline}
           onActivate={props.onActivate}
           onToggle={props.onToggle}
           dragIndex={order.dragIndex}

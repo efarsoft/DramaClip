@@ -19,7 +19,8 @@ _LOGGER = logging.getLogger(__name__)
 # settings 键 export.width/height 可改，设置页「出片」分区有输入框。
 EXPORT_WIDTH = 1080
 EXPORT_HEIGHT = 1920
-PRESCREEN_THRESHOLD = 70  # 预筛推荐线：评分量纲 0-100（prescreen 四项权重和为 100）
+# 预筛高分线：只供界面标「高分」，不决定放行（放行按集序取前 full_threshold 集）
+PRESCREEN_THRESHOLD = 70
 
 DEFAULTS: dict[str, str] = {
     "analysis.full_threshold": "15",

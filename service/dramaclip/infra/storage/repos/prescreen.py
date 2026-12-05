@@ -46,6 +46,15 @@ def upsert(
     conn.commit()
 
 
+def set_recommended(conn: sqlite3.Connection, episode_id: str, recommended: bool) -> None:
+    """改「是否放行进精转」：放行集由作业体按集序统一裁定（不是引擎按分数自断）。"""
+    conn.execute(
+        "UPDATE episode_prescreen SET recommended = ? WHERE episode_id = ?",
+        (int(recommended), episode_id),
+    )
+    conn.commit()
+
+
 def get(conn: sqlite3.Connection, episode_id: str) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT episode_id, audio_peak_density, scene_cut_density, voice_activity_ratio,"

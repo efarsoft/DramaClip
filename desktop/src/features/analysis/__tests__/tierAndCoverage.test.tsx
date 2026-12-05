@@ -54,7 +54,8 @@ afterEach(cleanup);
 it('档位三选齐备：粗档灰掉，前两档可选', () => {
   render(<TierPicker tier="all" onTierChange={vi.fn()} disabled={false} />);
   expect(screen.getByText('全部精转（默认推荐）')).toBeTruthy();
-  expect(screen.getByText('仅推荐集精转')).toBeTruthy();
+  // 第二档语义已改为「按集序前 N 集」：按分数跳集会断剧情（业主裁定 2026-12-05）
+  expect(screen.getByText('仅前 N 集精转（按集序）')).toBeTruthy();
   const coarse = screen.getByText('未精转集走粗档');
   expect(coarse).toBeTruthy();
   const radios = screen.getAllByRole('radio');
@@ -63,7 +64,7 @@ it('档位三选齐备：粗档灰掉，前两档可选', () => {
   expect(radios[0]?.hasAttribute('disabled')).toBe(false);
 });
 
-it('点「仅推荐集精转」上报 recommended；分析中整组禁用', () => {
+it('点「仅前 N 集精转（按集序）」上报 recommended；分析中整组禁用', () => {
   const onTierChange = vi.fn();
   render(<TierPicker tier="all" onTierChange={onTierChange} disabled={false} />);
   const radios = screen.getAllByRole('radio');

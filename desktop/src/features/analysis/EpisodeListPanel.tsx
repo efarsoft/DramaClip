@@ -21,6 +21,10 @@ interface ListProps {
   jobType: string | undefined;
   /** 首进默认勾选集数（读 `analysis.full_threshold`）：写在表头，勾选范围有出处。 */
   defaultLimit: number;
+  /** 集 id → 预筛分（摘要里 `prescreen_score`）；没预筛过的集缺席。 */
+  prescreenScores: Readonly<Record<string, number>>;
+  /** 预筛高分线：分数 ≥ 它的集在行内标「高分」，只是标注，不决定放行。 */
+  prescreenHighline: number;
   onActivate: (id: string) => void;
   onToggle: (id: string, checked: boolean) => void;
   dragIndex: RefObject<number | null>;
@@ -36,6 +40,7 @@ interface ListProps {
  * 宽度动画只该动 wrapper，不该让几十个集行连坐。 */
 export const EpisodeListPanel = memo(function EpisodeListPanel(props: ListProps): React.ReactElement {
   const highlightCount = (id: string): number => props.highlightCounts[id] ?? 0;
+  const prescreenScore = (id: string): number | null => props.prescreenScores[id] ?? null;
   const missing = missingAudioEpisodes(orderedEpisodes(props.orderedIds, props.byId));
   return (
     <Card
@@ -51,6 +56,7 @@ export const EpisodeListPanel = memo(function EpisodeListPanel(props: ListProps)
         running={props.running}
         jobType={props.jobType}
         defaultLimit={props.defaultLimit}
+        prescreenHighline={props.prescreenHighline}
         onToggleAll={(checked) => {
           props.orderedIds.forEach((id) => {
             props.onToggle(id, checked);
@@ -65,6 +71,8 @@ export const EpisodeListPanel = memo(function EpisodeListPanel(props: ListProps)
             key={id}
             episode={episode}
             highlightCount={highlightCount(id)}
+            prescreenScore={prescreenScore(id)}
+            prescreenHighline={props.prescreenHighline}
             error={props.errors[id] ?? ''}
             active={props.activeEpisodeId === id}
             checked={props.selectedIds.includes(id)}
@@ -162,12 +170,14 @@ function ListHeader({
   running,
   jobType,
   defaultLimit,
+  prescreenHighline,
   onToggleAll,
 }: {
   allChecked: boolean;
   running: boolean;
   jobType: string | undefined;
   defaultLimit: number;
+  prescreenHighline: number;
   onToggleAll: (checked: boolean) => void;
 }): React.ReactElement {
   const meta = { fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary };
@@ -185,6 +195,8 @@ function ListHeader({
       {/* 默认勾选有出处（`analysis.full_threshold`）：不写这句，「43 集只勾了 15 集」
           会被读成界面漏勾，写出来才是产品规则。 */}
       <span style={meta}>默认勾前 {String(defaultLimit)} 个未完成集</span>
+      {/* 高分线要有人读，否则设置页那个数字就是假旋钮：这里明写它只标注。 */}
+      <span style={meta}>预筛分 ≥ {String(prescreenHighline)} 标「高分」（仅标注）</span>
       {running && (
         <Button size="small" type="primary" style={{ marginLeft: 'auto' }} loading>
           {jobType === 'prescreen' ? '预筛中' : '分析中'}

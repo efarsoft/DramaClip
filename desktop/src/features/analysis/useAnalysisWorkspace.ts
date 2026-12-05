@@ -13,13 +13,23 @@ import { analysisApi, jobsApi, projectApi, settingsApi } from '../../services/cl
 import { syncSelectionOnEpisodes, useDramaSelectionStore } from '../../stores/dramaSelection';
 import { useJobsStore } from '../../stores/jobs';
 import { useUiStore } from '../../stores/ui';
-import { DEFAULT_FULL_THRESHOLD, FULL_THRESHOLD_KEY, parseFullThreshold } from './analysisView';
+import {
+  DEFAULT_FULL_THRESHOLD,
+  DEFAULT_PRESCREEN_HIGHLINE,
+  FULL_THRESHOLD_KEY,
+  PRESCREEN_HIGHLINE_KEY,
+  parseFullThreshold,
+  parsePrescreenHighline,
+} from './analysisView';
 
 /** status 轮询间隔：progress 通知仅驱动进度条，轮询是可靠性兜底。 */
 const JOB_POLL_MS = 3000;
 
 /** 终态作业：到达即触发整页重载，轮询随之停。 */
 const SETTLED_STATUSES: readonly AnalysisJobStatus['status'][] = ['completed', 'failed', 'cancelled'];
+
+/** 两枚设置数的兜底：读不到设置时与设置页默认同数（不是新立的默认，是同一枚数字的镜像）。 */
+const DEFAULT_THRESHOLDS = { limit: DEFAULT_FULL_THRESHOLD, highline: DEFAULT_PRESCREEN_HIGHLINE };
 
 /** 勾选集住在壳级 store（跨页保勾选）；本剧还没进过 store 时的空视图。 */
 const EMPTY_SELECTION: readonly string[] = [];
@@ -180,8 +190,8 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
   const [activeEpisodeId, setActiveEpisodeId] = useState<string | null>(null);
   const [results, setResults] = useState<AnalysisResults | null>(null);
   const [job, setJob] = useState<AnalysisJobStatus | null>(null);
-  /** 默认勾选集数：settings.get 读 `analysis.full_threshold`（读不到回服务端默认 15）。 */
-  const [defaultLimit, setDefaultLimit] = useState<number>(DEFAULT_FULL_THRESHOLD);
+  /** 设置里的两枚数：默认勾选集数（full_threshold）+ 高分线（prescreen_threshold，仅标注）。 */
+  const [thresholds, setThresholds] = useState(DEFAULT_THRESHOLDS);
   const serviceState = useUiStore((state) => state.serviceState);
   const analysisProgress = useUiStore((state) => state.analysisProgress);
   const selectedIds = useDramaSelectionStore((state) =>
@@ -218,7 +228,7 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
     // 一张小 map（设置页同一个调用），比在壳里再养一份设置缓存的漂移风险小。
     const settings = await settingsApi.get().catch((): Record<string, string> => ({}));
     const limit = parseFullThreshold(settings[FULL_THRESHOLD_KEY]);
-    setDefaultLimit(limit);
+    setThresholds({ limit, highline: parsePrescreenHighline(settings[PRESCREEN_HIGHLINE_KEY]) });
     applyDetail(await projectApi.get(projectId), limit);
     // 按集分拆（analysis 分批）：首屏只拉集列表摘要（纯数字），不拖全剧
     // 台词——50 集的全量 results 一口气几 MB JSON，首屏等它就是「卡死」。
@@ -322,7 +332,8 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
     setActiveEpisodeId,
     results,
     job,
-    defaultSelectionLimit: defaultLimit,
+    defaultSelectionLimit: thresholds.limit,
+    prescreenHighline: thresholds.highline,
     start,
     startPrescreen,
     cancel,
@@ -342,6 +353,8 @@ export interface AnalysisWorkspace {
   job: AnalysisJobStatus | null;
   /** 首进默认勾选的集数上限（`analysis.full_threshold` 现值）：列表头据此写「默认前 N 集」。 */
   defaultSelectionLimit: number;
+  /** 预筛高分线（`analysis.prescreen_threshold` 现值）：行内「高分」标注，不决定放行。 */
+  prescreenHighline: number;
   start: (forceRetranscribe?: boolean) => Promise<void>;
   startPrescreen: () => Promise<void>;
   cancel: () => Promise<void>;

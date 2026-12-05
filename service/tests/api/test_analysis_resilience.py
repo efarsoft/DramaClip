@@ -446,11 +446,11 @@ def test_prescreen_handoff_failure_keeps_job_completed(
     project_id, episodes = _project_with_episodes(memory_db, tmp_path, count=1)
     context = _context(memory_db, tmp_path)
 
-    def fake_prescreen(_path: Path, _wav: Path, *, threshold: float) -> dict[str, Any]:
+    def fake_prescreen(_path: Path, _wav: Path) -> dict[str, Any]:
         return {
             "audio_peak_density": 0.0, "scene_cut_density": 0.0,
             "voice_activity_ratio": 0.0, "motion_intensity": 0.0,
-            "prescreen_score": 99.0, "recommended": True,
+            "prescreen_score": 99.0,
         }
 
     monkeypatch.setattr(analysis_api.prescreen_engine, "prescreen_episode", fake_prescreen)

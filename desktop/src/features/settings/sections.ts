@@ -57,11 +57,11 @@ const ANALYSIS_SECTION: SectionSpec = {
   fields: [
     {
       key: 'analysis.prescreen_threshold',
-      label: '预筛入选阈值',
+      label: '预筛高分线（仅标注）',
       type: 'number',
       min: 0,
       max: 100,
-      help: '预筛综合分 ≥ 阈值的集推荐进入全量分析',
+      help: '预筛综合分 ≥ 此值的集在列表里标「高分」。它不决定放行：进精转的集按集序连续取前「自动全量分析集数上限」集，避免跳集断剧情。',
     },
     {
       key: 'analysis.full_threshold',
@@ -69,7 +69,7 @@ const ANALYSIS_SECTION: SectionSpec = {
       type: 'number',
       min: 1,
       max: 80,
-      help: '导入扫集后：集数 ≤ 此值则自动全量分析；超过则先预筛，只分析推荐集。改完对下一次导入生效。',
+      help: '导入扫集后：集数 ≤ 此值则自动全量分析；超过则先预筛，再按集序连续取前 N 集精转（N = 此值）。改完对下一次导入生效。',
     },
   ],
 };

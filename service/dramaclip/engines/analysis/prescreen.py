@@ -57,10 +57,12 @@ def motion_intensity(video_path: Path) -> float:
 def prescreen_episode(
     video_path: Path,
     wav_path: Path,
-    *,
-    threshold: float,
 ) -> dict[str, float]:
-    """预筛单集，返回四项信号 + prescreen_score + recommended。调用方负责落库。
+    """预筛单集，返回四项信号 + prescreen_score（0-100）。调用方负责落库。
+
+    只打分、不裁定：谁能进精转由调度层按集序连续取前 N 集决定——按分数挑集会在
+    长剧里放出第 2/7/19/31 集这种断档组合，剧情连续性直接崩（业主裁定 2026-12-05）。
+    分数仍有用：界面上标注「高分」集，供人自己判断要不要「全部精转」补齐。
     """
     from dramaclip.engines.analysis import pipeline as analysis_pipeline
 
@@ -92,7 +94,6 @@ def prescreen_episode(
         "voice_activity_ratio": round(speech_ratio, 4),
         "motion_intensity": round(motion, 4),
         "prescreen_score": round(score, 1),
-        "recommended": score >= threshold,
     }
 
 

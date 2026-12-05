@@ -64,7 +64,6 @@ def _run_prescreen(
             result = prescreen_engine.prescreen_episode(
                 Path(str(episode["source_path"])),
                 context.work_dir / "prescreen" / f"{episode_id}.wav",
-                threshold=float(config.get_int(context.settings, "analysis.prescreen_threshold")),
             )
             prescreen_repo.upsert(
                 context.conn,
@@ -74,7 +73,9 @@ def _run_prescreen(
                 voice_activity_ratio=result["voice_activity_ratio"],
                 motion_intensity=result["motion_intensity"],
                 prescreen_score=result["prescreen_score"],
-                recommended=bool(result["recommended"]),
+                # 放行与否由结尾按集序统一裁定（见下）：这里先写「不放行」，
+                # 不让中途出现「按分数放行」的假状态被别的读端看见。
+                recommended=False,
             )
             if episode["status"] == "done":
                 context.notifier.log(
@@ -96,6 +97,24 @@ def _run_prescreen(
                 job_id,
                 round(done / total * 100, 1),
                 f"预筛 {done}/{total} · 第{episode['episode_number']}集完成",
+            )
+        # 放行集由集序裁定，不由分数裁定（业主裁定 2026-12-05）：按分数挑集会在
+        # 43 集里放出第 2、7、19、31 集这种断档组合，剧情连续性直接崩。预筛仍然打分
+        # （分数落库、界面标注「高分」），但「谁能进精转」= 按集序连续取前 N 集，
+        # N 就是「自动全量分析集数上限」——同一个数管同一件事，不立第二个旋钮。
+        limit = max(1, min(config.get_int(context.settings, "analysis.full_threshold"), 80))
+        ordered = sorted(targets, key=lambda ep: int(ep["episode_number"]))
+        allowed = {str(ep["id"]) for ep in ordered[:limit]}
+        for episode in targets:
+            prescreen_repo.set_recommended(
+                context.conn, str(episode["id"]), str(episode["id"]) in allowed
+            )
+        if len(targets) > len(allowed):
+            context.notifier.log(
+                "info",
+                f"按集序连续放行前 {len(allowed)} 集进入精转（共预筛 {len(targets)} 集）；"
+                "其余集保留预筛结果，可改「全部精转」补齐",
+                job_id=job_id,
             )
         context.job_store.set_progress(job_id, 100.0, "预筛完成")
         context.notifier.progress(job_id, 100.0, "预筛完成")

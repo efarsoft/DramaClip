@@ -9,6 +9,8 @@ import { layout, tokens } from '../../styles/theme';
 export function EpisodeListRow({
   episode,
   highlightCount,
+  prescreenScore,
+  prescreenHighline,
   error,
   active,
   checked,
@@ -22,6 +24,10 @@ export function EpisodeListRow({
 }: {
   episode: Episode;
   highlightCount: number;
+  /** 预筛综合分；null = 没预筛过（与「筛了 0 分」不同，别并成一档）。 */
+  prescreenScore: number | null;
+  /** 高分线：分数 ≥ 它才标「高分」。放行与否不听这个数（按集序连续取前 N）。 */
+  prescreenHighline: number;
   /** 服务端 `EpisodeAnalysisResult.error` 原文；空串 = 库里没记原因。 */
   error: string;
   active: boolean;
@@ -52,6 +58,8 @@ export function EpisodeListRow({
           duration={episode.duration ?? 0}
           status={episode.status}
           highlightCount={highlightCount}
+          prescreenScore={prescreenScore}
+          prescreenHighline={prescreenHighline}
           hasAudio={episode.has_audio}
         />
         {episode.status === 'failed' && (
@@ -246,11 +254,15 @@ function RowMeta({
   duration,
   status,
   highlightCount,
+  prescreenScore,
+  prescreenHighline,
   hasAudio,
 }: {
   duration: number;
   status: Episode['status'];
   highlightCount: number;
+  prescreenScore: number | null;
+  prescreenHighline: number;
   /** null/缺省 = 未重扫的旧集（未知不告警）；false = 探测过、确实没有音频轨。 */
   hasAudio: boolean | null | undefined;
 }): React.ReactElement {
@@ -297,6 +309,23 @@ function RowMeta({
       {highlightCount > 0 && (
         <span style={{ color: tokens.colorWarning, fontFamily: tokens.fontFamilyMono }}>
           高光 {String(highlightCount)}
+        </span>
+      )}
+      {/* 预筛分是预筛唯一的产出物：不显示它，预筛跑完墙就是一片「已预筛」，
+          业主看不到「哪几集值得补转」。高分只是标注——放行按集序连续取前 N。 */}
+      {prescreenScore !== null && (
+        <span style={{ fontFamily: tokens.fontFamilyMono }}>预筛 {String(Math.round(prescreenScore))}</span>
+      )}
+      {prescreenScore !== null && prescreenScore >= prescreenHighline && (
+        <span
+          style={{
+            background: tokens.accentSoft,
+            color: tokens.colorPrimary,
+            borderRadius: tokens.radiusChip,
+            padding: `${String(layout.badgeChip.paddingBlock)}px ${String(layout.badgeChip.paddingInline)}px`,
+          }}
+        >
+          高分
         </span>
       )}
     </span>
