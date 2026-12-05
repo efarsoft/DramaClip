@@ -40,7 +40,7 @@ from typing import Any
 
 from dramaclip.infra import gpu
 from dramaclip.infra.model_manager import cuda_runtime
-from dramaclip.infra.model_manager.fetch import download_file
+from dramaclip.infra.model_manager.fetch import download_file, require_sha256
 from dramaclip.infra.model_manager.uv_sources import _create_venv, _run_uv
 from dramaclip.infra.stale_cache import StaleWhileRevalidate
 
@@ -903,13 +903,14 @@ def _fetch_first(
     cancel: threading.Event,
     expected_sha256: str = "",
 ) -> None:
+    sha = require_sha256(expected_sha256, label=target.name)
     last: Exception | None = None
     for url in sources:
         if cancel.is_set():
             raise RuntimeError("已取消")
         try:
             download_file(
-                url, target, size, expected_sha256=expected_sha256 or None, cancel=cancel
+                url, target, size, expected_sha256=sha, cancel=cancel
             )
             return
         except Exception as exc:  # noqa: BLE001 - 多源容错

@@ -314,7 +314,7 @@ def run_cli(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="按漂移阈值判门禁，任一项 fail 退 1",
+        help="按漂移阈值判门禁，任一项 fail 或 unknown 退 1",
     )
     args = parser.parse_args(argv)
     golden = load_golden_set(Path(args.fixtures))
@@ -324,10 +324,16 @@ def run_cli(argv: list[str] | None = None) -> int:
         "metrics": metrics,
         "drift": drift,
         "thresholds": DRIFT_THRESHOLDS,
+        "evidence": {
+            "kind": "algorithmic_fixture",
+            "self_aligned": True,
+            "real_model": False,
+            "note": "当前 CI 黄金集为自对齐算法夹具，只验证指标实现，不构成真实模型质量通过。",
+        },
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if args.check:
-        return 1 if drift["all"] == "fail" else 0
+        return 1 if drift["all"] != "pass" else 0
     return 0
 
 

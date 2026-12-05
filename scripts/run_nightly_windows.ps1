@@ -11,7 +11,9 @@
 # 供 CI artifact 与本地排查都拿到同一份“退出码 + 产物位置”。
 param(
   [string]$Media = $env:DRAMACLIP_NIGHTLY_MEDIA,
-  [string]$OutRoot = "nightly-reports"
+  [string]$OutRoot = "nightly-reports",
+  # 首跑/换素材时用它跳过漂移对比：默认基线是另一部剧的量，直接比会一串假红。
+  [switch]$NoBaseline
 )
 
 $ErrorActionPreference = "Stop"
@@ -56,7 +58,13 @@ Write-Host "[nightly] 素材：$Media"
 Write-Host "[nightly] 报告：$outDir"
 Write-Host "[nightly] 九模式真媒体门禁开始（预计 15-25 分钟）"
 
-& $python $verify --modes all --quality-gate --out $outDir
+$verifyArgs = @("--modes", "all", "--quality-gate", "--out", $outDir, "--media", $Media)
+if ($NoBaseline) {
+  Write-Host "[nightly] 跳过漂移对比（-NoBaseline：基线属于别的素材）"
+  $verifyArgs += "--no-baseline"
+}
+
+& $python $verify @verifyArgs
 $code = $LASTEXITCODE
 $status = if ($code -eq 0) { "passed" } elseif ($code -eq 1) { "product-failed" } else { "environment" }
 @{ status = $status; exit_code = $code; media = $Media; at = (Get-Date).ToString("o") } |

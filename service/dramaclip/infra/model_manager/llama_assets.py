@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.infra import gpu
-from dramaclip.infra.model_manager.fetch import download_file
+from dramaclip.infra.model_manager.fetch import download_file, require_sha256
 from dramaclip.infra.model_manager.tts_runtime import _member_parts
 
 LLAMA_TAG = "b12376"
@@ -188,13 +188,14 @@ def install(
 
     landed: list[str] = []
     for index, (name, size, sha) in enumerate(assets):
+        expected_sha = require_sha256(sha, label=name)
         archive = dest / name
         last: Exception | None = None
         for url in _sources_for(name):
             if cancel.is_set():
                 raise RuntimeError("已取消")
             try:
-                download_file(url, archive, size, expected_sha256=sha, cancel=cancel)
+                download_file(url, archive, size, expected_sha256=expected_sha, cancel=cancel)
                 last = None
                 break
             except Exception as exc:  # noqa: BLE001 - 双源容错

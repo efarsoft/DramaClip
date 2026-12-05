@@ -131,6 +131,11 @@ def main() -> int:
     workers_src = SERVICE_DIR / "dramaclip" / "engines" / "tts" / "workers"
     if workers_src.is_dir():
         cmd += ["--add-data", f"{workers_src};dramaclip/engines/tts/workers"]
+    # 说话人聚类算法是 worker 的兄弟模块；包源码不可 import 时按同目录加载，
+    # 必须作为数据显式复制，不能只依赖 PYZ。
+    clustering_src = SERVICE_DIR / "dramaclip" / "engines" / "analysis" / "clustering.py"
+    if clustering_src.is_file():
+        cmd += ["--add-data", f"{clustering_src};dramaclip/engines/tts/workers"]
     # jieba 词典数据：热词挖掘在主进程用（misaki/kokoro/num2words 已随 E-2 移出主包）
     cmd += ["--collect-data", "jieba"]
     # dashscope 含 resources/qwen.tiktoken 等包内数据；只靠静态扫描会漏数据文件，

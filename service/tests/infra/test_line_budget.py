@@ -21,8 +21,6 @@ PACKAGE = SERVICE / "dramaclip"
 # 棘轮台账：现值锁死只降不升。清一笔账就把对应键删掉；新增超帽必须先记账
 # 并写明欠账理由——「先合再还」可以，「不记账」不行。
 _FILE_RATCHET: dict[str, int] = {
-    # +3：P1-13 删除诚实报告（存活点名+撤登记挪到删净之后，2026-11-30）
-    "dramaclip/api/models.py": 803,
     "dramaclip/engines/narration/audit.py": 841,  # +34：包外集号告警规则（W14-A）
     # +3：stderr None 防御（2026-11-18 装测实锤）；+4：xpu 轮镜像 fallback（008eecf）
     # +4：uv 报错带 exit code+stdout 兜底；+16：失败全量输出落盘 uv-last-error.log
@@ -59,10 +57,8 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/infra/device_profile.py::profile": 285,
     # +10：P1-14 四件归档 SHA256 钉死（常量+调用点带参，2026-11-30）
     "dramaclip/infra/model_manager/tts_runtime.py::install": 161,
-    # +1：P2-2 Agent 网关注入 read_router_provider/light_query 两实参（2026-11-30）
-    # +9：P2-4 启动清扫挂两把（trace 轮转+工具产物轮转+复位打印，2026-11-30）
-    # 台账据实测对齐 153（P2-4 漏记 8 行致棘轮虚设，2026-12-01 发版门据 AST 口径补账）
-    "dramaclip/service_app.py::run": 153,
+    # P2-2 Agent 网关改为统一 dispatcher 注入后，run 实测 137 行（2026-12-05）。
+    "dramaclip/service_app.py::run": 137,
 }
 
 

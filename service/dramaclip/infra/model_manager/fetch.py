@@ -47,6 +47,14 @@ def fetch_json(url: str, *, timeout: float = 30.0) -> object:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def require_sha256(value: str, *, label: str) -> str:
+    """运行时下载的强制内容凭据：缺失或形状不对直接失败，禁止退字节数校验。"""
+    digest = value.strip().lower()
+    if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
+        raise ValueError(f"{label} 缺少有效 SHA256，拒绝下载")
+    return digest
+
+
 def sha256_and_blob_id_of(path: Path) -> tuple[str, str]:
     """一次读盘同时算两个哈希：内容 SHA256 + git blob SHA1（HF trees 清单的 blob_id）。
 

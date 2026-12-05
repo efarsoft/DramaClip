@@ -173,6 +173,97 @@ def test_diarization_false_switches_off_a_capable_engine(tmp_path: Path) -> None
     assert paraformer.diarization is False
 
 
+class _TrackedEngine:
+    def __init__(self, name: str, events: list[str], *, fail_close: bool = False) -> None:
+        self.name = name
+        self.events = events
+        self.fail_close = fail_close
+        self.close_calls = 0
+
+    def close(self) -> None:
+        self.close_calls += 1
+        self.events.append(f"close:{self.name}")
+        if self.fail_close:
+            raise RuntimeError("close boom")
+
+
+def test_transcriber_builds_replacement_before_retiring_old(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[str] = []
+    built: dict[str, _TrackedEngine] = {}
+
+    def _fake_build(settings, models_dir, data_dir=None):  # noqa: ANN001 - 测试桩
+        name = settings["asr.engine"]
+        events.append(f"build:{name}")
+        engine = _TrackedEngine(name, events)
+        built[name] = engine
+        return engine
+
+    monkeypatch.setattr(runtime, "_build_transcriber", _fake_build)
+    settings = _settings(**{"asr.engine": "faster_whisper"})
+    rt = runtime.AnalysisRuntime(settings, Path("models"))
+    first = rt.transcriber()
+    assert events == ["build:faster_whisper"]
+
+    settings["asr.engine"] = "sensevoice"
+    second = rt.transcriber()
+    assert second is built["sensevoice"]
+    assert events == ["build:faster_whisper", "build:sensevoice", "close:faster_whisper"]
+    assert first.close_calls == 1
+
+    assert rt.transcriber() is second
+    assert first.close_calls == 1, "设置未变不得重复退役旧实例"
+
+
+def test_transcriber_build_failure_keeps_old_instance_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = _TrackedEngine("faster_whisper", [])
+    settings = _settings(**{"asr.engine": "faster_whisper"})
+    rt = runtime.AnalysisRuntime(settings, Path("models"))
+    monkeypatch.setattr(runtime, "_build_transcriber", lambda *_a, **_k: old)
+    assert rt.transcriber() is old
+
+    settings["asr.engine"] = "sensevoice"
+
+    def _fail(*_a: object, **_k: object) -> None:
+        raise RuntimeError("build boom")
+
+    monkeypatch.setattr(runtime, "_build_transcriber", _fail)
+    with pytest.raises(RuntimeError, match="build boom"):
+        rt.transcriber()
+    assert old.close_calls == 0, "新实例构建失败时旧 worker 必须继续可用"
+
+    settings["asr.engine"] = "faster_whisper"
+    assert rt.transcriber() is old, "构建失败不得污染实例指纹"
+
+
+def test_transcriber_close_failure_does_not_block_replacement(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    old = _TrackedEngine("faster_whisper", [], fail_close=True)
+    new = _TrackedEngine("sensevoice", [])
+    settings = _settings(**{"asr.engine": "faster_whisper"})
+    rt = runtime.AnalysisRuntime(settings, Path("models"))
+    monkeypatch.setattr(runtime, "_build_transcriber", lambda *_a, **_k: old)
+    assert rt.transcriber() is old
+
+    settings["asr.engine"] = "sensevoice"
+    monkeypatch.setattr(runtime, "_build_transcriber", lambda *_a, **_k: new)
+    with caplog.at_level("WARNING"):
+        assert rt.transcriber() is new
+    assert old.close_calls == 1
+    assert "旧实例退役失败" in caplog.text
+
+
+def test_every_supported_engine_has_idempotent_close(tmp_path: Path) -> None:
+    for engine in _BUILDS:
+        built = runtime._build_transcriber(_settings(**{"asr.engine": engine}), tmp_path)
+        built.close()
+        built.close()
+
+
 def test_transcriber_rebuilds_when_settings_change(monkeypatch: pytest.MonkeyPatch) -> None:
     """P1-2：实例身份键（引擎/模型/设备…）任何一个变化都必须退役旧单例重建。
 

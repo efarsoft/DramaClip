@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from tools import quality_eval as qe
@@ -192,6 +193,21 @@ def test_cli_check_self_aligned_golden_set_passes(tmp_path: Path) -> None:
 
 
 def test_cli_check_empty_fixtures_is_unknown_not_green(tmp_path: Path) -> None:
-    """缺标注（空目录）：--check 退 0（unknown 不算 fail，绝不把量不出判成合格产品），
-    且 all 为 unknown——不静默假绿。"""
-    assert qe.run_cli(["--fixtures", str(tmp_path), "--check"]) == 0
+    """缺标注（空目录）：--check 必须退 1；unknown 不是通过，也不能静默放行。"""
+    assert qe.run_cli(["--fixtures", str(tmp_path), "--check"]) == 1
+
+
+def test_cli_report_marks_algorithmic_fixture_not_real_model(
+    tmp_path: Path, capsys
+) -> None:
+    """自对齐黄金集只证明算法实现，输出必须显式声明不是真实模型质量通过。"""
+    (tmp_path / "transcript.json").write_text(
+        '[{"episode":1,"start":0.0,"end":12.5,"text":"苏明月"}]',
+        encoding="utf-8",
+    )
+    assert qe.run_cli(["--fixtures", str(tmp_path), "--check"]) == 1  # 缺选段真值=unknown
+    report = json.loads(capsys.readouterr().out)
+    assert report["evidence"]["kind"] == "algorithmic_fixture"
+    assert report["evidence"]["self_aligned"] is True
+    assert report["evidence"]["real_model"] is False
+    assert "不构成真实模型质量通过" in report["evidence"]["note"]

@@ -91,6 +91,22 @@ def test_install_raises_when_sha_mismatch(
     assert not llama_assets.installed(tmp_path)
 
 
+def test_install_refuses_asset_without_sha_before_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(llama_assets, "_CPU_ZIPS", (("llama-cpu.zip", 1, ""),))
+    called = False
+
+    def fake_download(*_args: object, **_kwargs: object) -> None:
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(llama_assets, "download_file", fake_download)
+    with pytest.raises(ValueError, match="SHA256"):
+        llama_assets.install(tmp_path, cancel=threading.Event(), variant="cpu")
+    assert called is False
+
+
 def test_rpc_llama_status_and_install(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

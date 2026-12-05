@@ -119,6 +119,14 @@ class SenseVoiceEngine:
             "asr.funasr", self._requested, self._actual_device, self._fallback_reason
         )
 
+    def close(self) -> None:
+        """退役 FunASR worker 或释放进程内模型引用；重复调用安全。"""
+        model, self._model = self._model, None
+        self._actual_device = None
+        self._fallback_reason = ""
+        if isinstance(model, _FunasrWorker):
+            model.close()
+
     def _venv_model(self) -> _FunasrWorker:
         """冻结/无 ml 态：本地智能运行环境里的 funasr worker（构造语义 worker 端镜像）。"""
         model_id = (

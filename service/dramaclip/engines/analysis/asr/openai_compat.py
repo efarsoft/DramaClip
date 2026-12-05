@@ -75,6 +75,10 @@ class OpenaiCompatAsrEngine:
     def compute(self) -> compute.ComputeReport | None:
         return self._last_report
 
+    def close(self) -> None:
+        """兼容端点无长驻资源；清空最近回执并保持幂等。"""
+        self._last_report = None
+
     def transcribe(
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
     ) -> list[AsrSegment]:

@@ -184,21 +184,23 @@ def test_download_without_force_still_rejects_installed(
     assert stub_download.calls == []
 
 
-def test_download_force_deletes_then_redownloads_and_auto_verifies(
+def test_download_force_failed_landing_restores_previous_assets(
     memory_db: sqlite3.Connection, tmp_path: Path, stub_download: _StubDownload
 ) -> None:
-    """force = 真删真下：旧资产按 models.delete 口径清掉，收尾时自动体检播报结论。"""
+    """force 新资产没落成合规形态：任务 failed，旧资产原位恢复，不许冒充下载成功。"""
     cache = _installed_whisper(tmp_path)
+    old_weights = (cache / "snapshots" / _REV / "model.bin").read_bytes()
     context = _context(memory_db, tmp_path)
 
     result = models_api.download(context, {"model_id": "faster-whisper-small", "force": True})  # type: ignore[arg-type]
     _join_watchdog("faster-whisper-small")
 
-    assert not cache.exists()
+    assert cache.is_dir(), "体检失败必须把旧资产请回原位"
+    assert (cache / "snapshots" / _REV / "model.bin").read_bytes() == old_weights
     assert len(stub_download.calls) == 1
     job = context.job_store.get(str(result["job_id"]))
-    assert job is not None and job["status"] == "completed"
-    # 删光了再体检必然不过——播报必须如实说「未通过」，不许粉饰成下载成功
+    assert job is not None and job["status"] == "failed"
+    assert "资产体检未通过" in str(job["error"])
     assert any("自动体检未通过" in text for text in context.recorder.messages)
     assert any("强制重新下载" in text for text in context.recorder.messages)
 

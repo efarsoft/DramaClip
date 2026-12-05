@@ -9,8 +9,13 @@ permissions:
   contents: write
 
 jobs:
+  ci:
+    name: 发布前完整 CI 门禁
+    uses: ./.github/workflows/ci.yml
+
   release:
     name: 打包并发布 Windows 客户端
+    needs: ci
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -36,6 +41,9 @@ jobs:
             echo "tag ${GITHUB_REF_NAME} 与 desktop/package.json 版本 ${PKG_VERSION} 不一致"
             exit 1
           fi
+
+      - name: 模型与运行时资产许可门
+        run: python service/tools/verify_model_licenses.py
 
       # 行帽棘轮（W13）：函数 120/文件 800 只降不升——发版前最后防线（CI 侧已有同款）。
       # 该测试只做 AST 扫描、零项目依赖，所以完全脱离项目环境跑：

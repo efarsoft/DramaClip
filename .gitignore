@@ -75,3 +75,9 @@ scratch/
 
 # 本地临时目录（曾误写成 ../tmp-rel/——那指向仓库外一级，永远匹配不到）
 tmp-rel/
+
+# Agent Skill 落位目录（scripts/setup_agent_skills.mjs 生成的 junction）：
+# git for Windows 会把 junction 当普通目录递归遍历，入库会把同一份内容存两份；
+# 真相源始终是 skills/，新克隆的机器跑一次脚本即可重建。
+.agents/
+.claude/

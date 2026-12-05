@@ -35,6 +35,7 @@ _MUSIC_TORCH = ["torch==2.7.1", "torchaudio==2.7.1", "torchvision==0.22.1"]
 # 源码钉 revision：zip 字节数按 rev 固定（9148700，2026-10-24 codeload 实测）。
 _ACESTEP_REV = "ca1e85fe9430179831e6bc6be790c332190a3866"
 _ACESTEP_ZIP_SIZE = 9148700
+_ACESTEP_ZIP_SHA256 = "108e45dffc7eb62af98d781c4159aa63a2b7a241186734e3e065279da7fc198d"
 _ACESTEP_SOURCES = [
     f"{_GH_PROXY}/ace-step/ACE-Step-1.5/archive/{_ACESTEP_REV}.zip",
     f"https://github.com/ace-step/ACE-Step-1.5/archive/{_ACESTEP_REV}.zip",
@@ -42,6 +43,7 @@ _ACESTEP_SOURCES = [
 # uv 引导器与 tts_runtime 同一份（runtimes/uv.exe 已在则复用；首装两路等价）。
 _UV_SOURCES = tts_runtime._UV_SOURCES
 _UV_ZIP_SIZE = tts_runtime._UV_ZIP_SIZE
+_UV_ZIP_SHA256 = tts_runtime._UV_ZIP_SHA256
 _UV_ENV = uv_sources._UV_ENV
 
 
@@ -114,7 +116,10 @@ def install(
     uv = runtimes / "uv.exe"
     if not uv.is_file():
         _pct(2, "下载 uv 引导器")
-        tts_runtime._fetch_first(_UV_SOURCES, runtimes / "uv.zip", _UV_ZIP_SIZE, cancel)
+        tts_runtime._fetch_first(
+            _UV_SOURCES, runtimes / "uv.zip", _UV_ZIP_SIZE, cancel,
+            expected_sha256=_UV_ZIP_SHA256,
+        )
         with zipfile.ZipFile(runtimes / "uv.zip") as zf:
             for item in zf.namelist():
                 if item.endswith("uv.exe"):
@@ -153,6 +158,7 @@ def install(
         _pct(48, "获取 ACE-Step 源码（MIT，钉 revision）")
         tts_runtime._fetch_first(
             _ACESTEP_SOURCES, runtimes / "acestep-src.zip", _ACESTEP_ZIP_SIZE, cancel,
+            expected_sha256=_ACESTEP_ZIP_SHA256,
         )
         tts_runtime._extract_zip_stripped(runtimes / "acestep-src.zip", src)
         (runtimes / "acestep-src.zip").unlink(missing_ok=True)

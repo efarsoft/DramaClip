@@ -10,14 +10,19 @@ from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.api.job_runner import first_active_job, launch_threaded_job
+from dramaclip.api.model_errors import _ERR_MODEL_NOT_FOUND, _ERR_MODEL_STATE
+from dramaclip.api.model_imports import (
+    _attach_imports,
+    _inside,
+    import_commit,
+    import_forget,
+    import_inspect,
+    import_records,
+)
 from dramaclip.engines import selftest as selftest_mod
 from dramaclip.infra.jobs import STATUS_RUNNING
 from dramaclip.infra.model_manager import downloader, importer, registry
 from dramaclip.transport.rpc import Router, RpcDomainError
-
-_ERR_MODEL_NOT_FOUND = -32010
-_ERR_MODEL_STATE = -32011
-_ERR_IMPORT_PARAM = -32012
 
 _ENDPOINT_DEFAULTS: dict[str, str] = {
     "hf_mirror": "https://hf-mirror.com",
@@ -157,18 +162,27 @@ def download(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     has_existing = registry.find(spec, models_dir) is not None or any(
         record.get("model_id") == model_id for record in importer.records(models_dir)
     )
+    # force 先建后换的状态：非 force 路径两个都为空——_watch 闭包无论哪条路径
+    # 都引用它们，必须有确定初值（否则看门狗线程 NameError，任务永远收不了尾）。
+    retired: list[tuple[Path, Path]] = []
+    forget_after_success: list[Path] = []
     if has_existing:
         if not force:
             raise RpcDomainError(
                 _ERR_MODEL_STATE,
-                f"{spec.name} 已安装；要重来请用「强制重新下载」（会先删除现有资产）",
+                f"{spec.name} 已安装；要重来请用「强制重新下载」"
+                "（旧资产先暂存退位，下载成功才替换）",
             )
-        # 强制重下 = 真删真下（§10.6）：删除口径与 models.delete 完全同一条，
-        # 库内副本连目录清掉、库外登记只撤登记。二次确认（含体量）是 UI 侧的契约。
-        delete(context, {"model_id": model_id})
-        context.notifier.log(
-            "warn", f"{spec.name}：强制重新下载，已按「删除模型」同口径删除现有资产"
-        )
+        # 强制重下 = 先建后换（R0-1，2026-12-05 改）：旧资产改名退位（同盘 rename，原子），
+        # 一个字节不删；下载成功才处置暂存与登记，失败/取消把旧资产请回原位——
+        # 一次失败的重新下载不许让已装模型悬空。取件口径与 models.delete 完全同一条；
+        # 二次确认（含体量）是 UI 侧的契约。
+        retired, forget_after_success = _retire_existing_assets(spec, models_dir)
+        if retired:
+            context.notifier.log(
+                "warn",
+                f"{spec.name}：强制重新下载，旧资产已暂存退位（成功后清理，失败自动还原）",
+            )
     job_id = context.job_store.create("model_download", ref_id=model_id)
     # 必须置 running：看门狗的回写条件是 status=="running"，而启动清扫只扫 running——
     # 不置位则下载成功后记录永远停在 pending，且重启也清不掉（队列页永久假"下载中"）。
@@ -183,19 +197,50 @@ def download(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
 
     def _watch() -> None:
         done_event.wait()
-        job = context.job_store.get(job_id)
-        if job is not None and job["status"] == STATUS_RUNNING:
-            # 结局来自下载器的回报，不是「线程结束了」这个事件本身——
-            # 失败收成 completed 会让队列页对着一堆坏下载报「已完成」。
-            if outcome["status"] == "failed":
-                context.job_store.mark_failed(job_id, outcome["message"] or "下载失败")
-            elif outcome["status"] == "cancelled":
-                context.job_store.mark_cancelled(job_id)
+        try:
+            job = context.job_store.get(job_id)
+            succeeded = (
+                job is not None
+                and job["status"] == STATUS_RUNNING
+                and outcome["status"] == "done"
+            )
+            if succeeded:
+                try:
+                    verified, failure = _verify_landing(context, models_dir, spec)
+                except Exception as exc:  # noqa: BLE001 - 体检自身失败也不能吞掉旧资产
+                    verified = False
+                    failure = f"下载后体检异常：{type(exc).__name__}: {exc}"
+                if verified:
+                    context.job_store.mark_completed(job_id)
+                    # 先建后换的收口：新资产已完整落盘、体检通过且任务收成 completed，
+                    # 此时才处置退位的旧字节与登记；失败/取消/被清扫都走不到这里。
+                    _discard_retired(context, retired)
+                    for path in forget_after_success:
+                        importer.forget(models_dir, path)
+                    # 文件体检与真加载自检是两件事：自检失败不回滚已完成下载，
+                    # 但必须等旧资产处置收口后再跑，避免长自检期间旧资产一直退位。
+                    _auto_selftest(context, models_dir, spec)
+                else:
+                    if job is not None and job["status"] == STATUS_RUNNING:
+                        context.job_store.mark_failed(job_id, failure)
+                    # 新资产体检不过：撤下坏的新资产并把旧资产请回原位。
+                    _restore_retired(context, retired)
             else:
-                context.job_store.mark_completed(job_id)
-                _auto_verify(context, models_dir, spec)
+                if job is not None and job["status"] == STATUS_RUNNING:
+                    # 结局来自下载器的回报，不是「线程结束了」这个事件本身——
+                    # 失败收成 completed 会让队列页对着一堆坏下载报「已完成」。
+                    if outcome["status"] == "cancelled":
+                        context.job_store.mark_cancelled(job_id)
+                    else:
+                        context.job_store.mark_failed(
+                            job_id, outcome["message"] or "下载失败"
+                        )
+                # 无论哪条失败路径（含重启清扫已置 failed）：把退位资产请回原位——
+                # 一次失败的重新下载不许让已装模型悬空。
+                _restore_retired(context, retired)
             registry.invalidate_model_caches(models_dir)
-        context.cancel_events.pop(job_id, None)
+        finally:
+            context.cancel_events.pop(job_id, None)
 
     downloader.download_in_background(
         spec,
@@ -209,6 +254,78 @@ def download(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     )
     threading.Thread(target=_watch, daemon=True, name=f"dl-watch-{model_id}").start()
     return {"job_id": job_id}
+
+
+def _retire_existing_assets(
+    spec: registry.ModelSpec, models_dir: Path
+) -> tuple[list[tuple[Path, Path]], list[Path]]:
+    """force 重下前的旧资产退位：取件口径与 models.delete 同一条，但**改名不删**。
+
+    返回 ``(moves, forget_after_success)``：
+    - moves 是 ``(backup, original)`` 清单——下载成功调用方才处置暂存字节；
+      失败/取消由 ``_restore_retired`` 请回原位；
+    - forget_after_success 是成功收尾才撤的登记路径。登记在退位阶段**不动**：
+      撤早了失败就得恢复登记，退位只动盘面不动账，失败时账面零恢复动作。
+    """
+    records = importer.records(models_dir)
+    targets: list[Path] = []
+    forget_after_success: list[Path] = []
+    registered: set[str] = set()
+    for record in records:
+        path = Path(str(record["path"]))
+        registered.add(str(path))
+        forget_after_success.append(path)
+        if _inside(models_dir, str(record["path"])):
+            targets.append(path.resolve())
+    resolved = registry.find(spec, models_dir)
+    if resolved is not None:
+        target = resolved.resolve()
+        if spec.engine == "faster_whisper":
+            # HF 缓存布局：resolved 指向 snapshots/<rev>，退整个缓存根——只退快照
+            # 会留下 refs/trees/blobs 壳目录，与新下载的快照纠缠（与 delete 同口径）。
+            whole = registry.whisper_cache(models_dir / spec.placement, spec)
+            if whole is not None:
+                target = whole.resolve()
+        root = models_dir.resolve()
+        if root not in target.parents:
+            raise RpcDomainError(_ERR_MODEL_STATE, "目标不在模型目录内，拒绝处置")
+        targets.append(target)
+        if str(resolved) not in registered:
+            forget_after_success.append(resolved)
+    moves: list[tuple[Path, Path]] = []
+    seen: set[str] = set()
+    for target in targets:
+        if str(target) in seen:
+            continue
+        seen.add(str(target))
+        moves.extend(importer.retire_for_replace(target))
+    return moves, forget_after_success
+
+
+def _discard_retired(context: AppContext, retired: list[tuple[Path, Path]]) -> None:
+    """新资产已收成 completed，此时才处置退位的旧字节；删不动只播报不算失败——
+    暂存位残留不影响新资产服务，下次强制重下或手工清理即可。"""
+    for backup, _original in retired:
+        if backup.is_dir():
+            shutil.rmtree(backup, ignore_errors=True)
+            if backup.exists():
+                context.notifier.log(
+                    "warn",
+                    f"旧资产暂存位删除未完成（可能被占用），稍后可手工清理：{backup.name}",
+                )
+
+
+def _restore_retired(context: AppContext, retired: list[tuple[Path, Path]]) -> None:
+    """失败/取消/被清扫后把退位资产请回原位；归位不全时如实播报，不冒充恢复成功。"""
+    if not retired:
+        return
+    failed = importer.restore_for_replace(retired)
+    if failed:
+        context.notifier.log(
+            "warn",
+            f"旧资产还原未完全成功（{len(failed)} 项仍在暂存位）："
+            + "、".join(item.name for item in failed[:3]),
+        )
 
 
 def _assert_download_slot(context: AppContext, spec: registry.ModelSpec, models_dir: Path) -> None:
@@ -244,26 +361,28 @@ def _assert_download_slot(context: AppContext, spec: registry.ModelSpec, models_
         )
 
 
-def _auto_verify(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> None:
-    """下载收尾即体检：文件层结论当场播报，不留「下完了但没人验过」的悬置态。
+def _verify_landing(
+    context: AppContext, models_dir: Path, spec: registry.ModelSpec
+) -> tuple[bool, str]:
+    """下载收尾即体检：文件层结论当场播报，并决定是否收成 completed。
 
-    措辞只说体检结论、不说「下载成功」——下载是否成功由作业状态自己说话，
-    体检失败时两者并排出现，谁也不冒充谁。体检过了再自动跑一轮真加载/推理
-    自检（_auto_selftest）。
+    体检失败不是「下载成功但不可用」——R0-1 要求新资产验证通过后才切换。失败时
+    返回可操作的判据原文，调用方把任务置 failed 并恢复退位的旧资产。真加载自检
+    仍由 ``_auto_selftest`` 在下载收口后执行，失败不回滚下载状态。
     """
     report = registry.verify(models_dir, spec)
     if report["ok"]:
         context.notifier.log(
             "info", f"{spec.name}：落盘自动体检通过（{len(report['checks'])} 项判据）"
         )
-        _auto_selftest(context, models_dir, spec)
-        return
+        return True, ""
     fails = "；".join(
         f"{check['name']}：{check['detail']}"
         for check in report["checks"]
         if check["status"] == "fail"
     )
     context.notifier.log("warn", f"{spec.name}：落盘自动体检未通过——{fails}")
+    return False, f"下载完成但资产体检未通过：{fails}"
 
 
 def _auto_selftest(context: AppContext, models_dir: Path, spec: registry.ModelSpec) -> None:
@@ -526,169 +645,6 @@ def delete(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         importer.forget(models_dir, resolved)
     registry.invalidate_model_caches(models_dir)
     return {"ok": True, "removed": removed}
-
-
-def _inside(models_dir: Path, path: str) -> bool:
-    """登记路径是否真在库里：库外的只有「撤销登记」这一种处置。"""
-    if not path:
-        return False
-    try:
-        target = Path(path).resolve()
-    except OSError:
-        return False
-    return models_dir.resolve() in target.parents
-
-
-# --------------------------------------------------------------------------- 导入向导（D4）
-
-
-def import_inspect(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """向导第 ② 步：认一认业主挑的目录，只读不落盘。
-
-    importer 的 ValueError 一律翻成领域错误码——向导要显示「缺哪几项」这种人话，
-    不是一个 JSON-RPC 内部异常。
-    """
-    source = _source_param(params)
-    try:
-        return importer.inspect(context.data_dir / "models", source)
-    except ValueError as exc:
-        raise RpcDomainError(_ERR_MODEL_STATE, str(exc)) from exc
-
-
-def import_commit(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """向导第 ③ 步：把目录落进资产库（GB 级复制，所以是作业）。
-
-    判据不在这里重写：能不能落位、冲突怎么裁决，全部由 ``importer.commit`` 说了算，
-    它拒绝时抛的 ValueError 原样进作业的 ``error``——UI 上看到的话术与引擎侧同源。
-    作业故意不挂 ``cancel_events``：复制半途没有「撤销」可言，能停下一半只会留下一份
-    比原状更糟的资产，所以宁可让业主等，也不给一个骗人的取消按钮。
-    """
-    source = _source_param(params)
-    models_dir = context.data_dir / "models"
-
-    def _progress(done: int, total: int) -> None:
-        percent = 100.0 if total <= 0 else round(done * 100.0 / total, 1)
-        message = f"落位 {importer.human_bytes(done)} / {importer.human_bytes(total)}"
-        context.job_store.set_progress(job_id, percent, message)
-        context.notifier.progress(job_id, percent, message)
-
-    def _run(job_id: str, _cancel_event: threading.Event) -> str:
-        result = importer.commit(
-            models_dir,
-            source,
-            mode=str(params.get("mode") or ""),
-            on_conflict=str(params.get("on_conflict") or ""),
-            allow_incomplete=bool(params.get("allow_incomplete") or False),
-            external_kind=str(params.get("external_kind") or ""),
-            label=str(params.get("label") or ""),
-            on_progress=_progress,
-        )
-        return f"{result['mode']} 落位完成：{result['path']}" + (
-            "（体检不通过，已按不完整导入登记）" if result["incomplete"] else ""
-        )
-
-    def _invalidate() -> None:
-        registry.invalidate_model_caches(models_dir)
-
-    job_id = launch_threaded_job(
-        context,
-        job_type="model_import",
-        ref_id=source.name,
-        thread_prefix=f"import-{source.name}",
-        # 复制半途没有「撤销」可言：能停下一半只会留下一份比原状更糟的资产，
-        # 所以不注册 cancel_events，宁可让业主等，也不给一个骗人的取消按钮。
-        cancellable=False,
-        work=_run,
-        on_settled=_invalidate,
-    )
-    return {"job_id": job_id}
-
-
-def import_records(context: AppContext) -> dict[str, Any]:
-    """登记本全文：来源标记与「外部资产」都在这一个形状里。
-
-    内置清单外的目录不进 ``models.list``——那一列每行都要有身份才能「选为生效」；这里给的是
-    登记项本身，认不出身份的 ``model_id`` 为 null，UI 据此只能提供「撤销登记」。
-    """
-    models_dir = context.data_dir / "models"
-    return {"records": importer.records(models_dir), "error": importer.records_error(models_dir)}
-
-
-def import_forget(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """撤销一条登记：业主放在自己盘上的字节，只能由他自己处置。
-
-    库内的路径一律拒绝——那份是真资产，只撤登记就等于把它变成「躺在库里但没人知道」；
-    那种情况该走的是 models.delete（连文件一起清）。
-    """
-    models_dir = context.data_dir / "models"
-    stored = str(_source_param(params, "请指明要撤销哪一条登记"))
-    record = next(
-        (item for item in importer.records(models_dir) if str(item.get("path") or "") == stored),
-        None,
-    )
-    if record is None:
-        raise RpcDomainError(_ERR_MODEL_STATE, f"登记本里没有这条路径: {stored}")
-    if _inside(models_dir, stored):
-        raise RpcDomainError(
-            _ERR_MODEL_STATE, f"{stored} 在模型库内，是已落位的资产；请用「移除」处置而不是撤销登记"
-        )
-    importer.forget(models_dir, Path(stored))
-    registry.invalidate_model_caches(models_dir)
-    return {"ok": True, "path": stored}
-
-
-def _source_param(params: dict[str, Any], hint: str = "请先选择要导入的模型目录") -> Path:
-    raw = str(params.get("path") or "").strip()
-    if not raw:
-        raise RpcDomainError(_ERR_IMPORT_PARAM, f"缺少 path：{hint}")
-    return Path(raw)
-
-
-def _attach_imports(
-    items: list[dict[str, Any]], records: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """把「本地导入」挂到清单行上：移除时才分得清该删库内副本还是只撤登记。
-
-    一个模型可能有多条登记（先仅登记、后来又复制进库）：优先挂路径与已安装位置一致的那条，
-    它才是引擎此刻真正读到的那份。清单外的登记项不属于任何行，留在登记本里由
-    ``models.import_records`` 交出。
-    """
-    for item in items:
-        item["imported"] = None
-    claimed: set[int] = set()
-    for item in items:
-        index = _pick_record(records, claimed, str(item["model_id"]), item.get("path"))
-        if index is not None:
-            claimed.add(index)
-            item["imported"] = records[index]
-    return items
-
-
-def _pick_record(
-    records: list[dict[str, Any]], claimed: set[int], model_id: str, installed: Any
-) -> int | None:
-    """挑一条属于这个模型的登记：装到位的那条优先，其次按登记顺序。"""
-    candidates = [
-        index
-        for index, record in enumerate(records)
-        if index not in claimed and record.get("model_id") == model_id
-    ]
-    for index in candidates:
-        if _matches_installed(str(records[index].get("path") or ""), installed):
-            return index
-    return candidates[0] if candidates else None
-
-
-def _matches_installed(recorded: str, installed: Any) -> bool:
-    """登记路径是不是引擎此刻读到的那一份：同一目录，或它是包住快照的缓存根。
-
-    不能直接比字符串——whisper 的登记落在缓存根（``models--…``），清单里的 ``path`` 却是
-    ``snapshots/<hash>``，一比就永远不相等，行上会挂回那条躺在库外的旧登记。
-    """
-    if not recorded or not installed:
-        return False
-    stored, landed = Path(recorded), Path(str(installed))
-    return stored == landed or stored in landed.parents
 
 
 def indextts_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:

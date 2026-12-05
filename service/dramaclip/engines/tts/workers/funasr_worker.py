@@ -121,179 +121,20 @@ def _plain(value: Any) -> Any:
     return str(value)
 
 
-#: funasr 1.4.16 的聚类硬门槛（嵌入 <20 全判 0 号说话人、忽略指定人数）。本文件
-#: 是独立脚本（venv 里不 import dramaclip），与主进程 diarize 模块的
-#: install_small_sample_clustering 镜像同一套语义——改哪边都要同步另一边。
-_SMALL_SAMPLE_MIN_EMBEDDINGS = 20
+# 聚类算法与主进程共用 analysis/clustering.py；包源码不可用时从同目录兄弟文件加载。
+try:
+    from dramaclip.engines.analysis import clustering as _clustering_pkg
+except ImportError:  # venv 按路径执行/冻结态：包源码不在盘上
+    import clustering as _clustering_sibling
 
-# 自动估人数的多 k 选优（与主进程 diarize._auto_k_labels 同语义）：候选 k 各聚
-# 一次，先过「全量 vs 80% 子集」的 ARI 一致性、轮廓系数、簇心余弦三道闸，再在
-# 过关的档里按轮廓系数挑；都过不了就承认分不开（回单一说话人）。
-_AUTO_K_MAX = 5
-_AUTO_K_MIN_STABILITY = 0.45
-_AUTO_K_MIN_SILHOUETTE = 0.15
-_AUTO_K_MAX_CENTROID_COS = 0.85
-_AUTO_K_MIN_SHARE = 0.08
-_AUTO_K_MIN_SIZE = 2
-_AUTO_K_ABSORB_SHARE = 0.12
-_AUTO_K_SAMPLE = 300
-_AUTO_K_TRIALS = 3
-_AUTO_K_TIE = 0.03
-_AUTO_K_MAX_EMBEDDINGS = 1500
+    _clustering: Any = _clustering_sibling
+else:
+    _clustering = _clustering_pkg
 
-
-def _stability(X: Any, k: int, spectral: Any, rng: Any) -> tuple[float, Any | None]:
-    import numpy as np
-    from sklearn.metrics import adjusted_rand_score
-
-    n = int(X.shape[0])
-    try:
-        full = np.asarray(spectral(X, k))
-    except Exception:  # noqa: BLE001 - 单档 k 失败不拖累其它档
-        return 0.0, None
-    if full.shape[0] != n or len(np.unique(full)) < 2:
-        return 0.0, None
-    # 有人只占一两条：零星几句自立门户不算角色
-    floor = max(_AUTO_K_MIN_SIZE, int(round(n * _AUTO_K_MIN_SHARE)))
-    if int(np.unique(full, return_counts=True)[1].min()) < floor:
-        return 0.0, None
-    scores: list[float] = []
-    for _ in range(_AUTO_K_TRIALS):
-        # 子样本要装得下两个「每人」，否则一致性没有信息量
-        idx = rng.choice(n, min(n, max(int(n * 0.8), 2 * k)), replace=False)
-        try:
-            sub = np.asarray(spectral(X[idx], k))
-        except Exception:  # noqa: BLE001
-            continue
-        if sub.shape[0] != len(idx) or len(np.unique(sub)) < 2:
-            continue
-        scores.append(float(adjusted_rand_score(full[idx], sub)))
-    if not scores:
-        return 0.0, None
-    return float(np.mean(scores)), full
-
-
-def _silhouette(X: Any, labels: Any) -> float:
-    from sklearn.metrics import silhouette_score
-
-    try:
-        return float(silhouette_score(X, labels, metric="cosine"))
-    except Exception:  # noqa: BLE001
-        return -1.0
-
-
-def _min_centroid_cos(X: Any, labels: Any) -> float:
-    import numpy as np
-
-    values = np.unique(labels)
-    if len(values) < 2:
-        return 1.0
-    centroids = np.vstack([X[labels == value].mean(axis=0) for value in values])
-    centroids = centroids / np.maximum(np.linalg.norm(centroids, axis=1, keepdims=True), 1e-8)
-    similarity = centroids @ centroids.T
-    return float(similarity[np.triu_indices(len(values), k=1)].min())
-
-
-def _absorb_small(X: Any, labels: Any) -> Any | None:
-    """占比过小的簇并回最像的大簇；只剩一簇时返回 None。"""
-    import numpy as np
-
-    n = int(X.shape[0])
-    values, counts = np.unique(labels, return_counts=True)
-    floor = max(_AUTO_K_MIN_SIZE, int(round(n * _AUTO_K_ABSORB_SHARE)))
-    major = [int(value) for value, count in zip(values, counts, strict=True) if count >= floor]
-    if len(major) == len(values):
-        return labels
-    if len(major) < 2:
-        return None
-    centroids = {
-        value: X[labels == value].mean(axis=0) / max(
-            float(np.linalg.norm(X[labels == value].mean(axis=0))), 1e-8
-        )
-        for value in major
-    }
-    out = np.array(labels, dtype="int")
-    for index in np.nonzero(~np.isin(labels, major))[0]:
-        vector = X[index] / max(float(np.linalg.norm(X[index])), 1e-8)
-        out[index] = max(major, key=lambda value: float(vector @ centroids[value]))
-    return out
-
-
-def _auto_k_labels(X: Any, spectral: Any) -> Any | None:
-    import numpy as np
-
-    n = int(X.shape[0])
-    rng = np.random.default_rng(0)
-    # 每人至少三条嵌入才谈得上稳：n=6 只试 k=2，否则子样本每簇只剩一条
-    k_max = min(_AUTO_K_MAX, n // 3)
-    if k_max < 2:
-        return None
-    sample = X
-    if n > _AUTO_K_SAMPLE:
-        sample = X[np.sort(rng.choice(n, _AUTO_K_SAMPLE, replace=False))]
-    candidates: list[tuple[float, int]] = []
-    for k in range(2, k_max + 1):
-        score, labels = _stability(sample, k, spectral, rng)
-        if labels is None or score < _AUTO_K_MIN_STABILITY:
-            continue
-        silhouette = _silhouette(sample, labels)
-        if silhouette < _AUTO_K_MIN_SILHOUETTE:
-            continue
-        if _min_centroid_cos(sample, labels) > _AUTO_K_MAX_CENTROID_COS:
-            continue
-        candidates.append((silhouette, k))
-    if not candidates:
-        return None
-    candidates.sort(key=lambda item: (-item[0], -item[1]))
-    best = candidates[0]
-    for score, k in candidates[1:]:
-        if score > best[0] - _AUTO_K_TIE:
-            best = (max(best[0], score), k)
-    try:
-        labels = np.asarray(spectral(X, best[1]))
-    except Exception as exc:  # noqa: BLE001
-        logging.warning("自动估人数后聚类失败：%s", exc)
-        return None
-    if labels.shape[0] != n or len(np.unique(labels)) < 2:
-        return None
-    labels = _absorb_small(X, labels)
-    if labels is None:
-        return None
-    values, counts = np.unique(labels, return_counts=True)
-    order = [int(value) for value in values[np.argsort(-counts, kind="stable")]]
-    remap = {old: new for new, old in enumerate(order)}
-    return np.array([remap[int(label)] for label in labels], dtype="int")
-
-
-def _install_small_sample_clustering(model: Any) -> None:
-    """说话人聚类包装（worker 镜像，语义见主进程 diarize 模块的同名实现）。"""
-    inner = getattr(model, "cb_model", None)
-    if not callable(inner) or not (
-        hasattr(inner, "spectral_cluster") and hasattr(inner, "kmeans_cluster")
-    ):
-        return
-
-    def _cluster(
-        X: Any, oracle_num: int | None = None, *, _backend: Any = inner
-    ) -> Any:
-        import numpy as np
-
-        n = int(X.shape[0])
-        if n < 2:
-            return np.zeros(n, dtype="int")
-        try:
-            if oracle_num is not None and oracle_num > 0:
-                return _backend.kmeans_cluster(X, min(int(oracle_num), n))
-            if n <= _AUTO_K_MAX_EMBEDDINGS:
-                labels = _auto_k_labels(X, _backend.spectral_cluster)
-                if labels is not None:
-                    return labels
-        except Exception as exc:  # noqa: BLE001 - 聚类炸了不能拖死整段转写
-            logging.warning("说话人聚类失败，回退单一说话人：%s", exc)
-            return np.zeros(n, dtype="int")
-        return _backend(X, oracle_num=oracle_num)
-
-    model.cb_model = _cluster
+_AUTO_K_MAX_EMBEDDINGS = _clustering._AUTO_K_MAX_EMBEDDINGS
+_FUNASR_MIN_EMBEDDINGS = _clustering._FUNASR_MIN_EMBEDDINGS
+_SMALL_SAMPLE_MIN_EMBEDDINGS = _FUNASR_MIN_EMBEDDINGS
+_install_small_sample_clustering = _clustering.install_small_sample_clustering
 
 
 def main() -> int:

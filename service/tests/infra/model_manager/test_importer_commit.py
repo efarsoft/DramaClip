@@ -65,6 +65,16 @@ def _flat_dir(base: Path, *, complete: bool = False) -> Path:
     return root
 
 
+def _flat_asset(base: Path, *, extra: bool = False) -> Path:
+    """非缓存布局的最小合规资产：用于验证按内容落位时的逐 child 回滚。"""
+    root = base / "fsmn-vad"
+    _write(root / "config.yaml", b"old-config")
+    _write(root / "model.pt", b"o" * len(WEIGHT))
+    if extra:
+        _write(root / "new-only.txt", b"new-child")
+    return root
+
+
 def _measure(root: Path) -> int:
     return sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
 
@@ -340,3 +350,118 @@ def test_commit_land_failure_restores_the_retired_backup(
     assert importer.records(library) == [], "失败导入不写登记"
     debris = list(placement.glob(".import-failed-*"))
     assert debris == [], "半途换上的新字节不留残骸"
+
+
+def test_commit_partial_promotion_restores_every_retired_child(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R0-4：逐 child promotion 中途失败，已换上的新 child 与未换上的旧 child 都要归位。"""
+    placement = library / "asr" / "fsmn-vad"
+    old = _flat_asset(library / "asr")
+    source = _flat_asset(library.parent / "下载")
+    (source / "config.yaml").write_bytes(b"new-config")
+    (source / "model.pt").write_bytes(b"n" * len(WEIGHT))
+    real_replace = importer._replace_with_retry
+    calls = 0
+
+    def _fail_second(src: Path, dst: Path, attempts: int = 4) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("第二个 child promotion 失败（注入）")
+        real_replace(src, dst, attempts)
+
+    monkeypatch.setattr(importer, "_replace_with_retry", _fail_second)
+    with pytest.raises(OSError, match="promotion"):
+        importer.commit(library, source, mode="copy", on_conflict="overwrite")
+
+    assert (old / "config.yaml").read_bytes() == b"old-config"
+    assert (old / "model.pt").read_bytes() == b"o" * len(WEIGHT)
+    assert sorted(path.name for path in placement.iterdir()) == ["config.yaml", "model.pt"]
+    assert importer.records(library) == []
+
+
+def test_commit_verify_false_restores_previous_asset(
+    library: Path, source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R0-4：落盘后的体检失败必须恢复旧资产，不能把坏的新资产登记进库。"""
+    old = _cache_dir(library / "asr" / "faster-whisper")
+    real_verify = importer.registry.verify
+    calls = 0
+
+    def _verify(models_dir: Path, spec: object) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return real_verify(models_dir, spec)  # type: ignore[arg-type]
+        return {
+            "ok": False,
+            "checks": [{"name": "必需文件", "status": "fail", "detail": "缺 model.bin"}],
+        }
+
+    monkeypatch.setattr(importer.registry, "verify", _verify)
+    with pytest.raises(ValueError, match="落位后体检未通过"):
+        importer.commit(library, source, mode="copy", on_conflict="overwrite")
+
+    assert (old / "snapshots" / SNAPSHOT / "model.bin").read_bytes() == WEIGHT
+    assert not list((library / "asr" / "faster-whisper").glob("models--*_backup_*"))
+    assert importer.records(library) == []
+
+
+def test_commit_verify_false_removes_new_child_not_present_in_old_asset(
+    library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R0-4：旧资产没有的新 child 不能在回滚后残留成半套模型。"""
+    placement = library / "asr" / "fsmn-vad"
+    old = _flat_asset(library / "asr")
+    source = _flat_asset(library.parent / "下载", extra=True)
+    real_verify = importer.registry.verify
+    calls = 0
+
+    def _verify(models_dir: Path, spec: object) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return real_verify(models_dir, spec)  # type: ignore[arg-type]
+        return {"ok": False, "checks": [{"name": "目录内容", "status": "fail", "detail": "坏资产"}]}
+
+    monkeypatch.setattr(importer.registry, "verify", _verify)
+    with pytest.raises(ValueError, match="落位后体检未通过"):
+        importer.commit(library, source, mode="copy", on_conflict="overwrite")
+
+    assert (old / "config.yaml").read_bytes() == b"old-config"
+    assert (old / "model.pt").read_bytes() == b"o" * len(WEIGHT)
+    assert not (placement / "new-only.txt").exists()
+    assert sorted(path.name for path in placement.iterdir()) == ["config.yaml", "model.pt"]
+    assert importer.records(library) == []
+
+
+def test_commit_restore_failure_raises_diagnostic_error(
+    library: Path, source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R0-4：backup 归位失败必须显式失败，并保留原始错误、失败路径与暂存 byte。"""
+    old = _cache_dir(library / "asr" / "faster-whisper")
+    real_rename = Path.rename
+
+    def _rename(self: Path, target: Path) -> Path:
+        if "_backup_" in self.name:
+            raise OSError("backup 被占用（注入）")
+        return real_rename(self, target)
+
+    def _boom(*_a: object, **_k: object) -> int:
+        raise OSError("落盘失败（注入）")
+
+    monkeypatch.setattr(Path, "rename", _rename)
+    monkeypatch.setattr(importer, "_land", _boom)
+    with pytest.raises(importer.ImportRollbackError) as caught:
+        importer.commit(library, source, mode="copy", on_conflict="overwrite")
+
+    error = caught.value
+    assert isinstance(error.original_error, OSError)
+    assert "落盘失败" in str(error.original_error)
+    assert error.failures and "backup 被占用" in str(error.failures)
+    backups = list((library / "asr" / "faster-whisper").glob("models--*_backup_*"))
+    assert backups, "恢复失败时暂存旧字节必须保留，供人工排查"
+    assert (backups[0] / "snapshots" / SNAPSHOT / "model.bin").read_bytes() == WEIGHT
+    assert old.exists() is False, "原位没恢复就不许假装成功"
+    assert importer.records(library) == []

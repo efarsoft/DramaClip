@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 jobs:
   frontend:
@@ -54,6 +55,8 @@ jobs:
         run: python scripts/doctor.py --allow-system-python --skip-desktop
       - run: ruff check .
       - run: mypy dramaclip
+      - name: 模型与运行时资产许可门
+        run: python tools/verify_model_licenses.py
       # 不用 -x：它每次只露一个失败，Linux 债是逐层揭示、每层一个 CI 周期清掉的——
       # 红一次要把压着的失败全露出来（--maxfail=25 仍保留快速失败语义）。
       # 不再叠 -q：pyproject 的 addopts 已带一个，叠成 -qq 后 pytest 不打印汇总行，
@@ -71,5 +74,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: 安装 Windows 关键测试依赖（torch 走 CPU 轮）
+        run: |
+          python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[ml,dev,devml]'
+      - name: Windows 关键 pytest 矩阵（路由 / 模型 / 协议 / 导出 / 取消）
+        run: >-
+          python -m pytest
+          tests/transport
+          tests/infra/test_jobs.py
+          tests/infra/storage/test_startup_recovery.py
+          tests/api/test_jobs_api.py
+          tests/api/test_jobs_clear.py
+          tests/api/test_models_download.py
+          tests/api/test_models_import.py
+          tests/api/test_models_repair.py
+          tests/api/test_models_verify.py
+          tests/api/test_export_submit.py
+          tests/api/test_export_retry.py
+          tests/api/test_analysis_resilience.py
+          tests/engines/exporter/test_segment_resume.py
+          tests/test_service_app_pool.py
+          tests/test_service_app_write_evidence.py
+          tests/infra/test_ci_contract.py
+          tests/tools/test_quality_eval.py
+          tests/tools/test_model_licenses.py
       - name: 质量黄金集离线校验（quality_eval --check，纯 stdlib 可离线跑）
         run: python tools/quality_eval.py --check

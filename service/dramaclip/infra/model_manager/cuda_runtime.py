@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from dramaclip.infra.model_manager.fetch import _UA, download_file, fetch_json
+from dramaclip.infra.model_manager.fetch import _UA, download_file, fetch_json, require_sha256
 
 # 钉版本：ctranslate2 4.x 配 cu12；这对组合在 CTranslate2 官方矩阵内。
 _PACKAGES = [
@@ -169,6 +169,7 @@ def install(
         if (target / pkg["dll"]).is_file():
             continue
         meta = _wheel_meta(pkg["pkg"], pkg["version"])
+        sha = require_sha256(str(meta.get("sha256") or ""), label=f"{pkg['pkg']} wheel")
         wheel = Path(meta["filename"])
         last_error: Exception | None = None
         for mirror in (*_MIRRORS, _PYPI):
@@ -179,7 +180,7 @@ def install(
                     _mirror_url(meta["url"], mirror),
                     root / wheel.name,
                     meta["size"],
-                    expected_sha256=meta["sha256"] or None,
+                    expected_sha256=sha,
                     cancel=cancel,
                     on_progress=_make_progress(idx, meta["size"], total, on_progress),
                 )

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import sys
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +60,7 @@ def test_generate_gets_batch_and_hotwords(
     tmp_path: Path, fake_funasr: type[_FakeAutoModel]
 ) -> None:
     engine = ParaformerEngine(models_dir=tmp_path / "nope")
-    engine._ensure_model().reply = []
+    engine._ensure_model().reply = [{"text": "你好", "timestamp": [[0, 500]]}]
     engine.transcribe(Path("a.wav"), hotwords="废柴 反转")
 
     call = fake_funasr.instances[0].generate_calls[0]
@@ -188,9 +189,57 @@ def test_pause_analysis_unavailable_falls_back_and_logs(
 
     monkeypatch.setattr(pause_split, "speech_clips", unavailable)
     engine = ParaformerEngine(models_dir=tmp_path / "nope")
+    engine._ensure_model().reply = [{"text": "你好", "timestamp": [[0, 500]]}]
 
-    assert engine.transcribe(Path("a.wav")) == []
+    segments = engine.transcribe(Path("a.wav"))
+    assert [segment.text for segment in segments] == ["你好"]
     assert "停顿切分" in caplog.text, "退回整条是一次降级，翻日志要看得见"
+
+
+def _write_silent_wav(path: Path, duration_s: float, rate: int = 16000) -> None:
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(b"\x00\x00" * int(duration_s * rate))
+
+
+def test_empty_transcription_fails_instead_of_returning_success(
+    tmp_path: Path, fake_funasr: type[_FakeAutoModel]
+) -> None:
+    engine = ParaformerEngine(models_dir=tmp_path / "nope")
+    engine._ensure_model().reply = []
+
+    with pytest.raises(RuntimeError, match="转写结果为空"):
+        engine.transcribe(Path("a.wav"))
+
+
+def test_collapsed_short_timeline_fails(
+    tmp_path: Path, fake_funasr: type[_FakeAutoModel]
+) -> None:
+    wav = tmp_path / "ten-seconds.wav"
+    _write_silent_wav(wav, 10.0)
+    engine = ParaformerEngine(models_dir=tmp_path / "nope")
+    engine._ensure_model().reply = [{
+        "text": "一二三四五",
+        "timestamp": [[0, 100], [100, 200], [200, 300], [300, 400], [400, 500]],
+    }]
+
+    with pytest.raises(RuntimeError, match="时间轴疑似坍缩"):
+        engine.transcribe(wav)
+
+
+def test_short_high_coverage_timeline_is_accepted(
+    tmp_path: Path, fake_funasr: type[_FakeAutoModel]
+) -> None:
+    wav = tmp_path / "one-second.wav"
+    _write_silent_wav(wav, 1.0)
+    engine = ParaformerEngine(models_dir=tmp_path / "nope")
+    engine._ensure_model().reply = [{"text": "你好", "timestamp": [[0, 900]]}]
+
+    segments = engine.transcribe(wav)
+
+    assert [(segment.start, segment.end) for segment in segments] == [(0.0, 0.9)]
 
 
 def test_bad_shapes_yield_empty_not_crash() -> None:

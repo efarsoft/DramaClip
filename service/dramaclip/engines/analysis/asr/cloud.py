@@ -55,6 +55,10 @@ class DashscopeCloudAsrEngine:
     def name(self) -> str:
         return f"dashscope_cloud:{self._model}"
 
+    def close(self) -> None:
+        """云端引擎无长驻资源；保留方法以符合统一退役契约。"""
+        return None
+
     @classmethod
     def supports_model(cls, model: str) -> bool:
         """按模型族判定分离能力——`asr.cloud_model` 能在工厂里换，声明就得跟着换。"""

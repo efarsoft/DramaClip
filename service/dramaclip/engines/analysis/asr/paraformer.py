@@ -43,6 +43,33 @@ from dramaclip.engines.analysis.models import AsrSegment, WordSpan
 from dramaclip.infra import compute
 
 
+def _wav_duration_s(wav_path: Path) -> float:
+    """读取 wav 时长；读不到返回 0，时间轴坍缩判据据此跳过。"""
+    try:
+        with wave.open(str(wav_path)) as handle:
+            rate = float(handle.getframerate() or 0)
+            return handle.getnframes() / rate if rate else 0.0
+    except (OSError, wave.Error, EOFError):
+        return 0.0
+
+
+def _ensure_usable_timeline(segments: list[AsrSegment], wav_path: Path) -> None:
+    """拒绝空转写与明显坍缩的时间轴，避免坏产物继续污染规划链。"""
+    if not segments:
+        raise RuntimeError("转写结果为空：模型未返回任何可对齐台词")
+    duration_s = _wav_duration_s(wav_path)
+    if duration_s <= 0 or len(segments) >= 5:
+        return
+    span_s = max(segment.end for segment in segments) - min(
+        segment.start for segment in segments
+    )
+    if span_s < duration_s * 0.25:
+        raise RuntimeError(
+            f"转写时间轴疑似坍缩：{len(segments)} 段仅覆盖 {span_s:.2f}s/"
+            f"{duration_s:.2f}s"
+        )
+
+
 class ParaformerEngine:
     """Paraformer-large（funasr 同栈）：字级时间戳原生，热词有原生槽位。
 
@@ -288,11 +315,9 @@ class ParaformerEngine:
                     else {}
                 ),
             )
-        return (
-            _parse_paraformer(raw, self._SENTENCE_GAP_S),
-            _spk_spans(raw),
-            _spk_embeddings(raw),
-        )
+        segments = _parse_paraformer(raw, self._SENTENCE_GAP_S)
+        _ensure_usable_timeline(segments, wav_path)
+        return segments, _spk_spans(raw), _spk_embeddings(raw)
 
     def _ensure_model(self) -> Any:
         if self._model is None:
@@ -375,6 +400,14 @@ class ParaformerEngine:
         return _report_from_state(
             "asr.funasr", self._requested, self._actual_device, self._fallback_reason
         )
+
+    def close(self) -> None:
+        """退役 FunASR worker 或释放进程内模型引用；重复调用安全。"""
+        model, self._model = self._model, None
+        self._actual_device = None
+        self._fallback_reason = ""
+        if isinstance(model, _FunasrWorker):
+            model.close()
 
     def _venv_model(self) -> _FunasrWorker:
         """冻结/无 ml 态：本地智能运行环境里的 funasr worker（构造语义 worker 端镜像）。"""

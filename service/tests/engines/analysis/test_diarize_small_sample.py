@@ -209,6 +209,12 @@ def test_worker_mirror_splits_two_speakers_in_auto_mode() -> None:
     assert backend.calls == [] and len(set(out.tolist())) == 2
 
 
+def test_worker_uses_the_canonical_clustering_module() -> None:
+    """worker 与主进程必须共享同一份算法和参数，不能靠人工镜像。"""
+    assert funasr_worker._install_small_sample_clustering is diarize.install_small_sample_clustering
+    assert funasr_worker._AUTO_K_MAX_EMBEDDINGS == diarize._AUTO_K_MAX_EMBEDDINGS
+
+
 def test_min_embeddings_matches_the_funasr_floor() -> None:
     assert diarize._FUNASR_MIN_EMBEDDINGS == 20
     assert funasr_floor_is_20()
@@ -249,6 +255,20 @@ def _forward_source(forward: Any) -> str:
     import inspect
 
     return inspect.getsource(forward)
+
+
+def test_speaker_label_tie_break_uses_first_appearance() -> None:
+    """时长相同时先出场者为角色A，不随聚类标签编号漂移。"""
+    from dramaclip.engines.analysis.diarize import _assign_speakers
+    from dramaclip.engines.analysis.models import AsrSegment
+
+    segments = [
+        AsrSegment(start=0.0, end=2.0, text="先出场"),
+        AsrSegment(start=2.0, end=4.0, text="后出场"),
+    ]
+    out = _assign_speakers(segments, [(0.0, 2.0, 9), (2.0, 4.0, 3)])
+
+    assert [segment.speaker for segment in out] == ["角色A", "角色B"]
 
 
 def test_speaker_labels_are_compact_not_gappy() -> None:

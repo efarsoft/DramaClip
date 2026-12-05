@@ -188,6 +188,10 @@ class AsrEngine(Protocol):
         """最近一次真实转写的算力回执；没跑过返回 None，不猜。"""
         ...
 
+    def close(self) -> None:
+        """退役引擎并释放 worker/模型资源；必须幂等。"""
+        ...
+
 
 def _pair(
     chars: list[str], timestamps: list[list[float]]

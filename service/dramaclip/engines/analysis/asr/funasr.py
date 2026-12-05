@@ -20,9 +20,8 @@ _LOGGER = logging.getLogger(__name__)
 class _FunasrWorker:
     """venv 内 funasr AutoModel 的进程代理：``.generate(**kwargs)`` 与真模型同形。
 
-    生命周期跟引擎实例（AnalysisRuntime 缓存单例 → 全应用一个 worker），进程
-    统一在 service_app 退出时由桥的 shutdown 回收——不收会在 Windows 上留占着
-    模型内存的孤儿进程（indextts2 同款教训）。
+    生命周期跟引擎实例：配置切换时由引擎 close 退役，service_app 退出时再由桥的
+    shutdown 兜底——不收会在 Windows 上留占着模型内存的孤儿进程（indextts2 同款教训）。
     """
 
     def __init__(self, config: dict[str, Any]) -> None:
@@ -49,7 +48,7 @@ class _FunasrWorker:
             if "意外退出" not in str(exc):
                 raise
             _LOGGER.warning("funasr worker 已退出，重启后重试本次请求")
-            self._inner.close()
+            self.close()
             fresh = _spawn_funasr_worker(self._config)
             self._inner = fresh._inner
             self.ready = fresh.ready
@@ -62,6 +61,11 @@ class _FunasrWorker:
         if not msg.get("ok"):
             raise RuntimeError(f"funasr 转写失败: {msg.get('error')}")
         return list(msg.get("raw") or [])
+
+    def close(self) -> None:
+        """退役当前 worker 并移出退出注册表；重复调用安全。"""
+        self._inner.close()
+        worker_bridge.unregister_venv_worker(self._inner)
 
     @property
     def _proc(self) -> Any:

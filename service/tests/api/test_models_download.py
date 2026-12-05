@@ -121,12 +121,17 @@ def test_download_creates_job_in_running_state(
 
 
 def test_watchdog_completes_running_job_on_download_done(
-    memory_db: sqlite3.Connection, tmp_path: Path, stub_download: _StubDownload
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    stub_download: _StubDownload,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """先 join 再读库：测试与真实服务共用同一条 sqlite 连接，而
     check_same_thread=False 只放宽线程归属断言、不提供并发安全，
     看门狗写库时主线程并发读会抛 InterfaceError。
     """
+    monkeypatch.setattr(models_api, "_verify_landing", lambda *_args: (True, ""))
+    monkeypatch.setattr(models_api, "_auto_selftest", lambda *_args: None)
     context = _context(memory_db, tmp_path)
     job_id = _download(context, stub_download)
     assert len(stub_download.watchdogs) == 1
@@ -331,3 +336,269 @@ def test_failure_with_origin_keeps_message_without_frames() -> None:
     """过滤后没有本仓库帧就原样返回，不硬造出处。"""
     exc = ValueError("plain")
     assert models_api._failure_with_origin(exc) == "plain"
+
+
+# ---- force 先建后换（R0-1，2026-12-05）：旧资产退位暂存，成功才替换，失败请回原位 ----
+
+
+class _ForceDownload:
+    """force 重下的下载替身：`finish()` 由测试控制结局与时机，`rebuild` 模拟下载器重建资产。
+
+    与 `_StubDownload` 的差别：force 用例需要「下载进行中」与「结局回报」两个可编程
+    阶段——`on_result` 必须在 `on_done.set()` 之前调用（看门狗醒后读 outcome）。
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+        self.on_done = threading.Event()
+        self.cancel: threading.Event | None = None
+        self.on_result: object | None = None
+
+    def __call__(
+        self,
+        spec: object,
+        models_dir: Path,
+        notifier: object,
+        cancel: threading.Event,
+        on_done: threading.Event,
+        **kwargs: object,
+    ) -> None:
+        self.calls.append({"spec": spec, "models_dir": models_dir, "cancel": cancel})
+        self.cancel = cancel
+        self.on_result = kwargs.get("on_result")
+        self.on_done = on_done
+
+    def finish(
+        self,
+        status: str = "done",
+        message: str = "",
+        rebuild: Path | None = None,
+    ) -> None:
+        """回报结局并放行看门狗；rebuild 指定路径时先模拟下载器把新资产写到原位。"""
+        if rebuild is not None:
+            rebuild.mkdir(parents=True, exist_ok=True)
+            (rebuild / "model.bin").write_bytes(b"new-weights")
+        result = self.on_result
+        assert callable(result)
+        result(status, message)
+        self.on_done.set()
+
+
+@pytest.fixture
+def force_download(monkeypatch: pytest.MonkeyPatch) -> Iterator[_ForceDownload]:
+    stub = _ForceDownload()
+    monkeypatch.setattr(downloader, "download_in_background", stub)
+    yield stub
+    stub.on_done.set()
+
+
+def _install_old_assets(models_dir: Path) -> tuple[Path, bytes]:
+    """造一个 detect_status 认可的 whisper 资产（cache/snapshots/<hash>/model.bin）。"""
+    snapshot = (
+        models_dir
+        / "asr/faster-whisper/models--Systran--faster-whisper-base/snapshots/abc123"
+    )
+    snapshot.mkdir(parents=True)
+    weights = b"old-weights"
+    (snapshot / "model.bin").write_bytes(weights)
+    return snapshot, weights
+
+
+def _force_download(context: SimpleNamespace, stub: _ForceDownload) -> str:
+    before = {t.name for t in threading.enumerate()}
+    job_id = str(
+        models_api.download(
+            context, {"model_id": _MODEL_ID, "force": True}
+        )["job_id"]
+    )
+    stub.watchdogs_force = [  # type: ignore[attr-defined]
+        t
+        for t in threading.enumerate()
+        if t.name not in before and t.name.startswith("dl-watch-")
+    ]
+    return job_id
+
+
+def _wait_watchdog(stub: _ForceDownload) -> None:
+    dogs = getattr(stub, "watchdogs_force", [])
+    for watchdog in dogs:
+        watchdog.join(5.0)
+
+
+def test_force_never_deletes_old_assets_while_downloading(
+    memory_db: sqlite3.Connection, tmp_path: Path, force_download: _ForceDownload
+) -> None:
+    """force 下载进行中：旧资产只是**改名退位**，一个字节都还在——不许先删后下。"""
+    context = _context(memory_db, tmp_path)
+    models_dir = tmp_path / "models"
+    snapshot, weights = _install_old_assets(models_dir)
+    cache_root = snapshot.parent.parent
+
+    job_id = _force_download(context, force_download)
+    try:
+        assert not snapshot.exists(), "退位后原路径应已让出给新下载"
+        backups = list(cache_root.parent.glob("models--*_backup_*"))
+        assert len(backups) == 1, "旧资产应恰有一份改名暂存"
+        assert (backups[0] / "snapshots/abc123/model.bin").read_bytes() == weights, (
+            "暂存位必须是完整的旧资产字节"
+        )
+        job = context.job_store.get(job_id)
+        assert job is not None and job["status"] == jobs_mod.STATUS_RUNNING
+    finally:
+        force_download.on_done.set()
+        _wait_watchdog(force_download)
+
+
+def test_force_download_failure_restores_previous_assets(
+    memory_db: sqlite3.Connection, tmp_path: Path, force_download: _ForceDownload
+) -> None:
+    """force 下载失败：旧资产回到原位且字节不变，任务如实 failed——不许让已装模型悬空。"""
+    context = _context(memory_db, tmp_path)
+    models_dir = tmp_path / "models"
+    snapshot, weights = _install_old_assets(models_dir)
+    cache_root = snapshot.parent.parent
+
+    job_id = _force_download(context, force_download)
+    force_download.finish("failed", "网络中断")
+    _wait_watchdog(force_download)
+
+    assert (snapshot / "model.bin").read_bytes() == weights, "失败后旧资产必须回到原位"
+    assert not list(cache_root.parent.glob("models--*_backup_*")), "暂存位应已清空"
+    job = context.job_store.get(job_id)
+    assert job is not None and job["status"] == "failed"
+
+
+def test_force_download_cancel_restores_previous_assets(
+    memory_db: sqlite3.Connection, tmp_path: Path, force_download: _ForceDownload
+) -> None:
+    """force 下载取消：与失败同一条还原路径。"""
+    context = _context(memory_db, tmp_path)
+    models_dir = tmp_path / "models"
+    snapshot, weights = _install_old_assets(models_dir)
+
+    job_id = _force_download(context, force_download)
+    force_download.finish("cancelled")
+    _wait_watchdog(force_download)
+
+    assert (snapshot / "model.bin").read_bytes() == weights
+    job = context.job_store.get(job_id)
+    assert job is not None and job["status"] == "cancelled"
+
+
+def test_force_download_success_swaps_and_discards_backup(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    force_download: _ForceDownload,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """force 下载成功：新资产在原位收成 completed，此时才处置暂存位。"""
+    monkeypatch.setattr(models_api, "_verify_landing", lambda *_args: (True, ""))
+    monkeypatch.setattr(models_api, "_auto_selftest", lambda *_args: None)
+    context = _context(memory_db, tmp_path)
+    models_dir = tmp_path / "models"
+    snapshot, _weights = _install_old_assets(models_dir)
+    cache_root = snapshot.parent.parent
+
+    job_id = _force_download(context, force_download)
+    force_download.finish("done", rebuild=snapshot)
+    _wait_watchdog(force_download)
+
+    assert (snapshot / "model.bin").read_bytes() == b"new-weights", "新资产应已在原位"
+    assert not list(cache_root.parent.glob("models--*_backup_*")), (
+        "成功收口后暂存位应已处置"
+    )
+    job = context.job_store.get(job_id)
+    assert job is not None and job["status"] == "completed"
+
+
+@pytest.mark.parametrize("failure_mode", ["report", "raise"])
+def test_force_download_verification_failure_restores_previous_assets(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    force_download: _ForceDownload,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_mode: str,
+) -> None:
+    """新资产体检返回失败或体检自身抛错：旧资产都必须恢复，任务如实 failed。"""
+    context = _context(memory_db, tmp_path)
+    models_dir = tmp_path / "models"
+    snapshot, weights = _install_old_assets(models_dir)
+    cache_root = snapshot.parent.parent
+
+    if failure_mode == "report":
+        monkeypatch.setattr(
+            models_api.registry,
+            "verify",
+            lambda *_args: {
+                "ok": False,
+                "checks": [{"name": "必需文件", "status": "fail", "detail": "缺 model.bin"}],
+            },
+        )
+    else:
+        def _explode(*_args: object) -> dict[str, object]:
+            raise RuntimeError("verify boom")
+
+        monkeypatch.setattr(models_api.registry, "verify", _explode)
+    selftests: list[bool] = []
+    monkeypatch.setattr(
+        models_api, "_auto_selftest", lambda *_args: selftests.append(True)
+    )
+
+    job_id = _force_download(context, force_download)
+    force_download.finish("done", rebuild=snapshot)
+    _wait_watchdog(force_download)
+
+    assert (snapshot / "model.bin").read_bytes() == weights, "体检失败后旧资产必须回到原位"
+    assert not list(cache_root.parent.glob("models--*_backup_*")), "暂存位应已清空"
+    assert selftests == [], "体检未通过不许跑真加载自检"
+    job = context.job_store.get(job_id)
+    assert job is not None and job["status"] == "failed"
+    expected = "资产体检未通过" if failure_mode == "report" else "体检异常"
+    assert expected in str(job["error"])
+    assert context.cancel_events == {}
+
+
+def test_force_success_forgets_external_record_failure_keeps_it(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    force_download: _ForceDownload,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """库外登记：退位阶段**不动账**——成功才按 delete 口径撤登记，失败零恢复动作。"""
+    from dramaclip.infra.model_manager import importer
+
+    monkeypatch.setattr(models_api, "_verify_landing", lambda *_args: (True, ""))
+    monkeypatch.setattr(models_api, "_auto_selftest", lambda *_args: None)
+    context = _context(memory_db, tmp_path)
+    models_dir = tmp_path / "models"
+    external = tmp_path / "elsewhere" / "whisper-base"
+    external.mkdir(parents=True)
+    (external / "model.bin").write_bytes(b"external-old")
+    importer._upsert_record(
+        models_dir,
+        {
+            "model_id": _MODEL_ID,
+            "kind": "asr",
+            "engine": "faster_whisper",
+            "path": str(external),
+            "mode": "register",
+            "label": "旧导入",
+        },
+    )
+
+    # 失败路径：登记必须原样保留
+    job_id = _force_download(context, force_download)
+    force_download.finish("failed", "boom")
+    _wait_watchdog(force_download)
+    assert [r["path"] for r in importer.records(models_dir)] == [str(external)], (
+        "失败时登记不得被动过（退位阶段零账面动作，失败零恢复）"
+    )
+    assert context.job_store.get(job_id) is not None
+
+    # 成功路径：撤登记，库外文件本体不动
+    job_id2 = _force_download(context, force_download)
+    force_download.finish("done")
+    _wait_watchdog(force_download)
+    assert importer.records(models_dir) == [], "成功后应按 delete 口径撤登记"
+    assert (external / "model.bin").read_bytes() == b"external-old", "业主文件不动"
+    assert context.job_store.get(job_id2) is not None

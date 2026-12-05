@@ -16,6 +16,25 @@ import pytest
 from dramaclip.infra.model_manager import tts_runtime
 
 
+@pytest.mark.parametrize("bad", ["", "a" * 63, "g" * 64])
+def test_fetch_first_requires_valid_sha_before_network(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
+) -> None:
+    called = False
+
+    def fake_download(*_args: object, **_kwargs: object) -> None:
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(tts_runtime, "download_file", fake_download)
+    with pytest.raises(ValueError, match="SHA256"):
+        tts_runtime._fetch_first(
+            ["https://example.invalid/x"], tmp_path / "x.bin", 1,
+            threading.Event(), expected_sha256=bad,
+        )
+    assert called is False
+
+
 def test_fetch_first_hash_mismatch_falls_through_to_next_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -44,8 +63,8 @@ def test_fetch_first_hash_mismatch_falls_through_to_next_source(
                     f"SHA256 校验失败：期望 {expected_sha256[:12]}…，实测 {actual[:12]}…"
                 )
 
-    bad = b"X" * 8  # 字节数凑得上、内容是错的
     good = b"golden" * 2
+    bad = b"X" * len(good)  # 字节数凑得上、内容是错的（同长度篡改）
     payloads = {"https://bad.example/a.bin": bad, "https://good.example/a.bin": good}
     monkeypatch.setattr(tts_runtime, "download_file", fake_download)
 

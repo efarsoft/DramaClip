@@ -52,16 +52,34 @@ class AnalysisRuntime:
     def transcriber(self) -> AsrEngine:
         # 锁是必须的：分析任务、导出 TTS 回环验证、工具箱提取三路共享这个单例，
         # 并发首触无锁会双构建（双模型加载 + 旧实例泄漏）。
+        retired: AsrEngine | None = None
         with self._lock:
             fingerprint = "|".join(
                 f"{key}={self._settings.get(key, '')}" for key in self._INSTANCE_KEYS
             )
             if self._transcriber is None or fingerprint != self._fingerprint:
-                self._transcriber = _build_transcriber(
+                # 先构建新实例：构建失败时旧实例与指纹都保持不变，不能先把可用引擎退役。
+                replacement = _build_transcriber(
                     self._settings, self._models_dir, self._data_dir
                 )
+                retired = self._transcriber
+                self._transcriber = replacement
                 self._fingerprint = fingerprint
-            return self._transcriber
+            current = self._transcriber
+        # 关闭可能等待 worker 退出，不能占着构建锁阻塞其他调用方。
+        if retired is not None:
+            self._retire(retired)
+        return current
+
+    @staticmethod
+    def _retire(engine: AsrEngine) -> None:
+        close = getattr(engine, "close", None)
+        if not callable(close):
+            return
+        try:
+            close()
+        except Exception:  # noqa: BLE001 - 退役失败不能阻断已生效的新实例
+            _LOGGER.warning("ASR 旧实例退役失败（新实例已生效）", exc_info=True)
 
 
 def supported() -> frozenset[str]:

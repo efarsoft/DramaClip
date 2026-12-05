@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -105,6 +106,81 @@ def test_supported_follows_runtime_availability(monkeypatch: pytest.MonkeyPatch)
     assert {"sensevoice", "paraformer"} <= runtime.supported()
     monkeypatch.setattr(tts_runtime, "analysis_ready", lambda _d: False)
     assert "sensevoice" not in runtime.supported(), "两处都不可用时不进清单（引导安装）"
+
+
+def test_worker_close_is_idempotent_and_unregisters(stub_runtime: None) -> None:
+    worker = transcriber._spawn_funasr_worker({"engine": "sensevoice"})
+    inner = worker._inner
+    assert inner in worker_bridge._ACTIVE_WORKERS
+
+    worker.close()
+    assert worker._proc is None
+    assert inner not in worker_bridge._ACTIVE_WORKERS
+    worker.close()
+    assert inner not in worker_bridge._ACTIVE_WORKERS
+
+
+@pytest.mark.parametrize(
+    "engine_cls", [transcriber.SenseVoiceEngine, transcriber.ParaformerEngine]
+)
+def test_engine_close_retires_funasr_worker(
+    stub_runtime: None, monkeypatch: pytest.MonkeyPatch, engine_cls: type
+) -> None:
+    monkeypatch.setattr(sys.modules[engine_cls.__module__], "_inproc_funasr", lambda: None)
+    engine = engine_cls(models_dir=Path("unused"))
+    worker = engine._ensure_model()
+    assert isinstance(worker, transcriber._FunasrWorker)
+    assert worker._proc is not None
+
+    engine.close()
+    assert worker._proc is None
+    assert engine._model is None
+    assert worker._inner not in worker_bridge._ACTIVE_WORKERS
+    engine.close()
+
+
+def test_runtime_switch_retires_old_funasr_worker(
+    stub_runtime: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.engines.analysis import runtime
+    from dramaclip.infra import config
+
+    monkeypatch.setattr(sensevoice_mod, "_inproc_funasr", lambda: None)
+    settings = {**config.DEFAULTS, "asr.engine": "sensevoice"}
+    rt = runtime.AnalysisRuntime(settings, Path("unused"))
+    old = rt.transcriber()
+    worker = old._ensure_model()
+    assert worker._proc is not None
+
+    settings["asr.engine"] = "faster_whisper"
+    new = rt.transcriber()
+    assert new is not old
+    assert worker._proc is None, "配置切换后旧 FunASR worker 必须立即退役"
+    assert worker._inner not in worker_bridge._ACTIVE_WORKERS
+
+
+class _HungProc:
+    def __init__(self) -> None:
+        self.killed = threading.Event()
+        self.stdout = self
+
+    def readline(self) -> str:
+        self.killed.wait(timeout=5)
+        return ""
+
+    def kill(self) -> None:
+        self.killed.set()
+
+
+def test_venv_worker_uses_shared_watchdog_and_keeps_recovery_message() -> None:
+    hung = _HungProc()
+    worker = worker_bridge.VenvWorker(Path("unused"), {})
+    worker._proc = hung  # type: ignore[assignment]
+
+    with pytest.raises(RuntimeError, match="意外退出.*看门狗"):
+        worker._readline(0.05)
+
+    assert hung.killed.is_set(), "VenvWorker 必须走共享看门狗杀进程"
 
 
 def test_worker_shutdown_registry_drains(stub_runtime: None) -> None:

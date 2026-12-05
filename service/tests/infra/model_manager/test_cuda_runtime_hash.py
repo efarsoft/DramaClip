@@ -48,6 +48,26 @@ def test_wheel_meta_surfaces_the_pypi_digest(monkeypatch: pytest.MonkeyPatch) ->
     assert meta["size"] == 4096
 
 
+def test_install_refuses_wheel_without_sha_before_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called = False
+
+    def fake_download(*_args: object, **_kwargs: object) -> None:
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(
+        cuda_runtime, "_wheel_meta",
+        lambda *_args: {"url": "https://example.invalid/x.whl", "size": 1,
+                        "filename": "x.whl", "sha256": ""},
+    )
+    monkeypatch.setattr(cuda_runtime, "download_file", fake_download)
+    with pytest.raises(ValueError, match="SHA256"):
+        cuda_runtime.install(tmp_path, cancel=__import__("threading").Event())
+    assert called is False
+
+
 def test_packages_cover_ort_cuda12_runtime() -> None:
     """ORT CUDA EP 需要 cudart/cufft：只装 cublas+cudnn 的旧组合会静默落 CPU。"""
     by_name = {pkg["name"]: pkg for pkg in cuda_runtime._PACKAGES}  # noqa: SLF001

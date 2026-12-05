@@ -1,0 +1,5 @@
+"""models 命名空间共享错误码。"""
+
+_ERR_MODEL_NOT_FOUND = -32010
+_ERR_MODEL_STATE = -32011
+_ERR_IMPORT_PARAM = -32012

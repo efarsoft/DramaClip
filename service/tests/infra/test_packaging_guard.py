@@ -21,6 +21,12 @@ def test_faster_whisper_assets_are_collected(repo_root: Path) -> None:
     )
 
 
+def test_worker_clustering_module_is_packaged(repo_root: Path) -> None:
+    src = _script(repo_root)
+    assert 'analysis" / "clustering.py"' in src
+    assert 'f"{clustering_src};dramaclip/engines/tts/workers"' in src
+
+
 def test_existing_data_collections_intact(repo_root: Path) -> None:
     src = _script(repo_root)
     for key in ('"--collect-data", "dramaclip"', '"--collect-data", "jieba"'):

@@ -194,6 +194,26 @@ def test_sha256_match_passes(tmp_path: Path, server: str) -> None:
     assert dest.read_bytes() == payload
 
 
+def test_require_sha256_rejects_missing_or_malformed() -> None:
+    assert fetch.require_sha256("A" * 64, label="runtime") == "a" * 64
+    for bad in ("", "a" * 63, "g" * 64, "a" * 65):
+        with pytest.raises(ValueError, match="SHA256"):
+            fetch.require_sha256(bad, label="runtime")
+
+
+def test_sha256_mismatch_preserves_existing_destination(tmp_path: Path, server: str) -> None:
+    """同长度篡改只坏临时文件：旧可用资产必须原样留在 dest。"""
+    dest, url = _get(tmp_path, server)
+    dest.write_bytes(b"old-usable-asset")
+    with pytest.raises(IOError, match="SHA256 校验失败"):
+        fetch.download_file(
+            url, dest, len(_FILES["/model.bin"]), expected_sha256="0" * 64,
+            cancel=threading.Event(),
+        )
+    assert dest.read_bytes() == b"old-usable-asset"
+    assert not dest.with_name(dest.name + fetch.TMP_SUFFIX).exists()
+
+
 def test_sha256_mismatch_deletes_partial(tmp_path: Path, server: str) -> None:
     """哈希不对的半成品必须删干净：留着它，下次续传会把坏内容当合法前缀接着拼。"""
     dest, url = _get(tmp_path, server)

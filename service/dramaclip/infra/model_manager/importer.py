@@ -34,6 +34,16 @@ _SIZE_TOLERANCE = 0.9
 _HF_CACHE_PREFIX = "models--"
 
 
+class ImportRollbackError(RuntimeError):
+    """导入失败且旧资产未完全恢复；保留原始错误与失败路径，禁止伪装成功。"""
+
+    def __init__(self, original: BaseException, failures: list[tuple[Path, str]]) -> None:
+        self.original_error = original
+        self.failures = failures
+        detail = "；".join(f"{path}: {error}" for path, error in failures)
+        super().__init__(f"导入失败且旧资产恢复未完成：{detail}；原始错误：{original}")
+
+
 @dataclass(frozen=True)
 class _Match:
     """识别结论：这个目录是哪个内置模型、模型根目录在哪一层。"""
@@ -427,11 +437,39 @@ def commit(
             else _land(unit, placement, cache is None, on_progress)
         )
         post = registry.verify(models_dir, spec)
-    except Exception:
-        # P1-13：overwrite 让位之后落位/验证炸了，旧资产必须请回原位——
-        # 「导入失败」不许把库里原本健康的那份也弄丢。
-        _restore_backup(retired)
+    except Exception as exc:
+        # P1-13/R0-4：overwrite 让位之后落位/验证炸了，旧资产必须请回原位——
+        # 「导入失败」不许把库里原本健康的那份也弄丢；恢复失败必须显式暴露。
+        failures = _restore_backup(
+            retired, cleanup_roots=(placement,) if cache is None else ()
+        )
+        if failures:
+            raise ImportRollbackError(exc, failures) from exc
         raise
+    if not post["ok"] and retired:
+        failed = "；".join(
+            f"{check['name']}：{check['detail']}"
+            for check in post["checks"]
+            if check["status"] == "fail"
+        )
+        error = ValueError(f"落位后体检未通过，已恢复旧资产（{failed}）")
+        failures = _restore_backup(
+            retired, cleanup_roots=(placement,) if cache is None else ()
+        )
+        if failures:
+            raise ImportRollbackError(error, failures) from error
+        raise error
+    if not post["ok"] and not allow_incomplete:
+        # 没有旧资产可恢复时也不能把坏的新资产登记成可用；显式不完整导入仍按原契约放行。
+        # merge 是在旧资产上补缺项，没有 backup 可恢复，不能反过来把旧资产整份删掉。
+        if action != "merge":
+            shutil.rmtree(landed, ignore_errors=True)
+        failed = "；".join(
+            f"{check['name']}：{check['detail']}"
+            for check in post["checks"]
+            if check["status"] == "fail"
+        )
+        raise ValueError(f"落位后体检未通过（{failed}）")
     if mode == "move" and post["ok"]:
         shutil.rmtree(src, ignore_errors=True)
     return _record(
@@ -523,25 +561,50 @@ def _retire(target: Path, *, whole_dir: bool) -> list[tuple[Path, Path]]:
     return moves
 
 
-def _restore_backup(moves: list[tuple[Path, Path]]) -> None:
-    """落位失败时把让位的旧资产请回原位：一次失败导入不许让 active 悬空（P1-13）。
+def _remove_path(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
 
-    半途已换上的新文件先清掉再让 backup 归位——那是我们复制出来的字节（原件仍在
-    source_path），删掉不碰业主数据；backup 归位失败也只记日志，不反过来吞掉
-    落位失败这个原始错误。
+
+def _restore_backup(
+    moves: list[tuple[Path, Path]], *, cleanup_roots: tuple[Path, ...] = ()
+) -> list[tuple[Path, str]]:
+    """落位失败时把让位的旧资产请回原位，并清掉新引入 child。
+
+    返回 ``(路径, 原因)`` 清单：调用方必须把恢复失败显式暴露，不能只记日志后继续。
+    ``cleanup_roots`` 仅用于按内容落位的 placement；缓存布局的 original 本身就是
+    整份模型目录，替换它时已顺带清掉内部新 child。
     """
+    if not moves:
+        return []
+    failures: list[tuple[Path, str]] = []
+    originals = {original for _backup, original in moves}
+    backups = {backup for backup, _original in moves}
+    for root in cleanup_roots:
+        if not root.is_dir():
+            continue
+        for child in list(root.iterdir()):
+            if child in originals or child in backups:
+                continue
+            try:
+                _remove_path(child)
+            except OSError as exc:
+                failures.append((child, str(exc)))
     for backup, original in moves:
         try:
-            if original.exists():
+            if original.exists() or original.is_symlink():
                 trash = original.parent / f".import-failed-{uuid4().hex[:8]}"
                 original.rename(trash)
-                if trash.is_dir():
-                    shutil.rmtree(trash, ignore_errors=True)
-                else:
-                    trash.unlink(missing_ok=True)
+                try:
+                    _remove_path(trash)
+                except OSError as exc:
+                    failures.append((trash, str(exc)))
             backup.rename(original)
         except OSError as exc:
-            _LOGGER.error("旧资产恢复失败（%s → %s）：%s", backup, original, exc)
+            failures.append((backup, str(exc)))
+    return failures
 
 
 def _replace_with_retry(src: Path, dst: Path, attempts: int = 4) -> None:
@@ -661,6 +724,27 @@ def records(models_dir: Path) -> list[dict[str, Any]]:
 
 def records_error(models_dir: Path) -> str:
     return _read_manifest(models_dir)[1]
+
+
+def retire_for_replace(target: Path) -> list[tuple[Path, Path]]:
+    """「替换式重下」的退位：把旧资产改名留下（``_backup_N``），一个字节都不删。
+
+    供 ``models.download`` 的 force 分支用（R0-1 先建后换）：与导入 overwrite 冲突
+    的裁决同源（``_retire``），返回 ``(backup, original)`` 清单——下载成功后调用方
+    才真正处置这些字节；失败/取消时 ``restore_for_replace`` 把它们请回原位。
+    """
+    return _retire(target, whole_dir=False)
+
+
+def restore_for_replace(moves: list[tuple[Path, Path]]) -> list[Path]:
+    """替换失败/取消时把退位资产请回原位；返回归位失败的 backup（调用方如实播报）。
+
+    复用 ``_restore_backup``（半截新文件先清、backup 归位失败返回诊断），
+    归位后逐条核对：原位恢复（original 在、backup 消失）才算干净；失败项交给
+    调用方如实播报——静默吞掉恢复失败会让「失败但旧资产完好」的承诺变成碰运气。
+    """
+    _restore_backup(moves)
+    return [backup for backup, _original in moves if backup.exists()]
 
 
 def forget(models_dir: Path, path: Path) -> None:

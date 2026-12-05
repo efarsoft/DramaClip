@@ -106,6 +106,12 @@ class FasterWhisperEngine:
             result.append(AsrSegment(start=seg.start, end=seg.end, text=text, words=words))
         return result
 
+    def close(self) -> None:
+        """释放进程内 WhisperModel 引用；重复调用安全。"""
+        self._model = None
+        self._actual_device = None
+        self._fallback_reason = ""
+
     def _require_local_model(self) -> Path | None:
         """本地模型预检：缺失给行动性引导，不在分析路径里静默联网下载。
 
