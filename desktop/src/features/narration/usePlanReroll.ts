@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import type { NarrationPlan } from '@dramaclip/protocol';
 import { analysisApi, narrationApi } from '../../services/client';
 import { POLL_INTERVAL_MS, isTerminal, reasonOr, sleep } from './poll';
+import { promoTaskOf } from './planDataSafe';
 
 export interface PlanRerollDeps {
   readonly projectId: string;
@@ -54,10 +55,8 @@ export function usePlanReroll(deps: PlanRerollDeps): (plan: NarrationPlan) => Pr
       setError('');
       setFailDetail('');
       setStageText('重掷此条');
-      const promoTask =
-        plan.plan_data.promo_task === '' || plan.plan_data.promo_task === undefined
-          ? 'pull_new'
-          : plan.plan_data.promo_task;
+      const selectedTask = promoTaskOf(plan.plan_data);
+      const promoTask = selectedTask === '' ? 'pull_new' : selectedTask;
       try {
         const { job_id: jobId } = await narrationApi.planVariants(
           projectId,

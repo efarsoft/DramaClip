@@ -47,6 +47,10 @@ describe('copyRowsOf', () => {
     expect(rows[1]?.text).toContain('钻戒');
   });
 
+  it('坏 plan_data 缺 timeline/narration_texts 时返回空行', () => {
+    expect(copyRowsOf({} as PlanData, [])).toEqual([]);
+  });
+
   it('原声段兜底用自身字幕（金句流形态），空槽位不产生旁白行', () => {
     const rows = copyRowsOf(
       plan({

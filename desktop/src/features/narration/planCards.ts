@@ -6,6 +6,13 @@
  * 也不要让界面把「重叠 0%」显示成空白、把缺失角度名显示成 undefined。
  */
 import type { NarrationPlan } from '@dramaclip/protocol';
+import {
+  isRecord,
+  isUnknownArray,
+  narrationTextsOf,
+  planDataRecord,
+  promoTaskOf,
+} from './planDataSafe';
 
 /** 钩子首句在卡片里最多占这么多字——卡片一行放不下一整段独白。 */
 export const HOOK_MAX = 40;
@@ -39,12 +46,13 @@ const PROMO_TASK_NAMES: Readonly<Record<string, string>> = {
 
 /** 母题徽标文案；角度没带母题（旧库行/桩环境）为空串，界面不渲染徽标。 */
 export function arcName(plan: NarrationPlan): string {
-  return ARC_NAMES[plan.plan_data.arc ?? ''] ?? '';
+  const arc = planDataRecord(plan.plan_data).arc;
+  return typeof arc === 'string' ? ARC_NAMES[arc] ?? '' : '';
 }
 
 /** 叙事任务徽标文案；旧库/未指定任务为空串。 */
 export function promoTaskName(plan: NarrationPlan): string {
-  return PROMO_TASK_NAMES[plan.plan_data.promo_task ?? ''] ?? '';
+  return PROMO_TASK_NAMES[promoTaskOf(plan.plan_data)] ?? '';
 }
 
 export interface PlanCardView {
@@ -77,6 +85,11 @@ export interface PlanCardView {
 }
 
 export function planCardView(plan: NarrationPlan): PlanCardView {
+  const data = planDataRecord(plan.plan_data);
+  const blockReason = typeof plan.block_reason === 'string' ? plan.block_reason.trim() : '';
+  const episodeIds = isUnknownArray(plan.episode_ids)
+    ? plan.episode_ids.filter((id): id is string => typeof id === 'string')
+    : [];
   return {
     planId: plan.id,
     mode: plan.narration_mode,
@@ -84,20 +97,20 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
     reason: plan.angle_reason ?? '',
     arc: arcName(plan),
     task: promoTaskName(plan),
-    seed: plan.plan_data.style_seed ?? '',
-    episodes: `取材 ${String(plan.episode_ids.length)} 集`,
+    seed: typeof data.style_seed === 'string' ? data.style_seed : '',
+    episodes: `取材 ${String(episodeIds.length)} 集`,
     hook: hookLine(plan),
     overlap: overlapText(plan.overlap_max),
-    dropped: droppedText(plan.plan_data.dropped_segments),
+    dropped: droppedText(data.dropped_segments),
     assets: assetLine(plan),
-    pickable: plan.status === 'ready',
-    gate: plan.status === 'ready' ? '' : (plan.block_reason ?? '过不了转化门禁，不能出片'),
+    pickable: plan.status === 'ready' && blockReason === '',
+    gate: blockReason !== '' ? blockReason : (plan.status === 'ready' ? '' : '过不了转化门禁，不能出片'),
   };
 }
 
 /** 首段文案的首句（卖点预览）；PlanQueue 完成行复用，不各抄一份截断规则。 */
 export function hookLine(plan: NarrationPlan): string {
-  const first = plan.plan_data.narration_texts[0]?.text.trim() ?? '';
+  const first = narrationTextsOf(plan.plan_data)[0]?.text.trim() ?? '';
   if (first === '') return '';
   const end = first.search(SENTENCE_ENDS);
   if (end >= 0 && end < HOOK_MAX) return first.slice(0, end + 1);
@@ -111,29 +124,35 @@ function overlapText(ratio: number | null | undefined): string {
 }
 
 /** 清洗层丢了几段必须说出口：不说，方案看起来就像天生只有这么长。 */
-function droppedText(count: number | undefined): string {
-  if (!count || count <= 0) return '';
+function droppedText(count: unknown): string {
+  if (typeof count !== 'number' || !count || count <= 0) return '';
   return `剧本丢弃 ${String(count)} 段`;
 }
 
 /** 关系账 + 证据道具的卡片预览：只取第一条，多了报总数，不让卡片变成资产清单。
  *  旧库方案没有新字段时整行为空串，界面不占位置。 */
 function assetLine(plan: NarrationPlan): string {
-  const spine = plan.plan_data.spine;
-  if (!spine) return '';
+  const spine = planDataRecord(plan.plan_data).spine;
+  if (!isRecord(spine)) return '';
   const parts: string[] = [];
-  const relationships = spine.relationships ?? [];
+  const relationships = isUnknownArray(spine.relationships) ? spine.relationships : [];
   const firstRelation = relationships[0];
-  if (firstRelation) {
+  if (
+    isRecord(firstRelation)
+    && typeof firstRelation.source === 'string'
+    && typeof firstRelation.target === 'string'
+    && typeof firstRelation.relation === 'string'
+  ) {
     parts.push(
       `关系 ${firstRelation.source}→${firstRelation.target}（${firstRelation.relation}）` +
         (relationships.length > 1 ? ` 等${String(relationships.length)}条` : ''),
     );
   }
-  const props = spine.evidence_props ?? [];
+  const props = isUnknownArray(spine.evidence_props) ? spine.evidence_props : [];
   const firstProp = props[0];
-  if (firstProp) {
-    parts.push(`证据 ${firstProp.name}${firstProp.status ? `·${firstProp.status}` : ''}`);
+  if (isRecord(firstProp) && typeof firstProp.name === 'string') {
+    const status = typeof firstProp.status === 'string' ? firstProp.status : '';
+    parts.push(`证据 ${firstProp.name}${status ? `·${status}` : ''}`);
   }
   return parts.join('｜');
 }

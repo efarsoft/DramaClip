@@ -325,9 +325,13 @@
 
 ### R4-1 · P2-7：坏 plan JSON 全链容错
 
-- [ ] 仓储保持坏 JSON 降级策略。
-- [ ] `planCards.ts`、`PlanCard.tsx` 不再直接假设 `narration_texts` 存在。
-- [ ] 坏方案明确不可渲染，可删除或重规划；列表/详情不炸。
+**状态：** 已完成（2026-12-05）。坏 JSON 在仓储降级为 `{}` 后，列表/详情、方案卡、规划队列、时长预估、文案弹窗与重掷均按不可渲染方案安全处理。
+
+- [x] 仓储保持坏 JSON 降级策略。
+- [x] `planCards.ts`、`PlanCard.tsx` 不再直接假设 `narration_texts` 存在。
+- [x] 坏方案明确不可渲染，可删除或重规划；列表/详情不炸。
+
+验收证据：新增 `planDataSafe.ts` 统一把运行时未知 `plan_data` 收窄为安全字段/数组，卡片、队列、文案行、时长预估与重掷共用；`ready + block_reason` 不再可勾选，队列显示“不可渲染”，坏方案仍可重掷且默认按拉新目标排除原方案。`narration.get_plan` 的成本账对坏 JSON 返回零账而非 500，`block_reason` 保留“方案数据损坏”。服务端专项 10 项、前端专项 44 项通过，Ruff/Mypy、ESLint（0 error）、TypeScript 与差异检查通过，`npm run test:core` 7/7 全绿。
 
 ### R4-2 · P2-8：轮询请求生命周期
 

@@ -240,4 +240,23 @@ describe('转化门禁', () => {
     expect(card.pickable).toBe(false);
     expect(card.gate).toBe('收尾没有指向看全集');
   });
+
+  it('ready 但带 block_reason 仍不可勾选', () => {
+    const card = planCardView(plan({ status: 'ready', block_reason: '方案数据损坏' }));
+    expect(card.pickable).toBe(false);
+    expect(card.gate).toBe('方案数据损坏');
+  });
+
+  it('坏 plan_data 缺 narration_texts 时不炸，钩子为空', () => {
+    const card = planCardView(
+      plan({
+        status: 'ready',
+        block_reason: '方案数据损坏',
+        plan_data: {} as NarrationPlan['plan_data'],
+      }),
+    );
+    expect(card.hook).toBe('');
+    expect(card.pickable).toBe(false);
+    expect(card.gate).toBe('方案数据损坏');
+  });
 });

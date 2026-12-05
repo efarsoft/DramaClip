@@ -11,6 +11,7 @@ import { copyRowsOf } from './copyRows';
 import { modeLabel } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
 import { planCardView, type PlanCardView } from './planCards';
+import { narrationTextsOf, timelineOf } from './planDataSafe';
 
 /** 成片时长预估（秒）：有旁白按 字数/4.2（与服务端 estimate_duration 同一口径，
  *  回填后段长=实测音频≈此数）；纯原片没有旁白，画面窗即成片。
@@ -18,9 +19,9 @@ import { planCardView, type PlanCardView } from './planCards';
 const CHARS_PER_SECOND = 4.2;
 
 export function estimatedDurationS(plan: NarrationPlan): number {
-  const texts = plan.plan_data.narration_texts;
+  const texts = narrationTextsOf(plan.plan_data);
   if (texts.length === 0) {
-    return plan.plan_data.timeline.reduce((sum, seg) => sum + (seg.end - seg.start), 0);
+    return timelineOf(plan.plan_data).reduce((sum, seg) => sum + (seg.end - seg.start), 0);
   }
   return texts.reduce((sum, item) => sum + item.text.length, 0) / CHARS_PER_SECOND;
 }

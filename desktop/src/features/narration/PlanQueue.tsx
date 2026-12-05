@@ -10,6 +10,7 @@ import { MODE_INFO, modeLabel } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
 import type { PlanBatch } from './usePlanBatch';
 import { LlmTraceModal } from './LlmTraceModal';
+import { hookLine } from './planCards';
 
 export interface BatchSpec {
   modes: NarrationMode[];
@@ -187,7 +188,8 @@ export function PlanQueue({
 
 function DoneRow({ plan }: { plan: NarrationPlan }): React.ReactElement {
   const label = modeLabel(plan.narration_mode);
-  const hook = plan.plan_data.narration_texts[0]?.text ?? '';
+  const blocked = plan.block_reason?.trim() ?? '';
+  const hook = blocked || hookLine(plan);
   return (
     <div
       style={{
@@ -217,8 +219,8 @@ function DoneRow({ plan }: { plan: NarrationPlan }): React.ReactElement {
       >
         {hook}
       </span>
-      <Tag color="success" style={{ marginLeft: 'auto', marginRight: 0, flexShrink: 0 }}>
-        完成
+      <Tag color={blocked === '' ? 'success' : 'warning'} style={{ marginLeft: 'auto', marginRight: 0, flexShrink: 0 }}>
+        {blocked === '' ? '完成' : '不可渲染'}
       </Tag>
     </div>
   );

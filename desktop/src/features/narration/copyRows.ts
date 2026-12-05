@@ -1,4 +1,5 @@
 import type { AsrSegment, PlanData } from '@dramaclip/protocol';
+import { narrationTextsOf, timelineOf } from './planDataSafe';
 
 export interface CopyRow {
   readonly kind: 'original' | 'narration';
@@ -24,11 +25,13 @@ export function copyRowsOf(
 ): CopyRow[] {
   const numberById = new Map(episodes.map((e) => [e.episode_id, e.episode_number]));
   const rows: CopyRow[] = [];
+  const timeline = timelineOf(plan);
+  const narrationTexts = narrationTextsOf(plan);
   let slotIndex = 0;
-  for (const segment of plan.timeline) {
+  for (const segment of timeline) {
     const episodeNumber = numberById.get(segment.episode_id) ?? null;
     if (segment.audio === 'narration' || segment.audio === 'ducked') {
-      const item = plan.narration_texts[slotIndex];
+      const item = narrationTexts[slotIndex];
       slotIndex += 1;
       if (item?.text) {
         rows.push({ kind: 'narration', episodeNumber, start: segment.start, end: segment.end, text: item.text, narrationId: item.id });

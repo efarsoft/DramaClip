@@ -272,9 +272,12 @@ def get_plan(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def plan_cost(row: dict[str, Any]) -> dict[str, int]:
-    """一条方案的成本账（规格 §4.4 成本预估卡的数据源）。
-    """
-    plan = PlanData.model_validate(row["plan_data"])
+    """一条方案的成本账（规格 §4.4 成本预估卡的数据源）。"""
+    try:
+        plan = PlanData.model_validate(row["plan_data"])
+    except (TypeError, ValueError):
+        # 坏方案的成本不可解释；返回零账避免详情 500，不可渲染原因由 block_reason 表达。
+        return {"copy_llm_calls": 0, "tts_calls": 0}
     voiced = len(plan.narration_texts)
     return {"copy_llm_calls": 1 if voiced else 0, "tts_calls": voiced}
 

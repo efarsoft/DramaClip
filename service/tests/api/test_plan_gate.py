@@ -128,6 +128,35 @@ def test_list_plans_zero_copy_mode_rule_is_by_design(
     assert rows[0]["copy_source_expected"] == "rule"
 
 
+def test_bad_plan_json_degrades_in_list_and_detail(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    project_id = str(projects_repo.create(memory_db, "坏方案剧", str(tmp_path))["id"])
+    row = plans_repo.create(
+        memory_db,
+        project_id,
+        "full_narration",
+        ["ep1"],
+        _plan_of_mode("full_narration").model_dump(),
+        status="ready",
+    )
+    memory_db.execute(
+        "UPDATE narration_plans SET plan_data = ? WHERE id = ?",
+        ("{broken-json", row["id"]),
+    )
+    memory_db.commit()
+    harness = _harness(memory_db)
+
+    rows = _rpc(harness, "narration.list_plans", {"project_id": project_id})
+    detail = _rpc(harness, "narration.get_plan", {"plan_id": row["id"]})
+
+    assert rows[0]["plan_data"] == {}
+    assert rows[0]["block_reason"] == "方案数据损坏"
+    assert detail["plan"]["plan_data"] == {}
+    assert detail["plan"]["block_reason"] == "方案数据损坏"
+    assert detail["cost"] == {"copy_llm_calls": 0, "tts_calls": 0}
+
+
 def test_expected_copy_source_covers_every_supported_mode() -> None:
     """判据接口必须覆盖全部支持模式——手抄表漏条目的漂移实证（那次漏的是
     高光混剪，该模式已于 2026-11-12 完全移除，教训照旧成立）。"""

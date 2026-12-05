@@ -118,6 +118,30 @@ it('没有角度名的方案也照样显示任务与母题徽标', () => {
   expect(screen.getByText('拉新')).not.toBeNull();
 });
 
+it('坏方案明确不可渲染，不能预选，但可重掷', () => {
+  const rerollOne = vi.fn(() => Promise.resolve());
+  const broken: NarrationPlan = {
+    ...plan('broken'),
+    plan_data: {} as NarrationPlan['plan_data'],
+    status: 'ready',
+    block_reason: '方案数据损坏',
+  };
+  render(
+    <PlanPickList
+      batch={{ ...idleBatch, plans: [broken], rerollOne }}
+      queue={idleQueue}
+      episodeCount={2}
+      avgBytes={null}
+    />,
+  );
+
+  expect(screen.getByText('方案数据损坏')).not.toBeNull();
+  expect(screen.getByText('已选 0 / 1 条方案')).not.toBeNull();
+  expect(screen.getByRole('button', { name: /开始出片/ }).hasAttribute('disabled')).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: /重\s*掷/ }));
+  expect(rerollOne).toHaveBeenCalledWith(broken);
+});
+
 it('过不了转化门禁的方案不能勾选出片', () => {
   const run = vi.fn();
   const blocked: NarrationPlan = {
