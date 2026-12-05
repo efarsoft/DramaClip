@@ -280,9 +280,13 @@
 
 ### R3-1 · P1-11：最终取消竞态与清理
 
-- [ ] `render_export()` 完成到 `mark_completed()` 之间增加最终 cancel check。
-- [ ] segment cleanup 覆盖成功、失败、取消路径，关键目录 `finally` 清理。
+**状态：** 已完成（2026-12-05）。渲染收尾取消不再落 completed，段文件在成功/失败/取消路径统一清理。
+
+- [x] `render_export()` 完成到 `mark_completed()` 之间增加最终 cancel check。
+- [x] segment cleanup 覆盖成功、失败、取消路径，关键目录 `finally` 清理。
 - [ ] 不可取消阶段明确提示；慢进程取消后 1–2 秒退出。
+
+验收证据：`_run_export` 在 `render_export` 返回后、写 completed 前检查取消事件；收尾前到达的取消同时把 `jobs` 与 `export_jobs` 落 cancelled，并明确记录“按取消处理”。段清理移入 `finally`，成功/失败/取消均收走 `seg_*.mp4` 与 concat 清单，保留 `.sig` 供断点续跑；清理异常不改变已落定终态。新增完成后取消、失败清理、取消清理三类回归；导出专项 97 项通过，Ruff/Mypy/差异检查通过，`npm run test:core` 7/7 全绿。
 
 ### R3-2 · P2-5：BGM 中段取消与 data_dir 真值
 

@@ -755,11 +755,13 @@ def _run_export(context: AppContext, job_id: str, run: ExportRun) -> None:
         )
         with clock.stage("渲染"):
             out_path = render_export(context, voiced, report=render_report, job_id=job_id)
-        # 导出成功后收走段文件（长跑稳定性④）：每条导出在 work/export/<id>/
-        # 留 seg_*.mp4 + concat.txt，几十条后 GB 级——成功即清（sig 签名保留
-        # 供断点续跑判定，只有几百字节）。
-        with clock.stage("清理"):
-            _cleanup_export_segments(context, str(run.export_id))
+        # 最终取消闸：渲染可能已完成，但用户在最后一段/封装期间点了取消。
+        # 此时绝不能把两张表写成 completed——否则界面显示成功，取消请求却无声消失。
+        if run.cancel_event.is_set():
+            exports_repo.mark_cancelled(context.conn, run.export_id)
+            context.job_store.mark_cancelled(job_id)
+            context.notifier.log("info", "导出已完成，但取消请求在收尾前到达，按取消处理")
+            return
         context.job_store.mark_completed(job_id)
         context.notifier.log("info", f"导出完成: {out_path.name}")
         record_export_result(
@@ -782,6 +784,10 @@ def _run_export(context: AppContext, job_id: str, run: ExportRun) -> None:
             context.job_store.mark_failed(job_id, str(exc))
             context.notifier.log("error", f"导出失败: {exc}")
     finally:
+        # 段文件在成功/失败/取消路径都必须收走；.sig 保留供断点续跑判定。
+        # 清理自身失败只留痕，不能改写已经落定的终态。
+        with contextlib.suppress(Exception), clock.stage("清理"):
+            _cleanup_export_segments(context, str(run.export_id))
         llm_budget.close_budget(budget_saved)
         # 与 analysis/narration/models 一致：注册的取消事件必须回收，否则字典无界增长
         context.cancel_events.pop(job_id, None)
