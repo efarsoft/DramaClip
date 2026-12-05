@@ -40,6 +40,7 @@ describe('类型词与路由', () => {
     'prescreen',
     'analysis',
     'semantic',
+    'speakers',
     'export',
     'export_selfcheck',
     'narration',
@@ -72,6 +73,7 @@ describe('类型词与路由', () => {
     expect(jobRoute(job({ type: 'export', ref_id: 'e9' }))).toBe('/works/e9');
     expect(jobRoute(job({ type: 'model_download', ref_id: 'whisper-small' }))).toBe('/engines');
     expect(jobRoute(job({ type: 'semantic', ref_id: 'ep1' }))).toBeNull();
+    expect(jobRoute(job({ type: 'speakers' }))).toBe('/drama/p1?focus=analysis');
     expect(jobRoute(job({ ref_id: null }))).toBeNull();
   });
 

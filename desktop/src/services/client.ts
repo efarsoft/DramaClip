@@ -150,6 +150,10 @@ export const analysisApi = {
       'analysis.speaker_mapping',
       mapping === undefined ? { project_id: projectId } : { project_id: projectId, mapping },
     ),
+  /** 自动识别人物（2.2）：逐集重提声纹 → 跨集对齐同一演员 → 按台词自动起名。
+   *  分析作业收尾已自动增量跑；这个接口给「重建人物表」按钮和旧项目补跑用。 */
+  rebuildSpeakers: (projectId: string): Promise<{ job_id: string }> =>
+    rpc<{ job_id: string }>('analysis.rebuild_speakers', { project_id: projectId }),
   resyncSemantic: (projectId: string, episodeId: string): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('analysis.resync_semantic', {
       project_id: projectId,

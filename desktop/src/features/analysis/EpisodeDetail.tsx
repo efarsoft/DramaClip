@@ -128,6 +128,7 @@ function BottomCards(props: BottomProps): React.ReactElement {
       {props.speakerLabels.length > 0 && (
         <SpeakerMappingCard
           projectId={props.projectId}
+          episodeNumber={props.episodeNumber}
           labels={props.speakerLabels}
           mapping={props.speakerMapping}
           onMapping={props.onSpeakerMapping}

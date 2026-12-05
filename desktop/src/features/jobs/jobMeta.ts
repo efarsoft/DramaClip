@@ -16,6 +16,7 @@ export const JOB_TYPE_LABELS: Readonly<Record<string, string>> = {
   export: '渲染',
   export_selfcheck: '成片自检',
   semantic: '语义重对齐',
+  speakers: '识别人物',
   model_download: '模型下载',
   model_import: '模型导入',
   cuda_runtime: 'CUDA 环境安装',
@@ -33,6 +34,7 @@ const PROJECT_REF_ROUTES: Readonly<Record<string, string>> = {
   prescreen: 'analysis',
   narration: 'planning',
   narration_presynth: 'planning',
+  speakers: 'analysis',
 };
 
 /** 落点在引擎页的类型：ref 是固定串或产物路径，不含项目语境，因此只能聚合到 /engines。 */

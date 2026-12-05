@@ -18,6 +18,7 @@ from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures
 from dramaclip.engines.semantic import (
     pipeline as semantic_pipeline,  # noqa: F401 - 测试经 analysis_api.semantic_pipeline 打桩，引用面保留
 )
+from dramaclip.flows import speaker_identity_flow
 from dramaclip.flows.analysis import (
     _analysis_semaphore,
     _run_analysis_gated,
@@ -48,6 +49,10 @@ _ERR_SEGMENT_INVALID = -32204
 _ERR_ANALYSIS_BUSY = -32205
 _ERR_MAPPING_INVALID = -32207
 
+# 自动识别按「集号|标签」逐集落键：43 集 × 3 个角色就是 129 条，60 条的上限会把
+# 长剧的保存直接拒掉。给足百集规模，仍留个防炸护栏。
+_MAX_SPEAKER_MAPPING_KEYS = 1000
+
 
 def register(router: Router, context: AppContext) -> None:
     router.register("analysis.prescreen", lambda params: prescreen(context, params))
@@ -66,6 +71,9 @@ def register(router: Router, context: AppContext) -> None:
     )
     router.register(
         "analysis.export_transcripts", lambda params: export_transcripts(context, params)
+    )
+    router.register(
+        "analysis.rebuild_speakers", lambda params: rebuild_speakers(context, params)
     )
 
 
@@ -445,8 +453,11 @@ def speaker_mapping(context: AppContext, params: dict[str, Any]) -> dict[str, An
         name = str(value).strip()
         if label and name:
             cleaned[label] = name
-    if len(cleaned) > 60:
-        raise RpcDomainError(_ERR_MAPPING_INVALID, "映射条目过多（上限 60）")
+    if len(cleaned) > _MAX_SPEAKER_MAPPING_KEYS:
+        raise RpcDomainError(
+            _ERR_MAPPING_INVALID,
+            f"映射条目过多（上限 {_MAX_SPEAKER_MAPPING_KEYS}，约百集×多角色）",
+        )
     projects_repo.update_settings(
         context.conn,
         project_id,
@@ -457,6 +468,50 @@ def speaker_mapping(context: AppContext, params: dict[str, Any]) -> dict[str, An
         },
     )
     return {"mapping": cleaned}
+
+
+def rebuild_speakers(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """自动识别人物（业主裁定 2026-12-05：不让人工确认）。
+
+    给已完成的集补算声纹质心 → 跨集对齐成「人」→ 自动起名写回 `speaker.mapping`。
+    名字自动生效，改是可选；没证据的角色给跨集统一编号（角色1/角色2），不硬猜。
+
+    与分析/预筛互斥：人物识别要读各集转写，转写正在被写时会认错人。已算过的集
+    直接复用质心，所以这个接口可以随时重跑，代价只在新集。
+    """
+    project_id = str(params.get("project_id", ""))
+    if projects_repo.get(context.conn, project_id) is None:
+        raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, f"项目不存在: {project_id}")
+    if _active_ingest_job(context, project_id) is not None:
+        raise RpcDomainError(
+            _ERR_ANALYSIS_BUSY, "分析与预筛在跑，等它结束后再识别人物"
+        )
+    done = [
+        episode
+        for episode in episodes_repo.list_by_project(context.conn, project_id)
+        if episode["status"] == "done"
+    ]
+    if not done:
+        raise RpcDomainError(_ERR_NO_ANALYSIS, "还没有转写完的集，识别人物无从谈起")
+    job_id = context.job_store.create("speakers", ref_id=project_id)
+    cancel_event = threading.Event()
+    context.cancel_events[job_id] = cancel_event
+    try:
+        # tracked 只收 fn + *args（无 kwargs）：用零参闭包把关键字参数带进去
+        context.executor.submit(
+            context.notifier.tracked(
+                job_id,
+                lambda: speaker_identity_flow.rebuild(
+                    context, project_id, job_id=job_id, cancel=cancel_event, only_missing=True
+                ),
+            )
+        )
+    except BaseException:
+        context.cancel_events.pop(job_id, None)
+        with contextlib.suppress(Exception):
+            context.job_store.mark_failed(job_id, "人物识别任务投递失败")
+        raise
+    return {"job_id": job_id}
 
 
 def resync_semantic(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:

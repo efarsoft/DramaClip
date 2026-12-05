@@ -427,6 +427,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "analysis.episode_detail": AnalysisEpisodeDetailResult,
     "analysis.export_transcripts": AnalysisExportTranscriptsResult,
     "analysis.speaker_mapping": SpeakerMappingResult,
+    "analysis.rebuild_speakers": JobAcceptedResult,
     "models.list": ModelsListResult,
     "models.download": JobAcceptedResult,
     "models.install_runtime": JobAcceptedResult,

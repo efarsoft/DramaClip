@@ -19,7 +19,7 @@ from dramaclip.engines.analysis import hotwords as hotwords_engine
 from dramaclip.engines.analysis import runtime, subtitle_ocr
 from dramaclip.engines.analysis.models import OcrSegment
 from dramaclip.engines.vision import runtime as vision_engine
-from dramaclip.flows import analysis_signatures
+from dramaclip.flows import analysis_signatures, speaker_identity_flow
 from dramaclip.flows.analysis_episode import _analyze_one, _dumps, _extract_bars
 from dramaclip.infra import metrics
 from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -252,6 +252,17 @@ def _run_job(
                 f"全部 {total} 集分析失败" + (f"：{detail}" if detail else ""),
             )
         else:
+            # 收尾接一次人物识别（业主裁定 2026-12-05：不让人工确认）：只给还没有
+            # 声纹质心的集补算，已算过的直接复用——分析一集加几秒，换来跨集同一个人
+            # 同一个名字。失败只留一条 warn：人物表是增强，不该把整批分析判红。
+            context.job_store.set_progress(job_id, 99.0, "识别人物（跨集对齐与命名）")
+            context.notifier.progress(job_id, 99.0, "识别人物（跨集对齐与命名）")
+            try:
+                speaker_identity_flow.rebuild(
+                    context, project_id, job_id=job_id, cancel=cancel_event, only_missing=True
+                )
+            except Exception as exc:  # noqa: BLE001 - 增强项失败不影响分析结论
+                context.notifier.log("warn", f"人物识别未完成：{exc}", job_id=job_id)
             context.job_store.mark_completed(job_id)
     except Exception as exc:  # 引擎级致命错误（如模型加载失败）
         context.job_store.mark_failed(job_id, f"分析任务失败: {exc}")

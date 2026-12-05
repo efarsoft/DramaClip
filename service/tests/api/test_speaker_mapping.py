@@ -77,7 +77,7 @@ def test_speaker_mapping_validation(memory_db: sqlite3.Connection, tmp_path: Pat
     with pytest.raises(RpcDomainError) as excinfo:
         analysis_api.speaker_mapping(
             context,
-            {"project_id": project_id, "mapping": {f"角色{k}": f"名{k}" for k in range(61)}},
+            {"project_id": project_id, "mapping": {f"角色{k}": f"名{k}" for k in range(1001)}},
         )
     assert excinfo.value.code == -32207
     res = analysis_api.speaker_mapping(

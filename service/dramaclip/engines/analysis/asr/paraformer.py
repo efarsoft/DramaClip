@@ -96,6 +96,49 @@ class ParaformerEngine:
         """说话人分离是否启用（由调用方决定传入 spk 模型目录与否）。"""
         return self._spk_model_dir is not None
 
+    def speaker_centroids(
+        self, wav_path: Path, spans: list[tuple[float, float, str]]
+    ) -> list[dict[str, Any]] | None:
+        """按已存段落的时间轴重提声纹质心：[(start, end, 角色标签)] → 每人一条。
+
+        为什么需要它：转写时算的嵌入只在进程里活过一次，落库的只有「角色A」这种
+        集内标签。而角色号跨集不可比（同一部剧第 1 集与第 9 集的角色A 不是同一个人），
+        想跨集认出同一个人只能重提声纹——用库里已有的句段时间轴，不必重转写。
+
+        每个标签取该标签所有窗的均值再归一化；立面（质心）不落库就永远只能靠重跑
+        整集 ASR。取不到 CAM++ 或音频读不出时返回 None——调用方降级，不造假质心。
+        """
+        speaker_model = getattr(self._ensure_model(), "spk_model", None)
+        if speaker_model is None or not spans:
+            return None
+        extracted = _sentence_embeddings(self._ensure_model(), wav_path, spans)
+        if extracted is None:
+            return None
+        vectors, owners = extracted
+        buckets: dict[str, list[int]] = {}
+        seconds: dict[str, float] = {}
+        for index, (_start, end, label) in enumerate(spans):
+            start = spans[index][0]
+            buckets.setdefault(str(label), []).append(index)
+            seconds[str(label)] = seconds.get(str(label), 0.0) + max(end - start, 0.0)
+        labels = np.asarray(owners, dtype="int")
+        out: list[dict[str, Any]] = []
+        for label, members in buckets.items():
+            mask = np.isin(labels, np.asarray(members, dtype="int"))
+            if not bool(mask.any()):
+                continue
+            centroid = vectors[mask].mean(axis=0)
+            norm = float(np.linalg.norm(centroid))
+            out.append(
+                {
+                    "label": label,
+                    "centroid": (centroid / max(norm, 1e-8)).astype("float32").tolist(),
+                    "seconds": round(seconds[label], 3),
+                    "seg_count": len(members),
+                }
+            )
+        return out or None
+
     def transcribe(
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
     ) -> list[AsrSegment]:
@@ -385,7 +428,7 @@ def _read_wav_mono(wav_path: Path) -> tuple[Any, int] | None:
 
 
 def _sentence_embeddings(
-    model: Any, wav_path: Path, spans: list[tuple[float, float, int]]
+    model: Any, wav_path: Path, spans: list[tuple[float, float, Any]]
 ) -> tuple[Any, Any] | None:
     """按 1.5s/0.75s 滑窗切音频、提 CAM++ 嵌入，连同「属于哪句」一起返回。
 

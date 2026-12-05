@@ -709,6 +709,32 @@
           }
         }
       }
+    },
+    {
+      "name": "analysis.rebuild_speakers",
+      "summary": "自动识别人物（v0.2.8 2.2）：按集重提声纹质心 → 跨集对齐同一演员 → 按台词自报/被叫自动起名，写回 speaker.mapping 的「集号|角色标签」键；分析作业收尾会自动增量跑一次，此接口用于手动全量重建",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        }
+      }
     }
   ]
 }

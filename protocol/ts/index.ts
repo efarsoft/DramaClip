@@ -1161,6 +1161,7 @@ export const METHOD_NAMES = [
   'analysis.prescreen',
   'analysis.update_asr',
   'analysis.speaker_mapping',
+  'analysis.rebuild_speakers',
   'analysis.resync_semantic',
   'analysis.start',
   'analysis.status',
