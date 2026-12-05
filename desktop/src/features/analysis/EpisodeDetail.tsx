@@ -93,6 +93,7 @@ export const EpisodeDetail = memo(function EpisodeDetail({
         speakerLabels={speakerLabels}
         speakerMapping={speakerMapping}
         onSpeakerMapping={setSpeakerMapping}
+        episodeNumber={episode.episode_number}
         projectId={projectId}
         onReload={onReload}
         onRerun={() => {
@@ -114,6 +115,7 @@ interface BottomProps {
   speakerLabels: string[];
   speakerMapping: Record<string, string>;
   onSpeakerMapping: (next: Record<string, string>) => void;
+  episodeNumber: number;
   projectId: string;
   onReload: () => void;
   onRerun: () => void;
@@ -139,6 +141,7 @@ function BottomCards(props: BottomProps): React.ReactElement {
         onSaveEdit={props.onSaveEdit}
         onResync={props.onRerun}
         speakerMapping={props.speakerMapping}
+        episodeNumber={props.episodeNumber}
       />
       <ActionsCard onReanalyze={props.onReanalyze} />
     </>

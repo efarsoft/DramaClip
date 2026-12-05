@@ -558,6 +558,7 @@ def _casting_for(
             asr=_apply_speaker_mapping(
                 narration_pipeline.parse_asr_segments(record["asr_segments"]),
                 speaker_mapping,
+                episode_number=number,
             ),
             beats=parse_beats(record["audio_features"]),
             # 语义层声画对位：画面轨帧进逐段填词（_slot_block 按取材区间切片消费）；
@@ -674,17 +675,28 @@ def _speaker_mapping_of(settings: dict[str, str]) -> dict[str, str]:
 
 
 def _apply_speaker_mapping(
-    segments: list[Any], mapping: dict[str, str] | None
+    segments: list[Any], mapping: dict[str, str] | None, *, episode_number: int | None = None
 ) -> list[Any]:
     """真名映射应用（v0.2.5 2.2）：[角色X] → 真名在原料装配时落定——编剧/文案/
     audit 三链的「推断真名」从 LLM 猜变为确定性输入。未映射标签原样保留；
-    空映射原列表直通（与 2.2 之前逐字节一致）。"""
+    空映射原列表直通（与 2.2 之前逐字节一致）。
+
+    查表顺序：先查带集号的键 `9|角色A`（自动识别写的就是这一种），再回落到裸标签
+    `角色A`（老的人工映射/兼容）。角色号本身是集内编号，跨集不可比——只查裸标签
+    会让第 1 集的人名套到第 9 集另一个人身上（《莞城那条街》实据）。
+    """
     if not mapping:
         return segments
+    scoped = f"{episode_number}|" if episode_number is not None else None
     out: list[Any] = []
     for seg in segments:
-        if seg.speaker and seg.speaker in mapping:
-            seg = seg.model_copy(update={"speaker": mapping[seg.speaker]})
+        name = None
+        if seg.speaker and scoped is not None:
+            name = mapping.get(f"{scoped}{seg.speaker}")
+        if name is None and seg.speaker:
+            name = mapping.get(seg.speaker)
+        if name is not None:
+            seg = seg.model_copy(update={"speaker": name})
         out.append(seg)
     return out
 

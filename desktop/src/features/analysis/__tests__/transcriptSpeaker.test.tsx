@@ -74,3 +74,36 @@ it('真名映射后 Chip 显示真名，颜色仍按原标签稳定（2.2）', (
   const unmapped = screen.getByText('角色B');
   expect(mapped.style.color).not.toBe(unmapped.style.color);
 });
+
+// 角色号是集内编号：同一部剧第 1 集的角色A 和第 9 集的角色A 不是同一个人。
+// 自动识别人物写的键带集号，Chip 必须按集查，否则名字会套到别人身上。
+it('带集号的映射优先于裸标签（同一标签不同集可以是两个人）', () => {
+  render(
+    <TranscriptCard
+      segments={[{ start: 0, end: 2, text: '甲说', speaker: '角色A' }]}
+      resyncing={false}
+      onSeek={vi.fn()}
+      onSaveEdit={vi.fn()}
+      onResync={vi.fn()}
+      speakerMapping={{ 角色A: '旧人工名', '9|角色A': '石头' }}
+      episodeNumber={9}
+    />,
+  );
+  expect(screen.getByText('石头')).toBeTruthy();
+  expect(screen.queryByText('旧人工名')).toBeNull();
+});
+
+it('本集没有带集号的键时回落到裸标签（兼容老的人工映射）', () => {
+  render(
+    <TranscriptCard
+      segments={[{ start: 0, end: 2, text: '甲说', speaker: '角色A' }]}
+      resyncing={false}
+      onSeek={vi.fn()}
+      onSaveEdit={vi.fn()}
+      onResync={vi.fn()}
+      speakerMapping={{ 角色A: '旧人工名', '9|角色A': '石头' }}
+      episodeNumber={1}
+    />,
+  );
+  expect(screen.getByText('旧人工名')).toBeTruthy();
+});

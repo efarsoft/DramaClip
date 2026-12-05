@@ -105,6 +105,20 @@ def test_apply_speaker_mapping_maps_and_passes_through() -> None:
     assert flows_narration._apply_speaker_mapping(segs, {}) is segs, "空映射直通原列表"
 
 
+def test_apply_speaker_mapping_prefers_episode_scoped_key() -> None:
+    """带集号的键优先：同一个「角色A」在第 9 集和第 1 集可以是两个人。
+
+    自动识别人物写的键带集号（`9|角色A`）；裸标签键只作老数据回落。
+    """
+    segs = [AsrSegment(start=0.0, end=1.0, text="甲", speaker="角色A")]
+    mapping = {"角色A": "旧人工名", "9|角色A": "石头"}
+    scoped = flows_narration._apply_speaker_mapping(segs, mapping, episode_number=9)
+    assert scoped[0].speaker == "石头"
+    # 第 1 集没有带集号的键 → 回落到裸标签（兼容老的人工映射）
+    fallback = flows_narration._apply_speaker_mapping(segs, mapping, episode_number=1)
+    assert fallback[0].speaker == "旧人工名"
+
+
 def test_speaker_mapping_of_parses_settings_json() -> None:
     assert flows_narration._speaker_mapping_of(
         {"speaker.mapping": '{"角色A": "汪言"}'}

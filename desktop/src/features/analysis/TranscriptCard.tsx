@@ -11,6 +11,7 @@ export function TranscriptCard({
   onSaveEdit,
   onResync,
   speakerMapping,
+  episodeNumber,
 }: {
   segments: readonly AsrSegment[];
   resyncing: boolean;
@@ -19,6 +20,8 @@ export function TranscriptCard({
   onResync: () => void;
   /** 真名映射（2.2）：Chip 显示真名，颜色仍按原标签稳定散列。 */
   speakerMapping?: Record<string, string>;
+  /** 当前集号：映射键按「集|标签」查（角色号是集内编号，跨集不可比）。 */
+  episodeNumber?: number;
 }): React.ReactElement {
   return (
     <Card
@@ -50,6 +53,7 @@ export function TranscriptCard({
               onSeek={onSeek}
               onSaveEdit={onSaveEdit}
               speakerMapping={speakerMapping}
+              episodeNumber={episodeNumber}
             />
           ))}
         </div>
@@ -76,12 +80,14 @@ function SegmentRow({
   onSeek,
   onSaveEdit,
   speakerMapping,
+  episodeNumber,
 }: {
   segment: AsrSegment;
   index: number;
   onSeek: (seconds: number) => void;
   onSaveEdit: (index: number, text: string) => void;
   speakerMapping: Record<string, string> | undefined;
+  episodeNumber: number | undefined;
 }): React.ReactElement {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -94,7 +100,11 @@ function SegmentRow({
           -{formatClock(segment.end)}
         </span>
         <SourceBadge source={segment.source} />
-        <SpeakerChip speaker={segment.speaker} mapping={speakerMapping} />
+        <SpeakerChip
+          speaker={segment.speaker}
+          mapping={speakerMapping}
+          episodeNumber={episodeNumber}
+        />
         <span
           style={{ color: tokens.textPrimary, cursor: 'text' }}
           onClick={() => {
@@ -191,18 +201,26 @@ function SourceBadge({ source }: { source: string | undefined }): React.ReactEle
 }
 
 /** 说话人标签行前缀（云端 diarization / 本地聚类都是「角色X」形态）：显示真名映射
- * （2.2），颜色仍按原标签稳定散列——映射前后同一角色不变色。 */
+ * （2.2），颜色仍按原标签稳定散列——映射前后同一角色不变色。
+ *
+ * 查表先查「集号|标签」（自动识别人物写的就是这一种键），再回落到裸标签（老的人工
+ * 映射）。角色号是集内编号，同一部剧第 1 集的角色A 与第 9 集的角色A 不是同一个人，
+ * 只查裸标签会把名字套错到别人身上。 */
 function SpeakerChip({
   speaker,
   mapping,
+  episodeNumber,
 }: {
   speaker: string | undefined;
   mapping: Record<string, string> | undefined;
+  episodeNumber: number | undefined;
 }): React.ReactElement | null {
   if (!speaker) {
     return null;
   }
-  return <Chip text={mapping?.[speaker] ?? speaker} color={speakerColor(speaker)} />;
+  const scoped =
+    episodeNumber === undefined ? undefined : mapping?.[`${String(episodeNumber)}|${speaker}`];
+  return <Chip text={scoped ?? mapping?.[speaker] ?? speaker} color={speakerColor(speaker)} />;
 }
 
 const SPEAKER_PALETTE = tokens.speakerPalette;
