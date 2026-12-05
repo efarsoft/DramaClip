@@ -28,6 +28,12 @@ const CONTENT_TYPES: Record<string, string> = {
   ogg: 'audio/ogg',
   flac: 'audio/flac',
   m4a: 'audio/mp4',
+  // 逐句时间轴旁挂文件（成片 output.srt / 工具箱 copy.srt）。2026-12-05 立案：
+  // 白名单漏了 srt，`useSrtCues` 的 fetch 每次都吃 403，界面在**每一部**成片上
+  // 常驻「逐句时间轴加载失败：读取失败（HTTP 403）」——文件明明在、也明明在
+  // dataDir 围栏内，只是类型表没认。纯文本给 charset，fetch().text() 才能按
+  // UTF-8 解出来（不带 charset 时按 UTF-8 兜底，但显式声明更稳）。
+  srt: 'text/plain; charset=utf-8',
 };
 
 /** 未带 Range 的整读上限：封面 jpg 与试听 wav 都在 MB 级，1GiB 已是极限余量。 */

@@ -52,6 +52,10 @@ describe('previewContentType / parseRange', () => {
     expect(previewContentType('a/b/notes.txt')).toBeNull();
   });
 
+  it('逐句时间轴 .srt 在名单内且按 UTF-8 纯文本给（2026-12-05：漏了它=每部成片 403）', () => {
+    expect(previewContentType('D:/data/outputs/p1/x.srt')).toBe('text/plain; charset=utf-8');
+  });
+
   it('Range：未带头为 null；开放式收在文件尾；显式端点不超尾', () => {
     expect(parseRange(null, 100)).toBeNull();
     expect(parseRange('bytes=0-', 100)).toEqual({ start: 0, end: 99 });
@@ -109,8 +113,7 @@ describe('createPreviewHandler 端到端（真实临时文件）', () => {
     expect((await res.arrayBuffer()).byteLength).toBe(100);
   });
 
-  it('界内无 Range：200 整读；起点越界：416', async () => {
-    const { base, inside } = makeFixture();
+  it('界内无 Range：200 整读；起点越界：416', async () => {    const { base, inside } = makeFixture();
     const handler = createPreviewHandler(() => Promise.resolve([base]));
     const full = await handler(requestFor(inside));
     expect(full.status).toBe(200);
@@ -124,6 +127,18 @@ describe('createPreviewHandler 端到端（真实临时文件）', () => {
     const handler = createPreviewHandler(() => Promise.resolve([base]));
     expect((await handler(requestFor(outside))).status).toBe(403);
     expect((await handler(requestFor(txt))).status).toBe(403);
+  });
+
+  it('界内 .srt：200 + UTF-8 文本（逐句时间轴真的读得出来）', async () => {
+    const { base } = makeFixture();
+    const srt = path.join(base, '成片.srt');
+    const body = '1\n00:00:01,000 --> 00:00:03,000\n抓稳，我们要撞上去了！\n';
+    writeFileSync(srt, body, 'utf-8');
+    const handler = createPreviewHandler(() => Promise.resolve([base]));
+    const res = await handler(requestFor(srt));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/plain');
+    expect(await res.text()).toBe(body);
   });
 
   it('围栏 miss 强刷后放行新素材根（TTL 未到也认新导入）', async () => {

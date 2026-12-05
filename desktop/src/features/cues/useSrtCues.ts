@@ -32,7 +32,10 @@ export function useSrtCues(srtPath: string): CueState {
         if (!resp.ok) {
           setState({
             cues: null,
-            error: `逐句时间轴加载失败：读取失败（HTTP ${String(resp.status)}）`,
+            error:
+              resp.status === 403
+                ? '逐句时间轴加载失败：读取失败（HTTP 403，文件类型不在预览白名单或不在数据目录内）'
+                : `逐句时间轴加载失败：读取失败（HTTP ${String(resp.status)}）`,
             missing: false,
           });
           return null;
