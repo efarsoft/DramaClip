@@ -13,6 +13,7 @@ from typing import Any
 
 from dramaclip.engines import llm_trace
 from dramaclip.engines.semantic import llm_budget
+from dramaclip.infra.redaction import redact_secrets, redact_sensitive
 
 _REQUEST_TIMEOUT_S = 60
 _NET_RETRY_BACKOFF = (5.0, 15.0)  # 网络类失败短退避：抖动型故障两轮内多数自愈
@@ -69,17 +70,6 @@ _PERDAY_QUOTA_MARKERS = (
 )
 
 
-_KEY_RE = re.compile(
-        r"(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9_.-]{8,}|api[_-]?key[=:\s]+[\S]{8,})",
-        re.IGNORECASE,
-)
-
-
-def redact_secrets(message: str) -> str:
-    """错误消息离开引擎层前擦除密钥——用户随手把日志贴进 issue 不该泄 key。"""
-    return _KEY_RE.sub("[REDACTED]", message)
-
-
 def estimate_usage(prompt: str, completion: str) -> dict[str, Any]:
     """无用量帧时的字符估算（中文约 2 字符/token，粗到只够看量级）。
 
@@ -125,6 +115,7 @@ def _classify_http_error(exc: urllib.error.HTTPError) -> LlmUnavailable:
         detail = exc.read().decode("utf-8", "replace")[:300]
     except OSError:
         detail = str(exc)
+    detail = redact_sensitive(detail)
     if is_content_blocked(detail):
         return LlmContentBlocked(f"LLM 内容审核拒绝: {detail}")
     return LlmUnavailable(f"LLM 请求失败: {exc.code} {detail}")
@@ -271,7 +262,7 @@ class LlmClient:
             try:
                 return str(body["choices"][0]["message"]["content"])
             except (KeyError, IndexError, TypeError) as exc:
-                raise LlmUnavailable(f"LLM 响应格式异常: {exc}") from exc
+                raise LlmUnavailable(f"LLM 响应格式异常: {redact_sensitive(str(exc))}") from exc
 
     def _stream_chat(
         self, headers: dict[str, str], payload: dict[str, Any]
@@ -301,9 +292,10 @@ class LlmClient:
                     body_429 = exc.read().decode("utf-8", "replace")[:300]
                 except OSError:
                     body_429 = str(exc)
+                body_429 = redact_sensitive(body_429)
                 if is_perday_quota(body_429):
                     raise LlmQuotaExceeded(
-                        f"LLM 额度耗尽（充值后重跑）：{redact_secrets(body_429)}"
+                        f"LLM 额度耗尽（充值后重跑）：{body_429}"
                     ) from exc
                 rate_failures += 1
                 if rate_failures >= len(self._rate_backoff):
@@ -319,11 +311,11 @@ class LlmClient:
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 net_failures += 1
                 if net_failures > len(self._net_backoff):
-                    raise LlmUnavailable(redact_secrets(f"LLM 请求失败: {exc}")) from exc
+                    raise LlmUnavailable(redact_sensitive(f"LLM 请求失败: {exc}")) from exc
                 wait = self._net_backoff[net_failures - 1]
                 logger.warning(
                     "LLM 网络类失败（%s），%.0fs 后重试 (%d/%d)",
-                    exc, wait, net_failures, len(self._net_backoff),
+                    redact_secrets(str(exc)), wait, net_failures, len(self._net_backoff),
                 )
                 time.sleep(wait)
             except _StreamUnavailable:
@@ -349,7 +341,8 @@ class LlmClient:
                 continue  # 坏行跳过：SSE 心跳/注释行不是致命错误
             if isinstance(obj.get("error"), dict):
                 raise LlmUnavailable(
-                    f"LLM 流式响应报错: {obj['error'].get('message') or obj['error']}"
+                    "LLM 流式响应报错: "
+                    + redact_sensitive(str(obj['error'].get('message') or obj['error']))
                 )
             # 用量帧不在 choices 里（OpenAI 兼容流末块），先收再跳过 delta 解析。
             usage = obj.get("usage")
@@ -394,7 +387,7 @@ class LlmClient:
                     return dict(raw)
             except urllib.error.HTTPError as exc:
                 if exc.code != 429:
-                    raise LlmUnavailable(f"LLM 请求失败: {exc}") from exc
+                    raise _classify_http_error(exc) from exc
                 rate_failures += 1
                 if rate_failures >= len(self._rate_backoff):
                     # 不重试的客户端第一次 429 就到这：说「重试耗尽」是假话
@@ -409,11 +402,11 @@ class LlmClient:
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 net_failures += 1
                 if net_failures > len(self._net_backoff):
-                    raise LlmUnavailable(f"LLM 请求失败: {exc}") from exc
+                    raise LlmUnavailable(redact_sensitive(f"LLM 请求失败: {exc}")) from exc
                 wait = self._net_backoff[net_failures - 1]
                 logger.warning(
                     "LLM 网络类失败（%s），%.0fs 后重试 (%d/%d)",
-                    exc, wait, net_failures, len(self._net_backoff),
+                    redact_secrets(str(exc)), wait, net_failures, len(self._net_backoff),
                 )
                 time.sleep(wait)
 
@@ -437,7 +430,7 @@ def parse_json_blob(content: str) -> dict[str, Any] | list[Any]:
             return parsed
     # 报错要带上模型到底吐了什么：只写「未返回有效 JSON」的账，
     # 事后翻 trace 只知道失败、不知道为什么（截断/寒暄/被审核替换都长这样）。
-    head = " ".join(text.split())[:120]
+    head = redact_sensitive(" ".join(text.split())[:120])
     raise LlmUnavailable(f"LLM 未返回有效 JSON（输出开头：{head or '空响应'}）")
 
 

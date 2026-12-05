@@ -104,7 +104,11 @@ def test_failure_reply_raises_with_worker_error(
     proc = _FakeProc()
     monkeypatch.setattr(mod, "runtime_ready", lambda: True)
     monkeypatch.setattr(mod, "_ensure_worker", lambda _d, _device="auto": proc)
-    proc.replies.append(json.dumps({"ok": False, "error": "boom"}))
+
+    def fail_with_request_id(job: dict[str, Any]) -> None:
+        proc.replies.append(json.dumps({"id": job["id"], "ok": False, "error": "boom"}))
+
+    monkeypatch.setattr(proc, "handle", fail_with_request_id)
 
     with pytest.raises(RuntimeError, match="boom"):
         IndexTts2Engine(tmp_path)._synth_one("x", "r.wav", tmp_path / "x.wav")

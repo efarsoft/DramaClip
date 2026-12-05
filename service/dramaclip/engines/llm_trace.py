@@ -10,8 +10,9 @@
 from __future__ import annotations
 
 import hashlib
-import json
+import logging
 import re
+import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -19,10 +20,17 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+from dramaclip.infra.atomic_file import atomic_write_json
+from dramaclip.infra.redaction import redact_value
+
 _HEADER: ContextVar[dict[str, Any] | None] = ContextVar("llm_trace_header", default=None)
 _USAGE: ContextVar[dict[str, Any] | None] = ContextVar("llm_trace_usage", default=None)
 _PROMPT_KEY: ContextVar[str] = ContextVar("llm_trace_prompt_key", default="")
 _PROMPT: ContextVar[dict[str, Any] | None] = ContextVar("llm_trace_prompt", default=None)
+_TRACE_LOCK = threading.Lock()
+_TRACE_RESERVED: set[Path] = set()
+_TRACE_MAX_BYTES = 512 * 1024 * 1024
+_LOGGER = logging.getLogger(__name__)
 
 
 def trace_path(trace_dir: Path | None, name: str) -> Path | None:
@@ -126,16 +134,24 @@ def record_usage(usage: dict[str, Any] | None) -> None:
     _USAGE.set(merged)
 
 
-def dump_trace(path: Path | None, payload: dict[str, Any]) -> None:
-    """写 system/user/原始响应；盘写不下不影响出片，留痕尽力而为。
+def _reserve_trace_path(path: Path) -> Path:
+    """同一进程内预留唯一落点；首次保持调用方名字，碰撞才加随机后缀。"""
+    with _TRACE_LOCK:
+        candidate = path
+        while candidate in _TRACE_RESERVED or candidate.exists():
+            candidate = path.with_name(
+                f"{path.stem}_{uuid.uuid4().hex[:12]}{path.suffix}"
+            )
+        _TRACE_RESERVED.add(candidate)
+        return candidate
 
-    `trace` 信封由 `trace_context`/`record_usage` 注入，不与业务 payload 的键
-    抢位置：payload 自己写了同名键以 payload 为准（调用方最清楚现场）。
-    """
+
+def dump_trace(path: Path | None, payload: dict[str, Any]) -> None:
+    """脱敏后原子写 system/user/原始响应；失败可见但不阻断出片。"""
     if path is None:
         return
+    target = _reserve_trace_path(path)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
         trace: dict[str, Any] = dict(_HEADER.get() or {})
         prompt = _PROMPT.get()
         if prompt:
@@ -146,12 +162,12 @@ def dump_trace(path: Path | None, payload: dict[str, Any]) -> None:
         merged = {**payload}
         if trace:
             merged.setdefault("trace", trace)
-        path.write_text(
-            json.dumps(merged, ensure_ascii=False, indent=2, default=str),
-            encoding="utf-8",
-        )
+        atomic_write_json(target, redact_value(merged), ensure_ascii=False, indent=2)
     except OSError:
-        pass
+        _LOGGER.warning("LLM trace 写入失败: %s", target, exc_info=True)
+    finally:
+        with _TRACE_LOCK:
+            _TRACE_RESERVED.discard(target)
 
 
 def prune_traces(
@@ -159,6 +175,7 @@ def prune_traces(
     *,
     keep_days: int = 14,
     max_files: int = 5000,
+    max_bytes: int | None = _TRACE_MAX_BYTES,
 ) -> int:
     """trace 目录轮转（P2-4）：mtime 早于 keep_days 的删掉；仍超额按最旧先删到帽内。
 
@@ -174,22 +191,35 @@ def prune_traces(
 
     cutoff = time.time() - keep_days * 86400
     removed = 0
-    files: list[Path] = []
+    files: list[tuple[Path, float, int]] = []
     for path in root.rglob("*.json"):
         try:
-            if path.stat().st_mtime < cutoff:
+            stat = path.stat()
+            if stat.st_mtime < cutoff:
                 path.unlink(missing_ok=True)
                 removed += 1
             else:
-                files.append(path)
+                files.append((path, stat.st_mtime, stat.st_size))
         except OSError:
             continue  # 单文件失败不挡其余与启动
+    files.sort(key=lambda item: item[1])
     if len(files) > max_files:
-        files.sort(key=lambda p: p.stat().st_mtime)
-        for path in files[: len(files) - max_files]:
+        for path, _mtime, _size in files[: len(files) - max_files]:
             try:
                 path.unlink(missing_ok=True)
                 removed += 1
+            except OSError:
+                continue
+        files = files[len(files) - max_files :]
+    if max_bytes is not None:
+        total = sum(size for _path, _mtime, size in files)
+        for path, _mtime, size in files:
+            if total <= max_bytes:
+                break
+            try:
+                path.unlink(missing_ok=True)
+                removed += 1
+                total -= size
             except OSError:
                 continue
     return removed

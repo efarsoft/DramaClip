@@ -642,6 +642,12 @@ def _selfcheck_one(context: AppContext, export_id: str) -> bool:
         ),
         dedup_jitter=config.get_bool(context.settings, "export.dedup_jitter"),
     )
+    if payload["silence"]["pass"] is None:
+        _note_degraded(
+            context,
+            "成片静音自检",
+            f"响度量不到，静音项灰：{payload['silence'].get('reason') or '未知原因'}",
+        )
     exports_repo.set_selfcheck(
         context.conn,
         export_id,

@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import threading
 from pathlib import Path
 
 from dramaclip.engines.tts import reference_qc
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.engines.tts.local_bridge import WorkerBridge, concat_wav
 from dramaclip.engines.tts.text_split import split_long_text
-from dramaclip.infra import compute
+from dramaclip.infra import compute, compute_budget
 from dramaclip.infra.paths import resolve_data_dir
 
 _WORKER_SRC = Path(__file__).parents[1] / "workers" / "indextts_worker.py"
@@ -47,14 +48,33 @@ def _src_dir() -> Path:
     return resolve_data_dir() / "runtimes" / "indextts-src"
 
 
+#: 并行槽位总数（>1 时每个 worker 按「核数 / 槽位数」限线程，见 `_worker_env`）
+_SLOT_COUNT = 1
+_SLOT_COUNT_LOCK = threading.Lock()
+
+
+def set_worker_layout(slots: int) -> None:
+    """告知本进程这一批要开几个槽位：worker 的 torch 线程预算按它平分。"""
+    global _SLOT_COUNT
+    with _SLOT_COUNT_LOCK:
+        _SLOT_COUNT = max(1, int(slots))
+
+
 def _worker_env() -> dict[str, str]:
+    with _SLOT_COUNT_LOCK:
+        slots = _SLOT_COUNT
     return {
         "DRAMACLIP_INDEXTTS_SRC": str(_src_dir()),
         # 协议是 UTF-8；不指定时子进程按系统 ANSI 代码页解码中文。
         "PYTHONIOENCODING": "utf-8",
+        # 线程预算：N 个 worker 各吃满全部核时，并行只换来互相踩踏（实测 2 槽位
+        # 只快 7%），所以主进程按槽位数平分核数下发。
+        "DRAMACLIP_TTS_THREADS": str(max(1, compute_budget.cpu_count() // slots)),
     }
 
 
+#: 槽位 0 的历史桥：外部与测试只认这一个对象，属性打桩（`_BRIDGE._proc`）必须
+#: 对它生效，所以它永远是同一个实例，绝不在 `_bridge_for(0)` 里另造。
 _BRIDGE = WorkerBridge(
     label="IndexTTS",
     worker_src=_WORKER_SRC,
@@ -64,6 +84,37 @@ _BRIDGE = WorkerBridge(
     synth_timeout_s=_SYNTH_TIMEOUT_S,
     pre_spawn=lambda models_dir: _ensure_aux_models(models_dir),
 )
+_BRIDGES: dict[int, WorkerBridge] = {0: _BRIDGE}
+_BRIDGES_LOCK = threading.Lock()
+
+
+def _new_bridge() -> WorkerBridge:
+    return WorkerBridge(
+        label="IndexTTS",
+        worker_src=_WORKER_SRC,
+        venv_python=_venv_python,
+        env=_worker_env,
+        launch_timeout_s=_LAUNCH_TIMEOUT_S,
+        synth_timeout_s=_SYNTH_TIMEOUT_S,
+        pre_spawn=lambda models_dir: _ensure_aux_models(models_dir),
+    )
+
+
+def _bridge_for(slot: int) -> WorkerBridge:
+    """槽位 → 独立 worker 桥（一个槽位一个常驻进程）。
+
+    并集合成的并发单位必须是进程：桥是「一行请求一行应答」的会话，两个线程
+    共用一个进程只会把应答配错。槽位 0 返回历史那个唯一桥，串行路径行为不变。
+    """
+    key = max(0, int(slot))
+    if key == 0:
+        return _BRIDGE
+    with _BRIDGES_LOCK:
+        bridge = _BRIDGES.get(key)
+        if bridge is None:
+            bridge = _new_bridge()
+            _BRIDGES[key] = bridge
+        return bridge
 
 
 def runtime_ready() -> bool:
@@ -101,18 +152,34 @@ def runtime_ready() -> bool:
 
 
 def shutdown_worker() -> None:
-    """服务退出时收走常驻 worker：Windows 上不收会留孤儿 python.exe
+    """服务退出时收走全部常驻 worker：Windows 上不收会留孤儿 python.exe
 
     一直占着数 GB 的模型内存/显存。挂在优雅退出路径（system.shutdown/SIGTERM
     → service_app.run 的 finally）上；Electron 强杀（TerminateProcess）到不了
     这里，那类场景进程树随主进程终止，无法善后。首次 spawn 时桥已向
     worker_bridge 自登记，退出钩子会一并收割；本函数保留给显式关闭与测试打桩。
+
+    并行后一个引擎可能有 N 个槽位进程，逐个收——只收槽位 0 会漏掉其余几个，
+    它们照样把模型内存钉死到重启为止。
     """
-    _BRIDGE.shutdown()
+    with _BRIDGES_LOCK:
+        bridges = list(_BRIDGES.values())
+    for bridge in bridges:
+        bridge.shutdown()
 
 
 def _ensure_worker(models_dir: Path | None, device: str = "auto") -> subprocess.Popen[str]:
+    """槽位 0 的历史入口：签名保持两参（外部与测试只认这个形状）。"""
     return _BRIDGE.ensure(models_dir, device)
+
+
+def _ensure_slot_worker(
+    models_dir: Path | None, device: str = "auto", slot: int = 0
+) -> subprocess.Popen[str]:
+    """按槽位取 worker：槽位 0 走历史入口，其余走各自的桥。"""
+    if slot == 0:
+        return _ensure_worker(models_dir, device)
+    return _bridge_for(slot).ensure(models_dir, device)
 
 
 _AUX_READY = False
@@ -158,6 +225,34 @@ class IndexTts2Engine:
     def __init__(self, model_dir: Path | None = None, device: str = "auto") -> None:
         self._model_dir = model_dir
         self._device = compute.normalize_requested(device)
+        # 并发槽位：0=历史唯一 worker；调度器给每个并行槽位配一台引擎实例并
+        # `use_worker_slot(i)`，这样两台引擎不会撞进同一个行协议会话。
+        self._slot = 0
+
+    def use_worker_slot(self, slot: int) -> None:
+        self._slot = max(0, int(slot))
+
+    def plan_worker_layout(self, slots: int) -> None:
+        """把「本批开几个槽位」转达给 worker 线程预算（同进程共用一份布局）。"""
+        set_worker_layout(slots)
+
+    def release_worker(self) -> None:
+        """收走本实例的常驻 worker 进程（并行槽位用完即还内存）。
+
+        并行槽位是「一次导出内」的临时账：导出结束还挂着 3 个各吃 5GB 的进程，
+        等于把并行收益换成常驻内存，下一单还没开始就把机器压住了。槽位 0 不在此
+        列——它是共享的历史桥，由退出钩子统一收（`shutdown_worker`）。
+        """
+        if self._slot == 0:
+            return
+        with _BRIDGES_LOCK:
+            bridge = _BRIDGES.pop(self._slot, None)
+        if bridge is not None:
+            bridge.shutdown()
+
+    @property
+    def worker_slot(self) -> int:
+        return self._slot
 
     @property
     def name(self) -> str:
@@ -194,8 +289,8 @@ class IndexTts2Engine:
         return True, "运行环境与模型就绪"
 
     def compute(self) -> compute.ComputeReport | None:
-        proc = _BRIDGE.current_proc()
-        hello = _BRIDGE.hello_of(proc) if proc is not None else None
+        proc = _bridge_for(self._slot).current_proc()
+        hello = _bridge_for(self._slot).hello_of(proc) if proc is not None else None
         if hello is None:
             return None
         device_str = str(hello.get("device") or "")
@@ -281,5 +376,5 @@ class IndexTts2Engine:
         IO 锁/看门狗/握手记账在 local_bridge 单源—— cosyvoice 同引，一次挂死
         不再能把任一引擎的合成链锁死。
         """
-        proc = _ensure_worker(self._model_dir, self._device)
-        _BRIDGE.synth_one(proc, text, ref, out_path)
+        proc = _ensure_slot_worker(self._model_dir, self._device, self._slot)
+        _bridge_for(self._slot).synth_one(proc, text, ref, out_path)

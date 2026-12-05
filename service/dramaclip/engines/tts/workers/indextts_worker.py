@@ -12,6 +12,7 @@ CPU 档（单段 100s+）完全不可接受。stderr 只走进度条/警告，�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -49,6 +50,28 @@ def _probe_device(requested: str) -> tuple[str, str]:
     return _probe_impl(requested, stderr_note=True)
 
 
+def _apply_thread_budget() -> None:
+    """按主进程下发的线程预算限住 torch 的线程数（必须在载入模型前设）。
+
+    并行槽位下每个 worker 默认都想吃满全部核：实测 8C/16T 上 2 个 worker 各吃满，
+    单段 RTF 从 15.8 掉到 21.2，整体只快 7%——并行把核分成两半，两边都变慢。
+    预算由主进程按「核数 / 槽位数」算好经环境变量下发（见 indextts2._worker_env）。
+    """
+    raw = os.environ.get("DRAMACLIP_TTS_THREADS", "").strip()
+    if not raw:
+        return
+    try:
+        budget = max(1, int(raw))
+    except ValueError:
+        return
+    import torch  # noqa: PLC0415 - 只在隔离 venv 里存在，延迟到运行时
+
+    torch.set_num_threads(budget)
+    # inter-op 线程池只在启动阶段可设；已经初始化过就保持原样（不影响结果）
+    with contextlib.suppress(RuntimeError):
+        torch.set_num_interop_threads(max(1, min(2, budget)))
+
+
 def main() -> int:
     model_dir = sys.argv[1]
     requested = sys.argv[2] if len(sys.argv) > 2 else "auto"
@@ -66,6 +89,7 @@ def main() -> int:
         proto.flush()
 
     _bootstrap_sys_path()
+    _apply_thread_budget()
     device, probe_reason = _probe_device(requested)
     no_cuda = probe_reason.startswith("torch.cuda.is_available")
     fallback = bool(probe_reason) and requested != "cpu" and not no_cuda

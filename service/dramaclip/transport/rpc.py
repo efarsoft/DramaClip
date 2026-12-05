@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import traceback
 import uuid
 from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from dramaclip.infra.redaction import redact_secrets, redact_sensitive
 from dramaclip.transport.request_models import REQUEST_MODELS
 from dramaclip.transport.result_models import RESULT_MODELS
 
@@ -21,6 +23,9 @@ METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 APP_ERROR_BASE = -32000  # 业务错误段起点（分段见 docs/03-IPC协议规范.md 第 5 节）
+# 服务繁忙：执行池已达到配额，请求**未被执行**即可重试（2026-12-05 A0-5 背压）。
+# 单列在系统级段内靠后位置，避开已用的 -32001/-32002/-32010~-32021。
+SERVICE_BUSY = -32090
 
 Handler = Callable[[dict[str, Any]], Any]
 
@@ -157,14 +162,19 @@ class Router:
             return error_response(request.id, exc.code, exc.message)
         except ValueError as exc:
             # 参数校验错误（各 API 直接 raise ValueError 做入参守卫，如「emotions
-            # 必须是非空子集」「缺少 path」）：面向用户的可操作信息，原文回传。
-            # P1-5 脱敏只针对「意外的内部异常」，不含参数校验。
-            return error_response(request.id, INVALID_PARAMS, str(exc))
+            # 必须是非空子集」「缺少 path」）：保留可操作文案，但擦除可能混入的
+            # 路径、端点与密钥；未知内部异常仍走下面的稳定关联号分支。
+            return error_response(request.id, INVALID_PARAMS, redact_sensitive(str(exc)))
         except Exception:  # 边界兜底：任何异常都转为错误响应而非断连
             # 内部异常（路径/SQL 片段/上游报错）不得原文回传——只给稳定文案 +
-            # 关联号，完整 traceback 留服务端日志（docs/service/00 §异常脱敏）。
+            # 关联号；日志保留完整堆栈，但密钥/令牌必须擦除。
             ref = uuid.uuid4().hex[:8]
-            logger.exception("RPC 内部错误 %s: method=%s", ref, request.method)
+            logger.error(
+                "RPC 内部错误 %s: method=%s\n%s",
+                ref,
+                request.method,
+                redact_secrets(traceback.format_exc()),
+            )
             return error_response(
                 request.id,
                 INTERNAL_ERROR,

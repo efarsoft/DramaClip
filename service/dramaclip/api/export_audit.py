@@ -205,6 +205,10 @@ def _run_silencedetect(output_path: str) -> str:
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=120, creationflags=flags, check=False,
     )
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg 退出码 {result.returncode}")
+    if not result.stderr.strip():
+        raise RuntimeError("ffmpeg silencedetect 输出为空")
     return result.stderr
 
 

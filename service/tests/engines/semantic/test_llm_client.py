@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import urllib.error
 import urllib.request
@@ -203,6 +204,77 @@ def test_no_retry_client_reports_rate_limit_without_waiting(
         llm_client.client_for(_CONFIGURED, retry=False).ping()
     assert calls == [1]
     assert sleeps == [], "没重试却报「重试耗尽」是说谎：文案与行为必须一致"
+
+
+def test_http_error_detail_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "sk-abcdef1234567890"
+    endpoint = "https://example.test/v1"
+    path = r"C:\secret\path"
+
+    def fail(*_a: Any, **_k: Any) -> Any:
+        raise urllib.error.HTTPError(
+            endpoint, 400, "Bad Request", {},
+            io.BytesIO(f"{secret} {endpoint} {path}".encode()),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    with pytest.raises(llm_client.LlmUnavailable) as caught:
+        llm_client.client_for(_CONFIGURED, retry=False).ping()
+    message = str(caught.value)
+    assert secret not in message
+    assert endpoint not in message
+    assert path not in message
+    assert "[REDACTED]" in message
+    assert "[ENDPOINT]" in message
+    assert "[PATH]" in message
+
+
+def test_sse_error_frame_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "sk-abcdef1234567890"
+    endpoint = "https://example.test/v1"
+    path = r"C:\secret\path"
+
+    class _SseErrorReply:
+        def __enter__(self) -> _SseErrorReply:
+            return self
+
+        def __exit__(self, *_exc: object) -> bool:
+            return False
+
+        def __iter__(self) -> Any:
+            payload = {"error": {"message": f"{secret} {endpoint} {path}"}}
+            return iter([f"data: {json.dumps(payload)}\n".encode()])
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_k: _SseErrorReply())
+    with pytest.raises(llm_client.LlmUnavailable) as caught:
+        llm_client.client_for(_CONFIGURED, retry=False).ping()
+    message = str(caught.value)
+    assert secret not in message
+    assert endpoint not in message
+    assert path not in message
+    assert "[REDACTED]" in message
+    assert "[ENDPOINT]" in message
+    assert "[PATH]" in message
+
+
+def test_network_error_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    secret = "sk-abcdef1234567890"
+    endpoint = "https://example.test/v1"
+    path = r"C:\secret\path"
+
+    def fail(*_a: Any, **_k: Any) -> Any:
+        raise urllib.error.URLError(f"Connection refused {secret} {endpoint} {path}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    with pytest.raises(llm_client.LlmUnavailable) as caught:
+        llm_client.client_for(_CONFIGURED, retry=False).ping()
+    message = str(caught.value)
+    assert secret not in message
+    assert endpoint not in message
+    assert path not in message
+    assert "[REDACTED]" in message
+    assert "[ENDPOINT]" in message
+    assert "[PATH]" in message
 
 
 class _EmptyReply:

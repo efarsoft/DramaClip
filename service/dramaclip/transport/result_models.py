@@ -86,6 +86,21 @@ class JobsClearFinishedResult(_WireModel):
     deleted: int
 
 
+class ToolsUsageResult(_WireModel):
+    bytes: int
+    job_dirs: int
+    capacity_bytes: int
+    over_capacity: bool
+
+
+class ToolsCleanupResult(_WireModel):
+    removed: int
+    freed_bytes: int
+    remaining_bytes: int
+    capacity_bytes: int
+    over_capacity: bool
+
+
 class AnalysisEpisodeStatus(_WireModel):
     episode_id: str
     status: str
@@ -453,5 +468,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "settings.update": SettingsUpdateResult,
     "tools.extract_start": JobAcceptedResult,
     "tools.asr_start": JobAcceptedResult,
+    "tools.usage": ToolsUsageResult,
+    "tools.cleanup": ToolsCleanupResult,
     "system.health": HealthResult,
 }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from pydantic import BaseModel, ConfigDict
 
@@ -70,6 +72,54 @@ def test_dispatch_handler_exception_returns_internal_error() -> None:
     import re
 
     assert re.search(r"\b[0-9a-f]{8}\b", message), "关联号缺失"
+
+
+def test_value_error_redacts_paths_endpoints_and_secrets() -> None:
+    secret = "sk-abcdef1234567890"
+    endpoint = "https://example.test/v1"
+    path = r"C:\secret\path"
+
+    def boom(_params: dict[str, object]) -> object:
+        raise ValueError(f"bad input {secret} {endpoint} {path}")
+
+    router = Router()
+    router.register("system.ping", boom)
+    response = router.dispatch(RpcRequest(id=30, method="system.ping"))
+    assert response.error is not None
+    assert response.error.code == INVALID_PARAMS
+    message = response.error.message
+    assert secret not in message
+    assert endpoint not in message
+    assert path not in message
+    assert "[REDACTED]" in message
+    assert "[ENDPOINT]" in message
+    assert "[PATH]" in message
+
+
+def test_internal_error_log_keeps_stack_and_same_ref_without_secret(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret = "sk-abcdef1234567890"
+    endpoint = "https://example.test/v1"
+    path = r"C:\secret\path"
+
+    def boom(_params: dict[str, object]) -> object:
+        raise RuntimeError(f"boom {secret} {endpoint} {path}")
+
+    router = Router()
+    router.register("system.ping", boom)
+    with caplog.at_level("ERROR", logger="dramaclip.transport.rpc"):
+        response = router.dispatch(RpcRequest(id=31, method="system.ping"))
+
+    assert response.error is not None
+    assert response.error.code == INTERNAL_ERROR
+    ref = re.search(r"\b[0-9a-f]{8}\b", response.error.message)
+    assert ref is not None
+    assert ref.group(0) in caplog.text
+    assert "boom" in caplog.text
+    assert endpoint in caplog.text
+    assert path in caplog.text
+    assert secret not in caplog.text
 
 
 def test_dispatch_domain_error_keeps_code() -> None:

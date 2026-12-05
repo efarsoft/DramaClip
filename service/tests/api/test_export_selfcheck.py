@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from dramaclip.api import export as export_api
+from dramaclip.api import export_render as export_render_mod
 from dramaclip.engines.exporter import encoder, selfcheck
 from dramaclip.engines.narration.models import PlanData, TimelineSegment
 from dramaclip.infra import jobs as jobs_mod
@@ -28,6 +29,7 @@ from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import exports as exports_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
+from dramaclip.transport import notify as notify_mod
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import Router, RpcRequest
 from tests.conftest import register_job_executor
@@ -73,6 +75,44 @@ def test_measure_without_freeze_lines_is_true_zero(
     video = tmp_path / "film.mp4"
     video.write_bytes(b"x")
     assert selfcheck.measure_audio_video(video) == (-18.0, 0.0)
+
+
+@pytest.mark.parametrize("failure", ["nonzero", "timeout", "empty"])
+def test_measure_failure_carries_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    video = tmp_path / "film.mp4"
+    video.write_bytes(b"x")
+    if failure == "timeout":
+        def boom(*_a: Any, **_k: Any) -> None:
+            raise subprocess.TimeoutExpired(cmd="ffmpeg", timeout=1)
+        monkeypatch.setattr(selfcheck.subprocess, "run", boom)
+    else:
+        _fake_run(
+            monkeypatch,
+            stderr="boom" if failure == "nonzero" else "",
+            returncode=1 if failure == "nonzero" else 0,
+        )
+    measured = selfcheck.measure_audio_video_result(video)
+    assert measured.mean_volume_db is None and measured.max_freeze_s is None
+    assert measured.reason is not None and len(measured.reason) > 0
+
+
+def test_run_marks_silence_and_freeze_grey_with_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        selfcheck,
+        "measure_audio_video",
+        lambda _v: selfcheck.AudioVideoMeasurement(None, None, "ffmpeg 退出码 1"),
+    )
+    payload = selfcheck.run(
+        tmp_path / "film.mp4", measured_s=3.0, has_audio=True, mode="raw_clip",
+        budget_s=3.0, planned_segments=None,
+    )
+    assert payload["silence"] == {"pass": None, "reason": "ffmpeg 退出码 1"}
+    assert payload["freeze"] == {"pass": None, "reason": "ffmpeg 退出码 1"}
+    assert selfcheck.overall_state(payload) == "partial"
 
 
 def test_measure_failure_is_none_not_verdict(
@@ -551,6 +591,36 @@ def test_completion_hook_writes_passed_report(
     assert payload["narration"]["expected"] == "none" and payload["narration"]["pass"] is True
     assert payload["silence"]["mean_volume_db"] == -20.0
     assert payload["freeze"]["max_freeze_s"] == 0.5
+
+
+def test_completion_hook_marks_silence_grey_and_writes_degraded_note(
+    monkeypatch: pytest.MonkeyPatch, memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    context, export_id, plan_row, plan_data = _seed_render(memory_db, tmp_path)
+    monkeypatch.setattr(export_render_mod, "_probe_silence_quality", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        selfcheck,
+        "measure_audio_video",
+        lambda _v: selfcheck.AudioVideoMeasurement(None, None, "ffmpeg 退出码 1"),
+    )
+    store = jobs_mod.JobStore(memory_db)
+    job_id = store.create("export", ref_id=export_id)
+    context.job_store = store
+    token = notify_mod._JOB_ID.set(job_id)
+    try:
+        _render(monkeypatch, context, export_id, plan_row, plan_data, actual_duration_s=30.0)
+    finally:
+        notify_mod._JOB_ID.reset(token)
+
+    row = exports_repo.get(memory_db, export_id)
+    assert row is not None and row["status"] == exports_repo.STATUS_COMPLETED
+    assert row["selfcheck_state"] == "partial"
+    payload = json.loads(str(row["selfcheck"]))
+    assert payload["silence"] == {"pass": None, "reason": "ffmpeg 退出码 1"}
+    assert any(
+        note["subject"] == "成片静音自检"
+        for note in (row["degraded_notes"] or [])
+    )
 
 
 def test_completion_hook_reports_red_without_blocking(

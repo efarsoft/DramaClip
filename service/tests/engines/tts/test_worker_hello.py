@@ -13,28 +13,37 @@ from dramaclip.engines.tts.engines import indextts2
 
 
 class _FakeStdin:
-    def write(self, _text: str) -> None: ...
+    def __init__(self, proc: _FakeProc) -> None:
+        self._proc = proc
+
+    def write(self, text: str) -> None:
+        request = json.loads(text)
+        self._proc.stdout.append({"id": request["id"], "ok": True})
 
     def flush(self) -> None: ...
 
 
 class _FakeStdout:
-    def __init__(self, lines: list[str]) -> None:
-        self._lines = iter(lines)
+    def __init__(self, lines: list[dict[str, Any]]) -> None:
+        self._lines = [json.dumps(line) + "\n" for line in lines]
+
+    def append(self, line: dict[str, Any]) -> None:
+        self._lines.append(json.dumps(line) + "\n")
 
     def readline(self) -> str:
-        return next(self._lines, "")
+        return self._lines.pop(0) if self._lines else ""
 
 
 class _FakeProc:
-    stdin = _FakeStdin()
     pid = 1
+
+    def __init__(self, lines: list[dict[str, Any]]) -> None:
+        self.stdout = _FakeStdout(lines)
+        self.stdin = _FakeStdin(self)
 
 
 def _proc_with(lines: list[dict[str, Any]]) -> subprocess.Popen[str]:
-    proc = _FakeProc()
-    proc.stdout = _FakeStdout([json.dumps(line) + "\n" for line in lines])  # type: ignore[attr-defined]
-    return proc  # type: ignore[return-value]
+    return _FakeProc(lines)  # type: ignore[return-value]
 
 
 def test_hello_device_is_kept_for_later_instances(
@@ -43,8 +52,6 @@ def test_hello_device_is_kept_for_later_instances(
     proc = _proc_with([
         {"ready": True, "requested": "auto", "device": "cuda",
          "fallback": False, "reason": ""},
-        {"id": "0", "ok": True},
-        {"id": "0", "ok": True},
     ])
     monkeypatch.setattr(indextts2._BRIDGE, "_proc", proc)
     monkeypatch.setattr(indextts2._BRIDGE, "_hello", {})

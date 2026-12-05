@@ -75,4 +75,6 @@ REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "project.scan_episodes": ProjectIdParams,
     "project.ensure_covers": EmptyOpenParams,
     "project.reorder_episodes": ProjectReorderEpisodesParams,
+    "tools.usage": EmptyClosedParams,
+    "tools.cleanup": EmptyClosedParams,
 }

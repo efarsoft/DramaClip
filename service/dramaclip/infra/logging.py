@@ -11,7 +11,16 @@ import logging.handlers
 import sys
 from pathlib import Path
 
+from dramaclip.infra.redaction import redact_secrets
+
 _FORMAT = "%(asctime)s | %(levelname)-7s | %(name)s - %(message)s"
+
+
+class RedactingFormatter(logging.Formatter):
+    """最终格式化后擦除密钥，覆盖消息、参数与异常堆栈。"""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_secrets(super().format(record))
 
 
 def _has_stream_handler(root: logging.Logger) -> bool:
@@ -40,11 +49,11 @@ def setup_file_logging(logs_dir: Path) -> Path | None:
                 backupCount=5,
                 encoding="utf-8",
             )
-            file_handler.setFormatter(logging.Formatter(_FORMAT))
+            file_handler.setFormatter(RedactingFormatter(_FORMAT))
             root.addHandler(file_handler)
         if not _has_stream_handler(root):
             stream_handler = logging.StreamHandler(sys.stdout)
-            stream_handler.setFormatter(logging.Formatter(_FORMAT))
+            stream_handler.setFormatter(RedactingFormatter(_FORMAT))
             root.addHandler(stream_handler)
         root.setLevel(logging.INFO)
         return log_file

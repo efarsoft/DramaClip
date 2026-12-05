@@ -21,26 +21,45 @@ from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis.runtime import AnalysisRuntime
 from dramaclip.engines.tts.engines import indextts2
+from dramaclip.flows import resume as resume_flow
 from dramaclip.infra import config, device_profile, gpu, jobs, metrics, paths, secrets
 from dramaclip.infra import logging as logging_setup
 from dramaclip.infra.model_manager import cuda_runtime, registry
+from dramaclip.infra.single_flight import SingleFlight
 from dramaclip.infra.storage import backup, db
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import exports as exports_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
-from dramaclip.transport.connection import ServiceConnection
+from dramaclip.transport.connection import HandshakeError, ServiceConnection
+from dramaclip.transport.dispatcher import (
+    RpcDispatchBusy,
+    RpcDispatcher,
+    busy_response,
+    execute_request,
+)
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import (
     INTERNAL_ERROR,
     PARSE_ERROR,
     Router,
     RpcRequest,
+    RpcResponse,
     error_response,
 )
 
 _STOP_POLL_SECONDS = 1.0
 
 RPC_WORKERS = 6
+# 执行池配额（2026-12-05 A0-5 背压）：worker + 允许排队深度。
+# ThreadPoolExecutor 默认队列无界：池满时请求静默排队，靠客户端预算超时「自杀」，
+# 用户看到的是「到处 RPC 错误」。显式配额把「排队到超时」换成「立刻回 busy」，
+# busy 是明确的「未执行、可重试」，比无声等待诚实。
+RPC_CAPACITY = RPC_WORKERS + 6
+# 只读小池：2 个工人对「首屏五路 + 5s 轮询」太窄（2026-11-12 实测排队超时）。
+# 单飞（A0-2）与聚合（A0-4）已经把并发面降下来，这里只补 1 个工人消化稳态，
+# 不靠堆线程治排队；超出配额仍走 busy。
+QUERY_WORKERS = 3
+QUERY_CAPACITY = QUERY_WORKERS + 4
 """RPC 执行池线程数（与作业池分开，2026-12-04 立案）。
 
 事故形状：作业（analysis/export/narration/selfcheck 的作业体）与 RPC 分发原先
@@ -109,6 +128,41 @@ def _open_read_db(data_dir: Path) -> sqlite3.Connection:
     conn = db.connect_readonly(paths.db_path(data_dir))
     secrets.attach(conn, data_dir, create=False)
     return conn
+
+
+def _start_thread_watchdog() -> None:
+    """线程看门狗（T1 诊断）：每 60s 把全线程调用栈写入 stderr。
+
+    服务僵死时栈转储直接在客户端日志里可读，不再需要外部调试器附加；线程是
+    daemon，进程退出即随主进程消失，不需要单独的停止信号。
+    """
+
+    def _dump() -> None:
+        import sys as _sys
+        import time as _time
+
+        while True:
+            _time.sleep(60)
+            faulthandler.dump_traceback(file=_sys.stderr)
+            print("[watchdog] --- thread dump above ---", file=_sys.stderr, flush=True)
+
+    threading.Thread(target=_dump, name="thread-watchdog", daemon=True).start()
+
+
+def _auto_resume_exports(context: AppContext, settings: dict[str, str]) -> None:
+    """断点续跑（job 级 checkpoint）：被中断的导出自动回队。
+
+    旁白走内容寻址缓存、已渲片段有 `.sig`，重跑只补没做完的部分；用户自己
+    失败/取消的活不在判据里（见 flows/resume 的判据说明）。
+    """
+    if not config.get_bool(settings, "export.auto_resume"):
+        return
+    summary = resume_flow.resume_interrupted_exports(context)
+    if summary["resumed"] or summary["skipped"]:
+        print(
+            f"[startup] 断点续跑：续跑 {len(summary['resumed'])} 条，"
+            f"跳过 {len(summary['skipped'])} 条"
+        )
 
 
 def _purge_trash(trash_dir: Path, *, keep_days: int) -> None:
@@ -218,6 +272,12 @@ class ServiceApp:
         self._data_dir_env = data_dir_env
         self._stop = threading.Event()
         self._connection: ServiceConnection | None = None
+        # 同键并发合流（A0-2 削峰）：只对 EXPLICIT_LIGHT_QUERIES 里的纯读方法生效。
+        self._singleflight: SingleFlight[RpcResponse] = SingleFlight()
+        # 执行池配额（A0-5 背压）：acquire 失败即 busy，不为排队无限兜底。
+        self._query_slots = threading.BoundedSemaphore(QUERY_CAPACITY)
+        self._rpc_slots = threading.BoundedSemaphore(RPC_CAPACITY)
+        self._dispatcher: RpcDispatcher | None = None
 
     def run(self) -> int:
         data_dir = paths.resolve_data_dir(self._data_dir_env)
@@ -264,7 +324,7 @@ class ServiceApp:
             print(f"[startup] LLM trace 轮转：清理 {llm_pruned} 个超期往返留痕")
         tools_pruned = tools_api.purge_tool_outputs(data_dir)
         if tools_pruned:
-            print(f"[startup] 工具产物轮转：清理 {tools_pruned} 个超期作业目录")
+            print(f"[startup] 工具产物轮转：清理 {tools_pruned} 个超期/超额产物")
         # WAL 定期维护、GPU/模型/运行环境预热统一交给后台线程启动器。
         _start_warmers(data_dir, conn, job_store)
 
@@ -282,20 +342,13 @@ class ServiceApp:
         workers = config.get_int(settings, "hardware.max_parallel_jobs") + 2
         job_executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="job")
         rpc_executor = ThreadPoolExecutor(max_workers=RPC_WORKERS, thread_name_prefix="rpc")
-        query_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="rpc-query")
+        query_executor = ThreadPoolExecutor(
+            max_workers=QUERY_WORKERS, thread_name_prefix="rpc-query"
+        )
 
         # 线程看门狗（T1 诊断）：每 60s 把全线程调用栈写入 stderr——服务僵死时
         # 栈转储直接在客户端日志里可读，不再需要外部调试器附加。
-        _wd_stop = threading.Event()
-
-        def _thread_watchdog() -> None:
-            import sys as _sys
-            while not _wd_stop.wait(60):
-                faulthandler.dump_traceback(file=_sys.stderr)
-                print("[watchdog] --- thread dump above ---", file=_sys.stderr, flush=True)
-
-        _wd_thread = threading.Thread(target=_thread_watchdog, name="thread-watchdog", daemon=True)
-        _wd_thread.start()
+        _start_thread_watchdog()
         context = AppContext(
             conn=conn,
             settings=settings,
@@ -315,18 +368,17 @@ class ServiceApp:
 
         read_context = dataclasses.replace(context, conn=read_conn)
         read_router = build_router(read_context, self._shutdown)
-        # Agent 网关：agent_gateway.enabled=true 时随服务常驻本机端口；settings.update 热生效
-        # 生产链端点（B3-14）注入 router：复用与桌面端同一份 RPC 库函数（契约零漂移）
+        self._dispatcher_for(router, read_router, rpc_executor, query_executor)
+        # Agent 网关：生产链与桌面 IPC 共用同一个 dispatcher/执行池，不另起直通路由。
         gateway = AgentGateway(
             conn,
             trace_dir=llm_trace_dir(context),
-            router_provider=lambda: router,
-            read_router_provider=lambda: read_router,
-            light_query=_is_light_query,
+            dispatcher_provider=lambda: self._dispatcher,
         )
         context.gateway = gateway
         if (state := gateway.sync(settings)) is not None:
             print(f"[agent-gateway] {state}")
+        _auto_resume_exports(context, settings)
         self._install_signal_handlers()
         try:
             self._serve(router, read_router, rpc_executor, query_executor)
@@ -374,6 +426,12 @@ class ServiceApp:
             on_disconnect=self._shutdown,
         )
         self._connection.send(self._hello_payload())
+        try:
+            self._connection.wait_for_hello_ack(PROTOCOL_VERSION, timeout_s=10.0)
+        except HandshakeError as exc:
+            _lm.getLogger("dramaclip.ipc").error("握手失败: %s", exc)
+            self._shutdown()
+            return
         self._connection.start_reader()
 
     def _hello_payload(self) -> dict[str, Any]:
@@ -391,6 +449,26 @@ class ServiceApp:
             self._connection.send(payload)
         except (OSError, ValueError):
             self._shutdown()  # 下行失败视为连接已死，退出由主进程重新拉起
+
+    def _dispatcher_for(
+        self,
+        router: Router,
+        read_router: Router,
+        rpc_executor: ThreadPoolExecutor,
+        query_executor: ThreadPoolExecutor,
+    ) -> RpcDispatcher:
+        if self._dispatcher is None:
+            self._dispatcher = RpcDispatcher(
+                router,
+                read_router,
+                rpc_executor,
+                query_executor,
+                light_query=_is_light_query,
+                query_slots=self._query_slots,
+                rpc_slots=self._rpc_slots,
+                singleflight=self._singleflight,
+            )
+        return self._dispatcher
 
     def _on_message(
         self,
@@ -415,26 +493,31 @@ class ServiceApp:
             # Electron 会因心跳饿死判失联并 kill 本进程（真实事故）。
             self._send(router.dispatch(request).model_dump(exclude_none=True))
             return
-        if _is_light_query(request.method):
-            query_executor.submit(self._dispatch_and_reply, read_router, request)
-        else:
-            # RPC 自己的池：作业池（分钟~小时级）再满也不许把创建项目这类
-            # 毫秒级调用堵到客户端超时。
-            rpc_executor.submit(self._dispatch_and_reply, router, request)
+        dispatcher = self._dispatcher_for(router, read_router, rpc_executor, query_executor)
+        try:
+            dispatcher.submit(request, self._deliver)
+        except RpcDispatchBusy as exc:
+            self._send(busy_response(request, exc))
 
-    def _dispatch_and_reply(self, router: Router, request: RpcRequest) -> None:
-        import time as _time
+    def _dispatch_and_reply(
+        self,
+        router: Router,
+        request: RpcRequest,
+        submitted_at: float | None = None,
+        slots: threading.BoundedSemaphore | None = None,
+    ) -> None:
+        """兼容既有测试/诊断入口；生产 IPC 走 ``RpcDispatcher.submit``。"""
+        response = execute_request(
+            router,
+            request,
+            light_query=_is_light_query,
+            singleflight=self._singleflight,
+            slots=slots,
+            submitted_at=submitted_at,
+        )
+        self._deliver(response)
 
-        start = _time.monotonic()
-        response = router.dispatch(request)
-        elapsed = _time.monotonic() - start
-        if elapsed > 5.0:
-            import logging as _logging
-
-            _logging.getLogger("dramaclip.ipc").warning(
-                "慢查询 %.1fs: %s（读连接已分离，此处 >5s 说明查询本身重或 DB 大）",
-                elapsed, request.method,
-            )
+    def _deliver(self, response: RpcResponse) -> None:
         connection = self._connection
         if connection is None:
             return
@@ -446,7 +529,7 @@ class ServiceApp:
         except ValueError:
             self._send(
                 error_response(
-                    request.id,
+                    response.id,
                     INTERNAL_ERROR,
                     "响应超过 16MB 传输上限，请缩小查询范围（如按集分页）后重试",
                 ).model_dump(exclude_none=True)

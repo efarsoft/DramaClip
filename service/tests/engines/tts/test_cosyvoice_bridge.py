@@ -119,7 +119,11 @@ def test_failure_reply_raises_with_worker_error(
     proc = _FakeProc()
     monkeypatch.setattr(mod, "runtime_ready", lambda: True)
     monkeypatch.setattr(mod, "_ensure_worker", lambda _d, _device="auto": proc)
-    proc.replies.append(json.dumps({"ok": False, "error": "boom"}))
+
+    def fail_with_request_id(job: dict[str, Any]) -> None:
+        proc.replies.append(json.dumps({"id": job["id"], "ok": False, "error": "boom"}))
+
+    monkeypatch.setattr(proc, "handle", fail_with_request_id)
 
     with pytest.raises(RuntimeError, match="boom"):
         CosyVoiceEngine(tmp_path)._synth_one("x", "r.wav", tmp_path / "x.wav")
@@ -161,6 +165,89 @@ def test_worker_respawn_resets_hello_state(
     assert fresh.replies == [], "新进程的就绪行被重新读过（不是沿用旧进程状态）"
     assert len(fresh.jobs) == 1
     assert dead not in mod._BRIDGE._hello, "旧进程的就绪行随进程一起作废"
+
+
+class _HungProc:
+    """readline 阻塞到看门狗杀进程；poll 恒 None，逼桥立即作废状态。"""
+
+    def __init__(self) -> None:
+        self.killed = threading.Event()
+        self.stdin = io.StringIO()
+        self.stdout = self
+
+    def readline(self) -> str:
+        self.killed.wait(timeout=10)
+        return ""
+
+    def kill(self) -> None:
+        self.killed.set()
+
+    def poll(self) -> None:
+        return None
+
+    def terminate(self) -> None:
+        self.killed.set()
+
+
+@pytest.mark.parametrize("ready_consumed", [False, True])
+def test_watchdog_timeout_clears_state_unlocks_and_respawns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ready_consumed: bool,
+) -> None:
+    hung = _HungProc()
+    monkeypatch.setattr(mod, "runtime_ready", lambda: True)
+    monkeypatch.setattr(mod, "_ensure_worker", lambda _d, _device="auto": hung)
+    monkeypatch.setattr(mod._BRIDGE, "_proc", hung)
+    monkeypatch.setattr(mod._BRIDGE, "_proc_device", "auto")
+    monkeypatch.setattr(mod._BRIDGE, "_hello", {})
+    monkeypatch.setattr(mod._BRIDGE, "_launch_timeout_s", 0.05)
+    monkeypatch.setattr(mod._BRIDGE, "_synth_timeout_s", 0.05)
+    if ready_consumed:
+        monkeypatch.setattr(
+            mod._BRIDGE,
+            "_hello",
+            {hung: {"ready": True, "device": "cpu"}},
+        )
+
+    with pytest.raises(RuntimeError, match="看门狗"):
+        CosyVoiceEngine(tmp_path)._synth_one("x", "r.wav", tmp_path / "x.wav")
+
+    assert hung.killed.is_set()
+    assert mod._BRIDGE.current_proc() is None, "超时后桥不得继续引用已杀进程"
+    assert mod._BRIDGE._hello == {}, "旧进程就绪记账必须随超时作废"
+    assert mod._BRIDGE._io_lock.acquire(blocking=False), "超时后 IO 锁必须已释放"
+    mod._BRIDGE._io_lock.release()
+
+    fresh = _FakeProc()
+
+    def fake_popen(*_args: Any, **_kwargs: Any) -> _FakeProc:
+        return fresh
+
+    fake_subprocess = SimpleNamespace(
+        Popen=fake_popen, PIPE=subprocess.PIPE, CREATE_NO_WINDOW=0
+    )
+    monkeypatch.setattr(local_bridge, "subprocess", fake_subprocess)
+
+    proc = mod._BRIDGE.ensure(tmp_path, "auto")
+    assert proc is fresh, "下一次 ensure 必须重新拉起 worker"
+    mod._BRIDGE.synth_one(proc, "x", "r.wav", tmp_path / "fresh.wav")
+    assert len(fresh.jobs) == 1
+
+
+def test_reply_with_wrong_id_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc = _FakeProc()
+    proc.replies.append(json.dumps({"id": "stale", "ok": False, "error": "旧应答"}))
+    monkeypatch.setattr(mod, "runtime_ready", lambda: True)
+    monkeypatch.setattr(mod, "_ensure_worker", lambda _d, _device="auto": proc)
+
+    CosyVoiceEngine(tmp_path)._synth_one("x", "r.wav", tmp_path / "x.wav")
+
+    assert len(proc.jobs) == 1
+    assert proc.jobs[0]["id"] != "0", "每次请求必须带独立 id"
+    assert proc.replies == [], "异 id 残留应答被跳过，正确应答被消费"
 
 
 def test_long_text_is_split_into_clone_budget_and_concatenated(

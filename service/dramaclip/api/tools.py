@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import re
 import shutil
@@ -27,6 +26,8 @@ from dramaclip.engines.analysis.pipeline import extract_audio
 from dramaclip.engines.narration import scriptwriter
 from dramaclip.engines.subtitle.srt import SrtCue, format_srt
 from dramaclip.engines.tts import factory
+from dramaclip.engines.tts.cache_identity import tools_key
+from dramaclip.infra.atomic_file import atomic_write_json, atomic_write_text
 from dramaclip.infra.ffmpeg import runner
 from dramaclip.transport.rpc import Router, RpcDomainError
 
@@ -34,6 +35,10 @@ _ERR_BAD_PARAM = -32002
 _TOOL_ROOT = "tools"
 _EXTRACT_JOB_TYPE = "tools_extract"
 _ASR_JOB_TYPE = "tools_asr"
+_TOOL_JOB_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_TOOL_KEEP_DAYS = 14
+_TOOL_MAX_JOBS = 200
+_TOOL_CAPACITY_BYTES = 2 * 1024**3
 
 # 纯音频后缀（命中走纯 ASR、跳过 OCR）；其余按视频处理（OCR + ASR 融合）
 _AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
@@ -49,6 +54,13 @@ def register(router: Router, context: AppContext) -> None:
     router.register("tools.asr_start", lambda params: asr_start(context, params))
     router.register("tools.rewrite", lambda params: rewrite(context, params))
     router.register("tools.tts", lambda params: tts(context, params))
+    router.register("tools.usage", lambda _params: tool_output_usage(context.data_dir))
+    router.register(
+        "tools.cleanup",
+        lambda _params: cleanup_tool_outputs(
+            context.data_dir, protected_job_ids=set(context.cancel_events)
+        ),
+    )
 
 
 def _tool_dir(context: AppContext, job_id: str) -> Path:
@@ -144,8 +156,8 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
 
         text = "\n".join(segment.text.strip() for segment in lines if segment.text.strip())
         srt = format_srt([SrtCue(segment.start, segment.end, segment.text) for segment in lines])
-        (out_dir / "copy.txt").write_text(text + "\n", encoding="utf-8")
-        (out_dir / "copy.srt").write_text(srt, encoding="utf-8")
+        atomic_write_text(out_dir / "copy.txt", text + "\n", encoding="utf-8")
+        atomic_write_text(out_dir / "copy.srt", srt, encoding="utf-8")
         meta = {
             "video_path": str(media_path),
             "txt_path": str(out_dir / "copy.txt"),
@@ -155,9 +167,7 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
             "duration_s": round(duration, 2),
             "lines": len(lines),
         }
-        (out_dir / "meta.json").write_text(
-            json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8"
-        )
+        atomic_write_json(out_dir / "meta.json", meta, ensure_ascii=False, indent=1)
         context.notifier.progress(job_id, 100, "提取完成")
         context.job_store.mark_completed(job_id)
     except Exception as exc:
@@ -322,11 +332,7 @@ def _content_key(
     api_key: str = "",
     base_url: str = "",
 ) -> str:
-    digest = hashlib.sha1(
-        f"{engine}|{voice}|{text}|{device}|{model}|{api_key}|{base_url}".encode(),
-        usedforsecurity=False,
-    ).hexdigest()[:12]
-    return f"tools-tts-{engine}-{digest}"
+    return tools_key(engine, voice, text, device, model, api_key, base_url)
 
 
 def _media_duration_s(path: Path) -> float:
@@ -335,26 +341,148 @@ def _media_duration_s(path: Path) -> float:
     return tts_base.audio_duration_s(path)
 
 
-def purge_tool_outputs(data_dir: Path, *, keep_days: int = 14) -> int:
-    """工具产物轮转（P2-4）：<data>/tools/<job_id>/ 按 mtime 清理。
+def _path_bytes(path: Path) -> int:
+    try:
+        if path.is_file():
+            return path.stat().st_size
+        return sum(child.stat().st_size for child in path.rglob("*") if child.is_file())
+    except OSError:
+        return 0
 
-    每次文案提取落一份 wav + 文本 + OCR 帧目录，长跑后磁盘单调涨满——
-    与成片回收站同一纪律：过期整目录删，删不动（占用中）静默留给下轮。
-    返回本次删除的作业目录数。
-    """
+
+def _tool_job_dirs(root: Path) -> list[Path]:
+    try:
+        return [
+            entry
+            for entry in root.iterdir()
+            if entry.is_dir()
+            and not entry.is_symlink()
+            and _TOOL_JOB_ID_RE.fullmatch(entry.name) is not None
+        ]
+    except OSError:
+        return []
+
+
+def _tts_files(root: Path) -> list[Path]:
+    cache = root / "tts"
+    try:
+        return [entry for entry in cache.iterdir() if entry.is_file() and not entry.is_symlink()]
+    except OSError:
+        return []
+
+
+def _safe_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def tool_output_usage(data_dir: Path) -> dict[str, Any]:
+    """工具产物用量；明确排除 llama.cpp 运行时与未知目录。"""
+    root = data_dir / _TOOL_ROOT
+    job_dirs = _tool_job_dirs(root)
+    files = _tts_files(root)
+    total = sum(_path_bytes(path) for path in [*job_dirs, *files])
+    return {
+        "bytes": total,
+        "job_dirs": len(job_dirs),
+        "capacity_bytes": _TOOL_CAPACITY_BYTES,
+        "over_capacity": total > _TOOL_CAPACITY_BYTES,
+    }
+
+
+def _remove_tool_dir(path: Path) -> bool:
+    try:
+        shutil.rmtree(path)
+        return not path.exists()
+    except OSError:
+        return False
+
+
+def cleanup_tool_outputs(
+    data_dir: Path,
+    *,
+    keep_days: int = _TOOL_KEEP_DAYS,
+    max_jobs: int = _TOOL_MAX_JOBS,
+    max_bytes: int = _TOOL_CAPACITY_BYTES,
+    protected_job_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    """按保留期/条数/大小清理工具产物；绝不碰 llama.cpp 或在跑作业。"""
     import time
 
     root = data_dir / _TOOL_ROOT
     if not root.is_dir():
-        return 0
+        return {
+            "removed": 0,
+            "freed_bytes": 0,
+            "remaining_bytes": 0,
+            "capacity_bytes": max_bytes,
+            "over_capacity": False,
+        }
+    protected = protected_job_ids or set()
     cutoff = time.time() - keep_days * 86400
-    removed = 0
-    for entry in root.iterdir():
+    candidates: list[tuple[Path, float, int]] = []
+    for path in _tool_job_dirs(root):
+        if path.name in protected:
+            continue
         try:
-            if entry.is_dir() and entry.stat().st_mtime < cutoff:
-                shutil.rmtree(entry, ignore_errors=True)
-                if not entry.exists():
-                    removed += 1
+            mtime = path.stat().st_mtime
         except OSError:
-            continue  # 单目录失败不挡其余
-    return removed
+            continue
+        candidates.append((path, mtime, _path_bytes(path)))
+    candidates.sort(key=lambda item: item[1])
+
+    removed = 0
+    freed = 0
+    remaining: list[tuple[Path, float, int]] = []
+    for path, mtime, size in candidates:
+        if mtime < cutoff and _remove_tool_dir(path):
+            removed += 1
+            freed += size
+        else:
+            remaining.append((path, mtime, size))
+
+    for path, _mtime, size in remaining[: max(0, len(remaining) - max_jobs)]:
+        if _remove_tool_dir(path):
+            removed += 1
+            freed += size
+    remaining = remaining[max(0, len(remaining) - max_jobs) :]
+
+    total = tool_output_usage(data_dir)["bytes"]
+    for path, _mtime, size in remaining:
+        if total <= max_bytes:
+            break
+        if _remove_tool_dir(path):
+            removed += 1
+            freed += size
+            total -= size
+
+    tts = sorted(_tts_files(root), key=_safe_mtime)
+    for path in tts:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        if stat.st_mtime >= cutoff and total <= max_bytes:
+            break
+        try:
+            path.unlink()
+            removed += 1
+            freed += stat.st_size
+            total -= stat.st_size
+        except OSError:
+            continue
+    usage = tool_output_usage(data_dir)
+    return {
+        "removed": removed,
+        "freed_bytes": freed,
+        "remaining_bytes": usage["bytes"],
+        "capacity_bytes": max_bytes,
+        "over_capacity": usage["bytes"] > max_bytes,
+    }
+
+
+def purge_tool_outputs(data_dir: Path, *, keep_days: int = _TOOL_KEEP_DAYS) -> int:
+    """启动期兼容入口：返回本次清理的产物数量。"""
+    return int(cleanup_tool_outputs(data_dir, keep_days=keep_days)["removed"])

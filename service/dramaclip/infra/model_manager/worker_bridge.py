@@ -8,6 +8,7 @@ fd 1 换 stderr 保 JSON 通道、ready 行、{"id","ok",...} 应答）。
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -26,6 +27,42 @@ _REQUEST_TIMEOUT_S = 900.0
 
 _ACTIVE_WORKERS: list[VenvWorker] = []
 _ACTIVE_LOCK = threading.Lock()
+
+
+class WorkerWatchdogTimeout(RuntimeError):
+    """worker 在读 ready/应答时挂死，已被共享看门狗杀死。"""
+
+    def __init__(self, timeout_s: float, what: str, label: str) -> None:
+        super().__init__(
+            f"{label} worker {what}超时/无应答"
+            f"（{timeout_s:.0f}s 看门狗已杀进程，消费方可重建）"
+        )
+
+
+def readline_with_watchdog(
+    proc: subprocess.Popen[str], timeout_s: float, what: str, label: str
+) -> str:
+    """所有 venv worker 共用的行读取：超时杀进程，让阻塞 readline 以 EOF 返回。"""
+    timed_out = threading.Event()
+
+    def _kill() -> None:
+        timed_out.set()
+        # 进程恰好先行退出时，readline 仍会以 EOF 返回
+        with contextlib.suppress(OSError):
+            proc.kill()
+
+    timer = threading.Timer(timeout_s, _kill)
+    timer.daemon = True
+    timer.start()
+    try:
+        stdout = proc.stdout
+        assert stdout is not None
+        line = stdout.readline()
+    finally:
+        timer.cancel()
+    if timed_out.is_set():
+        raise WorkerWatchdogTimeout(timeout_s, what, label)
+    return line
 
 
 class VenvWorker:
@@ -88,24 +125,13 @@ class VenvWorker:
         """
         proc = self._proc
         assert proc is not None and proc.stdout is not None
-        timed_out = threading.Event()
-
-        def _kill() -> None:
-            timed_out.set()
-            proc.kill()  # 阻塞中的 readline 以 EOF 返回，request() 的锁不永久持有
-
-        timer = threading.Timer(timeout_s, _kill)
-        timer.daemon = True
-        timer.start()
         try:
-            line = proc.stdout.readline()
-        finally:
-            timer.cancel()
-        if timed_out.is_set():
+            line = readline_with_watchdog(proc, timeout_s, "应答", "venv")
+        except WorkerWatchdogTimeout as exc:
             raise RuntimeError(
                 f"worker 应答超时（意外退出：{timeout_s:.0f}s 看门狗已杀进程，"
                 "消费方可就地重生重试）"
-            )
+            ) from exc
         if not line:
             return None
         try:
@@ -150,6 +176,13 @@ def register_venv_worker(worker: VenvWorker) -> None:
     """把调用方自管的 VenvWorker 入退出回收注册表（自管 start 时序的消费者用）。"""
     with _ACTIVE_LOCK:
         _ACTIVE_WORKERS.append(worker)
+
+
+def unregister_venv_worker(worker: VenvWorker) -> None:
+    """引擎显式退役后移出退出注册表；幂等，不影响全局 shutdown。"""
+    with _ACTIVE_LOCK:
+        if worker in _ACTIVE_WORKERS:
+            _ACTIVE_WORKERS.remove(worker)
 
 
 def spawn_venv_worker(worker_src: Path, config: dict[str, Any]) -> VenvWorker:

@@ -19,7 +19,7 @@ import re
 import subprocess  # noqa: S404 - 参数为受控列表
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from dramaclip.engines.analysis import subtitle_ocr
 from dramaclip.engines.exporter import film_assembly, loudness
@@ -64,9 +64,33 @@ _NARRATION_FLOOR = {"one": 1, "many": 2}
 _SEGMENT_PROTECT_SLACK_S = 0.45
 
 
-def measure_audio_video(
+class AudioVideoMeasurement(tuple[float | None, float | None]):
+    """两项测量值 + 失败原因；保持二元组解包/相等兼容。"""
+
+    reason: str | None
+
+    @property
+    def mean_volume_db(self) -> float | None:
+        return self[0]
+
+    @property
+    def max_freeze_s(self) -> float | None:
+        return self[1]
+
+    def __new__(
+        cls,
+        mean_volume_db: float | None,
+        max_freeze_s: float | None,
+        reason: str | None = None,
+    ) -> Self:
+        instance = super().__new__(cls, (mean_volume_db, max_freeze_s))
+        instance.reason = reason
+        return instance
+
+
+def measure_audio_video_result(
     video: Path, *, timeout_s: float = 900.0
-) -> tuple[float | None, float | None]:
+) -> AudioVideoMeasurement:
     """一遍解码测 (mean_volume_db, max_freeze_s)；量不到的那项为 None。
 
     与 verify_modes 的两条单项命令参数逐字一致，只是合进同一遍（volumedetect
@@ -102,15 +126,26 @@ def measure_audio_video(
             timeout=timeout_s,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return None, None
+    except OSError as exc:
+        return AudioVideoMeasurement(None, None, f"ffmpeg 启动失败: {exc}")
+    except subprocess.TimeoutExpired:
+        return AudioVideoMeasurement(None, None, f"ffmpeg 测量超时（{timeout_s:g}s）")
     if completed.returncode != 0:
-        return None, None
+        return AudioVideoMeasurement(None, None, f"ffmpeg 退出码 {completed.returncode}")
+    if not completed.stderr.strip():
+        return AudioVideoMeasurement(None, None, "ffmpeg 测量输出为空")
     mean_match = _MEAN_VOLUME_RE.search(completed.stderr)
     mean_volume_db = float(mean_match.group(1)) if mean_match is not None else None
     freezes = [float(value) for value in _FREEZE_DURATION_RE.findall(completed.stderr)]
     # 命令成功而没有任何 freeze_duration 行 = 真的没测出静止段，是 0.0 不是缺测
-    return mean_volume_db, max(freezes, default=0.0)
+    return AudioVideoMeasurement(mean_volume_db, max(freezes, default=0.0))
+
+
+def measure_audio_video(
+    video: Path, *, timeout_s: float = 900.0
+) -> AudioVideoMeasurement:
+    """旧二元组入口；返回值仍是可解包/可比较的二元组，并额外携带 reason。"""
+    return measure_audio_video_result(video, timeout_s=timeout_s)
 
 
 def check_duration(
@@ -158,19 +193,21 @@ def check_narration(has_audio: bool, mode: str, planned_segments: int | None) ->
     }
 
 
-def check_silence(mean_volume_db: float | None, has_audio: bool) -> dict[str, Any]:
+def check_silence(
+    mean_volume_db: float | None, has_audio: bool, *, reason: str | None = None
+) -> dict[str, Any]:
     """无静音段：整片 mean_volume ≥ -70dB。无音轨 = 整片皆静音，直接红（这不是缺测）。"""
     if not has_audio:
         return {"pass": False, "reason": "无音轨"}
     if mean_volume_db is None:
-        return {"pass": None}
+        return {"pass": None, "reason": reason or "响度量不到"}
     return {"pass": mean_volume_db >= MIN_MEAN_VOLUME_DB, "mean_volume_db": mean_volume_db}
 
 
-def check_freeze(max_freeze_s: float | None) -> dict[str, Any]:
+def check_freeze(max_freeze_s: float | None, *, reason: str | None = None) -> dict[str, Any]:
     """无长冻结帧：最长静止段 < 2.0s（verify_modes 用 >= 判红，此处取其反面）。"""
     if max_freeze_s is None:
-        return {"pass": None}
+        return {"pass": None, "reason": reason or "画面量不到"}
     return {"pass": max_freeze_s < MAX_FREEZE_S, "max_freeze_s": max_freeze_s}
 
 
@@ -685,7 +722,9 @@ def run(
     v4 增 `dedup_jitter` 如实记录（2026-11-18 业主裁决）：逐片段微扰动默认关、
     显式开关——成片做过没做过扰动，发布清单里可自证。
     """
-    mean_volume_db, max_freeze_s = measure_audio_video(video)
+    measured = measure_audio_video(video)
+    mean_volume_db, max_freeze_s = measured
+    measurement_reason = getattr(measured, "reason", None)
     opening_mean_db = measure_opening_audio(video)
     measured_caption: tuple[float, float] | None = None
     probe_rows: list[tuple[float, subtitle_ocr.FrameResult]] | None = None
@@ -704,8 +743,8 @@ def run(
             measured_s, budget_s, segment_count=segment_count
         ),
         "narration": check_narration(has_audio, mode, planned_segments),
-        "silence": check_silence(mean_volume_db, has_audio),
-        "freeze": check_freeze(max_freeze_s),
+        "silence": check_silence(mean_volume_db, has_audio, reason=measurement_reason),
+        "freeze": check_freeze(max_freeze_s, reason=measurement_reason),
         "caption_placement": check_caption_placement(measured_caption, caption_band),
         "caption_residue": check_caption_residue(probe_rows, caption_band),
         "safe_zone": check_safe_zone(caption_band),

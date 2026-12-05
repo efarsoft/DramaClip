@@ -22,6 +22,7 @@ import pytest
 
 from dramaclip.api import export as export_api
 from dramaclip.api import export_audit
+from dramaclip.api import export_render as export_render_mod
 from dramaclip.engines.exporter import encoder
 from dramaclip.engines.narration.models import PlanData, TimelineSegment
 from dramaclip.infra.ffmpeg import probe as probe_mod
@@ -105,6 +106,9 @@ def _render(
         )
 
     monkeypatch.setattr(export_api.probe, "probe", _fake_probe)
+    # 本用例只验时长审计；静默扫描与四项自检单独故障注入，避免假影片触发真实 ffmpeg。
+    monkeypatch.setattr(export_render_mod, "_probe_silence_quality", lambda *_a, **_k: None)
+    monkeypatch.setattr(export_api, "_selfcheck_one", lambda *_a, **_k: True)
     return export_api.render_export(
         context,  # type: ignore[arg-type]
         export_api.ExportRun(
@@ -208,6 +212,34 @@ def test_silence_quality_flags_opening_tail_and_dead_gaps() -> None:
         SimpleNamespace(notifier=Notifier(quiet.append)), [(30.0, 33.0)], 60.0
     )
     assert quiet == [], "3s 静默够不着死气门槛（≥5s），不该吵"
+
+
+@pytest.mark.parametrize("failure", ["nonzero", "timeout", "empty"])
+def test_silence_probe_failure_is_visible(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    import subprocess
+
+    def _fake_probe(_path: Path) -> probe_mod.MediaInfo:
+        return probe_mod.MediaInfo(
+            duration_s=60.0, width=1080, height=1920, fps=30.0, has_audio=True
+        )
+
+    def _fake_run(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(cmd="ffmpeg", timeout=120)
+        if failure == "nonzero":
+            return subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="boom")
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(probe_mod, "probe", _fake_probe)
+    monkeypatch.setattr(export_audit.subprocess, "run", _fake_run)
+    sent: list[dict[str, Any]] = []
+    export_audit._probe_silence_quality(  # noqa: SLF001
+        SimpleNamespace(notifier=Notifier(sent.append)), "x.mp4", "full_narration"
+    )
+    notes = [str(m["params"]["message"]) for m in sent if m["method"] == "log.append"]
+    assert any("静默体检未落地" in note and "三判定全部缺账" in note for note in notes), notes
 
 
 def test_silence_quality_skips_no_tts_and_never_raises(

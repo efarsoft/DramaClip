@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import sys
@@ -16,6 +17,31 @@ _CONNECT_TIMEOUT_S = 10.0
 
 MessageHandler = Callable[[dict[str, Any]], None]
 DisconnectHandler = Callable[[], None]
+
+
+class HandshakeError(RuntimeError):
+    """握手未通过：连接不得进入业务读取。"""
+
+
+def validate_hello_ack(payload: Any, expected_protocol_version: int) -> dict[str, Any]:
+    """校验桌面端确认帧；版本/类型/字段不合格即 fail-closed。"""
+    if not isinstance(payload, dict):
+        raise HandshakeError("hello-ack 必须是 JSON 对象")
+    if payload.get("type") == "hello-error":
+        raise HandshakeError(f"桌面端拒绝握手: {payload.get('reason') or '未知原因'}")
+    if payload.get("type") != "hello-ack":
+        raise HandshakeError("期望 hello-ack")
+    app_version = payload.get("app_version")
+    protocol_version = payload.get("protocol_version")
+    if not isinstance(app_version, str) or not app_version.strip():
+        raise HandshakeError("hello-ack.app_version 必须是非空字符串")
+    if type(protocol_version) is not int:
+        raise HandshakeError("hello-ack.protocol_version 必须是整数")
+    if protocol_version != expected_protocol_version:
+        raise HandshakeError(
+            f"协议版本不匹配：桌面={protocol_version}，服务期望={expected_protocol_version}"
+        )
+    return {"app_version": app_version, "protocol_version": protocol_version}
 
 
 def parse_address(address: str) -> tuple[str, int]:
@@ -80,6 +106,31 @@ class ServiceConnection:
 
     def start_reader(self) -> None:
         threading.Thread(target=self._read_loop, name="ipc-reader", daemon=True).start()
+
+    def wait_for_hello_ack(
+        self, expected_protocol_version: int, *, timeout_s: float = 10.0
+    ) -> dict[str, Any]:
+        """读取并校验唯一确认帧；成功前调用方不得启动业务 reader。"""
+        try:
+            self._sock.settimeout(timeout_s)
+        except OSError as exc:
+            raise HandshakeError(f"设置握手超时失败: {exc}") from exc
+        try:
+            line = self._reader.readline(MAX_LINE_BYTES + 1)
+            if not line:
+                raise HandshakeError("握手确认前连接断开")
+            if len(line) > MAX_LINE_BYTES or not line.endswith(b"\n"):
+                raise HandshakeError("hello-ack 行超长或不完整")
+            try:
+                payload = json.loads(line)
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise HandshakeError("hello-ack 不是合法 JSON") from exc
+            return validate_hello_ack(payload, expected_protocol_version)
+        except (OSError, TimeoutError) as exc:
+            raise HandshakeError(f"等待 hello-ack 超时或连接失败: {exc}") from exc
+        finally:
+            with contextlib.suppress(OSError):
+                self._sock.settimeout(None)
 
     def send(self, payload: dict[str, Any]) -> None:
         """发送一行 JSON。写锁保证行原子性；超限消息直接抛错。"""
