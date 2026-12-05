@@ -596,8 +596,19 @@ def _status_uncached(data_dir: Path) -> dict[str, Any]:
         }
 
 
+def _status_snapshot(key: str) -> Path:
+    """落盘位置：<data>/runtime-cache/tts_runtime_status.json。
+
+    重启后第一次查先回盘上旧值、后台再探——否则首屏等一次 20~115s 的子进程探测，
+    三个只读工人被等结果的调用方占死，项目列表只能排队吃 -32090（2026-12-05 实锤）。
+    """
+    return Path(key) / "runtime-cache" / "tts_runtime_status.json"
+
+
 _status_cache: StaleWhileRevalidate[dict[str, Any]] = StaleWhileRevalidate(
-    lambda key: _status_uncached(Path(key)), ttl_s=_STATUS_TTL_S
+    lambda key: _status_uncached(Path(key)),
+    ttl_s=_STATUS_TTL_S,
+    snapshot_path=_status_snapshot,
 )
 
 

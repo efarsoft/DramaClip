@@ -28,6 +28,7 @@ WRITE_OR_HEAVY = frozenset(
         "analysis.prescreen",
         "analysis.update_asr",
         "analysis.speaker_mapping",
+        "analysis.rebuild_speakers",
         "analysis.resync_semantic",
         "analysis.start",
         "analysis.cancel",
@@ -46,6 +47,11 @@ WRITE_OR_HEAVY = frozenset(
         "export.selfcheck",
         "export.set_publish_data",
         "export.import_settlement_csv",
+        # 探测型：起子进程 import torch/funasr（冷启动 20~115s，2026-12-05 实测）。
+        # 留在只读小池会把 3 个工人全占死，project.list 跟着排队吃 -32090。
+        "models.list",
+        "models.indextts_status",
+        "models.local_runtime_status",
         "models.install_runtime",
         "models.install_local_runtime",
         "models.install_indextts",
@@ -94,7 +100,6 @@ def _protocol_names() -> set[str]:
 
 
 def test_job_and_status_queries_are_light() -> None:
-    assert _is_light_query("models.list")
     assert _is_light_query("models.runtime_status")
     assert _is_light_query("jobs.list")
     assert _is_light_query("jobs.get")
@@ -121,6 +126,13 @@ def test_write_methods_never_route_to_read_lane() -> None:
         "narration.plan_variants",
     ):
         assert not _is_light_query(method), f"{method} 是写/长任务，不能走只读小池"
+
+
+def test_probe_queries_stay_out_of_read_lane() -> None:
+    """探测型查询（子进程/扫盘）不进只读小池：2026-12-05 项目列表被它饿死。"""
+    assert not _is_light_query("models.list")
+    assert not _is_light_query("models.local_runtime_status")
+    assert not _is_light_query("models.indextts_status")
 
 
 def test_long_running_calls_stay_in_work_pool() -> None:
