@@ -52,7 +52,12 @@ _NOT_NAMES = frozenset(
 )
 
 
-def align(rows: list[dict[str, Any]], *, threshold: float = DEFAULT_THRESHOLD) -> list[int]:
+def align(
+    rows: list[dict[str, Any]],
+    *,
+    threshold: float = DEFAULT_THRESHOLD,
+    merge_across_episodes: bool = True,
+) -> list[int]:
     """把每集每个角色标签归到跨集的人：返回与输入等长的「人物序号」列表。
 
     rows 需含 `centroid`（归一化与否均可）、`seconds`、`episode_number`、`label`。
@@ -76,7 +81,7 @@ def align(rows: list[dict[str, Any]], *, threshold: float = DEFAULT_THRESHOLD) -
         vector = _unit(row["centroid"])
         weight = max(float(row.get("seconds", 1.0)), 1e-3)
         best, best_score = -1, -1.0
-        if _trustworthy(row):
+        if merge_across_episodes and _trustworthy(row):
             for person, centroid in enumerate(persons):
                 if not trustworthy[person]:
                     continue
@@ -189,21 +194,67 @@ def person_names(rows: list[dict[str, Any]], persons: list[int]) -> dict[int, st
     return out
 
 
-def mapping_of(
-    rows: list[dict[str, Any]], *, threshold: float = DEFAULT_THRESHOLD
-) -> dict[str, str]:
-    """设置键 `speaker.mapping` 的自动部分：`{"9|角色A": "石头", "1|角色A": "角色1"}`。
+def mapping_of(rows: list[dict[str, Any]]) -> dict[str, str]:
+    """设置键 `speaker.mapping` 的自动部分：只写**本集台词里有自报证据**的人。
 
-    键带集号是必须的——集内标签跨集不可比；老的无集号键仍保留给人工覆盖用
-    （消费端先查带集号的键，查不到再回落到裸标签）。
+    键带集号是必须的（集内标签跨集不可比）；没证据的行不写键——界面保持「角色A」，
+    比硬塞一个「角色7」干净。名字本身要全剧够硬（strong_names），避免一句「我看看」
+    就把人叫成「看看」。
     """
-    persons = align(rows, threshold=threshold)
-    names = person_names(rows, persons)
+    strong = strong_names(rows)
     out: dict[str, str] = {}
-    for row, person in zip(rows, persons, strict=True):
-        key = f"{int(row['episode_number'])}|{row['label']}"
-        out[key] = names.get(person) or f"角色{person + 1}"
+    for row in rows:
+        for name in self_names([str(text) for text in row.get("texts", ())]):
+            if name in strong:
+                out[f"{int(row['episode_number'])}|{row['label']}"] = name
+                break
     return out
+
+
+def self_names(texts: list[str]) -> list[str]:
+    """这一批台词里「我自己说的名字」，按出现次数降序（确定性顺序）。"""
+    hits: dict[str, int] = {}
+    for text in texts:
+        for pattern in _SELF_ID:
+            for match in pattern.finditer(text):
+                candidate = match.group(1)
+                if candidate not in _NOT_NAMES:
+                    hits[candidate] = hits.get(candidate, 0) + 1
+    return [name for name, _count in sorted(hits.items(), key=lambda item: (-item[1], item[0]))]
+
+
+def strong_names(rows: list[dict[str, Any]]) -> set[str]:
+    """全剧「够硬」的名字。
+
+    证据分三档：`我叫/我是 X` 算硬自报；`我X，` 这种 ASR 吃掉「是」的形态算软自报；
+    `X：` 这种被叫算称呼。判定：硬自报 ≥2，或任一自报 ≥1 且被叫过，或被叫 ≥3。
+
+    真机教训（2026-12-05）：软自报单用会出「全包了」「不是人」这种假名——「我全包了。」
+    「我不是人。」都符合那条正则。所以软自报必须再有被叫作证，孤证不认。
+    """
+    strict: dict[str, int] = {}
+    loose: dict[str, int] = {}
+    called: dict[str, int] = {}
+    for row in rows:
+        for text in (str(item) for item in row.get("texts", ())):
+            for index, pattern in enumerate(_SELF_ID):
+                bucket = strict if index == 0 else loose
+                for match in pattern.finditer(text):
+                    candidate = match.group(1)
+                    if candidate not in _NOT_NAMES:
+                        bucket[candidate] = bucket.get(candidate, 0) + 1
+            for match in _VOCATIVE.finditer(text):
+                candidate = match.group(1)
+                if candidate not in _NOT_NAMES:
+                    called[candidate] = called.get(candidate, 0) + 1
+    strong: set[str] = set()
+    for candidate in set(strict) | set(loose) | set(called):
+        hard = strict.get(candidate, 0)
+        soft = loose.get(candidate, 0)
+        shout = called.get(candidate, 0)
+        if hard >= 2 or ((hard + soft) >= 1 and shout >= 1) or shout >= 3:
+            strong.add(candidate)
+    return strong
 
 
 def _unit(vector: Any) -> np.ndarray:

@@ -138,7 +138,7 @@ def test_rebuild_writes_person_mapping_with_episode_keys(
         tmp_path,
         {
             1: [("角色A", "我叫石头，你记着。"), ("角色B", "你是谁？")],
-            9: [("角色B", "我石头，山东临沂人。"), ("角色A", "滚出去。")],
+            9: [("角色B", "我石头，山东临沂人。"), ("角色A", "石头：你傻不傻？")],
         },
         transcriber,
     )
@@ -148,8 +148,8 @@ def test_rebuild_writes_person_mapping_with_episode_keys(
     assert transcriber.calls, "没有质心时必须重提声纹"
     mapping = json.loads(projects_repo.get_settings(memory_db, project_id)["speaker.mapping"])
     assert mapping["1|角色A"] == "石头"
-    assert mapping["9|角色B"] == "石头", "同一个人换了集内标签，名字要跟着人走"
-    assert mapping["1|角色B"].startswith("角色"), "没证据的人给跨集统一编号"
+    assert mapping["9|角色B"] == "石头", "两个人各自本集自报同名，键要分开按集写"
+    assert "1|角色B" not in mapping, "本集没有取名证据：不写键，标签原样显示角色B"
     names = {person["name"]: person["episodes"] for person in result["persons"]}
     assert names["石头"] == [1, 9]
     assert len(clusters_repo.list_by_project(memory_db, project_id)) == 4

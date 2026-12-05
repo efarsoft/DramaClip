@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from dramaclip.engines.analysis import pipeline
-from dramaclip.engines.analysis.speaker_identity import align, person_names
+from dramaclip.engines.analysis.speaker_identity import mapping_of
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
@@ -26,6 +26,11 @@ from dramaclip.infra.storage.repos import speaker_clusters as clusters_repo
 
 SPEAKER_MAPPING_SETTINGS_KEY = "speaker.mapping"
 _WAV_DIR = "speakers"
+
+# 只做按集命名，不做跨集身份合并（2026-12-05 真机否决）：CAM++ 质心余弦在这批
+# 带 BGM 的短剧上没有分辨力——《莞城》15 集两两比，任意两个簇都在 0.6~0.8，而
+# 真正不同的人只有 0.49；开着合并，15 集会被串成一个「石头」（实测踩过）。
+# 质心照旧落库留作校准样本，等有可靠阈值再恢复跨集合人。
 
 
 def rebuild(
@@ -189,13 +194,9 @@ def _write_mapping(context: Any, project_id: str) -> dict[str, str]:
     # 取名要台词作证据（自报姓名/被称呼），挂在行上随 align 一起走
     for row in rows:
         row["texts"] = texts.get(f"{int(row['episode_number'])}|{row['label']}", [])
-    people = align(rows)
-    names = person_names(rows, people)
-    auto: dict[str, str] = {}
-    for row, person in zip(rows, people, strict=True):
-        key = f"{int(row['episode_number'])}|{row['label']}"
-        name = names.get(person) or f"角色{person + 1}"
-        auto[key] = name
+    # 没证据的行不写键：本集标签原样显示「角色A」，比硬塞一个「角色7」干净；
+    # 旧版本写过的自动键会被这次重写清掉（merged 只留手动裸键）。
+    auto = mapping_of(rows)
     settings = projects_repo.get_settings(context.conn, project_id)
     current = _parse_mapping(settings.get(SPEAKER_MAPPING_SETTINGS_KEY))
     # 人工建的裸标签键是人工覆盖：原样保留，且该标签**不写**自动键——

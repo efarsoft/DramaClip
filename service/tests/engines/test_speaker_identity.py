@@ -102,8 +102,8 @@ def test_tie_between_two_names_stays_unnamed() -> None:
     assert name_of(["我叫石头。", "我叫波子。"], []) == ""
 
 
-def test_mapping_keys_are_episode_scoped_and_always_filled() -> None:
-    """映射键必须带集号；给不出真名的人物也要有跨集统一编号。"""
+def test_mapping_keys_are_episode_scoped_and_only_named() -> None:
+    """映射键必须带集号；只写本集自己报过名的人，没证据的行不写键。"""
     base = _vec(1.0, 0.0, 0.0)
     rows = [
         {
@@ -111,7 +111,7 @@ def test_mapping_keys_are_episode_scoped_and_always_filled() -> None:
             "label": "角色A",
             "centroid": base,
             "seconds": 60.0,
-            "texts": ["我叫石头，你记着。", "我石头，山东临沂人。"],
+            "texts": ["我叫石头，你记着。", "我是石头。"],
         },
         {
             "episode_number": 9,
@@ -129,9 +129,7 @@ def test_mapping_keys_are_episode_scoped_and_always_filled() -> None:
         },
     ]
     mapping = mapping_of(rows)
-    assert mapping["1|角色A"] == "石头"
-    assert mapping["9|角色B"] == "石头", "同一个人换了标签，名字要跟着人走"
-    assert mapping["9|角色A"].startswith("角色"), "没证据的人给统一编号，不硬猜"
+    assert mapping == {"1|角色A": "石头"}, "只写本集自报过的人；别人没提名字就不改名"
 
 
 def test_mixed_cluster_never_merges_even_with_high_cosine() -> None:
@@ -190,3 +188,17 @@ def test_clean_clusters_still_merge_and_tiny_roles_do_not() -> None:
     persons = align(rows)
     assert persons[0] == persons[1], "干净簇之间才允许跨集合并"
     assert persons[2] != persons[0], "只有一句的路人不能并进别人身上"
+
+
+def test_loose_self_intro_alone_is_not_a_name() -> None:
+    """「我全包了。」「我不是人。」也符合「我X，」——没有别人叫过，就不算名字。"""
+    rows = [
+        {
+            "episode_number": 1,
+            "label": "角色A",
+            "centroid": _vec(1.0, 0.0, 0.0),
+            "seconds": 20.0,
+            "texts": ["我全包了。", "我不是人。"],
+        }
+    ]
+    assert mapping_of(rows) == {}
