@@ -36,19 +36,19 @@
 | P1-4 | 未完成 | R2-5 |
 | P1-5 | 部分 | R1-1 |
 | P1-6 | 完成 | 关闭 |
-| P1-7 | 部分 | R2-4 |
+| P1-7 | 完成（代码/单测层） | 关闭；真实媒体体检 smoke 并入 R3-4 |
 | P1-8 | 完成（代码/单测层） | 关闭 |
-| P1-9 | 部分 | R2-3 |
+| P1-9 | 完成（代码/单测层） | 关闭；真实打包握手 smoke 并入 R3-4 |
 | P1-10 | 完成 | 关闭 |
 | P1-11 | 部分 | R3-1 |
 | P1-12 | 部分 | R2-6 |
 | P1-13 | 部分 | R0-4 |
 | P1-14 | 未完成 | R0-5 |
 | P1-15 | 部分 | R3-3 |
-| P2-1 | 部分 | R1-2 |
-| P2-2 | 部分 | R1-3 |
+| P2-1 | 完成（代码/单测层） | 关闭；真实 Electron 打包 smoke 并入 R3-4 |
+| P2-2 | 完成（代码/单测层） | 关闭；真实 Agent 长链 smoke 并入 R3-4 |
 | P2-3 | 完成（代码/单测层） | 关闭；真实 Router 验收并入 R0-1 |
-| P2-4 | 部分 | R1-5 |
+| P2-4 | 完成（代码/单测层） | 关闭；真实日志/trace 装测并入 R3-4 |
 | P2-5 | 部分 | R3-2 |
 | P2-6 | 部分 | R0-8 |
 | P2-7 | 部分 | R4-1 |
@@ -84,80 +84,96 @@
 
 ### R0-1 · P0-1：真实 Router 写入与 force download 回滚
 
-**状态：** 部分。显式只读 allowlist 已在 HEAD，但还缺真实 Router 集成与 force 失败回滚。
+**状态：** 已完成（2026-12-05）。真实 Router 写链与 force 先建后换/失败回滚均有自动化证据。
 
-- [ ] 在临时文件 DB 上经真实 `_on_message → executor → router` 执行 `jobs.clear_finished`、`models.download`、`export.import_settlement_csv`。
-- [ ] 断言三个写方法均成功，且没有请求落入只读连接。
-- [ ] force download 改为先建可回滚任务/暂存，新资产验证成功后再切换；不得先调用破坏性 `delete`。
-- [ ] 注入下载、校验、落盘失败：旧资产仍存在、仍可加载，任务明确失败。
-- [ ] 回归“下载任务创建即 running”“串行下载闸”“磁盘预算闸”。
+- [x] 在临时文件 DB 上经真实 `_on_message → executor → router` 执行 `jobs.clear_finished`、`models.download`、`export.import_settlement_csv`。
+- [x] 断言三个写方法均成功，且没有请求落入只读连接。
+- [x] force download 改为先建可回滚任务/暂存，新资产验证成功后再切换；不得先调用破坏性 `delete`。
+- [x] 注入下载、校验、落盘失败：旧资产仍存在、仍可加载，任务明确失败。
+- [x] 回归“下载任务创建即 running”“串行下载闸”“磁盘预算闸”。
+
+验收证据：`tests/test_service_app_pool.py::test_real_router_write_methods_use_the_write_connection` 在 Windows 临时文件 DB 上跑通三条写链；`tests/api/test_models_download.py` 覆盖下载中、失败、取消、体检失败/体检异常、成功替换与外部登记保留；模型/任务/结算/服务池专项回归通过，`npm run test:core` 7/7 全绿。
 
 **改动面：** `service_app.py`、`api/models.py`、`downloader.py`、`importer.py`、`tests/test_service_app_pool.py`、`tests/api/test_models_download.py`、`tests/api/test_settlement_csv.py`、`tests/api/test_jobs_clear.py`。
 
 ### R0-2 · P1-2：ASR 旧 worker 生命周期
 
-**状态：** 部分。cloud→local 与 runtime 指纹重建已完成；只剩旧 worker 回收缺契约。
+**状态：** 已完成（2026-12-05）。ASR 引擎统一退役契约与 runtime 安全替换已落地。
 
-- [ ] 为 `AsrEngine` 增加明确的 `close()` 或等价退役契约。
-- [ ] `AnalysisRuntime.transcriber()` 替换旧实例前安全回收旧 worker。
-- [ ] 测试断言配置切换后旧 worker 不再存活、新实例生效。
-- [ ] 保持显式重转写语义；不改 raw 签名，不让 LLM 变化触发 ASR/OCR 重算。
+- [x] 为 `AsrEngine` 增加明确的 `close()` 或等价退役契约。
+- [x] `AnalysisRuntime.transcriber()` 替换旧实例前安全回收旧 worker。
+- [x] 测试断言配置切换后旧 worker 不再存活、新实例生效。
+- [x] 保持显式重转写语义；不改 raw 签名，不让 LLM 变化触发 ASR/OCR 重算。
+
+验收证据：`AsrEngine.close()` 与五个引擎实现均为幂等；FunASR worker 关闭后移出退出注册表。runtime 先构建新实例，成功替换后才关闭旧实例，构建失败保留旧实例，关闭失败只记录不阻断新实例。生命周期专项 40 项通过，Ruff/Mypy/差异检查通过，`npm run test:core` 7/7 全绿。
 
 **改动面：** `engines/analysis/runtime.py`、ASR engine Protocol/实现、analysis runtime 测试。
 
 ### R0-3 · P1-3：隐私话术与云端外发告知
 
-**状态：** 部分。关于页已改；README 仍有绝对表述。
+**状态：** 已完成（2026-12-05）。README/关于页与五个云端域启用入口均已明确数据边界。
 
-- [ ] 修正 `README.md:8`，区分“本地媒体编码”和“可选云端推理”。
-- [ ] 云端 LLM/ASR/TTS/VL 启用或首次调用入口展示外发内容类别、服务商、计费提示、关闭方式和本地替代。
-- [ ] 文案真值测试与云端引擎 UI 告知测试通过。
+- [x] 修正 `README.md:8`，区分“本地媒体编码”和“可选云端推理”。
+- [x] 云端 LLM/ASR/TTS/VL 启用或首次调用入口展示外发内容类别、服务商、计费提示、关闭方式和本地替代。
+- [x] 文案真值测试与云端引擎 UI 告知测试通过。
+
+验收证据：新增统一 `CloudDataNotice`，覆盖 LLM/ASR/TTS/视觉/配乐的外发类别、服务商、计费、关闭方式与本地替代；README 移除“素材不出本机”绝对表述，关于页补充配乐风格描述与引擎中心告知。UI/关于页专项 26 项、文档真值 4 项通过，前端 lint/typecheck 通过，`npm run test:core` 7/7 全绿。
 
 ### R0-4 · P1-13：模型导入完整回滚
 
-**状态：** 部分。删除诚实与落位异常恢复已实现；仍有三个回滚缺口。
+**状态：** 已完成（2026-12-05）。落位后体检失败恢复旧资产，回滚清理新 child，恢复失败显式暴露诊断。
 
-- [ ] `registry.verify()` 返回 `post["ok"] == False` 时恢复 backup，不能只记录报告。
-- [ ] 回滚覆盖新引入、旧资产中不存在的 child，避免残留半套模型。
-- [ ] restore 失败必须显式失败并保留可诊断状态，不能只记日志后继续。
-- [ ] 注入部分 promotion、verify false、新 child、restore 失败四类故障测试。
+- [x] `registry.verify()` 返回 `post["ok"] == False` 时恢复 backup，不能只记录报告。
+- [x] 回滚覆盖新引入、旧资产中不存在的 child，避免残留半套模型。
+- [x] restore 失败必须显式失败并保留可诊断状态，不能只记日志后继续。
+- [x] 注入部分 promotion、verify false、新 child、restore 失败四类故障测试。
+
+验收证据：`tests/infra/model_manager/test_importer_commit.py` 新增四类故障注入；导入/修复/重排专项 68 项通过，Ruff/Mypy/行数棘轮通过，`npm run test:core` 7/7 全绿。
 
 **改动面：** `infra/model_manager/importer.py`、模型导入/修复/重排测试。
 
 ### R0-5 · P1-14：本地运行时下载内容校验
 
-**状态：** 未完成。
+**状态：** 已完成（2026-12-05）。运行时下载统一 fail-closed 到 SHA256，缺校验拒绝发起下载。
 
-- [ ] 所有运行时归档/二进制传 `expected_sha256` 或签名。
-- [ ] 复用 `fetch.py` 的 SHA256、size、truncation preservation、atomic promotion。
-- [ ] 同长度篡改归档/二进制必须拒绝，旧可用资产不被破坏。
-- [ ] 缺哈希/签名时明确失败，不静默跳过；官方源优先级与镜像回退策略明确。
+- [x] 所有运行时归档/二进制传 `expected_sha256` 或签名。
+- [x] 复用 `fetch.py` 的 SHA256、size、truncation preservation、atomic promotion。
+- [x] 同长度篡改归档/二进制必须拒绝，旧可用资产不被破坏。
+- [x] 缺哈希/签名时明确失败，不静默跳过；官方源优先级与镜像回退策略明确。
+
+验收证据：`fetch.require_sha256` 统一校验 64 位十六进制；CUDA wheel、llama 资产、TTS 四件源码归档与 music uv/ACE-Step 归档全部强制传哈希。新增缺哈希、同长度篡改、旧 dest 保护与 music 传参测试；专项 34 项通过，Ruff/Mypy/行数棘轮通过，`npm run test:core` 7/7 全绿。
 
 ### R0-6 · P2-9：Windows CI、严格质量门与 release gate
 
-**状态：** 部分。
+**状态：** 已完成（2026-12-05）。Windows 关键矩阵、release 完整 CI 依赖与质量门禁均已落地。
 
-- [ ] Windows 增加关键 pytest 矩阵，至少覆盖路由、模型、协议、导出、取消。
-- [ ] release 依赖完整 CI 成功；未绿不出包。
-- [ ] `quality_eval.py --check` 对 unknown 退 1。
-- [ ] 明确区分算法夹具与真实模型跑分，禁止把自对齐结果表述为真实模型质量通过。
+- [x] Windows 增加关键 pytest 矩阵，至少覆盖路由、模型、协议、导出、取消。
+- [x] release 依赖完整 CI 成功；未绿不出包。
+- [x] `quality_eval.py --check` 对 unknown 退 1。
+- [x] 明确区分算法夹具与真实模型跑分，禁止把自对齐结果表述为真实模型质量通过。
+
+验收证据：CI 增加 `workflow_call` 与 Windows 关键 pytest；release 先调用同一份 CI 并 `needs: ci`；`quality_eval --check` 对 fail/unknown 均退 1，报告显式标记 `algorithmic_fixture/real_model=false`。配置契约与质量门测试 24 项通过，`npm run test:core` 7/7 全绿。
 
 ### R0-7 · P2-10 许可门
 
-**状态：** 部分。此处只取许可治理，文档漂移留到 R4-3。
+**状态：** 已完成（2026-12-05）。机器许可台账与发布前门禁已落地。
 
-- [ ] 新增模型缺许可结论时阻止上架/发布。
-- [ ] 修正“仓库无 LICENSE”的错误说明；根 LICENSE 与模型许可结论分开表达。
-- [ ] 待复核项继续标待复核，不当成已批准；保留 IndexTTS/demucs 商业化重估触发条件。
+- [x] 新增模型缺许可结论时阻止上架/发布。
+- [x] 修正“仓库无 LICENSE”的错误说明；根 LICENSE 与模型许可结论分开表达。
+- [x] 待复核项继续标待复核，不当成已批准；保留 IndexTTS/demucs 商业化重估触发条件。
+
+验收证据：`docs/model_licenses.json` 覆盖 25 个本地模型/运行时资产，`service/tools/verify_model_licenses.py` 对缺结论、pending、受限未裁决均退 1；CI 与 release 共用该门禁。IndexTTS/demucs 保留业主非商用裁决与商业化重估触发条件；许可门/CI 契约/文档真值专项 10 项通过，`npm run test:core` 7/7 全绿。
 
 ### R0-8 · P2-6：narration 导出 TTS 缓存身份
 
-**状态：** 部分。试听/工具缓存已补身份；导出缓存仍未补。
+**状态：** 已完成（2026-12-05）。试听、长文工具与 narration 导出共用统一 TTS 缓存身份。
 
-- [ ] `narration/synthesis.py::_cache_key` 与 `_content_addressed_audio` 加入 API key/model/device 等影响产物的配置身份。
-- [ ] 缓存身份集中到单一函数/模块，避免试听、工具、导出各写一份。
-- [ ] 同文本同模型、不同账号/密钥/模型/设备生成不同缓存；敏感值不得进入文件名或日志。
-- [ ] 回归试听、长文工具、 narration 导出三条路径。
+- [x] `narration/synthesis.py::_cache_key` 与 `_content_addressed_audio` 加入 API key/model/device 等影响产物的配置身份。
+- [x] 缓存身份集中到单一函数/模块，避免试听、工具、导出各写一份。
+- [x] 同文本同模型、不同账号/密钥/模型/设备生成不同缓存；敏感值不得进入文件名或日志。
+- [x] 回归试听、长文工具、 narration 导出三条路径。
+
+验收证据：新增 `engines/tts/cache_identity.py` 作为单一身份源；默认本地 `auto` 保持历史键，云端 key/model/base_url 与显式 device 进入不可逆身份。缓存/试听/工具专项 36 项通过，Ruff/Mypy/差异检查通过，`npm run test:core` 7/7 全绿。
 
 ---
 
@@ -165,33 +181,45 @@
 
 ### R1-1 · P1-5：内部异常脱敏与稳定错误码
 
-- [ ] `transport/rpc.py` 内部异常返回稳定通用错误码和关联 id，不回传 `str(exc)`。
-- [ ] LLM HTTP/SSE/网络错误统一 redaction。
-- [ ] 故障注入断言响应无本机路径/端点/key/token，日志保留完整详情和同一关联 id。
+**状态：** 已完成（2026-12-05）。RPC 与 LLM 错误统一脱敏，日志保留堆栈与关联号。
+
+- [x] `transport/rpc.py` 内部异常返回稳定通用错误码和关联 id，不回传 `str(exc)`。
+- [x] LLM HTTP/SSE/网络错误统一 redaction。
+- [x] 故障注入断言响应无本机路径/端点/key/token，日志保留完整详情和同一关联 id。
+
+验收证据：新增 `infra/redaction.py`；RPC 用户响应擦除路径/端点/密钥，日志仅擦除密钥并保留堆栈与同一关联号；LLM HTTP/SSE/网络错误统一走同一脱敏判据。故障注入专项 49 项通过，Ruff/Mypy/差异检查通过，`npm run test:core` 7/7 全绿。
 
 ### R1-2 · P2-1：Electron IPC 与预览协议纵深加固
 
-- [ ] IPC 校验 sender/frame/origin。
-- [ ] `shell:copyFiles`/`shell:reveal` 限制到明确根目录。
-- [ ] `openExternal` 只允许 http/https。
-- [ ] 预览原路径与 realpath 同时满足根目录约束。
-- [ ] 恶意 renderer 模拟越界复制/打开/预览全部被拒；合法媒体回归通过。
+- [x] IPC 校验 sender/frame/origin。
+- [x] `shell:copyFiles`/`shell:reveal` 限制到明确根目录。
+- [x] `openExternal` 只允许 http/https。
+- [x] 预览原路径与 realpath 同时满足根目录约束。
+- [x] 恶意 renderer 模拟越界复制/打开/预览全部被拒；合法媒体回归通过。
+
+验收证据：所有 `ipcMain.handle` 统一经过可信来源守卫，拒绝未登记窗口、子 frame、缺失 frame 与非法 origin；`shell:copyFiles`/`shell:reveal` 保持数据目录 realpath 围栏，外链复用 http/https 白名单。预览协议改为原路径与 realpath 双重在界，按 realpath 判定扩展名并打开 realpath，junction 素材根仍可预览。新增未登记 sender、子 frame、非法 origin、双向符号链接逃逸与合法 Range/junction 回归；专项 36 项通过，前端核心测试 143 项通过，`npm run test:core` 7/7 全绿。
 
 ### R1-3 · P2-2：Agent HTTP 请求边界与统一执行池
 
-**状态：** 部分。已有 2MiB/并发 8/只读 Router；仍缺慢请求与统一池边界。
+**状态：** 已完成（2026-12-05）。Agent HTTP 与桌面 IPC 共用统一 dispatcher、有界配额和 single-flight。
 
-- [ ] 超大 body 拒绝时不得无限排干声明长度；设置读取超时与关闭策略。
-- [ ] 增加请求超时、速率限制或等价的有界排队策略。
-- [ ] 生产链方法复用服务层统一 dispatcher/执行池，不直接 `Router.dispatch`。
-- [ ] 故障注入覆盖慢 body、并发压力、超时、只读方法不挤写锁。
+- [x] 超大 body 拒绝时不得无限排干声明长度；设置读取超时与关闭策略。
+- [x] 增加请求超时、速率限制或等价的有界排队策略。
+- [x] 生产链方法复用服务层统一 dispatcher/执行池，不直接 `Router.dispatch`。
+- [x] 故障注入覆盖慢 body、并发压力、超时、只读方法不挤写锁。
+
+验收证据：新增 `transport/dispatcher.py`，桌面 IPC 与 Agent 生产链共用读写池分类、`RPC_CAPACITY`/`QUERY_CAPACITY` 有界配额和 single-flight；Agent 每个 RPC 调用带 30s 执行预算，busy/timeout 分别映射 503/504，真实域错误码保留。HTTP body 在取得并发配额后读取，10s 超时返回 408 并关闭；超限 body 最多有限排干 `2MiB+64KiB` 后返回 413，绝不按恶意声明长度无限读取。新增慢 body、1GiB 假声明、慢 body 占配额、dispatcher busy/timeout、读写池隔离与超时配额归还测试；专项 52 项通过，Ruff/Mypy/行数棘轮通过，`npm run test:core` 7/7 全绿。
 
 ### R1-5 · P2-4：trace/日志/tools 保留、脱敏与原子写
 
-- [ ] trace 写盘脱敏，secret 注入不落明文。
-- [ ] 原子写入 + 并发唯一命名；写盘失败可见、可诊断。
-- [ ] 按大小/保留期/条数轮转；tools 产物可清理并有容量提示。
-- [ ] 不削弱 M0 已实现的 trace 字段完整性。
+**状态：** 已完成（2026-12-05）。trace/日志统一脱敏，trace/tools 原子写与有界轮转均已落地。
+
+- [x] trace 写盘脱敏，secret 注入不落明文。
+- [x] 原子写入 + 并发唯一命名；写盘失败可见、可诊断。
+- [x] 按大小/保留期/条数轮转；tools 产物可清理并有容量提示。
+- [x] 不削弱 M0 已实现的 trace 字段完整性。
+
+验收证据：新增 `infra/atomic_file.py`（同目录临时文件、fsync、os.replace、失败清理、Windows 并发替换串行化）与 `redact_value()` 递归脱敏；`llm_trace.dump_trace` 写前脱敏、原子落盘、同路径并发自动唯一命名，失败记录 warning；retell trace 复用同一入口。日志最终格式化后擦除密钥，覆盖消息与异常堆栈。trace 轮转增加 512MiB 大小帽；tools 轮转按 14 天/200 作业/2GiB 清理，明确排除 `llama.cpp` 运行时并保护在跑作业。新增 `tools.usage`/`tools.cleanup` RPC 与存储卡片容量提示/清理入口。故障注入覆盖嵌套 secret、并发同路径、写盘失败、大小/条数/保留期边界、运行时与在跑作业保护；专项 62 项通过，Ruff/Mypy/行数棘轮通过，前端核心 147 项通过，`npm run test:core` 7/7 全绿。
 
 ---
 
@@ -199,26 +227,42 @@
 
 ### R2-3 · P1-9：握手协议版本完整矩阵
 
-- [ ] 覆盖版本 1/2、缺字段、字符串脏值、错误 token、未认证 RPC、第二连接拒绝。
-- [ ] 不匹配时受控提示/重启，不带病进入业务层。
+**状态：** 已完成（2026-12-05）。Electron 与 Python 双向严格校验握手，确认前不进入业务层。
+
+- [x] 覆盖版本 1/2、缺字段、字符串脏值、错误 token、未认证 RPC、第二连接拒绝。
+- [x] 不匹配时受控提示/重启，不带病进入业务层。
+
+验收证据：Electron `pipe-server` 严格校验 token、非空 `service_version`、整数 `protocol_version` 与版本相等；版本 1 接受、版本 2 拒绝，缺字段/字符串/小数/布尔/空值、错误 token、重复 hello、认证前 RPC 均回 `hello-error` 后关闭。第二连接返回明确拒绝且不顶掉活动连接；所有 accepted socket 纳入关闭跟踪，避免拒绝连接泄漏。Python 新增 `HandshakeError`/`validate_hello_ack`，`ServiceApp` 在 `hello-ack` 校验通过前不启动业务 reader，失败记录错误并退出交由 Electron 重启。桌面握手矩阵 16 项、Python/文档专项 26 项通过，Ruff/Mypy/lint/typecheck 通过，前端核心 163 项通过，`npm run test:core` 7/7 全绿。
 
 ### R2-4 · P1-7：静音体检失败留痕
 
-- [ ] ffmpeg 非零退出返回 `pass=None` 与 reason。
-- [ ] 写 degraded note；界面/记录显示灰项，不冒充通过。
-- [ ] 故障注入覆盖超时、非零退出、空输出。
+**状态：** 已完成（2026-12-05）。静音扫描与四项自检失败均归灰并留明账，不再把“没测成”当通过。
+
+- [x] ffmpeg 非零退出返回 `pass=None` 与 reason。
+- [x] 写 degraded note；界面/记录显示灰项，不冒充通过。
+- [x] 故障注入覆盖超时、非零退出、空输出。
+
+验收证据：`_run_silencedetect` 对非零退出与空输出直接抛错，由 `_probe_silence_quality` 写“静默体检未落地”degraded note；`measure_audio_video` 返回值携带失败 reason，`silence`/`freeze` 在非零、超时、空输出时均为 `pass=None + reason`，`_selfcheck_one` 同步写“成片静音自检”降级账。UI 灰态直接显示真实原因，不再把测量失败误写成“整片皆静音”。后端专项 53 项、UI 专项 21 项通过，Ruff/Mypy/lint/typecheck 通过，前端核心 184 项通过，`npm run test:core` 7/7 全绿。
 
 ### R2-5 · P1-4：Agent produce_chain 契约求真
 
-- [ ] 明确新项目、半完成项目、已完成项目三类契约。
-- [ ] 要么等待 analysis 终态再规划，要么明确返回“分析已启动，完成后重试”。
-- [ ] 不得暗示 export 已执行；若不出片，hint 与测试必须一致。
+**状态：** 已完成（2026-12-05）。`produce_chain` 只执行分析与规划，明确不执行出片。
+
+- [x] 明确新项目、半完成项目、已完成项目三类契约。
+- [x] 等待 analysis 终态再规划；失败/超时直接报错，不带着不完整分析继续。
+- [x] 不得暗示 export 已执行；返回 `export_submitted=false`，hint 明确需单独调用 `export.submit`。
+
+验收证据：新项目调用 `analysis.start` 后轮询至 completed 再规划；半完成项目由 `analysis.start` 跳过已完成集并等待剩余集终态；已完成项目对 `NO_EPISODES` 按“无需重分析”处理并直接规划。分析失败/超时与规划失败/超时均有专项回归，失败时不进入下一阶段。响应新增 `export_submitted=false`，hint 明确本端点未执行 `export.submit`，测试同时断言未分发导出。Agent 专项 26 项通过，Ruff/Mypy/lint/typecheck 通过，`npm run test:core` 7/7 全绿。
 
 ### R2-6 · P1-12：CosyVoice worker 读超时与锁恢复
 
-- [ ] 假 worker 不输出 ready/应答时，超时杀进程、释放 `_IO_LOCK`、下次可重建。
-- [ ] 正常请求按 id 配对，不串 id。
-- [ ] 复用 IndexTTS/VenvWorker watchdog，避免第二套超时语义。
+**状态：** 已完成（2026-12-05）。CosyVoice/IndexTTS 与 VenvWorker 共用同一看门狗，挂死超时后立即作废进程状态并释放 IO 锁。
+
+- [x] 假 worker 不输出 ready/应答时，超时杀进程、释放 `_IO_LOCK`、下次可重建。
+- [x] 正常请求按 id 配对，不串 id。
+- [x] 复用 IndexTTS/VenvWorker watchdog，避免第二套超时语义。
+
+验收证据：`worker_bridge.readline_with_watchdog` 成为唯一行读取看门狗，VenvWorker 与 TTS `WorkerBridge` 同时复用；CosyVoice/IndexTTS 在 ready 或合成应答超时/EOF 后立即清除 `_proc`、`_proc_device` 与 hello 记账，IO 锁随上下文释放，下一次 `ensure()` 重新拉起。每次合成生成独立请求 id，异 id 残留应答被跳过，只有匹配 id 的应答才消费。新增无 ready、无应答、`poll()` 恒活的假 worker、锁释放、重建、异 id 残留及 VenvWorker 共享看门狗回归；专项 40 项通过，Ruff/Mypy/行数棘轮/分层守卫通过，`npm run test:core` 7/7 全绿。
 
 ### R2-7 · P1-8：复述 trace 并发不覆盖
 

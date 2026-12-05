@@ -198,11 +198,10 @@ function narrationBadge(sc: SelfCheck): SelfCheckBadge {
 function silenceBadge(sc: SelfCheck): SelfCheckBadge {
   const item = sc.silence;
   const detail =
-    item.reason !== undefined
-      ? `${item.reason}（整片皆静音）`
-      : item.mean_volume_db !== undefined
-        ? `整片均值 ${item.mean_volume_db.toFixed(1)} dB · 下限 -70 dB`
-        : '响度量不到';
+    item.reason ??
+    (item.mean_volume_db !== undefined
+      ? `整片均值 ${item.mean_volume_db.toFixed(1)} dB · 下限 -70 dB`
+      : '响度量不到');
   return {
     key: 'silence',
     tone: tone(item.pass),

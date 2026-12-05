@@ -1,0 +1,274 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-05",
+  "root_project_license": "MIT",
+  "models": {
+    "faster-whisper-base": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://huggingface.co/Systran/faster-whisper-base"],
+      "notes": "权重与转换仓库均按 MIT 分发；保留上游许可与版权声明。"
+    },
+    "faster-whisper-small": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://huggingface.co/Systran/faster-whisper-small"],
+      "notes": "权重与转换仓库均按 MIT 分发；保留上游许可与版权声明。"
+    },
+    "faster-whisper-medium": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://huggingface.co/Systran/faster-whisper-medium"],
+      "notes": "权重与转换仓库均按 MIT 分发；保留上游许可与版权声明。"
+    },
+    "faster-whisper-large-v3": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://huggingface.co/Systran/faster-whisper-large-v3"],
+      "notes": "权重与转换仓库均按 MIT 分发；保留上游许可与版权声明。"
+    },
+    "sensevoice-small": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://modelscope.cn/models/iic/SenseVoiceSmall"],
+      "notes": "ModelScope 官方元数据 license=Apache License 2.0。"
+    },
+    "kokoro-82m": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh"],
+      "notes": "HF 模型卡 license=apache-2.0；保留许可与 NOTICE。"
+    },
+    "indextts2": {
+      "asset_type": "model",
+      "license": "bilibili-model-license",
+      "status": "restricted",
+      "commercial": "conditional",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": [
+        "https://github.com/index-tts/index-tts",
+        "https://huggingface.co/IndexTeam/IndexTTS-2.5"
+      ],
+      "decision": "业主 2026-11-13 裁决：DramaClip 当前定位为免费开源、非商用工具；按自定义许可的非商业定位使用并保留许可文本。",
+      "reevaluate_triggers": [
+        "产品商业化（收费、商用分发、代运营服务）",
+        "达到上游许可的单独商业授权门槛",
+        "上游许可变更"
+      ],
+      "notes": "自定义许可含下游约束、署名/许可保留、衍生说明与高风险场景限制；商业化前必须重估或取得书面授权。"
+    },
+    "fun-cosyvoice3-0.5b": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512"],
+      "notes": "HF 模型元数据 license=apache-2.0；本地源码 LICENSE 亦为 Apache-2.0。"
+    },
+    "cosyvoice-300m": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://huggingface.co/FunAudioLLM/CosyVoice-300M"],
+      "notes": "HF 模型元数据 license=apache-2.0；保留上游许可与 NOTICE。"
+    },
+    "paraformer-large": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://modelscope.cn/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch"],
+      "notes": "ModelScope 官方元数据 license=Apache License 2.0。"
+    },
+    "fsmn-vad": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://modelscope.cn/models/iic/speech_fsmn_vad_zh-cn-16k-common-pytorch"],
+      "notes": "ModelScope 官方元数据 license=Apache License 2.0。"
+    },
+    "campplus-sv": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common"],
+      "notes": "ModelScope 官方元数据 license=Apache License 2.0。"
+    },
+    "qwen3-vl-2b": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://modelscope.cn/models/Qwen/Qwen3-VL-2B-Instruct-GGUF"],
+      "notes": "ModelScope 官方元数据 license=apache-2.0；GGUF 转换件继承上游许可。"
+    },
+    "qwen3-vl-4b": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF"],
+      "notes": "HF 模型元数据 license=apache-2.0；GGUF 转换件继承上游许可。"
+    },
+    "qwen3-vl-8b": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF"],
+      "notes": "HF 模型元数据 license=apache-2.0；GGUF 转换件继承上游许可。"
+    },
+    "acestep-v15": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://modelscope.cn/models/ACE-Step/acestep-v15-sft"],
+      "notes": "ModelScope 官方元数据 license=mit；保留版权与许可文本。"
+    },
+    "acestep-v15-vae": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://modelscope.cn/models/ACE-Step/Ace-Step1.5"],
+      "notes": "ModelScope 官方元数据 license=mit；VAE 随主仓许可分发。"
+    },
+    "acestep-text-encoder": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://modelscope.cn/models/qwen/Qwen3-Embedding-0.6B"],
+      "notes": "文本编码器权重来自 Qwen3-Embedding-0.6B，继承 Apache-2.0；ACE-Step 配套代码为 MIT。"
+    },
+    "acestep-lm-06b": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://modelscope.cn/models/ACE-Step/acestep-5Hz-lm-0.6B"],
+      "notes": "ModelScope 官方元数据 license=mit；保留版权与许可文本。"
+    },
+    "indextts-src": {
+      "asset_type": "source",
+      "license": "bilibili-model-license",
+      "status": "restricted",
+      "commercial": "conditional",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://github.com/index-tts/index-tts"],
+      "decision": "与 indextts2 相同：业主 2026-11-13 按免费开源、非商用定位裁决。",
+      "reevaluate_triggers": ["产品商业化", "上游许可变更"],
+      "notes": "源码与权重共用 bilibili 自定义许可；分发时保留许可文本。"
+    },
+    "cosyvoice-src": {
+      "asset_type": "source",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://github.com/FunAudioLLM/CosyVoice"],
+      "notes": "本地固定 revision 的 LICENSE 为 Apache-2.0。"
+    },
+    "matcha-tts": {
+      "asset_type": "source",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://github.com/shivammehta25/Matcha-TTS"],
+      "notes": "CosyVoice 内嵌子模块 LICENSE 为 MIT。"
+    },
+    "acestep-src": {
+      "asset_type": "source",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://github.com/ace-step/ACE-Step-1.5"],
+      "notes": "固定 revision 源码按 MIT 分发；权重许可见对应模型条目。"
+    },
+    "demucs-htdemucs": {
+      "asset_type": "model",
+      "license": "MIT-code; research-weights",
+      "status": "restricted",
+      "commercial": "conditional",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": [
+        "https://github.com/facebookresearch/demucs",
+        "https://sigsep.github.io/datasets/musdb.html"
+      ],
+      "decision": "业主 2026-11-13 裁决：DramaClip 当前按免费开源、非商用定位使用；商业化前深核权重条款。",
+      "reevaluate_triggers": ["产品商业化（收费、商用分发、代运营服务）", "更换分离权重"],
+      "notes": "代码 MIT；HTDemucs 权重训练于 MUSDB18，研究/非商业定位需在商业化前重新核验。"
+    },
+    "uvr-mdxnet-kara-2": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-05",
+      "evidence": ["https://github.com/Anjok07/ultimatevocalremovergui#license"],
+      "obligations": ["分发/使用时向 Ultimate Vocal Remover 及其开发者署名"],
+      "notes": "UVR 官方 README 明确模型按 MIT 使用并要求署名；model_repo 发布页无独立 LICENSE，结论以官方 README 为准。"
+    }
+  }
+}

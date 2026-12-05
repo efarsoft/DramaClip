@@ -52,13 +52,15 @@ from dramaclip.api import export as export_api
 from dramaclip.api import narration as narration_api
 from dramaclip.api.context import AppContext
 from dramaclip.engines.analysis.runtime import AnalysisRuntime
-from dramaclip.engines.exporter import encoder, loudness
+from dramaclip.engines.exporter import encoder, loudness, segment_cache, segment_command
+from dramaclip.engines.exporter.signatures import _SIG_VERSION, _sig_path_for
+from dramaclip.engines.narration import layout as narration_layout
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.semantic.llm_client import LlmClient, LlmConfig
 from dramaclip.engines.tts.factory import create as create_tts
-from dramaclip.infra import config
+from dramaclip.infra import config, metrics
 from dramaclip.infra import jobs as jobs_mod
-from dramaclip.infra import metrics
+from dramaclip.infra import secrets as secrets_infra
 from dramaclip.infra.storage import db
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import Router, RpcRequest
@@ -160,7 +162,21 @@ def _capturing_cut_args(*args: Any, **kw: Any) -> list[str]:
     return result
 
 
-encoder.cut_segment_args = _capturing_cut_args  # type: ignore[assignment]
+# 只改 `encoder.cut_segment_args` 是不够的：`cut_segment_args` 已经搬到
+# `segment_command`，真正的调用方 `segment_cache` 在 import 时就把函数绑进了自己的
+# 命名空间——补丁打在 re-export 上，调用方走的是老引用，CAPTURED 恒为空。
+# 真机依据（2026-12-05 首跑）：raw_clip 渲出 17 段、插桩只覆盖 0/17，所有基于
+# CAPTURED 的判据（压底/源窗口/时长对账）全部空转。
+_PATCHED_OWNERS = 0
+for _owner in (encoder, segment_command, segment_cache):
+    if getattr(_owner, "cut_segment_args", None) is _ORIG_CUT_ARGS:
+        _owner.cut_segment_args = _capturing_cut_args  # type: ignore[attr-defined]
+        _PATCHED_OWNERS += 1
+if _PATCHED_OWNERS == 0:
+    raise SystemExit(
+        "门禁插桩失效：找不到持有 cut_segment_args 原引用的模块"
+        "（encoder/segment_command/segment_cache 都不再导出它）——先修门禁再跑回归"
+    )
 
 # Phase C 真峰重试留痕：只报数，**绝不断言**。
 # `loudness.normalize_in_place` 复核专因真峰超标时，换更大滤镜余量从原始成片重编**一次**
@@ -371,18 +387,52 @@ def probe_duration_s(video: Path) -> float:
         return 0.0
 
 
+def segment_recorded_duration(seg_path: Path) -> float:
+    """段产物时长：文件还在就现量，被生产清走了就读 sidecar 签名里的 recorded.duration_s。
+
+    生产在导出成功后收走 `seg_*.mp4`（只留 `.sig` 供断点续跑判定），所以
+    `signatures._read_sig` 在这里**必然返回 None**——它的判据要求产物非空。门禁要的是
+    "当时那份产物有多长"，签名里就记着，直接读，不能借复用判据。
+    """
+    if seg_path.is_file():
+        return probe_duration_s(seg_path)
+    sig_path = _sig_path_for(seg_path)
+    if not sig_path.is_file():
+        return 0.0
+    try:
+        payload = json.loads(sig_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0.0
+    if not isinstance(payload, dict) or payload.get("version") != _SIG_VERSION:
+        return 0.0
+    recorded = payload.get("recorded")
+    if not isinstance(recorded, dict):
+        return 0.0
+    try:
+        return float(recorded.get("duration_s") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def has_audio_stream(video: Path) -> bool:
     proc = sh([FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries",
                "stream=codec_type", "-of", "csv=p=0", str(video)])
     return "audio" in proc.stdout
 
 
-def build_context(data_dir: Path, models_dir: Path) -> tuple[AppContext, ThreadPoolExecutor]:
+def build_context(
+    data_dir: Path, models_dir: Path, key_dir: Path | None = None
+) -> tuple[AppContext, ThreadPoolExecutor]:
     conn = db.connect(data_dir / "data.db")
     # 门禁的代码是 HEAD、库是开发者此刻那份副本，两者的 schema 天生会错开一个提交
     # （桌面端只在 `service_app` 启动时迁移，所以库里可能还停在上一版）。不补这一刀，
     # 新加的列在门禁里恒读不到——被测的功能整条静默旁路，报表照样全绿。
     db.migrate(conn)
+    # 隔离副本只带库，密钥文件留在真实数据目录：库里的引擎 api_key 是密文
+    # （`enc:v1:…`），连接不绑 codec 时 `config.load` 直接抛
+    # 「连接未绑定 secrets.key」——首跑（2026-12-05）就是这么炸在开跑第 30 秒的。
+    # create=False：门禁只读，绝不替开发者生成一把解不开旧数据的新钥匙。
+    secrets_infra.attach(conn, key_dir or data_dir, create=False)
     settings = config.load(conn)
     store = jobs_mod.JobStore(conn, metrics_path=metrics.metrics_path(data_dir))
     executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="verify")
@@ -576,7 +626,9 @@ def _check_source_fit(
     ffmpeg 退码 0、产物静默变短（见 `pipeline._assert_within_source` 的注释）——渲染层
     不会替我们报错，所以量不到源长一律算红，不算通过。
     """
-    tol = narration_pipeline._SOURCE_FIT_TOL_S
+    # 容差在 `layout` 里（编排与收口共用同一档）；早先挂在 `pipeline` 上，重构搬走后
+    # 门禁这一行就一直在 AttributeError 上——本轮首跑才炸出来。
+    tol = narration_layout._SOURCE_FIT_TOL_S
     failures: list[str] = []
     durations: dict[str, float] = {}
     checked = 0
@@ -642,38 +694,41 @@ def _check_duration_reconciliation(
     """
     failures: list[str] = []
     outputs = [Path(str(record["out_path"])) for record in captured]
-    on_disk = [path for path in outputs if path.is_file()]
-    if not on_disk:
+    # 段文件在导出成功后会被生产清走（`export_render._cleanup_export_segments` 的
+    # 长跑稳定性④：成片已交付，seg_*.mp4 留着没用），只留 sidecar `.sig`。签名里
+    # `recorded.duration_s` 是渲染当时量的产物时长——真机依据（2026-12-05 首跑）：
+    # 只看磁盘，14 段一段都量不到，本行对账恒判无效。所以先看文件、再退签名。
+    per_segment: dict[str, float] = {}
+    from_sig = 0
+    for path in outputs:
+        # 按**整条路径**去重，不按文件名：重试会重复下发同一个路径，那是磁盘上的同一个
+        # 文件（加一次才对）；而不同目录下的同名产物是两个文件，加两次才对。
+        key = str(path)
+        if key in per_segment:
+            continue
+        existed = path.is_file()
+        seconds = segment_recorded_duration(path)
+        per_segment[key] = seconds
+        if seconds > 0 and not existed:
+            from_sig += 1
+    measured = [seconds for seconds in per_segment.values() if seconds > 0]
+    if not measured:
         # 零覆盖必须自己响：没有产物可加时 Σ=0，拿 0 去对账会得出"成片比规划长了整片"
         # 这种看着像结论的假数。
         return [f"{mode}: {len(outputs)} 段没有一段量到产物时长 —— 本行时长对账无效"], {
             "planned_output_s": None, "planned_segments_measured": 0,
             "duration_vs_planned_s": None,
         }
-    per_segment: dict[str, float] = {}
-    for path in on_disk:
-        # 按**整条路径**去重，不按文件名：重试会重复下发同一个路径，那是磁盘上的同一个
-        # 文件（加一次才对）；而不同目录下的同名产物是两个文件，加两次才对。
-        per_segment[str(path)] = probe_duration_s(path)
     unmeasured = [Path(name).name for name, seconds in per_segment.items() if seconds <= 0]
     if unmeasured:
         # `probe_duration_s` 探不到就返回 0：那是一条静默少算的加数，会把"量不到"
         # 演成"段在 concat 阶段丢了"——结论看着成立，来源却是坏的。
         return [(f"{mode}: {len(unmeasured)} 段产物量不到时长（{', '.join(unmeasured[:3])}）"
                  "—— Σ 不可信，时长对账无效")], {
-            "planned_output_s": None, "planned_segments_measured": len(on_disk) - len(unmeasured),
+            "planned_output_s": None, "planned_segments_measured": len(measured),
             "duration_vs_planned_s": None,
         }
     planned = round(sum(per_segment.values()), 2)
-    if len(on_disk) != len(outputs):
-        # Σ 只加在册的产物上：漏一条就少算一条，对账立刻变成"成片比规划长"——
-        # 那是量具缺齿，不是编排的问题，直接报这一条并把对账让位给它。
-        missing = [path.name for path in outputs if not path.is_file()]
-        return [(f"{mode}: {len(outputs)} 段命令只有 {len(on_disk)} 段的产物文件还在"
-                 f"（缺 {', '.join(missing[:3])}）—— Σ 段产物静默少算，时长对账无效")], {
-            "planned_output_s": planned, "planned_segments_measured": len(on_disk),
-            "duration_vs_planned_s": None,
-        }
     drift = round(float(film_duration_s) - planned, 2)
     if drift == 0.0:
         # round 会留下 -0.0：这一列印的是带符号数，"-0.00" 读起来像"少了点什么"。
@@ -683,12 +738,13 @@ def _check_duration_reconciliation(
                else "有多出的段被拼了进去（残留的 seg_*.mp4？）")
         failures.append(
             f"{mode}: 成片 {film_duration_s:.2f}s 对不上规划 {planned:.2f}s"
-            f"（{len(on_disk)} 段产物，差 {drift:+.2f}s > 容差 {DURATION_RECONCILE_TOL_S}s）"
+            f"（{len(measured)} 段产物，差 {drift:+.2f}s > 容差 {DURATION_RECONCILE_TOL_S}s）"
             f" —— {why}"
         )
     return failures, {
         "planned_output_s": planned,
-        "planned_segments_measured": len(on_disk),
+        "planned_segments_measured": len(measured),
+        "duration_from_sig": from_sig,
         "duration_vs_planned_s": drift,
     }
 
@@ -731,6 +787,15 @@ def load_baseline(path: Path) -> dict[str, Any] | None:
         return None
     modes = data.get("modes")
     return modes if isinstance(modes, dict) else {}
+
+
+def baseline_media_name(path: Path) -> str:
+    """基线是为哪部素材写的（写基线时落的 `media` 字段）；读不到就返回空串。"""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("media") or "") if isinstance(data, dict) else ""
 
 
 def diff_baseline(mode: str, rec: dict[str, Any], base: dict[str, Any] | None) -> list[str]:
@@ -925,7 +990,12 @@ def main() -> int:
         print(f"素材目录不存在：{media}", file=sys.stderr)
         return 2
 
-    ctx, executor = build_context(work, link)
+    try:
+        ctx, executor = build_context(work, link, data_root)
+    except secrets_infra.SecretStorageError as exc:
+        # 密钥缺失/损坏是环境问题（运维补 secrets.key），不是产品红。
+        print(f"预检失败：{exc}，环境未就绪", file=sys.stderr)
+        return 2
     # 预检：先确认 TTS 真能出声，否则后面所有"零旁白"都可能是脚手架问题而不是产品缺陷。
     # 音色按生产侧同一口径取（`tts.voice.<engine>` 优先，兼容只存全局 `tts.voice` 的旧库）：
     # 写死 "zf_001" 只有 kokoro 认——配 indextts2/cosyvoice 的机器上它把参考音频路径该坐的
@@ -1200,12 +1270,26 @@ def main() -> int:
             print(f"\n无基线（{baseline_path}），跳过漂移对比；"
                   "全绿跑后加 --write-baseline 建立")
         else:
-            for rec in rows:
-                if rec.get("status") == "completed":
-                    failures.extend(
-                        diff_baseline(str(rec["mode"]), rec, baseline_modes.get(str(rec["mode"])))
-                    )
-            print(f"\n漂移对比基线：{baseline_path}（{len(baseline_modes)} 个模式）")
+            # 基线是「同机同素材」的参照：`media` 对不上就是在拿别的剧的量判红
+            # （2026-12-05 首跑前发现的坑：旧基线是《大明》，参数改成《莞城》后
+            #  diff_baseline 只按模式名比指标，会刷一串看着像回归的假红）。
+            base_media = baseline_media_name(baseline_path)
+            current_media = Path(args.media).name
+            if base_media and base_media != current_media:
+                print(
+                    f"\n基线属于另一部素材（{base_media} ≠ {current_media}），跳过漂移对比；"
+                    "换素材后要全绿跑一次并加 --write-baseline 重写同机基线",
+                    file=sys.stderr,
+                )
+            else:
+                for rec in rows:
+                    if rec.get("status") == "completed":
+                        failures.extend(
+                            diff_baseline(
+                                str(rec["mode"]), rec, baseline_modes.get(str(rec["mode"]))
+                            )
+                        )
+                print(f"\n漂移对比基线：{baseline_path}（{len(baseline_modes)} 个模式）")
 
     # 列宽只在这一处定义，表头与数据行都从它取值——两边各写一份就迟早对不上。
     columns: list[tuple[str, int, str]] = [

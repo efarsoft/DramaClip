@@ -1,36 +1,65 @@
-# 模型商用许可登记（audio.cpp 迁移前置）
+# 模型与运行时资产许可台账
 
-- 目的：audio.cpp 迁移的第一步前置——逐模型商用许可核对，NC/受限许可不挂架（红线）。
-- 核对口径：以上游官方发布页（HuggingFace/ModelScope/GitHub）的许可标注为准；GGUF 转换件继承上游模型许可。
-- 核对日期：2026-11-13（首核）。状态：✅ 已核可挂架 / ⚠️ 受限待决 / ❓ 待复核。
-- 维护纪律：新增挂架模型必须先在本表登记许可结论；上游改许可 = 重新核对。
+## 1. 范围与唯一真相源
 
-## 批1 入册清单（audio.cpp 首批，全部可挂架 ✅）
+- **根 LICENSE**：仓库根目录 [LICENSE](../LICENSE) 为 **MIT License**，只覆盖 DramaClip 本项目代码。
+- **模型许可**：第三方模型权重、GGUF 转换件、运行时源码与下载资产按各自上游许可执行；根 MIT 不覆盖它们。
+- 机器可校验的唯一真相源是 [model_licenses.json](model_licenses.json)。本文件为人读摘要；两者冲突时以 JSON 台账为准并立即修正文档。
+- 发布前门禁：`python service/tools/verify_model_licenses.py`。缺结论、`pending`、受限模型缺业主裁决或重估条件，均阻断 CI/release。
 
-| 模型 | 许可 | 商用 | 依据 |
-|---|---|---|---|
-| Qwen3-ASR（0.6B/1.7B） | Apache 2.0 | ✅ | 2026-01-28 官方开源发布（含 0.6B 档），[官方博客](https://qwen.ai/blog?id=qwen3asr) 声明三模型权重均以 Apache 2.0 开源；[GitHub](https://github.com/qwenlm/qwen3-asr) |
-| Qwen3-ForcedAligner（0.6B） | Apache 2.0 | ✅ | 同上发布（词级时间戳对齐器，ASR 两段式的第二段） |
-| Fun-ASR-Nano-2512 | Apache 2.0 | ✅ | [HF 模型卡](https://huggingface.co/FunAudioLLM/Fun-ASR-Nano-2512) 元数据 license 标签；备选对照模型 |
-| Kokoro-82M（GGUF） | Apache 2.0 | ✅ | [HF 模型卡](https://huggingface.co/hexgrad/Kokoro-82M) license: apache-2.0；官方声明欢迎商用部署 |
+## 2. 状态口径
 
-## 现役已分发模型
-
-| 模型 | 许可 | 定位 | 依据 |
-|---|---|---|---|
-| IndexTTS-2.5（现役重 TTS，registry=IndexTeam/IndexTTS-2.5） | bilibili-model-license（自定义协议） | **业主定位（2026-11-13）：DramaClip 为免费开源工具、非商用软件，模型使用落 NC 条款下的非商业使用**——不触发商用授权；红线降级为备注。若将来产品商业化（收费/商用分发），此处需重新评估（或向 indexspeech@bilibili.com 取得授权）。[HF 页](https://huggingface.co/IndexTeam/IndexTTS-2.5)；同族 [LICENSE](https://github.com/index-tts/index-tts/blob/main/LICENSE) |
-| demucs / HTDemucs（人声分离权重） | 代码 MIT；权重训于 MUSDB18（研究条款） | 同上定位（非商业使用）；若商业化需深核权重条款。[demucs 仓库](https://github.com/facebookresearch/demucs) |
-
-## 待复核（现役引擎，本轮未逐字核对）
-
-| 模型 | 初判 | 备注 |
+| 状态 | 含义 | 发布门 |
 |---|---|---|
-| CosyVoice / CosyVoice3（FunAudioLLM） | Apache 2.0（行业通识） | 待逐字复核模型卡 |
-| SenseVoice-Small | 通识可商用 | 待逐字复核 |
-| paraformer-large（iic） | 待复核 | FunASR 系模型许可不一，逐个过 |
-| fsmn-vad / campplus（iic） | 待复核 | 同上 |
+| `approved` | 已核对官方模型卡/仓库许可，当前分发方式允许 | 放行 |
+| `restricted` | 自定义/受限许可；已有书面业主裁决与重估触发条件 | 仅在裁决范围内放行 |
+| `pending` | 许可未核实或结论不足 | **阻断** |
 
-## 处置记录
+新增本地模型必须先登记 JSON 台账；上游改许可、模型换源或产品定位变化时重新核对。云端端点不随安装包分发模型权重，适用各服务商条款，不纳入本地模型门。
 
-- 2026-11-13：首核完成。IndexTTS-2.5 曾标「商用红线待决」，业主当日确认 DramaClip 定位为免费开源非商用工具（NC 条款不触发）——降级为备注，D1 维持 IndexTTS-2.5 主力不变。**触发重估条件：产品商业化（收费/商用分发/代运营服务）。**
-- 备注：仓库暂无 LICENSE 文件（源码公开 ≠ 许可开源）；是否加开源许可由业主另行决定。
+## 3. 现役本地模型
+
+| 模型 | 许可 | 状态 | 依据/备注 |
+|---|---|---|---|
+| faster-whisper-base / small / medium / large-v3 | MIT | approved | [Systran HF 模型卡](https://huggingface.co/Systran/faster-whisper-base) |
+| SenseVoice-Small | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/SenseVoiceSmall) |
+| Kokoro-82M | Apache-2.0 | approved | [HF 模型卡](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) |
+| CosyVoice3-0.5B / CosyVoice-300M | Apache-2.0 | approved | [CosyVoice3 HF](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512)、[CosyVoice-300M HF](https://huggingface.co/FunAudioLLM/CosyVoice-300M) |
+| Paraformer-large | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch) |
+| FSMN-VAD | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_fsmn_vad_zh-cn-16k-common-pytorch) |
+| CAM++ SV | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common) |
+| Qwen3-VL 2B / 4B / 8B GGUF | Apache-2.0 | approved | [2B ModelScope](https://modelscope.cn/models/Qwen/Qwen3-VL-2B-Instruct-GGUF)、[4B HF](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF)、[8B HF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) |
+| ACE-Step v1.5 DiT / VAE / LM | MIT | approved | [ModelScope](https://modelscope.cn/models/ACE-Step/acestep-v15-sft) |
+| ACE-Step 文本编码器（Qwen3-Embedding-0.6B） | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/qwen/Qwen3-Embedding-0.6B) |
+| IndexTTS-2.5 | bilibili-model-license | restricted | [HF 模型卡](https://huggingface.co/IndexTeam/IndexTTS-2.5)、[上游 LICENSE](https://github.com/index-tts/index-tts) |
+| demucs / HTDemucs | 代码 MIT；权重研究条款 | restricted | [demucs 仓库](https://github.com/facebookresearch/demucs)、[MUSDB18](https://sigsep.github.io/datasets/musdb.html) |
+| UVR_MDXNET_KARA_2.onnx | MIT + 署名 | approved | [UVR 官方 LICENSE 说明](https://github.com/Anjok07/ultimatevocalremovergui#license) |
+
+## 4. 运行时源码与子模块
+
+| 资产 | 许可 | 状态 | 备注 |
+|---|---|---|---|
+| IndexTTS 源码 | bilibili-model-license | restricted | 与 IndexTTS-2.5 同裁决 |
+| CosyVoice 源码 | Apache-2.0 | approved | 固定 revision LICENSE |
+| Matcha-TTS | MIT | approved | CosyVoice 内嵌子模块 |
+| ACE-Step 源码 | MIT | approved | 权重许可见对应模型条目 |
+| PyWorld | MIT | approved | CosyVoice 内嵌子模块；当前推理链不安装 |
+
+## 5. 受限模型裁决与重估触发
+
+### IndexTTS-2.5 / IndexTTS 源码
+
+- 业主 2026-11-13 裁决：DramaClip 当前定位为免费开源、非商用工具；按自定义许可的非商业定位使用，并保留许可文本。
+- 自定义许可含下游约束、署名/许可保留、衍生说明与高风险场景限制。
+- **触发重估**：产品商业化（收费、商用分发、代运营服务）、达到上游单独商业授权门槛、上游许可变更。商业化前必须重新评估或取得书面授权。
+
+### demucs / HTDemucs
+
+- 业主 2026-11-13 裁决：当前按免费开源、非商用定位使用。
+- demucs 代码为 MIT；HTDemucs 权重训练于 MUSDB18，商业化前需深核权重条款。
+- **触发重估**：产品商业化、更换分离权重、上游条款变更。
+
+## 6. 维护记录
+
+- 2026-11-13：首核 IndexTTS-2.5 与 demucs，业主按当时非商用定位裁决。
+- 2026-12-05：全量复核现役本地模型与运行时资产，建立 JSON 机器台账与发布门；修正根许可缺失的过时说明。

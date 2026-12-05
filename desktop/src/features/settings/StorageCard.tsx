@@ -8,8 +8,8 @@ import { App as AntdApp, Button, Modal, Tag, Tooltip } from 'antd';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
-import { migrateDataDir, pickFolder, relaunchApp, storageInfo } from '../../services/client';
-import type { StorageInfo } from '@dramaclip/protocol';
+import { migrateDataDir, pickFolder, relaunchApp, storageInfo, toolsApi } from '../../services/client';
+import type { StorageInfo, ToolsUsageResult } from '@dramaclip/protocol';
 import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
 
@@ -20,16 +20,93 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
 }
 
+interface StorageDetailsProps {
+  readonly info: StorageInfo;
+  readonly toolUsage: ToolsUsageResult | null;
+  readonly cleaningTools: boolean;
+  readonly onCleanTools: () => void;
+}
+
+function StorageDetails({
+  info,
+  toolUsage,
+  cleaningTools,
+  onCleanTools,
+}: StorageDetailsProps): ReactElement {
+  return (
+    <>
+      <div style={{ ...mixins.listRow(), padding: `${tokens.spaceSm} ${tokens.spaceLg}` }}>
+        <span style={{ ...tokens.text.body, color: tokens.textSecondary, display: 'flex', gap: tokens.spaceSm, alignItems: 'center' }}>
+          数据目录
+          {info.customized && <Tag color="blue">自定义</Tag>}
+        </span>
+        <span style={{ ...tokens.text.body, marginLeft: 'auto', wordBreak: 'break-all', maxWidth: 360 }}>
+          {info.dataDir}
+        </span>
+      </div>
+      <div style={{ ...mixins.listRow(), padding: `${tokens.spaceSm} ${tokens.spaceLg}` }}>
+        <span style={{ ...tokens.text.body, color: tokens.textSecondary }}>所在盘剩余</span>
+        <span style={{ ...tokens.text.body, marginLeft: 'auto' }}>
+          {formatBytes(info.freeBytes)}
+          {info.lowDiskHint && (
+            <Tag color="red" style={{ marginLeft: tokens.spaceSm }}>空间紧张</Tag>
+          )}
+        </span>
+      </div>
+      {info.usage.map((entry) => (
+        <div
+          key={entry.name}
+          style={{ ...mixins.listRow(), padding: `${tokens.spaceSm} ${tokens.spaceLg}` }}
+        >
+          <span style={{ ...tokens.text.body, color: tokens.textSecondary }}>{entry.name}</span>
+          <span style={{ ...tokens.text.body, marginLeft: 'auto', display: 'flex', gap: tokens.spaceSm, alignItems: 'center' }}>
+            {entry.name === 'tools' && toolUsage !== null && (
+              <Tag color={toolUsage.over_capacity ? 'red' : 'blue'}>
+                {toolUsage.over_capacity ? '工具产物超限' : `工具产物 ${formatBytes(toolUsage.bytes)}`}
+              </Tag>
+            )}
+            {formatBytes(entry.bytes)}
+            {entry.name === 'tools' && toolUsage !== null && toolUsage.bytes > 0 && (
+              <Button size="small" loading={cleaningTools} onClick={onCleanTools}>
+                清理工具产物…
+              </Button>
+            )}
+          </span>
+        </div>
+      ))}
+      {!info.migrationAvailable && (
+        <div
+          style={{
+            ...mixins.listRow(),
+            padding: `${tokens.spaceSm} ${tokens.spaceLg}`,
+            color: tokens.textSecondary,
+            fontSize: tokens.text.meta.size,
+          }}
+        >
+          开发态数据目录由 DRAMACLIP_DATA_DIR 环境变量决定，迁移仅在安装版可用
+        </div>
+      )}
+    </>
+  );
+}
+
 export function StorageCard(): ReactElement {
   const { message } = AntdApp.useApp();
   const [info, setInfo] = useState<StorageInfo | null>(null);
+  const [toolUsage, setToolUsage] = useState<ToolsUsageResult | null>(null);
   const [migrating, setMigrating] = useState(false);
+  const [cleaningTools, setCleaningTools] = useState(false);
 
   const load = useCallback(async () => {
     try {
       setInfo(await storageInfo());
     } catch {
       setInfo(null); // 画像取不到：卡片显示不可用，不装死
+    }
+    try {
+      setToolUsage(await toolsApi.usage());
+    } catch {
+      setToolUsage(null); // 老服务无此 RPC：不阻塞存储画像
     }
   }, []);
 
@@ -69,6 +146,31 @@ export function StorageCard(): ReactElement {
     });
   }, [info, message]);
 
+  const cleanTools = useCallback(() => {
+    Modal.confirm({
+      title: '清理工具产物',
+      content:
+        '将删除超过保留期、数量或容量上限的文案提取/语音转文字/TTS 缓存产物；' +
+        '在跑作业与 llama.cpp 运行时不会删除。',
+      okText: '开始清理',
+      cancelText: '取消',
+      onOk: async () => {
+        setCleaningTools(true);
+        try {
+          const result = await toolsApi.cleanup();
+          message.success(
+            `已清理 ${String(result.removed)} 项，释放 ${formatBytes(result.freed_bytes)}`,
+          );
+          await load();
+        } catch (error) {
+          message.error(error instanceof Error ? error.message : String(error));
+        } finally {
+          setCleaningTools(false);
+        }
+      },
+    });
+  }, [load, message]);
+
   return (
     <PageSection
       title="存储"
@@ -88,49 +190,12 @@ export function StorageCard(): ReactElement {
           存储信息不可用
         </div>
       ) : (
-        <>
-          <div style={{ ...mixins.listRow(), padding: `${tokens.spaceSm} ${tokens.spaceLg}` }}>
-            <span style={{ ...tokens.text.body, color: tokens.textSecondary, display: 'flex', gap: tokens.spaceSm, alignItems: 'center' }}>
-              数据目录
-              {info.customized && <Tag color="blue">自定义</Tag>}
-            </span>
-            <span style={{ ...tokens.text.body, marginLeft: 'auto', wordBreak: 'break-all', maxWidth: 360 }}>
-              {info.dataDir}
-            </span>
-          </div>
-          <div style={{ ...mixins.listRow(), padding: `${tokens.spaceSm} ${tokens.spaceLg}` }}>
-            <span style={{ ...tokens.text.body, color: tokens.textSecondary }}>所在盘剩余</span>
-            <span style={{ ...tokens.text.body, marginLeft: 'auto' }}>
-              {formatBytes(info.freeBytes)}
-              {info.lowDiskHint && (
-                <Tag color="red" style={{ marginLeft: tokens.spaceSm }}>
-                  空间紧张
-                </Tag>
-              )}
-            </span>
-          </div>
-          {info.usage.map((entry) => (
-            <div
-              key={entry.name}
-              style={{ ...mixins.listRow(), padding: `${tokens.spaceSm} ${tokens.spaceLg}` }}
-            >
-              <span style={{ ...tokens.text.body, color: tokens.textSecondary }}>{entry.name}</span>
-              <span style={{ ...tokens.text.body, marginLeft: 'auto' }}>{formatBytes(entry.bytes)}</span>
-            </div>
-          ))}
-          {!info.migrationAvailable && (
-            <div
-              style={{
-                ...mixins.listRow(),
-                padding: `${tokens.spaceSm} ${tokens.spaceLg}`,
-                color: tokens.textSecondary,
-                fontSize: tokens.text.meta.size,
-              }}
-            >
-              开发态数据目录由 DRAMACLIP_DATA_DIR 环境变量决定，迁移仅在安装版可用
-            </div>
-          )}
-        </>
+        <StorageDetails
+          info={info}
+          toolUsage={toolUsage}
+          cleaningTools={cleaningTools}
+          onCleanTools={cleanTools}
+        />
       )}
     </PageSection>
   );

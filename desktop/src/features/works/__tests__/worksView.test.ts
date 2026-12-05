@@ -78,6 +78,15 @@ describe('自检徽章三态', () => {
     expect(silence?.text).toBe('— 静音段未检');
   });
 
+  it('测量失败：静音项灰并显示 ffmpeg 原因，不误写成整片静音', () => {
+    const badges = selfCheckBadges(
+      selfcheck({ silence: { pass: null, reason: 'ffmpeg 退出码 1' } as { pass: boolean | null } }),
+    );
+    expect(badges[2]?.tone).toBe('none');
+    expect(badges[2]?.text).toBe('— 静音段未检');
+    expect(badges[2]?.detail).toBe('ffmpeg 退出码 1');
+  });
+
   it('无音轨：静音项如实红并写原因', () => {
     const badges = selfCheckBadges(
       selfcheck({ silence: { pass: false, reason: '无音轨' } as { pass: boolean | null } }),

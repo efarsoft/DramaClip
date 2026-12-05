@@ -1,6 +1,14 @@
 ---
 name: dramaclip-narration
 description: 短剧解说成片的文案写作、候选标题与发布物料、质量审查方法论及配套工具。当需要为 DramaClip 方案写或改解说文案/钩子/CTA、生成候选标题与发布文案标签、审查文案（AI 味/剧透/编造/格式），或理解本项目的文案规则与研究实证时使用。
+license: MIT
+compatibility: >-
+  DramaClip 源码部署（Python 3.12+ 与 uv，service/.venv 就绪）；规则真相源在引擎常量，
+  references/prompt-cards.md 由 service/tools/export_skill.py 自动导出，勿手改。
+metadata:
+  owner: efarsoft
+  version: "0.2.7"
+  source: https://github.com/efarsoft/DramaClip
 ---
 
 # DramaClip 解说文案

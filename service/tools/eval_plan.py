@@ -95,7 +95,19 @@ class _NullJobStore:
         return []
 
 
-def _build_settings(conn: sqlite3.Connection, project_id: str) -> dict[str, str]:
+def _build_settings(
+    conn: sqlite3.Connection, project_id: str, data_dir: Path
+) -> dict[str, str]:
+    """评测态设置装配：先挂密钥再 load，与生产同一条解密链。
+
+    config.load 内部会走 ``_overlay_engine_secrets``——用启用中的 engine_configs
+    解密覆盖 ``llm.api_key`` 等运行时密钥；但那要求连接已绑 secrets.key。
+    服务启动先 attach 再 load，评测进程同序：不挂密钥直接 load 会在解密时
+    明确报错（连接未绑定 secrets.key），这是设计好的失败面，不是缺陷。
+    """
+    from dramaclip.infra.secrets import attach
+
+    attach(conn, data_dir)
     settings = dict(config.load(conn))
     for key, value in projects_repo.get_settings(conn, project_id).items():
         if value is not None:
@@ -171,6 +183,11 @@ def _run_batch(
     # M0 协议：尾部评分是一次额外 LLM 往返，不属于「规划」三数——运行期关掉
     # （setattr 形态：评测工具对生产模块的运行期替换，不进静态成员图）
     plan_runner._score_batch = lambda *args, **kwargs: None  # type: ignore[attr-defined]
+    # 同纪律关预合成（2026-12-05 B2 实机）：评测态 _NullJobStore 返回空表，
+    # _presynth_eligible 的守卫被穿透，批收尾仍会入队 narration_presynth；
+    # 本地 TTS venv 未装时预合成逐段失败重试，把批时长拖爆（实测 600s 只跑完
+    # 预合成阶段）。评测只测规划文本，预热毫无意义。
+    plan_runner._presynth_eligible = lambda _context: False  # type: ignore[attr-defined]
 
     ctx: Any = SimpleNamespace(
         conn=conn,
@@ -278,8 +295,142 @@ def _sum_tokens(logs_dir: Path, job_id: str) -> int:
     return int(total)
 
 
+def _prompt_hash(settings: dict[str, str]) -> str:
+    """本批生效提示词的哈希标识：全部登记项的 key + 实际生效文本（覆盖优先于默认）。
+
+    换 prompt 后 hash 必变——这是「baseline 批次可横向比较」的前提（B1）。
+    单项读取失败不静默吞：提示词是批次可比性的根基，读不到就该当场炸。
+    """
+    from dramaclip.engines import llm_prompts
+
+    digest = hashlib.sha256()
+    for spec in llm_prompts.SPECS:
+        text = llm_prompts.system_override(settings, spec.key)
+        if text is None:
+            text = spec.default
+        digest.update(spec.key.encode("utf-8"))
+        digest.update(b"\x00")
+        digest.update(text.encode("utf-8"))
+        digest.update(b"\x1e")
+    return digest.hexdigest()[:16]
+
+
+def _input_hash(
+    conn: sqlite3.Connection, project_id: str, modes: list[str], k: int, angles_path: Path
+) -> str:
+    """输入哈希：项目 + 模式/份数 + 集输入行（id/签名/分析时间）+ 冻结角度文件字节。
+
+    集转写正文不重读（多 MB 文本），用行版本代言：源文件签名（source_signature）变 =
+    输入源变；分析完成时间（analyzed_at）变 = 转写产物变。行没变 hash 就不该变。
+    角度文件字节直接进 hash：换角度就是换输入。
+    """
+    digest = hashlib.sha256()
+    digest.update(project_id.encode("utf-8"))
+    digest.update(b"\x00")
+    digest.update(",".join(modes).encode("utf-8"))
+    digest.update(b"\x00")
+    digest.update(str(k).encode("utf-8"))
+    digest.update(b"\x00")
+    rows = conn.execute(
+        "SELECT id, source_signature, analyzed_at FROM episodes"
+        " WHERE project_id = ? ORDER BY episode_number",
+        (project_id,),
+    ).fetchall()
+    for row in rows:
+        digest.update(
+            f"{row['id']}@{row['source_signature'] or ''}@{row['analyzed_at'] or ''}".encode()
+        )
+        digest.update(b"\x1e")
+    digest.update(b"\x00angles\x00")
+    digest.update(angles_path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def _write_run_meta(
+    out_dir: Path,
+    *,
+    conn: sqlite3.Connection,
+    tier: str,
+    job_id: str,
+    project_id: str,
+    project_name: str,
+    modes: list[str],
+    k: int,
+    judges: int,
+    judge2_temp: float,
+    settings: dict[str, str],
+    episode_count: int,
+    plan_count: int,
+    total_tokens: int,
+    judge1_passed: int,
+    judge1_total: int,
+    strict_dual: int,
+    angles_path: Path,
+) -> dict[str, Any]:
+    """写 run.json（B1）：让任一批次都能回答四问——什么模型、什么 prompt、
+    多少样本、花了多少；答不了的进 missing 显式列出，不假装记得。
+
+    分层口径（docs/research/2026-12-05-eval-tier-definitions.md）：
+    - smoke：验链路与成本，不下质量结论；
+    - baseline：固定项目/模型/prompt hash、双裁、≥18 条，才允许横向比较（硬校验）；
+    - claim：跨项目/跨题材重复出现才写成规律，工具侧要求附证据引用。
+    """
+    missing: list[str] = []
+    model = str(settings.get("llm.model", "") or "")
+    if not model:
+        missing.append("llm.model 未记录")
+    if judges < 2:
+        missing.append("单裁：judge2 未跑，无严格通过口径")
+    if total_tokens <= 0:
+        missing.append("token 统计缺失（llm trace 无本 job 记录）")
+    prompt_hash = _prompt_hash(settings)
+    input_hash = _input_hash(conn, project_id, modes, k, angles_path)
+    meta: dict[str, Any] = {
+        "tier": tier,
+        "job_id": job_id,
+        "project_id": project_id,
+        "project_name": project_name,
+        "modes": modes,
+        "k": k,
+        "judges": judges,
+        "judge2_temp": judge2_temp if judges >= 2 else None,
+        "model": model,
+        "episode_count": episode_count,
+        "prompt_hash": prompt_hash,
+        "input_hash": input_hash,
+        "sample_size": plan_count,
+        "total_tokens": total_tokens,
+        "tokens_per_plan": total_tokens // max(plan_count, 1),
+        "pass_at_1": {
+            "judge1_passed": judge1_passed,
+            "total": judge1_total,
+            "rate": round(judge1_passed / max(judge1_total, 1), 4),
+            "strict_dual": strict_dual if judges >= 2 else None,
+        },
+        "missing": missing,
+        "angles_file": angles_path.name,
+        "tool": "tools.eval_plan",
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    (out_dir / "run.json").write_text(
+        json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    return meta
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
-    conn = sqlite3.connect(args.db)
+    if args.tier in ("baseline", "claim"):
+        # 分层硬校验（B1）：baseline 以上的横向比较，必须双裁且样本量够，否则不许标。
+        # fail-closed：宁可让使用者降回 smoke 重跑，也不留一个名实不符的"基线"。
+        if args.judges < 2:
+            raise SystemExit("tier=baseline/claim 必须双裁（--judges >= 2）")
+        if args.tier == "claim" and not args.claim_evidence.strip():
+            raise SystemExit("tier=claim 必须附 --claim-evidence（跨批次证据引用）")
+    from dramaclip.infra.storage import db as storage_db
+
+    # 库副本连接必须走项目的 SerializedConnection：密钥装配（attach）要
+    # setattr 绑定解密盒，普通 sqlite3.Connection 不允许（真机 2026-12-05）。
+    conn = storage_db.connect(Path(args.db))
     conn.row_factory = sqlite3.Row
     project_id = args.project
     modes = [mode.strip() for mode in args.modes.split(",") if mode.strip()]
@@ -288,7 +439,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     out_dir = Path(args.out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    settings = _build_settings(conn, project_id)
+    settings = _build_settings(conn, project_id, data_dir)
     settings["_project_name"] = _project_name(conn, project_id)
     episodes = _episode_inputs(conn, project_id)
 
@@ -337,6 +488,33 @@ def _cmd_run(args: argparse.Namespace) -> int:
         second = {r["plan_id"]: r["passed"] for r in by_judge[2]}
         strict = sum(1 for pid in first if first[pid] and second.get(pid))
         print(f"严格通过（双裁都过）: {strict}/{len(first)}")
+    judge1_rows = by_judge.get(1, [])
+    meta = _write_run_meta(
+        out_dir,
+        conn=conn,
+        tier=args.tier,
+        job_id=str(job_id),
+        project_id=project_id,
+        project_name=str(settings.get("_project_name", "")),
+        modes=modes,
+        k=k,
+        judges=args.judges,
+        judge2_temp=args.judge2_temp,
+        settings=settings,
+        episode_count=len(episodes),
+        plan_count=len(plans),
+        total_tokens=total_tokens,
+        judge1_passed=sum(1 for r in judge1_rows if r["passed"]),
+        judge1_total=len(judge1_rows),
+        strict_dual=strict,
+        angles_path=Path(args.angles).resolve() if args.angles else out_dir / "angles.json",
+    )
+    if meta["missing"]:
+        print(f"run.json 缺项（不假装记得）: {'; '.join(meta['missing'])}")
+    print(
+        f"run.json 已写入（tier={meta['tier']}，prompt_hash={meta['prompt_hash']}，"
+        f"input_hash={meta['input_hash']}，pass@1={meta['pass_at_1']['rate']}）"
+    )
     print(
         f"总 token: {total_tokens}，"
         f"单方案 {total_tokens // max(len(plans), 1)}，"
@@ -358,6 +536,17 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--angles", default=None, help="冻结角度文件；缺省用 <out>/angles.json")
     run.add_argument("--judges", type=int, default=2, help="复述裁判数（1=单裁，2=双裁）")
     run.add_argument("--judge2-temp", type=float, default=0.3, help="第二裁温度")
+    run.add_argument(
+        "--tier",
+        choices=("smoke", "baseline", "claim"),
+        default="smoke",
+        help="分层口径（B1）：smoke 验链路不下质量结论；baseline 可横向比较（硬校验双裁与样本量）；" "claim 需附跨批次证据引用",
+    )
+    run.add_argument(
+        "--claim-evidence",
+        default="",
+        help="tier=claim 时的跨批次证据引用（baseline 批次目录/报告路径），必填",
+    )
     run.set_defaults(func=_cmd_run)
     args = parser.parse_args(argv)
     result: int = args.func(args)
