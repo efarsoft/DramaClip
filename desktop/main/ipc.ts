@@ -1,5 +1,5 @@
 /** ipcMain 通道唯一登记处（docs/desktop/00 §3）。 */
-import { BrowserWindow, app, ipcMain, shell } from 'electron';
+import { BrowserWindow, app, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -32,6 +32,8 @@ export interface IpcContext {
   dataPaths(): DataPaths;
   /** 事件广播目标窗口集合（App 启动后传入 getter，避免持有过期引用）。 */
   windows(): BrowserWindow[];
+  /** 当前帧 URL 是否属于本应用（开发态同源 / 打包态 index.html）。 */
+  isTrustedFrameUrl(url: string): boolean;
 }
 
 /** 数据目录 = 服务端 paths._SUBDIRS 的同名约定，锚点唯一（ADR-009）。 */
@@ -122,26 +124,57 @@ function forwardRpc(context: IpcContext, method: unknown, params: unknown): Prom
   });
 }
 
+function isTrustedIpcEvent(event: IpcMainInvokeEvent, context: IpcContext): boolean {
+  const frame = event.senderFrame;
+  if (frame === null || frame.isDestroyed() || event.sender.isDestroyed()) return false;
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win === null || win.isDestroyed() || !context.windows().includes(win)) return false;
+  if (frame !== win.webContents.mainFrame) return false;
+  return context.isTrustedFrameUrl(frame.url);
+}
+
+function trusted<TArgs extends unknown[]>(
+  context: IpcContext,
+  handler: (event: IpcMainInvokeEvent, ...args: TArgs) => unknown,
+): (event: IpcMainInvokeEvent, ...args: TArgs) => unknown {
+  return (event, ...args) => {
+    if (!isTrustedIpcEvent(event, context)) {
+      return Promise.reject(new Error('不受信任的 IPC 来源'));
+    }
+    return handler(event, ...args);
+  };
+}
+
+function registerTrustedHandler<TArgs extends unknown[]>(
+  context: IpcContext,
+  channel: string,
+  handler: (event: IpcMainInvokeEvent, ...args: TArgs) => unknown,
+): (event: IpcMainInvokeEvent, ...args: TArgs) => unknown {
+  const guarded = trusted(context, handler);
+  ipcMain.handle(channel, guarded);
+  return guarded;
+}
+
 export function registerIpc(context: IpcContext): void {
-  ipcMain.handle('rpc', (_event, method: unknown, params: unknown) =>
+  registerTrustedHandler(context, 'rpc', (_event, method: unknown, params: unknown) =>
     forwardRpc(context, method, params),
   );
-  ipcMain.handle('app:version', () => context.appVersion());
-  ipcMain.handle('app:paths', () => context.dataPaths());
-  ipcMain.handle('dialog:pickFolder', (event) => pickFolder(BrowserWindow.fromWebContents(event.sender)));
-  ipcMain.handle('dialog:pickVideoFile', (event) =>
+  registerTrustedHandler(context, 'app:version', () => context.appVersion());
+  registerTrustedHandler(context, 'app:paths', () => context.dataPaths());
+  registerTrustedHandler(context, 'dialog:pickFolder', (event) => pickFolder(BrowserWindow.fromWebContents(event.sender)));
+  registerTrustedHandler(context, 'dialog:pickVideoFile', (event) =>
     pickVideoFile(BrowserWindow.fromWebContents(event.sender)),
   );
-  ipcMain.handle('dialog:pickAudioFile', (event) =>
+  registerTrustedHandler(context, 'dialog:pickAudioFile', (event) =>
     pickAudioFile(BrowserWindow.fromWebContents(event.sender)),
   );
-  ipcMain.handle('dialog:saveTextFile', (_event, defaultName: unknown, content: unknown) => {
+  registerTrustedHandler(context, 'dialog:saveTextFile', (_event, defaultName: unknown, content: unknown) => {
     if (typeof defaultName !== 'string' || defaultName.length === 0 || typeof content !== 'string') {
       return Promise.reject(new Error('saveTextFile 参数不合法'));
     }
     return saveTextFile(BrowserWindow.fromWebContents(_event.sender), defaultName, content);
   });
-  ipcMain.handle('shell:reveal', (_event, targetPath: unknown): RevealResult => {
+  registerTrustedHandler(context, 'shell:reveal', (_event, targetPath: unknown): RevealResult => {
     if (typeof targetPath !== 'string' || targetPath.length === 0) {
       return { ok: false, reason: '路径为空' };
     }
@@ -154,7 +187,7 @@ export function registerIpc(context: IpcContext): void {
     shell.showItemInFolder(targetPath);
     return { ok: true };
   });
-  ipcMain.handle('shell:copyFiles', async (_event, files: unknown, destDir: unknown) => {
+  registerTrustedHandler(context, 'shell:copyFiles', async (_event, files: unknown, destDir: unknown) => {
     if (
       !Array.isArray(files) ||
       files.some((item) => typeof item !== 'string' || item.length === 0) ||
@@ -165,11 +198,11 @@ export function registerIpc(context: IpcContext): void {
     }
     return copyFiles(files as string[], destDir, context.dataPaths().root);
   });
-  ipcMain.handle('service:restart', () => {
+  registerTrustedHandler(context, 'service:restart', () => {
     context.restartService();
     return { ok: true };
   });
-  ipcMain.handle('storage:info', async (): Promise<StorageInfo> => {
+  registerTrustedHandler(context, 'storage:info', async (): Promise<StorageInfo> => {
     const dataDir = context.dataPaths().root;
     const config = loadAppConfig(app.getPath('userData'));
     const defaultDataDir = path.join(app.getPath('userData'), 'data');
@@ -191,7 +224,7 @@ export function registerIpc(context: IpcContext): void {
       ),
     };
   });
-  ipcMain.handle('storage:migrate', async (_event, target: unknown): Promise<MigrationResult> => {
+  registerTrustedHandler(context, 'storage:migrate', async (_event, target: unknown): Promise<MigrationResult> => {
     if (typeof target !== 'string' || target.length === 0) {
       return { ok: false, reason: '目标目录参数不合法' };
     }
@@ -218,18 +251,18 @@ export function registerIpc(context: IpcContext): void {
       ? { ok: true, backupDir: migrated.backupDir }
       : { ok: false, reason: migrated.reason };
   });
-  ipcMain.handle('storage:dismissHint', async () => {
+  registerTrustedHandler(context, 'storage:dismissHint', async () => {
     const config = loadAppConfig(app.getPath('userData'));
     await saveAppConfig(app.getPath('userData'), { ...config, storageHintDismissed: true });
   });
-  ipcMain.handle('app:relaunch', () => {
+  registerTrustedHandler(context, 'app:relaunch', () => {
     // 迁移成功后的归零动作：dataDir 锚点分散在 Electron 三处闭包，
     // 只重启 Python 服务不够——整应用重启让所有消费点重读 app-config。
     app.relaunch();
     app.exit(0);
     return { ok: true };
   });
-  ipcMain.handle('window:control', (event, action: unknown) => {
+  registerTrustedHandler(context, 'window:control', (event, action: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (win === null || typeof action !== 'string') return { ok: false };
     if (action === 'minimize') win.minimize();

@@ -11,6 +11,7 @@ import { engineConfigsApi } from '../../services/client';
 import { PageSection } from '../../components/layout/PageKit';
 import { tokens } from '../../styles/theme';
 import { ConfigModal, type CloudPreset, type FormState } from './CloudConfigModal';
+import { CloudDataNotice } from './CloudDataNotice';
 import { useEngineConfigs, type EngineConfigActions } from './useEngineConfigs';
 
 /** 按域的服务商预设：选中即填地址与默认模型；自定义=手填。
@@ -198,6 +199,7 @@ export function CloudConfigsPane({
   };
   return (
     <div>
+      <CloudDataNotice domain={domain} />
       {actions.configs.length === 0 && (
         <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary, marginBottom: tokens.spaceMd }}>
           还没有云端配置——点下方「添加配置」，选服务商预设、填 API Key 即可接入。

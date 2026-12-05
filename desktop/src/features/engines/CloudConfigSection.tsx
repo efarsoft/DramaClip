@@ -4,6 +4,7 @@ import type { ReactElement } from 'react';
 import type { EngineConfig } from '@dramaclip/protocol';
 import { tokens , layout } from '../../styles/theme';
 import { ConfigModal, type FormState } from './CloudConfigModal';
+import { CloudDataNotice } from './CloudDataNotice';
 import { useEngineConfigs } from './useEngineConfigs';
 
 const EMPTY_FORM: FormState = { name: '', base_url: '', api_key: '', model: '' };
@@ -19,6 +20,7 @@ export function CloudConfigSection({
   const initial = actions.editing?.form ?? EMPTY_FORM;
   return (
     <div>
+      <CloudDataNotice domain={domain} />
       {actions.configs.map((config) => (
         <ConfigRow
           key={config.id}

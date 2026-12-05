@@ -1,6 +1,14 @@
 ---
 name: dramaclip-produce
 description: 短剧成片生产链一条龙执行——把已导入素材的剧从「分析→规划→出片」无人值守跑完，并查询各阶段任务状态。当需要为 DramaClip 项目批量出片、跑完整生产链、或查询分析/规划/出片任务的进度与结果时使用。
+license: MIT
+compatibility: >-
+  DramaClip 服务已启动（网关需服务内 Router，独立 CLI 会如实回 501），项目已建且素材已导入；
+  未配文案 LLM 时用 raw_clip / subtitle_flow 两个免文案模式。
+metadata:
+  owner: efarsoft
+  version: "0.2.7"
+  source: https://github.com/efarsoft/DramaClip
 ---
 
 # DramaClip 生产链
@@ -17,7 +25,7 @@ description: 短剧成片生产链一条龙执行——把已导入素材的剧�
 ```text
 工具：/tools/produce_chain
 入参：project_id（必填）、modes（非空数组，如 ["raw_clip"] 免文案 / ["full_narration"] 需文案 LLM）、k（每模式条数，默认 1）
-返回：analysis_job_id / plan_job_id（各阶段任务，按 job_id 查进度）
+返回：analysis_job_id / plan_job_id（调用返回时分析与规划均已到终态）；export_submitted=false，本端点不出片
 ```
 
 - 分析阶段幂等：已分析过的集自动跳过，不重转写

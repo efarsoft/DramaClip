@@ -33,6 +33,15 @@ def test_node_engine_matches_readme_and_lockfile(repo_root: Path) -> None:
     assert "Node.js-24%2B" in readme
 
 
+def test_readme_distinguishes_local_media_processing_from_optional_cloud(
+    repo_root: Path,
+) -> None:
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    assert "素材不出本机" not in readme
+    assert "媒体切分、渲染与字幕烧录在本机完成" in readme
+    assert "启用云端时相应内容会发送至所选服务商" in readme
+
+
 def test_mode_badge_matches_supported_mode_registry(repo_root: Path) -> None:
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
     assert len(SUPPORTED_MODES) == 9

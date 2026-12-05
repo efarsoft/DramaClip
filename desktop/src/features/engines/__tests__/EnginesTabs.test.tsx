@@ -336,5 +336,7 @@ describe('语音识别 ASR · 云端配置分段与生效切换', () => {
     await waitFor(() => {
       expect(screen.getAllByText('使用中').length).toBeGreaterThan(0);
     });
+    expect(screen.getByText('云端外发与计费')).toBeTruthy();
+    expect(screen.getByText(/本地音频切片会上传至所选服务商/)).toBeTruthy();
   });
 });

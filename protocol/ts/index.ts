@@ -118,6 +118,14 @@ export interface HealthResult {
   readonly models_ok?: boolean;
 }
 
+/** system.recheck 返回体：一次聚合同刻三份读数（2026-12-05 A0-4 削峰）。
+ *  两个安装态为 null = 本次探测失败（分源容错），前端应显「未知」而非「未安装」。 */
+export interface RecheckResult {
+  readonly health: HealthResult;
+  readonly cuda: Record<string, boolean> | null;
+  readonly local_runtime: Record<string, unknown> | null;
+}
+
 /** ---- project 命名空间 ---- */
 
 export interface Project {
@@ -963,6 +971,23 @@ export interface ToolsRewriteResult {
   readonly notes: readonly string[];
 }
 
+/** tools.usage：工具产物用量与容量提示。 */
+export interface ToolsUsageResult {
+  readonly bytes: number;
+  readonly job_dirs: number;
+  readonly capacity_bytes: number;
+  readonly over_capacity: boolean;
+}
+
+/** tools.cleanup：清理结果与剩余容量。 */
+export interface ToolsCleanupResult {
+  readonly removed: number;
+  readonly freed_bytes: number;
+  readonly remaining_bytes: number;
+  readonly capacity_bytes: number;
+  readonly over_capacity: boolean;
+}
+
 export interface LlmTraceInfo {
   readonly name: string;
   readonly size: number;
@@ -1146,6 +1171,7 @@ export interface MigrationResult {
 export const METHOD_NAMES = [
   'system.ping',
   'system.health',
+  'system.recheck',
   'system.shutdown',
   'project.create',
   'project.list',
@@ -1245,6 +1271,8 @@ export const METHOD_NAMES = [
   'tools.asr_start',
   'tools.rewrite',
   'tools.tts',
+  'tools.usage',
+  'tools.cleanup',
 ] as const;
 
 export const NOTIFICATION_NAMES = [

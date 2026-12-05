@@ -44,6 +44,43 @@ def health(params: dict[str, Any], data_dir: Any) -> dict[str, Any]:
     }
 
 
+def recheck(params: dict[str, Any], data_dir: Any) -> dict[str, Any]:
+    """system.recheck：一次取回本机健康 + CUDA 运行库 + 本地智能环境三份读数。
+
+    为什么存在（2026-12-05 A0-4）：前端「重新检测」原来发三个独立 RPC，且
+    ``system.health`` / ``models.runtime_status`` / ``models.local_runtime_status``
+    全在只读轻量清单里——三个请求挤进两个 worker 的查询池，必然有一个排队。
+    聚合成单入口后并发面从 3 降到 1，且三份数据同刻，不会出现「健康已刷新、
+    环境还是上一轮」。
+
+    ``refresh=True`` 时 GPU 探测走后台刷新（非阻塞），先返回已知值。
+
+    分源容错：health 失败则整体抛（前端走「服务端未给出原因」）；两个安装态
+    各自 try，一份探不到只把该份置 None，不拖垮健康读数（与原三个独立
+    RPC 的容错边界一致，2026-12-05 A0-4）。
+    """
+    force_refresh = bool(params.get("refresh"))
+    if data_dir is None:
+        return {
+            "health": health({"refresh": force_refresh}, None),
+            "cuda": None,
+            "local_runtime": None,
+        }
+    try:
+        cuda = cuda_runtime.status(data_dir)
+    except Exception:  # noqa: BLE001 - 分源容错：安装态探不到只降该份
+        cuda = None
+    try:
+        local_runtime = tts_runtime.status(data_dir)
+    except Exception:  # noqa: BLE001 - 同上
+        local_runtime = None
+    return {
+        "health": health({"refresh": force_refresh}, data_dir),
+        "cuda": cuda,
+        "local_runtime": local_runtime,
+    }
+
+
 def register(
     router: Router,
     *,
@@ -63,4 +100,5 @@ def register(
 
     router.register("system.ping", ping)
     router.register("system.health", lambda params: health(params, data_dir))
+    router.register("system.recheck", lambda params: recheck(params, data_dir))
     router.register("system.shutdown", _shutdown)

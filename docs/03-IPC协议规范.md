@@ -32,8 +32,14 @@ Python 连接成功后【首条消息】:
   {"type":"hello","token":"<token>","service_version":"2.0.0","protocol_version":1}
 
 Electron 校验:
-  token 匹配 → 回 {"type":"hello-ack","app_version":"<x.y.z>"} → 连接就绪
-  token 不匹配 / 10s 内未收到 hello → 断开并重启 Python（计入重启策略）
+  token 匹配 + service_version 非空字符串 + protocol_version 整数 + 版本相等
+    → 回 {"type":"hello-ack","app_version":"<x.y.z>","protocol_version":1} → 连接就绪
+  任一字段缺失/类型脏值/版本不匹配/重复 hello
+    → 回 {"type":"hello-error","reason":"..."} 后关闭；Python 记录失败并由 Electron 按策略重启
+  认证前收到 RPC/通知，或 10s 内未收到 hello → 同样 hello-error 后关闭
+
+Python 收到 hello-ack 后必须校验 app_version 非空、protocol_version 整数且与本端一致；
+校验通过前不启动业务 reader，避免带病进入 RPC。
 ```
 
 ## 4. 消息类型
@@ -41,6 +47,7 @@ Electron 校验:
 | type | 方向 | 说明 | 信封字段 |
 |------|------|------|---------|
 | `hello` / `hello-ack` | 双向 | 连接控制 | type, token*, service_version*, app_version*, protocol_version |
+| `hello-error` | E→P | 握手拒绝原因 | type, reason |
 | `request` | E→P | JSON-RPC 2.0 请求 | jsonrpc:"2.0", id, method, params |
 | `response` | P→E | 请求响应（成功二选一） | jsonrpc:"2.0", id, result \| error |
 | `notification` | P→E | 服务端主动推送（无 id） | jsonrpc:"2.0", method, params |
@@ -78,6 +85,7 @@ Electron 校验:
 | 码 | 出处 | 语义 |
 |----|------|------|
 | -32001 / -32002 | settings | 未知键 / 值非法 |
+| **-32090** | service_app | **服务繁忙：执行池配额已满，请求未被执行（可重试）** |
 | -32010 / -32011 / -32012 | models | 模型未知 / 状态不符（已安装、未安装、越界删除、导入体检不通过、撤销登记指向库内路径） / 导入缺 `path` |
 | -32101 | project / analysis / narration | 项目不存在 |
 | -32102 / -32103 | project | 目录非法 / 项目无集 |
@@ -158,4 +166,4 @@ Electron 校验:
 
 ## 9. 版本协商
 
-`protocol_version` 为整数（当前 1）。hello 时 Electron 校验，不匹配则拒绝启动并提示（防止 sidecar 与主程序版本错配）。
+`protocol_version` 为整数（当前 1）。版本 1 接受、版本 2 拒绝；缺字段、字符串/小数/布尔等脏值一律拒绝。Electron 校验 hello，Python 校验 hello-ack，两侧都通过才进入业务层，防止 sidecar 与主程序版本错配。

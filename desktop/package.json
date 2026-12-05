@@ -12,7 +12,7 @@
     "lint": "eslint src main",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
-    "test:core": "vitest run src/__tests__/contract.test.ts src/stores/__tests__/liveJobs.test.ts main/services/storage.test.ts src/features/jobs/__tests__/jobDrawer.test.tsx src/features/analysis/__tests__/useAnalysisWorkspace.test.ts src/features/analysis/__tests__/tierAndCoverage.test.tsx src/features/narration/__tests__/planCards.test.ts src/features/narration/__tests__/usePlanBatch.test.tsx src/features/narration/__tests__/useExportQueue.test.tsx src/features/settings/__tests__/settingsPage.test.tsx src/features/works/__tests__/worksDetail.test.tsx"
+    "test:core": "vitest run src/__tests__/contract.test.ts src/stores/__tests__/liveJobs.test.ts main/services/storage.test.ts main/services/pipe-server.test.ts main/ipc.test.ts main/security.test.ts main/services/preview-protocol.test.ts src/features/jobs/__tests__/jobDrawer.test.tsx src/features/analysis/__tests__/useAnalysisWorkspace.test.ts src/features/analysis/__tests__/tierAndCoverage.test.tsx src/features/narration/__tests__/planCards.test.ts src/features/narration/__tests__/usePlanBatch.test.tsx src/features/narration/__tests__/useExportQueue.test.tsx src/features/settings/__tests__/settingsPage.test.tsx src/features/settings/__tests__/storageCard.test.tsx src/features/works/__tests__/worksDetail.test.tsx src/features/works/__tests__/worksView.test.ts src/features/engines/__tests__/cloudDataNotice.test.tsx"
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.4",

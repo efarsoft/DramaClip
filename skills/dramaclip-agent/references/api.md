@@ -79,7 +79,8 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
 
 ### POST /tools/produce_chain
 
-生产链一条龙：`analysis.start` → `narration.plan_variants`，返回各阶段 job_id。
+生产链一条龙：`analysis.start` → 等待分析终态 → `narration.plan_variants` → 等待规划终态。
+本端点**不执行** `export.submit`；需要成片时必须按 `plan_id` 单独提交导出。
 
 请求体：
 ```json
@@ -92,10 +93,12 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
   "ok": true,
   "project_id": "p1",
   "analysis_job_id": "j_...",
+  "analysis_stage": "started",
   "plan_job_id": "j_...",
   "modes": ["full_narration", "ultra_short"],
   "k": 3,
-  "hint": "轮询 jobs.get(analysis_job_id / plan_job_id) 追踪进度；规划完成后用 export.submit 出片"
+  "export_submitted": false,
+  "hint": "分析与规划均已到终态；本端点未执行 export.submit。需要成片时，先用 narration.list_plans 取 plan_id，再单独调用 export.submit。"
 }
 ```
 

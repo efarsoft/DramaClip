@@ -1,18 +1,17 @@
 """B3-14 生产链端点：白名单/方法透传/501 行为/handler 路由。
 
 独立 CLI 没有生产运行时（无 AppContext/Router）→ 生产链端点如实 501，
-不静默假绿；服务内网关注入 Router 后复用与桌面端同一份库函数（契约零漂移）。
+不静默假绿；服务内网关注入统一 dispatcher 后复用与桌面端同一份库函数/执行池（契约零漂移）。
 """
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from dramaclip.api import agent_gateway
-from dramaclip.transport.rpc import RpcRequest, RpcResponse
+from dramaclip.transport.rpc import RpcDomainError, RpcError, RpcRequest, RpcResponse
 
 
 class _FakeRouter:
@@ -20,8 +19,13 @@ class _FakeRouter:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.timeouts: list[float | None] = []
         # jobs.get 状态脚本：job_id → 依次弹出的状态（最后一个为驻留态）
         self.job_statuses: dict[str, list[dict[str, Any] | str]] = {}
+
+    def call(self, request: RpcRequest, *, timeout_s: float | None = None) -> RpcResponse:
+        self.timeouts.append(timeout_s)
+        return self.dispatch(request)
 
     def dispatch(self, request: RpcRequest) -> RpcResponse:
         self.calls.append((request.method, dict(request.params)))
@@ -78,8 +82,8 @@ def test_produce_chain_requires_project_and_modes() -> None:
         agent_gateway.handle_produce_chain(lambda: router, {"project_id": "p1"})
 
 
-def test_produce_chain_501_without_router_provider() -> None:
-    """router_provider=None（独立 CLI）→ NotImplementedError（handler 转 501）。"""
+def test_produce_chain_501_without_dispatcher_provider() -> None:
+    """dispatcher_provider=None（独立 CLI）→ NotImplementedError（handler 转 501）。"""
     import pytest
 
     with pytest.raises(NotImplementedError):
@@ -126,7 +130,7 @@ def test_whitelist_blocks_state_muting_methods() -> None:
 
 
 def test_make_handler_wires_production_routes() -> None:
-    """make_handler 把生产链端点挂进路由表；router_provider=None 时如实 501。"""
+    """make_handler 把生产链端点挂进路由表；dispatcher_provider=None 时如实 501。"""
     import io
     from unittest.mock import MagicMock
 
@@ -134,56 +138,53 @@ def test_make_handler_wires_production_routes() -> None:
         "tok",
         lambda: {"agent_gateway.enabled": "true"},
         trace_dir=None,
-        router_provider=None,  # 独立 CLI 形态
+        dispatcher_provider=None,  # 独立 CLI 形态
     )
     # BaseHTTPRequestHandler 不能裸 __init__：绕过构造直接造实例，只驱动 _dispatch
     handler = object.__new__(handler_cls)
     handler._send = MagicMock()  # noqa: SLF001
+    handler.connection = MagicMock()  # noqa: SLF001
     handler.headers = {"Authorization": "Bearer tok", "Content-Length": "0"}
     handler.path = "/tools/produce_chain"
     handler.rfile = io.BytesIO(b"{}")
     handler._dispatch("POST")  # noqa: SLF001
-    # 无 router_provider → 生产链端点 501 如实不可用
+    # 无 dispatcher_provider → 生产链端点 501 如实不可用
     sent = handler._send.call_args.args
     assert sent[0] == 501
     assert sent[1]["reason"] == "not_implemented_in_this_gateway"
 
 
-def test_light_query_dispatch_goes_to_read_router() -> None:
-    """P2-2：白名单里的纯读方法走只读 Router——不再全挤写连接的序列化锁。"""
-    from dramaclip.api import agent_gateway
+def test_status_endpoint_uses_unified_dispatcher_timeout() -> None:
+    """生产链状态查询必须走统一 dispatcher，并带每请求执行预算。"""
+    router = _FakeRouter()
+    result = agent_gateway.handle_job_status(lambda: router, {"job_id": "j1"})
+    assert result == {"job": {"id": "j1", "status": "completed"}}
+    assert router.calls == [("jobs.get", {"job_id": "j1"})]
+    assert router.timeouts == [agent_gateway._AGENT_RPC_TIMEOUT_S]  # noqa: SLF001
 
-    writes: list[str] = []
-    reads: list[str] = []
 
-    class _Router:
-        def dispatch(self, request: object) -> object:
-            writes.append(str(request.method))
-            return SimpleNamespace(error=None, result={"ok": True, "via": "write"})
+def test_agent_only_requires_dispatcher_call_contract() -> None:
+    """网关不得依赖 Router.dispatch；测试替身只实现统一 dispatcher 的 call。"""
 
-    class _ReadRouter:
-        def dispatch(self, request: object) -> object:
-            reads.append(str(request.method))
-            return SimpleNamespace(error=None, result={"ok": True, "via": "read"})
+    class CallOnly:
+        def call(self, request: RpcRequest, *, timeout_s: float | None = None) -> RpcResponse:
+            return RpcResponse(id=request.id, result={"job": {"id": "j1", "status": "completed"}})
 
-    result = agent_gateway.handle_job_status(
-        lambda: _Router(),
-        {"job_id": "j1"},
-        read_router_provider=lambda: _ReadRouter(),
-        light_query=lambda method: method == "jobs.get",
-    )
-    assert result == {"ok": True, "via": "read"}
-    assert reads == ["jobs.get"] and writes == [], "纯读必须走只读 Router"
+    result = agent_gateway.handle_job_status(lambda: CallOnly(), {"job_id": "j1"})  # type: ignore[arg-type]
+    assert result == {"job": {"id": "j1", "status": "completed"}}
 
-    # 判据说不是轻量读（未注入 read_router/light_query 的独立 CLI 形态）→ 原路写
-    result2 = agent_gateway.handle_job_status(
-        lambda: _Router(),
-        {"job_id": "j1"},
-        read_router_provider=None,
-        light_query=None,
-    )
-    assert result2 == {"ok": True, "via": "write"}
-    assert "jobs.get" in writes
+
+def test_dispatch_preserves_rpc_domain_error_code() -> None:
+    class ErrorDispatcher:
+        def call(self, request: RpcRequest, *, timeout_s: float | None = None) -> RpcResponse:
+            return RpcResponse(
+                id=request.id,
+                error=RpcError(code=-32101, message="项目不存在"),
+            )
+
+    with pytest.raises(RpcDomainError) as exc:
+        agent_gateway._dispatch(ErrorDispatcher(), "analysis.start", {"project_id": "p1"})  # type: ignore[arg-type]  # noqa: SLF001
+    assert exc.value.code == -32101
 
 
 def test_produce_chain_already_analyzed_project_proceeds_to_planning() -> None:
@@ -240,6 +241,43 @@ def test_produce_chain_wait_timeout_is_honest(
             lambda: router,
             {"project_id": "p1", "modes": ["full_narration"], "analysis_timeout_s": 5},
         )
+
+
+def test_produce_chain_plan_failure_is_honest() -> None:
+    router = _FakeRouter()
+    router.job_statuses["j_plan"] = ["running", "failed"]
+
+    with pytest.raises(ValueError, match="规划阶段未完成（failed）"):
+        agent_gateway.handle_produce_chain(
+            lambda: router,
+            {"project_id": "p1", "modes": ["full_narration"], "plan_timeout_s": 30},
+        )
+
+
+def test_produce_chain_plan_timeout_is_honest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(agent_gateway, "_CHAIN_POLL_S", 0.05)
+    router = _FakeRouter()
+    router.job_statuses["j_plan"] = ["running"]
+
+    with pytest.raises(ValueError, match="规划阶段等待超时"):
+        agent_gateway.handle_produce_chain(
+            lambda: router,
+            {"project_id": "p1", "modes": ["full_narration"], "plan_timeout_s": 5},
+        )
+
+
+def test_produce_chain_does_not_claim_export_ran() -> None:
+    router = _FakeRouter()
+    out = agent_gateway.handle_produce_chain(
+        lambda: router,
+        {"project_id": "p1", "modes": ["full_narration"]},
+    )
+
+    assert out["export_submitted"] is False
+    assert "未执行" in out["hint"]
+    assert "export.submit" not in [method for method, _params in router.calls]
 
 
 def test_produce_chain_other_domain_errors_propagate() -> None:

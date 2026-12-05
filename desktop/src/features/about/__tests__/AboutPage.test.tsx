@@ -44,6 +44,13 @@ describe('AboutPage', () => {
     }
   });
 
+  it('合规声明区分本地媒体处理与可选云端外发', () => {
+    page();
+    expect(screen.getByText(/原始视频文件与项目数据库默认留在本机/)).toBeTruthy();
+    expect(screen.getByText(/引擎中心会标注服务商、计费、关闭方式与本地替代/)).toBeTruthy();
+    expect(screen.getByText(/音频分片 \/ 画面帧 \/ 配乐风格描述/)).toBeTruthy();
+  });
+
   it('联系与反馈=公众号与交流群两码并存', () => {
     page();
     expect(screen.getByText('联系与反馈')).toBeTruthy();

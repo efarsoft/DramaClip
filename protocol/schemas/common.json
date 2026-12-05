@@ -47,7 +47,7 @@
     "transport": "127.0.0.1 loopback TCP; Electron listens, Python connects",
     "framing": "ndjson",
     "max-line-bytes": 16777216,
-    "handshake": "Python 首条 {type:'hello', token(env DRAMACLIP_AUTH_TOKEN), service_version, protocol_version}；Electron 回 hello-ack；10s 未握手断开"
+    "handshake": "Python 首条 {type:'hello', token(env DRAMACLIP_AUTH_TOKEN), service_version, protocol_version}；Electron 严格校验 token/非空 service_version/整数 protocol_version/版本相等后回 {type:'hello-ack', app_version, protocol_version}，失败回 {type:'hello-error', reason} 后关闭；Python 校验 ack 后才启动业务 reader；10s 未握手断开"
   },
   "x-error-codes": {
     "-32700": "消息解析失败",
@@ -56,6 +56,7 @@
     "-32602": "参数无效",
     "-32603": "内部错误",
     "-32000~-32099": "系统级业务错误",
+    "-32090": "服务繁忙：执行池配额已满，请求未被执行，稍后重试即可",
     "-32100~-32199": "项目域",
     "-32200~-32299": "分析域",
     "-32300~-32399": "剪辑域",

@@ -181,25 +181,38 @@ async function servePreview(
 ): Promise<Response> {
   const filePath = decodePreviewPath(request.url);
   if (filePath === null) return new Response('bad url', { status: 400 });
-  const stat = await fsPromises.stat(filePath).catch(() => null);
+  // 双重围栏：原路径必须落在声明的 roots 内，realpath 也必须落在 roots 的
+  // realpath 内。junction 素材根本身可被解析到别处，但链接逃逸不能再借它放行。
+  let roots = await getRoots(false);
+  if (!isWithinRoots(filePath, roots)) {
+    roots = await getRoots(true);
+  }
+  if (!isWithinRoots(filePath, roots)) {
+    console.error(`[dramaclip] 拒绝越界路径: ${filePath}`);
+    return new Response('forbidden', { status: 403 });
+  }
+  const real = await fsPromises.realpath(filePath).catch(() => null);
+  if (real === null) {
+    const exists = await fsPromises.stat(filePath).catch(() => null);
+    return new Response(exists === null ? 'not found' : 'forbidden', {
+      status: exists === null ? 404 : 403,
+    });
+  }
+  const realRoots = await Promise.all(
+    roots.map((root) => fsPromises.realpath(root).catch(() => root)),
+  );
+  if (!isWithinRoots(real, realRoots)) {
+    console.error(`[dramaclip] 拒绝 realpath 越界路径: ${filePath}`);
+    return new Response('forbidden', { status: 403 });
+  }
+  const stat = await fsPromises.stat(real).catch(() => null);
   if (!stat?.isFile()) {
     console.error(`[dramaclip] not found: ${filePath}`);
     return new Response('not found', { status: 404 });
   }
-  const contentType = previewContentType(filePath);
+  const contentType = previewContentType(real);
   if (contentType === null) {
     console.error(`[dramaclip] 拒绝白名单外类型: ${filePath}`);
-    return new Response('forbidden', { status: 403 });
-  }
-  // 双重围栏：符号链接库（junction 素材根）靠原路径判，穿越/逃逸靠 realpath 判，
-  // 两者任一在界内才放行——realpath 不存在时（特殊设备文件等）只信原路径。
-  const real = await fsPromises.realpath(filePath).catch(() => null);
-  let allowed = isWithinRoots(filePath, await getRoots(false));
-  if (!allowed && real !== null) {
-    allowed = isWithinRoots(real, await getRoots(true));
-  }
-  if (!allowed) {
-    console.error(`[dramaclip] 拒绝越界路径: ${filePath}`);
     return new Response('forbidden', { status: 403 });
   }
   if (stat.size > MAX_WHOLE_READ_BYTES && request.headers.get('range') === null) {
@@ -208,7 +221,7 @@ async function servePreview(
   }
   const range = parseRange(request.headers.get('range'), stat.size);
   if (range === 'unsatisfiable') return new Response('range not satisfiable', { status: 416 });
-  const fh = await fsPromises.open(filePath, 'r');
+  const fh = await fsPromises.open(real, 'r');
   if (range === null) {
     // 封面/试听这类小文件整读（上面已按 1GiB 上限拦过）；读完即关句柄。
     try {

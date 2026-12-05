@@ -139,6 +139,37 @@
           "chars": { "type": "integer" }
         }
       }
+    },
+    {
+      "name": "tools.usage",
+      "summary": "工具产物用量与容量提示（不含 llama.cpp 运行时）",
+      "params": { "type": "object", "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "required": ["bytes", "job_dirs", "capacity_bytes", "over_capacity"],
+        "properties": {
+          "bytes": { "type": "integer", "minimum": 0 },
+          "job_dirs": { "type": "integer", "minimum": 0 },
+          "capacity_bytes": { "type": "integer", "minimum": 1 },
+          "over_capacity": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "tools.cleanup",
+      "summary": "按保留期/条数/大小清理工具产物；保护在跑作业与 llama.cpp 运行时",
+      "params": { "type": "object", "additionalProperties": false },
+      "result": {
+        "type": "object",
+        "required": ["removed", "freed_bytes", "remaining_bytes", "capacity_bytes", "over_capacity"],
+        "properties": {
+          "removed": { "type": "integer", "minimum": 0 },
+          "freed_bytes": { "type": "integer", "minimum": 0 },
+          "remaining_bytes": { "type": "integer", "minimum": 0 },
+          "capacity_bytes": { "type": "integer", "minimum": 1 },
+          "over_capacity": { "type": "boolean" }
+        }
+      }
     }
   ]
 }

@@ -328,18 +328,23 @@ def test_purge_tool_outputs_removes_expired_dirs(
     """P2-4：工具产物轮转——超期作业目录整删，删不动（注入失败）静默留给下轮。"""
     import os
 
-    fresh = tmp_path / "tools" / "job-fresh"
+    fresh = tmp_path / "tools" / ("a" * 32)
     (fresh / "ocr").mkdir(parents=True)
     (fresh / "copy.txt").write_text("成品文案", encoding="utf-8")
-    stale = tmp_path / "tools" / "job-stale"
+    stale = tmp_path / "tools" / ("b" * 32)
     stale.mkdir()
     (stale / "ep1.wav").write_bytes(b"x")
+    runtime = tmp_path / "tools" / "llama.cpp"
+    runtime.mkdir()
+    (runtime / "llama-server.exe").write_bytes(b"runtime")
     stamp = time.time() - 30 * 86400
     os.utime(stale, (stamp, stamp))
+    os.utime(runtime, (stamp, stamp))
 
     removed = tools_api.purge_tool_outputs(tmp_path, keep_days=14)
     assert removed == 1 and not stale.exists()
     assert fresh.exists() and (fresh / "copy.txt").is_file()
+    assert runtime.exists(), "llama.cpp runtime must survive cleanup"
 
     # 删不动：rmtree 注入失败 → 计数不加、目录还在（留给下轮）
     import shutil as _shutil

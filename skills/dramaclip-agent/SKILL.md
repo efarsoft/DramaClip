@@ -1,6 +1,14 @@
 ---
 name: dramaclip-agent
 description: 短剧解说成片的文案工具网关——指导你部署 DramaClip（下载客户端或 clone 项目两种路线），起本机 Agent 网关后通过 HTTP 调用解说文案审查（audit）、候选标题与发布物料生成（draft）。需要审查短剧解说文案质量、生成六句式标题/发布文案标签，或集成 DramaClip 文案能力到其他 agent 流程时使用。
+license: MIT
+compatibility: >-
+  DramaClip 桌面客户端（Windows 10/11）或源码部署（Python 3.12+ 与 uv，service/.venv 就绪）；
+  审查类端点零配置可用，出稿端点需在客户端引擎中心配置文案 LLM。
+metadata:
+  owner: efarsoft
+  version: "0.2.7"
+  source: https://github.com/efarsoft/DramaClip
 ---
 
 # DramaClip Agent
@@ -101,10 +109,10 @@ curl -s -X POST http://127.0.0.1:8340/tools/draft_titles \
   拒绝非 UTF-8——中文请求体写成 UTF-8 文件用 `--data-binary @file` 发送。
 - **端点面分两档**：文本工具面（audit/draft/retell）独立 CLI 即可全功能；
   生产链面（`/tools/produce_chain`、`/tools/export_status`、`/tools/job_status`，B3-14
-  无人值守全链）复用服务内 RPC Router，需生产运行时——独立 CLI 起则**如实 501**
+  无人值守全链）复用服务内统一 RPC dispatcher/执行池，需生产运行时——独立 CLI 起则**如实 501**
   （`reason: not_implemented_in_this_gateway`），不静默假绿。要跑全链起桌面内建网关
-  （偏好设置 → Agent 网关，`router_provider` 自动注入），或扩展 `tools/agent_server.py`
-  注入 `router_provider`。端点详情见 [references/api.md](references/api.md)。
+  （偏好设置 → Agent 网关，`dispatcher_provider` 自动注入），或扩展 `tools/agent_server.py`
+  注入 `dispatcher_provider`。端点详情见 [references/api.md](references/api.md)。
 - 文案规则的单一真相源在引擎常量；`skills/dramaclip-narration/` 是给本项目内 agent 的
   方法论 skill（规则快照自动导出，漂移有测试守卫）。改规则改常量，勿改文档。
 - 仅供学习研究；遵守目标平台条款，控制请求频率。

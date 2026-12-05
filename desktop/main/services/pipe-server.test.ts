@@ -42,6 +42,10 @@ class TestClient {
     }
   }
 
+  waitForClose(): Promise<void> {
+    return new Promise((resolve) => this.socket.once('close', () => { resolve(); }));
+  }
+
   close(): void {
     this.socket.destroy();
   }
@@ -84,6 +88,7 @@ describe('createPipeServer', () => {
     client.send({ type: 'hello', token: TOKEN, service_version: '2.0.0', protocol_version: 1 });
     const ack = await client.waitForLine((message) => message.type === 'hello-ack');
     expect(ack.app_version).toBe('2.0.0-test');
+    expect(ack.protocol_version).toBe(PROTOCOL_VERSION);
 
     const pingPromise = server.call('system.ping', {}, 3_000);
     const request = await client.waitForLine((message) => message.method === 'system.ping');
@@ -97,31 +102,75 @@ describe('createPipeServer', () => {
     client.close();
   });
 
-  it('协议版本不匹配 → 握手拒绝连接销毁（文档承诺的版本闸，P1-9）', async () => {
+  it('协议版本 1 接受、版本 2 拒绝并返回 hello-error', async () => {
     const server = await startServer();
     const client = new TestClient(server.address);
-    const closed = new Promise<void>((resolve) => client.socket.once('close', () => { resolve(); }));
-    client.send({ type: 'hello', token: TOKEN, service_version: 'x', protocol_version: PROTOCOL_VERSION + 1 });
+    const closed = client.waitForClose();
+    const rejected = client.waitForLine((message) => message.type === 'hello-error');
+    client.send({ type: 'hello', token: TOKEN, service_version: '2.0.0', protocol_version: 2 });
+    const error = await rejected;
+    expect(String(error.reason)).toContain('协议版本不匹配');
     await closed;
     await expect(server.call('system.ping', {}, 500)).rejects.toThrow('未连接');
     client.close();
   });
 
-  it('错误 token → 连接被销毁，call 不可用', async () => {
+  it('错误 token → hello-error 后连接被销毁，call 不可用', async () => {
     const server = await startServer();
     const client = new TestClient(server.address);
-    const closed = new Promise<void>((resolve) => client.socket.once('close', () => { resolve(); }));
+    const closed = client.waitForClose();
+    const rejected = client.waitForLine((message) => message.type === 'hello-error');
     client.send({ type: 'hello', token: 'wrong-token', service_version: 'x', protocol_version: 1 });
+    expect(String((await rejected).reason)).toContain('token');
     await closed;
     await expect(server.call('system.ping', {}, 500)).rejects.toThrow('未连接');
     client.close();
   });
 
-  it('未认证连接不允许 RPC', async () => {
+});
+
+describe('createPipeServer handshake matrix', () => {
+  it.each([
+    ['缺少 token', { type: 'hello', service_version: '2.0.0', protocol_version: 1 }],
+    ['缺少 service_version', { type: 'hello', token: TOKEN, protocol_version: 1 }],
+    ['缺少 protocol_version', { type: 'hello', token: TOKEN, service_version: '2.0.0' }],
+    ['空 service_version', { type: 'hello', token: TOKEN, service_version: '', protocol_version: 1 }],
+    ['空白 service_version', { type: 'hello', token: TOKEN, service_version: '   ', protocol_version: 1 }],
+    ['数字 service_version', { type: 'hello', token: TOKEN, service_version: 2, protocol_version: 1 }],
+    ['字符串 protocol_version', { type: 'hello', token: TOKEN, service_version: '2.0.0', protocol_version: '1' }],
+    ['小数 protocol_version', { type: 'hello', token: TOKEN, service_version: '2.0.0', protocol_version: 1.5 }],
+    ['布尔 protocol_version', { type: 'hello', token: TOKEN, service_version: '2.0.0', protocol_version: true }],
+  ])('%s → hello-error 后断开', async (_label, hello) => {
     const server = await startServer();
     const client = new TestClient(server.address);
-    const closed = new Promise<void>((resolve) => client.socket.once('close', () => { resolve(); }));
+    const closed = client.waitForClose();
+    const rejected = client.waitForLine((message) => message.type === 'hello-error');
+    client.send(hello);
+    expect(String((await rejected).reason).length).toBeGreaterThan(0);
+    await closed;
+    client.close();
+  });
+
+  it('重复 hello → hello-error 后断开', async () => {
+    const server = await startServer();
+    const client = new TestClient(server.address);
+    client.send({ type: 'hello', token: TOKEN, service_version: '2.0.0', protocol_version: 1 });
+    await client.waitForLine((message) => message.type === 'hello-ack');
+    const closed = client.waitForClose();
+    const rejected = client.waitForLine((message) => message.type === 'hello-error');
+    client.send({ type: 'hello', token: TOKEN, service_version: '2.0.0', protocol_version: 1 });
+    expect(String((await rejected).reason)).toContain('重复');
+    await closed;
+    client.close();
+  });
+
+  it('未认证连接不允许 RPC，并返回 hello-error', async () => {
+    const server = await startServer();
+    const client = new TestClient(server.address);
+    const closed = client.waitForClose();
+    const rejected = client.waitForLine((message) => message.type === 'hello-error');
     client.send({ jsonrpc: '2.0', id: '1', method: 'system.ping', params: {} }); // 未先 hello
+    expect(String((await rejected).reason)).toContain('认证前');
     await closed;
     client.close();
   });
@@ -146,11 +195,11 @@ describe('createPipeServer', () => {
     await first.waitForLine((message) => message.type === 'hello-ack');
 
     const second = new TestClient(server.address);
-    const rejected = new Promise<void>((resolve) => {
-      second.socket.on('close', () => { resolve(); });
-    });
+    const rejected = second.waitForClose();
+    const rejectedError = second.waitForLine((message) => message.type === 'hello-error');
     second.socket.on('error', () => undefined); // 立刻被拒时客户端可能吃到 ECONNRESET
     second.send({ type: 'hello', token: TOKEN, service_version: '2.0.0', protocol_version: 1 });
+    expect(String((await rejectedError).reason)).toContain('已有活动连接');
     await rejected;
 
     const ping = server.call('system.ping', {}, 3_000);

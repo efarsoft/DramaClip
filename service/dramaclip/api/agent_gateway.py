@@ -8,6 +8,7 @@ sync() 按设置启停/重启监听，settings.update 后热生效。零转发�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import secrets
 import sqlite3
@@ -27,11 +28,12 @@ from dramaclip.engines.narration.copy_audit import review_copy
 from dramaclip.engines.narration.findings import ReviewReport
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
 from dramaclip.infra.storage.repos import settings as settings_repo
+from dramaclip.transport.dispatcher import RpcDispatchBusy, RpcDispatcher, RpcDispatchTimeout
 from dramaclip.transport.rpc import RpcDomainError, RpcRequest
 
 _SETTINGS_PREFIX = "agent_gateway."
 
-# 生产链端点允许透传进 Router.dispatch 的 RPC 方法白名单（分析/规划/出片/任务查询）。
+# 生产链端点允许透传进统一 dispatcher 的 RPC 方法白名单（分析/规划/出片/任务查询）。
 # 不放任意方法：网关只开放自动化生产链需要的读/提交面，不代理 settings.update、
 # system.shutdown 这类能改全局状态的方法——生产链自动化不等于把整个服务裸端出去。
 _PRODUCTION_CHAIN_METHODS = frozenset(
@@ -58,13 +60,10 @@ _CHAIN_TERMINAL = frozenset({"completed", "failed", "cancelled"})
 
 
 def _wait_job_terminal(
-    router: Any,
+    dispatcher: RpcDispatcher,
     job_id: str,
     label: str,
     timeout_s: int,
-    *,
-    read_router: Any = None,
-    light_query: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """轮询 jobs.get 到终态（P1-4）：失败/取消/超时如实上抛，链不装作成功。
 
@@ -72,10 +71,7 @@ def _wait_job_terminal(
     """
     deadline = time.monotonic() + timeout_s
     while True:
-        result = _dispatch(
-            router, "jobs.get", {"job_id": job_id},
-            read_router=read_router, light_query=light_query,
-        )
+        result = _dispatch(dispatcher, "jobs.get", {"job_id": job_id})
         job = result.get("job") or {}
         status = str(job.get("status") or "")
         if status in _CHAIN_TERMINAL:
@@ -97,20 +93,18 @@ def _wait_job_terminal(
 
 
 def handle_produce_chain(
-    router_provider: Callable[[], Any] | None,
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
     body: dict[str, Any],
-    read_router_provider: Callable[[], Any] | None = None,
-    light_query: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
-    """生产链一条龙（B3-14 无人值守入口）：分析 → 规划 → 出片，返回各阶段 job_id。
+    """生产链一条龙（B3-14 无人值守入口）：等待分析终态 → 等待规划终态，不执行出片。
 
-    复用 Router.dispatch 走与桌面端同一份库函数（契约零漂移），不重造业务逻辑。
-    缺 router_provider（独立 CLI 无生产运行时）时如实回 501，不静默假绿。
+    复用统一 dispatcher 走与桌面端同一份库函数/执行池（契约零漂移），不重造业务逻辑。
+    缺 dispatcher_provider（独立 CLI 无生产运行时）时如实回 501，不静默假绿。
     """
-    router = router_provider() if router_provider is not None else None
-    if router is None:
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
         raise NotImplementedError(
-            "生产链端点需要服务内网关（带 Router）；独立 CLI 不承载生产运行时"
+            "生产链端点需要服务内网关（带统一 dispatcher）；独立 CLI 不承载生产运行时"
         )
     project_id = str(body.get("project_id") or "")
     if not project_id:
@@ -121,7 +115,6 @@ def handle_produce_chain(
     k = int(body.get("k") or 1)
     analysis_timeout_s = max(5, int(body.get("analysis_timeout_s") or 3600))
     plan_timeout_s = max(5, int(body.get("plan_timeout_s") or 3600))
-    read_router = read_router_provider() if read_router_provider is not None else None
     # 循环依赖（context→gateway→analysis→context）：码值函数内取
     from dramaclip.api.analysis import _ERR_NO_EPISODES  # noqa: PLC0415
 
@@ -132,10 +125,7 @@ def handle_produce_chain(
     analysis_job = ""
     analysis_stage = "already_analyzed"
     try:
-        analysis_result = _dispatch(
-            router, "analysis.start", {"project_id": project_id},
-            read_router=read_router, light_query=light_query,
-        )
+        analysis_result = _dispatch(dispatcher, "analysis.start", {"project_id": project_id})
     except RpcDomainError as exc:
         if exc.code != _ERR_NO_EPISODES:
             raise
@@ -143,26 +133,18 @@ def handle_produce_chain(
         analysis_job = str(analysis_result.get("job_id") or "")
         analysis_stage = "started"
     if analysis_job:
-        _wait_job_terminal(
-            router, analysis_job, "分析阶段", analysis_timeout_s,
-            read_router=read_router, light_query=light_query,
-        )
+        _wait_job_terminal(dispatcher, analysis_job, "分析阶段", analysis_timeout_s)
 
     # 阶段② 规划——同样等到终态：调用方拿到响应时方案已可 export.submit
     # （此前只回 job_id 让调用方自己碰运气）
     plan_result = _dispatch(
-        router,
+        dispatcher,
         "narration.plan_variants",
         {"project_id": project_id, "modes": modes, "k": k},
-        read_router=read_router,
-        light_query=light_query,
     )
     plan_job = str(plan_result.get("job_id") or "")
     if plan_job:
-        _wait_job_terminal(
-            router, plan_job, "规划阶段", plan_timeout_s,
-            read_router=read_router, light_query=light_query,
-        )
+        _wait_job_terminal(dispatcher, plan_job, "规划阶段", plan_timeout_s)
     return {
         "ok": True,
         "project_id": project_id,
@@ -171,74 +153,50 @@ def handle_produce_chain(
         "plan_job_id": plan_job,
         "modes": modes,
         "k": k,
-        "hint": "分析与规划均已到终态；下一步 export.submit(project_id, plan_id) 出片，"
-        "plan_id 用 narration.list_plans 取",
+        "export_submitted": False,
+        "hint": "分析与规划均已到终态；本端点未执行 export.submit。"
+        "需要成片时，先用 narration.list_plans 取 plan_id，再单独调用 export.submit。",
     }
 
 
 def handle_export_status(
-    router_provider: Callable[[], Any] | None,
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
     body: dict[str, Any],
-    read_router_provider: Callable[[], Any] | None = None,
-    light_query: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """查某条出片 job 的状态（B3-14 轮询面）：终态返回结果与自检。"""
-    router = router_provider() if router_provider is not None else None
-    if router is None:
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
         raise NotImplementedError("独立 CLI 不承载生产运行时")
-    read_router = read_router_provider() if read_router_provider is not None else None
     export_id = str(body.get("export_id") or "")
     if not export_id:
         raise ValueError("body.export_id 必须非空")
-    return _dispatch(
-        router, "export.get", {"export_id": export_id},
-        read_router=read_router, light_query=light_query,
-    )
+    return _dispatch(dispatcher, "export.get", {"export_id": export_id})
 
 
 def handle_job_status(
-    router_provider: Callable[[], Any] | None,
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
     body: dict[str, Any],
-    read_router_provider: Callable[[], Any] | None = None,
-    light_query: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """查某条 job（分析/规划/出片）的状态与进度（B3-14 轮询面）。"""
-    router = router_provider() if router_provider is not None else None
-    if router is None:
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
         raise NotImplementedError("独立 CLI 不承载生产运行时")
-    read_router = read_router_provider() if read_router_provider is not None else None
     job_id = str(body.get("job_id") or "")
     if not job_id:
         raise ValueError("body.job_id 必须非空")
-    return _dispatch(
-        router, "jobs.get", {"job_id": job_id},
-        read_router=read_router, light_query=light_query,
-    )
+    return _dispatch(dispatcher, "jobs.get", {"job_id": job_id})
 
 
-def _dispatch(
-    router: Any,
-    method: str,
-    params: dict[str, Any],
-    *,
-    read_router: Any = None,
-    light_query: Callable[[str], bool] | None = None,
-) -> dict[str, Any]:
-    """白名单内方法经 Router.dispatch；越界方法不转发（不代理改状态端点）。
-
-    P2-2：纯读且快的方法走只读 Router（读连接已分离）——不再全都挤写连接的
-    序列化锁；「纯读且快」的判据由调用方注入（service_app._is_light_query
-    单源），网关不抄第二份清单。
-    """
+def _dispatch(dispatcher: RpcDispatcher, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    """白名单内方法经统一 dispatcher；越界方法不转发（不代理改状态端点）。"""
     if method not in _PRODUCTION_CHAIN_METHODS:
         raise ValueError(f"方法 {method} 不在生产链白名单内")
-    use_read = (
-        read_router is not None and light_query is not None and light_query(method)
+    response = dispatcher.call(
+        RpcRequest(id="agent", method=method, params=params),
+        timeout_s=_AGENT_RPC_TIMEOUT_S,
     )
-    active = read_router if use_read else router
-    response = active.dispatch(RpcRequest(id="agent", method=method, params=params))
     if response.error is not None:
-        raise ValueError(f"{method} 失败: {response.error.message}")
+        raise RpcDomainError(response.error.code, response.error.message)
     return dict(response.result or {})
 
 
@@ -304,28 +262,90 @@ def handle_draft_titles(
 
 
 # P2-2：网关面向本机 127.0.0.1，但仍要有边界——失控客户端/脚本循环不该把
-# 线程数与内存拖爆。并发闸限同时在途请求数；请求体上限挡超大 JSON。
+# 线程数与内存拖爆。并发闸在读 body 前取得，慢 body 同样占配额；请求体上限挡超大 JSON。
 _GATEWAY_MAX_CONCURRENCY = 8
 _MAX_BODY_BYTES = 2 * 1024 * 1024  # 审计/改写 body 都是文本量级，2MB 已是百倍冗余
-_CONCURRENCY = threading.BoundedSemaphore(_GATEWAY_MAX_CONCURRENCY)
+_BODY_READ_TIMEOUT_S = 10.0
+_MAX_REJECT_DRAIN_BYTES = _MAX_BODY_BYTES + 64 * 1024
+_AGENT_RPC_TIMEOUT_S = 30.0
+
+
+def _body_reader(handler: BaseHTTPRequestHandler) -> Callable[[int], bytes]:
+    reader: Callable[[int], bytes] = getattr(handler.rfile, "read1", handler.rfile.read)
+    return reader
+
+
+def _read_exact(handler: BaseHTTPRequestHandler, length: int) -> bytes:
+    deadline = time.monotonic() + _BODY_READ_TIMEOUT_S
+    body = bytearray()
+    reader = _body_reader(handler)
+    try:
+        while len(body) < length:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("请求体读取超时")
+            handler.connection.settimeout(remaining)
+            chunk = reader(min(length - len(body), 64 * 1024))
+            if not chunk:
+                raise ValueError("请求体不完整")
+            body.extend(chunk)
+        return bytes(body)
+    finally:
+        with contextlib.suppress(OSError):
+            handler.connection.settimeout(_BODY_READ_TIMEOUT_S)
+
+
+def _drain_limited(handler: BaseHTTPRequestHandler, length: int) -> None:
+    """超限拒绝只有限排干，避免按恶意声明长度无限读。"""
+    deadline = time.monotonic() + _BODY_READ_TIMEOUT_S
+    remaining = min(length, _MAX_REJECT_DRAIN_BYTES)
+    reader = _body_reader(handler)
+    try:
+        while remaining > 0:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            handler.connection.settimeout(left)
+            chunk = reader(min(remaining, 64 * 1024))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+    except (TimeoutError, OSError):
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            handler.connection.settimeout(_BODY_READ_TIMEOUT_S)
+
+
+def _routes(
+    settings_provider: Callable[[], dict[str, str]],
+    trace_dir: Path | None,
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+) -> dict[str, Callable[[dict[str, Any]], dict[str, Any]]]:
+    return {
+        "/tools/audit_script": handle_audit_script,
+        "/tools/audit_copy": handle_audit_copy,
+        "/tools/draft_titles": lambda b: handle_draft_titles(b, settings_provider(), trace_dir),
+        "/tools/retell_check": lambda b: handle_retell_check(b, settings_provider()),
+        "/tools/produce_chain": lambda b: handle_produce_chain(dispatcher_provider, b),
+        "/tools/export_status": lambda b: handle_export_status(dispatcher_provider, b),
+        "/tools/job_status": lambda b: handle_job_status(dispatcher_provider, b),
+    }
 
 
 def make_handler(
     token: str,
     settings_provider: Callable[[], dict[str, str]],
     trace_dir: Path | None = None,
-    router_provider: Callable[[], Any] | None = None,
-    read_router_provider: Callable[[], Any] | None = None,
-    light_query: Callable[[str], bool] | None = None,
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None = None,
 ) -> type[BaseHTTPRequestHandler]:
-    """构造带鉴权与路由的 handler 类；settings/trace_dir/router_provider 注入（测试替身用）。
-
-    router_provider 给生产链端点（B3-14）用：服务内网关注入 Router，独立 CLI 缺省（端点回 501）。
-    read_router_provider 是只读 Router：纯读方法走它（读连接已分离，不挤写锁）；
-    判据在 service_app._is_light_query——网关不抄第二份清单（P2-2）。
-    """
+    """构造带鉴权、有界 body 读取与统一 dispatcher 的 handler 类。"""
+    concurrency = threading.BoundedSemaphore(_GATEWAY_MAX_CONCURRENCY)
+    routes = _routes(settings_provider, trace_dir, dispatcher_provider)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = _BODY_READ_TIMEOUT_S
+
         def log_message(self, fmt: str, *args: Any) -> None:  # 安静：别刷服务日志
             pass
 
@@ -334,6 +354,8 @@ def make_handler(
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(data)
 
@@ -348,60 +370,63 @@ def make_handler(
             if self.headers.get("Authorization", "") != f"Bearer {token}":
                 self._send(401, {"error": "缺少或错误的 Bearer token"})
                 return
-            routes: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
-                "/tools/audit_script": handle_audit_script,
-                "/tools/audit_copy": handle_audit_copy,
-                "/tools/draft_titles": lambda b: handle_draft_titles(
-                    b, settings_provider(), trace_dir
-                ),
-                "/tools/retell_check": lambda b: handle_retell_check(
-                    b, settings_provider()
-                ),
-                "/tools/produce_chain": lambda b: handle_produce_chain(
-                    router_provider, b, read_router_provider, light_query
-                ),
-                "/tools/export_status": lambda b: handle_export_status(
-                    router_provider, b, read_router_provider, light_query
-                ),
-                "/tools/job_status": lambda b: handle_job_status(
-                    router_provider, b, read_router_provider, light_query
-                ),
-            }
             handler = routes.get(path)
             if handler is None or method != "POST":
                 self._send(404, {"error": f"未知端点: {method} {path}"})
                 return
-            try:
-                length = int(self.headers.get("Content-Length") or 0)
-                if length < 0 or length > _MAX_BODY_BYTES:
-                    # 先把声明的 body 排干再回 413：立刻关连接时客户端还在写，
-                    # Windows 上会 10053 中止（对端拿不到状态码）
-                    while length > 0:
-                        chunk = self.rfile.read(min(length, 64 * 1024))
-                        if not chunk:
-                            break
-                        length -= len(chunk)
-                    self._send(413, {"error": f"请求体超限（>{_MAX_BODY_BYTES} 字节）"})
-                    return
-                body = json.loads(self.rfile.read(length) or b"{}")
-                if not isinstance(body, dict):
-                    raise ValueError("body 必须是 JSON 对象")
-            except (json.JSONDecodeError, ValueError) as exc:
-                self._send(400, {"error": f"请求体非法: {exc}"})
-                return
-            if not _CONCURRENCY.acquire(blocking=False):
+            if not concurrency.acquire(blocking=False):
+                self.close_connection = True
                 self._send(503, {"error": "网关并发已满，请稍后重试"})
                 return
             try:
+                if self.headers.get("Transfer-Encoding") is not None:
+                    self.close_connection = True
+                    self._send(411, {"error": "不支持 Transfer-Encoding，请使用 Content-Length"})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    self.close_connection = True
+                    self._send(400, {"error": "Content-Length 非法"})
+                    return
+                if length < 0:
+                    self.close_connection = True
+                    self._send(400, {"error": "Content-Length 非法"})
+                    return
+                if length > _MAX_BODY_BYTES:
+                    _drain_limited(self, length)
+                    self.close_connection = True
+                    self._send(413, {"error": f"请求体超限（>{_MAX_BODY_BYTES} 字节）"})
+                    return
+                try:
+                    body = json.loads(_read_exact(self, length) or b"{}")
+                except TimeoutError:
+                    self.close_connection = True
+                    self._send(408, {"error": "请求体读取超时"})
+                    return
+                except (json.JSONDecodeError, ValueError) as exc:
+                    self.close_connection = True
+                    self._send(400, {"error": f"请求体非法: {exc}"})
+                    return
+                if not isinstance(body, dict):
+                    self.close_connection = True
+                    self._send(400, {"error": "body 必须是 JSON 对象"})
+                    return
                 self._send(200, handler(body))
             except LlmUnavailable as exc:
                 self._send(503, {"error": str(exc)})
+            except RpcDispatchBusy as exc:
+                self._send(503, {"error": str(exc)})
+            except RpcDispatchTimeout as exc:
+                self._send(504, {"error": str(exc)})
+            except RpcDomainError as exc:
+                self._send(422, {"error": exc.message, "code": exc.code})
             except NotImplementedError as exc:
                 self._send_not_implemented(str(exc))
             except ValueError as exc:
                 self._send(422, {"error": str(exc)})
             finally:
-                _CONCURRENCY.release()
+                concurrency.release()
 
         def do_GET(self) -> None:  # noqa: N802 - http.server 命名约定
             self._dispatch("GET")
@@ -419,15 +444,11 @@ class AgentGateway:
         self,
         conn: sqlite3.Connection,
         trace_dir: Path | None = None,
-        router_provider: Callable[[], Any] | None = None,
-        read_router_provider: Callable[[], Any] | None = None,
-        light_query: Callable[[str], bool] | None = None,
+        dispatcher_provider: Callable[[], RpcDispatcher | None] | None = None,
     ) -> None:
         self._conn = conn
         self._trace_dir = trace_dir
-        self._router_provider = router_provider
-        self._read_router_provider = read_router_provider
-        self._light_query = light_query
+        self._dispatcher_provider = dispatcher_provider
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -463,9 +484,7 @@ class AgentGateway:
                     token,
                     lambda: settings,
                     self._trace_dir,
-                    self._router_provider,
-                    self._read_router_provider,
-                    self._light_query,
+                    self._dispatcher_provider,
                 ),
             )
             thread = threading.Thread(

@@ -6,8 +6,10 @@ import type {
   ImportRecord, JobInfo, JobsListResult, LlmTraceListResult, ModeRecommendation, ModelInfo, NarrationMode,
   NarrationPlan, OrphanCopy, PingResult, PlanDetail, PlanTraceResult, PlanVariantsResult, PlatformPack, Project,
   ProjectGetResult, PromptsListResult, PromoTask, RevealResult, RelayoutResult, SafeZoneMask, ScannedEpisode, SelftestResult,
+  RecheckResult,
   SelftestResults, ServiceEvent, StyleInfo, SubtitlePresetInfo, TitleCandidate, TtsAutoVoiceResult,
-  ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult, ToolsTtsResult,
+  ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
+  ToolsTtsResult, ToolsUsageResult,
   TtsCleanReferenceResult, TtsPreviewResult, VerifyReport, WorkItem as WorksItem,
   PublishData, PublishReport, StorageInfo, MigrationResult } from '@dramaclip/protocol';
 
@@ -15,8 +17,25 @@ function bridge(): DramaClipBridge {
   return window.dramaclip;
 }
 
-export function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
-  return bridge().rpc(method, params) as Promise<T>;
+/** 服务端背压码（protocol/schemas/common.json x-error-codes）：请求未被执行，重试安全。 */
+const SERVICE_BUSY_MARK = '[-32090]';
+/** 只对 busy 退避重试两次；其他错误（参数、业务、超时）立即上抛，不得掩盖真问题。 */
+const BUSY_RETRY_DELAYS_MS = [300, 900];
+
+export async function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return (await bridge().rpc(method, params)) as T;
+    } catch (error) {
+      // 执行池配额满时服务端立刻回 busy（A0-5）：请求未执行，短退避重试即可，
+      // 不该让用户看到一次瞬时繁忙就报「RPC 远程错误」。
+      const busy = error instanceof Error && error.message.includes(SERVICE_BUSY_MARK);
+      if (!busy || attempt >= BUSY_RETRY_DELAYS_MS.length) throw error;
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, BUSY_RETRY_DELAYS_MS[attempt]);
+      });
+    }
+  }
 }
 
 export function appVersion(): Promise<string> {
@@ -90,6 +109,9 @@ export const systemApi = {
   ping: (): Promise<PingResult> => rpc<PingResult>('system.ping'),
   health: (refresh = false): Promise<HealthResult> =>
     rpc<HealthResult>('system.health', refresh ? { refresh: true } : {}),
+  /** 一次聚合同刻取本机健康 + CUDA + 本地运行环境（A0-4 削峰，重新检测单入口）。 */
+  recheck: (refresh = false): Promise<RecheckResult> =>
+    rpc<RecheckResult>('system.recheck', refresh ? { refresh: true } : {}),
 } as const;
 
 export const projectApi = {
@@ -429,6 +451,8 @@ export const toolsApi = {
   rewrite: (text: string, style: 'paraphrase' | 'card'): Promise<ToolsRewriteResult> =>
     rpc<ToolsRewriteResult>('tools.rewrite', { text, style }),
   tts: (text: string): Promise<ToolsTtsResult> => rpc<ToolsTtsResult>('tools.tts', { text }),
+  usage: (): Promise<ToolsUsageResult> => rpc<ToolsUsageResult>('tools.usage'),
+  cleanup: (): Promise<ToolsCleanupResult> => rpc<ToolsCleanupResult>('tools.cleanup'),
 } as const;
 
 /** 能力层自检（§10.3）：校验=文件层，自检=能力层，两者都过才叫 ready。 */

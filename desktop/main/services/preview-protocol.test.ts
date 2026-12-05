@@ -1,6 +1,6 @@
 // @vitest-environment node
 /** 预览协议围栏：路径围栏、扩展名白名单、Range 窗口、roots TTL 与处理器端到端。 */
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -129,6 +129,50 @@ describe('createPreviewHandler 端到端（真实临时文件）', () => {
     expect((await handler(requestFor(txt))).status).toBe(403);
   });
 
+  it('界内符号链接指向界外：原路径在界内也拒绝', async () => {
+    const { base } = makeFixture();
+    const outsideDir = mkdtempSync(path.join(tmpdir(), 'dc-preview-link-out-'));
+    try {
+      writeFileSync(path.join(outsideDir, 'secret.jpg'), Buffer.alloc(10, 1));
+      const link = path.join(base, 'escape');
+      symlinkSync(outsideDir, link, process.platform === 'win32' ? 'junction' : 'dir');
+      const handler = createPreviewHandler(() => Promise.resolve([base]));
+      expect((await handler(requestFor(path.join(link, 'secret.jpg')))).status).toBe(403);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it('界外符号链接指向界内：realpath 在界内也拒绝', async () => {
+    const { base, inside } = makeFixture();
+    const outsideDir = mkdtempSync(path.join(tmpdir(), 'dc-preview-link-in-'));
+    try {
+      const link = path.join(outsideDir, 'inside-link');
+      symlinkSync(base, link, process.platform === 'win32' ? 'junction' : 'dir');
+      const handler = createPreviewHandler(() => Promise.resolve([base]));
+      expect((await handler(requestFor(path.join(link, path.basename(inside))))).status).toBe(403);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it('junction 素材根：原路径与 realpath 分别落在根及其 realpath 内仍放行', async () => {
+    const base = mkdtempSync(path.join(tmpdir(), 'dc-preview-junction-'));
+    const actual = mkdtempSync(path.join(tmpdir(), 'dc-preview-junction-target-'));
+    try {
+      writeFileSync(path.join(actual, 'inside.mp4'), Buffer.alloc(1000, 7));
+      const root = path.join(base, 'media-root');
+      symlinkSync(actual, root, process.platform === 'win32' ? 'junction' : 'dir');
+      const handler = createPreviewHandler(() => Promise.resolve([root]));
+      const res = await handler(requestFor(path.join(root, 'inside.mp4')));
+      expect(res.status).toBe(200);
+      expect((await res.arrayBuffer()).byteLength).toBe(1000);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+      rmSync(actual, { recursive: true, force: true });
+    }
+  });
+
   it('界内 .srt：200 + UTF-8 文本（逐句时间轴真的读得出来）', async () => {
     const { base } = makeFixture();
     const srt = path.join(base, '成片.srt');
@@ -150,9 +194,10 @@ describe('createPreviewHandler 端到端（真实临时文件）', () => {
     expect((await handler(requestFor(inside))).status).toBe(200);
   });
 
-  it('不存在的文件：404', async () => {
-    const handler = createPreviewHandler(() => Promise.resolve(['D:/whatever']));
-    const res = await handler(requestFor('D:/no-such-dir/nope.mp4'));
+  it('围栏内不存在的文件：404', async () => {
+    const { base } = makeFixture();
+    const handler = createPreviewHandler(() => Promise.resolve([base]));
+    const res = await handler(requestFor(path.join(base, 'nope.mp4')));
     expect(res.status).toBe(404);
   });
 });

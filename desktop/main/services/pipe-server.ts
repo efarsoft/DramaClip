@@ -16,6 +16,11 @@ export interface HelloInfo {
   readonly protocol_version: number;
 }
 
+export interface HelloError {
+  readonly type: 'hello-error';
+  readonly reason: string;
+}
+
 export interface PipeServerOptions {
   readonly token: string;
   readonly appVersion: string;
@@ -49,6 +54,7 @@ class PipeServerImpl implements PipeServer {
   private readonly options: PipeServerOptions;
   private readonly pending = new Map<string, PendingCall>();
   private readonly server: net.Server;
+  private readonly clients = new Set<net.Socket>();
   private socket: net.Socket | null = null;
   private authed = false;
   private nextId = 0;
@@ -78,6 +84,9 @@ class PipeServerImpl implements PipeServer {
   }
 
   private acceptClient(client: net.Socket): void {
+    this.clients.add(client);
+    client.on('error', () => client.destroy());
+    client.once('close', () => { this.clients.delete(client); });
     // remoteAddress/remotePort 在 socket 已断开后可能为空（net 的类型是可选的）：
     // 日志只是诊断用，为空时打占位符，别让整条 accept 分支因为一条日志抛错。
     const remoteAddress = client.remoteAddress ?? '未知地址';
@@ -86,7 +95,7 @@ class PipeServerImpl implements PipeServer {
     if (this.socket !== null && !this.socket.destroyed) {
       // 单连接：后来者拒接，且绝不顶掉在用的那条——否则真服务的响应会被写进
       // 这条已销毁的假连接，pending 全数错判成超时（劫持只需一次重连尝试）。
-      client.destroy();
+      this.rejectClient(client, '已有活动连接，拒绝第二个客户端');
       return;
     }
     this.socket = client;
@@ -94,11 +103,12 @@ class PipeServerImpl implements PipeServer {
     // 分帧器跟着连接走：上一条连接的残帧不许混进新连接的第一个请求
     const decode = createLineDecoder();
     client.setEncoding('utf8');
-    this.helloTimer = setTimeout(() => client.destroy(), HELLO_TIMEOUT_MS);
+    this.helloTimer = setTimeout(() => {
+      this.rejectClient(client, '握手超时（10s 内未收到 hello）');
+    }, HELLO_TIMEOUT_MS);
     client.on('data', (chunk: string) => {
       for (const line of decode(chunk)) this.handleLine(line, client);
     });
-    client.on('error', () => client.destroy());
     client.on('close', () => {
       this.handleDisconnect(client);
     });
@@ -106,22 +116,27 @@ class PipeServerImpl implements PipeServer {
 
   private handleLine(line: string, client: net.Socket): void {
     if (line.length > MAX_LINE_BYTES) {
-      client.destroy();
+      this.rejectClient(client, '握手消息超长');
       return;
     }
-    let message: Record<string, unknown>;
+    let parsed: unknown;
     try {
-      message = JSON.parse(line) as Record<string, unknown>;
+      parsed = JSON.parse(line);
     } catch {
-      client.destroy();
+      this.rejectClient(client, '握手消息不是合法 JSON');
       return;
     }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      this.rejectClient(client, '握手消息必须是 JSON 对象');
+      return;
+    }
+    const message = parsed as Record<string, unknown>;
     if (message.type === 'hello') {
       this.handleHello(message, client);
       return;
     }
     if (!this.authed) {
-      client.destroy(); // 认证前只接受 hello
+      this.rejectClient(client, '认证前只能发送 hello'); // 未认证 RPC/通知一律拒绝
       return;
     }
     if (typeof message.method === 'string') {
@@ -136,32 +151,51 @@ class PipeServerImpl implements PipeServer {
   }
 
   private handleHello(message: Record<string, unknown>, client: net.Socket): void {
+    if (this.authed) {
+      this.rejectClient(client, '重复 hello，连接已认证');
+      return;
+    }
+    if (message.token !== this.options.token) {
+      this.rejectClient(client, 'token 不匹配');
+      return;
+    }
     const serviceVersion = message.service_version;
+    if (typeof serviceVersion !== 'string' || serviceVersion.trim().length === 0) {
+      this.rejectClient(client, 'service_version 必须是非空字符串');
+      return;
+    }
     const protocolVersion = message.protocol_version;
-    const valid =
-      message.token === this.options.token &&
-      typeof serviceVersion === 'string' &&
-      typeof protocolVersion === 'number';
-    if (!valid) {
-      client.destroy();
+    if (typeof protocolVersion !== 'number' || !Number.isInteger(protocolVersion)) {
+      this.rejectClient(client, 'protocol_version 必须是整数');
       return;
     }
     if (protocolVersion !== this.options.expectedProtocolVersion) {
-      // 版本不匹配：此刻拒绝好过放行后业务层莫名炸（字段缺失/类型漂移）。
-      // 断连后服务管理器按心跳失败退避重启，若仍不匹配会反复出现本日志。
-      console.error(
-        `[dramaclip] 协议版本不匹配：sidecar=${String(protocolVersion)}，桌面期望=${String(this.options.expectedProtocolVersion)}——拒绝握手，请重启或重装对齐版本`,
-      );
-      client.destroy();
+      const reason = `协议版本不匹配：sidecar=${String(protocolVersion)}，桌面期望=${String(this.options.expectedProtocolVersion)}——请重启或重装对齐版本`;
+      console.error(`[dramaclip] ${reason}`);
+      this.rejectClient(client, reason);
       return;
     }
     this.authed = true;
     if (this.helloTimer !== null) clearTimeout(this.helloTimer);
-    this.writeJson({ type: 'hello-ack', app_version: this.options.appVersion });
+    this.writeJson({
+      type: 'hello-ack',
+      app_version: this.options.appVersion,
+      protocol_version: protocolVersion,
+    });
     this.options.onClientReady({
       service_version: serviceVersion,
       protocol_version: protocolVersion,
     });
+  }
+
+  private rejectClient(client: net.Socket, reason: string): void {
+    if (client.destroyed) return;
+    if (this.socket === client && this.helloTimer !== null) {
+      clearTimeout(this.helloTimer);
+      this.helloTimer = null;
+    }
+    const payload: HelloError = { type: 'hello-error', reason };
+    client.end(`${JSON.stringify(payload)}\n`);
   }
 
   private settlePending(message: Record<string, unknown>): void {
@@ -246,7 +280,8 @@ class PipeServerImpl implements PipeServer {
         entry.reject(new Error('服务端关闭'));
       }
       this.pending.clear();
-      this.socket?.destroy();
+      for (const client of this.clients) client.destroy();
+      this.clients.clear();
       this.server.close(() => {
         resolveClose();
       });

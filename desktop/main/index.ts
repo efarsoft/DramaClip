@@ -128,6 +128,7 @@ function buildIpcContext(managerInstance: ServiceManager): IpcContext {
     appVersion: () => app.getVersion(),
     dataPaths: () => resolveDataPaths(dataDir),
     windows: () => (mainWindow === null ? [] : [mainWindow]),
+    isTrustedFrameUrl: (url) => isAllowedNavigation(url, DEV_SERVER_URL, APP_INDEX),
   };
 }
 

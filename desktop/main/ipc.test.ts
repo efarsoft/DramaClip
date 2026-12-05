@@ -3,11 +3,22 @@
  *  ① 通道清单与登记次数（每通道恰好一个 handle）；
  *  ② rpc 通道白名单：未知方法拒绝、已知方法转发；
  *  ③ copyFiles 撞名 -1 后缀不吞别人文件；
- *  ④ broadcastEvent 逐窗广播。electron 全 mock（main 代码不在 jsdom 跑）。 */
+ *  ④ broadcastEvent 逐窗广播；⑤ 伪造 sender/子 frame/非法 origin 全部拒绝。
+ * electron 全 mock（main 代码不在 jsdom 跑）。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 const handles = new Map<string, Mock>();
+const electronMocks = vi.hoisted(() => {
+  const mainFrame = { url: 'file:///app/index.html', isDestroyed: () => false };
+  const sender = { isDestroyed: () => false };
+  const window = {
+    isDestroyed: () => false,
+    webContents: { mainFrame },
+  };
+  return { mainFrame, sender, window };
+});
+const TRUSTED_FRAME_URL = electronMocks.mainFrame.url;
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -15,7 +26,7 @@ vi.mock('electron', () => ({
       handles.set(channel, handler);
     }),
   },
-  BrowserWindow: { fromWebContents: vi.fn(() => null) },
+  BrowserWindow: { fromWebContents: vi.fn(() => electronMocks.window) },
   app: { getPath: vi.fn(() => 'C:\\userData') },
   shell: { showItemInFolder: vi.fn() },
 }));
@@ -39,22 +50,28 @@ vi.mock('../services/dialog', () => ({
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { BrowserWindow } from 'electron';
 import type { IpcContext } from './ipc';
 import { broadcastEvent, registerIpc, resolveDataPaths } from './ipc';
 import { DEFAULT_RPC_TIMEOUT_MS, timeoutFor } from './services/rpc-timeouts';
 
 let dataRoot = '';
+let registeredWindows = [electronMocks.window];
+const trustedEvent = { sender: electronMocks.sender, senderFrame: electronMocks.mainFrame };
 
 const context = {
   rpc: vi.fn(() => Promise.resolve({ ok: true })),
   restartService: vi.fn(),
   appVersion: () => '0.2.5',
   dataPaths: () => resolveDataPaths(dataRoot),
-  windows: () => [],
+  windows: () => registeredWindows as unknown as BrowserWindow[],
+  isTrustedFrameUrl: (url: string) => url === TRUSTED_FRAME_URL,
 };
 
 beforeEach(() => {
   dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-data-'));
+  registeredWindows = [electronMocks.window];
+  electronMocks.mainFrame.url = TRUSTED_FRAME_URL;
   handles.clear();
   registerIpc(context);
 });
@@ -97,11 +114,46 @@ describe('通道登记清单', () => {
   });
 });
 
+describe('IPC 可信来源守卫', () => {
+  const invokeRpc = (event: unknown, method: unknown = 'jobs.list'): Promise<unknown> => {
+    const handler = handles.get('rpc');
+    if (handler === undefined) throw new Error('rpc 通道未登记');
+    return handler(event, method, {}) as Promise<unknown>;
+  };
+
+  it('未登记窗口的 sender 拒绝，且不转发 RPC', async () => {
+    registeredWindows = [];
+    await expect(invokeRpc(trustedEvent)).rejects.toThrow('不受信任的 IPC 来源');
+    expect(context.rpc).not.toHaveBeenCalled();
+  });
+
+  it('子 frame 即使同源也拒绝', async () => {
+    const childFrame = { url: TRUSTED_FRAME_URL, isDestroyed: () => false };
+    await expect(
+      invokeRpc({ sender: electronMocks.sender, senderFrame: childFrame }),
+    ).rejects.toThrow('不受信任的 IPC 来源');
+    expect(context.rpc).not.toHaveBeenCalled();
+  });
+
+  it('主 frame 导航到非法 origin 后拒绝', async () => {
+    electronMocks.mainFrame.url = 'https://evil.example/';
+    await expect(invokeRpc(trustedEvent)).rejects.toThrow('不受信任的 IPC 来源');
+    expect(context.rpc).not.toHaveBeenCalled();
+  });
+
+  it('缺失 senderFrame 拒绝', async () => {
+    await expect(
+      invokeRpc({ sender: electronMocks.sender, senderFrame: null }),
+    ).rejects.toThrow('不受信任的 IPC 来源');
+    expect(context.rpc).not.toHaveBeenCalled();
+  });
+});
+
 describe('rpc 通道白名单', () => {
   const callRpc = async (method: unknown, params: unknown = {}): Promise<unknown> => {
     const handler = handles.get('rpc');
     if (handler === undefined) throw new Error('rpc 通道未登记');
-    return await handler(null, method, params);
+    return await handler(trustedEvent, method, params);
   };
 
   it('未知方法直接拒绝，不转发给服务端', async () => {
@@ -151,7 +203,7 @@ describe('shell:copyFiles 撞名后缀', () => {
     fs.writeFileSync(existing, 'do-not-overwrite');
 
     const handler = handles.get('shell:copyFiles');
-    const result = (await handler?.(null, [srcA, srcB], destDir)) as {
+    const result = (await handler?.(trustedEvent, [srcA, srcB], destDir)) as {
       copied: string[];
       failed: unknown[];
     };
@@ -168,7 +220,7 @@ describe('shell:copyFiles 撞名后缀', () => {
       fs.writeFileSync(secret, 'secret');
       const destDir = path.join(dataRoot, 'dest-outside');
       const handler = handles.get('shell:copyFiles');
-      const result = (await handler?.(null, [secret], destDir)) as {
+      const result = (await handler?.(trustedEvent, [secret], destDir)) as {
         copied: string[];
         failed: { reason: string }[];
       };
@@ -187,7 +239,7 @@ describe('shell:reveal 路径范围', () => {
       const file = path.join(outside, 'a.txt');
       fs.writeFileSync(file, 'x');
       const handler = handles.get('shell:reveal');
-      const result = (await handler?.(null, file)) as { ok: boolean; reason?: string };
+      const result = (await handler?.(trustedEvent, file)) as { ok: boolean; reason?: string };
       expect(result.ok).toBe(false);
       expect(result.reason).toContain('数据目录');
     } finally {

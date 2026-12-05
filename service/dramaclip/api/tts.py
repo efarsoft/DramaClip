@@ -9,7 +9,6 @@ voices/<name>.pt 改用 zf_001）。出片路径保留这份宽容是为了兼�
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import uuid
@@ -20,6 +19,7 @@ from typing import Any
 from dramaclip.api.context import AppContext
 from dramaclip.engines.tts import factory, reference_clean, reference_qc, vocal_separation
 from dramaclip.engines.tts.base import DEFAULT_VOICE, audio_container, audio_duration_s
+from dramaclip.engines.tts.cache_identity import preview_key
 from dramaclip.engines.tts.factory import create as create_tts
 from dramaclip.infra.compute import ComputeReport
 from dramaclip.transport.rpc import Router, RpcDomainError
@@ -293,16 +293,8 @@ def _content_key(
     api_key: str = "",
     base_url: str = "",
 ) -> str:
-    """音色名不进文件名——它是用户可影响的字符串，路径分隔符会借此越出缓存目录。
-
-    api_key/base_url 只进哈希不进文件名：它们是云端引擎的服务身份（换账号/
-    轮换密钥/换兼容端点 = 换服务），本地引擎常态为空、键不变。
-    """
-    digest = hashlib.sha1(
-        f"{engine}|{voice}|{text}|{device}|{model}|{api_key}|{base_url}".encode(),
-        usedforsecurity=False,
-    ).hexdigest()[:12]
-    return f"preview-{engine}-{digest}"
+    """试听缓存键：与长文工具/导出共用同一套不可逆服务身份。"""
+    return preview_key(engine, voice, text, device, model, api_key, base_url)
 
 
 _AUDIO_SUFFIXES = frozenset({".wav", ".mp3", ".flac", ".ogg", ".m4a"})
