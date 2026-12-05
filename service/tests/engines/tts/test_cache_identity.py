@@ -1,0 +1,57 @@
+"""TTS 缓存身份单一真相源：试听、长文工具、narration 导出共用。"""
+
+from __future__ import annotations
+
+import hashlib
+
+from dramaclip.api import tools as tools_api
+from dramaclip.api import tts as tts_api
+from dramaclip.engines.narration import synthesis
+from dramaclip.engines.tts import cache_identity
+
+
+def test_default_local_auto_keeps_legacy_keys() -> None:
+    assert cache_identity.service_identity() == ""
+    assert cache_identity.preview_key("edge", "v", "t", "auto", "") == (
+        "preview-edge-" + hashlib.sha1(b"edge|v|t|auto|||").hexdigest()[:12]
+    )
+    assert cache_identity.tools_key("edge", "v", "t", "auto", "") == (
+        "tools-tts-edge-" + hashlib.sha1(b"edge|v|t|auto|||").hexdigest()[:12]
+    )
+    assert cache_identity.narration_cache_key("t", "edge", "v", "1.1", "") == (
+        hashlib.sha256(b"t|edge|v|1.1").hexdigest()
+    )
+
+
+def test_identity_changes_with_every_output_affecting_field() -> None:
+    base = cache_identity.service_identity("sk-secret", "model-a", "https://a/v1", "cpu")
+    assert len(base) == 64
+    assert "sk-secret" not in base
+    assert cache_identity.service_identity("sk-other", "model-a", "https://a/v1", "cpu") != base
+    assert cache_identity.service_identity("sk-secret", "model-b", "https://a/v1", "cpu") != base
+    assert cache_identity.service_identity("sk-secret", "model-a", "https://b/v1", "cpu") != base
+    assert cache_identity.service_identity("sk-secret", "model-a", "https://a/v1", "cuda") != base
+    assert cache_identity.service_identity("", "", "", "cpu") != cache_identity.service_identity(
+        "", "", "", "cuda"
+    )
+
+
+def test_three_entrypoints_delegate_to_the_same_identity_rules() -> None:
+    identity = cache_identity.service_identity("sk", "m", "https://a/v1", "cpu")
+    assert synthesis._engine_identity("sk", "m", "https://a/v1", "cpu") == identity
+    assert tts_api._content_key("openai_compat", "v", "t", "cpu", "m", "sk", "https://a/v1") == (
+        cache_identity.preview_key("openai_compat", "v", "t", "cpu", "m", "sk", "https://a/v1")
+    )
+    assert tools_api._content_key("openai_compat", "v", "t", "cpu", "m", "sk", "https://a/v1") == (
+        cache_identity.tools_key("openai_compat", "v", "t", "cpu", "m", "sk", "https://a/v1")
+    )
+
+
+def test_sensitive_values_never_appear_in_cache_filenames() -> None:
+    secret = "sk-super-secret"
+    identity = cache_identity.service_identity(secret, "model", "https://endpoint", "cpu")
+    preview = cache_identity.preview_key("openai_compat", "v", "t", "cpu", "model", secret, "https://endpoint")
+    tools = cache_identity.tools_key("openai_compat", "v", "t", "cpu", "model", secret, "https://endpoint")
+    narration = cache_identity.narration_cache_key("t", "openai_compat", "v", "1.1", identity)
+    assert secret not in preview + tools + narration + identity
+    assert "https://endpoint" not in preview + tools + narration + identity

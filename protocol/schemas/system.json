@@ -57,6 +57,31 @@
       }
     },
     {
+      "name": "system.recheck",
+      "summary": "一次聚合同刻取本机健康 + CUDA 运行库 + 本地智能环境（重新检测单入口）",
+      "params": {
+        "type": "object",
+        "properties": {
+          "refresh": { "type": "boolean", "description": "强制重新探测 GPU 与运行库安装态" }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["health", "cuda", "local_runtime"],
+        "properties": {
+          "health": { "type": "object", "required": ["status", "uptime_s", "ffmpeg_version"] },
+          "cuda": {
+            "type": ["object", "null"],
+            "description": "null = 本次探测失败（分源容错，不拖垮健康读数）"
+          },
+          "local_runtime": {
+            "type": ["object", "null"],
+            "description": "null = 本次探测失败（分源容错，不拖垮健康读数）"
+          }
+        }
+      }
+    },
+    {
       "name": "system.shutdown",
       "summary": "优雅退出",
       "params": {},

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -48,8 +49,10 @@ from dramaclip.engines.narration.synthesis import (
 )
 from dramaclip.engines.narration.text_repair import repair_narration
 from dramaclip.engines.narration.transitions import apply as apply_transitions
+from dramaclip.engines.narration.tts_scheduler import SlotRunner
 from dramaclip.engines.semantic.models import HighlightSegment
 from dramaclip.engines.tts import base as tts_base
+from dramaclip.infra import compute_budget
 
 MODE_LABELS = {
     "raw_clip": "纯原片剪辑",
@@ -388,8 +391,8 @@ def presynthesize_plan_audio(
     `context.work_dir / "tts"`，与 `_voice()` 一致）、同一段 id/文本/音色/语速——
     `synthesize_item` 的产物路径是内容寻址的，导出时要么直接命中产物文件，要么
     命中 `tts/cache`，真引擎一次都不调。settings 必须与导出时同源（项目覆盖 +
-    全局默认）；中途改了 TTS 配置键会漂，漂了只是白预热不串味（键不含配置，只含
-    engine/voice/text/speed 本身）。
+    全局默认）；缓存键含统一 TTS 身份（云端 key/model/base_url 与显式 device），
+    配置漂移会进入新命名空间，不会串用旧音频。
 
     与 `synthesize_narration_texts` 的纪律差异：
     - 失败**只记日志不抛**——预合成的定位是「抢跑可省的时间」，任何失败都不许
@@ -441,6 +444,147 @@ def presynthesize_plan_audio(
         _emit(log, f"预合成 {item.id} 就绪 ({warmed}/{total})")
     _evict_cache(cache_dir, _CACHE_MAX_BYTES)
     return (warmed, total)
+
+
+def _build_tts_pools(
+    base_pool: _EnginePool,
+    slots: int,
+    *,
+    engine_setting: str,
+    models_dir: Path | None,
+    log: LogFn | None,
+    settings: dict[str, str],
+    data_dir: Path | None,
+) -> list[_EnginePool]:
+    """按槽位预建引擎池：槽位 0 复用调用方那台，其余各造一台并绑自己的 worker 槽位。
+
+    开跑前一次建齐（而不是合成中途按需补）是为了让「引擎实例 ↔ 线程」的绑定在
+    并行开始前就固定下来——中途补池迟早会有人在半路共享到同一台引擎。
+    """
+    pools = [base_pool]
+    for slot in range(1, slots):
+        pools.append(
+            _EnginePool(
+                engine_setting,
+                models_dir,
+                log,
+                api_key=settings.get("tts.api_key", ""),
+                model=settings.get("tts.model", ""),
+                base_url=settings.get("tts.base_url", ""),
+                device=str(settings.get("tts.device") or "auto"),
+                data_dir=data_dir,
+                worker_slot=slot,
+            )
+        )
+    return pools
+
+
+def _synth_one_item(
+    item: NarrationText,
+    slot_pool: _EnginePool,
+    *,
+    settings: dict[str, str],
+    speed: str,
+    work_dir: Path,
+    cache_dir: Path,
+    log: LogFn | None,
+) -> tuple[str, tuple[str, str, float]]:
+    """合成一段并回填 (audio_path, text, duration)：并行槽位的执行单元。
+
+    段级 voice 优先（双人对谈的双音色）——但仅当它对当前引擎有意义：
+    双人/独白槽位硬编码的是 Edge 音色名，引擎切到克隆系后名字不再是文件，
+    必须回退引擎默认音色（voice_for），否则克隆引擎拿名字当路径报错。
+    """
+    voice = item.voice or slot_pool.voice_for(settings)
+    if item.voice and not slot_pool.accepts_voice(item.voice):
+        voice = slot_pool.voice_for(settings)
+    try:
+        audio_path = slot_pool.synthesize_item(
+            item.id, item.text, voice, speed, work_dir, cache_dir
+        )
+        duration = tts_base.audio_duration_s(audio_path)
+    except Exception as exc:  # noqa: BLE001 - 任何配音失败都是方案失败，原因要原样带出
+        raise RuntimeError(
+            f"旁白 {item.id} 合成失败（engine={slot_pool.label}）："
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
+    if not duration or duration <= 0:
+        raise RuntimeError(f"旁白 {item.id} 合成后音频时长无效（{duration}s）")
+    # hook 槽位对齐策略机（批次二）：只对硬槽位段（intro-1）可能变速，
+    # 其余段原样通过。失败保留原音频，不影响下面的回填与越界守卫。
+    audio_path, duration = _align_to_hook_slot(item.id, audio_path, float(duration), log)
+    return item.id, (str(audio_path), item.text, float(duration))
+
+
+def _voice_all_items(
+    plan: PlanData,
+    pool: _EnginePool,
+    *,
+    engine_setting: str,
+    models_dir: Path | None,
+    log: LogFn | None,
+    settings: dict[str, str],
+    data_dir: Path | None,
+    work_dir: Path,
+    cache_dir: Path,
+    speed: str,
+    on_progress: Callable[[int, int], None] | None = None,
+    cancel: threading.Event | None = None,
+) -> tuple[dict[str, tuple[str, str, float]], dict[str, Any]]:
+    """把整条方案的旁白逐段合成完（按算力预算决定串行还是并行）。
+
+    返回 (逐段结果, 各槽位汇总后的算力回执)。并行度由全局算力预算裁决
+    （`hardware.tts_parallel`，0=自动）：本地克隆引擎一个槽位一个 worker 进程，
+    槽位一多就抢线程，所以「开几个」只能有一个决策点。缺键一律当 1（串行）：
+    生产 settings 经 config.load 必带该键，而测试/脚本手搭的 settings 不带——
+    缺键就多开 worker 等于让「显式引擎只构造一次」这类断言凭空变红，把风险留给
+    看不见的现场。
+
+    算力回执必须汇总所有槽位：只报槽位 0 会把并行 worker 的真实落点藏掉，设备
+    账变成假账。并行池用完即还内存（槽位 0 的池留给上层定向重写继续用）。
+    """
+    slots = compute_budget.tts_workers(
+        settings.get("hardware.tts_parallel", "1"), engine_setting
+    )
+    _emit(log, compute_budget.budget_label(engine_setting, slots))
+    pools = _build_tts_pools(
+        pool,
+        slots,
+        engine_setting=engine_setting,
+        models_dir=models_dir,
+        log=log,
+        settings=settings,
+        data_dir=data_dir,
+    )
+    # 槽位总数要在首次合成**之前**告知引擎：worker 的线程预算按它平分，spawn 之后
+    # 再改就晚了（torch 线程数只在进程启动阶段可设）。
+    for one_pool in pools:
+        one_pool.set_worker_layout(slots)
+    runner = SlotRunner(
+        slots=slots,
+        pool_factory=lambda slot: pools[slot],
+        work=partial(
+            _synth_one_item,
+            settings=settings,
+            speed=speed,
+            work_dir=work_dir,
+            cache_dir=cache_dir,
+            log=log,
+        ),
+        on_progress=on_progress,
+        cancel=cancel,
+        cancel_message="导出已取消：配音在段间中断",
+    )
+    try:
+        voiced = runner.run(plan.narration_texts)
+    finally:
+        for extra_pool in pools[1:]:
+            extra_pool.release_engines()
+    reports: dict[str, Any] = {}
+    for one_pool in pools:
+        for report in one_pool.compute_reports():
+            reports.setdefault(report.component, report)
+    return voiced, reports
 
 
 def synthesize_narration_texts(
@@ -502,35 +646,20 @@ def synthesize_narration_texts(
     # auto 链下每段可能落在不同引擎上，段级 voice 缺省时逐引擎取键。
     speed = str(settings.get("tts.speed", "") or "")
     cache_dir = work_dir / "cache"
-    voiced: dict[str, tuple[str, str, float]] = {}  # id → (audio_path, text, duration)
-    total_segments = len(plan.narration_texts)
-    for item in plan.narration_texts:
-        if cancel is not None and cancel.is_set():
-            raise RuntimeError("导出已取消：配音在段间中断")
-        # 段级 voice 优先（双人对谈的双音色）——但仅当它对当前引擎有意义：
-        # 双人/独白槽位硬编码的是 Edge 音色名，引擎切到克隆系后名字不再是文件，
-        # 必须回退引擎默认音色（voice_for），否则克隆引擎拿名字当路径报错。
-        voice = item.voice or pool.voice_for(settings)
-        if item.voice and not pool.accepts_voice(item.voice):
-            voice = pool.voice_for(settings)
-        try:
-            audio_path = pool.synthesize_item(
-                item.id, item.text, voice, speed, work_dir, cache_dir
-            )
-            duration = tts_base.audio_duration_s(audio_path)
-        except Exception as exc:  # noqa: BLE001 - 任何配音失败都是方案失败，原因要原样带出
-            raise RuntimeError(
-                f"旁白 {item.id} 合成失败（engine={pool.label}）："
-                f"{type(exc).__name__}: {exc}"
-            ) from exc
-        if not duration or duration <= 0:
-            raise RuntimeError(f"旁白 {item.id} 合成后音频时长无效（{duration}s）")
-        # hook 槽位对齐策略机（批次二）：只对硬槽位段（intro-1）可能变速，
-        # 其余段原样通过。失败保留原音频，不影响下面的回填与越界守卫。
-        audio_path, duration = _align_to_hook_slot(item.id, audio_path, float(duration), log)
-        voiced[item.id] = (str(audio_path), item.text, float(duration))
-        if on_progress is not None:
-            on_progress(len(voiced), total_segments)
+    voiced, compute_reports = _voice_all_items(
+        plan,
+        pool,
+        engine_setting=engine_setting,
+        models_dir=models_dir,
+        log=log,
+        settings=settings,
+        data_dir=data_dir,
+        work_dir=work_dir,
+        cache_dir=cache_dir,
+        speed=speed,
+        on_progress=on_progress,
+        cancel=cancel,
+    )
     _evict_cache(cache_dir, _CACHE_MAX_BYTES)
 
     # 布局分发（2026-10-06 业主裁决「先出语音、再选画面」）：超短（带候选池）与
@@ -624,13 +753,15 @@ def synthesize_narration_texts(
         )
         for item in plan.narration_texts
     ]
+    # 段级重写也会真推理（重写循环在下面用 pool），所以算力回执已在
+    # `_voice_all_items` 里按槽位汇总好，这里直接用。
     # timeline 是裸 dict，必须过 model_validate 才是模型实例，导出层按属性读段
     laid = PlanData.model_validate(
         {
             **plan.model_dump(),
             "narration_texts": updated,
             "timeline": timeline,
-            "compute": [report.to_dict() for report in pool.compute_reports()],
+            "compute": [report.to_dict() for report in compute_reports.values()],
         }
     )
     # 转场判定按最终窗口重算：此前只有超短/交叉重铺后重算，走游标修补的模式

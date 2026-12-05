@@ -16,8 +16,8 @@ import type { DeviceProfile, HealthResult, ModelInfo } from '@dramaclip/protocol
 import { jobsApi, localRuntimeApi, runtimeApi, systemApi } from '../../../services/client';
 import { MachinePanel } from '../MachinePanel';
 
-vi.mock('../../../services/client', () => ({
-  engineConfigsApi: {
+vi.mock('../../../services/client', () => {
+  const engineConfigsApi = {
     list: vi.fn(() => Promise.resolve({ configs: [] })),
     create: vi.fn(() => Promise.resolve({ id: 'cfg1', domain: '', name: '', base_url: '', api_key: '', model: '', enabled: 0, api_key_masked: '' })),
     update: vi.fn(() => Promise.resolve({})),
@@ -25,28 +25,54 @@ vi.mock('../../../services/client', () => ({
     enable: vi.fn(() => Promise.resolve({})),
     enableLocal: vi.fn(() => Promise.resolve({ ok: true })),
     test: vi.fn(() => Promise.resolve({ ok: true, latency_s: 0.1, error: null })),
-  },
-
-  systemApi: { health: vi.fn(() => Promise.resolve({})) },
-  jobsApi: {
-    get: vi.fn(() =>
-      Promise.resolve({ job: { id: 'cuda-1', progress: 0, label: '', status: 'completed' } }),
-    ),
-  },
-  runtimeApi: {
-    status: vi.fn(() => Promise.resolve({ cublas: true, cudnn: true, installed: true })),
-    install: vi.fn(() => Promise.resolve({ job_id: 'cuda-1' })),
-  },
-  localRuntimeApi: {
-    status: vi.fn(() =>
-      Promise.resolve({
-        installed: true, dir: 'C:/rt', torch_variant: 'cuda',
-        groups: { indextts: true, funasr: true, kokoro: true, torch: true },
+  };
+  const systemHealth = vi.fn<(refresh?: boolean) => Promise<HealthResult>>(() =>
+    Promise.resolve<HealthResult>({ status: 'ok', uptime_s: 0, ffmpeg_version: '' }),
+  );
+  const runtimeStatus = vi.fn(() => Promise.resolve({ cublas: true, cudnn: true, installed: true }));
+  const localStatus = vi.fn(() =>
+    Promise.resolve({
+      installed: true, dir: 'C:/rt', torch_variant: 'cuda',
+      groups: { indextts: true, funasr: true, kokoro: true, torch: true },
+    }),
+  );
+  return {
+    engineConfigsApi,
+    systemApi: {
+      health: systemHealth,
+      // A0-4：面板改走聚合入口；mock 层委托给三份旧探针并保持分源容错，
+      // 环境探针失败只降该份（与原三个独立 RPC 的边界一致）。
+      recheck: vi.fn(async (refresh?: boolean) => {
+        const health = await systemHealth(refresh);
+        const safe = async <T,>(probe: () => Promise<T>): Promise<T | null> => {
+          try {
+            return await probe();
+          } catch {
+            return null;
+          }
+        };
+        return {
+          health,
+          cuda: await safe(() => runtimeStatus()),
+          local_runtime: await safe(() => localStatus()),
+        };
       }),
-    ),
-    install: vi.fn(() => Promise.resolve({ job_id: 'j' })),
-  },
-}));
+    },
+    jobsApi: {
+      get: vi.fn(() =>
+        Promise.resolve({ job: { id: 'cuda-1', progress: 0, label: '', status: 'completed' } }),
+      ),
+    },
+    runtimeApi: {
+      status: runtimeStatus,
+      install: vi.fn(() => Promise.resolve({ job_id: 'cuda-1' })),
+    },
+    localRuntimeApi: {
+      status: localStatus,
+      install: vi.fn(() => Promise.resolve({ job_id: 'j' })),
+    },
+  };
+});
 
 // 单独成常量：HealthResult.device_profile 是可选字段，spread 它会让覆盖对象的
 // 属性全变可选、对不上 DeviceProfile 的必填面（tsc 既有红，2026-10-19 顺手修）。

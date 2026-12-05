@@ -337,15 +337,21 @@ def _to_int_maybe(raw: object) -> int | None:
 
 
 def snapshot(force: bool = False) -> dict[str, object]:
-    """非阻塞取缓存；force=True 丢弃缓存重新探测。未就绪则后台补测并返回待定态。"""
+    """非阻塞取缓存；force=True 触发后台重探，但**保留旧值**直到新结果落地。
+
+    旧实现 force 先清空 ``_CACHE``：若正在跑的探测线程随后失败，``_PENDING`` 已回
+    False 而缓存永久留空，之后每次 health 都是待定态（2026-12-05 A0-3 修）。
+    保留旧值还让探测失败时前端继续显示上一份读数，而不是闪成全部未知。
+    """
     global _CACHE
     with _LOCK:
-        if force:
-            _CACHE = None
+        cached = dict(_CACHE) if _CACHE is not None else None
+    if force or cached is None:
+        prefetch()
+    with _LOCK:
         if _CACHE is not None:
             return dict(_CACHE)
-    prefetch()
-    return dict(_PENDING_FIELDS)
+    return cached if cached is not None else dict(_PENDING_FIELDS)
 
 
 def snapshot_sync() -> dict[str, object]:

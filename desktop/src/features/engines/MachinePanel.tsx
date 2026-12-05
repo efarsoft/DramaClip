@@ -3,13 +3,13 @@ import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Popover } from 'antd';
 import type { DeviceProfile, GpuVendor, HealthResult, ModelInfo } from '@dramaclip/protocol';
-import { localRuntimeApi, runtimeApi, systemApi } from '../../services/client';
+import { systemApi } from '../../services/client';
 import { mixins } from '../../styles/mixins';
 import { tokens, layout } from '../../styles/theme';
 import { FIT_VERDICT_COLOR, FIT_VERDICT_LABEL, judgeMachine, parseSizeGb, specsFromHealth } from './machineFit';
 import { errorText } from './errorText';
 import { useCudaInstall } from './useCudaInstall';
-import { useEnvStatus, type EnvStatus } from './runtimeState';
+import type { EnvStatus } from './runtimeState';
 
 function SectionCard({ children }: { children: React.ReactNode }): ReactElement {
   return (
@@ -31,23 +31,37 @@ export function MachinePanel({ models }: { models: readonly ModelInfo[] }): Reac
   const navigate = useNavigate();
   const [health, setHealth] = useState<HealthResult | null>(null);
   const [healthProblem, setHealthProblem] = useState('');
+  const [cuda, setCuda] = useState<EnvStatus>('loading');
+  const [localRuntime, setLocalRuntime] = useState<EnvStatus>('loading');
   const [probing, setProbing] = useState(true);
-  const [tick, setTick] = useState(0);
+  const [refreshSeq, setRefreshSeq] = useState({ tick: 0, force: false });
   useEffect(() => {
     let stopped = false;
     setProbing(true);
+    // 一次聚合同刻取三份读数（2026-12-05 A0-4）：此前 health / CUDA / 本地环境
+    // 三个 RPC 并发打进两个 worker 的只读查询池，第三个必然排队到客户端预算超时。
     void systemApi
-      .health()
+      .recheck(refreshSeq.force)
       .then((result) => {
         if (stopped) return;
-        setHealth(result);
+        setHealth(result.health);
         setHealthProblem('');
+        setCuda(result.cuda === null ? 'unknown' : result.cuda.installed === true ? 'installed' : 'missing');
+        setLocalRuntime(
+          result.local_runtime === null
+            ? 'unknown'
+            : result.local_runtime.installed === true
+              ? 'installed'
+              : 'missing',
+        );
       })
       .catch((error: unknown) => {
         // 取数失败是终局无数，不许留成「还在测」的省略号，也不许留成上一次的数（规格 H3 §3.3）
         if (stopped) return;
         setHealth(null);
         setHealthProblem(errorText(error, '服务端未给出原因'));
+        setCuda('unknown');
+        setLocalRuntime('unknown');
       })
       .finally(() => {
         if (!stopped) setProbing(false);
@@ -55,23 +69,19 @@ export function MachinePanel({ models }: { models: readonly ModelInfo[] }): Reac
     return () => {
       stopped = true;
     };
-  }, [tick]);
-  const probeCuda = useCallback(() => runtimeApi.status(), []);
-  const probeLocal = useCallback(() => localRuntimeApi.status(), []);
-  const { status: cuda, reload: reloadCuda } = useEnvStatus(probeCuda);
-  const localEnv = useEnvStatus(probeLocal);
-  const localRuntime = localEnv.status;
-  const cudaInstall = useCudaInstall(reloadCuda);
+  }, [refreshSeq]);
+  const recheck = useCallback((): void => {
+    setRefreshSeq((seq) => ({ tick: seq.tick + 1, force: true }));
+  }, []);
+  const retry = useCallback((): void => {
+    setRefreshSeq((seq) => ({ tick: seq.tick + 1, force: false }));
+  }, []);
+  const cudaInstall = useCudaInstall(recheck);
   const gpu = health?.gpu_info;
   const specs = specsFromHealth(health);
   const maxSizeGb = maxLocalModelSizeGb(models);
   const verdict = judgeMachine(specs, maxSizeGb);
   const cells = specCellsOf(health, probing);
-  const recheck = (): void => {
-    setTick((prev) => prev + 1);
-    reloadCuda();
-    localEnv.reload();
-  };
   return (
     <SectionCard>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spaceSm }}>
@@ -107,9 +117,7 @@ export function MachinePanel({ models }: { models: readonly ModelInfo[] }): Reac
           </span>
           <Button
             size="small"
-            onClick={() => {
-              setTick((prev) => prev + 1);
-            }}
+            onClick={retry}
           >
             重试
           </Button>

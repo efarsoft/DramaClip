@@ -54,12 +54,22 @@ def _query_once() -> dict[str, float]:
 
 
 def specs(force: bool = False) -> dict[str, float]:
-    """内存总量/可用 + 数据盘可用（GB，一位小数）。进程内缓存，force 重测。"""
+    """内存总量/可用 + 数据盘可用（GB，一位小数）。进程内缓存，force 重测。
+
+    探测在锁外执行（2026-12-05 A0-3 拆锁）：``_query_once`` 走 Windows API +
+    磁盘用量，慢盘上可数百毫秒；锁内跑会让所有并发 ``specs`` 调用一起等这把
+    全局锁。并发 force 各探测一次（幂等，只多花一次重复劳动，不再串行）。
+    探测失败时保留旧缓存——不把已知事实砸成未知。
+    """
     global _CACHE
     with _LOCK:
-        if _CACHE is None or force:
-            try:
-                _CACHE = _query_once()
-            except Exception:  # noqa: BLE001 - 探测失败不阻塞 health，返回空由前端显示未知
-                _CACHE = {}
-        return dict(_CACHE)
+        cached = _CACHE
+    if cached is not None and not force:
+        return dict(cached)
+    try:
+        fresh = _query_once()
+    except Exception:  # noqa: BLE001 - 探测失败不阻塞 health，返回空由前端显示未知
+        fresh = dict(cached) if cached is not None else {}
+    with _LOCK:
+        _CACHE = fresh
+    return dict(fresh)

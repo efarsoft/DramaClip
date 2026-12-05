@@ -188,22 +188,20 @@ def test_cache_key_local_identity_is_byte_stable() -> None:
 
 
 def test_engine_identity_is_cloud_service_boundary() -> None:
-    """P2-6 不变量②：云端身份 = api_key 与 model 的并集边界，明文不进文件名。
-
-    换账号/轮换密钥/换模型任一变 → 身份变 → 缓存进新命名空间；本地引擎两者皆空
-    → 空串 → 键不变。"""
+    """云端身份不可逆：换账号/密钥/模型/端点/设备任一变，缓存即换命名空间。"""
     assert synthesis._engine_identity("", "") == ""
-    assert synthesis._engine_identity("  ", "  ") == ""  # 纯空白视同空
-    assert synthesis._engine_identity("sk-abc", "cosyvoice-v2") == "sk-abc|cosyvoice-v2|"
-    assert synthesis._engine_identity("", "cosyvoice-v2") == "|cosyvoice-v2|"  # 只 model 也算边界
-    # base_url 同为身份要素：同 Key 指向不同兼容端点 = 不同服务，旧音频不得冒充
+    assert synthesis._engine_identity("  ", "  ", device="auto") == ""
+    first = synthesis._engine_identity("sk-abc", "cosyvoice-v2")
+    assert len(first) == 64 and "sk-abc" not in first
+    assert synthesis._engine_identity("", "cosyvoice-v2") != first
     assert synthesis._engine_identity("sk-abc", "m", "https://a/v1") != synthesis._engine_identity(
         "sk-abc", "m", "https://b/v1"
     )
-    assert synthesis._engine_identity("sk", "m", "") == "sk|m|"
-    # 身份进键后与本地键必然不同
+    cpu_identity = synthesis._engine_identity("sk-abc", "cosyvoice-v2", device="cpu")
+    cuda_identity = synthesis._engine_identity("sk-abc", "cosyvoice-v2", device="cuda")
+    assert cpu_identity != cuda_identity
     assert (
-        synthesis._cache_key("t", "edge", "v", "s", "sk|m")
+        synthesis._cache_key("t", "edge", "v", "s", first)
         != synthesis._cache_key("t", "edge", "v", "s")
     )
 
@@ -229,6 +227,49 @@ def test_cloud_key_rotation_is_cache_miss(
     base["tts.api_key"] = "sk-new"  # 轮换密钥 = 换服务
     _run(_plan("同一文案"), tts_dir, base)
     assert len(engine.calls) == 2, "换云端密钥必须缓存不命中、重新合成"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("tts.model", "cosyvoice-v3"), ("tts.base_url", "https://b/v1"), ("tts.device", "cpu")],
+)
+def test_cloud_identity_changes_are_cache_miss(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str, value: str
+) -> None:
+    """模型、兼容端点、显式设备任一变，旧音频都不得冒充新服务结果。"""
+    engine = _CountingTts(name="cosyvoice_cloud")
+    _stub(monkeypatch, engine)
+    tts_dir = tmp_path / "tts"
+    settings = {
+        "tts.engine": "cosyvoice_cloud",
+        "tts.voice": "甲",
+        "tts.api_key": "sk-secret",
+        "tts.model": "cosyvoice-v2",
+        "tts.base_url": "https://a/v1",
+        "tts.device": "auto",
+    }
+    _run(_plan("同一文案"), tts_dir, settings)
+    assert len(engine.calls) == 1
+    settings[field] = value
+    _run(_plan("同一文案"), tts_dir, settings)
+    assert len(engine.calls) == 2, f"{field} 变了必须缓存不命中"
+
+
+def test_sensitive_identity_never_enters_filenames_or_logs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = "sk-super-secret"
+    engine = _CountingTts(name="cosyvoice_cloud")
+    _stub(monkeypatch, engine)
+    with caplog.at_level("INFO"):
+        _run(
+            _plan("同一文案"),
+            tmp_path / "tts",
+            {"tts.engine": "cosyvoice_cloud", "tts.api_key": secret, "tts.model": "m"},
+        )
+    names = "|".join(path.name for path in _cache_files(tmp_path / "tts"))
+    assert secret not in names
+    assert secret not in caplog.text
 
 
 def test_failed_synthesis_writes_no_cache_entry(

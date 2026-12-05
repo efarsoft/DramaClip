@@ -260,6 +260,10 @@ class JobStore:
             f"DELETE FROM jobs WHERE status IN ({placeholders})",
             tuple(sorted(_TERMINAL_STATUSES)),
         )
+        # 必须当场 commit（R0-1 集成证据抓到的真缺陷）：本类其余全部写方法都显式
+        # commit，唯独这里漏了——DELETE 挂在未提交事务里，独立连接读不到、服务重启
+        # 直接回滚（清空丢失），且 SerializedConnection 的写锁归属在事务 commit 才释放。
+        self._conn.commit()
         return cursor.rowcount
 
     def sweep_interrupted(self) -> int:

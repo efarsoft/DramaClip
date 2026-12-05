@@ -17,6 +17,9 @@ from dramaclip.service_app import EXPLICIT_LIGHT_QUERIES, _is_light_query
 WRITE_OR_HEAVY = frozenset(
     {
         "system.shutdown",
+        # 聚合入口：单次调用内串行跑 health（含 force 探测）+ 两个安装态，
+        # 留给工作池，不占两线程的只读小池（A0-4）。
+        "system.recheck",
         # 聚合入口：GPU 快照 + device_profile（dev 态探针要 import torch 并真算一次，
         # 真机冷启 4.5s）+ ffmpeg 版本子进程。留在只读小池会把 3 个工人占住，
         # project.list 跟着排队（2026-12-05 实锤启动期 0.8s 排队警告）。
@@ -90,6 +93,8 @@ WRITE_OR_HEAVY = frozenset(
         "tools.asr_start",
         "tools.rewrite",
         "tools.tts",
+        "tools.usage",
+        "tools.cleanup",
     }
 )
 
@@ -201,6 +206,178 @@ def test_rpc_lane_is_not_starved_by_a_full_job_pool() -> None:
         job_executor.shutdown(wait=True)
         rpc_executor.shutdown(wait=True)
         query_executor.shutdown(wait=True)
+
+
+def test_real_router_write_methods_use_the_write_connection(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R0-1：真实 ``_on_message → executor → Router`` 写链集成证据。
+
+    三个写方法分别改任务表、模型任务表和结算记录。读路由使用同一套 API，但绑定
+    ``mode=ro`` 连接；一旦任何写方法误入只读通道，SQLite 会直接拒绝并回内部错误。
+    因此三条都成功本身就是「没有请求落入只读连接」的可执行证据。
+    """
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from dramaclip.api import export as export_api
+    from dramaclip.api import jobs as jobs_api
+    from dramaclip.api import models as models_api
+    from dramaclip.engines.narration.models import PlanData, TimelineSegment
+    from dramaclip.infra import jobs as jobs_mod
+    from dramaclip.infra.model_manager import downloader
+    from dramaclip.infra.storage import db
+    from dramaclip.infra.storage.repos import episodes as episodes_repo
+    from dramaclip.infra.storage.repos import exports as exports_repo
+    from dramaclip.infra.storage.repos import plans as plans_repo
+    from dramaclip.infra.storage.repos import projects as projects_repo
+    from dramaclip.service_app import ServiceApp
+    from dramaclip.transport.notify import Notifier
+    from dramaclip.transport.rpc import Router
+
+    db_file = tmp_path / "router-write.db"
+    write_conn = db.connect(db_file)
+    db.migrate(write_conn)
+    read_conn = db.connect_readonly(db_file)
+
+    def _context(conn) -> SimpleNamespace:
+        return SimpleNamespace(
+            conn=conn,
+            data_dir=tmp_path,
+            work_dir=tmp_path / "work",
+            settings={},
+            job_store=jobs_mod.JobStore(conn),
+            cancel_events={},
+            notifier=Notifier(lambda _message: None),
+        )
+
+    def _router(context: SimpleNamespace) -> Router:
+        router = Router()
+        jobs_api.register(router, context)  # type: ignore[arg-type]
+        models_api.register(router, context)  # type: ignore[arg-type]
+        export_api.register(router, context)  # type: ignore[arg-type]
+        return router
+
+    write_context = _context(write_conn)
+    read_context = _context(read_conn)
+    write_router = _router(write_context)
+    read_router = _router(read_context)
+
+    # jobs.clear_finished：先造一条终态任务。
+    finished_id = write_context.job_store.create("export", ref_id="old-export")
+    write_context.job_store.mark_completed(finished_id)
+
+    # export.import_settlement_csv：造一条可回填的成片与发布记录。
+    source = tmp_path / "ep1.mp4"
+    source.write_bytes(b"x")
+    project_id = str(projects_repo.create(write_conn, "集成测试剧", str(tmp_path))["id"])
+    episodes_repo.replace_all(
+        write_conn,
+        project_id,
+        [{"episode_number": 1, "source_path": str(source), "duration": 120.0}],
+    )
+    episode_id = str(episodes_repo.list_by_project(write_conn, project_id)[0]["id"])
+    plan_data = PlanData(
+        mode="full_narration",
+        timeline=[
+            TimelineSegment(episode_id=episode_id, start=0.0, end=10.0, audio="narration")
+        ],
+    )
+    plans_repo.create(
+        write_conn,
+        project_id,
+        "full_narration",
+        [episode_id],
+        plan_data.model_dump(),
+        status="ready",
+    )
+    plan_id = str(plans_repo.list_by_project(write_conn, project_id)[0]["id"])
+    export_id = str(exports_repo.create(write_conn, project_id, plan_id, "full_narration"))
+    exports_repo.set_publish_data(
+        write_conn,
+        export_id,
+        {"platform": "抖音", "plays": 100, "retention_pct": 50, "video_id": "vid-1"},
+    )
+
+    # 下载器与真加载自检不在本用例验收面：只要求它完成一次可收尾的下载。
+    monkeypatch.setattr(models_api, "_verify_landing", lambda *_args: (True, ""))
+    monkeypatch.setattr(models_api, "_auto_selftest", lambda *_args: None)
+    # 本用例只验路由/连接，不验资产识别；避免 detect_status 首次导入 FunASR。
+    monkeypatch.setattr(models_api.registry, "find", lambda *_args: None)
+
+    def _fake_download(
+        _spec: object,
+        _models_dir: pathlib.Path,
+        _notifier: object,
+        _cancel: threading.Event,
+        on_done: threading.Event,
+        **kwargs: object,
+    ) -> None:
+        on_result = kwargs.get("on_result")
+        assert callable(on_result)
+        on_result("done", "")
+        on_done.set()
+
+    monkeypatch.setattr(downloader, "download_in_background", _fake_download)
+
+    app = ServiceApp("127.0.0.1:0", "test-token")
+    delivered: list[dict] = []
+    app._connection = SimpleNamespace(send=delivered.append)
+    requests = [
+        {"jsonrpc": "2.0", "id": "clear", "method": "jobs.clear_finished", "params": {}},
+        {
+            "jsonrpc": "2.0",
+            "id": "download",
+            "method": "models.download",
+            "params": {"model_id": "faster-whisper-base"},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": "csv",
+            "method": "export.import_settlement_csv",
+            "params": {"csv_text": "作品ID,结算金额,发布账号\nvid-1,128.5,主号\n"},
+        },
+    ]
+
+    with (
+        ThreadPoolExecutor(max_workers=2, thread_name_prefix="rpc") as rpc_executor,
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="rpc-query") as query_executor,
+    ):
+        try:
+            for payload in requests:
+                app._on_message(
+                    payload, write_router, read_router, rpc_executor, query_executor
+                )
+
+            deadline = time.monotonic() + 10.0
+            while len(delivered) < len(requests) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert len(delivered) == len(requests), delivered
+
+            responses = {str(item["id"]): item for item in delivered}
+            assert all("error" not in responses[key] for key in ("clear", "download", "csv"))
+            assert responses["clear"]["result"] == {"deleted": 1}
+            assert responses["csv"]["result"]["matched"] == 1
+
+            download_job_id = str(responses["download"]["result"]["job_id"])
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                job = write_context.job_store.get(download_job_id)
+                if job is not None and job["status"] == "completed":
+                    break
+                time.sleep(0.01)
+            else:
+                pytest.fail("models.download 看门狗没有在写连接上收成 completed")
+
+            publish = exports_repo.get(write_conn, export_id)["publish_data"]
+            assert publish["settlement_amount"] == 128.5
+            assert publish["publish_account"] == "主号"
+        finally:
+            app._connection = None
+            read_conn.close()
+            write_conn.close()
 
 
 def test_readonly_connection_physically_rejects_writes(tmp_path: pathlib.Path) -> None:

@@ -7,7 +7,6 @@ hook 槽位策略机都在这里。测试对 create_tts 的打桩统一打本模
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import re
@@ -21,6 +20,11 @@ from dramaclip.engines.narration import modes
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.tts import base as tts_base
 from dramaclip.engines.tts import level_fix
+from dramaclip.engines.tts.cache_identity import (
+    narration_audio_digest,
+    narration_cache_key,
+    service_identity,
+)
 from dramaclip.engines.tts.factory import create as create_tts
 from dramaclip.infra.compute import ComputeReport
 from dramaclip.infra.ffmpeg import runner as ffmpeg_runner
@@ -53,21 +57,11 @@ def _assert_voiceable(plan: PlanData) -> None:
             )
 
 
-def _engine_identity(api_key: str, model: str, base_url: str = "") -> str:
-    """云端服务身份（P2-6）：api_key 与 model 任一非空即构成「换服务」的缓存边界。
-
-    本地引擎（kokoro/indextts2/cosyvoice 本地）与 edge 两者皆空 → 返回 ""，
-    内容寻址键与历史逐字节一致（零缓存失效）；dashscope/cosyvoice_cloud 等带
-    凭据的云端引擎才会进新命名空间——换账号/轮换密钥/换模型后不再复用旧音频。
-    base_url 同为身份要素：同一 Key 指向不同兼容端点 = 不同服务，旧音频不得冒充。
-    明文 key 只进哈希前驱，绝不进文件名（对齐试听链 api/tts._content_key 口径）。
-    """
-    api_key = str(api_key or "").strip()
-    model = str(model or "").strip()
-    base_url = str(base_url or "").strip()
-    if not api_key and not model:
-        return ""
-    return f"{api_key}|{model}|{base_url}"
+def _engine_identity(
+    api_key: str, model: str, base_url: str = "", device: str = "auto"
+) -> str:
+    """导出缓存身份：与试听/长文工具共用同一套不可逆身份判据。"""
+    return service_identity(api_key, model, base_url, device)
 
 
 def _content_addressed_audio(
@@ -80,16 +74,14 @@ def _content_addressed_audio(
     identity: str = "",
 ) -> Path:
     """音频文件名内容寻址：影响成品的输入 (text, voice, engine, speed, 身份) 全部进哈希。"""
-    base = f"{text}|{voice}|{engine}|{speed}"
-    preimage = f"{base}|{identity}" if identity else base
-    digest = hashlib.sha1(preimage.encode(), usedforsecurity=False).hexdigest()[:12]
+    digest = narration_audio_digest(text, voice, engine, speed, identity)
     return work_dir / f"{slot_id}-{digest}.mp3"
 
 
 # ---- A5 内容寻址合成缓存 -----------------------------------------------
-# key = sha256(text|engine|voice|speed)。引擎没有可用的版本标识（TtsEngine 协议
-# 只有 name，本地引擎也无从廉价取到模型版本），key 就是这四个量；日后引擎换代
-# 需要整体作废旧缓存时，改 key 组成即等于换 schema。
+# key = sha256(text|engine|voice|speed[|identity])。identity 由统一 TTS 缓存身份
+# 模块生成：云端 key/model/base_url 与显式 device 都进身份；默认本地 auto 为空，
+# 保持历史缓存键逐字节兼容。
 _CACHE_MAX_BYTES = 2 * 1024**3  # 2GB 容量上限（治理是 best-effort，永不 raise）
 
 
@@ -105,14 +97,11 @@ def _cues_sidecar(audio_path: Path) -> Path:
 def _cache_key(text: str, engine_name: str, voice: str, speed: str, identity: str = "") -> str:
     """key = sha256(text|engine|voice|speed[|identity])。
 
-    identity 是云端服务身份（`api_key|model`），对齐试听链 `api/tts._content_key`
-    的口径（P2-6）：换账号/轮换密钥/换模型 = 换服务，旧音频不得冒充新服务结果。
-    本地引擎该字段常态为空，键与历史逐字节一致——零缓存失效；只有云端配置进
-    新命名空间。明文 key 只进哈希前驱，不进文件名。
+    identity 是统一 TTS 缓存身份模块生成的不可逆指纹：换账号/轮换密钥/换模型/
+    换兼容端点/换显式设备都会进入新命名空间。默认本地 auto 为空，键与历史逐字节
+    一致；敏感配置只进哈希前驱，不进文件名或日志。
     """
-    base = f"{text}|{engine_name}|{voice}|{speed}"
-    preimage = f"{base}|{identity}" if identity else base
-    return hashlib.sha256(preimage.encode()).hexdigest()
+    return narration_cache_key(text, engine_name, voice, speed, identity)
 
 
 def _cache_entry_for(
@@ -480,8 +469,11 @@ class _EnginePool:
         base_url: str = "",
         device: str = "auto",
         data_dir: Path | None = None,
+        worker_slot: int = 0,
     ) -> None:
         self._setting = setting
+        self._worker_slot = max(0, int(worker_slot))
+        self._worker_slots = 1
         self._explicit = not _is_auto(setting)
         self._requested = setting.strip() if self._explicit else "auto"
         self._names: tuple[str, ...] = (
@@ -498,19 +490,43 @@ class _EnginePool:
         self._instances: dict[str, tts_base.TtsEngine] = {}
         # 只记真实推理过的引擎；同一引擎多段合成去重成一条。
         self._reports: dict[str, ComputeReport] = {}
-        # P2-6：云端服务身份进内容寻址缓存键（本地引擎为空 → 键不变，零缓存失效）。
-        self._identity = _engine_identity(api_key, model, base_url=base_url)
+        # 统一 TTS 身份进内容寻址缓存键；默认本地 auto 为空，保持历史键不变。
+        self._identity = _engine_identity(api_key, model, base_url=base_url, device=device)
         if self._explicit:
             # 显式引擎构造失败必须当场炸（未知引擎名 = 配置错误，不许当 auto 兜走）
-            self._instances[self._requested] = create_tts(
-                self._requested,
-                models_dir,
-                api_key=api_key,
-                model=model,
-                base_url=base_url,
-                device=device,
-                data_dir=data_dir,
+            self._instances[self._requested] = self._bind_slot(
+                create_tts(
+                    self._requested,
+                    models_dir,
+                    api_key=api_key,
+                    model=model,
+                    base_url=base_url,
+                    device=device,
+                    data_dir=data_dir,
+                )
             )
+
+    def _bind_slot(self, engine: tts_base.TtsEngine) -> tts_base.TtsEngine:
+        """把引擎实例绑到本池的 worker 槽位（本地克隆引擎据此各起一个常驻进程）。
+
+        `_EnginePool` 一个实例只服务一个并发槽位、只在一个线程里被驱动，所以
+        「实例 ↔ 槽位」的绑定是常量关系；云端/无状态引擎没有这个方法，忽略即可。
+        槽位总数一并转达：本地克隆 worker 要据此把 torch 线程按槽位数平分，
+        否则 N 个进程各吃满全部核，并行只换来互相踩踏。
+        """
+        bind = getattr(engine, "use_worker_slot", None)
+        if callable(bind):
+            bind(self._worker_slot)
+        layout = getattr(engine, "plan_worker_layout", None)
+        if callable(layout):
+            layout(self._worker_slots)
+        return engine
+
+    def set_worker_layout(self, slots: int) -> None:
+        """本批总共开几个槽位；对已建实例立即生效（首次合成时才 spawn worker）。"""
+        self._worker_slots = max(1, int(slots))
+        for engine in list(self._instances.values()):
+            self._bind_slot(engine)
 
     def _remember(self, engine: tts_base.TtsEngine) -> None:
         report = engine.compute() if hasattr(engine, "compute") else None
@@ -519,6 +535,23 @@ class _EnginePool:
 
     def compute_reports(self) -> list[ComputeReport]:
         return list(self._reports.values())
+
+    def release_engines(self) -> None:
+        """收走本池引擎的常驻 worker（并行槽位用完即还内存）。
+
+        并行池是「一次导出内」的临时账：导出结束还挂着 N-1 个各吃数 GB 的 worker
+        进程，等于把并行收益换成常驻内存。失败只留 logger——收尸失败不该让一条
+        已经合成完的方案反咬成失败。
+        """
+        for engine in list(self._instances.values()):
+            release = getattr(engine, "release_worker", None)
+            if not callable(release):
+                continue
+            try:
+                release()
+            except Exception as exc:  # noqa: BLE001 - 收尸是 best-effort
+                logger.warning("释放 TTS worker 失败: %s", exc)
+        self._instances.clear()
 
     @property
     def label(self) -> str:
@@ -569,6 +602,7 @@ class _EnginePool:
                 except Exception as exc:  # noqa: BLE001 - auto 链跳过构造不了的引擎
                     reasons.append(f"{name}: 构造失败 {type(exc).__name__}: {exc}")
                     continue
+                engine = self._bind_slot(engine)
                 self._instances[name] = engine
             target = _content_addressed_audio(
                 work_dir, item_id, speech_text, voice, name, speed, self._identity

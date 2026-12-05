@@ -45,7 +45,9 @@ def test_pool_cache_hit_has_no_report(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(pool, "_instances", {"kokoro": engine})
     cache = tmp_path / "cache"
     cache.mkdir()
-    key = synthesis._cache_key("你好", "kokoro", "", "")
+    # 缓存键现在带引擎身份（显式 device 也进身份）：用同一个池的身份算键，
+    # 否则写进去的是旧命名空间的条目，命中的自然不是它。
+    key = synthesis._cache_key("你好", "kokoro", "", "", pool._identity)  # noqa: SLF001
     (cache / f"{key}.mp3").write_bytes(b"RIFF")
     pool.synthesize_item("s1", "你好", "", "", tmp_path, cache)
     assert pool.compute_reports() == []

@@ -109,12 +109,14 @@ def test_cache_hit_is_brought_in_without_rewriting_the_cache(tmp_path: Path) -> 
     cache = tmp_path / "cache"
     cache.mkdir()
     loud = _dry(-2.0)
-    key = synthesis._cache_key("你好", "kokoro", "", "")
-    entry = cache / f"{key}.mp3"
-    entry.write_bytes(loud)
     lines: list[tuple[str, str]] = []
     engine = _Engine(loud)
     pool = _pool(engine, tmp_path, lines)
+    # 缓存键带引擎身份（显式 device 进身份）：必须用同一个池的身份算键，
+    # 否则写进去的条目落在旧命名空间，命中的不是它。
+    key = synthesis._cache_key("你好", "kokoro", "", "", pool._identity)  # noqa: SLF001
+    entry = cache / f"{key}.mp3"
+    entry.write_bytes(loud)
 
     target = pool.synthesize_item("s1", "你好", "", "", tmp_path, cache)
 
