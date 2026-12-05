@@ -9,10 +9,11 @@ import type {
   Project,
   ProjectGetResult,
 } from '@dramaclip/protocol';
-import { analysisApi, jobsApi, projectApi } from '../../services/client';
+import { analysisApi, jobsApi, projectApi, settingsApi } from '../../services/client';
 import { syncSelectionOnEpisodes, useDramaSelectionStore } from '../../stores/dramaSelection';
 import { useJobsStore } from '../../stores/jobs';
 import { useUiStore } from '../../stores/ui';
+import { DEFAULT_FULL_THRESHOLD, FULL_THRESHOLD_KEY, parseFullThreshold } from './analysisView';
 
 /** status 轮询间隔：progress 通知仅驱动进度条，轮询是可靠性兜底。 */
 const JOB_POLL_MS = 3000;
@@ -179,6 +180,8 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
   const [activeEpisodeId, setActiveEpisodeId] = useState<string | null>(null);
   const [results, setResults] = useState<AnalysisResults | null>(null);
   const [job, setJob] = useState<AnalysisJobStatus | null>(null);
+  /** 默认勾选集数：settings.get 读 `analysis.full_threshold`（读不到回服务端默认 15）。 */
+  const [defaultLimit, setDefaultLimit] = useState<number>(DEFAULT_FULL_THRESHOLD);
   const serviceState = useUiStore((state) => state.serviceState);
   const analysisProgress = useUiStore((state) => state.analysisProgress);
   const selectedIds = useDramaSelectionStore((state) =>
@@ -187,11 +190,11 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
   const toggleEpisode = useDramaSelectionStore((state) => state.toggleEpisode);
 
   const applyDetail = useCallback(
-    (detail: ProjectGetResult): void => {
+    (detail: ProjectGetResult, limit: number): void => {
       setProject(detail.project);
       setEpisodes(detail.episodes);
-      // 首进默认勾未完成集；同剧重载保留用户勾选（卷二 §6.5）
-      syncSelectionOnEpisodes(projectId, detail.episodes);
+      // 首进默认勾前 N 个未完成集（N = analysis.full_threshold）；同剧重载保留用户勾选（卷二 §6.5）
+      syncSelectionOnEpisodes(projectId, detail.episodes, limit);
       // 重载保留当前选中集（还在列表里的话）：分析中每完成一集都会整页重载，
       // 回回跳到第 1 集等于把用户正在看的那集抢走。首进、或选中集已不在才落第 1 集。
       setActiveEpisodeId((prev) =>
@@ -211,7 +214,12 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
   const emptiedRetry = useRef<Set<string>>(new Set());
 
   const loadAll = useCallback(async (): Promise<void> => {
-    applyDetail(await projectApi.get(projectId));
+    // 默认勾选集数每次整页重载都重读设置：阈值改了界面要跟上，且这条 RPC 只是
+    // 一张小 map（设置页同一个调用），比在壳里再养一份设置缓存的漂移风险小。
+    const settings = await settingsApi.get().catch((): Record<string, string> => ({}));
+    const limit = parseFullThreshold(settings[FULL_THRESHOLD_KEY]);
+    setDefaultLimit(limit);
+    applyDetail(await projectApi.get(projectId), limit);
     // 按集分拆（analysis 分批）：首屏只拉集列表摘要（纯数字），不拖全剧
     // 台词——50 集的全量 results 一口气几 MB JSON，首屏等它就是「卡死」。
     const summary = await analysisApi.episodes(projectId);
@@ -314,6 +322,7 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
     setActiveEpisodeId,
     results,
     job,
+    defaultSelectionLimit: defaultLimit,
     start,
     startPrescreen,
     cancel,
@@ -331,6 +340,8 @@ export interface AnalysisWorkspace {
   setActiveEpisodeId: (id: string) => void;
   results: AnalysisResults | null;
   job: AnalysisJobStatus | null;
+  /** 首进默认勾选的集数上限（`analysis.full_threshold` 现值）：列表头据此写「默认前 N 集」。 */
+  defaultSelectionLimit: number;
   start: (forceRetranscribe?: boolean) => Promise<void>;
   startPrescreen: () => Promise<void>;
   cancel: () => Promise<void>;

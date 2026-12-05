@@ -17,6 +17,10 @@ interface ListProps {
   activeEpisodeId: string | null;
   selectedIds: readonly string[];
   running: boolean;
+  /** 在跑作业类型：预筛与精转的耗时差一个数量级，角标不许都写「分析中」。 */
+  jobType: string | undefined;
+  /** 首进默认勾选集数（读 `analysis.full_threshold`）：写在表头，勾选范围有出处。 */
+  defaultLimit: number;
   onActivate: (id: string) => void;
   onToggle: (id: string, checked: boolean) => void;
   dragIndex: RefObject<number | null>;
@@ -45,6 +49,8 @@ export const EpisodeListPanel = memo(function EpisodeListPanel(props: ListProps)
           props.orderedIds.length > 0 && props.selectedIds.length === props.orderedIds.length
         }
         running={props.running}
+        jobType={props.jobType}
+        defaultLimit={props.defaultLimit}
         onToggleAll={(checked) => {
           props.orderedIds.forEach((id) => {
             props.onToggle(id, checked);
@@ -154,12 +160,17 @@ function NoAudioAlert({ missing }: { missing: readonly Episode[] }): React.React
 function ListHeader({
   allChecked,
   running,
+  jobType,
+  defaultLimit,
   onToggleAll,
 }: {
   allChecked: boolean;
   running: boolean;
+  jobType: string | undefined;
+  defaultLimit: number;
   onToggleAll: (checked: boolean) => void;
 }): React.ReactElement {
+  const meta = { fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary };
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, padding: `${tokens.spaceXs} ${tokens.spaceMd} ${tokens.spaceSm}` }}>
       <Checkbox
@@ -168,12 +179,15 @@ function ListHeader({
           onToggleAll(event.target.checked);
         }}
       >
-        <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>全选</span>
+        <span style={meta}>全选</span>
       </Checkbox>
-      <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>拖拽行可调顺序</span>
+      <span style={meta}>拖拽行可调顺序</span>
+      {/* 默认勾选有出处（`analysis.full_threshold`）：不写这句，「43 集只勾了 15 集」
+          会被读成界面漏勾，写出来才是产品规则。 */}
+      <span style={meta}>默认勾前 {String(defaultLimit)} 个未完成集</span>
       {running && (
         <Button size="small" type="primary" style={{ marginLeft: 'auto' }} loading>
-          分析中
+          {jobType === 'prescreen' ? '预筛中' : '分析中'}
         </Button>
       )}
     </div>

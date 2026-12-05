@@ -228,6 +228,8 @@ export interface ConflictScorePoint {
 
 export interface AnalysisJobStatus {
   readonly job_id: string;
+  /** 作业类型（analysis / prescreen）：界面上「预筛中」与「精转中」必须可辨。 */
+  readonly job_type?: string;
   readonly status: string;
   readonly progress: number;
   readonly message?: string;

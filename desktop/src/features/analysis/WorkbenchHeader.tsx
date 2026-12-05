@@ -13,6 +13,10 @@ interface HeaderProps {
   doneCount: number;
   running: boolean;
   progressPercent: number;
+  /** 在跑作业的类型与阶段文案：预筛与精转必须同屏可辨——预筛 43 集要十几分钟、
+   *  不转写一个字，写成「分析中」会被读成「43 集全进了精转」（业主实测立案）。 */
+  jobType: string | undefined;
+  jobMessage: string | undefined;
   /** 已选集数与 canStart（规格 §1.4）：勾 0 集点「批量分析」是静默 no-op——按钮禁用 + 回声。 */
   selectedCount: number;
   canStart: boolean;
@@ -31,6 +35,8 @@ export function WorkbenchHeader({
   doneCount,
   running,
   progressPercent,
+  jobType,
+  jobMessage,
   selectedCount,
   canStart,
   tier,
@@ -41,6 +47,8 @@ export function WorkbenchHeader({
   onExportTranscripts,
 }: HeaderProps): React.ReactElement {
   const navigate = useNavigate();
+  const prescreening = jobType === 'prescreen';
+  const runningLabel = prescreening ? '预筛中' : '分析中';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceMd }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
@@ -54,7 +62,10 @@ export function WorkbenchHeader({
         </Tag>
         {running && (
           <span style={{ ...TEXT_META, color: tokens.colorInfo }}>
-            分析中 <span style={NUM}>{String(Math.round(progressPercent))}%</span>
+            {runningLabel} <span style={NUM}>{String(Math.round(progressPercent))}%</span>
+            {jobMessage !== undefined && jobMessage !== '' && (
+              <span style={{ color: tokens.textTertiary }}> · {jobMessage}</span>
+            )}
           </span>
         )}
         <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
@@ -64,7 +75,7 @@ export function WorkbenchHeader({
           <TierPicker tier={tier} onTierChange={onTierChange} disabled={running} />
           {running ? (
             <Button size="small" danger onClick={onCancel}>
-              取消分析
+              {prescreening ? '取消预筛' : '取消分析'}
             </Button>
           ) : (
             <>

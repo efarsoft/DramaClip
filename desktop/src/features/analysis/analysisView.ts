@@ -4,6 +4,21 @@ import type { AnalysisResults, Episode } from '@dramaclip/protocol';
 /** 项目级设置键：转写档位（project.settings 覆盖，project.update_settings 持久化）。 */
 export const TIER_KEY = 'analysis.transcribe_tier';
 
+/** 全局设置键：自动全量分析集数上限（服务端 `infra/config.py` 默认 15，`autostart_after_scan`
+ *  是唯一消费端）。前端默认勾选数直接读它——规格 §6.2：读，不立第二处真相。 */
+export const FULL_THRESHOLD_KEY = 'analysis.full_threshold';
+
+/** 读不到设置时的兜底：与服务端默认值同数（不是新立的默认，是同一枚数字的镜像）。 */
+export const DEFAULT_FULL_THRESHOLD = 15;
+
+/** 设置值 → 默认勾选集数；脏值/缺省回默认，取值域与服务端 `max(1, min(n, 80))` 对齐——
+ *  界面若比服务端放得宽，就会勾出「服务端根本不按阈值自动跑」的集数。 */
+export function parseFullThreshold(raw: string | undefined): number {
+  const parsed = Number.parseInt(raw ?? '', 10);
+  if (!Number.isFinite(parsed)) return DEFAULT_FULL_THRESHOLD;
+  return Math.max(1, Math.min(parsed, 80));
+}
+
 export type TranscribeTier = 'all' | 'recommended';
 
 export interface TierOption {

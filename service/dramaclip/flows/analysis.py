@@ -54,8 +54,12 @@ def _run_prescreen(
                 context.job_store.mark_cancelled(job_id)
                 return
             episode_id = str(episode["id"])
+            # 分母必须上屏：43 集的预筛要跑十几分钟，只说「第 N 集 预筛中」时界面
+            # 0% + 全列表「待分析」，看起来就是「43 集全进了精转」（业主实测立案）。
             context.notifier.progress(
-                job_id, round(index / total * 100, 1), f"第{episode['episode_number']}集 预筛中"
+                job_id,
+                round(index / total * 100, 1),
+                f"预筛 {index}/{total} · 第{episode['episode_number']}集",
             )
             result = prescreen_engine.prescreen_episode(
                 Path(str(episode["source_path"])),
@@ -82,6 +86,17 @@ def _run_prescreen(
             if signature is not None:
                 episodes_repo.set_source_signature(context.conn, episode_id, signature)
             episodes_repo.set_status(context.conn, episode_id, "prescreened")
+            # 每集完成都落库：进度列此前只在 100% 写一次，运行期间恒为 0——队列页、
+            # 重开后的分析页、jobs.list 三处读的都是这一列，于是整场预筛显示「0% 不动」。
+            done = index + 1
+            context.job_store.set_progress(
+                job_id, round(done / total * 100, 1), f"预筛 {done}/{total}"
+            )
+            context.notifier.progress(
+                job_id,
+                round(done / total * 100, 1),
+                f"预筛 {done}/{total} · 第{episode['episode_number']}集完成",
+            )
         context.job_store.set_progress(job_id, 100.0, "预筛完成")
         context.notifier.progress(job_id, 100.0, "预筛完成")
         context.job_store.mark_completed(job_id)

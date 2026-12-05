@@ -709,6 +709,50 @@ def test_prescreen_repcreens_done_episode_with_changed_source(
     assert refreshed["source_signature"] == _expected_signature(harness, source)
 
 
+def test_prescreen_persists_per_episode_progress_and_status_reports_job_type(
+    harness: Harness,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """预筛进度必须逐集落库，且 status 要能回作业类型。
+
+    此前 `_run_prescreen` 只在 100% 写一次进度：43 集的预筛跑十几分钟，队列页与
+    分析页读的都是 jobs.progress，于是整场停在 0%，配上全列表「待分析」被业主读成
+    「自动全量分析集数上限失效、43 集全进了精转」。分母（x/43）也必须进 label。
+    """
+
+    def fake_prescreen(video_path: Path, wav_path: Path, *, threshold: float) -> dict[str, float]:
+        wav_path.parent.mkdir(parents=True, exist_ok=True)
+        wav_path.write_bytes(b"")
+        return {
+            "audio_peak_density": 1.0,
+            "scene_cut_density": 1.0,
+            "voice_activity_ratio": 1.0,
+            "motion_intensity": 1.0,
+            "prescreen_score": 90.0,
+            "recommended": 1.0,
+        }
+
+    project_id = _make_project(harness, tmp_path, sample_video)
+    monkeypatch.setattr(analysis_api.prescreen_engine, "prescreen_episode", fake_prescreen)
+    store = harness.context.job_store
+    seen: list[tuple[float, str | None]] = []
+    original = store.set_progress
+
+    def spy(job_id: str, percent: float, label: str | None = None) -> None:
+        seen.append((percent, label))
+        original(job_id, percent, label)
+
+    monkeypatch.setattr(store, "set_progress", spy)
+    result = harness.rpc("analysis.prescreen", {"project_id": project_id})
+    status = harness.wait_done(str(result["job_id"]))
+
+    assert status["job_type"] == "prescreen"
+    assert (50.0, "预筛 1/2") in seen, "逐集落库：第 1 集完成时进度就该动"
+    assert (100.0, "预筛完成") in seen
+
+
 # ── A2：源硬字幕带落库（避让数据链：探测 → episode_analysis.subtitle_band）──────
 
 

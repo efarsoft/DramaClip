@@ -32,18 +32,27 @@ export const useDramaSelectionStore = create<DramaSelectionState>((set) => ({
   },
 }));
 
-/** 重载对账：首进本剧 = 默认勾全部未完成集（保持原默认）；同剧重载 = 保留用户意愿，
- * 只剔除已消失的集（重扫描后 id 重建）。重扫新出现的集不自动勾——全选框一步到位，
- * 比悄悄替用户做决定诚实。 */
+/** 重载对账：首进本剧 = 默认勾前 N 个未完成集（N 读 `analysis.full_threshold`，
+ * 规格 §6.2「改读设置，不立新数字」）；同剧重载 = 保留用户意愿，只剔除已消失的集
+ * （重扫描后 id 重建）。重扫新出现的集不自动勾——全选框一步到位，比悄悄替用户做决定诚实。
+ *
+ * 与规格字面的一处有意收敛：规格写「按当前排序取前 N 集」，这里只取**未完成**的集。
+ * 已转写的集默认勾上，用户一点「分析所选集」就是整批重跑（真的花时间），而界面上
+ * 没有「其中 M 集已分析，将重跑」那条批量条兜着——重跑必须由用户主动勾，不能默认送。
+ */
 export function syncSelectionOnEpisodes(
   projectId: string,
   episodes: readonly { id: string; status: string }[],
+  limit: number,
 ): void {
   const state = useDramaSelectionStore.getState();
   if (state.projectId !== projectId) {
+    const unfinished = episodes
+      .filter((episode) => episode.status !== 'done')
+      .slice(0, Math.max(0, limit));
     state.setSelection(
       projectId,
-      episodes.filter((episode) => episode.status !== 'done').map((episode) => episode.id),
+      unfinished.map((episode) => episode.id),
     );
     return;
   }

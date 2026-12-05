@@ -53,6 +53,14 @@ describe('EpisodeListRow 状态可辨性', () => {
     const { getByText } = renderRow(episode('pending'));
     expect(getByText(/待分析/)).toBeTruthy();
   });
+
+  // 业主实测立案：43 集预筛跑十几分钟，整列全是「待分析」→ 被判成「上限没生效、
+  // 所有集都进了精转」。预筛过的集必须与没碰过的集分开显示。
+  it('prescreened 显示已预筛，不得混进待分析', () => {
+    const { getByText, queryByText } = renderRow(episode('prescreened'));
+    expect(getByText(/已预筛/)).toBeTruthy();
+    expect(queryByText(/待分析/)).toBeNull();
+  });
 });
 
 describe('缺音轨标记（取不到 ≠ 没有）', () => {

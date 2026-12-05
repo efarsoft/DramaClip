@@ -101,6 +101,10 @@
         "job_id": {
           "type": "string"
         },
+        "job_type": {
+          "type": "string",
+          "description": "作业类型（analysis / prescreen）：界面据此区分「预筛中」与「精转中」，两者耗时量级差一个数量级"
+        },
         "status": {
           "type": "string"
         },

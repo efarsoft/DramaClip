@@ -272,8 +272,12 @@ def status(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     ]
     return {
         "job_id": job_id,
+        "job_type": str(job["type"]),
         "status": job["status"],
         "progress": job["progress"],
+        # 阶段文案（「预筛 7/43」）：重开页面/换端后要从库里读回来，不能只靠
+        # 这期间收到的 progress.update 通知——那批通知早发过去了。
+        "message": str(job["label"] or ""),
         "error": job["error"],
         "episodes": episodes,
     }

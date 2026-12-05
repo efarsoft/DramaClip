@@ -24,6 +24,7 @@ vi.mock('../../../services/client', () => ({
     status: vi.fn(),
   },
   jobsApi: { list: () => Promise.resolve({ jobs: [] }) },
+  settingsApi: { get: () => Promise.resolve({ 'analysis.full_threshold': '15' }) },
   onServiceEvent: () => (): void => undefined,
 }));
 

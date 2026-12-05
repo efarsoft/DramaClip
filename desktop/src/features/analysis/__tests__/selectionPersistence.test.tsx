@@ -13,9 +13,12 @@ import { useAnalysisWorkspace } from '../useAnalysisWorkspace';
 const projectApiGet = vi.fn<() => Promise<ProjectGetResult>>();
 const analysisEpisodes = vi.fn<() => Promise<{ episodes: never[] }>>();
 const jobsList = vi.fn<() => Promise<{ jobs: never[] }>>();
+/** 默认勾选集数读的就是这一枚设置（`analysis.full_threshold`）。 */
+const settingsGet = vi.fn<() => Promise<Record<string, string>>>();
 
 vi.mock('../../../services/client', () => ({
   projectApi: { get: () => projectApiGet() },
+  settingsApi: { get: () => settingsGet() },
   analysisApi: {
     results: () => analysisEpisodes(),
     episodes: () => analysisEpisodes(),
@@ -63,6 +66,7 @@ beforeEach(() => {
   projectApiGet.mockResolvedValue(detail([episode('a', 'pending'), episode('b', 'done')]));
   analysisEpisodes.mockResolvedValue({ episodes: [] });
   jobsList.mockResolvedValue({ jobs: [] });
+  settingsGet.mockResolvedValue({ 'analysis.full_threshold': '15' });
 });
 
 describe('跨页导航保勾选', () => {

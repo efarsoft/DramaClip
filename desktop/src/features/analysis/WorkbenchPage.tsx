@@ -47,6 +47,8 @@ export function WorkbenchPage() {
           doneCount={doneCount}
           running={running}
           progressPercent={running && workspace.job !== null ? workspace.job.progress : 0}
+          jobType={workspace.job?.job_type}
+          jobMessage={workspace.job?.message}
           selectedCount={workspace.selectedIds.length}
           canStart={workspace.canStart}
           tier={tierState.tier}
@@ -82,6 +84,8 @@ export function WorkbenchPage() {
           activeEpisodeId={workspace.activeEpisodeId}
           selectedIds={workspace.selectedIds}
           running={running}
+          jobType={workspace.job?.job_type}
+          defaultLimit={workspace.defaultSelectionLimit}
           onActivate={workspace.setActiveEpisodeId}
           onToggle={workspace.toggleSelected}
           onReorder={onReorder}
@@ -165,6 +169,10 @@ interface TwoColumnsProps {
   activeEpisodeId: string | null;
   selectedIds: readonly string[];
   running: boolean;
+  /** 在跑作业类型（analysis/prescreen）：左栏运行中角标据此写「预筛中」而不是「分析中」。 */
+  jobType: string | undefined;
+  /** 首进默认勾选集数（`analysis.full_threshold`），列表头明写，别让「为什么只勾了 15 集」靠猜。 */
+  defaultLimit: number;
   onActivate: (id: string) => void;
   onToggle: (id: string, checked: boolean) => void;
   onReorder: (orderedIds: string[]) => void;
@@ -192,6 +200,8 @@ function TwoColumns(props: TwoColumnsProps): React.ReactElement {
           activeEpisodeId={props.activeEpisodeId}
           selectedIds={props.selectedIds}
           running={props.running}
+          jobType={props.jobType}
+          defaultLimit={props.defaultLimit}
           onActivate={props.onActivate}
           onToggle={props.onToggle}
           dragIndex={order.dragIndex}

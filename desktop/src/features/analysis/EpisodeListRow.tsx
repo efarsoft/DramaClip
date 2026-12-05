@@ -256,7 +256,9 @@ function RowMeta({
 }): React.ReactElement {
   // 三态各自可辨；失败用 status/error（#F87171）——#FF4D4F 只留给钩子语义，
   // colorWarning 已被同行的「高光」计数占用，挪用会让失败与提示撞色。
-  // 四态（规格 §1.4）：running 曾被并进「待分析」——单集在跑界面毫无反应
+  // 五态（规格 §1.4）：running 曾被并进「待分析」——单集在跑界面毫无反应。
+  // prescreened 同样曾被并进「待分析」：预筛过的集看起来跟没碰过一样，
+  // 43 集预筛跑十几分钟里整列全是「待分析」，业主据此判定「上限没生效」。
   const state =
     status === 'done'
       ? { label: '已转写', color: tokens.colorSuccess }
@@ -264,7 +266,9 @@ function RowMeta({
         ? { label: '分析失败', color: tokens.colorError }
         : status === 'running'
           ? { label: '分析中', color: tokens.colorPrimary }
-          : { label: '待分析', color: tokens.textTertiary };
+          : status === 'prescreened'
+            ? { label: '已预筛', color: tokens.colorInfo }
+            : { label: '待分析', color: tokens.textTertiary };
   return (
     <span
       style={{
