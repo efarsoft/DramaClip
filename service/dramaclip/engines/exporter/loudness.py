@@ -208,6 +208,23 @@ def normalize_args(
     *,
     headroom_db: float = _TP_ENCODE_HEADROOM_DB,
 ) -> list[str]:
+    # 真峰值按 target−headroom 要，不是按 target 要：滤镜在 192 kHz 内限峰，
+    # 之后重采样 + AAC 还会抬出采样间过冲，而复核门限量的是抬过之后的值。
+    # 首遍 headroom=_TP_ENCODE_HEADROOM_DB；真峰复核超标后的那一次重试按
+    # _TP_RETRY_HEADROOM_DB 要（实测数字与"为什么不去放宽门限"见两常量的注释）。
+    # 字典先落地再拼滤镜串：f-string 表达式里不能带换行和注释（3.11 解析不了，
+    # 而 tts-venv 就是 3.11——那里任何 import synthesis 的脚本都会 SyntaxError）。
+    extras: dict[str, object] = {
+        "TP": filter_true_peak_ask(target, headroom_db),
+        "measured_I": measurement.integrated_lufs,
+        "measured_TP": measurement.true_peak_dbtp,
+        "measured_LRA": measurement.lra,
+        "measured_thresh": measurement.threshold,
+        "offset": measurement.offset_lu,
+        "linear": "true",
+        "print_format": "summary",
+    }
+    filter_graph = f"[0:a]{target.filter(**extras)}[a]"
     return [
         "-hide_banner",
         "-loglevel",
@@ -216,20 +233,7 @@ def normalize_args(
         "-i",
         source,
         "-filter_complex",
-        f"[0:a]{target.filter(**{
-            # 真峰值按 target−headroom 要，不是按 target 要：滤镜在 192 kHz 内限峰，
-            # 之后重采样 + AAC 还会抬出采样间过冲，而复核门限量的是抬过之后的值。
-            # 首遍 headroom=_TP_ENCODE_HEADROOM_DB；真峰复核超标后的那一次重试按
-            # _TP_RETRY_HEADROOM_DB 要（实测数字与"为什么不去放宽门限"见两常量的注释）。
-            'TP': filter_true_peak_ask(target, headroom_db),
-            'measured_I': measurement.integrated_lufs,
-            'measured_TP': measurement.true_peak_dbtp,
-            'measured_LRA': measurement.lra,
-            'measured_thresh': measurement.threshold,
-            'offset': measurement.offset_lu,
-            'linear': 'true',
-            'print_format': 'summary',
-        })}[a]",
+        filter_graph,
         "-map",
         "0:v:0",
         "-map",
