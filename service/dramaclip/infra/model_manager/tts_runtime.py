@@ -189,7 +189,9 @@ def _gpu_variant() -> str:
     torch 2.8.0+cu126 在 Quadro M4000（sm_52）装得上、算子无内核——
     「Torch not compiled with CUDA enabled」，官方 2.8 起 CUDA 内核最低
     算力线即 7.0（早前验证 sm_52 可用的是 2.14+cu126，版本与变体是两个
-    维度）。老卡走 CPU 轮，CUDA 可用性由合成探针如实回退。
+    维度）。老卡走 CPU 轮，CUDA 可用性由合成探针如实回退。2026-12-06 定案：
+    不再为老卡加 cu126 支腿——产品只保「大部分机型」，三路（sm≥7.0 / Arc·Ultra /
+    CPU 兜底）已覆盖，为一两个特例多一套变体与镜像不值；老卡按 CPU 跑，慢但稳。
 
     xpu 判据（2026-10-25）：vendor intel（D3D PCI ID 优先）+ 适配器名含
     Arc/Ultra（Meteor Lake+ 核显与 Arc 独显的命名特征；老 Gen9.5 核显无
