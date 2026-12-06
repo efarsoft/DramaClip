@@ -14,6 +14,16 @@ API，4.x 可用——自检兜底）。产物路径：
   - engines/tts/engines/kokoro.py 的 kokoro worker 探测同一路径（E2-3）
   - CosyVoice 上游源码落 runtimes/cosyvoice-src（sys.path 引入，非 pip 包）
 
+**3.11 语法契约**（2026-12-06 定）：这个 venv 的 Python 版本被上游依赖锁在
+3.11，而服务包声明 requires-python >=3.12——PEP 695 泛型、PEP 701 多行
+f-string 在主进程里合法，进到 venv 侧就是启动即 SyntaxError。所以 venv 里
+跑的脚本（engines/**/workers/*_worker.py、--check 探针）只准 import 自包含
+叶子模块（如 workers/probe_torch.py），**不准**牵到走 infra.stale_cache /
+infra.single_flight / narration.tts_scheduler 的服务模块；需要共享逻辑就抄
+一份自包含实现到 worker 里（kokoro/acestep 的 docstring 都是这个意思）。
+守卫：tests/infra/test_worker_py311_syntax.py（静态按 3.11 判语法 + 算 worker
+导入闭包，不要求机器上真有 3.11 解释器）。
+
 流程（阶段→进度）：uv.exe 下载(0-5) → venv 创建含独立 Python(5-15) →
 torch(15-45, GPU 探测定 cu128/CPU 变体) → 双栈依赖(45-60) → 分析依赖组
 funasr(60-66) → kokoro 依赖组(66-70) → 人声分离 ORT(70-75，装后真探测) →
