@@ -21,6 +21,7 @@ from dramaclip.engines.narration import (
 )
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
 from dramaclip.engines.narration.conversion import structural_defects
+from dramaclip.engines.narration.eta import EtaTracker, with_eta
 from dramaclip.engines.narration.layout import (
     _assert_within_source,
     _layout_cross,
@@ -529,6 +530,7 @@ def _voice_all_items(
     cache_dir: Path,
     speed: str,
     on_progress: Callable[[int, int], None] | None = None,
+    on_eta: Callable[[float | None], None] | None = None,
     cancel: threading.Event | None = None,
 ) -> tuple[dict[str, tuple[str, str, float]], dict[str, Any]]:
     """把整条方案的旁白逐段合成完（按算力预算决定串行还是并行）。
@@ -542,6 +544,9 @@ def _voice_all_items(
 
     算力回执必须汇总所有槽位：只报槽位 0 会把并行 worker 的真实落点藏掉，设备
     账变成假账。并行池用完即还内存（槽位 0 的池留给上层定向重写继续用）。
+
+    `on_eta`（剩余秒数，样本不足时 None）在每段完成后回调一次，口径见
+    `narration.eta`：只用本作业实测的每字秒数，不查机型表。
     """
     slots = compute_budget.tts_workers(
         settings.get("hardware.tts_parallel", "1"), engine_setting
@@ -560,16 +565,23 @@ def _voice_all_items(
     # 再改就晚了（torch 线程数只在进程启动阶段可设）。
     for one_pool in pools:
         one_pool.set_worker_layout(slots)
+    tracker = EtaTracker()
+    tracker.start(sum(len(item.text) for item in plan.narration_texts))
     runner = SlotRunner(
         slots=slots,
         pool_factory=lambda slot: pools[slot],
-        work=partial(
-            _synth_one_item,
-            settings=settings,
-            speed=speed,
-            work_dir=work_dir,
-            cache_dir=cache_dir,
-            log=log,
+        work=with_eta(
+            partial(
+                _synth_one_item,
+                settings=settings,
+                speed=speed,
+                work_dir=work_dir,
+                cache_dir=cache_dir,
+                log=log,
+            ),
+            tracker=tracker,
+            on_eta=on_eta,
+            chars_of=lambda item: len(item.text),
         ),
         on_progress=on_progress,
         cancel=cancel,
@@ -596,6 +608,7 @@ def synthesize_narration_texts(
     source_durations: dict[str, float],
     log: LogFn | None = None,
     on_progress: Callable[[int, int], None] | None = None,
+    on_eta: Callable[[float | None], None] | None = None,
     data_dir: Path | None = None,
     rewrite_for_fit: Callable[[str, int], str | None] | None = None,
     scene_cuts: dict[str, list[float]] | None = None,
@@ -617,6 +630,9 @@ def synthesize_narration_texts(
     `log` 是可选的 (level, message) 回调（api 侧接 notifier.log），每段合成都会
     留下 engine_requested/engine_used/fallback_used/fallback_reason 溯源记录；
     不传则只写模块级 logger。引擎纪律见 `_EnginePool`：显式不回退，auto 才回退。
+
+    `on_eta`（剩余秒数 | None）：进度文案的估算出口，每段完成回调一次；样本不足
+    时给 None（不拿首段含冷启的墙钟冒充）。口径与剔除规则见 `narration.eta`。
 
     `data_dir` 是设备解析入口（给工厂读运行环境安装态），没有它引擎按自身的 auto
     语义走。不从 `models_dir.parent` 反推：`models_dir` 是调用方给的，测试里常是
@@ -658,6 +674,7 @@ def synthesize_narration_texts(
         cache_dir=cache_dir,
         speed=speed,
         on_progress=on_progress,
+        on_eta=on_eta,
         cancel=cancel,
     )
     _evict_cache(cache_dir, _CACHE_MAX_BYTES)

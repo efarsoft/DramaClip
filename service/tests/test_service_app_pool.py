@@ -44,6 +44,8 @@ WRITE_OR_HEAVY = frozenset(
         "analysis.export_transcripts",
         "narration.plan_variants",
         "narration.recommend_modes",
+        # 草稿音合成：写盘 + 拉 TTS 引擎（3.11 worker 冷启数十秒），不是纯读。
+        "narration.draft_audio",
         "narration.generate_titles",
         "narration.update_titles",
         "export.submit",

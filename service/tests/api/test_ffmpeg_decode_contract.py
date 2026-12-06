@@ -5,8 +5,9 @@
 UnicodeDecodeError、stderr 变 None。静默体检裹着「失败绝不挡导出」的宽捕获，于是
 表现成体检悄悄不跑（正是它自己的 docstring 警告过的那种静默）。
 
-仓库里调 ffmpeg 的 21 处早已显式 UTF-8 解码，这两处是漏网的。注意方向：给进程树
-全局强制 ``PYTHONIOENCODING=utf-8`` **不是**修法——它会让没钉解码的那几处
+两个落点用不同的进程入口，契约按各自入口各钉一处：静默体检走 ``subprocess.run``
+（一次抓全量 stderr），BGM 转码走 ``subprocess.Popen``（要能中途取消）。注意方向：
+给进程树全局强制 ``PYTHONIOENCODING=utf-8`` **不是**修法——它会让没钉解码的那几处
 变成「子进程写 UTF-8、父进程按 GBK 解」，把一致但受限的现状改成会炸。
 """
 
@@ -22,26 +23,52 @@ import pytest
 from dramaclip.api import bgm, export_audit
 
 
-@pytest.mark.parametrize(
-    ("func", "args"),
-    [
-        (export_audit._run_silencedetect, ("D:/成片/第一集.mp4",)),
-        (bgm.subprocess_run_ffmpeg, (Path("a.wav"), Path("b.ogg"))),
-    ],
-    ids=["silencedetect", "wav_to_ogg"],
-)
-def test_ffmpeg_output_is_decoded_as_utf8(
-    monkeypatch: pytest.MonkeyPatch, func: Any, args: tuple[Any, ...]
-) -> None:
+def test_silencedetect_run_is_explicit_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
 
     def _fake_run(cmd: list[str], **kwargs: Any) -> SimpleNamespace:
         seen.update(kwargs)
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
+        # stderr 必须有内容：全空会被 _run_silencedetect 判成「ffmpeg 输出为空」，
+        # 那一路走不到解码参数上（契约要钉的是解码，不是这里的行为）。
+        return SimpleNamespace(
+            returncode=0, stdout="", stderr="[silencedetect @ 0x0] silence_start: 1.2\n"
+        )
 
     monkeypatch.setattr(subprocess, "run", _fake_run)
 
-    func(*args)
+    stderr = export_audit._run_silencedetect("D:/成片/第一集.mp4")
+    assert "silence_start" in stderr
+    assert seen.get("encoding") == "utf-8", "ffmpeg 的输出必须显式按 UTF-8 解码"
+    assert seen.get("errors") == "replace", "解不了的个别字节替换成 �，不许让整段读流炸掉"
 
+
+class _FakeProc:
+    """够 bgm 的取消轮询用的最小 Popen 替身：poll/communicate 各一次即成功退出。"""
+
+    returncode = 0
+
+    def __init__(self, stderr: str = "") -> None:
+        self._stderr = stderr
+
+    def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+        return "", self._stderr
+
+    def poll(self) -> int:
+        return 0
+
+    def kill(self) -> None:
+        pass
+
+
+def test_bgm_transcode_popen_is_explicit_utf8(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    def _fake_popen(cmd: list[str], **kwargs: Any) -> _FakeProc:
+        seen.update(kwargs)
+        return _FakeProc()
+
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+
+    assert bgm.subprocess_run_ffmpeg(Path("a.wav"), Path("a.ogg")) == ""
     assert seen.get("encoding") == "utf-8", "ffmpeg 的输出必须显式按 UTF-8 解码"
     assert seen.get("errors") == "replace", "解不了的个别字节替换成 �，不许让整段读流炸掉"

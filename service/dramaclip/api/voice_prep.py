@@ -15,12 +15,19 @@ from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.api.export_audit import _note_degraded
+from dramaclip.engines.narration.eta import format_eta
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 
 _VOICE_NEEDED_ENGINES = frozenset({"indextts2", "cosyvoice", "cosyvoice3"})
+
+
+def _voice_label(done: int, total: int, eta_s: float | None) -> str:
+    """配音进度文案：段数 + 估算够了才带剩余时长（样本不足时只报段数）。"""
+    suffix = format_eta(eta_s)
+    return f"配音合成 {done}/{total} 段" + (f" · {suffix}" if suffix else "")
 
 
 def _needs_voice(plan: PlanData) -> bool:
@@ -65,13 +72,22 @@ def _ensure_voiced(
         context, plan_row, project_id, episodes_repo, settings, voice_reports
     )
 
-    def tts_progress(done: int, total: int) -> None:
+    def _voice_report(done: int, total: int, eta_s: float | None) -> None:
+        """配音段进度：0~35% 波段；估算够了才带上剩余时长，不给假精度。"""
         if report is not None:
-            report(round(35 * done / total, 1), f"配音合成 {done}/{total} 段")
+            report(round(35 * done / total, 1), _voice_label(done, total, eta_s))
+
+    eta_state: list[float | None] = [None]
+
+    def tts_progress(done: int, total: int) -> None:
+        _voice_report(done, total, eta_state[0])
+
+    def tts_eta(eta_s: float | None) -> None:
+        eta_state[0] = eta_s
 
     voiced = narration_api._voice(
         context, plan_data, settings, durations,
-        on_progress=tts_progress, cancel=cancel,
+        on_progress=tts_progress, on_eta=tts_eta, cancel=cancel,
     )
     plans_repo.update_plan_data(context.conn, str(plan_row["id"]), voiced.model_dump())
     if _needs_voice(voiced):

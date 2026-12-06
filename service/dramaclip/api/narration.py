@@ -471,6 +471,7 @@ def _voice(
     settings: dict[str, str],
     source_durations: dict[str, float],
     on_progress: Callable[[int, int], None] | None = None,
+    on_eta: Callable[[float | None], None] | None = None,
     cancel: threading.Event | None = None,
 ) -> PlanData:
     """出片前配音出口：规划阶段不调用。负责给出 tts 目录与 models 目录。
@@ -490,6 +491,7 @@ def _voice(
         source_durations=source_durations,
         log=context.notifier.log,
         on_progress=on_progress,
+        on_eta=on_eta,
         data_dir=context.data_dir,
         rewrite_for_fit=_fit_rewriter(settings),
         scene_cuts=_scene_cuts_for(context, plan),
