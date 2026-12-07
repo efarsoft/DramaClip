@@ -165,11 +165,12 @@ export function SpeakerMappingCard({
     await commit(next);
   };
 
+  // 列表截断用「等」，不借「…」——那个符号在本产品里专指「还在测」，终局状态不得占用。
   const title = persons.length
     ? `人物（自动识别 ${String(persons.length)} 人：${persons
         .slice(0, 3)
         .map((person) => `${person.name}·${String(person.episodes.length)}集`)
-        .join('，')}${persons.length > 3 ? '…' : ''}）`
+        .join('，')}${persons.length > 3 ? ' 等' : ''}）`
     : '人物（声纹自动识别；还没识别过就跑一次）';
 
   return (

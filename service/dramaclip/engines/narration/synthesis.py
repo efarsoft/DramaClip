@@ -97,7 +97,7 @@ def _cues_sidecar(audio_path: Path) -> Path:
 def _cache_key(text: str, engine_name: str, voice: str, speed: str, identity: str = "") -> str:
     """key = sha256(text|engine|voice|speed[|identity])。
 
-    identity 是统一 TTS 缓存身份模块生成的不可逆指纹：换账号/轮换密钥/换模型/
+    identity 是统一 TTS 缓存身份模块生成的不可逆摘要：换账号/轮换密钥/换模型/
     换兼容端点/换显式设备都会进入新命名空间。默认本地 auto 为空，键与历史逐字节
     一致；敏感配置只进哈希前驱，不进文件名或日志。
     """

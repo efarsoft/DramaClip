@@ -73,7 +73,9 @@ describe('EpisodeListRow 状态可辨性', () => {
 describe('预筛分与高分标注（放行按集序，分数只做标注）', () => {
   it('预筛过的集显示预筛分（四舍五入取整）', () => {
     const { getByText } = renderRow(episode('prescreened'), '', 52.4);
-    expect(getByText('预筛 52')).toBeTruthy();
+    // 标签与数字分属两个文本节点（mono 字体栈没有汉字字形，只包数字），
+    // 从数字往回一级就是用户看到的那一行。
+    expect(getByText('52').parentElement?.textContent).toBe('预筛 52');
   });
 
   it('分数达到高分线：标「高分」', () => {
@@ -83,13 +85,13 @@ describe('预筛分与高分标注（放行按集序，分数只做标注）', (
 
   it('分数低于高分线：只显示分数，不标高分', () => {
     const { getByText, queryByText } = renderRow(episode('prescreened'), '', 54.2, 70);
-    expect(getByText('预筛 54')).toBeTruthy();
+    expect(getByText('54').parentElement?.textContent).toBe('预筛 54');
     expect(queryByText('高分')).toBeNull();
   });
 
   it('没预筛过的集：既无分数也不标高分', () => {
     const { queryByText } = renderRow(episode('pending'));
-    expect(queryByText(/预筛 \d/)).toBeNull();
+    expect(queryByText('预筛')).toBeNull();
     expect(queryByText('高分')).toBeNull();
   });
 });

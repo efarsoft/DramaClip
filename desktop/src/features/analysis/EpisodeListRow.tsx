@@ -307,14 +307,22 @@ function RowMeta({
         </span>
       )}
       {highlightCount > 0 && (
-        <span style={{ color: tokens.colorWarning, fontFamily: tokens.fontFamilyMono }}>
-          高光 {String(highlightCount)}
+        <span style={{ color: tokens.colorWarning }}>
+          高光{' '}
+          <span style={{ fontFamily: tokens.fontFamilyMono }}>
+            {String(highlightCount)}
+          </span>
         </span>
       )}
       {/* 预筛分是预筛唯一的产出物：不显示它，预筛跑完墙就是一片「已预筛」，
           业主看不到「哪几集值得补转」。高分只是标注——放行按集序连续取前 N。 */}
       {prescreenScore !== null && (
-        <span style={{ fontFamily: tokens.fontFamilyMono }}>预筛 {String(Math.round(prescreenScore))}</span>
+        <span>
+          预筛{' '}
+          <span style={{ fontFamily: tokens.fontFamilyMono }}>
+            {String(Math.round(prescreenScore))}
+          </span>
+        </span>
       )}
       {prescreenScore !== null && prescreenScore >= prescreenHighline && (
         <span

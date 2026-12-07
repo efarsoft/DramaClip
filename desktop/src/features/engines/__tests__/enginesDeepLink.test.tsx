@@ -59,7 +59,25 @@ vi.mock('../../../services/client', () => ({
   },
   ttsApi: { preview: vi.fn() },
   runtimeApi: { status: vi.fn(() => Promise.resolve({ installed: true })), install: vi.fn() },
-  systemApi: { health: vi.fn(() => Promise.resolve({})) },
+  // 本机运行条件卡走 system.recheck 一次聚合（A0-4）——只给 health 会让组件挂载即抛。
+  systemApi: {
+    health: vi.fn(() => Promise.resolve({})),
+    recheck: vi.fn(() =>
+      Promise.resolve({
+        health: {
+          status: 'ok',
+          uptime_s: 0,
+          ffmpeg_version: 'n/a',
+          disk_free_gb: 100,
+          ram_total_gb: 32,
+          ram_free_gb: 16,
+          models_ok: true,
+        },
+        cuda: null,
+        local_runtime: null,
+      }),
+    ),
+  },
   mediaUrl: (path: string) => `dramaclip://local/${path}`,
   pickFolder: vi.fn(),
   revealInFolder: vi.fn(() => Promise.resolve({})),

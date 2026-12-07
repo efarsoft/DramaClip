@@ -58,7 +58,7 @@ class AnalysisRuntime:
                 f"{key}={self._settings.get(key, '')}" for key in self._INSTANCE_KEYS
             )
             if self._transcriber is None or fingerprint != self._fingerprint:
-                # 先构建新实例：构建失败时旧实例与指纹都保持不变，不能先把可用引擎退役。
+                # 先构建新实例：构建失败时旧实例与配置签名都保持不变，不能先把可用引擎退役。
                 replacement = _build_transcriber(
                     self._settings, self._models_dir, self._data_dir
                 )

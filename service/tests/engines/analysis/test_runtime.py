@@ -236,7 +236,7 @@ def test_transcriber_build_failure_keeps_old_instance_alive(
     assert old.close_calls == 0, "新实例构建失败时旧 worker 必须继续可用"
 
     settings["asr.engine"] = "faster_whisper"
-    assert rt.transcriber() is old, "构建失败不得污染实例指纹"
+    assert rt.transcriber() is old, "构建失败不得污染实例的配置签名"
 
 
 def test_transcriber_close_failure_does_not_block_replacement(
