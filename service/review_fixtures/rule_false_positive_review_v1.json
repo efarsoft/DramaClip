@@ -1,0 +1,259 @@
+{
+  "schema_version": "dramaclip.rule-false-positive-review.v1",
+  "fixture_sha256": "01fdaf7683455a34c192dab8f88ca0cc35d14379203c493f4bf254533f286b71",
+  "threshold": 0.05,
+  "reviewer": "",
+  "reviewed_at": "",
+  "samples": [
+    {
+      "id": "b1:data.db:2149386f632d46dabda9fd07433a7c75",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b1:data.db:44652e370f9946cf9f69ba69d8b82eb2",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b1:data.db:a0525764b617481fb06e29f430e2cf47",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b1:data.db:f26bb2f474dc4eefb002eb356e5649e9",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:49b3ade7e42d4c65b88243df675a21ae",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:60e06610160c4482b8bb347190ed3cd7",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:b9805c83983c49839594bc9e17aea6a5",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:bf8b92a9819942ed9d808fdc0d587015",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:de240acaed6f40f386b36ec3931d8893",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:e8d0a0ed6a3f4719b2628f13fe2ef402",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:54b086d21c3943f19883e19faabf8c3b",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:593e6d9d5436439a911dd24844bca9f9",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:6725bf69e68f42829dab15eb50ff9ebd",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:8a3b23f6383d4aca8fb508e0536f1884",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:9499d434df0e4fbabb769bf268c4dee8",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:dac22f80c3e44c0a9658ba86c554f924",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b1:data.db:9d6bbd6d61004cd79c908b1afe52ca6a",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b1:data.db:a611a45b779c4b55862f0ac5261684f4",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b1:data.db:aedb364da1ff420cbf62bd7eb63241f0",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b1:data.db:da8e4d8669d84440b077e302833bb681",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b1:data.db:f599746e2d5f4d17a1a9848b520de897",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b1:data.db:f9b36a2dc0f542fc9929cb46dd952265",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:6845a79980574633b8b33671a7727fbc",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:78b6957c93984fbbbb5d12b2cf554e9b",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:af78b225ef0240dfbe61b832ea0f8f94",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:bba36f0773d74ec8a24b0fb2b075b3bd",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:ce29ffbbd08d4ca5b31c3ef59695d3b4",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b2:data.db:fabfc4e01c75466daf55d9c9d843b5b3",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:12b2039919734838906a5a9f7d9b7fbb",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:6116391b21f74054aedc3c4d0081aa04",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:cd911612195d4bf9aa1560f5f79b9e59",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:d78eced41fbb4093be64c1e6f10d44c7",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:e2e7f3d65291403bb05dc31657e23a9c",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "b3:data.db:ec97be75e3804ee4b3ec26c5908dddc0",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:01dc7b3c720d473293fa25ef8625a60c",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:094960af38414c4880a67df2f4c3d6a3",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:1866510208b34674b98ac17826db9d45",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:28099354844d464181bced6ecd0d5b9d",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:290c7ab2f66342d9b4c157232b5e39fb",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:35edc9cf328d442d8b2e9aaac80618ad",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:3cb9c6d2e086461ab40cff9f9fd493c8",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:43e1e3a468e745d7bb1cad08c71aef98",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:473a8733c29544a48e93a5485a1fdb72",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:4a9dbed5e6f94453910f14d541917d3c",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:4cfc824434a74ecba6033a3848bb9df0",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:57f41f79f50048c8a5d9a9c938379de9",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:590f2f26a15d46eba278dca9aabc29d1",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:6f41ab7aa9264711aa4917ff5c848119",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:7452ae0d5b56451087d61b5b9b2d41af",
+      "decision": "pending",
+      "notes": ""
+    },
+    {
+      "id": "m0_frozen_v1:data.db:760af6969f0f4f48974db1e7dc4cb638",
+      "decision": "pending",
+      "notes": ""
+    }
+  ]
+}

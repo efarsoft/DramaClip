@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import audit as A
 from dramaclip.engines.narration import titles as titles_engine
@@ -29,6 +31,7 @@ from dramaclip.engines.narration.findings import ReviewReport
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
 from dramaclip.infra.storage.repos import settings as settings_repo
 from dramaclip.transport.dispatcher import RpcDispatchBusy, RpcDispatcher, RpcDispatchTimeout
+from dramaclip.transport.result_models import ExportSubmitResult, NarrationPlanListResult
 from dramaclip.transport.rpc import RpcDomainError, RpcRequest
 
 _SETTINGS_PREFIX = "agent_gateway."
@@ -57,6 +60,19 @@ _PRODUCTION_CHAIN_METHODS = frozenset(
 
 _CHAIN_POLL_S = 2.0  # 链等待轮询间隔（测试可调小）
 _CHAIN_TERMINAL = frozenset({"completed", "failed", "cancelled"})
+
+
+class _ListPlansBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    project_id: str
+    batch_id: str | None = None
+
+
+class _ExportSubmitBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    plan_ids: list[str] = Field(min_length=1)
 
 
 def _wait_job_terminal(
@@ -159,6 +175,36 @@ def handle_produce_chain(
     }
 
 
+def handle_list_plans(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """无人值守取方案列表；原样保留 narration.list_plans 的 RPC 数组形状。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    request = _ListPlansBody.model_validate(body)
+    params: dict[str, Any] = {"project_id": request.project_id}
+    if request.batch_id is not None:
+        params["batch_id"] = request.batch_id
+    result = _dispatch_any(dispatcher, "narration.list_plans", params)
+    plans = NarrationPlanListResult.model_validate(result)
+    return [item.model_dump(mode="json", exclude_unset=True) for item in plans.root]
+
+
+def handle_export_submit(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """无人值守提交出片；业务校验、去重与拒绝原因全部复用 export.submit。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    request = _ExportSubmitBody.model_validate(body)
+    result = _dispatch(dispatcher, "export.submit", {"plan_ids": request.plan_ids})
+    return ExportSubmitResult.model_validate(result).model_dump(mode="json", exclude_unset=True)
+
+
 def handle_export_status(
     dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
     body: dict[str, Any],
@@ -187,8 +233,10 @@ def handle_job_status(
     return _dispatch(dispatcher, "jobs.get", {"job_id": job_id})
 
 
-def _dispatch(dispatcher: RpcDispatcher, method: str, params: dict[str, Any]) -> dict[str, Any]:
-    """白名单内方法经统一 dispatcher；越界方法不转发（不代理改状态端点）。"""
+def _dispatch_any(
+    dispatcher: RpcDispatcher, method: str, params: dict[str, Any]
+) -> Any:
+    """白名单内方法经统一 dispatcher；保留 RPC 原始对象/数组结果形状。"""
     if method not in _PRODUCTION_CHAIN_METHODS:
         raise ValueError(f"方法 {method} 不在生产链白名单内")
     response = dispatcher.call(
@@ -197,7 +245,15 @@ def _dispatch(dispatcher: RpcDispatcher, method: str, params: dict[str, Any]) ->
     )
     if response.error is not None:
         raise RpcDomainError(response.error.code, response.error.message)
-    return dict(response.result or {})
+    return response.result
+
+
+def _dispatch(dispatcher: RpcDispatcher, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    """对象结果的便捷包装；数组结果走 _dispatch_any。"""
+    result = _dispatch_any(dispatcher, method, params)
+    if not isinstance(result, dict):
+        raise ValueError(f"RPC 方法 {method} 返回形状异常")
+    return result
 
 
 def _report_json(report: ReviewReport) -> dict[str, Any]:
@@ -321,13 +377,15 @@ def _routes(
     settings_provider: Callable[[], dict[str, str]],
     trace_dir: Path | None,
     dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
-) -> dict[str, Callable[[dict[str, Any]], dict[str, Any]]]:
+) -> dict[str, Callable[[dict[str, Any]], Any]]:
     return {
         "/tools/audit_script": handle_audit_script,
         "/tools/audit_copy": handle_audit_copy,
         "/tools/draft_titles": lambda b: handle_draft_titles(b, settings_provider(), trace_dir),
         "/tools/retell_check": lambda b: handle_retell_check(b, settings_provider()),
         "/tools/produce_chain": lambda b: handle_produce_chain(dispatcher_provider, b),
+        "/tools/list_plans": lambda b: handle_list_plans(dispatcher_provider, b),
+        "/tools/export_submit": lambda b: handle_export_submit(dispatcher_provider, b),
         "/tools/export_status": lambda b: handle_export_status(dispatcher_provider, b),
         "/tools/job_status": lambda b: handle_job_status(dispatcher_provider, b),
     }
@@ -349,7 +407,7 @@ def make_handler(
         def log_message(self, fmt: str, *args: Any) -> None:  # 安静：别刷服务日志
             pass
 
-        def _send(self, status: int, payload: dict[str, Any]) -> None:
+        def _send(self, status: int, payload: Any) -> None:
             data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")

@@ -1,21 +1,7 @@
-"""M0 规划评测协议固化：一条命令跑「同角度严格对拍」。
+"""M0 规划评测：冻结角度 → 生产 plan_runner → 双裁复述 → run.json。
 
-背景（specs/2026-11-29-m0-trace-usage-implementation.md 与
-docs/research/2026-11-30-m0-retell-feedback-baseline.md）：提示词版本迭代
-的判据是「硬违反率 / 复述通过率 / token」三数，此前靠临时脚本逐批跑——
-角度每批不同，只能看方向。本工具把协议固化成两条命令：
-
-    # 版本 A（首次）：选题并冻结 angles.json，再跑全链批
-    python -m tools.eval_plan run --db data/eval/frozen_a/data.db \
-        --project <id> --modes full_narration,cross_narration --k 3 \
-        --out data/eval/frozen_a
-
-    # 版本 B（对照）：同一库同一 angles.json，只换了提示词
-    python -m tools.eval_plan run --db data/eval/frozen_b/data.db ... --angles <A 的 angles.json>
-
-角度冻结经 settings 的 ``_frozen_briefs_json`` 注入
-（``angles.select_angles`` 顶部回放，不走 LLM）——严格 A/B 只剩提示词一个变量。
-复述判据支持双裁：默认裁判 + 降温第二裁，严格通过=两裁都过。
+首跑选题并冻结 angles.json；对照批用 --angles 复用同一输入，--resume 只补缺失方案/裁判。
+判据是硬违反率、复述通过率与 token；成本按官方价格区间记录，不伪装账单。
 """
 
 from __future__ import annotations
@@ -31,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import angles
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration.models import PlanData
@@ -61,6 +48,9 @@ class _NoopExecutor:
 class _NullJobStore:
     """评测态任务账：只接住 mark_* 调用，不落库（评测有自己的 run 产物）。"""
 
+    def __init__(self) -> None:
+        self.details: list[str] = []
+
     def create(self, job_type: str, ref_id: str | None = None) -> str:
         return "eval"
 
@@ -80,6 +70,7 @@ class _NullJobStore:
         pass
 
     def append_detail(self, job_id: str, detail: str) -> None:
+        self.details.append(detail)
         print(f"  [detail] {detail}", file=sys.stderr)
 
     def get(self, job_id: str) -> dict[str, Any] | None:
@@ -124,12 +115,16 @@ def _project_name(conn: sqlite3.Connection, project_id: str) -> str:
     return str(row["name"])
 
 
-def _episode_inputs(conn: sqlite3.Connection, project_id: str) -> list[dict[str, Any]]:
-    return [
+def _episode_inputs(
+    conn: sqlite3.Connection, project_id: str, episode_limit: int | None = None
+) -> list[dict[str, Any]]:
+    rows = [
         episode
         for episode in episodes_repo.list_by_project(conn, project_id)
         if episode["status"] == "done"
     ]
+    rows.sort(key=lambda row: int(row["episode_number"]))
+    return rows[:episode_limit] if episode_limit is not None else rows
 
 
 def _select_and_freeze(
@@ -139,6 +134,7 @@ def _select_and_freeze(
     episode_inputs: list[dict[str, Any]],
     out_dir: Path,
     angles_path: Path | None,
+    trace_dir: Path | None,
 ) -> dict[str, list[dict[str, Any]]]:
     """选题并冻结：给了 angles 文件就复用，否则现选并落盘（供对照版复用）。
 
@@ -161,6 +157,7 @@ def _select_and_freeze(
             episode_inputs=episode_inputs,
             settings=settings,
             excluded=[],
+            trace_dir=trace_dir,
         )
         by_mode[mode] = [brief.model_dump() for brief in briefs]
         print(f"  冻结选题: {mode} {len(by_mode[mode])} 条角度")
@@ -174,12 +171,15 @@ def _select_and_freeze(
 def _run_batch(
     conn: sqlite3.Connection,
     project_id: str,
+    episodes: list[dict[str, Any]],
     modes: list[str],
     k: int,
     settings: dict[str, str],
     data_dir: Path,
-) -> tuple[str, list[dict[str, Any]]]:
-    """跑生产 plan_runner 全链（评分/预合成按 M0 协议关掉），返回 (job_id, plans)。"""
+    job_id: str,
+    resume: bool = False,
+) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """跑生产 plan_runner 全链（评分/预合成按 M0 协议关掉），返回批次、方案与失败明细。"""
     # M0 协议：尾部评分是一次额外 LLM 往返，不属于「规划」三数——运行期关掉
     # （setattr 形态：评测工具对生产模块的运行期替换，不进静态成员图）
     plan_runner._score_batch = lambda *args, **kwargs: None  # type: ignore[attr-defined]
@@ -187,12 +187,13 @@ def _run_batch(
     # _presynth_eligible 的守卫被穿透，批收尾仍会入队 narration_presynth；
     # 本地 TTS venv 未装时预合成逐段失败重试，把批时长拖爆（实测 600s 只跑完
     # 预合成阶段）。评测只测规划文本，预热毫无意义。
-    plan_runner._presynth_eligible = lambda _context: False  # type: ignore[attr-defined]
+    plan_runner._presynth_eligible = lambda _context: False  # type: ignore[assignment]
 
+    job_store = _NullJobStore()
     ctx: Any = SimpleNamespace(
         conn=conn,
         settings=settings,
-        job_store=_NullJobStore(),
+        job_store=job_store,
         executor=_NoopExecutor(),
         cancel_events={},
         notifier=Notifier(lambda params: None),
@@ -201,18 +202,60 @@ def _run_batch(
         analysis_runtime=None,
     )
 
-    episodes = [
-        episode
-        for episode in episodes_repo.list_by_project(conn, project_id)
-        if episode["status"] == "done"
-    ]
-    job_id = f"eval-{int(time.time())}"
+    existing: dict[tuple[str, str], tuple[dict[str, Any], PlanData]] = {}
+    if resume:
+        for row in plans_repo.list_by_batch(conn, project_id, job_id):
+            plan = PlanData.model_validate(row["plan_data"])
+            existing[(str(row["narration_mode"]), str(row["angle"]))] = (row, plan)
+    original_plan_one = plan_runner._plan_one
+    original_create = plans_repo.create
+
+    def plan_one_or_existing(
+        context: Any,
+        mode: str,
+        episodes: list[dict[str, Any]],
+        episode_inputs: list[dict[str, Any]],
+        settings: dict[str, str],
+        variant: Any,
+        **kwargs: Any,
+    ) -> tuple[PlanData, list[str]]:
+        found = existing.get((mode, str(variant.name)))
+        if found is not None:
+            row, plan = found
+            return plan, list(row["episode_ids"])
+        return original_plan_one(
+            context, mode, episodes, episode_inputs, settings, variant, **kwargs
+        )
+
+    def create_or_skip(
+        conn: sqlite3.Connection,
+        project_id: str,
+        narration_mode: str,
+        episode_ids: list[str],
+        plan_data: dict[str, Any],
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        found = existing.get((narration_mode, str(kwargs.get("angle") or "")))
+        if found is not None:
+            return found[0]
+        return original_create(
+            conn, project_id, narration_mode, episode_ids, plan_data, **kwargs
+        )
+
     cancel = threading.Event()
-    plan_runner._run_plan_variants(
-        ctx, job_id, project_id, episodes, modes, k, [], False, cancel
-    )
+    if resume:
+        plan_runner._plan_one = plan_one_or_existing
+        plans_repo.create = create_or_skip
+    try:
+        plan_runner._run_plan_variants(
+            ctx, job_id, project_id, episodes, modes, k, [], False, cancel
+        )
+    finally:
+        if resume:
+            plan_runner._plan_one = original_plan_one
+            plans_repo.create = original_create
     rows = list(plans_repo.list_by_batch(conn, project_id, job_id))
-    return job_id, rows
+    return job_id, rows, job_store.details
 
 
 def _plans_of(rows: list[dict[str, Any]]) -> list[tuple[dict[str, Any], PlanData]]:
@@ -247,6 +290,10 @@ def _retell_plans(
     settings: dict[str, str],
     judges: int,
     judge2_temp: float,
+    *,
+    job_id: str,
+    trace_dir: Path | None,
+    skip: set[tuple[str, int]] | None = None,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     client = client_for(settings)
@@ -259,7 +306,23 @@ def _retell_plans(
         if judges >= 2:
             versions.append((2, _JudgeClient(client, judge2_temp)))
         for judge, judge_client in versions:
-            report = retell_check(text, judge_client)
+            if skip is not None and (str(row["id"]), judge) in skip:
+                continue
+            with llm_trace.trace_context(
+                stage="judge",
+                job_id=job_id,
+                project_id=str(row.get("project_id") or ""),
+                mode=str(row.get("narration_mode") or ""),
+                angle=str(row.get("angle") or ""),
+                variant_index=int(row.get("variant_index") or 0),
+            ):
+                report = retell_check(text, judge_client)
+                llm_trace.dump_trace(
+                    trace_dir / llm_trace.trace_filename(f"eval_judge{judge}", round_index=1)
+                    if trace_dir is not None
+                    else None,
+                    report.to_json(),
+                )
             rows.append({
                 "job_id": str(row["id"]),
                 "plan_id": str(row["id"]),
@@ -278,21 +341,101 @@ def _retell_plans(
     return rows
 
 
-def _sum_tokens(logs_dir: Path, job_id: str) -> int:
-    total = 0
-    if not logs_dir.is_dir():
-        return 0
-    for path in logs_dir.glob("*.json"):
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        trace = payload.get("trace") or {}
-        if str(trace.get("job_id") or "") != job_id:
-            continue
-        usage = trace.get("usage") or {}
-        total += int(usage.get("total_tokens") or 0)
-    return int(total)
+def _usage_summary(logs_dir: Path, job_id: str) -> dict[str, Any]:
+    """按 trace_id 去重累计用量；同一业务动作多次 dump 不重复计费。"""
+    by_trace: dict[str, dict[str, Any]] = {}
+    if logs_dir.is_dir():
+        for path in logs_dir.glob("*.json"):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            trace = payload.get("trace") or {}
+            if str(trace.get("job_id") or "") != job_id:
+                continue
+            key = str(trace.get("trace_id") or path.name)
+            usage = trace.get("usage") or {}
+            current = by_trace.get(key, {})
+            if int(usage.get("total_tokens") or 0) >= int(current.get("total_tokens") or 0):
+                by_trace[key] = usage
+    total = {
+        "prompt_tokens": sum(int(row.get("prompt_tokens") or 0) for row in by_trace.values()),
+        "completion_tokens": sum(int(row.get("completion_tokens") or 0) for row in by_trace.values()),
+        "total_tokens": sum(int(row.get("total_tokens") or 0) for row in by_trace.values()),
+        "estimated": any(bool(row.get("estimated")) for row in by_trace.values()),
+    }
+    return total
+
+
+def _cost_range(usage: dict[str, Any], model: str) -> dict[str, Any] | None:
+    """DeepSeek Flash 官方人民币价区间；缓存命中拆分未知，故给区间不编账单。"""
+    if model != "deepseek-flash":
+        return None
+    prompt = int(usage.get("prompt_tokens") or 0)
+    completion = int(usage.get("completion_tokens") or 0)
+    off_min = (prompt * 0.02 + completion * 4.0) / 1_000_000
+    off_max = (prompt * 1.0 + completion * 4.0) / 1_000_000
+    return {
+        "currency": "CNY",
+        "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+        "cache_hit_split": "unknown",
+        "off_peak": {"min_cny": round(off_min, 6), "max_cny": round(off_max, 6)},
+        "peak": {
+            "min_cny": round(off_min * 2, 6),
+            "max_cny": round(off_max * 2, 6),
+        },
+    }
+
+
+def _trace_quality_metrics(
+    logs_dir: Path, job_id: str, plan_count: int
+) -> dict[str, float]:
+    """从生产 trace 提取硬闸重试与复述重写触发；分母是本批方案数。"""
+    hard_retry: set[tuple[str, str, str]] = set()
+    rewrite: set[tuple[str, str, str]] = set()
+    if logs_dir.is_dir():
+        for path in logs_dir.glob("*.json"):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            trace = payload.get("trace") or {}
+            if str(trace.get("job_id") or "") != job_id:
+                continue
+            key = (
+                str(trace.get("mode") or ""),
+                str(trace.get("angle") or ""),
+                str(trace.get("variant_index") or ""),
+            )
+            for attempt in payload.get("attempts") or []:
+                if not isinstance(attempt, dict):
+                    continue
+                audit = attempt.get("audit") or {}
+                error = str(attempt.get("error") or "")
+                if audit.get("hard") or error.startswith("ValueError") or "硬规则" in error:
+                    hard_retry.add(key)
+            if trace.get("prompt_key") == "prompt.retell_system" and "_r2_" in path.name:
+                rewrite.add(key)
+    denominator = max(plan_count, 1)
+    return {
+        "trace_hard_retry_rate": round(len(hard_retry) / denominator, 4),
+        "rewrite_trigger_rate": round(len(rewrite) / denominator, 4),
+    }
+
+
+def _hard_violation_rate(rows: list[dict[str, Any]]) -> float:
+    if not rows:
+        return 0.0
+    violated = sum(
+        1
+        for row in rows
+        if any(
+            defect.get("severity") == "hard"
+            for defect in (row.get("defects") or [])
+            if isinstance(defect, dict)
+        )
+    )
+    return round(violated / len(rows), 4)
 
 
 def _prompt_hash(settings: dict[str, str]) -> str:
@@ -316,7 +459,12 @@ def _prompt_hash(settings: dict[str, str]) -> str:
 
 
 def _input_hash(
-    conn: sqlite3.Connection, project_id: str, modes: list[str], k: int, angles_path: Path
+    conn: sqlite3.Connection,
+    project_id: str,
+    modes: list[str],
+    k: int,
+    angles_path: Path,
+    episode_limit: int | None = None,
 ) -> str:
     """输入哈希：项目 + 模式/份数 + 集输入行（id/签名/分析时间）+ 冻结角度文件字节。
 
@@ -331,11 +479,17 @@ def _input_hash(
     digest.update(b"\x00")
     digest.update(str(k).encode("utf-8"))
     digest.update(b"\x00")
-    rows = conn.execute(
+    digest.update(str(episode_limit or 0).encode("utf-8"))
+    digest.update(b"\x00")
+    sql = (
         "SELECT id, source_signature, analyzed_at FROM episodes"
-        " WHERE project_id = ? ORDER BY episode_number",
-        (project_id,),
-    ).fetchall()
+        " WHERE project_id = ? AND status = 'done' ORDER BY episode_number"
+    )
+    params: tuple[Any, ...] = (project_id,)
+    if episode_limit is not None:
+        sql += " LIMIT ?"
+        params = (project_id, episode_limit)
+    rows = conn.execute(sql, params).fetchall()
     for row in rows:
         digest.update(
             f"{row['id']}@{row['source_signature'] or ''}@{row['analyzed_at'] or ''}".encode()
@@ -366,6 +520,17 @@ def _write_run_meta(
     judge1_total: int,
     strict_dual: int,
     angles_path: Path,
+    episode_limit: int | None = None,
+    usage: dict[str, Any] | None = None,
+    hard_violation_rate: float | None = None,
+    trace_hard_retry_rate: float | None = None,
+    rewrite_trigger_rate: float | None = None,
+    failure_stages: list[str] | None = None,
+    presentation_order: list[str] | None = None,
+    episode_numbers: list[int] | None = None,
+    cost: dict[str, Any] | None = None,
+    judge2_passed: int | None = None,
+    judge2_total: int | None = None,
 ) -> dict[str, Any]:
     """写 run.json（B1）：让任一批次都能回答四问——什么模型、什么 prompt、
     多少样本、花了多少；答不了的进 missing 显式列出，不假装记得。
@@ -384,7 +549,11 @@ def _write_run_meta(
     if total_tokens <= 0:
         missing.append("token 统计缺失（llm trace 无本 job 记录）")
     prompt_hash = _prompt_hash(settings)
-    input_hash = _input_hash(conn, project_id, modes, k, angles_path)
+    input_hash = _input_hash(conn, project_id, modes, k, angles_path, episode_limit)
+    if usage is not None:
+        total_tokens = int(usage.get("total_tokens") or total_tokens)
+    if cost is None:
+        cost = _cost_range(usage or {}, model)
     meta: dict[str, Any] = {
         "tier": tier,
         "job_id": job_id,
@@ -401,11 +570,22 @@ def _write_run_meta(
         "sample_size": plan_count,
         "total_tokens": total_tokens,
         "tokens_per_plan": total_tokens // max(plan_count, 1),
+        "usage": usage or {},
+        "cost": cost,
+        "hard_violation_rate": hard_violation_rate,
+        "trace_hard_retry_rate": trace_hard_retry_rate,
+        "rewrite_trigger_rate": rewrite_trigger_rate,
+        "failure_stages": failure_stages or [],
+        "presentation_order": presentation_order or [],
+        "episode_numbers": episode_numbers or [],
         "pass_at_1": {
             "judge1_passed": judge1_passed,
             "total": judge1_total,
             "rate": round(judge1_passed / max(judge1_total, 1), 4),
             "strict_dual": strict_dual if judges >= 2 else None,
+            "judge2_passed": judge2_passed or 0,
+            "judge2_total": judge2_total or 0,
+            "judge2_rate": round((judge2_passed or 0) / max(judge2_total or 0, 1), 4),
         },
         "missing": missing,
         "angles_file": angles_path.name,
@@ -441,7 +621,26 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
     settings = _build_settings(conn, project_id, data_dir)
     settings["_project_name"] = _project_name(conn, project_id)
-    episodes = _episode_inputs(conn, project_id)
+    if args.episode_limit is not None and args.episode_limit <= 0:
+        raise SystemExit("--episode-limit 必须为正整数")
+    episodes = _episode_inputs(conn, project_id, args.episode_limit)
+    if args.episode_limit is not None and len(episodes) < args.episode_limit:
+        raise SystemExit(
+            f"项目只有 {len(episodes)} 集 done，不足固定样本数 {args.episode_limit}"
+        )
+    logs_dir = data_dir / "logs" / "llm"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    if args.resume:
+        row = conn.execute(
+            "SELECT batch_id FROM narration_plans WHERE project_id = ?"
+            " AND batch_id IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+            (project_id,),
+        ).fetchone()
+        if row is None:
+            raise SystemExit("没有可续跑的评测批次")
+        job_id = str(row[0])
+    else:
+        job_id = f"eval-{time.time_ns()}"
 
     # 组跨集输入（项目名/题材/转写/风格指令）——选题与全链共用同一份
     import dramaclip.flows.narration as flows_narration
@@ -455,18 +654,34 @@ def _cmd_run(args: argparse.Namespace) -> int:
     )
     episode_inputs = flows_narration._inject_run_settings(ctx0, settings, episodes, modes)
 
-    settings["_frozen_briefs_json"] = json.dumps(
-        _select_and_freeze(
-            modes, k, settings, episode_inputs, out_dir,
-            Path(args.angles).resolve() if args.angles else out_dir / "angles.json",
-        ),
-        ensure_ascii=False,
-    )
+    with llm_trace.trace_context(stage="angles", job_id=job_id, project_id=project_id):
+        settings["_frozen_briefs_json"] = json.dumps(
+            _select_and_freeze(
+                modes, k, settings, episode_inputs, out_dir,
+                Path(args.angles).resolve() if args.angles else out_dir / "angles.json",
+                logs_dir,
+            ),
+            ensure_ascii=False,
+        )
 
-    job_id, rows = _run_batch(conn, project_id, modes, k, settings, data_dir)
+    job_id, rows, failure_stages = _run_batch(
+        conn, project_id, episodes, modes, k, settings, data_dir, job_id, args.resume
+    )
     plans = _plans_of(rows)
     print(f"批完成: job={job_id}，方案 {len(plans)} 条")
-    retell_rows = _retell_plans(plans, settings, args.judges, args.judge2_temp)
+    existing_retells: list[dict[str, Any]] = []
+    if args.resume and (out_dir / "retells.json").is_file():
+        existing_retells = json.loads((out_dir / "retells.json").read_text(encoding="utf-8"))
+    skip = {(str(row["plan_id"]), int(row["judge"])) for row in existing_retells}
+    retell_rows = existing_retells + _retell_plans(
+        plans,
+        settings,
+        args.judges,
+        args.judge2_temp,
+        job_id=job_id,
+        trace_dir=logs_dir,
+        skip=skip,
+    )
     (out_dir / "retells.json").write_text(
         json.dumps(retell_rows, ensure_ascii=False, indent=1), encoding="utf-8"
     )
@@ -474,7 +689,20 @@ def _cmd_run(args: argparse.Namespace) -> int:
     by_judge: dict[int, list[dict[str, Any]]] = {}
     for row in retell_rows:
         by_judge.setdefault(int(row["judge"]), []).append(row)
-    total_tokens = _sum_tokens(data_dir / "logs" / "llm", job_id)
+    usage = _usage_summary(logs_dir, job_id)
+    total_tokens = int(usage["total_tokens"])
+    quality = _trace_quality_metrics(logs_dir, job_id, len(plans))
+    model = str(settings.get("llm.model", "") or "")
+    cost = _cost_range(usage, model)
+    mode_order = {mode: index for index, mode in enumerate(modes)}
+    ordered_rows = sorted(
+        rows,
+        key=lambda row: (
+            mode_order.get(str(row.get("narration_mode")), len(mode_order)),
+            int(row.get("variant_index") or 0),
+            str(row.get("id")),
+        ),
+    )
     for judge, judge_rows in sorted(by_judge.items()):
         passed = sum(1 for r in judge_rows if r["passed"])
         conf = [r["confusions"] for r in judge_rows]
@@ -489,6 +717,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         strict = sum(1 for pid in first if first[pid] and second.get(pid))
         print(f"严格通过（双裁都过）: {strict}/{len(first)}")
     judge1_rows = by_judge.get(1, [])
+    judge2_rows = by_judge.get(2, [])
     meta = _write_run_meta(
         out_dir,
         conn=conn,
@@ -508,6 +737,17 @@ def _cmd_run(args: argparse.Namespace) -> int:
         judge1_total=len(judge1_rows),
         strict_dual=strict,
         angles_path=Path(args.angles).resolve() if args.angles else out_dir / "angles.json",
+        episode_limit=args.episode_limit,
+        usage=usage,
+        hard_violation_rate=_hard_violation_rate(rows),
+        trace_hard_retry_rate=quality["trace_hard_retry_rate"],
+        rewrite_trigger_rate=quality["rewrite_trigger_rate"],
+        failure_stages=failure_stages,
+        presentation_order=[str(row["id"]) for row in ordered_rows],
+        episode_numbers=[int(row["episode_number"]) for row in episodes],
+        cost=cost,
+        judge2_passed=sum(1 for row in judge2_rows if row["passed"]),
+        judge2_total=len(judge2_rows),
     )
     if meta["missing"]:
         print(f"run.json 缺项（不假装记得）: {'; '.join(meta['missing'])}")
@@ -532,6 +772,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--project", required=True)
     run.add_argument("--modes", required=True, help="逗号分隔，如 full_narration,cross_narration")
     run.add_argument("--k", type=int, default=3)
+    run.add_argument("--episode-limit", type=int, default=None, help="固定取前 N 集 done（R5-0 用 10）")
+    run.add_argument("--resume", action="store_true", help="复用同批已落库方案与已完成裁判，只补缺失项")
     run.add_argument("--out", required=True, help="产物目录（angles.json / retells.json）")
     run.add_argument("--angles", default=None, help="冻结角度文件；缺省用 <out>/angles.json")
     run.add_argument("--judges", type=int, default=2, help="复述裁判数（1=单裁，2=双裁）")

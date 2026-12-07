@@ -323,12 +323,25 @@ class UpdateTitlesResult(_WireModel):
     titles: list[TitleCandidateWire]
 
 
+class CtaOptionWire(_WireModel):
+    id: str
+    label: str
+
+
 class PublishPackResult(_WireModel):
     title: str
     caption: str | None = None
     tags: list[str]
+    cta_id: str | None
+    cta_line: str | None
+    cta_options: list[CtaOptionWire]
     platforms: dict[str, dict[str, Any]]
     checklist: list[dict[str, Any]] | None = None
+
+
+class SetCtaResult(_WireModel):
+    ok: bool
+    cta_id: str | None
 
 
 class LlmTraceItemWire(_WireModel):
@@ -462,6 +475,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "narration.generate_titles": TitlesResult,
     "narration.update_titles": UpdateTitlesResult,
     "narration.publish_pack": PublishPackResult,
+    "narration.set_cta": SetCtaResult,
     "narration.llm_traces": LlmTracesResult,
     "narration.plan_trace": PlanTraceResult,
     "project.delete": OkResult,

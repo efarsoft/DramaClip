@@ -225,6 +225,17 @@ def test_user_block_points_at_the_band_instead_of_canceling_it() -> None:
 
 
 
+def test_generation_prompt_prioritizes_scene_emotion_and_diversity() -> None:
+    system = _system_sent()
+    assert "冲突正在发生的现场瞬间" in system
+    assert "用环境、肢体体感、刺痛细节表现情绪" in system
+    assert "不得只调换原句顺序" in system
+    assert "人物要有当下欲望、顾虑或一丝矛盾" in system
+    assert "cta 必须承接本段情绪" in system
+    assert "明确导看动作" in system
+    assert "CTA 是否承接本段情绪" in system
+
+
 def test_default_system_carries_both_layers() -> None:
     system = _system_sent()
     assert "【解说基本功——写每一句时都成立】" in system, "缺基本功层"

@@ -1,0 +1,25 @@
+{
+  "schema_version": "dramaclip.quality-baseline.v1",
+  "fixture_sha256": "03633a383f223855962cf4090e4c78237a3b1b2013ec7f4038f6efdbff1cfe8f",
+  "metrics": {
+    "cer": 0.0668,
+    "word_boundary": {
+      "median_s": 0.28,
+      "p95_s": 1.27,
+      "max_s": 2.28,
+      "aligned": 351,
+      "dropped": 291
+    },
+    "selection": {
+      "recall@5": 1.0,
+      "hits": 8,
+      "gold_total": 8,
+      "predicted_used": 9,
+      "sample_recalls": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  }
+}

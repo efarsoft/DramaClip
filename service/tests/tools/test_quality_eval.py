@@ -179,8 +179,8 @@ def test_compute_metrics_self_aligned_golden_set(tmp_path: Path) -> None:
 
 
 # ── CLI 端到端：--check 门禁语义 ──
-def test_cli_check_self_aligned_golden_set_passes(tmp_path: Path) -> None:
-    """自对齐黄金集过 --check：全指标在阈内 → 退 0。"""
+def test_cli_check_self_aligned_golden_set_passes_with_baseline(tmp_path: Path) -> None:
+    """自对齐黄金集全指标在阈内且基线未漂移时，--check 退 0。"""
     (tmp_path / "transcript.json").write_text(
         '[{"episode":1,"start":0.0,"end":12.5,"text":"苏明月，贱婢配进苏府？"}]',
         encoding="utf-8",
@@ -189,7 +189,29 @@ def test_cli_check_self_aligned_golden_set_passes(tmp_path: Path) -> None:
         '{"output":{"segments":[{"episode":1,"start":0.0,"end":12.5,"text":"苏明月被斥贱婢"}]}}',
         encoding="utf-8",
     )
+    golden = qe.load_golden_set(tmp_path)
+    baseline = {
+        "schema_version": "dramaclip.quality-baseline.v1",
+        "fixture_sha256": golden["evidence"].get("fixture_sha256"),
+        "metrics": qe.compute_metrics(golden),
+    }
+    (tmp_path / "quality_baseline_v1.json").write_text(
+        json.dumps(baseline), encoding="utf-8"
+    )
     assert qe.run_cli(["--fixtures", str(tmp_path), "--check"]) == 0
+
+
+def test_cli_check_missing_baseline_fails_even_when_metrics_pass(tmp_path: Path) -> None:
+    """严格门不能只靠绝对指标通过：基线缺失时必须 fail，样本变化需显式重建基线。"""
+    (tmp_path / "transcript.json").write_text(
+        '[{"episode":1,"start":0.0,"end":12.5,"text":"苏明月，贱婢配进苏府？"}]',
+        encoding="utf-8",
+    )
+    (tmp_path / "script_run.json").write_text(
+        '{"output":{"segments":[{"episode":1,"start":0.0,"end":12.5,"text":"苏明月被斥贱婢"}]}}',
+        encoding="utf-8",
+    )
+    assert qe.run_cli(["--fixtures", str(tmp_path), "--check"]) == 1
 
 
 def test_cli_check_empty_fixtures_is_unknown_not_green(tmp_path: Path) -> None:
@@ -211,3 +233,129 @@ def test_cli_report_marks_algorithmic_fixture_not_real_model(
     assert report["evidence"]["self_aligned"] is True
     assert report["evidence"]["real_model"] is False
     assert "不构成真实模型质量通过" in report["evidence"]["note"]
+
+
+def _write_explicit_pack(root: Path) -> None:
+    pack = {
+        "schema_version": "dramaclip.quality-golden.v1",
+        "samples": [
+            {
+                "id": "s1",
+                "reference": {
+                    "text": "苏明月",
+                    "words": [
+                        {"text": "苏", "start": 0.0, "end": 0.2},
+                        {"text": "明", "start": 0.2, "end": 0.4},
+                        {"text": "月", "start": 0.4, "end": 0.6},
+                    ],
+                },
+                "prediction": {
+                    "text": "苏明日",
+                    "words": [
+                        {"text": "苏", "start": 0.1, "end": 0.3},
+                        {"text": "明", "start": 0.3, "end": 0.5},
+                        {"text": "日", "start": 0.5, "end": 0.7},
+                    ],
+                },
+                "selection_gold": [{"episode": "s1", "start": 0.0, "end": 1.0}],
+                "selection_pred": [{"episode": "s1", "start": 0.0, "end": 1.0}],
+            }
+        ],
+    }
+    (root / "quality_golden_v1.json").write_text(
+        json.dumps(pack, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def test_explicit_pack_is_not_self_aligned(tmp_path: Path) -> None:
+    _write_explicit_pack(tmp_path)
+    golden = qe.load_golden_set(tmp_path)
+    metrics = qe.compute_metrics(golden)
+    assert golden["evidence"]["kind"] == "frozen_real_sample"
+    assert golden["evidence"]["self_aligned"] is False
+    assert metrics["cer"] == 0.3333
+    assert metrics["word_boundary"] is not None
+    assert metrics["word_boundary"]["median_s"] == 0.1
+
+
+def test_word_boundary_matching_never_crosses_samples() -> None:
+    """两条样本各自错词时，不能把样本 A 的 gold 与样本 B 的 pred 拼起来对齐。"""
+    golden = {
+        "samples": [{"id": "s1"}, {"id": "s2"}],
+        "word_samples": [
+            {"gold": [{"text": "甲", "start": 0.0}], "pred": [{"text": "乙", "start": 0.0}]},
+            {"gold": [{"text": "乙", "start": 0.0}], "pred": [{"text": "甲", "start": 0.0}]},
+        ],
+    }
+    metrics = qe.compute_metrics(golden)
+    assert metrics["word_boundary"] is None
+
+
+def test_selection_recall_is_per_sample_not_global_top_k() -> None:
+    samples = []
+    for index in range(2):
+        samples.append(
+            {
+                "id": f"s{index}",
+                "reference": {"text": "甲", "words": []},
+                "prediction": {"text": "甲", "words": []},
+                "selection_gold": [{"episode": f"s{index}", "start": 0.0, "end": 1.0}],
+                "selection_pred": [
+                    {"episode": f"s{index}", "start": float(n), "end": float(n + 1)}
+                    for n in range(4)
+                ],
+            }
+        )
+    golden = {"samples": samples}
+    metrics = qe.compute_metrics(golden)
+    assert metrics["selection"] is not None
+    assert metrics["selection"]["recall@5"] == 1.0
+    assert metrics["selection"]["sample_recalls"] == [1.0, 1.0]
+
+
+def test_selection_recall_duplicate_predictions_cannot_exceed_one() -> None:
+    gold = [{"episode": "s1", "start": 0.0, "end": 1.0}]
+    predicted = [
+        {"episode": "s1", "start": 0.0, "end": 1.0},
+        {"episode": "s1", "start": 0.1, "end": 1.1},
+    ]
+    out = qe.selection_recall(gold, predicted, k=5)
+    assert out is not None
+    assert out["hits"] == 1
+    assert out["recall@5"] == 1.0
+
+
+def test_check_baseline_allows_red_absolute_baseline(tmp_path: Path, capsys) -> None:
+    _write_explicit_pack(tmp_path)
+    golden = qe.load_golden_set(tmp_path)
+    metrics = qe.compute_metrics(golden)
+    baseline = {
+        "schema_version": "dramaclip.quality-baseline.v1",
+        "fixture_sha256": golden["evidence"]["fixture_sha256"],
+        "metrics": metrics,
+    }
+    (tmp_path / "quality_baseline_v1.json").write_text(
+        json.dumps(baseline), encoding="utf-8"
+    )
+    assert qe.evaluate_drift(metrics)["all"] == "fail"
+    assert qe.run_cli(["--fixtures", str(tmp_path), "--check-baseline"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["drift"]["all"] == "fail"
+    assert report["baseline_drift"]["all"] == "pass"
+
+
+def test_baseline_drift_is_reported_and_can_fail(tmp_path: Path) -> None:
+    _write_explicit_pack(tmp_path)
+    baseline = {
+        "metrics": {
+            "cer": 0.0,
+            "word_boundary": {"median_s": 0.0, "p95_s": 0.0},
+            "selection": {"recall@5": 1.0},
+        }
+    }
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps(baseline), encoding="utf-8")
+    golden = qe.load_golden_set(tmp_path)
+    drift = qe.compare_to_baseline(qe.compute_metrics(golden), baseline["metrics"])
+    assert drift["cer"]["delta"] == 0.3333
+    assert drift["all"] == "fail"

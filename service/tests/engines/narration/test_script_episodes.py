@@ -287,16 +287,19 @@ class _SeqLLM:
 def test_audit_hard_reroll_carries_prompt_quotes() -> None:
     """硬规则未过 → 带 prompt 原句重掷；次稿过审即收（audit_hard 生效路径）。
 
-    首稿 hook 是「他竟然」式空泛悬念（STRUCT_HOOK_FACT 硬零容忍）；重掷问句必须
-    锚定该规则的 prompt 原句，而不是让模型猜哪条没过。soft 不拦：HOOK_ANCHOR
-    等软项只进 trace。
+    首稿正文带句中元叙述（FUND_NO_METANARRATIVE 硬规则）；重掷问句必须锚定
+    该规则的 prompt 原句。钩子空泛形态已按 D3 降为 soft，不再触发重掷。
     """
-    segments = [
+    bad_segments = [
+        {"episode": 1, "start": 1.0, "end": 10.0, "text": "他在镜头里转身"},
+        {"episode": 2, "start": 5.0, "end": 15.0, "text": "后续展开"},
+    ]
+    good_segments = [
         {"episode": 1, "start": 1.0, "end": 10.0, "text": "铺垫与反转"},
         {"episode": 2, "start": 5.0, "end": 15.0, "text": "后续展开"},
     ]
-    bad = {"hook": "他竟然做出了这个决定", "segments": segments, "cta": ""}
-    good = {"hook": "三千两黄金失踪那夜，账房死在了库房门口", "segments": segments, "cta": ""}
+    bad = {"hook": "三千两黄金失踪那夜，账房死在了库房门口", "segments": bad_segments, "cta": ""}
+    good = {"hook": "三千两黄金失踪那夜，账房死在了库房门口", "segments": good_segments, "cta": ""}
     fake = _SeqLLM([bad, good])
     script = scriptwriter.write_script_episodes(
         fake,
@@ -309,7 +312,7 @@ def test_audit_hard_reroll_carries_prompt_quotes() -> None:
     assert script.hook == good["hook"], "次稿过审即收"
     assert len(fake.prompts) == 2, "重掷恰好一次，不做无谓的第三次尝试"
     assert "上一稿违反了这些硬规则" in fake.prompts[1], "重掷问句点名违规"
-    assert "禁「他竟然…」式空泛悬念" in fake.prompts[1], "注入的是 prompt 原句（规则锚定）"
+    assert "禁元叙述" in fake.prompts[1], "注入的是 prompt 原句（规则锚定）"
 
 
 def test_sanitize_keeps_model_narrative_order_across_episodes() -> None:

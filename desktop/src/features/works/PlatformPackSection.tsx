@@ -45,6 +45,35 @@ async function recropCovers(
   }
 }
 
+function CtaSelect({
+  planId,
+  pack,
+  onChanged,
+}: {
+  planId: string;
+  pack: PlatformPack | null;
+  onChanged: () => void;
+}): ReactElement {
+  const { message } = AntdApp.useApp();
+  return (
+    <Select
+      size="small"
+      value={pack?.cta_id ?? ''}
+      options={[
+        { value: '', label: '无话术' },
+        ...(pack?.cta_options ?? []).map((option) => ({ value: option.id, label: option.label })),
+      ]}
+      onChange={(value) => {
+        void titlesApi
+          .setCta(planId, value === '' ? null : value)
+          .then(onChanged)
+          .catch((error: unknown) => { message.error(errorText(error, '话术保存失败')); });
+      }}
+      style={{ width: 200 }}
+    />
+  );
+}
+
 export function PlatformPackSection({
   planId,
   exportId,
@@ -98,6 +127,11 @@ export function PlatformPackSection({
       title="逐平台发布包"
       extra={
         <span style={{ display: 'flex', gap: tokens.spaceSm }}>
+          <CtaSelect
+            planId={planId}
+            pack={pack}
+            onChanged={() => { setRetryTick((tick) => tick + 1); }}
+          />
           <Select
             size="small"
             value={platform}

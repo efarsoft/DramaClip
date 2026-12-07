@@ -40,6 +40,7 @@ _ERR_VARIANTS_OUT_OF_RANGE = -32303
 _ERR_PLAN_NOT_FOUND = -32304
 _ERR_LLM = -32305
 _ERR_TASK_UNSUPPORTED = -32306
+_ERR_CTA_INVALID = -32307
 _ERR_PLAN_NOT_RENDERABLE = -32407
 
 # 界面 K 选择器的上限。再往上选题 prompt 会退化成让模型凑数，
@@ -63,6 +64,7 @@ def register(router: Router, context: AppContext) -> None:
     router.register("narration.generate_titles", lambda params: generate_titles(context, params))
     router.register("narration.update_titles", lambda params: update_titles(context, params))
     router.register("narration.publish_pack", lambda params: publish_pack(context, params))
+    router.register("narration.set_cta", lambda params: set_cta(context, params))
 
 
 def list_plans(context: AppContext, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -104,6 +106,7 @@ def _annotate_gate(row: dict[str, Any]) -> dict[str, Any]:
 def generate_titles(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     """LLM 生成候选标题并落库（导出时自动补；也可手动再生成）。"""
     from dramaclip.engines.narration import titles as titles_engine
+    from dramaclip.engines.vision.runtime import hook_label
 
     plan_id = str(params.get("plan_id", ""))
     row = plans_repo.get(context.conn, plan_id)
@@ -154,7 +157,7 @@ def generate_titles(context: AppContext, params: dict[str, Any]) -> dict[str, An
                 if str(frame.get(k) or "").strip()
             )
             if w > 0 and desc:
-                scored.append((w, desc))
+                scored.append((w, desc + hook_label(frame)))
     scored.sort(key=lambda pair: (-pair[0], pair[1]))
     visual_hooks = [f"{desc}" for _w, desc in scored[:5]]
     # 逐窗台词摘录：每窗切本窗内台词（截 120 字防 prompt 膨胀），cap 12 窗
@@ -203,7 +206,12 @@ def generate_titles(context: AppContext, params: dict[str, Any]) -> dict[str, An
         context.conn,
         plan_id,
         json.dumps(
-            {"caption": result["caption"], "tags": result["tags"]}, ensure_ascii=False
+            {
+                "caption": result["caption"],
+                "tags": result["tags"],
+                "cta_id": (row.get("publish_meta") or {}).get("cta_id"),
+            },
+            ensure_ascii=False,
         ),
     )
     return {
@@ -227,7 +235,10 @@ def publish_pack(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         raise RpcDomainError(_ERR_PLAN_NOT_FOUND, f"编排方案不存在: {plan_id}")
     meta = row.get("publish_meta") or {}
     pack = pack_engine.build_pack(
-        row.get("titles") or [], meta.get("caption"), meta.get("tags") or []
+        row.get("titles") or [],
+        meta.get("caption"),
+        meta.get("tags") or [],
+        meta.get("cta_id"),
     )
     project_row = projects_repo.get(context.conn, str(row["project_id"]))
     drama_name = str(project_row["name"]) if project_row is not None else ""
@@ -238,6 +249,27 @@ def publish_pack(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         drama_name_layer_enabled=config.get_bool(settings, "export.drama_name_layer"),
     )
     return {**pack, "checklist": checklist}
+
+
+def set_cta(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """话术选择：用户显式自选，合并写 publish_meta，不覆盖标题物料。"""
+    from dramaclip.engines.narration import publish_pack as pack_engine
+
+    plan_id = str(params.get("plan_id", ""))
+    row = plans_repo.get(context.conn, plan_id)
+    if row is None:
+        raise RpcDomainError(_ERR_PLAN_NOT_FOUND, f"编排方案不存在: {plan_id}")
+    raw = params.get("cta_id")
+    cta_id = None if raw in (None, "") else str(raw)
+    if cta_id is not None and cta_id not in pack_engine.CTA_VARIANTS:
+        raise RpcDomainError(
+            _ERR_CTA_INVALID,
+            f"cta_id 必须是 {'/'.join(pack_engine.CTA_VARIANTS)} 之一或 null",
+        )
+    meta = dict(row.get("publish_meta") or {})
+    meta["cta_id"] = cta_id
+    plans_repo.set_publish_meta(context.conn, plan_id, json.dumps(meta, ensure_ascii=False))
+    return {"ok": True, "cta_id": cta_id}
 
 
 def update_titles(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:

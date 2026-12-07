@@ -19,32 +19,20 @@ from dramaclip.engines.narration.models import (
     TimelineSegment,
 )
 from dramaclip.engines.narration.prompt_rules import assemble as _assemble_rules
-from dramaclip.engines.narration.prompt_rules import render_quote as _render_quote
 from dramaclip.engines.narration.text_repair import repair_narration
 from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable, client_for
 
 logger = logging.getLogger(__name__)
 
 COPY_LLM_TIMEOUT_S = 240.0  # 与编剧同量级：多槽位成稿实测可达 100s+
-_MAX_LINE_CHARS = 60
-# 超短的全部文案就一两条：60 字/段的分段阅读规则套在它身上会逼出 6 秒残件
-# （首版实测）——时长让位（业主裁决 2026-09-29），字数由内容讲完为止决定。
-_ULTRA_SHORT_LINE_CHARS = 240
-_OVERSIZE_TOLERANCE = 1.2  # 容忍 20% 溢出，再长即判不合格重问
 _ATTEMPTS = 2
 # 端点停顿窗口常在分钟级（2026-10-06 真机：连续两波 >240s 的字节间停顿整条报废）：
 # 网络类失败退避后再试，别背靠背撞同一堵墙。格式类失败（模型手滑）不退避。
 _COPY_RETRY_BACKOFF_S = (15.0, 30.0)
 
 
-def _line_cap_of(mode: str) -> int:
-    return _ULTRA_SHORT_LINE_CHARS if mode == "ultra_short_hook" else _MAX_LINE_CHARS
-
-
-# 注册表/可编辑 UI 的缺省文本（通用 60 字档）。运行时按模式组装见 _structure_prompt——
-# 超短不设 60 字帽（时长让位），但可编辑覆盖仍按单键单默认文本管理。
-# 旧 _STRUCTURE_PROMPT 常量已移除：运行期用 _structure_prompt(mode)，
-# 缺省见 _COPY_STRUCTURE_DEFAULT。
+# 注册表/可编辑 UI 的缺省文本。运行时按模式组装见 _structure_prompt；
+# 旧 _STRUCTURE_PROMPT 常量已移除，缺省见 _COPY_STRUCTURE_DEFAULT。
 
 
 
@@ -75,19 +63,21 @@ def _structure_prompt(mode: str, *, partial: bool = False) -> str:
         "不要其他文字。\n"
         "【硬约束（代码校验，违反即重写）】\n"
         "- " + cover + "\n"
-        # 行帽句走注册表模板（5.1）：与 copy_audit 的审查引用同源，措辞漂移不再静默
-        + "- "
-        + _render_quote("copy_line_cap", cap=str(_line_cap_of(mode)))
-        + "\n- {slot_contract}\n"
+        "- {slot_contract}\n"
         # 编造禁令/条尾半句钩/「念着拗口」三簇已由基本功层（FUND_BASE
         # 纪律 + SLOT 手艺卡）逐字承担——同一指令在一份 system 里出现
         # 两三遍不提高遵从率，只摊薄其它规则的注意力（2026-11-04 审查 #8）。
         "【软约束（评分扣分）】\n"
+        "- 篇幅由内容决定，不设字数上限；画面空隙较短时优先简洁，"
+        "但不要为压时长删掉关键事实，最终由 TTS 实测时长与布局重排决定。\n"
         "- {no_same_ending_adjacent}；\n"
         "- {core_motif_cap}\n"
         "【交稿前自检】\n"
         "- " + self_check + "\n"
-        "- 每条念一遍，拗口、书面腔、总结腔的句子重写。"
+        "- 每条念一遍，拗口、书面腔、总结腔的句子重写。\n"
+        "- 每条是不是完整口播句？有没有四字标签、半截残句或只交事件摘要？\n"
+        "- 有没有现场细节或人物反应？与相邻槽是否只是换序复述同一事实？\n"
+        "- 收尾是否承接本段情绪，而不是固定 CTA 模板？"
     )
 
 
@@ -100,23 +90,13 @@ def system_prompt(
     """真正发出去的 system：结构指令 + 与编剧共用的那一层基本功。
 
     基本功层必须在调用时拼：导入期拼死等于让「基本功」那张卡对填词不起作用。
-    结构指令按模式组装（行长上限随模式走），缺省走通用 60 字档。
+    结构指令按模式组装，不设字数上限；篇幅最终由 TTS 实测时长与布局决定。
     ``partial``：局部重写只要求目标槽，不把全稿再生成一遍。
     """
     overrides = llm_prompts.overrides_from(settings)
     structure = overrides.get("prompt.copywriter_system") or _structure_prompt(
         mode, partial=partial
     )
-    if overrides.get("prompt.copywriter_system") and mode:
-        # 覆盖文本是 60 字档缺省的快照：编辑过的 system 不再随模式重拼，超短
-        # 的 240 字帽会静默失效（6 秒残件教训倒放）——覆盖之上补一行模式帽并
-        # 声明优先级，覆盖自由度与模式安全两全（2026-11-04 审查 #6）。
-        structure = (
-            structure
-            + "\n（当前模式 "
-            + mode
-            + f"：每条不超过 {_line_cap_of(mode)} 字——若与上文行帽冲突，以本行为准。）"
-        )
     if overrides.get("prompt.copywriter_system") and partial:
         structure = (
             structure
@@ -151,11 +131,6 @@ def _slot_block(
             # 一个 uuid，运维看不出是哪一条片的哪一段。
             raise ValueError(f"槽位 {text.id}：{exc}") from exc
         target = target_ids is None or text.id in target_ids
-        budget_note = (
-            f"｜本槽硬上限 {text.char_budget} 字，写超整条作废"
-            if text.char_budget is not None
-            else ""
-        )
         if target_ids is not None and not target:
             lines.append(
                 f"[{text.id}] 角色：{text.role or '未标注'}｜已完成文案（上下文，不要重写）："
@@ -164,9 +139,9 @@ def _slot_block(
             continue
         marker = "重写本槽｜" if target_ids is not None else ""
         head = (
-            f"[{text.id}] {marker}角色：{text.role}｜要做的事：{text.brief}{budget_note}"
+            f"[{text.id}] {marker}角色：{text.role}｜要做的事：{text.brief}"
             if text.role
-            else f"[{text.id}] 要做的事：{text.brief}{budget_note}"
+            else f"[{text.id}] 要做的事：{text.brief}"
         )
         lines.append(head + (f"｜本槽事实：{text.fact}" if text.fact else ""))
         lines.append(f"  取材：{label}，画面区间：{segment.start:.1f}-{segment.end:.1f}s")
@@ -209,14 +184,12 @@ def _slot_block(
 def _sanitize(
     raw: Any,
     texts: list[NarrationText],
-    limit: int,
     target_ids: set[str] | None = None,
 ) -> dict[str, str]:
-    """按 id 取用，绝不按位置推断；漏答、空答、超长都算没答，交由调用方重试或抛。
+    """按 id 取用，绝不按位置推断；漏答、空答、元叙述、整句复读都算没答。
 
-    超长判据逐槽取 min(全局帽, 槽位 char_budget)：cross 桥段的空隙预算由编排层
-    算好挂槽上（brief 是劝，char_budget 是闸）——全局帽放行的 60 字在 5s 空隙里
-    出不了片，写超要在填词期就重试，不能拖到合成期才判死整条方案。
+    篇幅不设硬闸：文案是否放得下由 TTS 实测时长与布局重排决定，不能在这里
+    因为字数把整条方案判死。
 
     ``target_ids`` 给定时只验收这些槽（局部重写），上下文槽的旧文案不参与缺槽判。
     """
@@ -236,10 +209,6 @@ def _sanitize(
         value = repair_narration(str(item.get("text", "")).strip())
         if key not in wanted or value == "":
             continue
-        budget = wanted[key].char_budget
-        slot_limit = min(limit, budget) if budget is not None else limit
-        if len(value) > slot_limit:
-            raise ValueError(f"槽位 {key} 文案 {len(value)} 字，超过上限 {slot_limit} 字")
         got[key] = value
     missing = [text.id for text in wanted.values() if text.id not in got]
     if missing:
@@ -349,7 +318,7 @@ def build_copy_request(
 
 
 def _attach_copy_defects(plan: PlanData) -> PlanData:
-    """终稿逐槽审查快照（A1）：槽位覆盖/行长/元叙述一次算清，随方案落库。"""
+    """终稿逐槽审查快照（A1）：槽位覆盖/元叙述一次算清，随方案落库。"""
     from dramaclip.engines.narration.copy_audit import review_copy  # noqa: PLC0415
 
     times = {seg.narration_id: seg for seg in plan.timeline if seg.narration_id}
@@ -401,9 +370,6 @@ def write_plan_copy(
     project_name = str(settings.get("_project_name") or "").strip()
     if not project_name:
         raise ValueError("缺少项目名：编剧需要剧名作为称谓")
-    # 行长上限按模式：超短的全部文案就这一两条，60 字/段的分段阅读规则套在它身上
-    # 会逼出 6 秒残件（首版实测）——给它 4 倍空间，密度由 brief 的效果要求保证。
-    line_cap = _line_cap_of(plan.mode)
     system, user_prompt = build_copy_request(
         plan,
         material,
@@ -420,12 +386,7 @@ def write_plan_copy(
         try:
             set_prompt_key("prompt.copywriter_system")
             raw = llm.chat_json(system, round_prompt, temperature=0.75)
-            filled = _sanitize(
-                raw,
-                plan.narration_texts,
-                int(line_cap * _OVERSIZE_TOLERANCE),
-                target_set,
-            )
+            filled = _sanitize(raw, plan.narration_texts, target_set)
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
             attempts.append({"error": f"{type(exc).__name__}: {exc}"})
             if isinstance(exc, LlmUnavailable) and round_index < _ATTEMPTS - 1:
@@ -438,13 +399,12 @@ def write_plan_copy(
                 time.sleep(delay)
             elif isinstance(exc, ValueError) and round_index < _ATTEMPTS - 1:
                 # 违例反馈注入（编剧链 _FORMAT_REINFORCEMENT 同款纪律）：原样
-                # 重发同一 prompt 等于期待模型原样再犯——超长/漏槽/元叙述这些
+                # 重发同一 prompt 等于期待模型原样再犯——漏槽/元叙述/复读这些
                 # _sanitize 硬闸的具体违例必须喂回去，第二轮才有得改。
                 round_prompt = user_prompt + (
                     f"\n\n【上一稿被判无效，原因】{exc}\n"
-                    "这一稿必须避开该问题：超长的槽位删到字数上限内、漏掉的槽位"
-                    "补齐、元叙述词（镜头/画面/素材类）换成故事内的表述；"
-                    "按原要求完整输出全部槽位。"
+                    "这一稿必须避开该问题：漏掉的槽位补齐、元叙述词（镜头/画面/素材类）"
+                    "换成故事内的表述、整句复读换角度；按原要求完整输出全部槽位。"
                 )
             continue
         attempts.append({"raw": raw, "accepted": True})
@@ -498,21 +458,11 @@ def _repair_closing(
     original = filled[closing_id]
     if not conversion.cta_missing(original):
         return filled, None
-    # 单句定向任务不背整套成稿 system（结构指令+FUND 全卡稀释焦点也费 token）；
-    # 行帽取该槽 char_budget（收尾 brief 常为 15 字档），不再用全局 60 字帽
-    # ——修复产物比 brief 允许的长 4 倍就失去了修复意义（2026-11-04 审查 #7）。
-    closing_text = next(
-        (item for item in plan.narration_texts if item.id == closing_id), None
-    )
-    budget = (
-        int(closing_text.char_budget)
-        if closing_text is not None and closing_text.char_budget
-        else 15
-    )
+    # 单句定向任务不背整套成稿 system（结构指令+FUND 全卡稀释焦点也费 token）。
     prompt = (
         f"你写的收尾文案缺「指向看全集」的转化引导。原稿：{original}\n"
-        f"重写这一句：保留悬念缺口与既有的冲突信息，结尾必须包含「全集」或「点进去」"
-        f"字样（如「想看这笔账怎么算清，点击左下角看全集」）；不超过 {budget} 字；"
+        "重写这一句：保留悬念缺口与既有的冲突信息，结尾必须包含「全集」或「点进去」"
+        "字样（如「想看这笔账怎么算清，点击左下角看全集」）；篇幅由内容决定，不设字数上限；"
         "禁「关注/点赞/二维码」；不得编造转写外情节。"
         '只输出 JSON：{"text": "重写后的收尾"}'
     )
@@ -527,8 +477,7 @@ def _repair_closing(
             return filled, {"closing_repair_failed": original}
     except (LlmUnavailable, ValueError, TypeError, KeyError):
         return filled, {"closing_repair_failed": original}
-    oversize_cap = int(budget * _OVERSIZE_TOLERANCE)
-    if text and len(text) <= oversize_cap and not conversion.cta_missing(text):
+    if text and not conversion.cta_missing(text):
         return {**filled, closing_id: text}, {
             "closing_repair": {"original": original, "repaired": text}
         }

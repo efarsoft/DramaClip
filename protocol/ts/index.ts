@@ -284,6 +284,12 @@ export interface TitleCandidate {
 export interface PublishMeta {
   readonly caption: string | null;
   readonly tags: string[];
+  readonly cta_id?: string | null;
+}
+
+export interface SetCtaResult {
+  readonly ok: boolean;
+  readonly cta_id: string | null;
 }
 
 /** 平台 UI 安全区遮罩（subtitle.safe_zone）：比例相对 reference 画布，推断值待真机校验。 */
@@ -316,6 +322,9 @@ export interface PlatformPack {
   readonly title: string;
   readonly caption: string | null;
   readonly tags: string[];
+  readonly cta_id: string | null;
+  readonly cta_line: string | null;
+  readonly cta_options: readonly { readonly id: string; readonly label: string }[];
   readonly platforms: Record<string, PlatformPackEntry>;
   /** 发布前自查五动作（服务端必带；授权/挂载/标题封面恒 satisfied=false，剧名层/话题组依配置如实判）。 */
   readonly checklist: readonly ChecklistItem[];
@@ -1249,6 +1258,7 @@ export const METHOD_NAMES = [
   'narration.generate_titles',
   'narration.update_titles',
   'narration.publish_pack',
+  'narration.set_cta',
   'export.get',
   'jobs.list',
   'jobs.get',

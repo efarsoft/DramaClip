@@ -31,6 +31,7 @@ from dramaclip.engines.llm_trace import dump_trace, set_prompt_key
 from dramaclip.engines.narration import audit as narration_audit
 from dramaclip.engines.narration import diversity, variant_scoring
 from dramaclip.engines.narration.findings import Finding
+from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
 from dramaclip.engines.narration.retell import retell_check
 from dramaclip.engines.narration.scriptwriter import (
     FUNDAMENTALS,
@@ -102,6 +103,7 @@ def _flow_system() -> str:
         "不需要管画面窗口，画面落点由后置工序按你的台词引用自动对齐。只管把故事"
         "讲得抓人。\n"
         + FUNDAMENTALS
+        + "\n【CTA】" + RULE_TEXTS["cta_three_part"] + "\n"
         + "\n【开场：四种形态里挑最贴这部题材的一种】\n"
         "无论选哪种，第一句都必须落在具体事实或具体处境上（身份/生死/数字/当众打脸），"
         "禁「他竟然…」式空钩。\n"

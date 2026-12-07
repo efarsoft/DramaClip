@@ -148,6 +148,9 @@ def parse_descriptions(
         except (KeyError, TypeError, ValueError):
             watch = 5
         watch = max(1, min(10, watch))
+        strategy = str(item.get("hook_strategy") or "无").strip()
+        if strategy not in ("视觉悖论", "身份快照"):
+            strategy = "无"
         frames.append({
             "t": round((offset + index - 0.5) * step, 2),
             "shot": str(item.get("shot", "")),
@@ -156,8 +159,15 @@ def parse_descriptions(
             "action": str(item.get("action", "")),
             "mood": str(item.get("mood", "")),
             "watch_score": watch,
+            "hook_strategy": strategy,
         })
     return frames
+
+
+def hook_label(frame: dict[str, Any]) -> str:
+    """标题 visual_hooks 行的策略后缀：命中两策略才标注，无则空串。"""
+    strategy = str(frame.get("hook_strategy") or "")
+    return f"（{strategy}）" if strategy in ("视觉悖论", "身份快照") else ""
 
 
 def _prompt_for(count: int) -> str:
@@ -165,10 +175,13 @@ def _prompt_for(count: int) -> str:
         f"上面按顺序给了 {count} 张独立的剧照（第 1~{count} 张，来自同一部剧的不同时刻）。"
         "请对每张图分别输出一行 JSON：",
         '{"index": 1, "shot": "景别", "scene": "场景", "people": "人物外观",'
-        ' "action": "动作", "mood": "情绪", "watch_score": 7},'
+        ' "action": "动作", "mood": "情绪", "watch_score": 7, "hook_strategy": "无"},'
         ' 其中 watch_score 是这张图作为短视频封面的视觉冲击力评分（1~10 整数）：'
         '10=极具张力（激烈动作/极端表情/强反差构图），1=平淡（站桩/过场/空景）；'
-        '按画面本身的动作幅度与情绪浓度打分，不受台词影响。',
+        '按画面本身的动作幅度与情绪浓度打分，不受台词影响。'
+        'hook_strategy 是开场钩子策略标签，三选一：'
+        '"视觉悖论"=画面元素与常识/身份强烈反差（如盛装配狼狈、豪车配工装）；'
+        '"身份快照"=一眼读懂人物身份与处境的关系构图；"无"=不构成开场钩子。',
         f"要求：每张图单独观察、分别描述，{count} 张内容必须互不相同；",
         "只描述画面本身，图中出现的任何文字（底部烧录字幕、角落人名字条、书法题字）"
         "都是视频叠加物，不是画面内容，禁止写进任何字段；",

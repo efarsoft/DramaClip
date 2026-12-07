@@ -77,6 +77,10 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
 白名单方法（`_PRODUCTION_CHAIN_METHODS`）限制网关只透传读/提交面，不代理
 `settings.update`/`system.shutdown` 等改全局状态的端点。
 
+素材与数据边界：网关不上传、不复制、不接管源视频；分析/规划/出片只读取当前项目已导入
+的集与本地数据目录。云端 ASR/LLM/TTS 是否外发取决于用户已配置的引擎。出片可能因
+AIGC 信息、配音参考、磁盘或媒体文件缺失而拒绝/失败，必须以 job/export 终态为准。
+
 ### POST /tools/produce_chain
 
 生产链一条龙：`analysis.start` → 等待分析终态 → `narration.plan_variants` → 等待规划终态。
@@ -101,6 +105,26 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
   "hint": "分析与规划均已到终态；本端点未执行 export.submit。需要成片时，先用 narration.list_plans 取 plan_id，再单独调用 export.submit。"
 }
 ```
+
+### POST /tools/list_plans
+
+取项目方案列表，供无人值守脚本选择 `plan_id`。请求体
+`{"project_id": "p1", "batch_id": "b1"}`（`batch_id` 可省略），响应原样保留
+`narration.list_plans` 的 JSON 数组形状，不包第二层对象。
+
+### POST /tools/export_submit
+
+按 `plan_id` 提交出片，复用 `export.submit` 的方案校验、去重、拒绝原因与执行池。
+请求体：
+
+```json
+{"plan_ids": ["plan_1", "plan_2"]}
+```
+
+响应即 `export.submit` 结果：`{"exports": [{"plan_id": "...", "export_id": "...",
+"job_id": "..."}], "rejected": [{"plan_id": "...", "reason": "..."}]}`。
+提交后使用 `/tools/job_status` 或 `/tools/export_status` 轮询；端点不承诺渲染成功，
+终态与自检以 job/export 记录为准。
 
 ### POST /tools/job_status
 

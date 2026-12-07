@@ -100,6 +100,22 @@ def test_prompt_carries_behavior_anchors_for_every_dim(monkeypatch) -> None:
     assert "suggestion" in system and "index" in system, "输出契约没写进 prompt"
 
 
+def test_cta_anchor_mentions_share_worthiness() -> None:
+    prompt = variant_scoring._SYSTEM_PROMPT
+    assert "转发语" in prompt and "名场面共鸣" in prompt
+
+
+def test_six_dimensions_and_weights_frozen() -> None:
+    assert variant_scoring.WEIGHTS == {
+        "hook_power": 0.25,
+        "rhythm": 0.12,
+        "emotion_curve": 0.12,
+        "conflict_clarity": 0.16,
+        "cta_pull": 0.25,
+        "visual_potential": 0.10,
+    }, "先数据验证再决定是否独立成维——本批不动六维结构"
+
+
 def test_prompt_registered_for_editing(monkeypatch) -> None:
     """与 titles/angles 同形：默认值在引擎模块，settings 可覆盖。"""
     assert "prompt.variant_scoring_system" in llm_prompts.SPEC_BY_KEY

@@ -89,6 +89,11 @@
             "type": "string"
           },
           "description": "话题标签（不带 # 号）：题材情绪标签配高流量行为标签"
+        },
+        "cta_id": {
+          "type": ["string", "null"],
+          "enum": ["iaa_free", "paid_suspense", null],
+          "description": "用户显式自选的发布话术；缺省/null=无话术"
         }
       }
     },
@@ -436,6 +441,26 @@
       }
     },
     {
+      "name": "narration.set_cta",
+      "summary": "发布话术自选（IAA 免费看全集/充值解锁悬念）：静态库，默认无；合并写 publish_meta",
+      "params": {
+        "type": "object",
+        "required": ["plan_id", "cta_id"],
+        "properties": {
+          "plan_id": { "type": "string" },
+          "cta_id": { "type": ["string", "null"], "enum": ["iaa_free", "paid_suspense", null] }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok", "cta_id"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "cta_id": { "type": ["string", "null"], "enum": ["iaa_free", "paid_suspense", null] }
+        }
+      }
+    },
+    {
       "name": "narration.publish_pack",
       "summary": "逐平台发布包（只读）：标题/文案/标签与详情页同一份库快照，画幅/字数适配与实测话题注入在服务端",
       "params": {
@@ -445,11 +470,25 @@
       },
       "result": {
         "type": "object",
-        "required": ["title", "caption", "tags", "platforms"],
+        "required": ["title", "caption", "tags", "cta_id", "cta_line", "cta_options", "platforms"],
         "properties": {
           "title": { "type": "string", "description": "选用标题（无选用取第一条）" },
           "caption": { "type": ["string", "null"] },
           "tags": { "type": "array", "items": { "type": "string" }, "description": "注入实测高频话题后的标签（不带 # 号）" },
+          "cta_id": { "type": ["string", "null"], "enum": ["iaa_free", "paid_suspense", null] },
+          "cta_line": { "type": ["string", "null"], "description": "当前话术正文；无话术为 null" },
+          "cta_options": {
+            "type": "array",
+            "description": "静态话术选项（id/label），默认无话术由前端补空选项",
+            "items": {
+              "type": "object",
+              "required": ["id", "label"],
+              "properties": {
+                "id": { "type": "string", "enum": ["iaa_free", "paid_suspense"] },
+                "label": { "type": "string" }
+              }
+            }
+          },
           "platforms": {
             "type": "object",
             "description": "平台名 → 逐平台条目",

@@ -22,12 +22,7 @@ from dramaclip.engines.narration import (
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
 from dramaclip.engines.narration.conversion import structural_defects
 from dramaclip.engines.narration.eta import EtaTracker, with_eta
-from dramaclip.engines.narration.layout import (
-    _assert_within_source,
-    _layout_cross,
-    _layout_ultra_short,
-    _patch_timeline,
-)
+from dramaclip.engines.narration.layout import _assert_within_source
 from dramaclip.engines.narration.models import (
     PAUSE_BREATH_MIN_GAP_S,
     PAUSE_BREATH_S,
@@ -37,6 +32,7 @@ from dramaclip.engines.narration.models import (
     StrategySpec,
     TimelineSegment,
 )
+from dramaclip.engines.narration.scene_selection import layout_after_tts
 from dramaclip.engines.narration.scriptwriter import Script, estimate_duration
 from dramaclip.engines.narration.story_contract import bind_contract
 from dramaclip.engines.narration.synthesis import (
@@ -103,6 +99,8 @@ def build_plan(
                 "style_seed": style_seed.label_of(settings),
             }
         )
+        if plan.mode == "cross_narration":
+            plan = modes_w5.refresh_cross_candidates(plan, source_durations)
         return bind_contract(apply_transitions(plan))
 
     if mode == "raw_clip":
@@ -110,7 +108,7 @@ def build_plan(
     if mode == "intro_narration":
         return _finish(modes.build_intro(scenes, strategy, material))
     if mode == "cross_narration":
-        return _finish(modes_w5.build_cross(scenes, strategy, material))
+        return _finish(modes_w5.build_cross(scenes, strategy, material, source_durations))
     if mode == "ultra_short_hook":
         return _finish(
             modes_w5.build_ultra_short(scenes, strategy, material, source_durations)
@@ -120,7 +118,7 @@ def build_plan(
             "剧情解说为剧本驱动，不经规则编排（走 script_driver.script_dialogue_plan）"
         )
     if mode == "full_narration":
-        return _finish(modes_w8.build_full(scenes, strategy, spine))
+        return _finish(modes_w8.build_full(scenes, strategy, spine, source_durations))
     if mode == "subtitle_flow":
         return _finish(
             modes_w9.build_subtitle_flow(scenes, material, strategy, golden_lines)
@@ -697,18 +695,9 @@ def synthesize_narration_texts(
     fit_stats = {"rewritten": 0, "accepted": 0, "rejected_same": 0, "rejected_long": 0,
                  "resynth_fail": 0, "rounds": 0}
     for attempt in range(3):
-        if plan.mode == "ultra_short_hook" and plan.scene_pool:
-            timeline = _layout_ultra_short(plan, voiced, source_durations, log)
-            unplaced = []
-            break
-        if plan.mode == "cross_narration":
-            timeline, unplaced = _layout_cross(
-                plan, voiced, source_durations, log, scene_cuts, dialogue_spans
-            )
-        else:
-            timeline, unplaced = _patch_timeline(
-                plan, voiced, source_durations, scene_cuts, dialogue_spans
-            )
+        timeline, unplaced = layout_after_tts(
+            plan, voiced, source_durations, log, scene_cuts, dialogue_spans
+        )
         if not unplaced or rewrite_for_fit is None or attempt >= 2:
             break
         for entry in unplaced:

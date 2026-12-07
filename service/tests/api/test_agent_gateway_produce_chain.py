@@ -35,6 +35,34 @@ class _FakeRouter:
             result = {"job_id": "j_analysis"}
         elif request.method == "narration.plan_variants":
             result = {"job_id": "j_plan", "k": int(request.params.get("k") or 1)}
+        elif request.method == "narration.list_plans":
+            result = [
+                {
+                    "id": "plan1",
+                    "project_id": str(request.params.get("project_id")),
+                    "narration_mode": "full_narration",
+                    "status": "done",
+                    "created_at": 1,
+                },
+                {
+                    "id": "plan2",
+                    "project_id": str(request.params.get("project_id")),
+                    "narration_mode": "cross_narration",
+                    "status": "done",
+                    "created_at": 2,
+                },
+            ]
+        elif request.method == "export.submit":
+            result = {
+                "exports": [
+                    {
+                        "plan_id": str(request.params.get("plan_ids", [""])[0]),
+                        "export_id": "e1",
+                        "job_id": "j_export",
+                    }
+                ],
+                "rejected": [],
+            }
         elif request.method == "export.get":
             result = {"export": {"id": str(request.params.get("export_id"))}}
         elif request.method == "jobs.get":
@@ -92,6 +120,61 @@ def test_produce_chain_501_without_dispatcher_provider() -> None:
         agent_gateway.handle_export_status(None, {"export_id": "e1"})
     with pytest.raises(NotImplementedError):
         agent_gateway.handle_job_status(None, {"job_id": "j1"})
+
+
+def test_list_plans_preserves_rpc_array_shape() -> None:
+    router = _FakeRouter()
+    out = agent_gateway.handle_list_plans(
+        lambda: router, {"project_id": "p1", "batch_id": "b1"}
+    )
+    assert out == [
+        {
+            "id": "plan1",
+            "project_id": "p1",
+            "narration_mode": "full_narration",
+            "status": "done",
+            "created_at": 1,
+        },
+        {
+            "id": "plan2",
+            "project_id": "p1",
+            "narration_mode": "cross_narration",
+            "status": "done",
+            "created_at": 2,
+        },
+    ]
+    assert router.calls == [
+        ("narration.list_plans", {"project_id": "p1", "batch_id": "b1"})
+    ]
+
+
+def test_export_submit_passes_plan_ids_and_returns_domain_result() -> None:
+    router = _FakeRouter()
+    out = agent_gateway.handle_export_submit(
+        lambda: router, {"plan_ids": ["plan1", "plan1", "plan2"]}
+    )
+    assert out["exports"][0]["job_id"] == "j_export"
+    assert out["rejected"] == []
+    assert router.calls == [
+        ("export.submit", {"plan_ids": ["plan1", "plan1", "plan2"]})
+    ]
+
+
+def test_list_plans_and_export_submit_require_params() -> None:
+    router = _FakeRouter()
+    with pytest.raises(ValueError):
+        agent_gateway.handle_list_plans(lambda: router, {})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_export_submit(lambda: router, {})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_export_submit(lambda: router, {"plan_ids": "plan1"})
+
+
+def test_list_plans_and_export_submit_501_without_runtime() -> None:
+    with pytest.raises(NotImplementedError):
+        agent_gateway.handle_list_plans(None, {"project_id": "p1"})
+    with pytest.raises(NotImplementedError):
+        agent_gateway.handle_export_submit(None, {"plan_ids": ["plan1"]})
 
 
 def test_export_and_job_status_pass_through() -> None:
@@ -152,6 +235,21 @@ def test_make_handler_wires_production_routes() -> None:
     sent = handler._send.call_args.args
     assert sent[0] == 501
     assert sent[1]["reason"] == "not_implemented_in_this_gateway"
+
+    for path, body in (
+        ("/tools/list_plans", b'{"project_id":"p1"}'),
+        ("/tools/export_submit", b'{"plan_ids":["plan1"]}'),
+    ):
+        handler.path = path
+        handler.rfile = io.BytesIO(body)
+        handler.headers = {
+            "Authorization": "Bearer tok",
+            "Content-Length": str(len(body)),
+        }
+        handler._dispatch("POST")  # noqa: SLF001
+        sent = handler._send.call_args.args
+        assert sent[0] == 501
+        assert sent[1]["reason"] == "not_implemented_in_this_gateway"
 
 
 def test_status_endpoint_uses_unified_dispatcher_timeout() -> None:

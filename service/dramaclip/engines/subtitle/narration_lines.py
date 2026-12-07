@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from dramaclip.engines.subtitle.ass_generator import split_subtitle_spans
+from dramaclip.engines.tts.pause import strip_pause_tags
 
 #: 一行字幕至少亮多久才算读得过来。中文口播一秒四五字，两三字的行自然时长只有
 #: 零点几秒，一闪而过。
@@ -132,6 +133,7 @@ def hold_readable(lines: list[TimedLine], *, limit: float) -> list[TimedLine]:
 def narration_lines(
     text: str, cues: list[Any] | None, cap: int, duration_s: float
 ) -> list[TimedLine]:
-    """解说字幕行：有词界 cue 走真实词时，没有就按字数比例；都过最短可读停留。"""
+    """解说字幕行：去停顿标签后，有词界 cue 走真实词时，没有就按字数比例。"""
+    text = strip_pause_tags(text)
     timed = lines_from_cues(text, cues, cap) if cues else None
     return hold_readable(timed or lines_by_share(text, cap, duration_s), limit=duration_s)

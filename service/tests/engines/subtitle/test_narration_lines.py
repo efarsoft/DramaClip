@@ -204,6 +204,19 @@ def test_narration_lines_falls_back_to_share_without_usable_cues(cues: list[Any]
     assert lines == nl.hold_readable(nl.lines_by_share(_TEXT, 16, 7.46), limit=7.46)
 
 
+def test_narration_lines_strips_pause_tags_before_aligning_cues() -> None:
+    lines = nl.narration_lines(
+        "甲[pause: 0.2s]乙",
+        [
+            {"text": "甲", "start": 0.0, "end": 0.1},
+            {"text": "乙", "start": 0.3, "end": 0.4},
+        ],
+        16,
+        0.4,
+    )
+    assert [(line.text, line.start, line.end) for line in lines] == [("甲乙", 0.0, 0.4)]
+
+
 def test_narration_lines_follows_real_word_times_when_cues_are_usable() -> None:
     lines = nl.narration_lines(_TEXT, _CUES, 16, 7.46)
 

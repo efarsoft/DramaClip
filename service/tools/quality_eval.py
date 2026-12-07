@@ -20,6 +20,8 @@
 from __future__ import annotations
 
 import argparse
+import difflib
+import hashlib
 import json
 import statistics
 import sys
@@ -67,6 +69,41 @@ def cer(reference: str, hypothesis: str) -> float:
 # 每个词的真实起点（标注）vs 预测起点（ASR），逐词 |Δ|，报中位与 P95。
 # 中位抗离群，P95 暴露尾部分配（剪口两级吸附吃的是尾部漂移）。
 
+
+def _word_boundary_deltas(
+    gold: list[dict[str, Any]], predicted: list[dict[str, Any]]
+) -> tuple[list[float], int]:
+    """按词文本对齐后比较起点；只比较序列匹配块，错词不硬凑时间。"""
+    gold_tokens = [str(item.get("text", "")) for item in gold]
+    pred_tokens = [str(item.get("text", "")) for item in predicted]
+    matcher = difflib.SequenceMatcher(a=gold_tokens, b=pred_tokens, autojunk=False)
+    deltas: list[float] = []
+    for block in matcher.get_matching_blocks():
+        for offset in range(block.size):
+            g = gold[block.a + offset]
+            p = predicted[block.b + offset]
+            deltas.append(abs(float(g["start"]) - float(p["start"])))
+    return deltas, len(gold) + len(predicted) - 2 * len(deltas)
+
+
+def _word_boundary_summary(deltas: list[float], dropped: int) -> dict[str, Any] | None:
+    if not deltas:
+        return None
+    return {
+        "median_s": round(statistics.median(deltas), 3),
+        "p95_s": round(_percentile(sorted(deltas), 95), 3),
+        "max_s": round(max(deltas), 3),
+        "aligned": len(deltas),
+        "dropped": dropped,
+    }
+
+
+def word_boundary_errors_from_words(
+    gold: list[dict[str, Any]], predicted: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """单样本词界误差；多样本必须逐样本对齐后再汇总，不能跨样本拼词序列。"""
+    deltas, dropped = _word_boundary_deltas(gold, predicted)
+    return _word_boundary_summary(deltas, dropped)
 
 def _percentile(sorted_values: Sequence[float], pct: float) -> float:
     """线性插值百分位（与 NumPy 默认 'linear' 同语义，零依赖实现）。"""
@@ -134,22 +171,20 @@ def selection_recall(
     if not gold:
         return None
     top_k = predicted[:k]
-    hits = 0
+    hit_gold: set[int] = set()
     for seg in top_k:
-        if not (
-            isinstance(seg, dict) and _in_window_tuple(seg)
-        ):
+        if not (isinstance(seg, dict) and _in_window_tuple(seg)):
             continue
         seg_win = (float(seg["start"]), float(seg["end"]))
-        for g in gold:
-            if int(g.get("episode", -1)) != int(seg.get("episode", -2)):
+        for index, g in enumerate(gold):
+            if str(g.get("episode", -1)) != str(seg.get("episode", -2)):
                 continue  # 必须同集才算命中
             if _overlap_ratio(seg_win, (float(g["start"]), float(g["end"]))) >= 0.5:
-                hits += 1
+                hit_gold.add(index)
                 break
     return {
-        f"recall@{k}": round(hits / len(gold), 4),
-        "hits": hits,
+        f"recall@{k}": round(len(hit_gold) / len(gold), 4),
+        "hits": len(hit_gold),
         "gold_total": len(gold),
         "predicted_used": len(top_k),
     }
@@ -168,19 +203,83 @@ def _in_window_tuple(seg: dict[str, Any]) -> bool:
 
 
 def load_golden_set(fixtures_dir: Path) -> dict[str, Any]:
-    """读 review_fixtures 的标注样本，装配成指标输入。
+    """优先读显式冻结样本包；旧 transcript/script_run 仅作算法自对齐夹具。"""
+    pack_path = fixtures_dir / "quality_golden_v1.json"
+    if pack_path.is_file():
+        pack = _load_json(pack_path)
+        samples = pack.get("samples") if isinstance(pack, dict) else None
+        if not isinstance(samples, list):
+            return _empty_golden("invalid_frozen_sample")
+        refs: list[str] = []
+        hypotheses: list[str] = []
+        word_gold: list[dict[str, Any]] = []
+        word_pred: list[dict[str, Any]] = []
+        word_samples: list[dict[str, Any]] = []
+        selection_gold: list[dict[str, Any]] = []
+        selection_pred: list[dict[str, Any]] = []
+        normalized_samples: list[dict[str, Any]] = []
+        for sample in samples:
+            if not isinstance(sample, dict):
+                continue
+            reference = sample.get("reference") or {}
+            prediction = sample.get("prediction") or {}
+            if isinstance(reference, dict) and isinstance(prediction, dict):
+                refs.append(str(reference.get("text", "")))
+                hypotheses.append(str(prediction.get("text", "")))
+                sample_gold = [
+                    item for item in reference.get("words", []) if isinstance(item, dict)
+                ]
+                sample_pred = [
+                    item for item in prediction.get("words", []) if isinstance(item, dict)
+                ]
+                word_samples.append({"gold": sample_gold, "pred": sample_pred})
+                word_gold.extend(sample_gold)
+                word_pred.extend(sample_pred)
+            selection_gold.extend(
+                item
+                for item in sample.get("selection_gold", [])
+                if isinstance(item, dict)
+            )
+            selection_pred.extend(
+                item
+                for item in sample.get("selection_pred", [])
+                if isinstance(item, dict)
+            )
+            normalized_samples.append(sample)
+        return {
+            "reference_texts": refs,
+            "hypothesis_texts": hypotheses,
+            "word_gold_words": word_gold,
+            "word_pred_words": word_pred,
+            "word_samples": word_samples,
+            "selection_gold": selection_gold,
+            "selection_pred": selection_pred,
+            "samples": normalized_samples,
+            "evidence": {
+                "kind": "frozen_real_sample",
+                "self_aligned": False,
+                "real_model": True,
+                "sample_count": len(samples),
+                "fixture_sha256": hashlib.sha256(pack_path.read_bytes()).hexdigest(),
+                "annotation_method": pack.get("annotation_method", "unknown")
+                if isinstance(pack, dict)
+                else "unknown",
+                "note": "真实生产预测与独立 ASR/OCR 交叉参考；非人工逐字金标。",
+            },
+        }
 
-    需要两份标注：
-    · transcript.json 的 text 当**转写字错率标注参考**（金标准台词）；
-    · 选段标注（高光真值）——当前 fixtures 无独立选段真值文件时，
-      以 transcript 里**冲突峰台词**（含数字/反转词的句）作近似 gold，
-      predicted 缺省用同文件的「被模型选中段」（若有 script_run.json 取其 segments）。
-    算不出的指标不编：缺字段就 None，门禁如实判未知。
-    """
     transcript = _load_json(fixtures_dir / "transcript.json")
     script_run = _load_json(fixtures_dir / "script_run.json")
 
-    out: dict[str, Any] = {"reference_texts": _all_texts(transcript)}
+    out: dict[str, Any] = {
+        "reference_texts": _all_texts(transcript),
+        "evidence": {
+            "kind": "algorithmic_fixture",
+            "self_aligned": True,
+            "real_model": False,
+            "note": "当前 CI 黄金集为自对齐算法夹具，只验证指标实现，不构成真实模型质量通过。",
+        },
+    }
     # 词界：transcript 每条 (start,end) 是金标准窗口；predicted 同文件自对齐
     # （真机上 predicted 来自 ASR 词级戳，离线黄金集先自洽钉算法，不假造偏差）
     transcript_items = [
@@ -211,6 +310,23 @@ def load_golden_set(fixtures_dir: Path) -> dict[str, Any]:
         if isinstance(s, dict)
     ]
     return out
+
+
+def _empty_golden(kind: str) -> dict[str, Any]:
+    return {
+        "reference_texts": [],
+        "hypothesis_texts": [],
+        "word_gold_words": [],
+        "word_pred_words": [],
+        "selection_gold": [],
+        "selection_pred": [],
+        "evidence": {
+            "kind": kind,
+            "self_aligned": False,
+            "real_model": False,
+            "note": "冻结样本包缺失或损坏；指标未知，不判绿。",
+        },
+    }
 
 
 def _ok_window(item: dict[str, Any]) -> bool:
@@ -245,12 +361,56 @@ def compute_metrics(golden: dict[str, Any]) -> dict[str, Any]:
         c = round(total_err / len(refs), 4)
     else:
         c = None
-    wb = word_boundary_errors(
-        golden.get("word_gold") or [], golden.get("word_pred") or []
-    )
-    sel = selection_recall(
-        golden.get("selection_gold") or [], golden.get("selection_pred") or []
-    )
+    word_samples = golden.get("word_samples")
+    if word_samples is not None:
+        deltas: list[float] = []
+        dropped = 0
+        for sample in word_samples:
+            if not isinstance(sample, dict):
+                continue
+            sample_deltas, sample_dropped = _word_boundary_deltas(
+                sample.get("gold") or [], sample.get("pred") or []
+            )
+            deltas.extend(sample_deltas)
+            dropped += sample_dropped
+        wb = _word_boundary_summary(deltas, dropped)
+    elif golden.get("word_gold_words") is not None:
+        wb = word_boundary_errors_from_words(
+            golden.get("word_gold_words") or [], golden.get("word_pred_words") or []
+        )
+    else:
+        wb = word_boundary_errors(
+            golden.get("word_gold") or [], golden.get("word_pred") or []
+        )
+    samples = golden.get("samples") or []
+    if samples:
+        per_sample = [
+            selection_recall(
+                sample.get("selection_gold") or [],
+                sample.get("selection_pred") or [],
+                5,
+            )
+            for sample in samples
+            if isinstance(sample, dict)
+        ]
+        valid = [item for item in per_sample if item is not None]
+        sel = (
+            {
+                "recall@5": round(
+                    sum(float(item["recall@5"]) for item in valid) / len(valid), 4
+                ),
+                "hits": sum(int(item["hits"]) for item in valid),
+                "gold_total": sum(int(item["gold_total"]) for item in valid),
+                "predicted_used": sum(int(item["predicted_used"]) for item in valid),
+                "sample_recalls": [item["recall@5"] for item in valid],
+            }
+            if valid
+            else None
+        )
+    else:
+        sel = selection_recall(
+            golden.get("selection_gold") or [], golden.get("selection_pred") or []
+        )
     return {
         "cer": c,
         "word_boundary": wb,
@@ -265,6 +425,66 @@ DRIFT_THRESHOLDS = {
     "wb_p95_s": 0.80,  # P95 超 800ms（剪口尾部漂移）
     "selection_recall_min": 0.6,  # 选段命中率跌破 60%
 }
+
+BASELINE_DRIFT_LIMITS = {
+    "cer_delta_max": 0.02,
+    "wb_median_delta_max_s": 0.15,
+    "wb_p95_delta_max_s": 0.30,
+    "selection_recall_delta_min": -0.10,
+}
+
+
+def compare_to_baseline(
+    metrics: dict[str, Any], baseline: dict[str, Any]
+) -> dict[str, Any]:
+    """当前指标 vs 冻结基线；只报可复核增量，缺值判 unknown。"""
+    checks: dict[str, Any] = {}
+    pairs = (
+        ("cer", metrics.get("cer"), baseline.get("cer"), "cer_delta_max", 1),
+        (
+            "wb_median_s",
+            (metrics.get("word_boundary") or {}).get("median_s"),
+            (baseline.get("word_boundary") or {}).get("median_s"),
+            "wb_median_delta_max_s",
+            1,
+        ),
+        (
+            "wb_p95_s",
+            (metrics.get("word_boundary") or {}).get("p95_s"),
+            (baseline.get("word_boundary") or {}).get("p95_s"),
+            "wb_p95_delta_max_s",
+            1,
+        ),
+        (
+            "selection_recall",
+            (metrics.get("selection") or {}).get("recall@5"),
+            (baseline.get("selection") or {}).get("recall@5"),
+            "selection_recall_delta_min",
+            -1,
+        ),
+    )
+    for name, current, old, limit_key, direction in pairs:
+        if current is None or old is None:
+            checks[name] = {"status": "unknown", "baseline": old, "current": current}
+            continue
+        delta = round(float(current) - float(old), 4)
+        limit = BASELINE_DRIFT_LIMITS[limit_key]
+        ok = delta <= limit if direction == 1 else delta >= limit
+        checks[name] = {
+            "status": "pass" if ok else "fail",
+            "baseline": old,
+            "current": current,
+            "delta": delta,
+            "limit": limit,
+        }
+    checks["all"] = (
+        "fail"
+        if any(item.get("status") == "fail" for item in checks.values())
+        else "pass"
+        if all(item.get("status") == "pass" for item in checks.values())
+        else "unknown"
+    )
+    return checks
 
 
 def evaluate_drift(metrics: dict[str, Any]) -> dict[str, Any]:
@@ -314,26 +534,84 @@ def run_cli(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check",
         action="store_true",
-        help="按漂移阈值判门禁，任一项 fail 或 unknown 退 1",
+        help="严格门：绝对质量阈值与冻结基线任一 fail/unknown 退 1",
+    )
+    parser.add_argument(
+        "--check-baseline",
+        action="store_true",
+        help="漂移门：只拦冻结基线退化；绝对质量红基线由人工门跟踪",
+    )
+    parser.add_argument(
+        "--baseline",
+        help="冻结基线 JSON；缺省在 fixtures 目录找 quality_baseline_v1.json",
+    )
+    parser.add_argument(
+        "--write-baseline",
+        help="把当前指标写成冻结基线 JSON（只用于有意建立新基线）",
     )
     args = parser.parse_args(argv)
-    golden = load_golden_set(Path(args.fixtures))
+    fixtures = Path(args.fixtures)
+    golden = load_golden_set(fixtures)
     metrics = compute_metrics(golden)
     drift = evaluate_drift(metrics)
+    baseline_path = (
+        Path(args.baseline)
+        if args.baseline
+        else fixtures / "quality_baseline_v1.json"
+    )
+    baseline_doc = _load_json(baseline_path) if baseline_path.is_file() else None
+    baseline_metrics = (
+        baseline_doc.get("metrics")
+        if isinstance(baseline_doc, dict)
+        else baseline_doc
+    )
+    baseline_drift = (
+        compare_to_baseline(metrics, baseline_metrics)
+        if isinstance(baseline_metrics, dict)
+        else None
+    )
+    if isinstance(baseline_doc, dict) and baseline_drift is not None:
+        expected_hash = baseline_doc.get("fixture_sha256")
+        actual_hash = golden["evidence"].get("fixture_sha256")
+        if expected_hash and expected_hash != actual_hash:
+            baseline_drift["fixture_sha256"] = {
+                "status": "fail",
+                "baseline": expected_hash,
+                "current": actual_hash,
+            }
+            baseline_drift["all"] = "fail"
     report = {
         "metrics": metrics,
         "drift": drift,
+        "baseline_drift": baseline_drift,
         "thresholds": DRIFT_THRESHOLDS,
-        "evidence": {
-            "kind": "algorithmic_fixture",
-            "self_aligned": True,
-            "real_model": False,
-            "note": "当前 CI 黄金集为自对齐算法夹具，只验证指标实现，不构成真实模型质量通过。",
-        },
+        "baseline_drift_limits": BASELINE_DRIFT_LIMITS,
+        "evidence": golden["evidence"],
     }
+    if args.write_baseline:
+        Path(args.write_baseline).write_text(
+            json.dumps(
+                {
+                    "schema_version": "dramaclip.quality-baseline.v1",
+                    "fixture_sha256": golden["evidence"].get("fixture_sha256"),
+                    "metrics": metrics,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     if args.check:
-        return 1 if drift["all"] != "pass" else 0
+        failed = (
+            drift["all"] != "pass"
+            or baseline_drift is None
+            or baseline_drift["all"] != "pass"
+        )
+        return 1 if failed else 0
+    if args.check_baseline:
+        return 1 if baseline_drift is None or baseline_drift["all"] != "pass" else 0
     return 0
 
 

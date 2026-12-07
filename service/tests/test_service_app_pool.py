@@ -48,6 +48,7 @@ WRITE_OR_HEAVY = frozenset(
         "narration.draft_audio",
         "narration.generate_titles",
         "narration.update_titles",
+        "narration.set_cta",
         "export.submit",
         "export.retry",
         "export.ensure_covers",

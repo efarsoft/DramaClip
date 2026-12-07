@@ -46,6 +46,18 @@ PLATFORM_SPECS: dict[str, dict[str, Any]] = {
 MEASURED_TOPICS = ("好剧推荐", "短剧推荐", "因为一个片段看了整部剧", "短剧")
 _TAG_CAP = 8
 
+#: IAA/充值两话术：静态库、用户显式自选，不过 titles LLM 违禁词门禁。
+CTA_VARIANTS: dict[str, dict[str, str]] = {
+    "iaa_free": {
+        "label": "免费看全集（红果/免费剧）",
+        "line": "免费看全集，点主页链接一次追完",
+    },
+    "paid_suspense": {
+        "label": "充值解锁悬念",
+        "line": "结局反转已更新，点链接解锁全集",
+    },
+}
+
 
 def inject_topics(tags: list[str]) -> list[str]:
     """LLM 标签尾部补实测高频话题（去重、帽 8）：槽满不注入，不挤掉用户标签。"""
@@ -59,25 +71,43 @@ def inject_topics(tags: list[str]) -> list[str]:
 
 
 def build_pack(
-    titles: list[dict[str, Any]], caption: str | None, tags: list[str]
+    titles: list[dict[str, Any]],
+    caption: str | None,
+    tags: list[str],
+    cta_id: str | None = None,
 ) -> dict[str, Any]:
     """只读快照 → 逐平台包；选用标题优先，无选用取第一条。"""
     selected = next((str(t.get("text", "")) for t in titles if t.get("selected")), "")
     if not selected and titles:
         selected = str(titles[0].get("text", ""))
     merged_tags = inject_topics(tags)
+    variant = CTA_VARIANTS.get(cta_id or "")
+    cta_line = variant["line"] if variant else None
+    resolved_caption = (
+        f"{caption} {cta_line}" if caption and cta_line else (caption or cta_line)
+    )
     platforms: dict[str, Any] = {}
     for name in PLATFORM_ORDER:
         spec = PLATFORM_SPECS[name]
         platforms[name] = {
             "title": selected,
             "title_fits": len(selected) <= int(spec["title_max"]),
-            "caption": caption,
+            "caption": resolved_caption,
             "tags": merged_tags,
             "cover_ratio": list(spec["cover_ratio"]),
             "ai_declaration": spec["ai_declaration"],
         }
-    return {"title": selected, "caption": caption, "tags": merged_tags, "platforms": platforms}
+    return {
+        "title": selected,
+        "caption": resolved_caption,
+        "tags": merged_tags,
+        "cta_id": cta_id if variant else None,
+        "cta_line": cta_line,
+        "cta_options": [
+            {"id": key, "label": value["label"]} for key, value in CTA_VARIANTS.items()
+        ],
+        "platforms": platforms,
+    }
 
 
 #: 自查清单的五个动作项（顺序即展示顺序，不排序）。

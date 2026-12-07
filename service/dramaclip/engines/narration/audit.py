@@ -55,8 +55,8 @@ _SURNAME = (
     "严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳"
 )
 _FABRIC_RE = re.compile(r"^([" + _SURNAME + r"])[爷娘姐妹哥弟子女君主公婆夫郎妃后王帝翁侄]$")
-_CLICK_RE = re.compile(r"点击|左下角|右下角")
-_WATCH_ALL_RE = re.compile(r"免费|立即观看|看全集|全集")
+_CLICK_RE = re.compile(r"点击|点进|点进去|继续看|接着看|主页|链接|左下角|右下角")
+_WATCH_ALL_RE = re.compile(r"免费|立即观看|看全集|看全剧|全集|全剧|后续|下文|结局")
 # 可疑数量/专名锚点：无转写时也要标软风险（arabic 数 + 中文数量/称谓式专名）
 _QUANTITY_RE = re.compile(
     r"\d{2,}|[零〇一二三四五六七八九十百千万亿]+\s*(两|金银|斤|块|岁|人|个|贯|锭|两银)"
@@ -361,7 +361,7 @@ def _episode_pack_findings(
 
 
 def _hook_findings(hook: str) -> list[Finding]:
-    """结构组三：空泛悬念（硬，零容忍目标） vs 无具体锚点（软，启发式不可全判）。"""
+    """结构组三：空泛悬念与无具体锚点都属风格，soft + 需人工，不硬拒。"""
     hook_empty = bool(_SUSPECT_EMPTY_RE.search(hook))
     hook_has_anchor = bool(
         _has_chinese_num(hook)
@@ -372,11 +372,11 @@ def _hook_findings(hook: str) -> list[Finding]:
     )
     return [
         Finding(
-            "STRUCT_HOOK_FACT", "structure", "hard",
+            "STRUCT_HOOK_FACT", "structure", "soft",
             not hook_empty,
             "hook 非「他竟然…」式空泛悬念" if not hook_empty else "hook 为空泛悬念（'他竟然'式）",
             location="hook" if hook_empty else "",
-            prompt_quote=_RULES["hook_concrete_contrast"],
+            prompt_quote=_RULES["hook_concrete_contrast"], needs_human=hook_empty,
         ),
         Finding(
             "STRUCT_HOOK_ANCHOR", "structure", "soft",
@@ -425,26 +425,25 @@ def _hook_payoff_finding(hook: str, segs: list[dict[str, Any]]) -> Finding:
 
 
 def _cta_findings(cta: str) -> list[Finding]:
-    """结构组四：cta 三段式 + 禁空喊。"""
-    cta_forbidden = bool(_FORBIDDEN_CTA_RE.search(cta))
-    cta_has_click = bool(_CLICK_RE.search(cta))
-    cta_has_watch = bool(_WATCH_ALL_RE.search(cta))
+    """结构组四：自然导看引导 + 禁空喊。"""
+    forbidden = bool(_FORBIDDEN_CTA_RE.search(cta))
+    action = bool(_CLICK_RE.search(cta))
+    target = bool(_WATCH_ALL_RE.search(cta)) or bool(re.search(r"[？?]", cta))
+    complete = action and target
     return [
         Finding(
-            "STRUCT_CTA_FORBIDDEN", "structure", "hard",
-            not cta_forbidden,
+            "STRUCT_CTA_FORBIDDEN", "structure", "hard", not forbidden,
             "cta 未空喊关注/点赞/收藏/二维码"
-            if not cta_forbidden
+            if not forbidden
             else "cta 出现禁用引导词（关注/点赞/收藏/二维码）",
-            location="cta" if cta_forbidden else "",
+            location="cta" if forbidden else "",
             prompt_quote=_RULES["no_spoiler_climax"],
         ),
         Finding(
-            "STRUCT_CTA_THREE_PART", "structure", "soft",
-            cta_has_click and cta_has_watch,
-            "cta 含『点击引导 + 看全集』三段式要素" if (cta_has_click and cta_has_watch)
-            else f"cta 三段式不全（点击={cta_has_click} 看全集={cta_has_watch}）",
-            location="cta" if not (cta_has_click and cta_has_watch) else "",
+            "STRUCT_CTA_THREE_PART", "structure", "soft", complete,
+            "cta 含自然导看引导（行动 + 全集/悬念）" if complete
+            else f"cta 导看意图不全（行动={action} 全集/悬念={target}）",
+            location="cta" if not complete else "",
             prompt_quote=_RULES["cta_three_part"],
             needs_human=True,
         ),

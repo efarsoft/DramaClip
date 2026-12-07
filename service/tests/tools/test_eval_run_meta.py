@@ -12,7 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from tools.eval_plan import _prompt_hash, _write_run_meta
+from tools.eval_plan import (
+    _cost_range,
+    _episode_inputs,
+    _input_hash,
+    _prompt_hash,
+    _trace_quality_metrics,
+    _usage_summary,
+    _write_run_meta,
+)
 
 # SPECS 里登记的全部提示词 key（至少有一批登记项，hash 才有意义）。
 _SAMPLE_SETTINGS: dict[str, str] = {"llm.model": "test-model-x", "llm.base_url": "http://x"}
@@ -65,6 +73,7 @@ def test_write_run_meta_answers_four_questions(
     assert meta["total_tokens"] == 390_000
     assert meta["pass_at_1"]["rate"] == round(6 / 9, 4)
     assert meta["pass_at_1"]["strict_dual"] == 4
+    assert meta["pass_at_1"]["judge2_total"] == 0
     # 双裁齐备 + token 有数 + model 有名：四问全答得上，missing 应为空
     assert meta["missing"] == []
     on_disk = json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))
@@ -103,12 +112,98 @@ def test_write_run_meta_lists_missing_explicitly(
     assert meta["pass_at_1"]["strict_dual"] is None
 
 
+def test_episode_inputs_limit_selects_first_done_episodes(
+    memory_db: sqlite3.Connection,
+) -> None:
+    project_id = "p1"
+    memory_db.execute(
+        "INSERT INTO projects (id,name,source_path,status,created_at,updated_at)"
+        " VALUES (?,?,?,?,?,?)",
+        (project_id, "测试剧", "/tmp", "ready", 1, 1),
+    )
+    for number in range(1, 5):
+        memory_db.execute(
+            "INSERT INTO episodes (id,project_id,episode_number,source_path,status,created_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (f"e{number}", project_id, number, f"/tmp/{number}.mp4", "done", 1),
+        )
+    memory_db.commit()
+
+    selected = _episode_inputs(memory_db, project_id, episode_limit=2)
+
+    assert [row["episode_number"] for row in selected] == [1, 2]
+
+
+def test_usage_summary_deduplicates_cumulative_trace_usage(tmp_path: Path) -> None:
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "a.json").write_text(
+        json.dumps({"trace": {"job_id": "j1", "trace_id": "t1", "usage": {
+            "prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30,
+        }}}),
+        encoding="utf-8",
+    )
+    (logs / "b.json").write_text(
+        json.dumps({"trace": {"job_id": "j1", "trace_id": "t1", "usage": {
+            "prompt_tokens": 15, "completion_tokens": 25, "total_tokens": 40,
+        }}}),
+        encoding="utf-8",
+    )
+    (logs / "c.json").write_text(
+        json.dumps({"trace": {"job_id": "j1", "trace_id": "t2", "usage": {
+            "prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10,
+        }}}),
+        encoding="utf-8",
+    )
+
+    usage = _usage_summary(logs, "j1")
+
+    assert usage["prompt_tokens"] == 20
+    assert usage["completion_tokens"] == 30
+    assert usage["total_tokens"] == 50
+
+
+def test_trace_quality_metrics_counts_hard_retry_and_rewrite(tmp_path: Path) -> None:
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "copy.json").write_text(
+        json.dumps({
+            "trace": {"job_id": "j1", "mode": "full_narration", "angle": "a", "variant_index": 1},
+            "attempts": [{"error": "ValueError: 槽位超长"}],
+        }),
+        encoding="utf-8",
+    )
+    (logs / "retell_job_a_1_r2_trace.json").write_text(
+        json.dumps({
+            "trace": {
+                "job_id": "j1", "mode": "full_narration", "angle": "a",
+                "variant_index": 1, "prompt_key": "prompt.retell_system",
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    metrics = _trace_quality_metrics(logs, "j1", 2)
+
+    assert metrics == {"trace_hard_retry_rate": 0.5, "rewrite_trigger_rate": 0.5}
+
+
+def test_cost_range_uses_official_deepseek_flash_prices() -> None:
+    usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
+
+    cost = _cost_range(usage, "deepseek-flash")
+
+    assert cost is not None
+    assert cost["off_peak"]["min_cny"] == 4.02
+    assert cost["off_peak"]["max_cny"] == 5.0
+    assert cost["peak"]["min_cny"] == 8.04
+    assert cost["peak"]["max_cny"] == 10.0
+
+
 def test_input_hash_changes_when_angles_change(
     tmp_path: Path, memory_db: sqlite3.Connection
 ) -> None:
     """冻结角度文件字节进 hash：换角度就是换输入，hash 必须变。"""
-    from tools.eval_plan import _input_hash
-
     angles_a = tmp_path / "angles_a.json"
     angles_a.write_text('[{"angle": "A"}]', encoding="utf-8")
     angles_b = tmp_path / "angles_b.json"

@@ -93,6 +93,18 @@ def test_flow_prompt_carries_hook_forms_and_rhythm_hint() -> None:
     assert "参考不是硬性上限" in user
 
 
+def test_flow_prompt_carries_scene_emotion_self_check() -> None:
+    system, _user = flow_writer.build_flow_request(
+        _episode_inputs(),
+        project_name="测试剧",
+        angle_block="",
+    )
+    assert "首句是不是正在发生的现场" in system
+    assert "环境/肢体/刺痛细节" in system
+    assert "人物有没有一丝矛盾或羁绊" in system
+    assert "明确导看动作" in system
+
+
 def test_anchor_maps_quote_to_transcript_window(tmp_path: Path) -> None:
     """锚定 quote 精确定位转写段：start/end 取自台词区间（LLM 不产时间戳）。"""
     llm = _FakeLlm(_flow_json())

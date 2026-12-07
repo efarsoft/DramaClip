@@ -107,7 +107,7 @@ export function WorksDetailPage(): ReactElement {
               onSelect={detail.onSelectTitles}
             />
             <PlatformPackSection planId={detail.planId} exportId={detail.job.id} titles={detail.titles} />
-            <PublishChecklistSection titles={detail.titles} publish={detail.publish} />
+            <PublishChecklistSection planId={detail.planId} />
             <PublishDataSection job={detail.job} onReload={detail.reload} />
           </div>
         </div>

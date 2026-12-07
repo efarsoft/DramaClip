@@ -26,10 +26,6 @@ def review_copy(
     lines: 模型输出 [{"id","text"}]；slots: 编排器给的 [{"id","task","start","end","lines"}]。
     """
     findings: list[Finding] = []
-    from dramaclip.engines.narration.copywriter import _OVERSIZE_TOLERANCE, _line_cap_of
-    from dramaclip.engines.narration.prompt_rules import render_quote
-    cap = _line_cap_of(mode)
-
     line_ids = [line.get("id") for line in lines]
     slot_ids = [slot.get("id") for slot in slots]
 
@@ -41,23 +37,6 @@ def review_copy(
         "lines 覆盖全部槽位 id" if not missing else f"漏覆盖槽位：{missing}",
         location="lines" if missing else "",
         prompt_quote=_RULES["lines_cover_all_slots"],
-    ))
-
-    # —— 每条不超过行长上限 ——
-    # —— 每条不超过行长上限（验收按生产同款容差：copywriter 收稿按 cap×1.2 放行，
-    # 这里若按裸 cap 判，生产已放行的 61–72 字稿在审查里恒 REJECT，假加固建议由此而来）——
-    oversize_cap = int(cap * _OVERSIZE_TOLERANCE)
-    over = [
-        (line.get("id"), len(line.get("text", "")))
-        for line in lines
-        if len(line.get("text", "")) > oversize_cap
-    ]
-    findings.append(Finding(
-        "COPY_LINE_CAP", "copy", "hard",
-        not over,
-        f"每条均 ≤ {oversize_cap} 字" if not over else f"超长：{over}",
-        location="lines" if over else "",
-        prompt_quote=render_quote("copy_line_cap", cap=str(cap)),
     ))
 
     # —— 禁元叙述（零容忍，同样适用填词）——
@@ -100,4 +79,4 @@ def review_copy(
     ))
 
     return ReviewReport(target="copy", findings=findings,
-                        meta={"mode": mode, "cap": cap, "n_lines": len(lines)})
+                        meta={"mode": mode, "n_lines": len(lines)})

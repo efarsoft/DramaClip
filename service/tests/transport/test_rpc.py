@@ -154,6 +154,7 @@ def test_critical_write_methods_have_result_models() -> None:
         "models.install_music_runtime",
         "models.llama_install",
         "project.delete",
+        "narration.set_cta",
         "settings.update",
         "tools.extract_start",
         "tools.asr_start",

@@ -30,10 +30,10 @@ def test_review_copy_good_passes() -> None:
     assert rep.passed
 
 
-def test_copy_line_cap_accepts_production_tolerance() -> None:
-    """review 与生产同容差（cap×1.2）：61–72 字的生产放行稿不得在审查里恒 REJECT。"""
+def test_review_copy_allows_long_lines() -> None:
+    """字数不是硬违反：长文案能否落下由 TTS 实测时长与布局决定。"""
     report = review_copy(
-        [{"id": "a", "text": "字" * 65}], [{"id": "a"}], mode="full_narration"
+        [{"id": "a", "text": "字" * 200}], [{"id": "a"}], mode="full_narration"
     )
-    line = [f for f in report.findings if f.rule_id == "COPY_LINE_CAP"]
-    assert line and line[0].passed is True, "65 字 ≤ 72（60×1.2）生产容差，审查不得翻脸"
+    assert report.passed
+    assert all(f.rule_id != "COPY_LINE_CAP" for f in report.findings)

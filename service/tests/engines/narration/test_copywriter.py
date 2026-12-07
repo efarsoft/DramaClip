@@ -145,15 +145,27 @@ def test_partial_rewrite_asks_only_for_target_slots() -> None:
     assert "为每个槽位各写一条解说文案" not in system
 
 
-def test_prompt_states_the_hard_char_budget(llm: Any) -> None:
-    """带 char_budget 的槽位必须在槽头写死字数，不能只藏在 brief 的软话里。"""
-    plan = _plan()
-    plan.narration_texts[0].char_budget = 30
+def test_prompt_has_no_character_cap(llm: Any) -> None:
+    """篇幅由内容决定：提示词明确不设字数上限，不再用行帽逼模型删事实。"""
     llm.queue = [_lines()]
     copywriter.write_plan_copy(
-        plan, _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
     )
-    assert "本槽硬上限 30 字，写超整条作废" in llm.calls[0]
+    assert "不设字数上限" in llm.systems[0]
+    assert "每条不超过" not in llm.systems[0]
+
+
+def test_long_copy_is_accepted_without_retry(llm: Any) -> None:
+    """长文案不再触发填词期重试：是否放得下交给 TTS 实测时长与布局重排。"""
+    lines = _lines()
+    lines["lines"][0]["text"] = "字" * 200
+    lines["lines"][-1]["text"] = "锅一脱修为当场解封，点击左下角看全集。"
+    llm.queue = [lines]
+    filled = copywriter.write_plan_copy(
+        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+    assert filled.narration_texts[0].text == "字" * 200
+    assert len(llm.calls) == 1, "字数不该触发重问"
 
 
 def test_prompt_carries_the_story_spine(llm: Any) -> None:
@@ -308,24 +320,11 @@ def test_unconfigured_llm_raises_before_prompt(llm: Any) -> None:
     assert llm.calls == []
 
 
-def test_oversize_line_rejected(llm: Any) -> None:
-    """超出 60 字 ×1.2 容忍即判没答：重试一次仍超长就抛，不得把长句塞进成片。"""
-    over = "长" * 80
-    llm.queue = [
-        {"lines": [{"id": f"full-{i + 1}", "text": over} for i in range(len(_SCENES))]}
-    ]
-    with pytest.raises(ValueError, match="未产出合格文案"):
-        copywriter.write_plan_copy(
-        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
-    )
-    assert len(llm.calls) == 2, "超长应触发一次重问"
-
-
 def test_unknown_ids_never_count_as_answers(llm: Any) -> None:
     """模型自己造 id 等于一条没答：不按位置凑数，也不让野生日 id 拿到校验资格。
 
-    四条 id 全不在 plan 里，其中一条还超长——若未知 id 逃不过长度校验，说明
-    `key not in wanted` 的丢弃分支没了：报错会被那条不存在的槽位劫持，
+    四条 id 全不在 plan 里，其中一条还很长——若未知 id 没被 `key not in wanted`
+    的丢弃分支处理，报错会被那条不存在的槽位劫持，
     而真正该说的是「我们问的 4 个槽位一个都没回」。
     """
     llm.queue = [{"lines": [
@@ -513,6 +512,15 @@ def _copy(**prompts: str) -> str:
     return FakeLlm.systems[0]
 
 
+def test_copy_prompt_requires_complete_scene_bound_sentences(llm: Any) -> None:
+    system = _copy()
+    assert "完整口播句" in system
+    assert "四字标签或半截残句" in system
+    assert "现场细节或人物反应" in system
+    assert "换序复读同一事实" in system
+    assert "固定 CTA 模板" in system
+
+
 def test_default_copy_prompt_carries_the_floor(llm: Any) -> None:
     assert "【解说基本功——写每一句时都成立】" in _copy()
 
@@ -578,7 +586,7 @@ def test_closing_without_cta_gets_one_targeted_rewrite(llm: Any) -> None:
     """
     llm.queue = [
         _bad_closing_lines(),
-        {"text": "这笔账怎么算清？点击左下角看全集"},  # 16字：批B起修复帽=槽位budget(15)×1.2
+        {"text": "这笔账怎么算清？点击左下角看全集"},  # 收尾只验 CTA，不验字数
     ]
     plan = copywriter.write_plan_copy(
         _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""

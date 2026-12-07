@@ -69,7 +69,7 @@ def test_parse_descriptions_tolerates_noise() -> None:
     assert frames[0]["watch_score"] == 5
     assert frames[1] == {
         "t": 45.0, "shot": "", "scene": "大殿", "people": "", "action": "", "mood": "",
-        "watch_score": 5,
+        "watch_score": 5, "hook_strategy": "无",
     }
 
 

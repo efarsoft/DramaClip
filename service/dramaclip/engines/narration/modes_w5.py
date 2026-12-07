@@ -16,8 +16,6 @@ from dramaclip.engines.narration.casting import (
     strongest_span_of,
 )
 from dramaclip.engines.narration.models import (
-    PAUSE_BREATH_MIN_GAP_S,
-    PAUSE_BREATH_S,
     NarrationText,
     PlanData,
     SceneCandidate,
@@ -40,7 +38,6 @@ _SNAP_MIN_LEN_S = 2.0
 
 
 _BRIDGE_MIN_GAP_S = 0.5  # 零空隙桥不设位的门槛：空隙不足 0.5s 结构上无旁白容身之处
-_BRIDGE_CAP_FLOOR_CHARS = 6  # 预算下限（≈1.5s 最短连接句）：cap=0 曾让任何文案都判超限
 
 
 def _cross_slots(texts: list[NarrationText]) -> list[NarrationText]:
@@ -57,10 +54,101 @@ def _cross_slots(texts: list[NarrationText]) -> list[NarrationText]:
     return slots
 
 
+def _cross_candidates(
+    originals: list[TimelineSegment],
+    bridges: list[tuple[str, int, int | None]],
+    source_durations: dict[str, float] | None,
+) -> list[SceneCandidate]:
+    """为每个桥位生成同转场候选空隙；没有源长时保留旧布局兜底。"""
+    if source_durations is None:
+        return []
+    candidates: list[SceneCandidate] = []
+    for slot, previous_index, next_index in bridges:
+        if next_index is None:
+            last = originals[-1]
+            limit = source_durations.get(last.episode_id, 0.0)
+            if limit > last.end:
+                candidates.append(
+                    SceneCandidate(
+                        episode_id=last.episode_id,
+                        start=round(last.end, 3),
+                        end=round(limit, 3),
+                        slot_id=slot,
+                        order=len(originals),
+                        align="left",
+                    )
+                )
+            continue
+        previous = originals[previous_index]
+        following = originals[next_index]
+        floor = previous.end if previous.episode_id == following.episode_id else 0.0
+        if following.start - floor >= _BRIDGE_MIN_GAP_S:
+            candidates.append(
+                SceneCandidate(
+                    episode_id=following.episode_id,
+                    start=round(floor, 3),
+                    end=round(following.start, 3),
+                    slot_id=slot,
+                    order=next_index,
+                )
+            )
+        for later_index in range(next_index + 1, len(originals)):
+            later = originals[later_index]
+            if later.episode_id != following.episode_id:
+                continue
+            gap_floor = originals[later_index - 1].end
+            if later.start - gap_floor < _BRIDGE_MIN_GAP_S:
+                continue
+            candidates.append(
+                SceneCandidate(
+                    episode_id=later.episode_id,
+                    start=round(gap_floor, 3),
+                    end=round(later.start, 3),
+                    slot_id=slot,
+                    order=later_index,
+                    priority=later_index - next_index,
+                )
+            )
+    return candidates
+
+
+def refresh_cross_candidates(
+    plan: PlanData, source_durations: dict[str, float] | None
+) -> PlanData:
+    """台词句界吸附后重建 cross 候选池，保证空隙与最终原声窗一致。"""
+    originals = [segment for segment in plan.timeline if segment.audio != "narration"]
+    ordinal = {id(segment): index for index, segment in enumerate(originals)}
+    bridges: list[tuple[str, int, int | None]] = []
+    for index, segment in enumerate(plan.timeline):
+        if segment.audio != "narration" or not segment.narration_id:
+            continue
+        previous = next(
+            (
+                ordinal[id(plan.timeline[position])]
+                for position in range(index - 1, -1, -1)
+                if plan.timeline[position].audio != "narration"
+            ),
+            -1,
+        )
+        following = next(
+            (
+                ordinal[id(plan.timeline[position])]
+                for position in range(index + 1, len(plan.timeline))
+                if plan.timeline[position].audio != "narration"
+            ),
+            None,
+        )
+        bridges.append((str(segment.narration_id), previous, following))
+    return plan.model_copy(
+        update={"scene_pool": _cross_candidates(originals, bridges, source_durations)}
+    )
+
+
 def build_cross(
     scenes: list[EpisodeScene],
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
+    source_durations: dict[str, float] | None = None,
 ) -> PlanData:
     """交叉解说：场景原声与旁白交替；旁白压住下一场景开头，承担串联与悬念。
 
@@ -82,9 +170,10 @@ def build_cross(
         return PlanData(mode="cross_narration", strategy=strategy)
     segments: list[TimelineSegment] = []
     texts: list[NarrationText] = []
+    bridges: list[tuple[str, int, int | None]] = []
     cursor: dict[str, float] = {}  # 每集已排到的源时间（镜像 _layout_cross 的空隙口径）
     for index, scene in enumerate(picked):
-        # A3：原声窗长跟随该场景最强金句的台词 span（+呼吸尾垫，收进 [2,8]，
+        # A3：原声窗长跟随该场景最强台词的 span（+呼吸尾垫，收进 [2,8]，
         # 不超场景边界；无台词保持 8s 满窗）。**吸附排在收缩之后**——见 casting.fit_scene_window。
         duration = fit_scene_window(
             scene.end - scene.start, strongest_span_of(material, scene)
@@ -118,37 +207,23 @@ def build_cross(
         narration_seconds = _HOOK_TTS_FALLBACK_S
         slot_id = f"cross-{index + 1}"
         bridge = "原声片段之间的串联：承接上一幕，可用一句内反差点透两幕落差，给下一幕留半句钩"
-        char_budget: int | None = None
         emit_slot = True
         if index + 1 < len(picked):
-            # 空隙预算（真机 2026-10-20：cross-2 文案 48 字实测 10.74s > 9.70s
-            # 空隙整条判死）：导出时桥段旁白收尾锚下场景开头、向前伸进空隙——
-            # 空隙在这里可算出，写进职责让编剧按预算下笔，而不是让导出门禁随机处决。
-            # 预算同时结构化进 char_budget：填词验收按 min(全局帽, 预算) 逐槽把关
-            # （brief 是劝，char_budget 是闸），写超在填词期就重试，不再拖到合成期判死。
-            # 不设下限：小空隙给小预算（3s≈12 字也能成句），旧的 20 字下限让
-            # 空隙 <4.5s 的方案结构性必死——brief 号称「控制在 20 字内」本身就是误导。
+            # 画面空隙只作写作提示，不换算成字数硬闸：文案是否放得下必须由 TTS
+            # 实测时长与布局重排决定，不能在这里逼模型删事实来凑字数。
             nxt = picked[index + 1]
             floor = cursor.get(nxt.episode_id, 0.0)
             gap = max(0.0, float(nxt.start) - floor)
             if gap < _BRIDGE_MIN_GAP_S:
-                # 零空隙桥不设位（真机 2026-10-29「5 字超过上限 0 字」）：跨集跳进
-                # 0 起点的场景，空隙=0 结构上没有旁白容身之处——预算帽算出 0 字，
-                # 任何文案都判超限、规划直接死。不产槽位：跳集因果由前后场景的
-                # 画面序列自明，渲染期无桥可弃。
+                # 零空隙桥不设位：跨集跳进 0 起点的场景时结构上没有旁白容身之处，
+                # 跳集因果由前后场景的画面序列自明，渲染期无桥可弃。
                 emit_slot = False
             else:
-                # 呼吸扣减（W2 停顿协议）：预算先扣 0.3s 段间呼吸再按语速换算——
-                # 解说段音频天然短于窗尾一拍，桥段之间不再零呼吸地赶人；
-                # 小空隙不扣（呼吸与内容抢窗时优先保内容）
-                breath = PAUSE_BREATH_S if gap >= PAUSE_BREATH_MIN_GAP_S else 0.0
-                cap = min(60, int((gap - breath) * 4.0))  # indextts2 实测 ≈4.5 字/秒，留 12% 裕量
-                if cap < 60:
-                    char_budget = max(_BRIDGE_CAP_FLOOR_CHARS, cap)
-                    bridge += (
-                        f"（本段旁白的画面空隙约 {gap:.0f} 秒（编排期估算，渲染期按实测"
-                        f"微调），目标 ≤{cap} 字——写超会被强制收短或挪去别的空隙，观感变差）"
-                    )
+                bridge += (
+                    f"（本段旁白的画面空隙约 {gap:.0f} 秒（编排期估算，渲染期按实测"
+                    "微调）；优先简洁，但不要为压进空隙删掉关键事实，最终由 TTS 实测时长"
+                    "与布局重排决定）"
+                )
             brief = bridge
         else:
             # 三段式收尾（v0.2.5 7.4 实锤：cross-6「新娘账怎么算，点进去看全集」
@@ -162,7 +237,8 @@ def build_cross(
                 "（可带剧名）。禁止关注/点赞"
             )
         if emit_slot:
-            texts.append(NarrationText(id=slot_id, brief=brief, char_budget=char_budget))
+            texts.append(NarrationText(id=slot_id, brief=brief))
+            bridges.append((slot_id, index, index + 1 if index + 1 < len(picked) else None))
             # 桥段占位窗按渲染同口径（2026-10-27 提示词#2）：填词实据（区间内台词/画面轨）
             # 从这个窗切片——占位窗必须就是渲染期旁白实际压的画面，否则实据是对着别处
             # 做保证（改锚/跨集后尤其是别集画面）。渲染期 _layout_cross 把桥段收尾锚在
@@ -187,9 +263,11 @@ def build_cross(
                     narration_id=slot_id,
                 )
             )
+    originals = [segment for segment in segments if segment.audio == "original"]
     return PlanData(
         mode="cross_narration", timeline=segments,
-        narration_texts=_cross_slots(texts), strategy=strategy
+        narration_texts=_cross_slots(texts), strategy=strategy,
+        scene_pool=_cross_candidates(originals, bridges, source_durations),
     )
 
 

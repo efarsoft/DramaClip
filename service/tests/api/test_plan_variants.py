@@ -636,24 +636,12 @@ def _stub_language_and_tts(
                 user,
                 flags=re.MULTILINE | re.DOTALL,
             )
-            # 样稿对齐各槽位 brief 的字数区间（超短全稿 ≥60 字、各槽不超各自上限）：
-            # 桩模型也必须交出「够密度且合规」的文案，薄稿/超限两道门都拦不足额交付。
+            # 桩模型只保证槽位 id 完整、文案含 CTA；不再按字数截断，篇幅由内容决定。
             def _line(slot: str, block: str) -> dict[str, str]:
                 body = (
                     f"{slot} 的解说：沈修远买凶杀妻，八年后她以龙王之尊归来"
                     "揭穿杀局——点击左下角，免费观看全集。"
-                )[:60]  # prompt 硬性要求每条不超过 60 字；「看全集」必须留在截断后
-                # cross 桥位带空隙预算（brief 里的「目标 ≤N 字」）：桩模型与真模型
-                # 同责——不按预算交稿就会在填词期被逐槽帽拦下（char_budget 是闸）。
-                budget = re.search(r"目标 ≤(\d+) 字", block)
-                if budget:
-                    cap = int(budget.group(1))
-                    # W2 呼吸扣减后小空隙桥预算缩到 6 字档，头部截断会把「cross-2/
-                    # cross-5」的槽位标识吞掉 → 各桥截成同前缀 → 7.2 整句复读闸误拦。
-                    # 真模型每桥写不同剧情词不会截成同串，这是桩的伪影——尾部带
-                    # 桥序号制造差异（长度仍=cap；中文化出口把数字转中文）。
-                    tail = slot[-1]
-                    body = body[: max(cap - 2, 1)].rstrip("，、；—-") + f"{tail}。"
+                )
                 return {"id": slot, "text": body}
 
             # 变异三件套（第一梯队①）：桩与真模型同责——收到策略卡就该按

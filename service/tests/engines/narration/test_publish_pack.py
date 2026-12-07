@@ -94,6 +94,34 @@ def test_checklist_tags_satisfied_by_injected_topics() -> None:
     assert empty_tags["note"] != ""
 
 
+def test_cta_variants_user_selected() -> None:
+    assert set(publish_pack.CTA_VARIANTS) == {"iaa_free", "paid_suspense"}
+    assert "免费看全集" in publish_pack.CTA_VARIANTS["iaa_free"]["line"]
+    pack = publish_pack.build_pack(
+        [{"text": "标题", "selected": True}], "钩子文案", ["爽剧"], "iaa_free"
+    )
+    assert pack["cta_id"] == "iaa_free"
+    assert pack["caption"] == "钩子文案 免费看全集，点主页链接一次追完"
+    assert pack["platforms"]["抖音"]["caption"] == pack["caption"]
+    assert {option["id"] for option in pack["cta_options"]} == {
+        "iaa_free", "paid_suspense"
+    }
+
+
+def test_cta_default_none_and_unknown_tolerated() -> None:
+    pack = publish_pack.build_pack([{"text": "标题", "selected": True}], "钩子文案", [])
+    assert pack["cta_id"] is None and pack["cta_line"] is None
+    assert pack["caption"] == "钩子文案"
+    unknown = publish_pack.build_pack(
+        [{"text": "标题", "selected": True}], None, [], "bogus"
+    )
+    assert unknown["cta_id"] is None and unknown["caption"] is None
+    only = publish_pack.build_pack(
+        [{"text": "标题", "selected": True}], None, [], "iaa_free"
+    )
+    assert only["caption"] == "免费看全集，点主页链接一次追完"
+
+
 def test_checklist_no_fake_granting_wording() -> None:
     """清单文案不得出现「已替你取得授权」类假绿措辞（2026-09-10 裁决 + 文案真值扫描）。"""
     pack = publish_pack.build_pack([{"text": "标题", "selected": True}], None, ["爽剧"])

@@ -21,11 +21,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from dramaclip.engines.narration.prompt_rules import (
-    DETERMINISTIC_RULES,
-    PROMPT_QUOTES,
-    RULE_TEXTS,
-)
+from dramaclip.engines.narration.prompt_rules import DETERMINISTIC_RULES, RULE_TEXTS
 
 _ROOT = Path(__file__).resolve().parents[1]
 _AUDIT_FILES = (
@@ -122,7 +118,7 @@ def _prompt_sources() -> str:
 def scan() -> Coverage:
     checks = [check for path in _AUDIT_FILES for check in _scan_file(path)]
     quoted = {check.quote_key for check in checks if check.quote_key}
-    registered = set(RULE_TEXTS) | set(PROMPT_QUOTES)
+    registered = set(RULE_TEXTS)
     sources = _prompt_sources()
     coverage = Coverage(checks=checks)
     coverage.unchecked_rules = sorted(set(RULE_TEXTS) - quoted)
@@ -139,7 +135,7 @@ def scan() -> Coverage:
 
 def _print_human(coverage: Coverage) -> None:
     print(f"审查检查 {len(coverage.checks)} 条：{coverage.severity_counts}")
-    print(f"提示词注册规则 {len(RULE_TEXTS)} 条 + 参数化引用 {len(PROMPT_QUOTES)} 条")
+    print(f"提示词注册规则 {len(RULE_TEXTS)} 条")
     print()
 
     def section(title: str, items: list[str]) -> None:

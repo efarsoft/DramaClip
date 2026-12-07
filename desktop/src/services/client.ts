@@ -11,7 +11,7 @@ import type {
   ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
   ToolsTtsResult, ToolsUsageResult,
   TtsCleanReferenceResult, TtsPreviewResult, VerifyReport, WorkItem as WorksItem,
-  PublishData, PublishReport, StorageInfo, MigrationResult } from '@dramaclip/protocol';
+  PublishData, PublishReport, SetCtaResult, StorageInfo, MigrationResult } from '@dramaclip/protocol';
 
 function bridge(): DramaClipBridge {
   return window.dramaclip;
@@ -341,6 +341,8 @@ export const titlesApi = {
     rpc<{ titles: TitleCandidate[] }>('narration.update_titles', { plan_id: planId, titles }),
   publishPack: (planId: string): Promise<PlatformPack> =>
     rpc<PlatformPack>('narration.publish_pack', { plan_id: planId }),
+  setCta: (planId: string, ctaId: string | null): Promise<SetCtaResult> =>
+    rpc<SetCtaResult>('narration.set_cta', { plan_id: planId, cta_id: ctaId }),
 } as const;
 
 export const runtimeApi = {

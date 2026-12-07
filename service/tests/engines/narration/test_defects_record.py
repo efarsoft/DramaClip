@@ -26,11 +26,21 @@ def test_copy_defects_attach_to_plan_but_stay_out_of_plan_data() -> None:
     plan = PlanData(
         mode="full_narration",
         timeline=[TimelineSegment(episode_id="ep1", start=0.0, end=10.0, narration_id="n1")],
-        narration_texts=[NarrationText(id="n1", text="长" * 80)],
+        narration_texts=[NarrationText(id="n1", text="这镜头真让人尴尬。")],
     )
     out = copywriter._attach_copy_defects(plan)
-    assert any(row["rule_id"] == "COPY_LINE_CAP" for row in out.defects)
+    assert any(row["rule_id"] == "COPY_NO_METANARRATIVE" for row in out.defects)
     assert "defects" not in out.model_dump(), "缺陷快照落独立列，不重复进 plan_data"
+
+
+def test_long_copy_does_not_create_length_defect() -> None:
+    plan = PlanData(
+        mode="full_narration",
+        timeline=[TimelineSegment(episode_id="ep1", start=0.0, end=10.0, narration_id="n1")],
+        narration_texts=[NarrationText(id="n1", text="长" * 200)],
+    )
+    out = copywriter._attach_copy_defects(plan)
+    assert all(row["rule_id"] != "COPY_LINE_CAP" for row in out.defects)
 
 
 def test_script_defects_attach_final_report() -> None:

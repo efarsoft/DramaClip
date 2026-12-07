@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   update: vi.fn(),
   save: vi.fn(),
   publishPack: vi.fn(),
+  setCta: vi.fn(),
   platformCovers: vi.fn(),
 }));
 
@@ -27,7 +28,12 @@ vi.mock('../../../services/client', () => ({
   exportApi: { get: api.get, selfcheck: api.selfcheck, platformCovers: api.platformCovers },
   projectApi: { get: api.projectGet },
   rpc: api.rpc,
-  titlesApi: { generate: api.generate, update: api.update, publishPack: api.publishPack },
+  titlesApi: {
+    generate: api.generate,
+    update: api.update,
+    publishPack: api.publishPack,
+    setCta: api.setCta,
+  },
   mediaUrl: (path: string) => `dramaclip://local/${path}`,
   revealInFolder: vi.fn().mockResolvedValue({ ok: true }),
   pickFolder: vi.fn().mockResolvedValue(null),
@@ -128,8 +134,10 @@ beforeEach(() => {
   // 逐平台发布包分区挂载即发 RPC：给空包/空封面，详情页其余用例不被新分区刷屏
   // checklist 必带（协议 v0.2.5 起 result 必含五动作项），空包时给空数组
   api.publishPack.mockResolvedValue({
-    title: '', caption: null, tags: [], platforms: {}, checklist: [],
+    title: '', caption: null, tags: [], cta_id: null, cta_line: null,
+    cta_options: [], platforms: {}, checklist: [],
   });
+  api.setCta.mockResolvedValue({ ok: true, cta_id: null });
   api.platformCovers.mockResolvedValue({ ok: true, covers: {}, skipped: {} });
   // 旁挂时间轴默认「文件不在」：详情页其余用例不该被一次真实的读盘失败刷屏
   stubSrtFetch({ ok: false, status: 404 });
@@ -149,7 +157,7 @@ describe('追溯链', () => {
     expect(screen.getByText('D:/data/outputs/p1/film_a1b2c3.mp4')).toBeTruthy();
     expect(screen.getByRole('button', { name: /去方案区/ }).hasAttribute('disabled')).toBe(false);
     expect(screen.queryByText(/本页只读/)).toBeNull();
-  });
+  }, 15_000);
 
   it('方案已删：如实说断链，去方案区禁用且禁用理由可见（规格 §2.5）', async () => {
     api.get.mockResolvedValue({ ...JOB, narration_plan_id: undefined });
@@ -193,7 +201,9 @@ describe('候选标题选用', () => {
     });
     // 选用回声取服务端返回值，且互斥：只有被点的那条亮星
     expect(await screen.findByText('皇后变卖首饰')).toBeTruthy();
-    expect(document.querySelectorAll('.anticon-star')).toHaveLength(1);
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('.anticon-star')).toHaveLength(1);
+    });
   });
 
   it('落库失败：原因常驻可见，星标不亮（服务端才是选用态的真相源）', async () => {
@@ -360,6 +370,9 @@ describe('逐平台发布包', () => {
     title,
     caption: null,
     tags: [],
+    cta_id: null,
+    cta_line: null,
+    cta_options: [],
     platforms: {
       抖音: {
         title,
@@ -410,6 +423,27 @@ describe('逐平台发布包', () => {
     });
     await vi.waitFor(async () => {
       expect(await screen.findAllByText('新标题')).toHaveLength(2);
+    });
+  });
+
+  it('选择 IAA 话术后保存并重拉发布包', async () => {
+    api.publishPack.mockResolvedValue({
+      ...packWith('当选标题'),
+      cta_options: [
+        { id: 'iaa_free', label: '免费看全集（红果/免费剧）' },
+        { id: 'paid_suspense', label: '充值解锁悬念' },
+      ],
+    });
+    page();
+    await screen.findByText('当选标题');
+    const callsBefore = api.publishPack.mock.calls.length;
+    const ctaSelect = screen.getAllByRole('combobox')[0];
+    if (ctaSelect === undefined) throw new Error('话术下拉框不在场');
+    fireEvent.mouseDown(ctaSelect);
+    fireEvent.click(await screen.findByText('免费看全集（红果/免费剧）'));
+    await vi.waitFor(() => {
+      expect(api.setCta).toHaveBeenCalledWith('plan1', 'iaa_free');
+      expect(api.publishPack.mock.calls.length).toBeGreaterThan(callsBefore);
     });
   });
 

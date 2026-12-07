@@ -62,6 +62,31 @@ def create(
     device: str = "auto",
     data_dir: Path | None = None,
 ) -> TtsEngine:
+    from dramaclip.engines.tts.pause import PauseTagEngine
+
+    return PauseTagEngine(
+        _create_engine(
+            engine,
+            models_dir,
+            api_key=api_key,
+            model=model,
+            base_url=base_url,
+            device=device,
+            data_dir=data_dir,
+        )
+    )
+
+
+def _create_engine(
+    engine: str,
+    models_dir: Path | None = None,
+    *,
+    api_key: str = "",
+    model: str = "",
+    base_url: str = "",
+    device: str = "auto",
+    data_dir: Path | None = None,
+) -> TtsEngine:
     device = _resolve_device(engine, device, data_dir)
     if engine == "edge":
         from dramaclip.engines.tts.engines.edge import EdgeTtsEngine

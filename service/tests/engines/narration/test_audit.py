@@ -77,9 +77,11 @@ def test_bad_script_flags_exact_rules() -> None:
     # 预埋缺陷必须被精确点名
     assert "STRUCT_EPISODE_REQUIRED" in failed   # 缺 episode
     assert "STRUCT_TIME_BOUNDS" in failed         # end=60 超 ep1 上界 38
-    assert "STRUCT_HOOK_FACT" in failed           # 空泛悬念
+    assert "STRUCT_HOOK_FACT" not in failed       # D3：钩子形态是 soft，不硬拒
     assert "STRUCT_CTA_FORBIDDEN" in failed       # 点赞/关注
     assert "FUND_NO_METANARRATIVE" in failed      # 镜头
+    soft = {f.rule_id for f in rep.soft_flags}
+    assert "STRUCT_HOOK_FACT" in soft
 
 
 def test_finding_anchors_prompt_quote() -> None:
@@ -309,7 +311,7 @@ def test_all_prompt_quotes_are_literal_substrings() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.keyword) and node.arg == "prompt_quote":
                 if not isinstance(node.value, ast.Subscript):
-                    continue  # 非下标引用已清零（行帽句走 PROMPT_QUOTES，另有专测）
+                    continue  # 非下标引用已清零
                 key_node = node.value.slice
                 if isinstance(key_node, ast.Constant):
                     used.add(str(key_node.value))
@@ -334,39 +336,16 @@ def test_all_prompt_quotes_are_literal_substrings() -> None:
     )
 
 
-def test_copy_line_cap_quote_is_registry_sourced() -> None:
-    """行帽句单源（v0.2.5 5.1）：生产句与审查引用同出 PROMPT_QUOTES 模板。
-
-    旧形态两处独立 f-string（copywriter._structure_prompt / copy_audit
-    COPY_LINE_CAP 的 prompt_quote），措辞漂移是静默的——三查守卫对动态
-    quote 豁免。注册化后两侧消费点都引用 copy_line_cap 模板，本测试在
-    AST 层钉住两侧引用，并对产物形状互证。
-    """
-    import ast
-    import inspect
-    import re
-
-    from dramaclip.engines.narration import copy_audit as CA
-    from dramaclip.engines.narration import copywriter as C
-    from dramaclip.engines.narration.prompt_rules import PROMPT_QUOTES
-
-    template = PROMPT_QUOTES["copy_line_cap"]
-    for mod in (C, CA):
-        tree = ast.parse(inspect.getsource(mod))
-        calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and getattr(node.func, "id", "") in ("render_quote", "_render_quote")
-            and any(
-                isinstance(arg, ast.Constant) and arg.value == "copy_line_cap"
-                for arg in node.args
-            )
-        ]
-        assert calls, f"{mod.__name__} 的行帽句消费点未走注册表模板"
-
-    pattern = re.compile(template.replace("{cap}", r"\d+"))
-    assert re.search(pattern, C._COPY_STRUCTURE_DEFAULT), "生产句偏离注册表模板（句式漂移）"
+def test_cta_soft_rule_accepts_natural_emotion_bound_variants() -> None:
+    script = {
+        "hook": "她替嫁进了将军府",
+        "segments": [_seg_text("她转身离府，再没回头。")],
+        "cta": "她还能翻盘吗？点进去看",
+    }
+    report = A.review_script(script, [])
+    finding = next(f for f in report.findings if f.rule_id == "STRUCT_CTA_THREE_PART")
+    assert finding.passed is True
+    assert finding.severity == "soft"
 
 
 def test_hook_payoff_flags_unfulfilled_anchor() -> None:

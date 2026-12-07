@@ -59,6 +59,13 @@ class ProjectReorderEpisodesParams(ProjectIdParams):
     episode_ids: list[str]
 
 
+class SetCtaParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    plan_id: str
+    cta_id: str | None
+
+
 REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "jobs.list": JobsListParams,
     "jobs.get": JobIdParams,
@@ -75,6 +82,7 @@ REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "project.scan_episodes": ProjectIdParams,
     "project.ensure_covers": EmptyOpenParams,
     "project.reorder_episodes": ProjectReorderEpisodesParams,
+    "narration.set_cta": SetCtaParams,
     "tools.usage": EmptyClosedParams,
     "tools.cleanup": EmptyClosedParams,
 }

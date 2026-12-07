@@ -44,14 +44,11 @@ class NarrationText(BaseModel):
     # 本槽必须承担的那一条故事事实（从 StorySpine 落到具体槽）：与全局脊柱分开，
     # 让「谁要什么、谁挡、交易、反转、悬念」各有归属，不再由模型自己挑。
     fact: str = ""
-    # 槽位字数预算（编排层按空隙算出，如 cross 桥段）：填词验收帽取 min(全局帽,
-    # 预算)——brief 里的口头提醒只是劝，这里是闸；旧库记录无此字段按无预算。
-    char_budget: int | None = None
 
 
-# 解说段间呼吸（v0.2.6 W2 停顿协议）：预算与收短目标统一扣 0.3s——解说段音频
+# 解说段间呼吸（v0.2.6 W2 停顿协议）：收短目标统一扣 0.3s——解说段音频
 # 天然短于窗尾一拍，段间不再零呼吸地赶人。小空隙（<1s）不扣：呼吸与内容抢
-# 窗时优先保内容。消费点=modes_w5 桥段预算 + pipeline 定向收短目标。
+# 窗时优先保内容。消费点=pipeline 定向收短目标。
 PAUSE_BREATH_S = 0.30
 PAUSE_BREATH_MIN_GAP_S = 1.0
 
@@ -67,15 +64,20 @@ class StrategySpec(BaseModel):
 
 
 class SceneCandidate(BaseModel):
-    """候选冲突窗（已经过收缩+节拍吸附的可用画面区间），供出片时二次选景。
+    """候选画面窗，供 TTS 实测时长到手后二次选景。
 
-    TTS 时长只有合成后才知道（业主裁决：先出语音、再选画面），编排期把按
-    分值序的候选窗存进方案，布局阶段拿实测旁白时长挑第一个放得下的。
+    ``slot_id`` 为空时保留超短钩子的全局候选池语义；非空时表示该窗只服务
+    指定槽位，窗内必须保留该槽位已经绑定的剧情事实。``order`` 是叙事顺序，
+    ``priority`` 是同一槽位内的优选顺序，``align`` 决定旁白在窗内的落位方式。
     """
 
     episode_id: str
     start: float
     end: float
+    slot_id: str | None = None
+    order: int = 0
+    priority: int = 0
+    align: Literal["right", "left"] = "right"
 
 
 class RelationshipEdge(BaseModel):
@@ -162,8 +164,8 @@ class PlanData(BaseModel):
     # 一剧三版的叙事任务：pull_new/follow_next/retain；空串=旧库行/未指定。
     # 只锁任务/素材范围/结尾类型，不存目标秒数——长度由故事决定。
     promo_task: str = ""
-    # 候选冲突窗（分值序）：超短钩子出片时按实测旁白时长二次选景用。
-    # 旧库行缺该键 → 空表，布局退回时间轴里的冲突窗原位放置。
+    # 候选画面窗：超短钩子按分值序全局选景；cross/full 按 slot_id 绑定槽位，
+    # TTS 实测后在同事实候选窗里选可行组合。旧库行缺该键 → 空表，布局走原兜底。
     scene_pool: list[SceneCandidate] = Field(default_factory=list)
     # 本方案配音时真实推理的算力回执（按引擎去重）。全缓存命中的方案为空表：
     # 空 = 这次没真正跑过合成，不是「未知」。

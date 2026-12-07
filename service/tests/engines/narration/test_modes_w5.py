@@ -238,9 +238,8 @@ def test_build_plan_threads_material_into_ultra_short() -> None:
     assert (cta.start, cta.end) == (147.9, 162.9), "CTA 段不吸附"
 
 
-def test_cross_bridge_slots_carry_char_budget_and_no_dead_floor() -> None:
-    """空隙预算结构化进 char_budget（brief 是劝，char_budget 是闸）；
-    小空隙给小预算而非旧的 20 字死下限（空隙 <4.5s 的方案不再结构性必死）。"""
+def test_cross_bridge_slots_carry_duration_hint_without_char_cap() -> None:
+    """桥段只带画面空隙时长提示，不设字数目标或硬闸；小空隙也能正常出槽。"""
     tight = stamp(
         [(1, "ep1", [
             ConflictScore(scene_index=0, start=0.0, end=8.0, score=90),
@@ -251,11 +250,11 @@ def test_cross_bridge_slots_carry_char_budget_and_no_dead_floor() -> None:
     plan = build_cross(tight, _STRATEGY)
     bridges = [t for t in plan.narration_texts if t.id.startswith("cross-")]
     assert len(bridges) == 3
-    assert bridges[-1].char_budget is None, "收尾槽没有空隙约束"
     for bridge in bridges[:-1]:
-        assert bridge.char_budget is not None and 0 < bridge.char_budget < 60, (
-            f"小空隙桥段应拿到紧预算，实得 {bridge.char_budget}"
-        )
+        assert "画面空隙约" in bridge.brief
+        assert "TTS 实测时长" in bridge.brief
+        assert "目标 ≤" not in bridge.brief
+        assert "字" not in bridge.brief
 
 
 def test_build_plan_snaps_cross_original_windows_to_sentences() -> None:
@@ -281,9 +280,8 @@ def test_build_plan_snaps_cross_original_windows_to_sentences() -> None:
 def test_cross_zero_gap_bridge_slot_is_skipped_not_doomed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """零空隙桥不设位（真机 2026-10-29「5 字超过上限 0 字」）：跨集跳进 0 起点的
-    场景空隙=0，预算帽算出 0 字让任何文案都判超限、规划直接死——不产槽位，
-    场景窗照常出轴，渲染期无桥可弃。小空隙（≥0.5s）保槽位但预算有 6 字下限。"""
+    """零空隙桥不设位：跨集跳进 0 起点的场景时结构上没有旁白容身之处，
+    不产槽位，场景窗照常出轴，渲染期无桥可弃。"""
     from dramaclip.engines.narration.modes_w5 import build_cross
     from dramaclip.engines.semantic.models import ConflictScore
 
@@ -313,7 +311,4 @@ def test_cross_zero_gap_bridge_slot_is_skipped_not_doomed(
     # （空隙=0）不设位，其余桥照常
     assert "cross-2" not in slots, f"零空隙桥不得设位：{slots}"
     assert len(slots) == 3, f"五场景应产出 3 个桥位（跨集桥被跳过）：{slots}"
-    budgets = {t.id: t.char_budget for t in plan.narration_texts}
-    assert all(b is None or b >= 6 for b in budgets.values()), (
-        f"预算下限 6 字，不得出现 0 字死槽：{budgets}"
-    )
+    assert all("目标 ≤" not in text.brief for text in plan.narration_texts)
