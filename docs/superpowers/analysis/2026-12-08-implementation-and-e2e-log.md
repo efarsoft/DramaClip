@@ -107,3 +107,41 @@ c014144a fix(llm): 失败可复盘——finish_reason、原始响应头与截断
    - 验收：同一条 55s 素材 full_narration 在 10 分钟内出片。
 3. **说话人装配落库**：把人物识别的结果写进 `episode_analysis.characters`（当前链路只用于生成期临时映射）。
 4. **e2e 常态化**：`node scripts/verify_e2e.mjs --data-dir=data/_e2e --project=<名> --modes=raw_clip` 作为 5 分钟冒烟；`full_narration` 在 GPU 就绪后再进。
+---
+
+## 6. OCR GPU A/B 定案（2026-12-08 追加）
+
+**结论：OCR 维持 CPU 档，版本对齐方案否决。** 业主裁决「CPU 就 CPU」，本次 A/B 用数据把这条路钉死，防止将来被重查一遍。
+
+### 6.1 A/B 设计
+
+- 同一批帧：`莞城那条街/4.mp4` 按 0.5fps 抽 28 帧（含硬字幕，文本密度高）；
+- 同一 pipeline：rapidocr 3.10.0，两个隔离 venv 各跑一遍；
+- 基线 = service/.venv（**ORT 1.31.0 CPU 轮**，服务进程当前实况）；
+- 候选 = 临时 venv（**ORT 1.18.0 CUDA-12 轮**（aiinfra 官方源，cp312，sha256 对账）+ 注入现有 `data/models/cuda/` cuDNN 8.9）；
+- 每帧计时含 det+cls+rec+后处理，预热 1 帧后跑全量。
+
+### 6.2 读数
+
+| 环境 | ORT | 实际 provider | 均耗 | 提速 |
+|---|---|---|---|---|
+| service/.venv（生产实况） | 1.31.0 CPU | CPU | **1136.4 ms/帧** | — |
+| 临时 venv（候选） | 1.18.0 GPU | **CUDA EP 真加载成功** | 1191.3 ms/帧 | **0.95x（无收益）** |
+
+质量面：28 帧识别文本 **26 帧逐字一致**，2 处差异均为「虛/虚」繁简字判定，非回归。
+
+### 6.3 判读
+
+1. M4000（sm_52）跑 PP-OCRv6 这类小模型，GPU 与 CPU 打平——小算子 + 拷贝开销吃掉全部收益，老卡 OCR GPU 化没有价值；
+2. 「ORT 对齐 1.18 复用 cuDNN 8」方案否决（省下的下载换不来任何提速）；
+3. cuDNN 9 双轨资产继续挂起，触发条件不变：新卡（sm≥7.0）用户反馈全量分析 OCR 慢；
+4. 顺带发现的环境漂移（仅备案，不据此行动）：本机三个 venv 各持一个 ORT 世代——service/.venv=1.31 CPU、根 .venv=1.22 GPU、tts-venv=1.18 GPU。服务进程实际用的是 service/.venv，本轮「1.22 缺 cuDNN 9」的报错只出现在根 .venv 的 e2e 路径上。若将来做统一，探针式 `required_cudnn_major(ort_version)` 设计仍是正解。
+
+### 6.4 现场清理
+
+临时 venv（~600MB）与 ORT wheel（151MB）已删除；`data/_ab/` 仅留 28 帧、基准脚本与两份结果 JSON（约 5MB）作为证据。
+
+### 6.5 下一步（不变）
+
+1. `characters` 落库（说话人装配，P1 地基）；
+2. 云端 TTS 引导（M4000 上唯一快速出解说成片的路径，待业主点头）。
