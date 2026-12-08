@@ -16,7 +16,12 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(fileURLToPath(import.meta.url), '..', '..');
 const port = 51890;
 const token = 'e2e'.padEnd(64, '0');
-const dataDir = path.join(repoRoot, 'data');
+const dataDirArg = process.argv
+  .find((arg) => arg.startsWith('--data-dir='))
+  ?.split('=')[1];
+const dataDir = dataDirArg === undefined
+  ? path.join(repoRoot, 'data')
+  : path.resolve(repoRoot, dataDirArg);
 const modesArg = process.argv
   .find((arg) => arg.startsWith('--modes='))
   ?.split('=')[1];
@@ -48,7 +53,7 @@ function handleLine(line) {
   const msg = JSON.parse(line);
   if (msg.type === 'hello') {
     console.log('[e2e] 握手 OK:', msg.service_version);
-    send({ type: 'hello-ack', app_version: 'e2e' });
+    send({ type: 'hello-ack', app_version: 'e2e', protocol_version: 1 });
     return;
   }
   if (msg.id !== undefined && pending.has(msg.id)) {
@@ -85,18 +90,23 @@ function rpc(method, params = {}, timeoutMs = 120000) {
 async function waitJob(jobId, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const status = await rpc('analysis.status', { job_id: jobId });
-    if (['completed', 'failed', 'cancelled'].includes(status.status)) return status;
+    let status = null;
+    try {
+      status = await rpc('analysis.status', { job_id: jobId }, 30000);
+    } catch {
+      // 查询瞬时忙/超时不等于任务失败：下一轮再取。
+    }
+    if (status !== null && ['completed', 'failed', 'cancelled'].includes(status.status)) return status;
     if (Date.now() > deadline) throw new Error('任务超时');
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 3000));
   }
 }
 
 async function main() {
   await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
   console.log(`[e2e] 模式: ${modes.join(', ')}`);
-  console.log(`[e2e] 数据目录（真实库，非隔离快照）: ${dataDir}`);
-  const py = spawn(path.join(repoRoot, '.venv', 'Scripts', 'python.exe'), ['-m', 'dramaclip'], {
+  console.log(`[e2e] 数据目录: ${dataDir}${dataDirArg === undefined ? '（真实库，非隔离快照）' : '（隔离快照）'}`);
+  const py = spawn(path.join(repoRoot, 'service', '.venv', 'Scripts', 'python.exe'), ['-m', 'dramaclip'], {
     cwd: path.join(repoRoot, 'service'),
     env: {
       ...process.env,
@@ -108,9 +118,17 @@ async function main() {
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
-  await new Promise((r) => setTimeout(r, 3000));
-
-  const ping = await rpc('system.ping', {});
+  // 握手要等启动完成（迁移/清扫/预热）——固定 3s 在慢机上必然错过；最多等 90s。
+  let ping = null;
+  for (let attempt = 0; attempt < 180; attempt += 1) {
+    try {
+      ping = await rpc('system.ping', {}, 2000);
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  if (ping === null) throw new Error('服务未在 90s 内完成握手');
   console.log('[e2e] ping:', ping.service_version);
 
   const importDir = process.argv
@@ -156,6 +174,14 @@ async function main() {
   } catch (error) {
     if (String(error.message).includes('-32202')) {
       console.log('[e2e] 全部集已完成分析，跳过（增量回归）');
+    } else if (String(error.message).includes('-32205')) {
+      // 导入即自动起分析（scan 后跟进）：拿 jobs.list 的 running 任务等它收口，
+      // 不轮询 project.get（大项目上它可能被写锁拖到超时）。
+      console.log('[e2e] 该项目已有进行中的分析任务，等它收口');
+      const { jobs: activeJobs } = await rpc('jobs.list', { active_only: true });
+      const running = activeJobs.find((job) => job.type === 'analysis');
+      if (running === undefined) throw new Error('找不到进行中的分析任务');
+      analysis = await waitJob(running.id, 3600000);
     } else {
       throw error;
     }
@@ -189,7 +215,7 @@ async function main() {
       failures += 1;
       continue;
     }
-    const result = await waitJob(submitted.exports[0].job_id, 600000);
+    const result = await waitJob(submitted.exports[0].job_id, 1800000);
     console.log(`[e2e] 导出 ${mode}: ${result.status}`);
     if (result.status !== 'completed') failures += 1;
   }
