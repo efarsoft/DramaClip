@@ -214,9 +214,49 @@ def test_empty_transcription_fails_instead_of_returning_success(
         engine.transcribe(Path("a.wav"))
 
 
-def test_collapsed_short_timeline_fails(
+def test_crowded_timeline_fails_whatever_the_segment_count(
     tmp_path: Path, fake_funasr: type[_FakeAutoModel]
 ) -> None:
+    """《颠勺》EP1 形态：整集的词挤进开头一小段。旧判据段数 ≥5 直接放行；
+    这里 6 段 60 字挤在 4.45s 内（13.5 字/秒，真机 36 集实测上限 5.6）。"""
+    wav = tmp_path / "ten-seconds.wav"
+    _write_silent_wav(wav, 10.0)
+    engine = ParaformerEngine(models_dir=tmp_path / "nope")
+    engine._ensure_model().reply = [
+        {"text": "零一二三四五六七八九", "timestamp": [[850 * i, 850 * i + 200]]}
+        for i in range(6)
+    ]
+
+    with pytest.raises(RuntimeError, match="时间轴疑似坍缩.*60 字"):
+        engine.transcribe(wav)
+
+
+def test_sparse_opening_lines_are_not_a_collapse(
+    tmp_path: Path, fake_funasr: type[_FakeAutoModel]
+) -> None:
+    """片头三句台词、其后静场：旧判据（跨度不足全片 1/4 即判死）会把它判成坍缩。"""
+    wav = tmp_path / "sixty-seconds.wav"
+    _write_silent_wav(wav, 60.0)
+    engine = ParaformerEngine(models_dir=tmp_path / "nope")
+    engine._ensure_model().reply = [
+        {"text": "你总算来了我等你半天了", "timestamp": [[500, 3800]]},
+        {"text": "坐下说话别站着", "timestamp": [[4600, 6500]]},
+        {"text": "茶都凉了我去给你续上", "timestamp": [[7300, 10500]]},
+    ]
+
+    segments = engine.transcribe(wav)
+
+    assert [(segment.start, segment.end) for segment in segments] == [
+        (0.5, 3.8),
+        (4.6, 6.5),
+        (7.3, 10.5),
+    ]
+
+
+def test_single_short_utterance_is_not_judged(
+    tmp_path: Path, fake_funasr: type[_FakeAutoModel]
+) -> None:
+    """五个字落在开头半秒：字数不够估语速，当普通短句收下，不当坍缩拦。"""
     wav = tmp_path / "ten-seconds.wav"
     _write_silent_wav(wav, 10.0)
     engine = ParaformerEngine(models_dir=tmp_path / "nope")
@@ -225,8 +265,9 @@ def test_collapsed_short_timeline_fails(
         "timestamp": [[0, 100], [100, 200], [200, 300], [300, 400], [400, 500]],
     }]
 
-    with pytest.raises(RuntimeError, match="时间轴疑似坍缩"):
-        engine.transcribe(wav)
+    segments = engine.transcribe(wav)
+
+    assert [(segment.start, segment.end) for segment in segments] == [(0.0, 0.5)]
 
 
 def test_short_high_coverage_timeline_is_accepted(

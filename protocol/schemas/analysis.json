@@ -236,6 +236,36 @@
       }
     },
     {
+      "name": "analysis.refine_episode",
+      "summary": "精修本集转写（Fun-ASR-Nano 第二通道，只清理疑似串字符/幻听的段；资产未就绪回 -32208）",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "episode_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "episode_id": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
       "name": "analysis.start",
       "summary": "启动精准分析（长任务 job 模式；episode_ids 缺省=全部未完成集）",
       "params": {

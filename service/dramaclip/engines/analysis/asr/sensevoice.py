@@ -36,6 +36,7 @@ class SenseVoiceEngine:
     """SenseVoice（funasr，含 VAD 与情绪标签）。依赖较重（torch），按需安装。"""
 
     supports_diarization = False  # 情绪有通道，说话人没有：接了分离模型再改声明
+    supports_hotwords = False  # 没有热词槽位：给它传热词是明确拒绝，不是悄悄丢
 
     def __init__(
         self, model_dir: Path | None = None, *, models_dir: Path | None = None,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -46,6 +47,52 @@ def test_analyze_episode_runs_full_chain(sample_video: Path, tmp_path: Path) -> 
     percents = [percent for percent, _ in reports]
     assert percents == sorted(percents), "进度应单调递增"
     assert percents[-1] == 1.0
+
+
+class _PickyTranscriber(FakeTranscriber):
+    """记下管线实际传下来的热词的桩引擎（默认声明吃不下热词，同 SenseVoice）。"""
+
+    supports_hotwords = False
+    received = ""
+
+    def transcribe(
+        self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
+    ) -> list[AsrSegment]:
+        _PickyTranscriber.received = hotwords
+        return super().transcribe(wav_path, language)
+
+
+def test_hotwords_are_withheld_from_an_engine_that_cannot_take_them(
+    sample_video: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """SenseVoice 收到热词是明确拒绝：管线不传，热词才不会让每一集都倒下。"""
+    with caplog.at_level(logging.WARNING, logger=pipeline.__name__):
+        result = pipeline.analyze_episode(
+            video_path=sample_video,
+            work_dir=tmp_path / "work",
+            transcriber=_PickyTranscriber(),
+            language="zh",
+            hotwords="骆养性 崇祯",
+        )
+    assert [seg.text for seg in result.asr_segments] == ["你好世界"]
+    assert _PickyTranscriber.received == ""
+    assert "不支持热词" in caplog.text, "不传要留痕，不能悄悄丢"
+
+
+def test_hotwords_still_reach_an_engine_that_supports_them(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    class _Taker(_PickyTranscriber):
+        supports_hotwords = True
+
+    pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=_Taker(),
+        language="zh",
+        hotwords="骆养性 崇祯",
+    )
+    assert _PickyTranscriber.received == "骆养性 崇祯"
 
 
 def test_source_signature_stable_and_sensitive(tmp_path: Path) -> None:

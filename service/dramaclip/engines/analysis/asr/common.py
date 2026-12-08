@@ -188,6 +188,11 @@ class AsrEngine(Protocol):
         """能否给转写段打说话人标签——`asr.diarization` 的认领方，做不到必须如实说。"""
         ...
 
+    @property
+    def supports_hotwords(self) -> bool:
+        """能否吃热词——吃不下必须如实说，调用方据此不传并在任务里说清楚。"""
+        ...
+
     def transcribe(
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
     ) -> list[AsrSegment]: ...

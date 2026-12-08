@@ -6,11 +6,15 @@ import contextlib
 import json
 import re
 import threading
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from dramaclip.api.analysis_refine_job import run_refine as _run_refine
 from dramaclip.api.context import AppContext
+from dramaclip.api.job_runner import launch_threaded_job
+from dramaclip.api.model_errors import _ERR_MODEL_NOT_FOUND
 from dramaclip.engines.analysis import (
     prescreen as prescreen_engine,  # noqa: F401 - 测试经 analysis_api.prescreen_engine 打桩，引用面保留
 )
@@ -48,6 +52,9 @@ _ERR_NO_ANALYSIS = -32203
 _ERR_SEGMENT_INVALID = -32204
 _ERR_ANALYSIS_BUSY = -32205
 _ERR_MAPPING_INVALID = -32207
+# 精修通道资产未就绪：不是错误而是「还没下载」，前端据此弹下载确认而不是报错弹窗。
+_ERR_REFINE_NOT_READY = -32208
+_REFINE_MODEL_ID = "fun-asr-nano-gguf"
 
 # 自动识别按「集号|标签」逐集落键：43 集 × 3 个角色就是 129 条，60 条的上限会把
 # 长剧的保存直接拒掉。给足百集规模，仍留个防炸护栏。
@@ -75,6 +82,7 @@ def register(router: Router, context: AppContext) -> None:
     router.register(
         "analysis.rebuild_speakers", lambda params: rebuild_speakers(context, params)
     )
+    router.register("analysis.refine_episode", lambda params: refine_episode(context, params))
 
 
 def autostart_after_scan(
@@ -511,6 +519,67 @@ def rebuild_speakers(context: AppContext, params: dict[str, Any]) -> dict[str, A
         with contextlib.suppress(Exception):
             context.job_store.mark_failed(job_id, "人物识别任务投递失败")
         raise
+    return {"job_id": job_id}
+
+
+def refine_episode(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """精修本集转写：第二通道（Fun-ASR-Nano）只清理疑似串字符/幻听的段。
+
+    默认链路不跑第二模型——资产按需下载，只有业主手动点「精修本集」才走到这里。
+    替换面由 ``refine.align_replace`` 的门禁收窄：干净段一律保留原文（实测第二
+    通道会丢儿化音、抹逗号），只动含拉丁字母/杂散数字的可疑段。
+    """
+    project_id = str(params.get("project_id", ""))
+    episode_id = str(params.get("episode_id", ""))
+    if projects_repo.get(context.conn, project_id) is None:
+        raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, f"项目不存在: {project_id}")
+    episode = episodes_repo.get(context.conn, episode_id)
+    if episode is None or str(episode["project_id"]) != project_id:
+        raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, f"集不存在: {episode_id}")
+    if episode["status"] == "analyzing":
+        raise RpcDomainError(_ERR_SEGMENT_INVALID, "该集正在分析中，等分析完成再精修")
+    record = analysis_repo.get(context.conn, episode_id)
+    if record is None:
+        raise RpcDomainError(_ERR_NO_ANALYSIS, "该集尚无转写结果，先做分析")
+
+    from dramaclip.infra.model_manager import downloader, nano_assets, registry
+
+    spec = downloader.spec_by_id(_REFINE_MODEL_ID)
+    if spec is None:
+        raise RpcDomainError(_ERR_MODEL_NOT_FOUND, "精修模型未登记")
+    models_dir = context.data_dir / "models"
+    if registry.find(spec, models_dir) is None:
+        raise RpcDomainError(
+            _ERR_REFINE_NOT_READY,
+            f"精修需要先下载 {spec.name}（{spec.size_label}）",
+        )
+    runtime = nano_assets.runtime_dir(context.data_dir)
+    if runtime is None:
+        raise RpcDomainError(
+            _ERR_REFINE_NOT_READY, "精修运行时未安装（约 10MB，随模型一起下载）"
+        )
+
+    source = Path(str(episode["source_path"]))
+    if not source.is_file():
+        raise RpcDomainError(
+            _ERR_SEGMENT_INVALID, f"源视频不在了，无法重新取音频：{source.name}"
+        )
+
+    job_id = launch_threaded_job(
+        context,
+        job_type="asr_refine",
+        ref_id=episode_id,
+        thread_prefix="asr-refine",
+        work=lambda job_id, cancel: _run_refine(
+            context,
+            job_id,
+            episode_id,
+            source,
+            runtime,
+            models_dir / spec.placement,
+            cancel,
+        ),
+    )
     return {"job_id": job_id}
 
 

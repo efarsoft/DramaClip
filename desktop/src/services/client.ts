@@ -181,6 +181,13 @@ export const analysisApi = {
       project_id: projectId,
       episode_id: episodeId,
     }),
+  /** 精修本集（Fun-ASR-Nano）：只清理疑似串字符/幻听的段，干净段保留原文。
+   *  资产没下齐时回 -32208，前端据此弹下载确认。 */
+  refineEpisode: (projectId: string, episodeId: string): Promise<{ job_id: string }> =>
+    rpc<{ job_id: string }>('analysis.refine_episode', {
+      project_id: projectId,
+      episode_id: episodeId,
+    }),
   results: (projectId: string): Promise<AnalysisResults> =>
     rpc<AnalysisResults>('analysis.results', { project_id: projectId }),
   /** 按集分拆：集列表摘要（只拉数字不拉台词，首屏毫秒级）。 */
@@ -395,6 +402,24 @@ export const llamaRuntimeApi = {
   }> => rpc('models.llama_status', {}),
   install: (): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('models.llama_install', {}),
+} as const;
+
+/** Fun-ASR-Nano 精修通道：模型权重（~910MB，走 models.download）+ 运行时（~10MB，本域）。 */
+export const nanoRuntimeApi = {
+  status: (): Promise<{
+    model_ready: boolean;
+    runtime_ready: boolean;
+    ready: boolean;
+    runtime_dir: string;
+    size_label: string;
+    ready_reason: string;
+    tag: string;
+    variant: string;
+    files: string[];
+  }> => rpc('models.nano_status', {}),
+  install: (): Promise<{ job_id: string }> => rpc<{ job_id: string }>('models.nano_install', {}),
+  /** 精修通道的模型 id：权重下载走既有链路（含进度与失败分类）。 */
+  modelId: 'fun-asr-nano-gguf',
 } as const;
 
 /** 配乐域（bgm）：ACE-Step 本地 BGM 生成 + 曲库清单/重扫。 */

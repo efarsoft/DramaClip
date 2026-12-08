@@ -42,31 +42,39 @@ from dramaclip.engines.analysis.diarize import (
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
 from dramaclip.infra import compute
 
-
-def _wav_duration_s(wav_path: Path) -> float:
-    """读取 wav 时长；读不到返回 0，时间轴坍缩判据据此跳过。"""
-    try:
-        with wave.open(str(wav_path)) as handle:
-            rate = float(handle.getframerate() or 0)
-            return handle.getnframes() / rate if rate else 0.0
-    except (OSError, wave.Error, EOFError):
-        return 0.0
+# 人声语速上限（字/秒，按「首字到末字的总跨度」平均）。真机 36 集实测
+# 0.4~5.6 字/秒，正常说话 4~6；整条转写按跨度平均超过 12，只可能是时间戳丢了
+# 锚、文本被挤进一小段，不可能是人念出来的。
+_MAX_CHARS_PER_SECOND = 12.0
+# 字数不足不判：两三个字落在零点几秒里是正常短句，语速在小样本上没有意义。
+_RATE_MIN_CHARS = 12
 
 
-def _ensure_usable_timeline(segments: list[AsrSegment], wav_path: Path) -> None:
-    """拒绝空转写与明显坍缩的时间轴，避免坏产物继续污染规划链。"""
+def _ensure_usable_timeline(segments: list[AsrSegment]) -> None:
+    """拒绝空转写与物理上不可能的时间轴，避免坏产物继续污染规划链。
+
+    判据是语速，不是覆盖率（2026-12-07 改）。旧判据「段数不足 5 且跨度不足全片
+    1/4 即判死」两头都错：把「片头几句台词、其后长段静场」的正常稀疏语音判成
+    坍缩；又因「段数 ≥5 直接放行」放过真坍缩（《颠勺》EP1：46 段挤进 11.58s）。
+    语速不受段数与静场影响。按跨度平均而不按发声时长：发声时长的字速真机见过
+    14 字/秒（时间段自身偏窄），拿它判会误杀。
+    """
     if not segments:
         raise RuntimeError("转写结果为空：模型未返回任何可对齐台词")
-    duration_s = _wav_duration_s(wav_path)
-    if duration_s <= 0 or len(segments) >= 5:
+    chars = sum(len(segment.text) for segment in segments)
+    if chars < _RATE_MIN_CHARS:
         return
     span_s = max(segment.end for segment in segments) - min(
         segment.start for segment in segments
     )
-    if span_s < duration_s * 0.25:
+    if span_s <= 0:
         raise RuntimeError(
-            f"转写时间轴疑似坍缩：{len(segments)} 段仅覆盖 {span_s:.2f}s/"
-            f"{duration_s:.2f}s"
+            f"转写时间轴疑似坍缩：{len(segments)} 段共 {chars} 字全部落在同一时刻"
+        )
+    if chars / span_s > _MAX_CHARS_PER_SECOND:
+        raise RuntimeError(
+            f"转写时间轴疑似坍缩：{len(segments)} 段共 {chars} 字挤在 {span_s:.2f}s 内"
+            f"（{chars / span_s:.0f} 字/秒，人声念不到这个语速）"
         )
 
 
@@ -89,6 +97,7 @@ class ParaformerEngine:
     _SENTENCE_GAP_S = 0.6
 
     supports_diarization = True  # CAM++ 聚类通道已接线（见类 docstring）
+    supports_hotwords = True  # funasr 原生热词槽（generate(hotword=...)）
     # CAM++ 权重的仓库实名（registry 同名判据；funasr 本地加载默认找 model.pt）
     _CAMPP_WEIGHT = "campplus_cn_common.bin"
 
@@ -317,7 +326,7 @@ class ParaformerEngine:
                 ),
             )
         segments = _parse_paraformer(raw, self._SENTENCE_GAP_S)
-        _ensure_usable_timeline(segments, wav_path)
+        _ensure_usable_timeline(segments)
         return segments, _spk_spans(raw), _spk_embeddings(raw)
 
     def _ensure_model(self) -> Any:

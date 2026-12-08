@@ -1,4 +1,9 @@
-"""阶段一：轻量预筛（原案 3附）：每集 1-3s，纯 FFmpeg/既有信号，不用 GPU/模型。
+"""阶段一：轻量预筛（原案 3附）：纯 FFmpeg/既有信号，不用 GPU/模型。
+
+耗时不是原案的「每集 1-3s」：实测（2026-12-07，本机合成 120s/720p 一集）7.1s，
+其中镜头检测（PySceneDetect 逐帧解码）6.0s 占 85%；业主机实测 43 集十几分钟。
+长剧的预筛是一段以分钟计的等待——放行集紧随其后的精转会把这些集的镜头检测
+原样再跑一遍。
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ _W_VOICE = 25.0
 _W_ENERGY = 25.0
 _W_MOTION = 20.0
 
-_YDIF_SAMPLE_FPS = 2  # 运动采样降帧（速度：1-3s/集 的关键）
+_YDIF_SAMPLE_FPS = 2  # 运动采样降帧（只省算子不省解码：仍逐帧解码，实测约占单集 15%）
 
 
 def motion_intensity(video_path: Path) -> float:

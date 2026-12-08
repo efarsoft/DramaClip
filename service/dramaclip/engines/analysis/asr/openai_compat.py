@@ -72,6 +72,8 @@ class OpenaiCompatAsrEngine:
     def supports_diarization(self) -> bool:
         return False
 
+    supports_hotwords = True  # 随请求透传；服务商认不认是它的事，这边不拦
+
     def compute(self) -> compute.ComputeReport | None:
         return self._last_report
 

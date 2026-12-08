@@ -142,6 +142,31 @@ def _mine_hotwords(
     return bars_by_episode, bands_by_episode, lines_by_episode, hotwords
 
 
+def _note_hotword_support(context: AppContext, hotwords: str, job_id: str) -> None:
+    """转写引擎吃不下热词时，在任务日志里说一次（只说一次，不逐集刷屏）。
+
+    热词是剧级输入：字幕挖掘加人工点名，正常每轮都有产出。SenseVoice 这类没有
+    热词通道的引擎收到热词是明确拒绝（引擎契约：宁可报错不悄悄丢），管线因此
+    不再把热词传给它——但「你点的专名没用于转写」必须让用户知道，否则只会以为
+    热词没生效是模型的问题。
+    """
+    if not hotwords.strip():
+        return
+    try:
+        transcriber = context.analysis_runtime.transcriber()
+    except Exception:  # noqa: BLE001 - 引擎建不起来由逐集分析照旧报错，这里不抢跑
+        return
+    if getattr(transcriber, "supports_hotwords", True):
+        return
+    context.notifier.log(
+        "warn",
+        f"当前转写引擎（{transcriber.name}）不支持热词：热词表 {len(hotwords.split())} 个"
+        "没有用于转写（仍用于转写精炼），专名可能识别偏差；要热词生效请换 "
+        "Paraformer 或 Whisper",
+        job_id=job_id,
+    )
+
+
 def _restore_unprocessed(context: AppContext, targets: list[dict[str, Any]]) -> None:
     """把没真正处理到的目标集从 analyzing 回滚为入队前状态。
 
@@ -154,6 +179,37 @@ def _restore_unprocessed(context: AppContext, targets: list[dict[str, Any]]) -> 
         row = episodes_repo.get(context.conn, episode_id)
         if row is not None and row["status"] == "analyzing":
             episodes_repo.set_status(context.conn, episode_id, str(episode["status"]))
+
+
+def _open_job(
+    context: AppContext, job_id: str, project_id: str
+) -> Any:
+    """起跑前置：置 running、置项目状态、开视觉会话，并把降级如实播报。
+
+    视觉会话建不起来必须出声：此前这里静默返回 None，日志只显示「画面理解 0s」，
+    整库 frames 全空也无人察觉（2026-12-08 事故，开发态/安装版两个数据目录不共享
+    是当时的根因）。诊断与 open_session 共用同一个 `_local_pieces()`，保证说得出
+    到底缺哪件文件，不让人误以为要去重下模型。
+    """
+    vision = vision_engine.open_session(
+        context.data_dir, context.data_dir / "models", context.settings
+    )
+    if vision is not None:
+        context.notifier.log(
+            "info",
+            f"视觉轨启用（{vision.model_id}）：逐集画面理解将随分析进行",
+            job_id=job_id,
+        )
+    elif vision_engine.enabled(context.settings):
+        why = vision_engine.diagnose_missing(
+            context.data_dir, context.data_dir / "models", context.settings
+        ) or "视觉会话创建失败（配置与文件看似齐全，看服务日志）"
+        context.notifier.log(
+            "warn",
+            f"画面理解未启用：{why}；本轮分析照常进行，但产物没有画面语义（frames 为空）",
+            job_id=job_id,
+        )
+    return vision
 
 
 def _run_job(
@@ -178,13 +234,7 @@ def _run_job(
         # analyzing、集卡 analyzing，只能重启服务清扫）。
         context.job_store.mark_running(job_id)
         projects_repo.set_status(context.conn, project_id, "analyzing")
-        vision = vision_engine.open_session(
-            context.data_dir, context.data_dir / "models", context.settings
-        )
-        if vision is not None:
-            context.notifier.log(
-                "info", f"视觉轨启用（{vision.model_id}）：逐集画面理解将随分析进行", job_id=job_id
-            )
+        vision = _open_job(context, job_id, project_id)
         language = runtime.language(context.settings)
         if context.settings.get(
             "analysis.ocr_enabled", "1"
@@ -215,6 +265,7 @@ def _run_job(
             f"全剧挖掘（字幕OCR/热词）耗时 {time.monotonic() - _mining_started:.0f}s",
             job_id=job_id,
         )
+        _note_hotword_support(context, hotwords, job_id)
         # 精炼熔断计数（稳定收尾批）：连续 2 集调用失败后跳过 LLM 精炼
         refine_state = {"failures": 0, "tripped": False}
         for index, episode in enumerate(targets):

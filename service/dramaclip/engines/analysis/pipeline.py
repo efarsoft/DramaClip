@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import threading
 import wave
 from collections.abc import Callable
@@ -18,6 +19,8 @@ from dramaclip.engines.analysis import audio_analyzer, scene_detector
 from dramaclip.engines.analysis.models import AsrSegment, EpisodeRawAnalysis
 from dramaclip.engines.analysis.transcriber import AsrEngine
 from dramaclip.infra.ffmpeg import runner
+
+_LOGGER = logging.getLogger(__name__)
 
 ProgressReporter = Callable[[float, str], None]
 
@@ -111,7 +114,17 @@ def analyze_episode(
     if _cancelled():
         raise runner.FfmpegError("已取消", cancelled=True)
     _emit(0.2, f"ASR 转写（{transcriber.name}）")
-    asr_segments = transcriber.transcribe(wav_path, language=language, hotwords=hotwords)
+    # 引擎吃不下热词就不传：热词是剧级输入（字幕挖掘 + 人工点名），正常每轮都有
+    # 产出，而 SenseVoice 这类没有热词槽的引擎收到即拒绝——照传等于选了它就没法
+    # 分析。不传这件事由作业层在任务日志里说一次（analysis_job._note_hotword_support），
+    # 这里只留服务端痕迹；热词照旧供后面的转写精炼使用。
+    engine_hotwords = hotwords
+    if hotwords.strip() and not getattr(transcriber, "supports_hotwords", True):
+        _LOGGER.warning("%s 不支持热词，热词表未用于本次转写", transcriber.name)
+        engine_hotwords = ""
+    asr_segments = transcriber.transcribe(
+        wav_path, language=language, hotwords=engine_hotwords
+    )
     if _cancelled():
         raise runner.FfmpegError("已取消", cancelled=True)
     warnings: list[str] = []

@@ -71,6 +71,8 @@ class DashscopeCloudAsrEngine:
     def supports_diarization(self) -> bool:
         return self.supports_model(self._model)
 
+    supports_hotwords = False  # 同步接口的热词参数名官方文档未给出，如实不透传
+
     def transcribe(
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
     ) -> list[AsrSegment]:

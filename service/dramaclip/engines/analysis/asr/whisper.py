@@ -28,6 +28,7 @@ class FasterWhisperEngine:
     """faster-whisper（CTranslate2，CPU 可用，模型自动下载到 models_dir）。"""
 
     supports_diarization = False  # 该引擎无说话人通道
+    supports_hotwords = True  # faster-whisper 的 hotwords 参数
 
     def __init__(
         self,

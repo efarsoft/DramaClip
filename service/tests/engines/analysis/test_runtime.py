@@ -52,8 +52,16 @@ def test_unknown_engine_is_rejected_instead_of_silently_falling_back(
 
 
 def test_no_registry_entry_builds_unless_engine_ready(tmp_path: Path) -> None:
-    """清单里每个 asr 项：要么工厂能建，要么 engine_ready 为 false——不得两头都不成立。"""
-    for spec in (s for s in builtin_specs() if s.kind == "asr"):
+    """清单里每个 asr 项：要么工厂能建，要么 engine_ready 为 false——不得两头都不成立。
+
+    ``fun_asr_nano`` 是独立精修通道（llama-funasr 二进制，不构建 AsrEngine），
+    不在主转写工厂里，按设计排除。
+    """
+    for spec in (
+        s
+        for s in builtin_specs()
+        if s.kind == "asr" and s.engine != "fun_asr_nano"
+    ):
         if registry.engine_ready(spec):
             built = runtime._build_transcriber(_settings(**{"asr.engine": spec.engine}), tmp_path)
             assert type(built) is _BUILDS[spec.engine]
@@ -89,6 +97,24 @@ def test_every_asr_engine_declares_diarization_support(tmp_path: Path) -> None:
     for engine in _BUILDS:
         built = runtime._build_transcriber(_settings(**{"asr.engine": engine}), tmp_path)
         assert isinstance(built.supports_diarization, bool), engine
+
+
+def test_every_asr_engine_declares_hotword_support(tmp_path: Path) -> None:
+    """同上：没有声明位，「这个引擎吃不吃热词」就没人认领。
+
+    SenseVoice 没有热词槽，收到热词直接拒绝；百炼同步接口的热词参数官方未给出，
+    如实不透传。这两家每轮都带着热词表跑，用户得被明确告知，而不是逐集倒下。
+    """
+    expected = {
+        "faster_whisper": True,
+        "sensevoice": False,
+        "paraformer": True,
+        "dashscope_cloud": False,
+        "openai_compat_asr": True,
+    }
+    for engine, supports in expected.items():
+        built = runtime._build_transcriber(_settings(**{"asr.engine": engine}), tmp_path)
+        assert built.supports_hotwords is supports, engine
 
 
 def test_diarization_defaults_to_auto_not_true() -> None:

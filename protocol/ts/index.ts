@@ -393,10 +393,10 @@ export type NarrationMode =
   | 'cross_narration'
   | 'full_narration'
   | 'dialogue_narration'
-  | 'subtitle_flow'
   | 'ultra_short_hook'
   | 'dual_host_chat'
-  | 'inner_monologue';
+  | 'inner_monologue'
+  | 'long_story';
 
 export interface TimelineSegment {
   readonly episode_id: string;
@@ -462,6 +462,24 @@ export interface PlanData {
   readonly compute?: readonly ComputeReport[];
 }
 
+/** 生成时规则审查未通过项（narration_plans.defects_json 原样；空数组=通过或未跑审查）。 */
+export interface PlanDefect {
+  /** 哪套审查给的结论：copy=逐槽填词，script=剧本文档，mode=模式结构。 */
+  readonly target: 'copy' | 'script' | 'mode';
+  /** 规则 id（如 COPY_SENTENCE_LENGTH / COPY_CTA_NOT_STANDALONE）。 */
+  readonly rule_id: string;
+  /** 规则所属层：structure / fund_base / fund_full / fund_slot / copy。 */
+  readonly layer: string;
+  readonly severity: 'hard' | 'soft';
+  /** 出问题的字段路径或槽位 id（多个用分号连）。 */
+  readonly location?: string;
+  /** 规则自己写的一句话结论（含具体槽位）。 */
+  readonly message: string;
+  /** 可执行修法；空串=只有定位没有修法。 */
+  readonly fix_hint?: string;
+  readonly needs_human?: boolean;
+}
+
 export interface NarrationPlan {
   readonly id: string;
   readonly project_id: string;
@@ -488,6 +506,8 @@ export interface NarrationPlan {
   readonly copy_source_expected?: string;
   /** 发布文案+话题标签（随候选标题生成）；旧方案无此字段。 */
   readonly publish_meta?: PublishMeta | null;
+  /** 生成时规则审查未通过项；空数组=审查通过或该行未跑审查（旧库）。 */
+  readonly defects?: PlanDefect[];
 }
 
 /** 一条方案的成本账（规格 4.4 成本预估卡数据源）。 */
@@ -1215,6 +1235,7 @@ export const METHOD_NAMES = [
   'analysis.speaker_mapping',
   'analysis.rebuild_speakers',
   'analysis.resync_semantic',
+  'analysis.refine_episode',
   'analysis.start',
   'analysis.status',
   'analysis.cancel',
@@ -1251,6 +1272,8 @@ export const METHOD_NAMES = [
   'models.install_music_runtime',
   'models.llama_status',
   'models.llama_install',
+  'models.nano_status',
+  'models.nano_install',
   'bgm.generate',
   'bgm.rescan',
   'bgm.library',
