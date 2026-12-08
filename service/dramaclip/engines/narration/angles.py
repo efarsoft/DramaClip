@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from pathlib import Path
@@ -12,7 +13,11 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from dramaclip.engines import llm_prompts
+from dramaclip.engines.analysis import hotwords as cast_terms
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key, trace_path
+from dramaclip.engines.narration import (
+    angle_grounding as grounding,
+)
 from dramaclip.engines.narration import (
     promo_task as promo_task_rules,
 )
@@ -79,14 +84,18 @@ _SYSTEM_PROMPT = (
     "要几条角度就写几个角度对象，对象之间用英文逗号隔开，每个对象自己一对 {} 收尾。\n"
     "【硬约束（解析器会校验）】\n"
     f"- 角度名互不相同，各不超过 {_MAX_NAME_CHARS} 字；\n"
-    f"- reason 不超过 {_MAX_REASON_CHARS} 字，hook 不超过 {_MAX_HOOK_CHARS} 字；\n"
+    f"- reason 尽量不超过 {_MAX_REASON_CHARS} 字、hook 不超过 {_MAX_HOOK_CHARS} 字"
+    "（超了会截断，不会因此弃用这条角度——先把话说清）；\n"
     "- arc 必须是上面列出的母题 id 之一；\n"
     "- spine 六项都不得为空；transaction/turn 确无内容写「没有」；cast 至少 2 个，"
-    "每个名字/称呼必须能在给定转写、或提示里列出的本剧字幕称呼里找到；evidence 至少 2 句，"
+    "每个名字/称呼必须来自三处之一：给定转写里出现过的名字、提示里列出的本剧字幕称呼、"
+    "或标准亲属/职业称谓（岳母、婆婆、老板…）以及「X的妈」这类指代（X 须在转写里）；"
+    "「寡妇」「那个女人」「角色A」这类没有出处的代称一律不收；evidence 至少 2 句，"
     "必须能在给定转写里一字不差找到——引文对不上，这条角度直接重掷；\n"
     "- relationships 至少 1 条，source/target 必须是 cast 里的人，relation 不得为空；\n"
-    "- evidence_props 至少 1 件，prop_id 在本条角度内唯一，name 必须能在转写里"
-    "一字不差找到，owner/first_seen/status 不得为空——编一件剧里没有的道具，这条角度直接重掷。\n"
+    "- evidence_props 至少 1 件，prop_id 在本条角度内唯一，owner/first_seen/status"
+    "不得为空；name 优先用转写里出现过的物证名（拍得到的东西），换个说法但确实是"
+    "剧里的实物也可以——出处对不上只会留一条提示，不会弃用这条角度。\n"
     "【选题质量（决定这条片成不成立）】\n"
     "- hook 必须含具体反差事实（身份/生死/数字/当众打脸），禁止「他竟然…」式空钩；"
     "hook 的下笔角度要符合所选母题的开场（先扬后揭的钩子抛风光、蓄力爆发的钩子抛当众羞辱、"
@@ -214,6 +223,32 @@ def _cast_hints_of(settings: dict[str, str]) -> list[str]:
     return [word.strip() for word in raw.split("、") if word.strip()]
 
 
+def _name_is_grounded(name: str, transcript_norm: str, allowed_norm: set[str]) -> bool:
+    """人物表里的一个称呼，算不算「剧里真有这个人」。
+
+    逐字出现在转写或字幕称呼里是最硬的证据，但字面相等只是「人存在」的充分
+    条件，不是必要条件。2026-12-08 现场：剧里喊「妈」，模型在人物表写「岳母」
+    （标准亲属称谓），被判「不许给角色起新名」，整个模式零条。
+
+    所以合法来源分三层：
+    - 语料里查得到（转写 / 本剧字幕称呼）；
+    - 称谓词（岳母、婆婆、老板…）——它的身份是关系/职业，不可能是编出来的人名；
+    - 「苏小雅的妈」——owner 必须查得到，指代本身合法。
+
+    「寡妇」「那个女人」「角色A」「龙傲天」仍一律拦下。
+    """
+    norm = _norm(name)
+    if norm in transcript_norm or norm in allowed_norm:
+        return True
+    if cast_terms.is_appellation(name):
+        return True
+    owner = cast_terms.appellation_owner(name)
+    if owner is None:
+        return False
+    owner_norm = _norm(owner)
+    return owner_norm in transcript_norm or owner_norm in allowed_norm
+
+
 def _validate_spine(
     spine: StorySpine, transcript: str, *, allowed: tuple[str, ...] = ()
 ) -> None:
@@ -229,17 +264,16 @@ def _validate_spine(
         value = str(getattr(spine, key) or "").strip()
         if not value or value == "没有":
             raise ValueError(f"spine.{key} 为空：这条角度没有主动目标或不完整，换线")
+        # 长度只截断不抛：这条线的事实已经成立，句子啰嗦不该让整条角度陪葬。
         if len(value) > _MAX_SPINE_CHARS:
-            raise ValueError(f"spine.{key} 超过 {_MAX_SPINE_CHARS} 字")
+            setattr(spine, key, grounding.truncate(value, _MAX_SPINE_CHARS))
     cast = [name.strip() for name in spine.cast if name.strip()]
     if len(cast) < 2:
         raise ValueError("spine.cast 至少 2 人：主角、对手/关键人要先定称呼")
     transcript_norm = _norm(transcript)
     allowed_norm = {_norm(name) for name in allowed if name.strip()}
     invented = [
-        name
-        for name in cast
-        if _norm(name) not in transcript_norm and _norm(name) not in allowed_norm
+        name for name in cast if not _name_is_grounded(name, transcript_norm, allowed_norm)
     ]
     if invented:
         raise ValueError(f"spine.cast 有名字不在转写里：{invented[0]!r}——不许给角色起新名")
@@ -278,21 +312,22 @@ def _validate_relationships(spine: StorySpine) -> None:
         if not relation:
             raise ValueError(f"spine.relationships 缺 relation：{source}→{target}")
         if len(relation) > _MAX_RELATION_CHARS:
-            raise ValueError(
-                f"spine.relationships 的 relation 超过 {_MAX_RELATION_CHARS} 字："
-                f"{relation[:20]!r}"
-            )
+            edge.relation = grounding.truncate(relation, _MAX_RELATION_CHARS)
 
 
-def _validate_evidence_props(spine: StorySpine, transcript: str) -> None:
-    """道具必须是剧里拍得到的东西：名字回到转写原文，首次出现与状态写清。
+def _validate_evidence_props(spine: StorySpine, transcript: str) -> list[str]:
+    """道具必须是剧里拍得到的东西：结构要齐，出处只留痕。
 
-    抽象词（误会/感情/面子）不是道具；这里不靠提示词自觉，名字对不上转写就整条重掷。
+    结构（谁拿着、第一次在哪、此刻什么状态）缺了，这条角度还没长成，照旧重掷。
+    但「名字逐字在转写里」这条判据按后果重新定价：名字换个说法观众几乎感知不到，
+    为它判死一整条片不划算（2026-12-08「证据道具「手机」不在转写原文里」直接
+    吃掉一个模式）。四层归因见 ``angle_grounding.prop_is_grounded``，都不中只留痕。
     """
     if not spine.evidence_props:
         raise ValueError("spine.evidence_props 至少 1 件：没有物证，结尾就没有可拍的结果")
     transcript_norm = _norm(transcript)
     seen: set[str] = set()
+    warnings: list[str] = []
     for prop in spine.evidence_props:
         prop_id = prop.prop_id.strip()
         name = prop.name.strip()
@@ -303,27 +338,30 @@ def _validate_evidence_props(spine: StorySpine, transcript: str) -> None:
         if not name:
             raise ValueError(f"证据道具 {prop_id!r} 缺 name")
         if len(name) > _MAX_PROP_NAME_CHARS:
-            raise ValueError(
-                f"证据道具名超过 {_MAX_PROP_NAME_CHARS} 字：{name[:20]!r}"
-            )
-        if _norm(name) not in transcript_norm:
-            raise ValueError(
-                f"证据道具「{name}」不在转写原文里——必须用剧里出现过的物证名，"
-                "不能编一件新道具"
-            )
+            name = grounding.truncate(name, _MAX_PROP_NAME_CHARS)
+            prop.name = name
         if not prop.owner.strip():
             raise ValueError(f"证据道具「{name}」缺 owner：此刻在谁手里")
         if not prop.first_seen.strip():
             raise ValueError(f"证据道具「{name}」缺 first_seen：第一次在哪出现")
         if not prop.status.strip():
             raise ValueError(f"证据道具「{name}」缺 status：埋下/被抢/亮出/已兑现")
+        grounded = grounding.prop_is_grounded(
+            _norm(name),
+            owner_norm=_norm(prop.owner),
+            first_seen=prop.first_seen,
+            transcript_norm=transcript_norm,
+        )
+        if not grounded:
+            warnings.append(grounding.prop_warning(name))
         seen.add(prop_id)
+    return warnings
 
 
-def _validate_assets(spine: StorySpine, transcript: str) -> None:
+def _validate_assets(spine: StorySpine, transcript: str) -> list[str]:
     """关系账 + 证据道具：选题期一起验收，缺一层就说明这条角度还没长成。"""
     _validate_relationships(spine)
-    _validate_evidence_props(spine, transcript)
+    return _validate_evidence_props(spine, transcript)
 
 _SPINE_FIELDS = (
     "protagonist",
@@ -356,6 +394,84 @@ def _hoist_spine(item: dict[str, Any]) -> dict[str, Any]:
     return rest
 
 
+def _accept_angle(
+    item: Any,
+    *,
+    known_numbers: set[int],
+    excluded: list[str],
+    zero_copy: bool,
+    transcript: str,
+    allowed_cast: tuple[str, ...],
+    seen: set[str],
+    arc_seen: dict[str, int],
+) -> AngleBrief:
+    """验收单条角度；不合格就抛，由 ``_sanitize`` 记下原因后跳过这一条。
+
+    ``seen``/``arc_seen`` 只在这条验收通过后才记账——被淘汰的条目不占用
+    名字与母题额度，否则一次误杀会把后面合法的同名字段也带死。
+
+    返回 ``(brief, warnings)``：警告是「放行但有话说」的账（道具没出处一类），
+    不进淘汰路径——它们的漏放代价远小于判死的代价。
+    """
+    if not isinstance(item, dict):
+        raise ValueError("angles 里存在非对象项")
+    item = _hoist_spine(item)
+    try:
+        candidate = AngleBrief.model_validate(item)
+    except ValidationError as exc:
+        raise ValueError(f"角度项字段不合法：{exc}") from exc
+    # 展示字段超长一律截断：长度是最便宜的失败，却曾放在最贵的位置（整批作废）。
+    name = grounding.truncate(candidate.name.strip(), _MAX_NAME_CHARS)
+    reason = grounding.truncate(candidate.reason.strip(), _MAX_REASON_CHARS)
+    hook = grounding.truncate(candidate.hook.strip(), _MAX_HOOK_CHARS)
+    arc = candidate.arc.strip()
+    numbers = sorted(set(candidate.episode_numbers))
+    if not name or not reason:
+        raise ValueError("角度名、理由都不得为空")
+    if not zero_copy and not hook:
+        raise ValueError("角度名、理由、钩子首句都不得为空")
+    if not zero_copy:
+        # 模型常只抄中文名（「蓄力爆发」）甚至把「名(id)」整串抄回来；
+        # 只认 id 会把合法角度判成「母题不认识」整批作废。
+        resolved_arc = story_arc.resolve(arc)
+        if resolved_arc is None:
+            raise ValueError(f"角度「{name}」的母题不认识：{arc!r}（必须从母题菜单里选）")
+        arc = resolved_arc
+    if not zero_copy and candidate.spine is None:
+        raise ValueError(f"角度「{name}」没有 spine：先定主角目标再写文案")
+    if name in seen:
+        raise ValueError(f"角度名重复：{name}（同名即同卖点）")
+    if name in excluded:
+        raise ValueError(f"角度「{name}」已被排除，不得重复提出")
+    if not numbers:
+        raise ValueError(f"角度「{name}」没有给出取材集")
+    unknown = [number for number in numbers if number not in known_numbers]
+    if unknown:
+        raise ValueError(f"角度「{name}」取材集不存在：{unknown}")
+    warnings: list[str] = []
+    if not zero_copy and candidate.spine is not None:
+        _validate_spine(candidate.spine, transcript, allowed=allowed_cast)
+        warnings = _validate_assets(candidate.spine, transcript)
+    if not zero_copy and arc_seen.get(arc, 0) >= 2:
+        # 批内同母题超过一半：prompt 承诺「母题尽量不重复」——母题轮换本身是
+        # 对单一套路疲劳的解药（story_arc docstring），K 条全押一张卡等于白跑。
+        raise ValueError(
+            f"母题「{arc}」在本批出现 {arc_seen[arc] + 1} 次（上限 2）：母题要轮换，"
+            "同一骨架的多条角度是伪多样性"
+        )
+    seen.add(name)
+    arc_seen[arc] = arc_seen.get(arc, 0) + 1
+    brief = AngleBrief(
+        name=name,
+        reason=reason,
+        hook=hook,
+        arc="" if zero_copy else arc,
+        spine=None if zero_copy else candidate.spine,
+        episode_numbers=numbers,
+    )
+    return brief, warnings
+
+
 def _sanitize(
     raw: Any,
     *,
@@ -366,7 +482,11 @@ def _sanitize(
     transcript: str = "",
     allowed_cast: tuple[str, ...] = (),
 ) -> list[AngleBrief]:
-    """逐条验收；任何一条不合格即整批不合格（重试或抛），绝不拿残缺的凑够 K 条。
+    """逐条验收：坏的那条只淘汰自己，凑够 K 条就交付，凑不够才抛。
+
+    原来「任何一条不合格即整批不合格」，代价与收益不成比例：界面上每个模式
+    K=1，一条称谓措辞之争就吃掉整个模式，而重掷一次往往只是换个错法。把
+    「不拿残缺的凑数」守住——凑不够照样抛，并把全部失败原因带进重试。
     """
     items = raw.get("angles") if isinstance(raw, dict) else None
     if not isinstance(items, list):
@@ -374,68 +494,35 @@ def _sanitize(
     if len(items) < k:
         raise ValueError(f"选题只给出 {len(items)} 条角度，要求 {k} 条")
     briefs: list[AngleBrief] = []
+    rejects: list[str] = []
+    notes: list[str] = []
     seen: set[str] = set()
     arc_seen: dict[str, int] = {}
-    for item in items[:k]:
-        if not isinstance(item, dict):
-            raise ValueError("angles 里存在非对象项")
-        item = _hoist_spine(item)
+    for item in items:
+        if len(briefs) >= k:
+            break
         try:
-            candidate = AngleBrief.model_validate(item)
-        except ValidationError as exc:
-            raise ValueError(f"角度项字段不合法：{exc}") from exc
-        name = candidate.name.strip()
-        reason = candidate.reason.strip()
-        hook = candidate.hook.strip()
-        arc = candidate.arc.strip()
-        numbers = sorted(set(candidate.episode_numbers))
-        if not name or not reason:
-            raise ValueError("角度名、理由都不得为空")
-        if not zero_copy and not hook:
-            raise ValueError("角度名、理由、钩子首句都不得为空")
-        if not zero_copy and arc not in story_arc.ids():
-            raise ValueError(
-                f"角度「{name}」的母题不认识：{arc!r}（必须从母题菜单里选）"
+            brief, warnings = _accept_angle(
+                item,
+                known_numbers=known_numbers,
+                excluded=excluded,
+                zero_copy=zero_copy,
+                transcript=transcript,
+                allowed_cast=allowed_cast,
+                seen=seen,
+                arc_seen=arc_seen,
             )
-        if not zero_copy and candidate.spine is None:
-            raise ValueError(f"角度「{name}」没有 spine：先定主角目标再写文案")
-        if len(name) > _MAX_NAME_CHARS:
-            raise ValueError(f"角度名超出长度上限（{_MAX_NAME_CHARS} 字）：{name}")
-        if len(reason) > _MAX_REASON_CHARS:
-            raise ValueError(f"角度「{name}」的理由超出长度上限（{_MAX_REASON_CHARS} 字）")
-        if len(hook) > _MAX_HOOK_CHARS:
-            raise ValueError(f"角度「{name}」的钩子超出长度上限（{_MAX_HOOK_CHARS} 字）")
-        if name in seen:
-            raise ValueError(f"角度名重复：{name}（同名即同卖点）")
-        if name in excluded:
-            raise ValueError(f"角度「{name}」已被排除，不得重复提出")
-        if not numbers:
-            raise ValueError(f"角度「{name}」没有给出取材集")
-        unknown = [number for number in numbers if number not in known_numbers]
-        if unknown:
-            raise ValueError(f"角度「{name}」取材集不存在：{unknown}")
-        if not zero_copy and candidate.spine is not None:
-            _validate_spine(candidate.spine, transcript, allowed=allowed_cast)
-            _validate_assets(candidate.spine, transcript)
-        arc_seen[arc] = arc_seen.get(arc, 0) + 1
-        if not zero_copy and arc_seen[arc] > 2:
-            # 批内同母题超过一半：prompt 承诺「母题尽量不重复」——母题轮换本身是
-            # 对单一套路疲劳的解药（story_arc docstring），K 条全押一张卡等于白跑。
-            raise ValueError(
-                f"母题「{arc}」在本批出现 {arc_seen[arc]} 次（上限 2）：母题要轮换，"
-                "同一骨架的多条角度是伪多样性"
-            )
-        seen.add(name)
-        briefs.append(
-            AngleBrief(
-                name=name,
-                reason=reason,
-                hook=hook,
-                arc="" if zero_copy else arc,
-                spine=None if zero_copy else candidate.spine,
-                episode_numbers=numbers,
-            )
-        )
+        except (ValueError, TypeError) as exc:
+            rejects.append(str(exc))
+            continue
+        briefs.append(brief)
+        notes.extend(warnings)
+    if len(briefs) < k:
+        detail = "；".join(dict.fromkeys(rejects)) or "没有可用角度"
+        raise ValueError(f"只产出 {len(briefs)} 条合格角度（要求 {k} 条）：{detail}")
+    if notes:
+        # 放行但有话说：进日志（任务留痕里看得到），不进淘汰路径，也不改角度内容。
+        logging.getLogger(__name__).warning("选题提示：%s", "；".join(dict.fromkeys(notes)))
     return briefs
 
 
@@ -547,8 +634,9 @@ def _retry_prompt(base: str, last_error: str) -> str:
         return base
     return (
         f"{base}\n\n上一轮输出没通过校验：{last_error}\n"
-        "请按上面的要求重出：只输出完整 JSON；人物表里的每个名字都必须是"
-        "台词转写里出现过的称呼，不许自己起名或写身份代称。"
+        "请按上面的要求重出：只输出完整 JSON；人物表里的每个名字必须是台词转写里"
+        "出现过的名字，或标准亲属/职业称谓（岳母、婆婆、老板…）；不许自己起名，"
+        "也不许写「寡妇」「那个女人」这类没有出处的代称。"
     )
 
 

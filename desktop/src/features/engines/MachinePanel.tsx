@@ -388,6 +388,11 @@ function VerdictLine({
     verdict.verdict === 'ok'
       ? '本地引擎均可 CPU 运行；视频导出会真试编选择硬件编码器（NVENC / AMF / QSV）'
       : verdict.reason;
+  // 结论词只留一个「本机可跑 / 本机跑不动」，模型体量搬到副行：把「最大约 9.75GB」并排
+  // 在结论后面，读者会以为 GB 数就是结论本身。
+  const budget =
+    maxSizeGb !== undefined ? `全部本地模型最大约 ${String(maxSizeGb)}GB` : '';
+  const detail = budget === '' ? tail : `${budget} · ${tail}`;
   return (
     <div
       style={{
@@ -413,10 +418,9 @@ function VerdictLine({
         />
         <span style={{ color: tokens.textSecondary, fontWeight: 500 }}>
           本机{FIT_VERDICT_LABEL[verdict.verdict]}
-          {maxSizeGb !== undefined ? `全部本地模型（最大约 ${String(maxSizeGb)}GB）` : ''}
         </span>
       </div>
-      <span style={{ color: tokens.textTertiary, paddingLeft: tokens.spaceLg }}>{tail}</span>
+      <span style={{ color: tokens.textTertiary, paddingLeft: tokens.spaceLg }}>{detail}</span>
     </div>
   );
 }

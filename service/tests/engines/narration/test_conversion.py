@@ -1,4 +1,4 @@
-"""转化门禁：无 CTA / 空喊关注的方案进不了作品库。"""
+"""转化门禁：CTA 非必填（2026-12-08 业主裁决），空喊关注仍然拦。"""
 
 from __future__ import annotations
 
@@ -32,8 +32,9 @@ def test_cta_pointing_at_full_series_passes() -> None:
     assert defects(_plan(last="后面更狠——点进去看全集")) == []
 
 
-def test_missing_cta_is_a_defect() -> None:
-    assert "收尾没有指向看全集" in defects(_plan(last="今天就讲到这里"))
+def test_missing_cta_is_not_a_defect() -> None:
+    """收尾不喊看全集也成立：靠剧情与吸引力让人自己点（2026-12-08 业主裁决）。"""
+    assert defects(_plan(last="今天就讲到这里")) == []
 
 
 def test_banned_follow_cta_is_a_defect() -> None:
@@ -57,14 +58,16 @@ def test_grade_is_ready_only_when_defects_empty() -> None:
     from dramaclip.engines.narration.conversion import grade
 
     assert grade(_plan(last="后面更狠——点进去看全集")) == "ready"
-    assert grade(_plan(last="今天就讲到这里")) == "draft"
+    assert grade(_plan(last="今天就讲到这里")) == "ready", "没有 CTA 不算缺陷"
     assert grade(PlanData(mode="raw_clip", timeline=[
         TimelineSegment(episode_id="ep1", start=0.0, end=5.0, audio="original")
     ])) == "ready"
 
 
 def test_intro_hook_cta_does_not_pass_for_the_ending() -> None:
-    """片头写了看全集，不等于片尾有 CTA。"""
+    """片头写了看全集，不等于片尾有 CTA——但片尾没有 CTA 现在也不拦。
+
+    这条只剩一个作用：片头 CTA 不会被误当成片尾文案去顶替。"""
     plan = PlanData(
         mode="intro_narration",
         timeline=[
@@ -77,7 +80,7 @@ def test_intro_hook_cta_does_not_pass_for_the_ending() -> None:
             NarrationText(id="intro", text="开场钩子，后面更狠——点进去看全集"),
         ],
     )
-    assert "收尾没有文案" in defects(plan)
+    assert defects(plan) == []
 
 
 def test_last_segment_subtitle_cta_passes() -> None:

@@ -836,6 +836,11 @@ export interface ModelInfo {
   readonly cloud?: boolean;
   /** 本地导入的登记项；null = 这份资产不是导入进来的（应用下载或手动放置）。 */
   readonly imported?: ImportRecord | null;
+  /**
+   * 最近一次**真实运行**（真合成出声 / 真失败）的账本行；缺省 = 还没真跑过。
+   * 加载过 ≠ 推得出：`ready` 只说明文件与自检，这一行才说明它跑没跑通。
+   */
+  readonly last_run?: { readonly ts: number; readonly ok: boolean; readonly note: string };
 }
 
 /** 资产体检单项判据（models.verify）。 */

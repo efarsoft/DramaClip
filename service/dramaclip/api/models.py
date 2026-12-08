@@ -35,6 +35,7 @@ from dramaclip.api.models_runtime import (
     runtime_status,
 )
 from dramaclip.engines import selftest as selftest_mod
+from dramaclip.infra import run_ledger
 from dramaclip.infra.jobs import STATUS_RUNNING
 from dramaclip.infra.model_manager import downloader, importer, registry
 from dramaclip.transport.rpc import Router, RpcDomainError
@@ -107,7 +108,13 @@ def list_models(context: AppContext) -> list[dict[str, Any]]:
     # size="cached"：列表页不等磁盘统计——冷缓存时全量实算是十几秒级的阻塞，
     # 这里立刻返回（未命中的行 size_bytes=None），后台补算完成经 sizes_ready 通知刷新。
     items = registry.list_models(models_dir, size="cached")
+    # 最近一次**真实运行**（合成成功/失败）的账本：界面据此把「就绪」从「加载过」升级成
+    # 「跑过」，跑挂过的也如实带着时间回去。没有账本 = 还没真跑过，不给字段。
+    runs = run_ledger.load(context.data_dir)
     for item in items:
+        run = runs.get(str(item.get("engine") or ""))
+        if run is not None:
+            item["last_run"] = run
         item["sources"] = [
             {**source, "web_url": downloader.web_url(str(source["kind"]), str(source["repo"]), eps)}
             for source in item["sources"]

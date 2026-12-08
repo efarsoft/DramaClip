@@ -28,7 +28,8 @@ export interface LocalRuntimeState {
   readonly probeProblem: string;
   /** 上一次安装失败的原话（规格 H3 §3.1.3）：常驻槽位，不交给会自己消失的 toast。 */
   readonly installProblem: string;
-  readonly install: () => void;
+  /** repair=true：环境看着装好了也照跑（幂等重跑＝修复），给装完仍报错的场景用。 */
+  readonly install: (repair?: boolean) => void;
   readonly retryProbe: () => void;
 }
 
@@ -96,11 +97,11 @@ export function useLocalRuntime(): LocalRuntimeState {
     };
   }, [jobId, message, refresh]);
 
-  const install = (): void => {
+  const install = (repair = false): void => {
     setBusy(true);
     setInstallProblem('');
     localRuntimeApi
-      .install()
+      .install(repair)
       .then(({ job_id }) => {
         setJobId(job_id);
       })

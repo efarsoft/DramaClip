@@ -5,11 +5,13 @@
  * 行内三段与过滤工具条在 ./JobRow（300 行红线拆出）。
  */
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
-import { Alert, Drawer, Empty } from 'antd';
+import { Alert, Button, Drawer, Empty } from 'antd';
+import { useNavigate } from 'react-router-dom';
 import type { JobInfo } from '@dramaclip/protocol';
 import { analysisApi, jobsApi, modelsApi, projectApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
 import { useJobsStore } from '../../stores/jobs';
+import { dominantFailure, type FailureGroup } from './jobFailure';
 import {
   EMPTY_NAMES,
   isActiveJob,
@@ -83,6 +85,7 @@ function JobsBody(): ReactElement {
   // hooks 纪律：必须挂在下方早退之前（取不到时的短路渲染不能跳 hook）。
   const summary = useMemo(() => summarizeJobs(jobs), [jobs]);
   const shown = useMemo(() => sortJobs(jobs).filter((job) => matches(job, filter)), [jobs, filter]);
+  const failure = useMemo(() => dominantFailure(failedErrors(jobs)), [jobs]);
 
   if (!available) {
     return (
@@ -96,6 +99,7 @@ function JobsBody(): ReactElement {
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceMd }}>
+      {failure !== null && <FailureBanner group={failure} />}
       <JobsToolbar
         total={jobs.length}
         failed={summary.failed}
@@ -129,6 +133,38 @@ function JobsBody(): ReactElement {
       </span>
       <SessionLogFeed />
     </div>
+  );
+}
+
+/** 同一原因的失败归并成一条：一段「6 条全红」在用户眼里是全线崩溃，
+ *  真相是「一个共用环节坏了，另外几条照常出片」——这句话必须由界面说出来。 */
+function failedErrors(jobs: readonly JobInfo[]): string[] {
+  return jobs
+    .filter((job) => job.status === 'failed' && (job.error ?? '') !== '')
+    .map((job) => job.error ?? '');
+}
+
+function FailureBanner({ group }: { group: FailureGroup }): ReactElement {
+  const navigate = useNavigate();
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      title={`${String(group.count)} 条失败是同一个原因：${group.headline}`}
+      description="其余任务不受影响。修好这一处再重跑这几条即可，不必从头开始。"
+      action={
+        group.route === null ? undefined : (
+          <Button
+            size="small"
+            onClick={() => {
+              void navigate(`/engines/${group.route?.tab ?? 'tts'}`);
+            }}
+          >
+            {group.route.label}
+          </Button>
+        )
+      }
+    />
   );
 }
 

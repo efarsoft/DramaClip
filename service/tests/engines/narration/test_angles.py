@@ -257,37 +257,73 @@ def test_empty_episode_list_raises(llm: Any) -> None:
         _select()
 
 
-def test_oversize_name_raises(llm: Any) -> None:
+def test_oversize_name_is_truncated_not_rejected(llm: Any) -> None:
+    """长度只截断：13 字的角度名不该让整批重掷（长度是最便宜的失败）。"""
     payload = {"angles": [dict(_angle(1, 1), name="长" * 13), _angle(2, 2), _angle(3, 3)]}
-    llm.queue = [payload, {"angles": []}]
-    with pytest.raises(ValueError, match="超出长度上限"):
-        _select()
+    llm.queue = [payload]
+    briefs = _select()
+    assert len(briefs) == 3
+    assert len(briefs[0].name) == angles._MAX_NAME_CHARS
 
 
-def test_oversize_hook_raises(llm: Any) -> None:
+def test_oversize_hook_is_truncated_not_rejected(llm: Any) -> None:
     payload = {"angles": [dict(_angle(1, 1), hook="钩" * 41), _angle(2, 2), _angle(3, 3)]}
-    llm.queue = [payload, {"angles": []}]
-    with pytest.raises(ValueError, match="钩子超出长度上限"):
-        _select()
+    llm.queue = [payload]
+    briefs = _select()
+    assert len(briefs) == 3
+    assert len(briefs[0].hook) <= angles._MAX_HOOK_CHARS
 
 
-def test_oversize_reason_raises(llm: Any) -> None:
-    """三个长度上限里只有 reason 那条**原本没有用例**（R8）：删掉它的 raise 全套照绿。
-
-    `match` 必须写「理由超出长度上限」这个词：`_MAX_NAME_CHARS` 与 `_MAX_HOOK_CHARS`
-    的两条消息分别是「角度名超出长度上限」与「钩子超出长度上限」，
-    写"超出长度上限"会让三条分支互相顶包，红的时候不知道红的是哪条。
-    """
+def test_oversize_reason_is_truncated_not_rejected(llm: Any) -> None:
+    """理由超 60 字曾经整批作废（真机失败原因之一）。业主裁决：语义和层次比字数重要。"""
     payload = {"angles": [dict(_angle(1, 1), reason="理" * 61), _angle(2, 2), _angle(3, 3)]}
-    llm.queue = [payload, {"angles": []}]
-    with pytest.raises(ValueError, match="理由超出长度上限"):
-        _select()
+    llm.queue = [payload]
+    briefs = _select()
+    assert len(briefs) == 3
+    assert len(briefs[0].reason) <= angles._MAX_REASON_CHARS
+    assert briefs[0].reason != ""
 
 
 def test_missing_angles_array_raises(llm: Any) -> None:
     llm.queue = [{"nope": 1}, {"angles": []}]
     with pytest.raises(ValueError, match="未返回 angles 数组"):
         _select()
+
+
+def test_arc_chinese_name_is_resolved(llm: Any) -> None:
+    """模型只抄中文名（提示词菜单就是「蓄力爆发(underdog)：…」）必须认。
+
+    2026-12-08 全片解说现场：模型写 arc="蓄力爆发"、校验器只认 id，两条角度
+    被判「母题不认识」整批作废。
+    """
+    card = story_arc.card_of(_ARC_IDS[0])
+    llm.queue = [
+        {
+            "angles": [
+                dict(_angle(1, 1), arc=card.name),
+                _angle(2, 2),
+                _angle(3, 3),
+            ]
+        }
+    ]
+    briefs = _select()
+    assert briefs[0].arc == card.arc_id
+
+
+def test_arc_name_with_id_suffix_is_resolved(llm: Any) -> None:
+    """「蓄力爆发(underdog)」整串抄回来也要归一成 id。"""
+    card = story_arc.card_of(_ARC_IDS[0])
+    llm.queue = [
+        {
+            "angles": [
+                dict(_angle(1, 1), arc=f"{card.name}({card.arc_id})"),
+                _angle(2, 2),
+                _angle(3, 3),
+            ]
+        }
+    ]
+    briefs = _select()
+    assert briefs[0].arc == card.arc_id
 
 
 def test_unknown_arc_rejects(llm: Any) -> None:
@@ -436,13 +472,55 @@ def test_spine_relationship_needs_a_specific_relation(llm: Any) -> None:
         _select()
 
 
-def test_spine_evidence_prop_must_exist_in_transcript(llm: Any) -> None:
-    """道具名必须回到转写原文：编一件剧里没有的玉佩，这条角度直接重掷。"""
+def test_spine_evidence_prop_without_source_only_notes(llm: Any, caplog: Any) -> None:
+    """道具名换了说法、四层归因都对不上：照常出片，只留一条提示。
+
+    真机失败原文「证据道具「手机」不在转写原文里」直接吃掉一个模式；而手机在短剧里
+    几乎必然存在，只是 ASR 写成了「他掏出手机」之外的说法。为它判死整条片，是拿
+    最贵的代价换最便宜的收益。
+    """
+    import logging as _logging
+
     first = _angle(1, 1)
-    first["spine"]["evidence_props"][0]["name"] = "传家玉佩"
-    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
-    with pytest.raises(ValueError, match="不在转写原文"):
-        _select()
+    first["spine"]["evidence_props"][0].update(
+        {"name": "祖传玉佩", "owner": "邻村王掌柜", "first_seen": "开场就给出来了"}
+    )
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}]
+    with caplog.at_level(_logging.WARNING):
+        briefs = _select()
+    assert len(briefs) == 3, "没出处不等于这条角度不成立"
+    assert briefs[0].spine is not None
+    assert briefs[0].spine.evidence_props[0].name == "祖传玉佩"
+    assert "找不到出处" in caplog.text
+    assert "祖传玉佩" in caplog.text
+
+
+def test_common_prop_word_is_grounded_without_notes(llm: Any, caplog: Any) -> None:
+    """通用实物词（手机）本身就是拍得到的东西，不该被逐字匹配判成编造。"""
+    import logging as _logging
+
+    first = _angle(1, 1)
+    first["spine"]["evidence_props"][0].update({"name": "手机", "owner": "老周"})
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}]
+    with caplog.at_level(_logging.WARNING):
+        briefs = _select()
+    assert len(briefs) == 3
+    assert "找不到出处" not in caplog.text
+
+
+def test_prop_owner_and_episode_is_enough_attribution(llm: Any, caplog: Any) -> None:
+    """第四层归因：主人在剧里出现过 + 首次出现能定位到某一集，就算有出处。"""
+    import logging as _logging
+
+    first = _angle(1, 1)
+    first["spine"]["evidence_props"][0].update(
+        {"name": "那只旧怀表", "owner": "厂长", "first_seen": "第 2 集拍桌时甩出来"}
+    )
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}]
+    with caplog.at_level(_logging.WARNING):
+        briefs = _select()
+    assert len(briefs) == 3
+    assert "找不到出处" not in caplog.text
 
 
 def test_spine_evidence_props_need_unique_ids(llm: Any) -> None:
@@ -613,3 +691,61 @@ def test_hint_retry_tells_the_model_where_names_may_come_from(llm: Any) -> None:
 
     retry_prompt = llm.calls[1]
     assert "上一轮输出没通过校验" in retry_prompt and "必须是" in retry_prompt
+
+
+def test_appellation_is_not_an_invented_name(llm: Any) -> None:
+    """2026-12-08 现场：剧里喊「妈」，人物表写「岳母」，被判「不许给角色起新名」，
+    整个模式零条。岳母是标准亲属称谓，不是编出来的人名，不该被拦。"""
+    llm.queue.append(_payload_with_cast(["老周", "岳母"]))
+    briefs = _select()
+
+    assert len(briefs) == 3
+    assert briefs[0].spine is not None and briefs[0].spine.cast == ["老周", "岳母"]
+    assert len(FakeLlm.calls) == 1, "为一句称谓的措辞重掷整批，代价不对等"
+
+
+def test_possessive_appellation_is_grounded_by_its_owner(llm: Any) -> None:
+    """「老周的妈」这种指代本身合法：owner 在转写里出现就是有出处。"""
+    llm.queue.append(_payload_with_cast(["老周", "老周的妈"]))
+    assert len(_select()) == 3
+
+
+def test_possessive_appellation_with_unknown_owner_is_rejected(llm: Any) -> None:
+    """owner 查不到就等于凭空造人：龙傲天不存在，他的妈也不存在。"""
+    llm.queue.append(_payload_with_cast(["老周", "龙傲天的妈"]))
+    with pytest.raises(ValueError, match="不许给角色起新名"):
+        _select()
+
+
+def test_one_bad_angle_does_not_kill_the_batch(llm: Any) -> None:
+    """逐条淘汰：坏的那条只淘汰自己，凑够 K 条就交付、不重掷。"""
+    bad = _angle(1, 1)
+    bad["spine"]["cast"] = ["老周", "寡妇"]
+    llm.queue = [{"angles": [bad, _angle(2, 2), _angle(3, 3)]}]
+
+    briefs = _select(k=2)
+
+    assert [brief.name for brief in briefs] == ["角度2", "角度3"]
+    assert len(FakeLlm.calls) == 1, "够数就该直接交付"
+
+
+def test_rejected_angle_does_not_burn_its_name(llm: Any) -> None:
+    """被淘汰的条目不占名字额度：后面同名但合格的一条仍可入选。"""
+    dup = _angle(1, 1)
+    dup["spine"]["cast"] = ["老周", "寡妇"]
+    llm.queue = [{"angles": [dup, _angle(1, 2), _angle(3, 3)]}]
+
+    briefs = _select(k=2)
+
+    assert [brief.name for brief in briefs] == ["角度1", "角度3"]
+
+
+def test_not_enough_good_angles_still_raises_with_reasons(llm: Any) -> None:
+    """凑不够照样抛——淘汰不等于放水，且失败原因要带进重试提示。"""
+    bad = _angle(1, 1)
+    bad["spine"]["cast"] = ["老周", "寡妇"]
+    llm.queue = [{"angles": [bad, _angle(2, 2)]}, {"angles": []}]
+
+    with pytest.raises(ValueError, match="只产出 1 条合格角度"):
+        _select(k=2)
+    assert "不许给角色起新名" in FakeLlm.calls[1]

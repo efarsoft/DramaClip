@@ -138,31 +138,45 @@ export function ReadinessCard({
   );
 }
 
-/** 标题句（§10.5）：全绿只在流程节点和资产待办都空时出现；否则先给可开工结论，再交代资产。 */
+/** 标题句（§10.5）：一行只给一个结论词，资产待办另起一行交代。
+ *
+ * 「可开工 · 3 件资产待处理」把两件不同的事塞进一句，读者得自己拆哪半句管这次出片；
+ * 结论与账目分两行，谁拦路谁不拦路就不必猜了。
+ */
 function Headline({ pending, attention }: { pending: number; attention: number }): ReactElement {
   const clear = pending === 0 && attention === 0;
-  const text =
-    clear
-      ? '全绿 · 可提交任务'
-      : pending === 0
-        ? `可开工 · ${String(attention)} 件资产待处理`
-        : `${String(pending)} 项待办${attention > 0 ? ` · ${String(attention)} 件资产待处理` : ''}`;
+  const text = clear ? '全绿 · 可提交任务' : pending === 0 ? '可开工' : `${String(pending)} 项待办`;
   return (
-    <div style={{ ...mixins.sectionTitleRow(), marginBottom: tokens.spaceMd }}>
-      <span style={{ ...mixins.sectionBar(), marginRight: tokens.spaceSm }} />
-      <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: tokens.textPrimary }}>
-        开工就绪度
-      </span>
-      <span
-        style={{
-          marginLeft: tokens.spaceMd,
-          fontSize: tokens.text.badge.size,
-          lineHeight: tokens.text.badge.leading,
-          color: clear ? tokens.colorSuccess : tokens.colorWarning,
-        }}
-      >
-        {text}
-      </span>
+    <div style={{ marginBottom: tokens.spaceMd }}>
+      <div style={mixins.sectionTitleRow()}>
+        <span style={{ ...mixins.sectionBar(), marginRight: tokens.spaceSm }} />
+        <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: tokens.textPrimary }}>
+          开工就绪度
+        </span>
+        <span
+          style={{
+            marginLeft: tokens.spaceMd,
+            fontSize: tokens.text.badge.size,
+            lineHeight: tokens.text.badge.leading,
+            color: clear ? tokens.colorSuccess : tokens.colorWarning,
+          }}
+        >
+          {text}
+        </span>
+      </div>
+      {attention > 0 && (
+        <div
+          style={{
+            marginTop: tokens.spaceXs,
+            marginLeft: tokens.spaceMd,
+            fontSize: tokens.text.badge.size,
+            lineHeight: tokens.text.badge.leading,
+            color: tokens.textTertiary,
+          }}
+        >
+          另有 {String(attention)} 件资产待自检或待校验（不影响这次出片，可在下面逐条处理）
+        </div>
+      )}
     </div>
   );
 }

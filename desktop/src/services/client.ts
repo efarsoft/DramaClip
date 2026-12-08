@@ -375,8 +375,16 @@ export const localRuntimeApi = {
       reason: string;
     };
   }> => rpc('models.local_runtime_status', {}),
-  install: (): Promise<{ job_id: string }> =>
-    rpc<{ job_id: string }>('models.install_local_runtime', {}),
+  /**
+   * ``repair=true``：环境看起来装好了也照跑。安装流程每步幂等（uv/venv 已在就跳过、
+   * 依赖按 pin 收敛），「重跑一遍」就是这条唯一的修复手段——不传时服务端在「已就绪」
+   * 会拒装，那条正常路径不该被修复入口覆盖。
+   */
+  install: (repair = false): Promise<{ job_id: string }> =>
+    rpc<{ job_id: string }>(
+      'models.install_local_runtime',
+      repair ? { repair: true } : {},
+    ),
 } as const;
 
 /** models.import_records 的返回：登记本 + 读坏了的原因原文——坏了不等于空。 */

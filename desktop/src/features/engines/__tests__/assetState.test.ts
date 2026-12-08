@@ -19,6 +19,8 @@ import {
   formatBytes,
   partitionAssets,
   reportsOf,
+  runEvidence,
+  humanAgo,
   stateLabel,
   warnCount,
   warnNote,
@@ -27,6 +29,34 @@ import {
 } from '../assetState';
 import type { ModelDownloadState } from '../../../stores/ui';
 import { externalRecord, importRecord, model, report, selftestOk } from './fixtures';
+
+describe('runEvidence：就绪要有真凭据', () => {
+  const NOW = 1_700_000_000_000;
+
+  it('跑通过 → 给「多久之前合成成功」，而不是一句干巴巴的就绪', () => {
+    expect(runEvidence(model({ last_run: { ts: NOW - 12 * 60_000, ok: true, note: '' } }), NOW)).toBe(
+      '12 分钟前合成成功',
+    );
+  });
+
+  it('从来没跑过 → 直说没跑过（自检只证明加载得了）', () => {
+    expect(runEvidence(model(), NOW)).toBe('还没真跑过');
+  });
+
+  it('跑挂过 → 说失败并带时间，绝不留着上次成功的旧光', () => {
+    const text = runEvidence(
+      model({ last_run: { ts: NOW - 3 * 3_600_000, ok: false, note: 'RuntimeError: 环境不可用' } }),
+      NOW,
+    );
+    expect(text).toBe('最近一次运行失败（3 小时前）');
+  });
+
+  it('人话刻度：一分钟内给刚刚，超过一天给天', () => {
+    expect(humanAgo(NOW - 30_000, NOW)).toBe('刚刚');
+    expect(humanAgo(NOW - 90 * 60_000, NOW)).toBe('1 小时前');
+    expect(humanAgo(NOW - 3 * 86_400_000, NOW)).toBe('3 天前');
+  });
+});
 
 describe('assetState', () => {
   it('已装 + 引擎接入 + 校验通过 + 自检通过 → ready（唯一能报「就绪」的组合，§10.1）', () => {

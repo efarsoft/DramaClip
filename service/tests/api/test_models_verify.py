@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from dramaclip.api import models as models_api
-from dramaclip.infra import config
+from dramaclip.infra import config, run_ledger
 from dramaclip.infra.model_manager import registry
 from dramaclip.transport.rpc import RpcDomainError
 
@@ -112,6 +112,32 @@ def test_list_models_exposes_engine_ready(tmp_path: Path) -> None:
         "已移除的引擎（官方无 pip 包/无时间戳）不许回潮进清单 = 资产库死资产"
     )
     assert all(isinstance(v, bool) for v in flags.values())
+
+
+def test_list_models_carries_the_last_real_run(tmp_path: Path) -> None:
+    """「就绪」要有真凭据：账本里跑过的引擎带 last_run 出去，没跑过的不带字段。
+
+    真机 2026-12-08：六条出片全红，配音页仍写「就绪 10.22GB」——加载得过不等于推得出。
+    """
+    run_ledger.reset_cache()
+    run_ledger.record(tmp_path, "kokoro", ok=True, now_ms=1_000_000)
+    context = _context(tmp_path)
+
+    items = models_api.list_models(context)
+
+    kokoro = next(item for item in items if item["model_id"] == "kokoro-82m")
+    assert kokoro["last_run"] == {"ts": 1_000_000, "ok": True, "note": ""}
+    others = [item for item in items if item["model_id"] != "kokoro-82m"]
+    assert all("last_run" not in item for item in others), "没跑过的资产不许带一条空账"
+
+
+def test_list_models_has_no_last_run_without_a_ledger(tmp_path: Path) -> None:
+    run_ledger.reset_cache()
+    context = _context(tmp_path)
+
+    items = models_api.list_models(context)
+
+    assert all("last_run" not in item for item in items)
 
 
 def test_list_sizes_async_fill_and_notify(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -26,6 +26,7 @@ from dramaclip.engines.tts.cache_identity import (
     service_identity,
 )
 from dramaclip.engines.tts.factory import create as create_tts
+from dramaclip.infra import run_ledger
 from dramaclip.infra.compute import ComputeReport
 from dramaclip.infra.ffmpeg import runner as ffmpeg_runner
 
@@ -620,11 +621,17 @@ class _EnginePool:
                 )
             except Exception as exc:
                 if self._explicit:
+                    # 跑挂了也要记账：否则界面上「就绪」会一直挂着上次成功的时间
+                    run_ledger.record(
+                        self._data_dir, name, ok=False, note=f"{type(exc).__name__}: {exc}"
+                    )
                     raise  # 显式引擎：原因原样上抛，由调用方带 item_id 包装，绝不换引擎
                 reasons.append(f"{name}: {type(exc).__name__}: {exc}")
                 continue
             if synthesized:
                 self._remember(engine)
+                # 真合成成功才算「这件资产推得出声」，缓存命中不记（那是文件在，不是跑得动）
+                run_ledger.record(self._data_dir, name, ok=True)
             fallback_used = bool(reasons)
             _emit(
                 self._log,

@@ -102,7 +102,7 @@ def test_flow_prompt_carries_scene_emotion_self_check() -> None:
     assert "首句是不是正在发生的现场" in system
     assert "环境/肢体/刺痛细节" in system
     assert "人物有没有一丝矛盾或羁绊" in system
-    assert "明确导看动作" in system
+    assert "cta 是可选项" in system, "CTA 非必填，'可选' 这句话必须进提示词"
 
 
 def test_anchor_maps_quote_to_transcript_window(tmp_path: Path) -> None:

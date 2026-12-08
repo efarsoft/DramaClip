@@ -600,7 +600,7 @@ def test_format_failure_does_not_back_off(
     assert slept == [], "格式类失败不该退避"
 
 
-# ------------------------------------------------- 收尾定向重写（落库前代码兜底）
+# ------------------------------------------------- 收尾不再强制 CTA（2026-12-08）
 
 
 def _bad_closing_lines() -> dict[str, Any]:
@@ -609,35 +609,31 @@ def _bad_closing_lines() -> dict[str, Any]:
     return lines
 
 
-def test_closing_without_cta_gets_one_targeted_rewrite(llm: Any) -> None:
-    """收尾缺「看全集」转化指令：只对收尾槽定向重写一次，其余槽位保持原稿。
+def test_closing_without_cta_is_left_alone(llm: Any) -> None:
+    """收尾没写「看全集」也不再补写：CTA 非必须，靠剧情留人。
 
-    2026-10-13 真机：cross 收尾写了合格的留缺口却没带转化指令，整条方案被门禁
-    标 draft——一句收尾废全稿。代码兜底 = 成稿后查收尾，缺就带硬要求重写一次。
+    2026-12-08 业主裁决撤掉旧兜底——它会把自然收尾改写成模板口播。
     """
-    llm.queue = [
-        _bad_closing_lines(),
-        {"text": "这笔账怎么算清？点击左下角看全集"},  # 收尾只验 CTA，不验字数
-    ]
+    llm.queue = [_bad_closing_lines()]
     plan = copywriter.write_plan_copy(
         _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
     )
-    assert len(llm.calls) == 2, "只对收尾槽补一次定向重写"
-    assert "看全集" in plan.narration_texts[-1].text
-    assert plan.narration_texts[0].text == "他背着玄铁锅下了山", "其余槽位保持原稿"
-
-
-def test_closing_repair_failure_keeps_original_for_the_gate(llm: Any) -> None:
-    """重写仍不合格：保留原稿交门禁照常拦（行为与修复前一致），不硬塞不过关的句子。"""
-    llm.queue = [
-        _bad_closing_lines(),
-        {"text": "还是没带全集字样的收尾"},
-    ]
-    plan = copywriter.write_plan_copy(
-        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
-    )
+    assert len(llm.calls) == 1, "不再发起收尾定向重写"
     assert "看全集" not in plan.narration_texts[-1].text
+    assert plan.narration_texts[-1].text == "锅一脱修为当场解封，这笔账往下看只会越算越狠"
     assert plan.planner == "llm_script"
+
+
+def test_closing_with_cta_keeps_it_as_written(llm: Any) -> None:
+    """模型自己写了导看就原样保留，代码不介入。"""
+    lines = _lines()
+    lines["lines"][3]["text"] = "这笔账怎么算清？点击左下角看全集"
+    llm.queue = [lines]
+    plan = copywriter.write_plan_copy(
+        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+    assert len(llm.calls) == 1
+    assert "看全集" in plan.narration_texts[-1].text
 
 
 # ---- 跨槽整句复读硬闸（v0.2.5 7.2 实锤：mono「被看的，就是我」×2）----

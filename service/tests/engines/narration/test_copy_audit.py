@@ -48,7 +48,10 @@ def test_review_copy_flags_sentence_that_cannot_be_spoken_in_one_breath() -> Non
     slots = [{"id": "s1", "task": "开场"}, {"id": "s2", "task": "收尾"}]
     one_long = "她当着全家人的面把那份写了三年的离婚协议撕得粉碎" * 2 + "。"
     ok = review_copy(
-        [{"id": "s1", "text": one_long + "顾家没人敢拦。"}, {"id": "s2", "text": "点击左下角看全集。"}],
+        [
+            {"id": "s1", "text": one_long + "顾家没人敢拦。"},
+            {"id": "s2", "text": "点击左下角看全集。"},
+        ],
         slots,
     )
     hit = next(f for f in ok.findings if f.rule_id == "COPY_SENTENCE_LENGTH")

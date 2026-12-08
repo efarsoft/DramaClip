@@ -67,6 +67,30 @@ export function stateLabel(state: AssetState): string {
 }
 
 /**
+ * 「就绪」的旁证：最近一次真实运行是什么时候、成没成。
+ *
+ * 只有 `ready` 才值得说这句——别的状态本来就没在承诺能跑。没有账本时不许沉默：
+ * 「还没真跑过」正好是读者需要知道的那个限制（自检只证明加载得了）。
+ */
+export function runEvidence(model: ModelInfo, nowMs: number): string | undefined {
+  const run = model.last_run;
+  if (run === undefined) return '还没真跑过';
+  const ago = humanAgo(run.ts, nowMs);
+  if (!run.ok) return `最近一次运行失败（${ago}）`;
+  return `${ago}合成成功`;
+}
+
+/** 毫秒时间戳 → 「12 分钟前」这类人话；一分钟内给「刚刚」。 */
+export function humanAgo(tsMs: number, nowMs: number): string {
+  const minutes = Math.floor(Math.max(0, nowMs - tsMs) / 60_000);
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${String(minutes)} 分钟前`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${String(hours)} 小时前`;
+  return `${String(Math.floor(hours / 24))} 天前`;
+}
+
+/**
  * 算力回执的人话：说「实际用了什么」，回退必带原因。
  * 只有报告过的才显示——unknown 不点绿、不编造。
  */

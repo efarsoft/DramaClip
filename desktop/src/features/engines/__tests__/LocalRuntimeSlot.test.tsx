@@ -135,7 +135,7 @@ describe('本地智能运行环境安装槽 · 接线', () => {
     expect(screen.getByText(/本地智能运行环境未安装/)).toBeTruthy();
   });
 
-  it('已装且各依赖组齐 → 槽消失，不做常驻横幅', async () => {
+  it('已装且各依赖组齐 → 不出横幅，但留一行「修复运行环境」常驻入口', async () => {
     vi.mocked(localRuntimeApi.status).mockResolvedValue({
       installed: true, dir: 'C:/rt', torch_variant: 'cuda',
       groups: { indextts: true, funasr: true, kokoro: true, torch: true },
@@ -144,8 +144,24 @@ describe('本地智能运行环境安装槽 · 接线', () => {
     await waitFor(() => {
       expect(localRuntimeApi.status).toHaveBeenCalled();
     });
+    // 健康的机器上不打扰：没有警告横幅、没有安装按钮
     expect(screen.queryByRole('button', { name: /安装运行环境/ })).toBeNull();
-    expect(screen.queryByText(/本地智能运行环境/)).toBeNull();
+    expect(screen.queryByText(/本地智能运行环境未安装/)).toBeNull();
+    // 但门必须在：失败文案让人点「修复运行环境」，装完就不见了等于只有文案没有门
+    expect(await screen.findByRole('button', { name: /修复运行环境/ })).toBeTruthy();
+  });
+
+  it('点「修复运行环境」→ 以 repair=true 重跑安装（服务端才允许覆盖「已就绪」的拒装）', async () => {
+    vi.mocked(localRuntimeApi.status).mockResolvedValue({
+      installed: true, dir: 'C:/rt', torch_variant: 'cuda',
+      groups: { indextts: true, funasr: true, kokoro: true, torch: true },
+    });
+    vi.mocked(localRuntimeApi.install).mockResolvedValueOnce({ job_id: 'j-repair' });
+    renderTts('indextts2');
+    fireEvent.click(await screen.findByRole('button', { name: /修复运行环境/ }));
+    await waitFor(() => {
+      expect(localRuntimeApi.install).toHaveBeenCalledWith(true);
+    });
   });
 
   it('未装 + 选 kokoro → 照样显示（固定显示：入口可见性不押在引擎切换上）', async () => {

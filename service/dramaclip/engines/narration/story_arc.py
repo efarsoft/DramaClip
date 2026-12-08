@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 GLORY_FIRST = "glory_first"  # 先扬后揭（业主原称「大人物历史」）
@@ -243,6 +244,24 @@ def card_of(arc_id: str) -> ArcCard | None:
 
 def ids() -> tuple[str, ...]:
     return tuple(_ARCS)
+
+
+def resolve(value: str) -> str | None:
+    """把模型写的母题归一成 id：认中文名、英文 id、以及「名(id)」整串。
+
+    提示词菜单写的是「蓄力爆发(underdog)：…」，模型经常只抄中文名甚至整串
+    连括号一起抄回来；校验器只认 id 就会把合法角度判成「母题不认识」。
+    """
+    text = str(value or "").strip()
+    if text in _ARCS:
+        return text
+    for arc_id, card in _ARCS.items():
+        if text == card.name:
+            return arc_id
+    match = re.search(r"\(\s*([a-z_]+)\s*\)\s*$", text)
+    if match and match.group(1) in _ARCS:
+        return match.group(1)
+    return None
 
 
 def menu_line() -> str:

@@ -44,7 +44,6 @@ class _StreamTruncated(Exception):
 
 class LlmUnavailable(Exception):
     """LLM 未配置或不可达（调用方降级）。"""
-
     # 失败时可能带上的诊断面（无响应时为默认值）；类型在此声明，避免各点 setattr。
     raw_head: str = ""
     finish_reason: str | None = None
@@ -347,9 +346,8 @@ class LlmClient:
         try:
             return self._stream_chat(headers, payload)
         except _StreamUnavailable:
-            body = self._urlopen_with_429_backoff(
-                headers, _encode_payload(payload)
-            )
+            body_bytes = _encode_payload(payload)
+            body = self._urlopen_with_429_backoff(headers, body_bytes)
             usage = body.get("usage")
             self._last_usage = usage if isinstance(usage, dict) else None
             try:
@@ -368,16 +366,16 @@ class LlmClient:
         rate_failures = 0
         wait: float = 0.0
         while True:
+            body_bytes = _encode_payload({**payload, "stream": True})
             req = urllib.request.Request(
                 f"{self._config.base_url}/chat/completions",
-                data=_encode_payload({**payload, "stream": True}),
+                data=body_bytes,
                 headers={**headers, "Accept": "text/event-stream"},
                 method="POST",
             )
+            timeout = llm_budget.check_and_timeout(self._timeout_s)
             try:
-                with urllib.request.urlopen(
-                    req, timeout=llm_budget.check_and_timeout(self._timeout_s)
-                ) as resp:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
                     return self._read_sse(resp)
             except urllib.error.HTTPError as exc:
                 detail = redact_sensitive(_http_body(exc))

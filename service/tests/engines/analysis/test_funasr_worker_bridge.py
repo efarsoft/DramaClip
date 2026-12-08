@@ -82,7 +82,7 @@ def test_worker_missing_runtime_gives_install_guidance(
     monkeypatch.setattr(sensevoice_mod, "_inproc_funasr", lambda: None)
     monkeypatch.setattr(tts_runtime, "venv_python", lambda _d: tmp_path / "nope" / "python.exe")
     engine = transcriber.SenseVoiceEngine(models_dir=tmp_path)
-    with pytest.raises(RuntimeError, match="安装运行环境"):
+    with pytest.raises(RuntimeError, match="本地运行环境不可用"):
         engine.transcribe(Path("x.wav"))
 
 

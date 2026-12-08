@@ -735,7 +735,7 @@ def review_script(
     findings.extend(_episode_pack_findings(segs, ep_bounds))
     findings.extend(_hook_findings(hook))
     findings.append(_hook_payoff_finding(hook, segs))
-    findings.extend(_cta_findings(cta))
+    findings.extend(_cta_findings(cta) if cta.strip() else [])  # CTA 非必填（2026-12-08）：空着合法
     findings.extend(_speaker_and_meta_findings(segs, hook, cta))
     findings.extend(_numerals_and_person_findings(segs, hook, cta))
     if transcript:

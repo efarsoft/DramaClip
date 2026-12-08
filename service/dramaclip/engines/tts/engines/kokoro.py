@@ -11,7 +11,7 @@ from typing import Any
 
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.engines.tts.text_split import split_long_text
-from dramaclip.infra import compute
+from dramaclip.infra import compute, runtime_copy
 from dramaclip.infra.model_manager import worker_bridge
 from dramaclip.infra.paths import resolve_data_dir
 
@@ -72,7 +72,9 @@ class KokoroEngine:
 
     def is_available(self) -> tuple[bool, str]:
         if not _kokoro_importable() and not _venv_kokoro_installed():
-            return False, "未装运行环境：需要本地智能运行环境（引擎页「安装运行环境」）"
+            return False, runtime_copy.missing_runtime(
+                "Kokoro", detail="隔离运行环境里没有 kokoro 这一组依赖"
+            )
         missing = [
             name for name in _REQUIRED_FILES if not (self._model_dir / name).is_file()
         ]

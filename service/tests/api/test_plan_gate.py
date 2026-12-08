@@ -47,9 +47,14 @@ def _plan_without_cta() -> PlanData:
     )
 
 
-def test_list_plans_returns_block_reason_when_cta_missing(
+def test_list_plans_does_not_block_when_cta_missing(
     memory_db: sqlite3.Connection, tmp_path: Path
 ) -> None:
+    """CTA 是可选项（业主裁决 2026-12-08）：收尾不喊「看全集」不再算缺陷。
+
+    这条曾经要求 block_reason 里出现「收尾没有指向看全集」。裁决之后，靠剧情本身
+    留人，收尾不写 CTA 是合法写法——门禁不能把没写 CTA 的方案挡在可提交之外。
+    """
     project_id = str(projects_repo.create(memory_db, "门禁剧", str(tmp_path))["id"])
     plan = _plan_without_cta()
     plans_repo.create(
@@ -66,7 +71,7 @@ def test_list_plans_returns_block_reason_when_cta_missing(
 
     assert len(rows) == 1
     assert rows[0]["status"] == "draft"
-    assert "收尾没有指向看全集" in rows[0]["block_reason"]
+    assert rows[0].get("block_reason", "") == "", "没写 CTA 不是门禁理由"
 
 
 def test_list_plans_carries_copy_defects_to_the_wire(

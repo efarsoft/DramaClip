@@ -23,17 +23,17 @@ def defects(plan: PlanData) -> list[str]:
         issues.append("开场不足半秒，钩子站不住")
     issues.extend(_timeline_defects(plan))
     # 纯剪辑（raw_clip）零旁白零 CTA：只查时间轴。
-    # 收尾文案检查是给带解说/CTA 卡的形态用的。
     if plan.mode == "raw_clip":
         return issues
-    last = _cta_text(plan)
-    if not last.strip():
-        issues.append("收尾没有文案")
+    if plan.mode == "long_story" and not plan.narration_texts:
+        # 长剧情收尾是原声（连放的最后一集），它该查的是导语有没有出。
+        issues.append("长剧情没有导语文案")
         return issues
-    if any(token in last for token in _BANNED):
+    # 收尾 CTA 非必填（2026-12-08 业主裁决）：多数片子靠剧情与悬念本身留人，
+    # 收尾自然停在最高点就成立，不要求喊「看全集」。只有写了导看才查合规。
+    last = _cta_text(plan)
+    if last.strip() and any(token in last for token in _BANNED):
         issues.append("收尾禁止关注/点赞/二维码")
-    if cta_missing(last):
-        issues.append("收尾没有指向看全集")
     return issues
 
 

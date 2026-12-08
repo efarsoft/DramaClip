@@ -17,7 +17,7 @@ from dramaclip.engines.tts import reference_qc
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.engines.tts.local_bridge import WorkerBridge, concat_wav
 from dramaclip.engines.tts.text_split import split_long_text
-from dramaclip.infra import compute, compute_budget
+from dramaclip.infra import compute, compute_budget, runtime_copy
 from dramaclip.infra.paths import resolve_data_dir
 
 _WORKER_SRC = Path(__file__).parents[1] / "workers" / "indextts_worker.py"
@@ -117,38 +117,73 @@ def _bridge_for(slot: int) -> WorkerBridge:
         return bridge
 
 
-def runtime_ready() -> bool:
-    """隔离 venv 可用（存在且能按 worker 同款引导 import indextts）。成功即进程内缓存：
+#: 导入探针预算。冷启动单跑实测 6.6s，6 个并发 15s；但真机 2026-12-08 17:54
+#: 六条出片同时进 TTS 时，探针撞上 4 个 worker 的模型加载抢 CPU/IO，30s 预算
+#: 全超时，六个模式一起被判「环境未就绪」——环境其实是好的。
+_PROBE_TIMEOUT_S = 120.0
+_RUNTIME_LOCK = threading.Lock()
+_RUNTIME_PROBE_ERROR = ""
 
-    30s 的 import 探针放在逐段合成热路径上重复跑是纯开销（narration 每段一次）；
-    venv 中途被删的场景由 _ensure_worker 的 spawn 失败如实兜底，不会假装成功。
 
-    探针必须与 indextts_worker 同一导入契约：indextts 不是 pip 包，源码落位在
-    runtimes/indextts-src，靠 sys.path 引入——裸 `import indextts` 永远
-    ModuleNotFoundError，引擎会被自己的探针冤判成「未装运行环境」。
-    """
-    global _RUNTIME_OK
-    if _RUNTIME_OK is True:
-        return True
+def _venv_missing() -> str | None:
+    """硬条件：隔离 venv 的 python 根本不存在。这是事实，不是探针推断。"""
     py = _venv_python()
-    if not py.is_file():
-        return False
-    probe_code = (
-        f"import sys; sys.path.insert(0, r'{_src_dir()}'); import indextts, torch"
-    )
-    try:
-        probe = subprocess.run(  # noqa: S603 - 固定路径受控参数
-            [str(py), "-c", probe_code],
-            capture_output=True,
-            timeout=30,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    if py.is_file():
+        return None
+    return runtime_copy.missing_venv_detail(py)
+
+
+def _probe_runtime() -> str | None:
+    """跑一次导入探针：通过返回 None，否则返回人话原因。
+
+    成功即进程内缓存（逐段合成每段跑 30s import 是纯开销）；失败不缓存，
+    venv 中途修好能立刻恢复。加锁串行 + 双检：同一批并发 job 只跑一次探针，
+    不再各自起一个 python 互相抢 IO。
+    """
+    global _RUNTIME_OK, _RUNTIME_PROBE_ERROR
+    if _RUNTIME_OK is True:
+        return None
+    with _RUNTIME_LOCK:
+        if _RUNTIME_OK is True:
+            return None
+        missing = _venv_missing()
+        if missing:
+            _RUNTIME_PROBE_ERROR = missing
+            return missing
+        py = _venv_python()
+        # 探针必须与 indextts_worker 同一导入契约：indextts 不是 pip 包，源码落位在
+        # runtimes/indextts-src，靠 sys.path 引入——裸 `import indextts` 永远
+        # ModuleNotFoundError，引擎会被自己的探针冤判成「未装运行环境」。
+        probe_code = (
+            f"import sys; sys.path.insert(0, r'{_src_dir()}'); import indextts, torch"
         )
+        try:
+            probe = subprocess.run(  # noqa: S603 - 固定路径受控参数
+                [str(py), "-c", probe_code],
+                capture_output=True,
+                timeout=_PROBE_TIMEOUT_S,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except subprocess.TimeoutExpired:
+            _RUNTIME_PROBE_ERROR = f"导入探针超时（>{_PROBE_TIMEOUT_S:.0f}s）"
+            return _RUNTIME_PROBE_ERROR
+        except OSError as exc:
+            _RUNTIME_PROBE_ERROR = f"导入探针起不来：{exc}"
+            return _RUNTIME_PROBE_ERROR
         if probe.returncode == 0:
             _RUNTIME_OK = True
-            return True
-        return False
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+            _RUNTIME_PROBE_ERROR = ""
+            return None
+        tail = (probe.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        _RUNTIME_PROBE_ERROR = (
+            "导入 indextts/torch 失败：" + (" / ".join(tail[-3:]) or f"rc={probe.returncode}")
+        )
+        return _RUNTIME_PROBE_ERROR
+
+
+def runtime_ready() -> bool:
+    """隔离 venv 能按 worker 同款引导 import indextts（供自检/测试问一句是或否）。"""
+    return _probe_runtime() is None
 
 
 def shutdown_worker() -> None:
@@ -273,6 +308,13 @@ class IndexTts2Engine:
         )
 
     def is_available(self) -> tuple[bool, str]:
+        """能不能用：模型文件齐 + 隔离解释器在。
+
+        导入探针**不在这里**（与 ``synthesize`` 同一条纪律，见那里的注释）：探针跑在
+        独立进程里，会被 worker 的模型加载抢 CPU/IO 而超时，把它当门禁就是拿不可靠的
+        判据做最粗的否决——引擎卡上「就绪」与出片时报「未就绪」自相矛盾正是这么来的。
+        真跑不起来的，由 worker 如实上抛。
+        """
         if self._model_dir is not None:
             missing = [
                 name
@@ -281,10 +323,12 @@ class IndexTts2Engine:
             ]
             if missing:
                 return False, f"缺模型：{self._model_dir} 下没有 {', '.join(missing)}"
-        if not runtime_ready():
-            return False, (
-                "未装运行环境：需要隔离 Python 3.11 venv"
-                "（引擎页「安装运行环境」）"
+        py = _venv_python()
+        if not py.is_file():
+            return False, runtime_copy.missing_runtime(
+                "IndexTTS",
+                detail=runtime_copy.missing_venv_detail(py),
+                venv_python=py,
             )
         return True, "运行环境与模型就绪"
 
@@ -317,10 +361,22 @@ class IndexTts2Engine:
         )
 
     def synthesize(self, text: str, voice: str, out_path: Path) -> Path:
+        # 只有「venv 根本不存在」是硬失败。导入探针失败不算：它跑在独立进程里，
+        # 会被 worker 的模型加载抢 CPU/IO（17:54 六并发全超时，六个模式一起判死，
+        # 环境是好的）。真正要跑的是 worker，探针无权否决它——失败由 worker
+        # 如实上抛，这里的 warning 只是留痕。
         if not runtime_ready():
-            raise RuntimeError(
-                "IndexTTS 运行环境未就绪：需要隔离 Python 3.11 venv"
-                "（引擎页「安装运行环境」）"
+            missing = _venv_missing()
+            if missing:
+                py = _venv_python()
+                raise RuntimeError(
+                    runtime_copy.missing_runtime(
+                        "IndexTTS", detail=missing, venv_python=py
+                    )
+                )
+            logging.getLogger(__name__).warning(
+                "IndexTTS 导入探针未通过（%s）：仍交给 worker 试，失败由 worker 如实上抛",
+                _RUNTIME_PROBE_ERROR or "未知原因",
             )
         if voice == "" or not Path(voice).is_file():
             raise ValueError(

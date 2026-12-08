@@ -373,7 +373,7 @@ def test_draft_plans_also_get_suggestions(
     harness = _harness(memory_db)
     rows = harness.rpc("narration.list_plans", {"project_id": project_id})
     assert rows[0]["status"] == "draft", "评分不得翻动 grade"
-    assert "收尾没有指向看全集" in rows[0]["block_reason"], "defects 照常给"
+    assert rows[0].get("block_reason", "") == "", "没写 CTA 不再是缺陷（2026-12-08 裁决）"
     assert rows[0]["suggestion"] == "收尾要指向看全集", "draft 也要有改进建议"
     assert rows[0]["score_total"] == pytest.approx(3.1)
 

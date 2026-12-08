@@ -80,13 +80,27 @@ class VenvWorker:
         return self._proc
 
     def start(self) -> dict[str, Any]:
+        from dramaclip.infra import runtime_copy
         from dramaclip.infra.model_manager import tts_runtime
         from dramaclip.infra.paths import resolve_data_dir
 
         py = tts_runtime.venv_python(resolve_data_dir())
         if not py.is_file():
+            # 修法的落点按 worker 归属域定：这条文案会被用户直接读到，把他送去
+            # 配音页找一个识别用的按钮，等于没修。
+            where = (
+                runtime_copy.WHERE_ASR
+                if "funasr" in self._worker_src.name
+                else runtime_copy.WHERE_TTS
+            )
+            engine = "本地转写" if where == runtime_copy.WHERE_ASR else "本地配音"
             raise RuntimeError(
-                "未装运行环境：需要本地智能运行环境（引擎页「安装运行环境」）"
+                runtime_copy.missing_runtime(
+                    engine,
+                    where=where,
+                    detail=runtime_copy.missing_venv_detail(py),
+                    venv_python=py,
+                )
             )
         try:
             self._proc = subprocess.Popen(  # noqa: S603 - 固定解释器固定脚本

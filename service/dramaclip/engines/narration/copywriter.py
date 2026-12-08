@@ -11,7 +11,7 @@ from typing import Any
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.genre_taxonomy import genre_emphasis_block
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key, trace_path
-from dramaclip.engines.narration import casting, conversion, scriptwriter, story_contract
+from dramaclip.engines.narration import casting, scriptwriter, story_contract
 from dramaclip.engines.narration.models import (
     NarrationText,
     PlanData,
@@ -607,50 +607,14 @@ def write_plan_copy(
     return _attach_copy_defects(filled_plan)
 
 
-_CLOSING_REPAIR_SYSTEM = (
-    "你是短剧解说收尾修写器：只重写给定的一句收尾，保留其悬念缺口与信息，"
-    "结尾补上指向看全集的转化引导。只输出 JSON，不要其他文字。"
-)
-
-
 def _repair_closing(
     plan: PlanData, filled: dict[str, str], llm: LlmClient
 ) -> tuple[dict[str, str], dict[str, Any] | None]:
-    """收尾槽缺「看全集」转化指令时定向重写一次（落库前代码兜底）。
+    """收尾缺「看全集」不再自动补写。
 
-    2026-10-13 真机：cross 收尾写了合格的留缺口（「往下看，这笔账…」）却没带转化
-    指令，整条方案被门禁标 draft——一句收尾废掉全稿成本太高。重写仍不合格则保留
-    原稿，交由门禁照常拦截（行为与修复前一致）。
+    2026-12-08 业主裁决：CTA 非必须——多数片子靠剧情、故事性与吸引力让人自己
+    去点，收尾停在悬念上就成立。自动补一句「点击左下角看全集」会把好收尾改坏，
+    故本兜底停用（函数与调用点保留，口径再变时不必重接线）。
     """
-    if plan.mode == "raw_clip" or not plan.timeline:
-        return filled, None
-    closing_id = plan.timeline[-1].narration_id
-    if closing_id is None or closing_id not in filled:
-        return filled, None
-    original = filled[closing_id]
-    if not conversion.cta_missing(original):
-        return filled, None
-    # 单句定向任务不背整套成稿 system（结构指令+FUND 全卡稀释焦点也费 token）。
-    prompt = (
-        f"你写的收尾文案缺「指向看全集」的转化引导。原稿：{original}\n"
-        "重写这一句：保留悬念缺口与既有的冲突信息，结尾必须包含「全集」或「点进去」"
-        "字样（如「想看这笔账怎么算清，点击左下角看全集」）；篇幅由内容决定，不设字数上限；"
-        "禁「关注/点赞/二维码」；不得编造转写外情节。"
-        '只输出 JSON：{"text": "重写后的收尾"}'
-    )
-    try:
-        set_prompt_key("narration.closing_repair")
-        raw = llm.chat_json(_CLOSING_REPAIR_SYSTEM, prompt, temperature=0.75)
-        text_raw = raw.get("text") if isinstance(raw, dict) else None
-        text = repair_narration(str(text_raw or "").strip())
-        from dramaclip.engines.narration.audit import _METANARRATIVE_RE  # noqa: PLC0415
-
-        if _METANARRATIVE_RE.search(text):
-            return filled, {"closing_repair_failed": original}
-    except (LlmUnavailable, ValueError, TypeError, KeyError):
-        return filled, {"closing_repair_failed": original}
-    if text and not conversion.cta_missing(text):
-        return {**filled, closing_id: text}, {
-            "closing_repair": {"original": original, "repaired": text}
-        }
-    return filled, {"closing_repair_failed": original}
+    del plan, llm
+    return filled, None

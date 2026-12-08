@@ -67,7 +67,12 @@ class _FakeProc:
 @pytest.fixture
 def bridge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _FakeProc:
     proc = _FakeProc()
+    # 就绪＝解释器在 + 探针过：两个替身都要钉。只钉探针不再够——环境缺失现在按
+    # 「解释器在不在」这条硬事实判，探针失败只留痕（2026-12-08 六并发误判的修法）。
+    py = tmp_path / "python.exe"
+    py.write_bytes(b"")
     monkeypatch.setattr(mod, "runtime_ready", lambda: True)
+    monkeypatch.setattr(mod, "_env_python", lambda: py)
     monkeypatch.setattr(mod, "_ensure_worker", lambda _d, _device="auto": proc)
     return proc
 
@@ -298,6 +303,9 @@ def test_availability_reads_the_registry_requirement_table(
     from dramaclip.infra.model_manager import registry
 
     monkeypatch.setattr(mod, "runtime_ready", lambda: True)
+    py = tmp_path / "python.exe"
+    py.write_bytes(b"")
+    monkeypatch.setattr(mod, "_env_python", lambda: py)
     for engine in ("cosyvoice", "cosyvoice3"):
         root = tmp_path / engine
         for name in registry.requirements(engine):

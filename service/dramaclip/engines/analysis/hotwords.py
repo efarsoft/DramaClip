@@ -86,7 +86,18 @@ _APPELLATIONS = (
     "岳父", "岳母", "孩子", "宝贝", "医生", "警察", "律师", "老师", "师父",
 )
 
+#: 「X的妈」里的 Y 可以是这些单字亲属词——单字不进 _APPELLATIONS（统计会把
+#: 「妈妈」算两遍），但「苏小雅的妈」这种指代本身是合法写法。
+_KIN_SINGLE = frozenset(
+    {"妈", "爸", "哥", "姐", "弟", "妹", "儿", "女", "妻", "夫", "婆", "公"}
+)
+#: 「谁的谁」：owner 必须有出处，role 必须是称谓。
+_POSSESSIVE = re.compile(
+    r"^(?P<owner>[\u4e00-\u9fa5]{2,6})的(?P<role>[\u4e00-\u9fa5]{1,3})$"
+)
+
 _PREFIX_SEP = ("：", ":")
+
 
 def _named_prefix(text: str) -> str:
     """字幕条「苏晚：你放开我」里冒号前的人名；不是这个形状就回空串。"""
@@ -132,6 +143,31 @@ def cast_hints(bars: list[OcrSegment], *, top_n: int = 8) -> list[str]:
     if hints:
         logger.info("人物表候选称呼 %d 个：%s", len(hints), "、".join(hints))
     return hints
+
+
+def is_appellation(name: str) -> bool:
+    """整词就是「剧里对人的叫法」（岳母、婆婆、老板…），不是被编出来的名字。
+
+    这类词的身份是关系/职业，不可能是凭空造的人名；它合不合法不取决于字幕里
+    出现几次（考核出现次数的代价是：剧里喊「妈」、人物表写「岳母」就被判成
+    起新名，整条角度作废）。
+    """
+    text = str(name or "").strip()
+    return text in _APPELLATIONS
+
+
+def appellation_owner(name: str) -> str | None:
+    """「苏小雅的妈」→ ``'苏小雅'``；不是「X的称谓」形状就回 None。
+
+    owner 本身必须有出处（由调用方对照转写核对），这一层只解析形状。
+    """
+    match = _POSSESSIVE.match(str(name or "").strip())
+    if match is None:
+        return None
+    role = match.group("role")
+    if role in _APPELLATIONS or role in _KIN_SINGLE:
+        return match.group("owner")
+    return None
 
 
 # ---- 本集「剧里怎么喊人」：单集台词的称呼表（F4）----------------------

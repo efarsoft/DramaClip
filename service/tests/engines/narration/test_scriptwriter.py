@@ -46,7 +46,9 @@ class FakeLLM:
         self.systems: list[str] = []
         self.users: list[str] = []
 
-    def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> dict[str, Any]:
+    def chat_json(
+        self, system: str, user: str, temperature: float = 0.3, **_k: Any
+    ) -> dict[str, Any]:
         # 单元素脚本视为"每次都返回该结果"（write_script_episodes 内部会重试一次）
         self.calls += 1
         self.systems.append(system)
@@ -231,8 +233,7 @@ def test_generation_prompt_prioritizes_scene_emotion_and_diversity() -> None:
     assert "用环境、肢体体感、刺痛细节表现情绪" in system
     assert "不得只调换原句顺序" in system
     assert "人物要有当下欲望、顾虑或一丝矛盾" in system
-    assert "cta 必须承接本段情绪" in system
-    assert "明确导看动作" in system
+    assert "cta 是可选项" in system, "CTA 非必填：提示词里要写清可选，不能写'必须'"
     assert "CTA 是否承接本段情绪" in system
 
 

@@ -23,8 +23,54 @@ export function LocalRuntimeSlot({ scope }: { scope: RuntimeScope }): ReactEleme
   const groupMissing = !state.groups[SCOPE_GROUP[scope]];
   const doubleStackMissing = !state.installed; // 组件外层已拦探测中（null），此处 false=已装
   const slotDue = scope === 'asr' ? groupMissing : doubleStackMissing || groupMissing;
-  return slotDue ? <SlotView state={state} scope={scope} /> : null;
+  if (slotDue) return <SlotView state={state} scope={scope} />;
+  // 装好了也留一扇门：失败文案让人去点「修复运行环境」，而安装槽装完就消失——
+  // 只有文案没有门，等于没修（2026-12-08 真机六条出片全红就是撞在这）。
+  // 不做横幅：一行静默入口，健康的机器上不打扰。
+  return <RepairEntry state={state} scope={scope} />;
 }
+
+/** 已装完好时的静默修复入口：幂等重跑一遍依赖（已装的轮子不重下）。 */
+function RepairEntry({
+  state,
+  scope,
+}: {
+  state: ReturnType<typeof useLocalRuntime>;
+  scope: RuntimeScope;
+}): ReactElement {
+  if (state.jobId !== '') return <SlotView state={state} scope={scope} />;
+  return (
+    <div style={REPAIR_ROW}>
+      <span style={{ color: tokens.textTertiary }}>
+        运行环境装好了但仍然报错？
+      </span>
+      <Button
+        size="small"
+        type="link"
+        loading={state.busy}
+        style={{ padding: 0 }}
+        onClick={() => {
+          state.install(true);
+        }}
+      >
+        修复运行环境
+      </Button>
+      <span style={{ color: tokens.textTertiary }}>按已有依赖重跑一遍，已装的轮子不会重下。</span>
+      {state.installProblem !== '' && (
+        <span style={{ color: tokens.errorText }}>{state.installProblem}</span>
+      )}
+    </div>
+  );
+}
+
+const REPAIR_ROW = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: tokens.spaceXs,
+  fontSize: tokens.text.badge.size,
+  lineHeight: tokens.text.badge.leading,
+} as const;
 
 /** 探测失败的槽位：只说「状态未知 + 原话 + 重探」，绝不写「未安装」、绝不挂安装按钮。 */
 function UnknownView({ state }: { state: ReturnType<typeof useLocalRuntime> }): ReactElement {
@@ -78,7 +124,9 @@ function SlotView({
           icon={<DownloadOutlined />}
           loading={state.busy}
           style={{ marginLeft: 'auto' }}
-          onClick={state.install}
+          onClick={() => {
+            state.install();
+          }}
         >
           {state.installProblem === '' ? '安装运行环境' : '重试安装'}
         </Button>

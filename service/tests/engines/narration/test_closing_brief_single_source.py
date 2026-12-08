@@ -32,12 +32,13 @@ def test_every_mode_closing_brief_carries_the_shared_structure() -> None:
     ]
     for brief in variants:
         assert CTA_SENTENCE in brief
-        assert "收尾写两句" in brief
+        assert "收尾写一到两句" in brief
         assert "中间用句号断开" in brief
 
 
 def test_cta_sentence_is_not_reworded_in_one_mode() -> None:
-    """换措辞只能换 crevice/ban，第二句（导看动作）不许某模式另长一套。"""
+    """换措辞只能换 crevice/ban，导看动作那段不许某模式另长一套。"""
     brief = closing_brief("任意第一句")
     assert brief.count(CTA_SENTENCE) == 1
     assert "十二字以内" in CTA_SENTENCE
+    assert "可选" in CTA_SENTENCE, "CTA 非必填：措辞里必须写明不写也行"

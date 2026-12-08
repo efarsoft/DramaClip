@@ -69,7 +69,8 @@ _NON_NVIDIA_HINTS = {
 }
 _REASON_PROBING = "显卡状态探测中"
 _REASON_NON_NVIDIA = "本机无 NVIDIA 显卡，加速需要 CUDA"
-_REASON_DRIVER_UNKNOWN = "未能读取 NVIDIA 驱动信息"
+_REASON_DRIVER_UNKNOWN = "未检测到 NVIDIA 驱动"
+_REASON_ceiling_unknown = "驱动已识别但 CUDA 上限读不出"
 _REASON_DRIVER_OLD = "驱动支持的 CUDA 上限低于 12"
 _REASON_VRAM_UNKNOWN = "显存信息不可读"
 _REASON_VRAM_LOW = "显存不足 4GB"
@@ -231,6 +232,93 @@ def _snapshot_intel_xpu_adapter(snapshot: dict[str, Any]) -> bool:
     return False
 
 
+def _driver_facts(
+    snapshot: dict[str, Any], nvidia_hw: bool
+) -> tuple[bool, bool, bool, dict[str, Any], str]:
+    """驱动在家/驱动太旧/CUDA 上限读不出，三件事分开答，别互相冒充。
+
+    WMI 的 DriverVersion 能答「驱动在不在」（显卡名与版本并排出现时就说明驱动在），
+    nvidia-smi 只负责显存与 CUDA 上限。把「smi 挂了」写成「驱动信息不可读」，界面上就
+    会同时出现「Quadro M4000·8GB」和「NVIDIA 驱动信息不可读」——两块字互相打脸。
+    """
+    driver_version = str(snapshot.get("driver_version") or "")
+    max_cuda_version = str(snapshot.get("max_cuda_version") or "")
+    # 字段缺失（旧快照/部分探测）不等于版本为空：只有「枚举到了但读出版本空」才算没驱动
+    driver_missing = nvidia_hw and "driver_version" in snapshot and driver_version == ""
+    ceiling_unknown = nvidia_hw and max_cuda_version == "" and driver_version != ""
+    driver_old = nvidia_hw and max_cuda_version != "" and not _cuda_major_ok(max_cuda_version)
+    reason = ""
+    if driver_missing:
+        reason = "未检测到 NVIDIA 驱动（系统驱动枚举里读不到版本号）：请安装 NVIDIA 驱动后重试"
+    elif ceiling_unknown:
+        reason = (
+            f"驱动 {driver_version} 已识别，但读不出它支持的 CUDA 上限（nvidia-smi 不可用）："
+            "显存与 CUDA 版本均未知，换驱动不解决这一问题"
+        )
+    elif driver_old:
+        reason = (
+            f"驱动支持的 CUDA 上限 {max_cuda_version} 低于 12，GPU 加速（CUDA 运行库）无法启用"
+        )
+    guidance = {
+        # 驱动在场时不给「装驱动」的按钮：把用户支去装一个已经装好的东西，比不说话更坏
+        "needed": driver_missing or driver_old,
+        "url": _DRIVER_URL,
+        "min_driver": str(_MIN_DRIVER_MAJOR),
+        "reason": reason,
+    }
+    return driver_missing, ceiling_unknown, driver_old, guidance, driver_version
+
+
+def _recommendation(
+    *,
+    probing: bool,
+    nvidia_hw: bool,
+    is_nvidia: bool,
+    driver_version: str,
+    driver_missing: bool,
+    driver_old: bool,
+    ceiling_unknown: bool,
+    cc_raw: str,
+    torch_blocked: bool,
+    max_cuda_version: str,
+    vendor: str,
+    tier: str,
+    runtime_tail: str,
+) -> str:
+    """顶行那句人话：先说最拦路的那一件，且不许把「卡太老」说成「驱动坏了」。"""
+    if probing:
+        return _PENDING_RECOMMENDATION
+    if driver_missing:
+        return "未检测到 NVIDIA 驱动：装上驱动后重试，或改用云端引擎"
+    if nvidia_hw and not is_nvidia:
+        seen = f"（驱动 {driver_version} 已识别，只是显存读不到）" if driver_version else ""
+        return (
+            f"NVIDIA 显卡在场但显存信息不可读{seen}：显存未知，"
+            "可继续用 CPU 或云端引擎，重装驱动通常也不改变这一读数"
+        )
+    if torch_blocked and cc_raw:
+        # 卡太老优先于驱动太旧：算力不够时换驱动也点不亮，说成驱动问题等于让用户白折腾
+        return (
+            f"此卡算力 sm_{cc_raw} 低于 torch 需要的 sm_70：CUDA 加速用不上（与驱动无关），"
+            "本地配音请走 CPU 或云端引擎"
+        )
+    if driver_old:
+        return (
+            f"驱动支持的 CUDA 上限 {max_cuda_version} 低于 12："
+            "先更新 NVIDIA 驱动，或改用云端引擎"
+        )
+    if ceiling_unknown:
+        return (
+            f"驱动 {driver_version} 已识别，但读不出它支持的 CUDA 上限："
+            "GPU 加速无法确认，可先用 CPU 或云端引擎"
+        )
+    if vendor in _VENDOR_RECOMMENDATIONS:
+        return _VENDOR_RECOMMENDATIONS[vendor]
+    if tier in ("none", "low"):
+        return _NO_CARD_RECOMMENDATION
+    return "本地 GPU 引擎可启用" + runtime_tail
+
+
 def profile(
     snapshot: dict[str, Any],
     cuda_runtime_installed: bool,
@@ -266,24 +354,9 @@ def profile(
     torch_blocked = cc is not None and cc < _TORCH_MIN_CC
 
     # §3.3 三分支：读不到（unknown）与读到了但太低（old）是两件事，前者不能冒充后者。
-    driver_old = nvidia_hw and max_cuda_version != "" and not _cuda_major_ok(max_cuda_version)
-    driver_unknown = nvidia_hw and max_cuda_version == ""
-    guidance_reason = ""
-    if driver_unknown:
-        guidance_reason = (
-            "未能读取 NVIDIA 驱动的 CUDA 上限（nvidia-smi 不可用或查询失败），"
-            "无法确认 CUDA 12 支持：请重装 NVIDIA 驱动后重试"
-        )
-    elif driver_old:
-        guidance_reason = (
-            f"驱动支持的 CUDA 上限 {max_cuda_version} 低于 12，GPU 加速（CUDA 运行库）无法启用"
-        )
-    driver_guidance = {
-        "needed": driver_unknown or driver_old,
-        "url": _DRIVER_URL,
-        "min_driver": str(_MIN_DRIVER_MAJOR),
-        "reason": guidance_reason,
-    }
+    driver_missing, ceiling_unknown, driver_old, driver_guidance, driver_version = _driver_facts(
+        snapshot, nvidia_hw
+    )
 
     cuda_ok = is_nvidia and _cuda_major_ok(max_cuda_version)
     variant = _tts_torch_variant(torch_variant)
@@ -305,27 +378,21 @@ def profile(
         tier_label = _VENDOR_TIER_LABELS.get(vendor) or _TIER_LABELS["none"]
 
     runtime_tail = "（安装 CUDA 运行库后生效）" if is_nvidia and not cuda_runtime_installed else ""
-    # 优先级 §3.3：驱动不可读 > 显存不可读 > 驱动过旧 > 常规分档
-    if probing:
-        recommendation = _PENDING_RECOMMENDATION
-    elif driver_unknown:
-        recommendation = (
-            "NVIDIA 驱动信息不可读（nvidia-smi 不可用或查询失败）：修复驱动后重试，或改用云端引擎"
-        )
-    elif nvidia_hw and not is_nvidia:
-        recommendation = (
-            "NVIDIA 显卡在场但显存信息不可读：重装 NVIDIA 驱动后重试，或改用云端引擎"
-        )
-    elif driver_old:
-        recommendation = (
-            f"驱动支持的 CUDA 上限 {max_cuda_version} 低于 12：先更新 NVIDIA 驱动，或改用云端引擎"
-        )
-    elif vendor in _VENDOR_RECOMMENDATIONS:
-        recommendation = _VENDOR_RECOMMENDATIONS[vendor]
-    elif tier in ("none", "low"):
-        recommendation = _NO_CARD_RECOMMENDATION
-    else:
-        recommendation = "本地 GPU 引擎可启用" + runtime_tail
+    recommendation = _recommendation(
+        probing=probing,
+        nvidia_hw=nvidia_hw,
+        is_nvidia=is_nvidia,
+        driver_version=driver_version,
+        driver_missing=driver_missing,
+        driver_old=driver_old,
+        ceiling_unknown=ceiling_unknown,
+        cc_raw=cc_raw,
+        torch_blocked=torch_blocked,
+        max_cuda_version=max_cuda_version,
+        vendor=vendor,
+        tier=tier,
+        runtime_tail=runtime_tail,
+    )
     if intel_xpu and not probing:
         recommendation = (
             "ASR/音色克隆可走 Intel XPU（算子覆盖未经验证，失败自动回退 CPU 或改用云端引擎）；"
@@ -343,12 +410,17 @@ def profile(
 
     def hardware_block() -> tuple[str, str]:
         """NVIDIA 主机的硬件门禁：显存/驱动过关则空，否则给 (hint, reason)。"""
-        if driver_unknown:
-            return "未能读取 NVIDIA 驱动信息，无法确认 CUDA 12 支持", _REASON_DRIVER_UNKNOWN
+        if driver_missing:
+            return "未检测到 NVIDIA 驱动，无法确认 CUDA 12 支持", _REASON_DRIVER_UNKNOWN
         if not is_nvidia:
             return "需 4GB+ 显存且驱动支持 CUDA 12+（显存信息不可读）", _REASON_VRAM_UNKNOWN
         if vram_gb < 4.0:
             return "需 4GB+ 显存且驱动支持 CUDA 12+（显存不足 4GB）", _REASON_VRAM_LOW
+        if ceiling_unknown:
+            return (
+                f"驱动 {driver_version} 已识别，但读不出 CUDA 上限，无法确认 CUDA 12",
+                _REASON_ceiling_unknown,
+            )
         if not cuda_ok:
             return "需 4GB+ 显存且驱动支持 CUDA 12+", _REASON_DRIVER_OLD
         return "", ""
@@ -389,7 +461,7 @@ def profile(
             tts_hint = f"此卡算力 sm_{cc_raw} 低于 torch cu128 下界 sm_70，音色克隆走 CPU"
             tts_reason = f"算力 sm_{cc_raw} 低于 torch cu128 下界 sm_70"
         elif variant != "cuda":
-            tts_hint = "本地运行环境的 torch 是 CPU 轮：重跑「安装运行环境」可启用 GPU 克隆"
+            tts_hint = "本地运行环境的 torch 是 CPU 轮：到配音页点「修复运行环境」可换装 GPU 轮"
             tts_reason = _REASON_TORCH_CPU_WHEEL
         else:
             tts_hint, tts_reason = "", ""
@@ -403,7 +475,7 @@ def profile(
         if not hardware_ok:
             fa_hint, fa_reason = hw_hint, hw_reason
         elif not funasr_ready:
-            fa_hint = "ASR 页安装运行环境后生效（N 卡自动装 CUDA 轮）"
+            fa_hint = "到 ASR 页点「修复运行环境」装上 CUDA 轮后生效（N 卡自动选轮）"
             fa_reason = _REASON_TORCH_CPU_WHEEL
         else:
             fa_hint, fa_reason = "", ""

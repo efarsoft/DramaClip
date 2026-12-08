@@ -180,16 +180,46 @@ def test_funasr_has_no_static_floor_ready_follows_the_probe(
 
 def test_driver_unreadable_is_not_reported_as_too_old() -> None:
     """§3.3：读不到 ≠ 太旧。reason 说「无法确认」，不许冒充 CUDA 上限过低。"""
-    prof = device_profile.profile(_NVIDIA_NO_SMI, cuda_runtime_installed=False)
+    prof = device_profile.profile({**_NVIDIA_NO_SMI, "driver_version": ""}, False)
     guidance = prof["driver_guidance"]
     assert guidance["needed"] is True
-    assert "未能读取" in guidance["reason"]
+    assert "未检测到 NVIDIA 驱动" in guidance["reason"]
     assert "低于 12" not in guidance["reason"]
-    assert "nvidia-smi" in guidance["reason"]
-    assert "驱动信息不可读" in prof["recommendation"]
+    assert "未检测到 NVIDIA 驱动" in prof["recommendation"]
     caps = prof["caps"]
     assert caps["faster_whisper_gpu"]["ready"] is False
-    assert caps["faster_whisper_gpu"]["hint"] == "未能读取 NVIDIA 驱动信息，无法确认 CUDA 12 支持"
+    assert caps["faster_whisper_gpu"]["hint"] == "未检测到 NVIDIA 驱动，无法确认 CUDA 12 支持"
+
+
+def test_driver_seen_but_smi_down_says_vram_unknown_not_driver_unknown() -> None:
+    """WMI 读得到版本号时，「驱动信息不可读」就是一句假话。
+
+    真机截图里「Quadro M4000·8GB」与「NVIDIA 驱动信息不可读」同屏——显存名都摆出来了，
+    却说读不到驱动。nvidia-smi 挂了只该降级成「显存未知」，且不再把用户支去装驱动。
+    """
+    prof = device_profile.profile(_NVIDIA_NO_SMI, cuda_runtime_installed=False)
+    assert "驱动信息不可读" not in prof["recommendation"]
+    assert "546.33" in prof["recommendation"]
+    assert "显存" in prof["recommendation"]
+    assert prof["driver_guidance"]["needed"] is False
+    hint = prof["caps"]["faster_whisper_gpu"]["hint"]
+    assert "显存信息不可读" in hint and "驱动信息" not in hint
+
+
+def test_old_compute_cap_is_not_blamed_on_the_driver() -> None:
+    """算力不够时换驱动也点不亮：说成驱动问题等于让人白折腾。"""
+    snap = {
+        **_NVIDIA_OK,
+        "name": "NVIDIA Quadro M4000",
+        "memory_total_mb": 8192,
+        "max_cuda_version": "",
+        "compute_cap": "5.2",
+    }
+    prof = device_profile.profile(snap, cuda_runtime_installed=False)
+    assert "sm_5.2" in prof["recommendation"]
+    assert "与驱动无关" in prof["recommendation"]
+    assert "驱动信息不可读" not in prof["recommendation"]
+    assert prof["driver_guidance"]["needed"] is False
 
 
 def test_driver_too_old_still_says_so_with_the_number() -> None:

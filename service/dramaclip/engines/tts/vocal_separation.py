@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.tts.reference_clean import cleaned_path
-from dramaclip.infra import compute
+from dramaclip.infra import compute, runtime_copy
 from dramaclip.infra.compute import ComputeReport
 from dramaclip.infra.model_manager.fetch import download_file
 from dramaclip.infra.paths import resolve_data_dir
@@ -68,8 +68,14 @@ def clean_reference(
     py = _venv_python()
     if not py.is_file():
         raise RuntimeError(
-            "TTS 运行环境未安装（人声分离与克隆引擎共用 tts-venv）："
-            "在引擎页「安装运行环境」后重试"
+            runtime_copy.missing_runtime(
+                "人声分离",
+                detail=(
+                    "人声分离与克隆配音共用 tts-venv，"
+                    + runtime_copy.missing_venv_detail(py)
+                ),
+                venv_python=py,
+            )
         )
     ensure_model(models_dir)  # worker 不做下载：模型没就位时在这边用多源容错补
     out = cleaned_path(src)

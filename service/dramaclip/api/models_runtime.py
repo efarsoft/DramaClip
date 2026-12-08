@@ -169,9 +169,19 @@ def local_runtime_status(context: AppContext, _params: dict[str, Any]) -> dict[s
     return tts_runtime.status(context.data_dir)
 
 
-def install_local_runtime(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """引导本地智能运行环境安装（诚实命名的入口，与 install_indextts 同一实现）。"""
-    return _install_local_runtime(context, ready_label="本地智能运行环境已就绪")
+def install_local_runtime(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """引导本地智能运行环境安装（诚实命名的入口，与 install_indextts 同一实现）。
+
+    ``repair=true``：环境看起来装好了也照跑。安装流程每一步都是幂等的（uv/venv 已在
+    就跳过、依赖按 pin 收敛重装），所以「重跑一遍」就是可用的修复手段——此前那句
+    「已就绪」的拒装把这条唯一的修复路堵死了，而报错又让用户去点一个装好之后就不
+    再出现的按钮（2026-12-08 真机六条出片全红）。
+    """
+    return _install_local_runtime(
+        context,
+        ready_label="本地智能运行环境已就绪",
+        repair=bool(params.get("repair")),
+    )
 
 
 def install_indextts(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
@@ -233,14 +243,17 @@ def _failure_with_origin(exc: Exception) -> str:
     return f"{exc}（出处：{Path(last.filename).name}:{last.lineno} {last.name}）"
 
 
-def _install_local_runtime(context: AppContext, *, ready_label: str) -> dict[str, Any]:
+def _install_local_runtime(
+    context: AppContext, *, ready_label: str, repair: bool = False
+) -> dict[str, Any]:
     from dramaclip.infra.model_manager import tts_runtime
 
     state = tts_runtime.status(context.data_dir)
     groups = state.get("groups") or {}
     # 拒装判据 = 全能力组齐备：存量已装用户（双栈 ok 但缺 E-2 新组）必须能触发
-    # 补装，不能被旧的「双栈即 installed」口径挡在门外。
-    if state["installed"] and groups.get("funasr") and groups.get("kokoro"):
+    # 补装，不能被旧的「双栈即 installed」口径挡在门外。repair 显式要求时不拒——
+    # 「装好了但坏了」正是最需要重跑一遍的那一类，而安装流程每步幂等。
+    if not repair and state["installed"] and groups.get("funasr") and groups.get("kokoro"):
         raise RpcDomainError(_ERR_MODEL_STATE, ready_label)
     active = first_active_job(context, "indextts_runtime")
     if active is not None:

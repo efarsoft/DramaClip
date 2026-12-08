@@ -352,7 +352,9 @@ export function SeparationBackendNote({ machine }: { machine: MachineSpecs }): R
       size="small"
       type="link"
       style={{ padding: 0, height: 'auto' }}
-      onClick={install}
+      onClick={() => {
+        install();
+      }}
     >
       重跑安装
     </Button>

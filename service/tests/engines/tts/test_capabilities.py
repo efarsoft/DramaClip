@@ -119,19 +119,29 @@ def test_indextts2_caps_declare_cloning(tmp_path: Path) -> None:
     assert caps.sample_rate == 22050  # infer_v2_5.py sampling_rate 实测
 
 
-def test_indextts2_availability_follows_runtime_ready(
+def test_indextts2_availability_follows_the_venv_not_the_probe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """可用性只认「解释器在不在」这条硬事实；导入探针不许当门禁。
+
+    探针跑在独立进程里，会被 worker 的模型加载抢 CPU/IO 打超时——2026-12-08 真机
+    六条出片同时进 TTS，六条全被判「环境未就绪」，而引擎卡上写着「就绪」。
+    """
     for name in ("config.yaml", "gpt.pth", "s2mel.pth"):
         (tmp_path / name).write_bytes(b"\x00")
-    monkeypatch.setattr(indextts2_mod, "runtime_ready", lambda: False)
+    missing_py = tmp_path / "nope" / "python.exe"
+    monkeypatch.setattr(indextts2_mod, "_venv_python", lambda: missing_py)
     ok, reason = IndexTts2Engine(tmp_path).is_available()
     assert ok is False
-    assert "隔离" in reason and "venv" in reason
+    assert "本地运行环境不可用" in reason
+    assert str(missing_py) in reason, "要人去找的东西必须给出路径"
 
-    monkeypatch.setattr(indextts2_mod, "runtime_ready", lambda: True)
+    py = tmp_path / "python.exe"
+    py.write_bytes(b"")
+    monkeypatch.setattr(indextts2_mod, "_venv_python", lambda: py)
+    monkeypatch.setattr(indextts2_mod, "runtime_ready", lambda: False)  # 探针挂了
     ok, reason = IndexTts2Engine(tmp_path).is_available()
-    assert ok is True
+    assert ok is True, f"探针失败不等于环境不可用：{reason}"
 
 
 def test_indextts2_availability_reports_missing_model(

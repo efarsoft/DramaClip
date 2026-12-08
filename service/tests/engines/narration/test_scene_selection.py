@@ -217,7 +217,7 @@ def test_full_wide_candidate_can_slide_inside_its_episode() -> None:
     assert unplaced == []
     assert len(timeline) == 1
     start, end = timeline[0]["start"], timeline[0]["end"]
-    assert 0.0 <= start and end <= 20.0 + 0.5
+    assert start >= 0.0 and end <= 20.0 + 0.5
     assert round(end - start, 3) == 5.0
 
 

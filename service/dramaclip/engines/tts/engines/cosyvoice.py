@@ -26,7 +26,7 @@ from dramaclip.engines.tts import reference_qc
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.engines.tts.local_bridge import WorkerBridge, concat_wav
 from dramaclip.engines.tts.text_split import split_long_text
-from dramaclip.infra import compute
+from dramaclip.infra import compute, runtime_copy
 from dramaclip.infra.paths import resolve_data_dir
 
 _WORKER_SRC = Path(__file__).parents[1] / "workers" / "cosyvoice_worker.py"
@@ -153,10 +153,12 @@ class CosyVoiceEngine:
             )
             if missing:
                 return False, f"缺模型：{self._model_dir} 下没有 {', '.join(missing)}"
-        if not runtime_ready():
-            return False, (
-                "未装运行环境：需要隔离 Python 3.10 conda env"
-                "（引擎页「安装运行环境」）"
+        if not _env_python().is_file():
+            py = _env_python()
+            return False, runtime_copy.missing_runtime(
+                "CosyVoice",
+                detail=runtime_copy.missing_venv_detail(py),
+                venv_python=py,
             )
         return True, "运行环境与模型就绪"
 
@@ -177,10 +179,21 @@ class CosyVoiceEngine:
         )
 
     def synthesize(self, text: str, voice: str, out_path: Path) -> Path:
-        if not runtime_ready():
+        # 只有「隔离解释器不存在」是硬失败：--check 探针是独立进程，会被 worker 的
+        # 模型加载抢 IO 而超时，拿它否决合成就是拿不可靠判据做粗否决（IndexTTS 六并发
+        # 判死同一病根）。真跑不起来的，由 worker 的 spawn/推理如实上抛。
+        if not _env_python().is_file():
+            py = _env_python()
             raise RuntimeError(
-                "CosyVoice 运行环境未就绪：需要隔离 Python 3.10 conda env"
-                "（引擎页「安装运行环境」）"
+                runtime_copy.missing_runtime(
+                    "CosyVoice",
+                    detail=runtime_copy.missing_venv_detail(py),
+                    venv_python=py,
+                )
+            )
+        if not runtime_ready():
+            logging.getLogger(__name__).warning(
+                "CosyVoice 运行环境自检未通过：仍交给 worker 试，失败由 worker 如实上抛"
             )
         if voice == "" or not Path(voice).is_file():
             raise ValueError(

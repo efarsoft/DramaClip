@@ -16,6 +16,7 @@ import {
   downloadFailureNote,
   failureNote,
   formatBytes,
+  runEvidence,
   warnNote,
   warnSummary,
 } from './assetState';
@@ -171,7 +172,12 @@ function StateCell({
   const failed = downloadFailureNote(download);
   return (
     <span style={{ minWidth: 0 }}>
-      <StateBadge state={state} progress={download?.status === 'downloading' ? download.percent : undefined} />
+      <StateBadge
+        state={state}
+        // 「就绪」后面补一句真凭据：加载过不等于推得出，没跑过就直说没跑过
+        note={state === 'ready' ? runEvidence(model, Date.now()) : undefined}
+        progress={download?.status === 'downloading' ? download.percent : undefined}
+      />
       {failed !== undefined && (
         <div
           style={{

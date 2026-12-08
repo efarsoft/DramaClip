@@ -192,3 +192,66 @@ def test_watchdog_kills_hung_worker_and_raises(
     with pytest.raises(RuntimeError, match="看门狗"):
         IndexTts2Engine(tmp_path)._synth_one("x", "r.wav", tmp_path / "x.wav")
     assert proc.killed.is_set(), "挂死的 worker 被看门狗杀掉，IO 锁才可能释放"
+
+
+class _OkProbe:
+    returncode = 0
+    stderr = b""
+
+
+def test_probe_success_is_cached_and_uses_the_wide_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """探针成功后进程内永久缓存：逐段合成每段再跑一次 import 是纯开销。"""
+    calls: list[float] = []
+
+    def fake_run(*_args: Any, **kwargs: Any) -> _OkProbe:
+        calls.append(kwargs.get("timeout"))
+        return _OkProbe()
+
+    monkeypatch.setattr(mod, "_venv_missing", lambda: None)
+    monkeypatch.setattr(mod, "_RUNTIME_OK", None)
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+
+    assert mod.runtime_ready() is True
+    assert mod.runtime_ready() is True
+    assert len(calls) == 1, "成功后应命中缓存"
+    assert calls[0] == mod._PROBE_TIMEOUT_S
+    assert calls[0] > 30, "17:54 六并发全超时就是 30s 预算太紧，不许退回 30s"
+
+
+def test_probe_timeout_keeps_the_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    """超时要留人话原因：原来失败只回一个 False，日志里看不出是超时还是没装。"""
+
+    def boom(*_args: Any, **_kwargs: Any) -> _OkProbe:
+        raise mod.subprocess.TimeoutExpired(cmd="probe", timeout=1.0)
+
+    monkeypatch.setattr(mod, "_venv_missing", lambda: None)
+    monkeypatch.setattr(mod, "_RUNTIME_OK", None)
+    monkeypatch.setattr(mod, "_RUNTIME_PROBE_ERROR", "")
+    monkeypatch.setattr(mod.subprocess, "run", boom)
+
+    assert mod.runtime_ready() is False
+    assert "超时" in mod._RUNTIME_PROBE_ERROR
+
+
+def test_missing_venv_is_still_a_hard_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """真没装（python.exe 不存在）必须立刻拦住，并说清缺什么。"""
+    monkeypatch.setattr(mod, "_venv_missing", lambda: "找不到隔离 Python：Z:/nope/python.exe")
+
+    with pytest.raises(RuntimeError, match="本地运行环境不可用"):
+        IndexTts2Engine(tmp_path).synthesize("x", "", tmp_path / "x.wav")
+
+
+def test_probe_failure_does_not_block_the_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """探针没通过不等于环境坏了：流程继续走到参考音频校验，由 worker 的真实
+    失败兜底。2026-12-08 17:54 六条出片全被判「未就绪」，就是探针越权当门禁。"""
+    monkeypatch.setattr(mod, "_venv_missing", lambda: None)
+    monkeypatch.setattr(mod, "runtime_ready", lambda: False)
+
+    with pytest.raises(ValueError, match="参考音频"):
+        IndexTts2Engine(tmp_path).synthesize("x", "", tmp_path / "x.wav")

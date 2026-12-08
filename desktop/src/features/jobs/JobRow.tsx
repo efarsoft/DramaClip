@@ -10,6 +10,7 @@ import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
 import { useJobsStore } from '../../stores/jobs';
 import { computeSummary } from '../engines/assetState';
+import { failureRoute } from './jobFailure';
 import {
   durationLabel,
   isActiveJob,
@@ -184,6 +185,7 @@ export const JobRow = memo(function JobRow({
           {job.error}
         </span>
       )}
+      {job.status === 'failed' && <FailureNextStep error={job.error ?? ''} />}
       {job.status === 'failed' && onRetry !== undefined && (
         <div>
           <Button
@@ -199,6 +201,28 @@ export const JobRow = memo(function JobRow({
     </div>
   );
 });
+
+/** 失败原因下面的「下一步」：认得出来的故障给一个真能点的入口，认不出来就什么都不加。
+ *  出片失败原文说「本地运行环境不可用」，用户读完不知道去哪——这一行就是那个去处。 */
+function FailureNextStep({ error }: { error: string }): ReactElement | null {
+  const navigate = useNavigate();
+  const route = failureRoute(error);
+  if (route === null) return null;
+  return (
+    <div>
+      <Button
+        size="small"
+        type="link"
+        style={{ padding: 0 }}
+        onClick={() => {
+          void navigate(`/engines/${route.tab}`);
+        }}
+      >
+        {route.label}
+      </Button>
+    </div>
+  );
+}
 
 function JobTitleLine({ job, names }: { job: JobInfo; names: JobSubjectNames }): ReactElement {
   const navigate = useNavigate();

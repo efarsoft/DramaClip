@@ -37,7 +37,7 @@ def test_cross_alternates_original_and_narration() -> None:
 
 
 def test_cross_slots_carry_narrative_roles() -> None:
-    """交叉槽不再只做通用串联：首屏定人、中段推进、末尾留悬念/CTA。"""
+    """交叉槽不再只做通用串联：首屏定人、中段推进、末尾留悬念/可选的导看。"""
     plan = build_cross(stamp([(1, "ep1", _scenes())]), _STRATEGY)
     roles = [text.role for text in plan.narration_texts]
     assert roles[0] == "身份与目标"
@@ -46,23 +46,24 @@ def test_cross_slots_carry_narrative_roles() -> None:
     assert all(role for role in roles), roles
     first, ending = plan.narration_texts[0], plan.narration_texts[-1]
     assert "先说清谁是主角" in first.brief
-    assert "收尾写两句" in ending.brief, "收尾用两句制契约，不叠同义职责"
+    assert "收尾写一到两句" in ending.brief, "收尾仍守一份共用契约，不叠同义职责"
 
 
-def test_cross_ending_brief_requires_two_sentences() -> None:
-    """收尾槽 brief 改为两句制：倒置动作一句，导看动作单独一句。
+def test_cross_ending_brief_allows_no_cta() -> None:
+    """收尾槽：句号断开是硬要求，导看是可选（2026-12-08 业主裁决）。
 
     实锤：三段式挤进一个槽，模型连成「撂话别办，温手珠账怎算看全集」这种
-    不成句的压缩句（抽检包 CTA 不成句 44/50）。
+    不成句的压缩句（抽检包 CTA 不成句 44/50）。两句制仍然保留，只是不再强制
+    第二句必须存在。
     """
     plan = build_cross(stamp([(1, "ep1", _scenes())]), _STRATEGY)
     ending = [t for t in plan.narration_texts if t.id == "cross-6"][0]
-    assert "收尾写两句" in ending.brief
-    assert "句号断开" in ending.brief, "两句必须显式要求断开，否则模型仍会连读"
-    assert "点击左下角" in ending.brief and "免费观看全集" in ending.brief
+    assert "收尾写一到两句" in ending.brief
+    assert "句号断开" in ending.brief, "各句必须显式要求断开，否则模型仍会连读"
+    assert "导看动作可选" in ending.brief and "不写导看也行" in ending.brief
     assert "锚点词" in ending.brief
     mid = [t for t in plan.narration_texts if t.id == "cross-1"][0]
-    assert "免费观看全集" not in mid.brief, "转化口径只归收尾槽，桥段不背"
+    assert "导看动作可选" not in mid.brief, "转化口径只归收尾槽，桥段不背"
 
 
 def test_cross_keeps_top_scenes_without_duration_chop() -> None:
