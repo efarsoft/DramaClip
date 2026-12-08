@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Callable
 
 from dramaclip.infra.storage.repos import engine_configs as engine_configs_repo
 from dramaclip.infra.storage.repos import settings as settings_repo
@@ -76,7 +77,7 @@ DEFAULTS: dict[str, str] = {
     "llm.base_url": "",
     "llm.api_key": "",
     "llm.model": "",
-    # 空 = 各调用点自带默认（chat 60s / 文案与金句更长）。不登记就没人能设：
+    # 空 = 各调用点自带默认（chat 60s / 文案更长）。不登记就没人能设：
     # settings.update 拒未知键，实测本仓 2026-10-06 之后一直是「代码能读、界面上写不进」。
     "llm.timeout_s": "",
     # 视觉云端会话（OpenAI 兼容端点）：tts/image 域之外由 engine_configs 的 image
@@ -165,11 +166,12 @@ DEFAULTS: dict[str, str] = {
     # 旧行为：中断的导出留在失败态，等用户在成片详情里手动重试。
     "export.auto_resume": "1",
     "hardware.max_parallel_jobs": "2",
-    # 配音并行槽位（2026-12-05 效率专项，真机实测后默认关）：本地克隆引擎一个
+    # 配音并行槽位（2026-12-05 效率专项，真机实测后默认 1=串行）：本地克隆引擎一个
     # 槽位一个常驻 worker 进程。8C/16T 实测——1 槽位 RTF 15.8、2 槽位（每槽 8 线程）
     # 只快 7%（4 段）/ 稳态吞吐约 1.2×，代价是双份模型内存；indexTTS 在 CPU 上
-    # 本来就吃满整机，并行换不来算力。缺省 1=串行；>1 显式开槽位（0 曾表示自动，
-    # 现按 1 处理，避免「自动开到 4」把内存吃光还更慢）。
+    # 本来就吃满整机，并行换不来算力。取值：1=串行（缺省）；>1 显式开槽位；
+    # 0=自动（按核数与可用内存算、上限 4，唯一决策点在 infra/compute_budget.py）。
+    # 默认不给 0：实测自动档换来的一点吞吐抵不过双份内存，要用自动得自己填。
     "hardware.tts_parallel": "1",
     # Agent 网关（本机 127.0.0.1 HTTP 工具面：外部 agent 调用审查/出稿；api/agent_gateway.py）
     "agent_gateway.enabled": "false",
@@ -190,11 +192,59 @@ ENGINE_SECRET_KEYS: dict[str, str] = {
 }
 
 
+#: 旧版 settings 里每个域的地址键、模型键，以及「当时是否正在用这个域」。
+#: 用于把旧密钥接进 engine_configs（见 `_absorb_legacy_secret`）。
+_LEGACY_DOMAIN_SOURCE: dict[str, tuple[str, str, Callable[[Settings], bool]]] = {
+    "llm": ("llm.base_url", "llm.model", lambda _s: True),
+    "asr_cloud": (
+        "asr.base_url",
+        "asr.cloud_model",
+        lambda s: s.get("asr.engine") in ("dashscope_cloud", "openai_compat_asr"),
+    ),
+    "tts_cloud": (
+        "tts.base_url",
+        "tts.model",
+        lambda s: s.get("tts.engine") in ("cosyvoice_cloud", "openai_compat"),
+    ),
+    "image": (
+        "vision.cloud_base_url",
+        "vision.cloud_model",
+        lambda s: s.get("vision.cloud") == "1",
+    ),
+    "music_cloud": ("bgm.base_url", "bgm.model", lambda s: s.get("bgm.engine") == "music_cloud"),
+}
+
+
+def _absorb_legacy_secret(
+    conn: sqlite3.Connection, settings: Settings, domain: str, legacy: str
+) -> None:
+    """旧版 settings 里的密钥先接进 engine_configs，调用方随后才删旧副本。
+
+    该域已有配置 → 旧副本是陈账（引擎中心启用时真值已写进配置库），不用动。该域
+    一条配置都没有 → 迁成一条配置：迁移 007 只迁了 LLM，asr/tts/vision 的密钥
+    2026-10-10 才进设置表、当时还没有各自的配置域——跳版本升级的用户第一次启动时，
+    这里原先直接把密钥当旧副本删掉，密钥无处可去。
+
+    迁成已启用还是未启用，看旧设置当时的引擎选择：正在用这个域就保持启用；否则
+    迁成未启用——不替用户切换引擎（云端按量计费）。
+    """
+    if engine_configs_repo.list_by_domain(conn, domain):
+        return
+    base_url_key, model_key, was_active = _LEGACY_DOMAIN_SOURCE[domain]
+    created = engine_configs_repo.create(
+        conn, domain, "迁移自旧版设置",
+        settings.get(base_url_key, ""), legacy, settings.get(model_key, ""),
+    )
+    if was_active(settings):
+        engine_configs_repo.set_enabled(conn, domain, str(created["id"]))
+
+
 def _overlay_engine_secrets(conn: sqlite3.Connection, settings: Settings) -> None:
     """用启用中的 engine_configs 覆盖运行时密钥，并清理旧版 settings 密钥副本。"""
     for key, domain in ENGINE_SECRET_KEYS.items():
         legacy = settings.get(key, "")
         if legacy:
+            _absorb_legacy_secret(conn, settings, domain, legacy)
             # 旧版镜像可能是密文；get_all 已解密，这里只负责删副本，不再落明文。
             settings_repo.delete_value(conn, key)
         enabled = engine_configs_repo.get_enabled(conn, domain)

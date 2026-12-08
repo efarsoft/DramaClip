@@ -1,0 +1,58 @@
+"""长剧情的窗口选择：K 条 = K 个互不重叠的连续集窗口。
+
+纯函数级测试（不碰 DB）：窗口选择的全部分歧都收在 `_binge_windows` 里，
+这里直接打它——不用起 service 就能守住「不重叠 / 不缺集 / 按播出序输出」。
+"""
+
+from __future__ import annotations
+
+from dramaclip.flows.narration import _binge_windows
+
+
+def test_picks_three_episode_window() -> None:
+    profile = {1: (90, True), 2: (80, True), 3: (70, True), 4: (60, True)}
+    assert _binge_windows(profile, 1) == [[1, 2, 3]]
+
+
+def test_windows_never_overlap() -> None:
+    profile = {n: (50, True) for n in range(1, 8)}
+    chosen = _binge_windows(profile, 3)
+    assert chosen == [[1, 2, 3], [4, 5, 6]], "K 条窗口必须互不重叠"
+
+
+def test_highest_conflict_window_wins() -> None:
+    profile = {
+        1: (10, True), 2: (20, True), 3: (10, True),
+        4: (90, True), 5: (90, True), 6: (90, True),
+    }
+    assert _binge_windows(profile, 1) == [[4, 5, 6]]
+
+
+def test_a_single_unusable_episode_kills_the_whole_window() -> None:
+    profile = {
+        1: (90, True), 2: (80, False), 3: (70, True),
+        4: (60, True), 5: (50, True), 6: (40, True),
+    }
+    chosen = _binge_windows(profile, 2)
+    assert [1, 2, 3] not in chosen, "第 2 集不可编排，含它的窗口必须整窗弃用"
+    # 跳过第 2 集后从第 3 集起滑：3-5 分更高，6 起就凑不满三集了
+    assert chosen == [[3, 4, 5]]
+
+
+def test_gap_in_episode_numbers_splits_runs() -> None:
+    profile = {1: (90, True), 2: (90, True), 5: (90, True), 6: (90, True), 7: (90, True)}
+    chosen = _binge_windows(profile, 2)
+    assert chosen == [[5, 6, 7]], "第 1-2 集后面断档，不能跨档拼窗口"
+
+
+def test_output_is_in_broadcast_order() -> None:
+    profile = {
+        1: (10, True), 2: (10, True), 3: (10, True),
+        4: (99, True), 5: (99, True), 6: (99, True),
+    }
+    chosen = _binge_windows(profile, 2)
+    assert chosen == [[1, 2, 3], [4, 5, 6]], "输出按起始集号升序，不是得分顺序"
+
+
+def test_too_few_episodes_returns_nothing() -> None:
+    assert _binge_windows({1: (90, True), 2: (80, True)}, 1) == [], "凑不满一个窗口就不出片"

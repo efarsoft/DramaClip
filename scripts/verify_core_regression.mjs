@@ -74,6 +74,7 @@ function runFrontend() {
     repoRoot,
   );
   run('agent skill links', npmCommand, [...npmPrefix, 'run', 'test:skills'], repoRoot);
+  run('docs file references', pythonCommand(), ['scripts/verify_docs.py'], repoRoot);
 }
 
 function runService() {

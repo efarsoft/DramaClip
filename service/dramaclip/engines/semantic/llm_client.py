@@ -109,13 +109,41 @@ def is_perday_quota(message: str) -> bool:
     return any(marker in lowered for marker in _PERDAY_QUOTA_MARKERS)
 
 
+def _http_body(exc: urllib.error.HTTPError) -> str:
+    """HTTP 错误体只读得到一次：缓存到异常对象上，判限流与拼报错共用同一份。"""
+    cached = getattr(exc, "_dramaclip_body", None)
+    if cached is not None:
+        return str(cached)
+    try:
+        body = exc.read().decode("utf-8", "replace")[:600]
+    except OSError:
+        body = str(exc)
+    exc._dramaclip_body = body  # type: ignore[attr-defined]
+    return body
+
+
+def _is_governor(detail: str) -> bool:
+    """DeepSeek 的限流闸：短时间连发大请求时用 401 + ``governor`` 回来。
+
+    这不是鉴权失败（同一把 key 的小请求此时仍然 200），当限流退避重试即可；
+    当成鉴权错误立刻上抛，会让整批方案在几秒内连挂十条。
+    """
+    return "governor" in detail.lower()
+
+
+def _retryable_http(code: int, detail: str) -> bool:
+    """这个 HTTP 状态值不值得退避重试。
+
+    429 限流、401+governor、5xx（含网关常用的空体 550、以及「连接被对端直接
+    掐断」）都算瞬时故障；其余 4xx 是请求本身的问题，重试只会再错一遍。
+    LLM 调用没有副作用，重试不会重复计费。
+    """
+    return code == 429 or _is_governor(detail) or 500 <= code < 600
+
+
 def _classify_http_error(exc: urllib.error.HTTPError) -> LlmUnavailable:
     """非 429 HTTP 错误分类：审核拒绝 → LlmContentBlocked，其余 → LlmUnavailable。"""
-    try:
-        detail = exc.read().decode("utf-8", "replace")[:300]
-    except OSError:
-        detail = str(exc)
-    detail = redact_sensitive(detail)
+    detail = redact_sensitive(_http_body(exc))
     if is_content_blocked(detail):
         return LlmContentBlocked(f"LLM 内容审核拒绝: {detail}")
     return LlmUnavailable(f"LLM 请求失败: {exc.code} {detail}")
@@ -284,27 +312,25 @@ class LlmClient:
                 ) as resp:
                     return self._read_sse(resp)
             except urllib.error.HTTPError as exc:
-                if exc.code != 429:
+                detail = redact_sensitive(_http_body(exc))
+                if not _retryable_http(exc.code, detail):
                     raise _classify_http_error(exc) from exc
                 # PerDay 配额类不重试（重试必然再败）：读体判「额度耗尽」标识
                 # → 直接抛 LlmQuotaExceeded，任务层停批提示充值（第二梯队①）。
-                try:
-                    body_429 = exc.read().decode("utf-8", "replace")[:300]
-                except OSError:
-                    body_429 = str(exc)
-                body_429 = redact_sensitive(body_429)
-                if is_perday_quota(body_429):
+                if is_perday_quota(detail):
                     raise LlmQuotaExceeded(
-                        f"LLM 额度耗尽（充值后重跑）：{body_429}"
+                        f"LLM 额度耗尽（充值后重跑）：{detail}"
                     ) from exc
                 rate_failures += 1
                 if rate_failures >= len(self._rate_backoff):
                     # 不重试的客户端第一次 429 就到这：说「重试耗尽」是假话
                     tail = "重试耗尽" if self._rate_backoff else "限流"
-                    raise LlmUnavailable(f"LLM 请求失败: 429 {tail}") from exc
+                    raise LlmUnavailable(f"LLM 请求失败: {exc.code} {tail}") from exc
                 wait = self._rate_backoff[rate_failures - 1]
                 logger.warning(
-                    "LLM 429 限流，%ds 后重试 (%d/%d)",
+                    "LLM %s 限流（%s），%ds 后重试 (%d/%d)",
+                    exc.code,
+                    "governor" if _is_governor(detail) else "rate",
                     wait, rate_failures, len(self._rate_backoff),
                 )
                 time.sleep(wait)
@@ -386,16 +412,21 @@ class LlmClient:
                     raw = json.loads(resp.read().decode("utf-8"))
                     return dict(raw)
             except urllib.error.HTTPError as exc:
-                if exc.code != 429:
+                detail = redact_sensitive(_http_body(exc))
+                if not _retryable_http(exc.code, detail):
                     raise _classify_http_error(exc) from exc
+                if is_perday_quota(detail):
+                    raise LlmQuotaExceeded(f"LLM 额度耗尽（充值后重跑）：{detail}") from exc
                 rate_failures += 1
                 if rate_failures >= len(self._rate_backoff):
                     # 不重试的客户端第一次 429 就到这：说「重试耗尽」是假话
                     tail = "重试耗尽" if self._rate_backoff else "限流"
-                    raise LlmUnavailable(f"LLM 请求失败: 429 {tail}") from exc
+                    raise LlmUnavailable(f"LLM 请求失败: {exc.code} {tail}") from exc
                 wait = self._rate_backoff[rate_failures - 1]
                 logger.warning(
-                    "LLM 429 限流，%ds 后重试 (%d/%d)",
+                    "LLM %s 限流（%s），%ds 后重试 (%d/%d)",
+                    exc.code,
+                    "governor" if _is_governor(detail) else "rate",
                     wait, rate_failures, len(self._rate_backoff),
                 )
                 time.sleep(wait)

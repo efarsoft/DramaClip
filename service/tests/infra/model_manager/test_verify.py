@@ -188,7 +188,13 @@ def test_engine_ready_asr_follows_the_analysis_runtime_dispatch() -> None:
     assert registry.engine_ready(_spec("faster-whisper-base")) is True
     assert registry.engine_ready(_spec("sensevoice-small")) is True
     assert registry.engine_ready(_spec("paraformer-large")) is True
-    wired = {s.engine for s in builtin_specs() if s.kind == "asr" and registry.engine_ready(s)}
+    # 精修通道是特例：独立二进制、不构建 AsrEngine，代码接线即 ready。
+    assert registry.engine_ready(_spec("fun-asr-nano-gguf")) is True
+    wired = {
+        s.engine
+        for s in builtin_specs()
+        if s.kind == "asr" and registry.engine_ready(s) and s.engine != "fun_asr_nano"
+    }
     assert wired == set(asr_supported())
 
 

@@ -11,8 +11,6 @@ _SECRET_RE = re.compile(
     re.IGNORECASE,
 )
 _URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.IGNORECASE)
-_WINDOWS_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s\"'<>]+")
-_POSIX_PATH_RE = re.compile(r"(?<![\w])/(?:[\w.-]+/)*[\w.-]+")
 
 
 def redact_secrets(message: str) -> str:
@@ -21,11 +19,14 @@ def redact_secrets(message: str) -> str:
 
 
 def redact_sensitive(message: str) -> str:
-    """用户可见错误：擦除密钥、端点与本机路径。"""
-    redacted = redact_secrets(message)
-    redacted = _URL_RE.sub("[ENDPOINT]", redacted)
-    redacted = _WINDOWS_PATH_RE.sub("[PATH]", redacted)
-    return _POSIX_PATH_RE.sub("[PATH]", redacted)
+    """用户可见错误：擦除密钥与端点；本机路径保留。
+
+    路径不擦（2026-12-07 改）：这是本机桌面应用，报错里的路径是用户自己的文件，
+    「模型目录不存在：[PATH]」等于没说——参数类报错要回答的正是「哪个文件/目录
+    怎么了」。旧正则遇到带空格的路径还会擦一半留一半（「[PATH] 解说\\第3集.mp4」）。
+    架构决策记录约束的是「日志与错误信息不得回显密钥」，不含路径。
+    """
+    return _URL_RE.sub("[ENDPOINT]", redact_secrets(message))
 
 
 def redact_value(value: Any) -> Any:

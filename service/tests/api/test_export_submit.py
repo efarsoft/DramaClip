@@ -252,7 +252,7 @@ def test_submit_rejects_an_empty_timeline(
 def test_silent_modes_need_no_audio(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """raw_clip / subtitle_flow 没有旁白槽位，守卫对它们是空转。"""
+    """raw_clip 没有旁白槽位，守卫对它是空转。"""
     monkeypatch.setattr(export_api, "_run_export", lambda *_a, **_k: None)
     silent = PlanData(
         mode="raw_clip",

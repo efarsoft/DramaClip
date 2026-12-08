@@ -1,4 +1,4 @@
-#!/usr/bin/env pwsh
+﻿#!/usr/bin/env pwsh
 # Windows nightly 真机回归入口（P5-3）。
 #
 # 不是普通单测：它复用 scripts/verify_modes.py 的九模式真媒体门禁，要求这台机器
@@ -6,7 +6,8 @@
 # 真实短剧素材目录。缺任何一项都以退出码 2 结束——那是“环境未就绪”，不是产品失败；
 # verify_modes.py 自身用 1 表示断言失败（产品/门禁问题）。
 #
-# 素材目录取 DRAMACLIP_NIGHTLY_MEDIA，未设置时沿用门禁默认路径。
+# 素材目录取 DRAMACLIP_NIGHTLY_MEDIA（仓库变量，由 nightly.yml 注入）或 -Media，
+# 没有默认值：素材在哪是每台机器自己的事，写死一个路径换台机器就成假「环境未就绪」。
 # 报告按时间戳落 nightly-reports/<yyyyMMdd-HHmmss>/，同目录写 nightly-status.json，
 # 供 CI artifact 与本地排查都拿到同一份“退出码 + 产物位置”。
 param(
@@ -35,6 +36,11 @@ function Exit-Setup([string]$reason) {
   exit 2
 }
 
+# 用法错误先于环境检查报出来：没给素材目录就去查数据库/ffmpeg，报的是别的缺口。
+if ([string]::IsNullOrWhiteSpace($Media)) {
+  Exit-Setup "未提供素材目录：设仓库变量 DRAMACLIP_NIGHTLY_MEDIA，或运行时传 -Media <目录>"
+}
+
 if (-not (Test-Path $python)) { Exit-Setup "缺少 service/.venv Python：$python" }
 if (-not (Test-Path $verify)) { Exit-Setup "缺少 scripts/verify_modes.py" }
 if (-not (Test-Path $dataDb)) { Exit-Setup "缺少 data/data.db（先在真机完成一次分析）" }
@@ -48,10 +54,7 @@ if ($projectCount -lt 1 -or $episodeCount -lt 1) {
   Exit-Setup "data/data.db 没有可回归的真实项目（projects=$projectCount, episodes=$episodeCount）"
 }
 if (-not (Test-Path $ffmpeg)) { Exit-Setup "缺少 resources/ffmpeg/ffmpeg.exe" }
-if ([string]::IsNullOrWhiteSpace($Media)) {
-  $Media = "D:\BaiduNetdiskDownload\小小球神不好惹"
-}
-if (-not (Test-Path $Media)) { Exit-Setup "素材目录不存在：$Media（设 DRAMACLIP_NIGHTLY_MEDIA）" }
+if (-not (Test-Path $Media)) { Exit-Setup "素材目录不存在：$Media（检查 DRAMACLIP_NIGHTLY_MEDIA / -Media）" }
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 Write-Host "[nightly] 素材：$Media"

@@ -373,6 +373,10 @@ def engine_ready(spec: ModelSpec) -> bool:
     名单只存在于两处：``engines/tts/factory.supported()`` 与
     ``engines/analysis/runtime.supported()``。这里只做查表，不再抄一份。
     """
+    if spec.engine == "fun_asr_nano":
+        # 精修通道是独立二进制（llama-funasr），不依赖 funasr 包也不进主引擎清单：
+        # 代码已接线即算 ready，资产的实 gate 是文件在场（体检）与运行时安装态。
+        return True
     if spec.kind == "tts":
         from dramaclip.engines.tts.factory import supported
     elif spec.kind == "asr":
@@ -395,6 +399,13 @@ _REQUIREMENTS: dict[str, tuple[str, ...]] = {
     # funasr AutoModel 从本地目录加载的最低判据：权重在场（config.yaml 由 AutoModel
     # 缺省兜底）。与 sensevoice 同栈同判（engines/analysis/transcriber.ParaformerEngine）。
     "paraformer": ("model.pt",),
+    # Fun-ASR-Nano 走 llama-funasr 二进制，不依赖 funasr 包：三份 GGUF 齐即视为装好
+    # （运行时二进制另由 nano_assets 管，与模型文件分开下载）。
+    "fun_asr_nano": (
+        "funasr-encoder-f16.gguf",
+        "qwen3-0.6b-q4km.gguf",
+        "fsmn-vad.gguf",
+    ),
     "kokoro": (
         "Kokoro-82M-v1.1-zh/config.json",
         "Kokoro-82M-v1.1-zh/*.pth",

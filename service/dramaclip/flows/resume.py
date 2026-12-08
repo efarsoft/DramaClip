@@ -11,6 +11,10 @@
 
 续跑失败的（方案被删、音色失效、不可渲染）不反复试：把真原因写回记录的 error，
 下次启动自然不再命中同一判据，问题留在详情页可见，而不是每天偷偷重试一次。
+
+同一条导出也不无限续：每次启动都续、每次都又被中断（这条活本身把服务带走，
+或用户每次都等不及强杀），是崩溃循环不是断点续跑。累计被打断到
+`MAX_INTERRUPTIONS_PER_EXPORT` 次就停手并说明原因，交给用户确认机器稳定后手动重试。
 """
 
 from __future__ import annotations
@@ -26,6 +30,23 @@ logger = logging.getLogger(__name__)
 INTERRUPT_ERROR = "服务中断"
 #: 一次启动最多续跑条数：半坏状态（盘满/引擎坏）不该连环把机器打满
 MAX_RESUME_PER_START = 3
+#: 同一条导出累计被中断这么多次后不再自动续跑（前两次仍照常续）
+MAX_INTERRUPTIONS_PER_EXPORT = 3
+
+
+def interruption_count(conn: Any, export_id: str) -> int:
+    """这条导出被「服务中断」打断过几次。
+
+    账本是 jobs 表：每次运行一条 export 任务记录，启动清扫把被打断的那条写成
+    failed + 同一句「服务中断」。任务中心「清除已完成」会清账——那是用户的显式
+    动作，清完重新计数。
+    """
+    row = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE type = 'export' AND ref_id = ?"
+        " AND status = 'failed' AND error = ?",
+        (export_id, INTERRUPT_ERROR),
+    ).fetchone()
+    return int(row[0]) if row else 0
 
 
 def interrupted_export_ids(conn: Any, limit: int = MAX_RESUME_PER_START) -> list[str]:
@@ -51,7 +72,21 @@ def resume_interrupted_exports(
 
     resumed: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
+    exhausted: list[str] = []
     for export_id in interrupted_export_ids(context.conn, limit=limit):
+        interruptions = interruption_count(context.conn, export_id)
+        if interruptions >= MAX_INTERRUPTIONS_PER_EXPORT:
+            reason = f"已 {interruptions} 次被服务中断打断，不再自动续跑"
+            exhausted.append(export_id)
+            skipped.append({"export_id": export_id, "reason": reason})
+            # 原因写回记录：换掉「服务中断」，下次启动不再命中续跑判据
+            exports_repo.mark_failed(
+                context.conn,
+                export_id,
+                f"自动续跑已停止：{reason}。确认机器稳定后可在成片详情手动重试",
+            )
+            logger.warning("[resume] 导出 %s %s", export_id, reason)
+            continue
         try:
             result = export_api.retry(context, {"export_id": export_id})
         except RpcDomainError as exc:
@@ -73,5 +108,11 @@ def resume_interrupted_exports(
             "info",
             f"断点续跑：{len(resumed)} 条被中断的导出已自动重新入队"
             "（旁白走缓存、已渲片段复用，只补没做完的部分）",
+        )
+    if exhausted:
+        context.notifier.log(
+            "warn",
+            f"断点续跑：{len(exhausted)} 条导出已多次被服务中断打断，不再自动续跑"
+            "（确认机器稳定后在成片详情手动重试）",
         )
     return {"resumed": resumed, "skipped": skipped}

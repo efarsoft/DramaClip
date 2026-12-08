@@ -207,6 +207,37 @@ _SPECS: tuple[ModelSpec, ...] = (
         desc="声纹嵌入+聚类，把台词按角色聚类并标注说话人（角色A/B…）",
         required_files=("campplus_cn_common.bin",),
     ),
+    # AC 形态（2026-12-07 决策）：Nano 不进主转写链路，只在业主手动点「精修本集」时
+    # 按需下载并跑一遍，只替换疑似串字符/幻听的段。实测干净段上它会把「到哪儿」抹成
+    # 「到哪」（LLM 解码偏书面化），全片替换是负收益；脏段上则明显更好。
+    # 源只有 ModelScope：HF 官方仓库匿名 API 不可用（2026-12-07 实测）。
+    ModelSpec(
+        model_id="fun-asr-nano-gguf",
+        kind="asr",
+        engine="fun_asr_nano",
+        repo_id="",
+        ms_repo="FunAudioLLM/Fun-ASR-Nano-GGUF",
+        placement="asr/fun-asr-nano",
+        name="Fun-ASR-Nano（转写脏段精修）",
+        notes="约 910MB；两段式：FunASR 编码器 + Qwen3-0.6B 主干；"
+        "不参与主转写，只在手动「精修本集」时按需下载并运行；"
+        "需配合 llama-funasr 运行时（约 10MB，另一个下载口）",
+        size_label="~910MB",
+        tier="accurate",
+        speed=3,
+        quality=5,
+        desc="LLM 式识别：串字符/幻听段清理明显更强；主转写仍走 Paraformer",
+        required_files=(
+            "funasr-encoder-f16.gguf",
+            "qwen3-0.6b-q4km.gguf",
+            "fsmn-vad.gguf",
+        ),
+        download_files=(
+            "funasr-encoder-f16.gguf",
+            "qwen3-0.6b-q4km.gguf",
+            "fsmn-vad.gguf",
+        ),
+    ),
     # ---- 视觉轨（vision）：Qwen3-VL 三档，GGUF+mmproj 双文件（运行时 = engines/vision 的
     # llama-server 会话；耗时数字是 2026-11-12 真机实测，只写量过的档）----
     ModelSpec(

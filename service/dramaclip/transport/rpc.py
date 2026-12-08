@@ -163,7 +163,8 @@ class Router:
         except ValueError as exc:
             # 参数校验错误（各 API 直接 raise ValueError 做入参守卫，如「emotions
             # 必须是非空子集」「缺少 path」）：保留可操作文案，但擦除可能混入的
-            # 路径、端点与密钥；未知内部异常仍走下面的稳定关联号分支。
+            # 端点与密钥；路径是用户自己的文件，留着才知道该去修哪个——未知内部
+            # 异常仍走下面的稳定关联号分支。
             return error_response(request.id, INVALID_PARAMS, redact_sensitive(str(exc)))
         except Exception:  # 边界兜底：任何异常都转为错误响应而非断连
             # 内部异常（路径/SQL 片段/上游报错）不得原文回传——只给稳定文案 +

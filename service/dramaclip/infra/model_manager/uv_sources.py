@@ -1,9 +1,9 @@
 """uv 子进程壳与独立 Python 拉取的多源回退（装测 10061 实锤的修复面）。
 
 自 tts_runtime 抽出（runner 外溢同期的小模块化）：``_run_uv`` 是全部 uv
-步骤（venv + pip 各批次）的唯一子进程出口，双栈/配乐运行环境共用；阶梯 =
-镜像逐个换 + 末轮剥代理。单镜像被拒/毒化即全链死、死本地代理连镜像都毒死
-——这两条都只发生在「拉解释器」这一步，pip 各批次不在阶梯之列。
+步骤（venv + pip 各批次）的唯一子进程出口，双栈/配乐运行环境共用。死代理
+两条路都兜：拉解释器走阶梯（镜像逐个换 + 末轮剥代理）；任何一步失败后由
+看门确认代理已死就剥代理重跑同一条命令（``infra.net``，pip 各批次也在列）。
 """
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ import logging
 import os
 import subprocess  # noqa: S404 - 固定二进制受控参数
 from pathlib import Path
+
+from dramaclip.infra import net
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +52,16 @@ def _without_proxy(env: dict[str, str]) -> dict[str, str]:
     return clean
 
 
+def _execute(cmd: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    # 编码必须显式 UTF-8：uv 输出恒为 UTF-8（含 ├─▶ 等多字节制图符），而
+    # text=True 默认走系统 locale（中文 Windows = GBK）——读流线程解码即死、
+    # 缓冲区留空，「exit 1 双流全空」的真凶（2026-11-19 A/B 实锤）。
+    return subprocess.run(  # noqa: S603 - 固定二进制受控参数
+        cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=3600,
+        creationflags=_NO_WINDOW, env=env, check=False,
+    )
+
+
 def _run_uv(
     uv: Path,
     venv: Path,
@@ -65,43 +77,50 @@ def _run_uv(
         # --python 必须落在子命令之后：uv 0.8.4 的 `pip` 组不接受组级 --python
         py = str(venv / "Scripts" / "python.exe")
         cmd = [str(uv), "pip", *args[1:2], "--python", py, *args[2:]]
-    # 编码必须显式 UTF-8：uv 输出恒为 UTF-8（含 ├─▶ 等多字节制图符），而
-    # text=True 默认走系统 locale（中文 Windows = GBK）——读流线程解码即死、
-    # 缓冲区留空，「exit 1 双流全空」的真凶（2026-11-19 A/B 实锤）。
-    result = subprocess.run(  # noqa: S603 - 固定二进制受控参数
-        cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=3600,
-        creationflags=_NO_WINDOW, env=env, check=False,
-    )
+    result = _execute(cmd, env)
+    if result.returncode != 0 and not strip_proxy and net.guard(force=True):
+        # uv 读的也是系统代理。失败后看门确认代理已死（全部配置的代理都不应答）：
+        # 同一条命令剥掉代理再跑一次。代理活着就原样报错，不拿无关失败多跑一遍
+        # ——torch/双栈 58 项这些长安装批重跑是实打实的浪费。
+        _LOGGER.warning("[uv] 失败且确认代理不应答，改为不走代理重跑：%s", " ".join(args[:2]))
+        result = _execute(cmd, _without_proxy(env))
     if result.returncode != 0:
-        # stderr 可能是 None（Windows 管道异常/进程被强杀场景，装测实锤
-        # 'NoneType' object is not subscriptable）——防御取空串，别让报错本身再炸。
-        # stderr 空时回退 stdout 尾部；两者皆空至少带退出码并把完整输出落盘
-        # ——Arc 机装测二连实锤：exit 1 且双流全空（正常 uv 失败必写 stderr，
-        # 反常场景只有完整原始输出才能定位），尾部进报错+全量落盘双保险。
-        out = (result.stdout or "").strip()
-        err = (result.stderr or "").strip()
-        dump = venv.parent / "uv-last-error.log"
-        try:  # 落盘失败不遮蔽原错误（只读盘/杀软拦写都可能）——诊断材料尽力而为
-            dump.write_text(
-                f"cmd: {' '.join(cmd)}\nexit: {result.returncode}\n"
-                f"--- stdout ---\n{result.stdout or ''}\n"
-                f"--- stderr ---\n{result.stderr or ''}\n",
-                encoding="utf-8",
-            )
-            _LOGGER.info(f"[uv] 失败完整输出已落盘：{dump}")
-        except OSError as dump_exc:
-            _LOGGER.warning(f"[uv] 失败输出落盘失败（{dump_exc}）")
-        _LOGGER.info(f"[uv] stdout 尾部：{out[-200:]}")
-        _LOGGER.info(f"[uv] stderr 尾部：{err[-200:]}")
-        detail = (err or out)[-300:]
-        # 安装链有 torch/双栈 58 项/funasr/kokoro 四个批次同走本函数——报错必须
-        # 区分是哪一批（取第一个包名；flag 后面还有 --index-url 等不算目标）。
-        target = next((a for a in args[2:] if not a.startswith("-")), "")
-        label = f"{' '.join(args[:2])} {target}".strip()
-        raise RuntimeError(
-            f"uv {label} 失败（exit {result.returncode}）: {detail}"
-            f"（完整输出已存 {dump}）"
+        _raise_uv_failure(result, cmd, args, venv)
+
+
+def _raise_uv_failure(
+    result: subprocess.CompletedProcess[str], cmd: list[str], args: tuple[str, ...], venv: Path
+) -> None:
+    """把一次失败的 uv 调用变成带诊断材料的报错（完整输出落盘 + 尾部进报错）。"""
+    # stderr 可能是 None（Windows 管道异常/进程被强杀场景，装测实锤
+    # 'NoneType' object is not subscriptable）——防御取空串，别让报错本身再炸。
+    # stderr 空时回退 stdout 尾部；两者皆空至少带退出码并把完整输出落盘
+    # ——Arc 机装测二连实锤：exit 1 且双流全空（正常 uv 失败必写 stderr，
+    # 反常场景只有完整原始输出才能定位），尾部进报错+全量落盘双保险。
+    out = (result.stdout or "").strip()
+    err = (result.stderr or "").strip()
+    dump = venv.parent / "uv-last-error.log"
+    try:  # 落盘失败不遮蔽原错误（只读盘/杀软拦写都可能）——诊断材料尽力而为
+        dump.write_text(
+            f"cmd: {' '.join(cmd)}\nexit: {result.returncode}\n"
+            f"--- stdout ---\n{result.stdout or ''}\n"
+            f"--- stderr ---\n{result.stderr or ''}\n",
+            encoding="utf-8",
         )
+        _LOGGER.info(f"[uv] 失败完整输出已落盘：{dump}")
+    except OSError as dump_exc:
+        _LOGGER.warning(f"[uv] 失败输出落盘失败（{dump_exc}）")
+    _LOGGER.info(f"[uv] stdout 尾部：{out[-200:]}")
+    _LOGGER.info(f"[uv] stderr 尾部：{err[-200:]}")
+    detail = (err or out)[-300:]
+    # 安装链有 torch/双栈 58 项/funasr/kokoro 四个批次同走本函数——报错必须
+    # 区分是哪一批（取第一个包名；flag 后面还有 --index-url 等不算目标）。
+    target = next((a for a in args[2:] if not a.startswith("-")), "")
+    label = f"{' '.join(args[:2])} {target}".strip()
+    raise RuntimeError(
+        f"uv {label} 失败（exit {result.returncode}）: {detail}"
+        f"（完整输出已存 {dump}）"
+    )
 
 
 def _create_venv(uv: Path, venv: Path) -> None:

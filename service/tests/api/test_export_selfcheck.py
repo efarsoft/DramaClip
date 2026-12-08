@@ -155,7 +155,7 @@ def test_check_narration_truth_table() -> None:
     # 无旁白模式：有音轨即过，音轨缺失是实打实的红
     none_ok = selfcheck.check_narration(True, "raw_clip", None)
     assert none_ok["pass"] is True and none_ok["expected"] == "none"
-    assert selfcheck.check_narration(False, "subtitle_flow", None)["pass"] is False
+    assert selfcheck.check_narration(False, "raw_clip", None)["pass"] is False
     # 解说类：方案缺失归灰；floor 同 verify_modes（one≥1，many≥2）
     grey = selfcheck.check_narration(True, "full_narration", None)
     assert grey["pass"] is None

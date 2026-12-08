@@ -1,7 +1,7 @@
 """本机内存/磁盘探测（零依赖，std only）——GPU 探测在 gpu.py。
 
-磁盘取数据目录所在盘的可用空间：模型与产物都落 data/，
-数据盘满才是真实约束，系统盘满不影响。
+磁盘取数据目录所在盘的可用空间：模型与产物都落数据目录，数据盘满才是真实
+约束，系统盘满不影响。数据目录位置以注入的为准（paths.data_root）。
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ import shutil
 import sys
 import threading
 from pathlib import Path
+
+from dramaclip.infra import paths
 
 _LOCK = threading.Lock()
 _CACHE: dict[str, float] | None = None
@@ -30,6 +32,19 @@ class _MemoryStatusEx(ctypes.Structure):
     ]
 
 
+def _disk_free() -> int:
+    """数据目录所在盘的可用字节。
+
+    量盘根而不是目录本身：目录还没建出来（全新安装的第一次自检）时
+    ``disk_usage(目录)`` 会直接抛错——一退回用户主目录，量的就成了系统盘。
+    盘本身取不到（移动硬盘拔了）才退回用户主目录所在盘。
+    """
+    try:
+        return shutil.disk_usage(paths.data_root().anchor).free
+    except OSError:
+        return shutil.disk_usage(Path.home()).free
+
+
 def _query_once() -> dict[str, float]:
     # GlobalMemoryStatusEx 是 Windows API，本探测只在该平台有实现；早退护栏同时是
     # 给 mypy 的平台契约（linux 口径下后续分支不可达，windll 不再报 attr-defined，
@@ -41,15 +56,10 @@ def _query_once() -> dict[str, float]:
     ok = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
     if not ok:
         return {}
-    data_dir = Path(__file__).resolve().parents[3] / "data"
-    try:
-        disk_free = shutil.disk_usage(data_dir).free
-    except OSError:
-        disk_free = shutil.disk_usage(Path.home()).free
     return {
         "ram_total_gb": round(stat.ullTotalPhys / 1024**3, 1),
         "ram_free_gb": round(stat.ullAvailPhys / 1024**3, 1),
-        "disk_free_gb": round(disk_free / 1024**3, 1),
+        "disk_free_gb": round(_disk_free() / 1024**3, 1),
     }
 
 

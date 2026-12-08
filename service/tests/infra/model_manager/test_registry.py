@@ -62,7 +62,10 @@ def test_requirements_table_has_no_row_for_a_gone_engine() -> None:
         for spec in registry.builtin_specs()
         if _is_cloud(spec)
     }
-    expected = (set(asr_supported()) | local_tts) - cloud
+    # fun_asr_nano 是独立精修通道：走 llama-funasr 二进制，不构建 AsrEngine，因此不在
+    # runtime.supported() 里；但它有真实本地资产，必需文件表必须为它留一行。
+    standalone = {"fun_asr_nano"}
+    expected = (set(asr_supported()) | local_tts | standalone) - cloud
     assert set(registry._REQUIREMENTS) == expected
 
 

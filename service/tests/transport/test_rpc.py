@@ -74,7 +74,7 @@ def test_dispatch_handler_exception_returns_internal_error() -> None:
     assert re.search(r"\b[0-9a-f]{8}\b", message), "关联号缺失"
 
 
-def test_value_error_redacts_paths_endpoints_and_secrets() -> None:
+def test_value_error_redacts_endpoints_and_secrets_keeps_paths() -> None:
     secret = "sk-abcdef1234567890"
     endpoint = "https://example.test/v1"
     path = r"C:\secret\path"
@@ -90,10 +90,9 @@ def test_value_error_redacts_paths_endpoints_and_secrets() -> None:
     message = response.error.message
     assert secret not in message
     assert endpoint not in message
-    assert path not in message
+    assert path in message, "参数类报错要回答「哪个文件/目录怎么了」，路径不能擦"
     assert "[REDACTED]" in message
     assert "[ENDPOINT]" in message
-    assert "[PATH]" in message
 
 
 def test_internal_error_log_keeps_stack_and_same_ref_without_secret(

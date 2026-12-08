@@ -37,6 +37,8 @@ WRITE_OR_HEAVY = frozenset(
         "analysis.speaker_mapping",
         "analysis.rebuild_speakers",
         "analysis.resync_semantic",
+        # 精修：抽音频（ffmpeg 子进程）+ 跑第二通道模型，几十秒级，工作池。
+        "analysis.refine_episode",
         "analysis.start",
         "analysis.cancel",
         "analysis.episodes",
@@ -67,6 +69,8 @@ WRITE_OR_HEAVY = frozenset(
         "models.install_indextts",
         "models.install_music_runtime",
         "models.llama_install",
+        # 精修运行时安装：两包下载 + 解压落位（作业体在线程里跑，入口仍算写操作）。
+        "models.nano_install",
         "models.download",
         "models.clean_residue",
         "models.clean_orphan",

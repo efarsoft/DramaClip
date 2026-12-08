@@ -206,6 +206,45 @@ def test_no_retry_client_reports_rate_limit_without_waiting(
     assert sleeps == [], "没重试却报「重试耗尽」是说谎：文案与行为必须一致"
 
 
+def _governor_blocked(calls: list[int], body: bytes = b"") -> Any:
+    payload = body or (
+        b'{"error":{"message":"Authentication Fails (governor)","code":"authentication_error"}}'
+    )
+
+    def fail(*_a: Any, **_k: Any) -> Any:
+        calls.append(1)
+        raise urllib.error.HTTPError(
+            "https://x/v1/chat/completions", 401, "Unauthorized", {}, io.BytesIO(payload)
+        )
+
+    return fail
+
+
+def test_governor_401_is_waited_out_like_a_rate_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DeepSeek 连发大请求时用 401 + governor 回来：同一把 key 的小请求仍是 200。
+
+    当成鉴权失败立刻上抛，整批方案会在几秒内连挂十条（2026-12-08 现场）。
+    """
+    calls: list[int] = []
+    sleeps = _patch_transport(monkeypatch, _governor_blocked(calls))
+    with pytest.raises(llm_client.LlmUnavailable, match="401 重试耗尽"):
+        llm_client.client_for(_CONFIGURED).ping()
+    assert sleeps == [30, 60], "governor 是限流不是鉴权：要按 429 的退避表等"
+    assert len(calls) == 3
+
+
+def test_plain_401_still_fails_fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    """没有 governor 标识的 401 是真鉴权错误：一次就够，别白等 30 秒。"""
+    calls: list[int] = []
+    sleeps = _patch_transport(monkeypatch, _governor_blocked(calls, b'{"error":"bad key"}'))
+    with pytest.raises(llm_client.LlmUnavailable, match="401"):
+        llm_client.client_for(_CONFIGURED).ping()
+    assert calls == [1]
+    assert sleeps == []
+
+
 def test_http_error_detail_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
     secret = "sk-abcdef1234567890"
     endpoint = "https://example.test/v1"
@@ -223,10 +262,9 @@ def test_http_error_detail_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
     message = str(caught.value)
     assert secret not in message
     assert endpoint not in message
-    assert path not in message
+    assert path in message, "路径是用户自己的文件，报错里留着才可操作"
     assert "[REDACTED]" in message
     assert "[ENDPOINT]" in message
-    assert "[PATH]" in message
 
 
 def test_sse_error_frame_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,10 +289,9 @@ def test_sse_error_frame_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
     message = str(caught.value)
     assert secret not in message
     assert endpoint not in message
-    assert path not in message
+    assert path in message, "路径是用户自己的文件，报错里留着才可操作"
     assert "[REDACTED]" in message
     assert "[ENDPOINT]" in message
-    assert "[PATH]" in message
 
 
 def test_network_error_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -271,10 +308,9 @@ def test_network_error_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
     message = str(caught.value)
     assert secret not in message
     assert endpoint not in message
-    assert path not in message
+    assert path in message, "路径是用户自己的文件，报错里留着才可操作"
     assert "[REDACTED]" in message
     assert "[ENDPOINT]" in message
-    assert "[PATH]" in message
 
 
 class _EmptyReply:

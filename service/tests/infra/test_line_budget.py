@@ -57,8 +57,6 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/infra/device_profile.py::profile": 285,
     # +10：P1-14 四件归档 SHA256 钉死（常量+调用点带参，2026-11-30）
     "dramaclip/infra/model_manager/tts_runtime.py::install": 161,
-    # P2-2 Agent 网关改为统一 dispatcher 注入后，run 实测 137 行（2026-12-05）。
-    "dramaclip/service_app.py::run": 137,
 }
 
 

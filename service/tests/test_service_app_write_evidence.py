@@ -70,6 +70,9 @@ def noop_download(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(downloader, "download_in_background", stub)
     yield stub
     stub.on_done.set()
+    for thread in threading.enumerate():
+        if thread.name.startswith("dl-watch-"):
+            thread.join(5.0)
 
 
 class _ReadonlyProbe:

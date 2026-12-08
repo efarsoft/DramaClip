@@ -304,8 +304,8 @@ function NarrationSection({
             texts.map((t, index) => <NarrationRow key={t.id} ordinal={index + 1} text={t.text} />)
           ) : !missing && error === '' ? (
             <div style={{ padding: tokens.spaceMd, fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-              {mode === 'raw_clip' || mode === 'subtitle_flow'
-                ? '该模式无解说文案（纯原片/字幕流）'
+              {mode === 'raw_clip'
+                ? '该模式无解说文案（纯原片剪辑）'
                 : '解说文案加载中或为空'}
             </div>
           ) : null}

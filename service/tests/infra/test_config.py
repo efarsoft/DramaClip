@@ -94,6 +94,70 @@ def test_load_cleans_legacy_settings_secret_copy(
     assert row is None
 
 
+def _legacy_settings(memory_db: sqlite3.Connection, rows: dict[str, str]) -> None:
+    memory_db.executemany(
+        "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, 0)",
+        list(rows.items()),
+    )
+    memory_db.commit()
+
+
+def test_legacy_secret_is_carried_over_when_the_domain_has_no_config_yet(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """跳版本升级：asr/tts 的旧密钥进设置表时还没有各自的配置域（迁移 007 只迁了
+    LLM）——第一次启动不能把它当旧副本删掉。在用本地引擎时迁成未启用，不替用户切云端。"""
+    secrets.attach(memory_db, tmp_path)
+    _legacy_settings(memory_db, {
+        "asr.api_key": "sk-legacy-asr",
+        "asr.engine": "faster_whisper",
+        "asr.cloud_model": "qwen-audio",
+    })
+
+    settings = config.load(memory_db)
+
+    rows = engine_configs_repo.list_by_domain(memory_db, "asr_cloud")
+    assert len(rows) == 1
+    assert rows[0]["enabled"] == 0
+    assert rows[0]["model"] == "qwen-audio"
+    assert engine_configs_repo.get_secret(memory_db, str(rows[0]["id"])) == "sk-legacy-asr"
+    assert settings["asr.api_key"] == ""
+    assert settings["asr.engine"] == "faster_whisper"
+    gone = memory_db.execute("SELECT value FROM settings WHERE key = 'asr.api_key'").fetchone()
+    assert gone is None, "接进配置库之后旧副本才删"
+
+
+def test_legacy_secret_stays_enabled_when_the_domain_was_in_use(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    secrets.attach(memory_db, tmp_path)
+    _legacy_settings(memory_db, {
+        "tts.api_key": "sk-legacy-tts",
+        "tts.engine": "cosyvoice_cloud",
+        "tts.model": "cosyvoice-v2",
+    })
+
+    settings = config.load(memory_db)
+
+    enabled = engine_configs_repo.get_enabled(memory_db, "tts_cloud")
+    assert enabled is not None and enabled["model"] == "cosyvoice-v2"
+    assert settings["tts.api_key"] == "sk-legacy-tts", "正在用的域：迁成已启用，运行时密钥不变"
+    assert settings["tts.engine"] == "cosyvoice_cloud"
+
+
+def test_legacy_llm_secret_without_base_url_is_kept(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """迁移 007 要求 base_url 非空才搬；只填了密钥的旧库落到这里——密钥不能凭空消失。"""
+    secrets.attach(memory_db, tmp_path)
+    _legacy_settings(memory_db, {"llm.api_key": "sk-legacy-llm", "llm.model": "qwen-max"})
+
+    settings = config.load(memory_db)
+
+    assert settings["llm.api_key"] == "sk-legacy-llm"
+    assert settings["llm.model"] == "qwen-max"
+
+
 def test_get_bool_falls_back_to_defaults_on_missing_key() -> None:
     """布尔键缺省必须按 DEFAULTS 判定：旧设置字典少一个新键，不能把默认开的开关读成关。"""
     assert config.get_bool({}, "subtitle.burn") is True

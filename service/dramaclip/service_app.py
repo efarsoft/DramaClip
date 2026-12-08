@@ -10,11 +10,13 @@ import sqlite3
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from dramaclip import PROTOCOL_VERSION, __version__
 from dramaclip.api import build_router
+from dramaclip.api import models as models_api
 from dramaclip.api import tools as tools_api
 from dramaclip.api.agent_gateway import AgentGateway
 from dramaclip.api.context import AppContext, llm_trace_dir
@@ -95,6 +97,7 @@ EXPLICIT_LIGHT_QUERIES = frozenset(
         "models.import_inspect",
         "models.import_records",
         "models.llama_status",
+        "models.nano_status",
         "models.orphan_list",
         "models.runtime_status",
         "models.verify",
@@ -128,6 +131,16 @@ def _open_read_db(data_dir: Path) -> sqlite3.Connection:
     conn = db.connect_readonly(paths.db_path(data_dir))
     secrets.attach(conn, data_dir, create=False)
     return conn
+
+
+def _open_read_context(
+    context: AppContext, data_dir: Path
+) -> tuple[AppContext, sqlite3.Connection]:
+    """读写分离的只读上下文与连接，避免 run() 内联装配稀释启动主流程。"""
+    import dataclasses
+
+    conn = _open_read_db(data_dir)
+    return dataclasses.replace(context, conn=conn), conn
 
 
 def _start_thread_watchdog() -> None:
@@ -261,6 +274,65 @@ def _start_warmers(
     ).start()
 
 
+@dataclass(frozen=True)
+class _Bootstrap:
+    settings: dict[str, str]
+    job_store: jobs.JobStore
+    interrupted: int
+    stale_episodes: int
+    stale_exports: int
+    retired_state: dict[str, int]
+
+
+def _bootstrap_runtime(data_dir: Path, conn: sqlite3.Connection) -> _Bootstrap:
+    """启动恢复与运行时装配；顺序与日志保持原 run() 语义。"""
+    cuda_runtime.inject_dll_dirs(data_dir)
+    settings = config.load(conn)
+    # 启用中云端配置重镜像到 settings，避免引擎中心与出片读取两本账。
+    from dramaclip.api.engine_configs import remirror_enabled
+
+    healed = remirror_enabled(conn, settings)
+    if healed:
+        print(f"[startup] 云端配置镜像自愈：{healed} 个键重新同步")
+    metrics.rotate(data_dir)
+    job_store = jobs.JobStore(conn, metrics_path=metrics.metrics_path(data_dir))
+    interrupted = job_store.sweep_interrupted()
+    stale_episodes = episodes_repo.reset_stale_analyzing(conn)
+    stale_exports = exports_repo.reset_stale_pending(conn)
+    stale_projects = projects_repo.reset_stale_analyzing(conn)
+    if interrupted or stale_episodes or stale_exports or stale_projects:
+        print(
+            f"[startup] 清扫上次会话残留：中断任务 {interrupted} 个，"
+            f"分析中集 {stale_episodes} 个，未完成导出 {stale_exports} 个，"
+            f"分析中项目 {stale_projects} 个"
+        )
+    # 旧资产退位恢复必须排在模型预热之前。
+    retired_state = models_api.recover_retired_assets(data_dir / "models")
+    if retired_state["restored"] or retired_state["pending"]:
+        restored = retired_state["restored"]
+        pending = retired_state["pending"]
+        print(
+            f"[startup] 上次强制重新下载被中断：{restored} 项旧资产已请回原位，"
+            f"{pending} 项仍在暂存位"
+        )
+    _purge_trash(data_dir / ".trash", keep_days=30)
+    llm_pruned = llm_trace.prune_traces(data_dir / "logs" / "llm")
+    if llm_pruned:
+        print(f"[startup] LLM trace 轮转：清理 {llm_pruned} 个超期往返留痕")
+    tools_pruned = tools_api.purge_tool_outputs(data_dir)
+    if tools_pruned:
+        print(f"[startup] 工具产物轮转：清理 {tools_pruned} 个超期/超额产物")
+    _start_warmers(data_dir, conn, job_store)
+    return _Bootstrap(
+        settings=settings,
+        job_store=job_store,
+        interrupted=interrupted,
+        stale_episodes=stale_episodes,
+        stale_exports=stale_exports,
+        retired_state=retired_state,
+    )
+
+
 class ServiceApp:
     """单实例服务。run() 阻塞直到 shutdown/EOF/SIGTERM，返回进程退出码。"""
 
@@ -293,52 +365,19 @@ class ServiceApp:
         except (OSError, sqlite3.Error) as exc:  # 备份失败不阻塞启动
             logging.getLogger(__name__).warning("[backup] 备份失败: %s", exc)
         db.migrate(conn)
-        cuda_runtime.inject_dll_dirs(data_dir)
-        settings = config.load(conn)
-        # 启动自愈（装测实锤）：启用中云端配置重镜像到 settings 键——镜像键与
-        # 配置库两张账的历史失同步，让「引擎中心处处正常、出片报需要 API Key」
-        # 从此在重启时自动收敛。
-        from dramaclip.api.engine_configs import remirror_enabled
-
-        healed = remirror_enabled(conn, settings)
-        if healed:
-            print(f"[startup] 云端配置镜像自愈：{healed} 个键重新同步")
-        metrics.rotate(data_dir)
-        job_store = jobs.JobStore(conn, metrics_path=metrics.metrics_path(data_dir))
-        interrupted = job_store.sweep_interrupted()
-        stale_episodes = episodes_repo.reset_stale_analyzing(conn)
-        stale_exports = exports_repo.reset_stale_pending(conn)
-        stale_projects = projects_repo.reset_stale_analyzing(conn)
-        if interrupted or stale_episodes or stale_exports or stale_projects:
-            print(
-                f"[startup] 清扫上次会话残留：中断任务 {interrupted} 个，"
-                f"分析中集 {stale_episodes} 个，未完成导出 {stale_exports} 个，"
-                f"分析中项目 {stale_projects} 个"
-            )
-        # 回收站轮转（稳定收尾批）：删除的成片按日期暂存 .trash/<日期>/，30 天
-        # 前的自动清——此前永不清理，磁盘单调涨满。删不动（占用中）静默留给下轮。
-        _purge_trash(data_dir / ".trash", keep_days=30)
-        # LLM trace 轮转 + 工具产物轮转（P2-4）：同「删不动静默留给下轮」纪律
-        llm_pruned = llm_trace.prune_traces(data_dir / "logs" / "llm")
-        if llm_pruned:
-            print(f"[startup] LLM trace 轮转：清理 {llm_pruned} 个超期往返留痕")
-        tools_pruned = tools_api.purge_tool_outputs(data_dir)
-        if tools_pruned:
-            print(f"[startup] 工具产物轮转：清理 {tools_pruned} 个超期/超额产物")
-        # WAL 定期维护、GPU/模型/运行环境预热统一交给后台线程启动器。
-        _start_warmers(data_dir, conn, job_store)
+        bootstrap = _bootstrap_runtime(data_dir, conn)
+        settings = bootstrap.settings
+        job_store = bootstrap.job_store
+        interrupted = bootstrap.interrupted
+        stale_episodes = bootstrap.stale_episodes
+        stale_exports = bootstrap.stale_exports
+        retired_state = bootstrap.retired_state
 
         notifier = Notifier(self._send)
         job_store.set_on_change(notifier.job_changed)
         work_dir = data_dir / "cache" / "analysis"
         work_dir.mkdir(parents=True, exist_ok=True)
-        # 三个池各管一摊，互不借线程（2026-12-04 分池）：
-        # - job_executor：作业体（分析/导出/规划的分钟~小时级长活）。+2 余量是给
-        #   排队作业的，不再兼职跑 RPC。
-        # - rpc_executor：RPC 分发。作业池满时 RPC 仍能立刻拿到线程——此前共用一池，
-        #   出片把池占满后连 project.create 都要排队到客户端 30s 超时。
-        # - query_executor：只读轻查询（2026-10-28 立案：分钟级规划调用占满池时
-        #   jobs.list 排队超时，「任务状态取不到」）。
+        # 三个池各管一摊，互不借线程（2026-12-04 分池）。
         workers = config.get_int(settings, "hardware.max_parallel_jobs") + 2
         job_executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="job")
         rpc_executor = ThreadPoolExecutor(max_workers=RPC_WORKERS, thread_name_prefix="rpc")
@@ -346,8 +385,6 @@ class ServiceApp:
             max_workers=QUERY_WORKERS, thread_name_prefix="rpc-query"
         )
 
-        # 线程看门狗（T1 诊断）：每 60s 把全线程调用栈写入 stderr——服务僵死时
-        # 栈转储直接在客户端日志里可读，不再需要外部调试器附加。
         _start_thread_watchdog()
         context = AppContext(
             conn=conn,
@@ -360,16 +397,11 @@ class ServiceApp:
             data_dir=data_dir,
         )
         router = build_router(context, self._shutdown)
-        # 读写分离（批②）：轻量查询走独立只读连接（WAL 下读写天然并发），
-        # 完全绕开 SerializedConnection 的 _call_lock——分析/导出高频写进度
-        # 时查询不再被卡（「服务查询经常卡死」的根治）。
-        read_conn = _open_read_db(data_dir)
-        import dataclasses
-
-        read_context = dataclasses.replace(context, conn=read_conn)
+        # 读写分离：轻量查询走独立只读连接，避开写进度时的连接锁。
+        read_context, read_conn = _open_read_context(context, data_dir)
         read_router = build_router(read_context, self._shutdown)
         self._dispatcher_for(router, read_router, rpc_executor, query_executor)
-        # Agent 网关：生产链与桌面 IPC 共用同一个 dispatcher/执行池，不另起直通路由。
+        # Agent 网关与桌面 IPC 共用同一个 dispatcher/执行池。
         gateway = AgentGateway(
             conn,
             trace_dir=llm_trace_dir(context),
@@ -382,6 +414,22 @@ class ServiceApp:
         self._install_signal_handlers()
         try:
             self._serve(router, read_router, rpc_executor, query_executor)
+            if retired_state["restored"] or retired_state["pending"]:
+                retired_note = (
+                    f"、{retired_state['restored']} 项旧模型资产已请回原位"
+                    if retired_state["restored"]
+                    else ""
+                )
+                if retired_state["pending"]:
+                    retired_note += (
+                        f"；另有 {retired_state['pending']} 项旧资产仍在暂存位"
+                        "（重启再试一次，或到模型目录手动改回原名）"
+                    )
+                notifier.log(
+                    "warn",
+                    "上次强制重新下载被中断，旧资产未及还原，现已按退位账处理"
+                    f"{retired_note}。模型可照常使用，仍要重下请再点「强制重新下载」",
+                )
             if interrupted or stale_episodes or stale_exports:
                 notifier.log(
                     "warn",
@@ -392,12 +440,8 @@ class ServiceApp:
             while not self._stop.is_set():
                 self._stop.wait(_STOP_POLL_SECONDS)
         finally:
-            # 先收 RPC（秒级收手），再等作业体跑完：作业还在写进度时把连接断了，
-            # 收尾会变成一批 no such connection 的噪音日志。
             rpc_executor.shutdown(wait=True)
             job_executor.shutdown(wait=True)
-            # 先等作业收尾再收 worker：合成中的段先落完，避免最后一问没有应答；
-            # 常驻 worker 不收会在 Windows 上留占着模型内存的孤儿进程
             indextts2.shutdown_worker()
             from dramaclip.infra.model_manager import worker_bridge
 

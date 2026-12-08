@@ -18,6 +18,7 @@ for _stdio in (sys.stdout, sys.stderr):
     if _stdio is not None and hasattr(_stdio, "reconfigure"):
         _stdio.reconfigure(encoding="utf-8")
 
+from dramaclip.infra import net  # noqa: E402 - 须在 env 设置之后 import
 from dramaclip.service_app import ServiceApp  # noqa: E402 - 须在 env 设置之后 import
 
 _EXIT_ENV_MISSING = 2
@@ -41,6 +42,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return _EXIT_ENV_MISSING
 
+    # 联网入口统一带上死代理看门与直连兜底。必须早于任何联网动作（启动自检、镜像
+    # 同步都会联网）；看门在自己的线程里量代理，不拖慢启动。
+    net.install()
     return ServiceApp(address, token).run()
 
 

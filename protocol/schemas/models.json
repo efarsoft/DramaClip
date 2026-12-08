@@ -973,6 +973,79 @@
           }
         }
       }
+    },
+    {
+      "name": "models.nano_status",
+      "summary": "Fun-ASR-Nano 精修通道就绪度：模型权重（走 models.download）+ 运行时二进制两段",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "model_ready",
+          "runtime_ready",
+          "ready",
+          "runtime_dir",
+          "size_label",
+          "ready_reason",
+          "tag",
+          "variant",
+          "files"
+        ],
+        "properties": {
+          "model_ready": {
+            "type": "boolean"
+          },
+          "runtime_ready": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "runtime_dir": {
+            "type": "string"
+          },
+          "size_label": {
+            "type": "string"
+          },
+          "ready_reason": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "models.nano_install",
+      "summary": "一键下载 Fun-ASR-Nano 运行时（约 10MB，AVX2+CPU 两变体；权重走 models.download；作业模式有进度可取消）",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        }
+      }
     }
   ]
 }

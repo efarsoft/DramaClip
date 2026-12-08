@@ -9,6 +9,7 @@ import { loadAppConfig, resolveDataDir } from './services/storage';
 import { registerDataDirForUninstaller } from './uninstaller-reg';
 import { createPreviewHandler, createPreviewRoots } from './services/preview-protocol';
 import { ServiceManager, type ServiceManagerOptions } from './services/service-manager';
+import { claimSingleInstance } from './single-instance';
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 // dist-electron/main/index.js → 上三级即仓库根
@@ -17,6 +18,11 @@ const APP_INDEX = path.join(__dirname, '..', '..', 'dist', 'index.html');
 
 let mainWindow: BrowserWindow | null = null;
 let manager: ServiceManager | null = null;
+
+// 单实例锁要尽早认领（须早于 ready）。不是首实例时这里已经请求退出，下面的启动
+// 流程一步都不走——两个实例各起一个服务操作同一个数据目录会互相把对方的任务
+// 判成「服务中断」。理由与开发态不加锁的取舍见 single-instance.ts。
+const isPrimaryInstance = claimSingleInstance(app, () => mainWindow);
 
 // 必须在 app.ready 前注册（stream: 支持视频流；bypassCSP: 允许 media 加载）
 protocol.registerSchemesAsPrivileged([
@@ -160,6 +166,7 @@ async function bootstrap(): Promise<void> {
 }
 
 void app.whenReady().then(() => {
+  if (!isPrimaryInstance) return;
   // 本地媒体预览协议：dramaclip://local/<encodeURIComponent(绝对路径)>
   // video 元素要求 Range/206 分段响应；路径/类型/内存三重围栏见 preview-protocol.ts
   const previewDataRoot = effectiveDataDir();

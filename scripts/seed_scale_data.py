@@ -43,7 +43,7 @@ MODES = (
     "dual_host_chat",
     "cross_narration",
     "ultra_short_hook",
-    "subtitle_flow",
+    "long_story",
     "raw_clip",
 )
 

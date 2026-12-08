@@ -58,12 +58,28 @@ def enabled(settings: dict[str, str]) -> bool:
     return settings.get(MODEL_KEY, "").strip() != ""
 
 
+def _local_pieces(
+    data_dir: Path, models_dir: Path, model_id: str
+) -> tuple[list[Path], list[Path], Path]:
+    """本地视觉档三件套（主 gguf / mmproj / llama-server.exe）——判定与诊断共用一个。
+
+    判定在 ``open_session``，说人话在 ``diagnose_missing``：两处必须同源，否则诊断会
+    报错文件（2026-12-08 事故：开着视觉档却整批静默跳过，日志只有「画面理解 0s」）。
+    """
+    model_dir = models_dir / "vl" / model_id
+    ggufs = sorted(model_dir.glob("*.gguf"))
+    mains = [p for p in ggufs if not p.name.startswith(_MMPROJ_PREFIX)]
+    mmprojs = [p for p in ggufs if p.name.startswith(_MMPROJ_PREFIX)]
+    return mains, mmprojs, data_dir / _SERVER_REL
+
+
 def open_session(
     data_dir: Path, models_dir: Path, settings: dict[str, str]
 ) -> VisionSession | CloudVisionSession | None:
     """按设置开会话：云端配置启用走 OpenAI 兼容端点（qwen-vl 等），否则本地 llama-server。
 
     档位空/模型未装/llama-server 缺失/云端键缺失 → None（分档，不报错）。
+    返回 None 的原因由 ``diagnose_missing`` 说明——调用方要打日志就用它，别自己拼。
     """
     if settings.get("vision.cloud", "").strip() == "1":
         base_url = settings.get("vision.cloud_base_url", "").strip().rstrip("/")
@@ -75,16 +91,49 @@ def open_session(
     model_id = settings.get(MODEL_KEY, "").strip()
     if model_id == "":
         return None
-    model_dir = models_dir / "vl" / model_id
-    ggufs = sorted(model_dir.glob("*.gguf"))
-    mains = [p for p in ggufs if not p.name.startswith(_MMPROJ_PREFIX)]
-    mmprojs = [p for p in ggufs if p.name.startswith(_MMPROJ_PREFIX)]
-    exe = data_dir / _SERVER_REL
+    mains, mmprojs, exe = _local_pieces(data_dir, models_dir, model_id)
     if not mains or not mmprojs or not exe.is_file():
         return None
     return VisionSession(
         model_id=model_id, exe=exe, model=mains[0], mmproj=mmprojs[0],
         requested=_requested(settings), data_dir=data_dir,
+    )
+
+
+def diagnose_missing(
+    data_dir: Path, models_dir: Path, settings: dict[str, str]
+) -> str:
+    """``open_session`` 返回 None 时的人话原因；会话正常时返回空串。
+
+    只做诊断、不改行为：检查的就是 ``open_session`` 判的那几件东西，指到具体文件。
+    """
+    if settings.get("vision.cloud", "").strip() == "1":
+        blanks = [
+            name
+            for name in ("vision.cloud_base_url", "vision.cloud_api_key", "vision.cloud_model")
+            if settings.get(name, "").strip() == ""
+        ]
+        if blanks:
+            return "云端视觉配置不全，缺 " + "、".join(blanks)
+        return ""
+    model_id = settings.get(MODEL_KEY, "").strip()
+    if model_id == "":
+        return ""
+    mains, mmprojs, exe = _local_pieces(data_dir, models_dir, model_id)
+    model_dir = models_dir / "vl" / model_id
+    missing: list[str] = []
+    if not mains:
+        missing.append(f"{model_dir} 下没有主模型（*.gguf，mmproj 除外）")
+    if not mmprojs:
+        missing.append(f"{model_dir} 下没有视觉编码器（mmproj*.gguf）")
+    if not exe.is_file():
+        missing.append(f"推理运行时 {exe} 不存在")
+    if not missing:
+        return ""
+    return (
+        "；".join(missing)
+        + f"（视觉档 {model_id} 需要文件与运行时在同一个数据目录下："
+        "开发态是仓库 data/，安装版是 %APPDATA%/DramaClip，两者不共享）"
     )
 
 

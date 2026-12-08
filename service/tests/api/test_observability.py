@@ -325,7 +325,8 @@ def test_generate_titles_leaves_a_trace(
     from dramaclip.infra.storage.repos import plans as plans_repo
 
     row = plans_repo.get(memory_db, plan_id)
-    assert row["publish_meta"] == {"caption": None, "tags": []}
+    # cta_id 是 CTA 变体选的落库字段：本测试没指定变体，落 None 而不是缺键。
+    assert row["publish_meta"] == {"caption": None, "tags": [], "cta_id": None}
 
 
 # ── 永久守卫：api 层调进 LLM 的每一处都必须给出留痕落点 ─────────────────────

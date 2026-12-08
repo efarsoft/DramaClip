@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
+import os
 import shutil
 import threading
-import traceback
 from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext
-from dramaclip.api.job_runner import first_active_job, launch_threaded_job
 from dramaclip.api.model_errors import _ERR_MODEL_NOT_FOUND, _ERR_MODEL_STATE
 from dramaclip.api.model_imports import (
     _attach_imports,
@@ -18,6 +19,20 @@ from dramaclip.api.model_imports import (
     import_forget,
     import_inspect,
     import_records,
+)
+from dramaclip.api.models_runtime import (
+    _failure_with_origin,  # noqa: F401 - 测试与外部诊断经 models_api 访问
+    indextts_status,
+    install_indextts,
+    install_local_runtime,
+    install_music_runtime,
+    install_runtime,
+    llama_install,
+    llama_status,
+    local_runtime_status,
+    nano_install,
+    nano_status,
+    runtime_status,
 )
 from dramaclip.engines import selftest as selftest_mod
 from dramaclip.infra.jobs import STATUS_RUNNING
@@ -29,6 +44,13 @@ _ENDPOINT_DEFAULTS: dict[str, str] = {
     "modelscope": "https://modelscope.cn",
     "huggingface": "https://huggingface.co",
 }
+
+#: 强制重下期间的「退位账」：哪些旧资产已改名退位、原位在哪（落在 models 目录里，
+#: 与 imported.json 同类的记账文件）。看门狗线程随进程一起消失时（崩溃/强杀/断电）
+#: 没有人把旧资产请回原位——启动时凭这份账补做还原（``recover_retired_assets``）。
+#: 只认账上列出的暂存位：导入覆盖留下的 ``_backup_N`` 是业主要留的备份，与这里的
+#: 暂存同名，不能按名字一锅端。
+_RETIRE_JOURNAL = ".retired-assets.json"
 
 
 def endpoints(context: AppContext) -> dict[str, str]:
@@ -56,6 +78,8 @@ def register(router: Router, context: AppContext) -> None:
     router.register("models.runtime_status", lambda params: runtime_status(context, params))
     router.register("models.llama_status", lambda params: llama_status(context, params))
     router.register("models.llama_install", lambda params: llama_install(context, params))
+    router.register("models.nano_status", lambda params: nano_status(context, params))
+    router.register("models.nano_install", lambda params: nano_install(context, params))
     router.register("models.install_runtime", lambda params: install_runtime(context, params))
     router.register("models.indextts_status", lambda params: indextts_status(context, params))
     router.register("models.install_indextts", lambda params: install_indextts(context, params))
@@ -143,6 +167,72 @@ def relayout(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _watch_download(
+    context: AppContext,
+    job_id: str,
+    models_dir: Path,
+    spec: registry.ModelSpec,
+    model_id: str,
+    retired: list[tuple[Path, Path]],
+    forget_after_success: list[Path],
+    done_event: threading.Event,
+    outcome: dict[str, str],
+) -> None:
+    """下载结局看门狗：体检成功才替换定局，失败/取消请回旧资产。"""
+    done_event.wait()
+    try:
+        job = context.job_store.get(job_id)
+        succeeded = (
+            job is not None
+            and job["status"] == STATUS_RUNNING
+            and outcome["status"] == "done"
+        )
+        if succeeded:
+            try:
+                verified, failure = _verify_landing(context, models_dir, spec)
+            except Exception as exc:  # noqa: BLE001 - 体检自身失败也不能吞掉旧资产
+                verified = False
+                failure = f"下载后体检异常：{type(exc).__name__}: {exc}"
+            if verified:
+                # 先销账再收 completed：销账是「替换定局」的提交点——此后进程再走，
+                # 留下的只是暂存位残留（不影响新资产），而不是一次会把新资产撤下的还原。
+                _journal_clear(models_dir)
+                context.job_store.mark_completed(job_id)
+                # 先建后换的收口：新资产已完整落盘、体检通过且任务收成 completed，
+                # 此时才处置退位的旧字节与登记；失败/取消/被清扫都走不到这里。
+                _discard_retired(context, retired)
+                for path in forget_after_success:
+                    importer.forget(models_dir, path)
+                # 文件体检与真加载自检是两件事：自检失败不回滚已完成下载，
+                # 但必须等旧资产处置收口后再跑，避免长自检期间旧资产一直退位。
+                _auto_selftest(context, models_dir, spec)
+            else:
+                if job is not None and job["status"] == STATUS_RUNNING:
+                    context.job_store.mark_failed(job_id, failure)
+                # 新资产体检不过：撤下坏的新资产并把旧资产请回原位。
+                _settle_journal_after_restore(
+                    models_dir, model_id, _restore_retired(context, retired)
+                )
+        else:
+            if job is not None and job["status"] == STATUS_RUNNING:
+                # 结局来自下载器的回报，不是「线程结束了」这个事件本身——
+                # 失败收成 completed 会让队列页对着一堆坏下载报「已完成」。
+                if outcome["status"] == "cancelled":
+                    context.job_store.mark_cancelled(job_id)
+                else:
+                    context.job_store.mark_failed(
+                        job_id, outcome["message"] or "下载失败"
+                    )
+            # 无论哪条失败路径（含重启清扫已置 failed）：把退位资产请回原位——
+            # 一次失败的重新下载不许让已装模型悬空。
+            _settle_journal_after_restore(
+                models_dir, model_id, _restore_retired(context, retired)
+            )
+        registry.invalidate_model_caches(models_dir)
+    finally:
+        context.cancel_events.pop(job_id, None)
+
+
 def download(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     model_id = str(params.get("model_id", ""))
     source = str(params.get("source") or "auto")
@@ -179,6 +269,16 @@ def download(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         # 二次确认（含体量）是 UI 侧的契约。
         retired, forget_after_success = _retire_existing_assets(spec, models_dir)
         if retired:
+            try:
+                _journal_write(models_dir, model_id, retired)
+            except OSError as exc:
+                # 退了位却记不了账：立刻请回原位再报错。没有账的退位，进程一走就是
+                # 一份谁也不认领的暂存位——「失败自动还原」不能靠运气。
+                _restore_retired(context, retired)
+                raise RpcDomainError(
+                    _ERR_MODEL_STATE,
+                    f"旧资产退位后无法记账，已还原，未开始下载：{exc}",
+                ) from exc
             context.notifier.log(
                 "warn",
                 f"{spec.name}：强制重新下载，旧资产已暂存退位（成功后清理，失败自动还原）",
@@ -195,64 +295,42 @@ def download(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     def _on_result(status: str, message: str) -> None:
         outcome["status"], outcome["message"] = status, message
 
-    def _watch() -> None:
-        done_event.wait()
-        try:
-            job = context.job_store.get(job_id)
-            succeeded = (
-                job is not None
-                and job["status"] == STATUS_RUNNING
-                and outcome["status"] == "done"
-            )
-            if succeeded:
-                try:
-                    verified, failure = _verify_landing(context, models_dir, spec)
-                except Exception as exc:  # noqa: BLE001 - 体检自身失败也不能吞掉旧资产
-                    verified = False
-                    failure = f"下载后体检异常：{type(exc).__name__}: {exc}"
-                if verified:
-                    context.job_store.mark_completed(job_id)
-                    # 先建后换的收口：新资产已完整落盘、体检通过且任务收成 completed，
-                    # 此时才处置退位的旧字节与登记；失败/取消/被清扫都走不到这里。
-                    _discard_retired(context, retired)
-                    for path in forget_after_success:
-                        importer.forget(models_dir, path)
-                    # 文件体检与真加载自检是两件事：自检失败不回滚已完成下载，
-                    # 但必须等旧资产处置收口后再跑，避免长自检期间旧资产一直退位。
-                    _auto_selftest(context, models_dir, spec)
-                else:
-                    if job is not None and job["status"] == STATUS_RUNNING:
-                        context.job_store.mark_failed(job_id, failure)
-                    # 新资产体检不过：撤下坏的新资产并把旧资产请回原位。
-                    _restore_retired(context, retired)
-            else:
-                if job is not None and job["status"] == STATUS_RUNNING:
-                    # 结局来自下载器的回报，不是「线程结束了」这个事件本身——
-                    # 失败收成 completed 会让队列页对着一堆坏下载报「已完成」。
-                    if outcome["status"] == "cancelled":
-                        context.job_store.mark_cancelled(job_id)
-                    else:
-                        context.job_store.mark_failed(
-                            job_id, outcome["message"] or "下载失败"
-                        )
-                # 无论哪条失败路径（含重启清扫已置 failed）：把退位资产请回原位——
-                # 一次失败的重新下载不许让已装模型悬空。
-                _restore_retired(context, retired)
-            registry.invalidate_model_caches(models_dir)
-        finally:
-            context.cancel_events.pop(job_id, None)
-
-    downloader.download_in_background(
-        spec,
-        models_dir,
-        context.notifier,
-        cancel_event,
-        done_event,
-        endpoints=endpoints(context),
-        source=source,
-        on_result=_on_result,
-    )
-    threading.Thread(target=_watch, daemon=True, name=f"dl-watch-{model_id}").start()
+    try:
+        downloader.download_in_background(
+            spec,
+            models_dir,
+            context.notifier,
+            cancel_event,
+            done_event,
+            endpoints=endpoints(context),
+            source=source,
+            on_result=_on_result,
+        )
+    except Exception:
+        # 下载线程没起来（如起不了新线程）：看门狗等不到结局，当场还原并收尾任务，
+        # 不让任务挂着「下载中」、旧资产躺到下次启动才归位。
+        if retired:
+            _restore_retired(context, retired)
+            _journal_clear(models_dir)
+        context.job_store.mark_failed(job_id, "下载未能启动")
+        context.cancel_events.pop(job_id, None)
+        raise
+    threading.Thread(
+        target=_watch_download,
+        args=(
+            context,
+            job_id,
+            models_dir,
+            spec,
+            model_id,
+            retired,
+            forget_after_success,
+            done_event,
+            outcome,
+        ),
+        daemon=True,
+        name=f"dl-watch-{model_id}",
+    ).start()
     return {"job_id": job_id}
 
 
@@ -315,17 +393,120 @@ def _discard_retired(context: AppContext, retired: list[tuple[Path, Path]]) -> N
                 )
 
 
-def _restore_retired(context: AppContext, retired: list[tuple[Path, Path]]) -> None:
-    """失败/取消/被清扫后把退位资产请回原位；归位不全时如实播报，不冒充恢复成功。"""
-    if not retired:
-        return
-    failed = importer.restore_for_replace(retired)
-    if failed:
+def _restore_what_exists(retired: list[tuple[Path, Path]]) -> list[tuple[Path, Path]]:
+    """把暂存位还在的退位资产请回原位；返回仍在暂存位的项。
+
+    暂存位已经不在的项**不动**：原位上无论是半截新资产还是业主自己放回去的文件，
+    没有东西可还原时去「还原」，只剩把原位清掉这一种结果。
+    """
+    pending = [(backup, original) for backup, original in retired if backup.exists()]
+    stuck = set(importer.restore_for_replace(pending))
+    return [(backup, original) for backup, original in pending if backup in stuck]
+
+
+def _restore_retired(
+    context: AppContext, retired: list[tuple[Path, Path]]
+) -> list[tuple[Path, Path]]:
+    """失败/取消/被清扫后把退位资产请回原位；归位不全时如实播报，不冒充恢复成功。
+
+    返回仍在暂存位的 ``(backup, original)``：调用方据此决定销账，还是把账留着再试。
+    """
+    remaining = _restore_what_exists(retired)
+    if remaining:
         context.notifier.log(
             "warn",
-            f"旧资产还原未完全成功（{len(failed)} 项仍在暂存位）："
-            + "、".join(item.name for item in failed[:3]),
+            f"旧资产还原未完全成功（{len(remaining)} 项仍在暂存位）："
+            + "、".join(backup.name for backup, _original in remaining[:3]),
         )
+    return remaining
+
+
+def _journal_path(models_dir: Path) -> Path:
+    return models_dir / _RETIRE_JOURNAL
+
+
+def _journal_write(models_dir: Path, model_id: str, moves: list[tuple[Path, Path]]) -> None:
+    """原子落账：半截账读不出来，等于没记。"""
+    path = _journal_path(models_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(
+        {
+            "model_id": model_id,
+            "moves": [[str(backup), str(original)] for backup, original in moves],
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    staging = path.with_name(f"{path.name}.part")
+    staging.write_text(payload, encoding="utf-8")
+    os.replace(staging, path)
+
+
+def _journal_read(models_dir: Path) -> tuple[str, list[tuple[Path, Path]]] | None:
+    """读账，返回 ``(model_id, moves)``；没有账或账坏了返回 None（账坏了无从还原）。"""
+    path = _journal_path(models_dir)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    moves: list[tuple[Path, Path]] = []
+    for item in data.get("moves") or []:
+        if (
+            isinstance(item, (list, tuple))
+            and len(item) == 2
+            and all(isinstance(part, str) for part in item)
+        ):
+            moves.append((Path(item[0]), Path(item[1])))
+    return str(data.get("model_id") or ""), moves
+
+
+def _journal_clear(models_dir: Path) -> None:
+    with contextlib.suppress(OSError):
+        _journal_path(models_dir).unlink(missing_ok=True)
+
+
+def _settle_journal_after_restore(
+    models_dir: Path, model_id: str, remaining: list[tuple[Path, Path]]
+) -> None:
+    """还原收尾的销账：全部归位就销账；还有暂存位没归位的，账上只留这些——
+    下次启动再试一次（占用类失败往往重启就好）。"""
+    if not remaining:
+        _journal_clear(models_dir)
+        return
+    with contextlib.suppress(OSError):
+        _journal_write(models_dir, model_id, remaining)
+
+
+def recover_retired_assets(models_dir: Path) -> dict[str, Any]:
+    """启动补做：上一次强制重新下载中途进程被带走，按退位账把旧资产请回原位。
+
+    返回 ``{"model_id", "restored", "pending", "unaccounted"}``。没有账 = 没有进行中的
+    强制重下，零动作。账上暂存位已经不在的项**不动原位**（计入 unaccounted）：没有
+    东西可还原时，「还原」只剩破坏——原位上可能是业主自己放回去的文件。账坏了
+    （读不出来）同样不动盘面，只把坏账挪开并如实报告，免得每次启动空报一遍。
+    """
+    path = _journal_path(models_dir)
+    idle: dict[str, Any] = {"model_id": "", "restored": 0, "pending": 0, "unaccounted": 0}
+    if not path.is_file():
+        return idle
+    read = _journal_read(models_dir)
+    if read is None:
+        with contextlib.suppress(OSError):
+            path.replace(path.with_name(f"{path.name}.broken"))
+        return {**idle, "broken": True}
+    model_id, moves = read
+    # 先数「暂存位已不在」的项：还原成功后暂存位同样会消失，事后就分不出来了
+    gone = sum(1 for backup, _original in moves if not backup.exists())
+    remaining = _restore_what_exists(moves)
+    _settle_journal_after_restore(models_dir, model_id, remaining)
+    return {
+        "model_id": model_id,
+        "restored": len(moves) - gone - len(remaining),
+        "pending": len(remaining),
+        "unaccounted": gone,
+    }
 
 
 def _assert_download_slot(context: AppContext, spec: registry.ModelSpec, models_dir: Path) -> None:
@@ -507,89 +688,6 @@ def clean_orphan(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "removed": str(target), "freed_bytes": freed}
 
 
-def runtime_status(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """CUDA 运行库安装态（GpuCard 状态机第四档的判据）。"""
-    from dramaclip.infra.model_manager import cuda_runtime
-
-    return cuda_runtime.status(context.data_dir)
-
-
-def llama_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """视觉推理运行时（llama.cpp）安装态：installed + tag/variant/文件清单。"""
-    from dramaclip.infra.model_manager import llama_assets
-
-    return {
-        "installed": llama_assets.installed(context.data_dir),
-        "exe": str(llama_assets.server_exe(context.data_dir)),
-        **llama_assets.marker_state(context.data_dir),
-    }
-
-
-def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """一键下载 llama.cpp 视觉推理运行时（变体按显卡自动选，作业模式）。"""
-    from dramaclip.infra.model_manager import llama_assets
-
-    if llama_assets.installed(context.data_dir):
-        raise RpcDomainError(_ERR_MODEL_STATE, "llama.cpp 运行时已就绪")
-    active = first_active_job(context, "llama_runtime")
-    if active is not None:
-        raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
-
-    def _install(job_id: str, cancel_event: threading.Event) -> str:
-        result = llama_assets.install(
-            context.data_dir,
-            cancel=cancel_event,
-            on_progress=lambda percent, stage: context.job_store.set_progress(
-                job_id, float(percent), stage
-            ),
-        )
-        return (
-            f"llama.cpp 视觉运行时安装完成（{result['variant']}，{result['tag']}）："
-            f"{result.get('variant_reason', '')}"
-        )
-
-    job_id = launch_threaded_job(
-        context,
-        job_type="llama_runtime",
-        ref_id="llama-runtime",
-        thread_prefix="llama-runtime",
-        work=_install,
-        failure_message=_failure_with_origin,
-    )
-    return {"job_id": job_id}
-
-
-def install_runtime(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """下载并启用 CUDA 运行库（作业模式：进度走 set_progress，可取消）。"""
-    from dramaclip.infra.model_manager import cuda_runtime
-
-    if cuda_runtime.status(context.data_dir)["installed"]:
-        raise RpcDomainError(_ERR_MODEL_STATE, "CUDA 运行库已安装")
-    active = first_active_job(context, "cuda_runtime")
-    if active is not None:
-        raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
-
-    def _install(job_id: str, cancel_event: threading.Event) -> str:
-        cuda_runtime.install(
-            context.data_dir,
-            cancel=cancel_event,
-            on_progress=lambda percent: context.job_store.set_progress(
-                job_id, float(percent), "下载 CUDA 运行库"
-            ),
-        )
-        return "CUDA 运行库安装完成，重启服务后对已运行进程生效"
-
-    job_id = launch_threaded_job(
-        context,
-        job_type="cuda_runtime",
-        ref_id="cuda-runtime",
-        thread_prefix="cuda-runtime",
-        work=_install,
-    )
-    return {"job_id": job_id}
-
-
-
 def delete(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     model_id = str(params.get("model_id", ""))
     spec = downloader.spec_by_id(model_id)
@@ -645,115 +743,3 @@ def delete(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         importer.forget(models_dir, resolved)
     registry.invalidate_model_caches(models_dir)
     return {"ok": True, "removed": removed}
-
-
-def indextts_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """IndexTTS 运行环境安装态（引擎卡内联安装槽的判据）。"""
-    from dramaclip.infra.model_manager import tts_runtime
-
-    return tts_runtime.status(context.data_dir)
-
-
-def local_runtime_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """本地智能运行环境安装态（按能力分组：indextts/funasr/kokoro/torch）。"""
-    from dramaclip.infra.model_manager import tts_runtime
-
-    return tts_runtime.status(context.data_dir)
-
-
-def install_local_runtime(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """引导本地智能运行环境安装（诚实命名的入口，与 install_indextts 同一实现）。"""
-    return _install_local_runtime(context, ready_label="本地智能运行环境已就绪")
-
-
-def install_indextts(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """引导运行环境安装（作业模式：uv → venv → torch → 依赖 → 源码 → 自检）。
-
-    旧入口名保留：E-2 后 venv 承载的不止 IndexTTS（funasr/kokoro 并入），
-    前端逐步切到 install_local_runtime。
-    """
-    return _install_local_runtime(context, ready_label="IndexTTS 运行环境已就绪")
-
-
-def install_music_runtime(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """引导配乐生成运行环境（music-venv）安装：独立 venv（上游 torch 2.7.1 pin
-    与双栈 2.8.0 冲突，隔离是唯一稳妥解），流程 uv → venv → torch → acestep
-    源码包 → 自检。状态查询走 bgm.runtime_status（零探针文件判据）。"""
-    from dramaclip.infra.model_manager import music_runtime
-
-    if music_runtime.installed(context.data_dir):
-        raise RpcDomainError(_ERR_MODEL_STATE, "配乐运行环境已就绪")
-    active = first_active_job(context, "music_runtime")
-    if active is not None:
-        raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
-
-    def _install(job_id: str, cancel_event: threading.Event) -> str:
-        music_runtime.install(
-            context.data_dir,
-            cancel=cancel_event,
-            on_progress=lambda percent, stage: context.job_store.set_progress(
-                job_id, float(percent), stage
-            ),
-        )
-        return "配乐运行环境安装完成"
-
-    job_id = launch_threaded_job(
-        context,
-        job_type="music_runtime",
-        ref_id="music-runtime",
-        thread_prefix="music-runtime",
-        work=_install,
-        failure_message=_failure_with_origin,
-    )
-    return {"job_id": job_id}
-
-
-def _failure_with_origin(exc: Exception) -> str:
-    """异常消息带上最内层业务帧（文件:行 函数名）。
-
-    `'NoneType' object is not subscriptable` 这类无上下文报错（真机 2026-11-13：
-    运行环境安装作业只落了这一句，无从排查）必须有出处可查——取 traceback 里
-    最深一帧本仓库代码，不动原消息语义。
-    """
-    frames = [
-        f for f in traceback.extract_tb(exc.__traceback__)
-        if "dramaclip" in Path(f.filename).as_posix().lower()
-    ]
-    if not frames:
-        return str(exc)
-    last = frames[-1]
-    return f"{exc}（出处：{Path(last.filename).name}:{last.lineno} {last.name}）"
-
-
-def _install_local_runtime(context: AppContext, *, ready_label: str) -> dict[str, Any]:
-    from dramaclip.infra.model_manager import tts_runtime
-
-    state = tts_runtime.status(context.data_dir)
-    groups = state.get("groups") or {}
-    # 拒装判据 = 全能力组齐备：存量已装用户（双栈 ok 但缺 E-2 新组）必须能触发
-    # 补装，不能被旧的「双栈即 installed」口径挡在门外。
-    if state["installed"] and groups.get("funasr") and groups.get("kokoro"):
-        raise RpcDomainError(_ERR_MODEL_STATE, ready_label)
-    active = first_active_job(context, "indextts_runtime")
-    if active is not None:
-        raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
-
-    def _install(job_id: str, cancel_event: threading.Event) -> str:
-        tts_runtime.install(
-            context.data_dir,
-            cancel=cancel_event,
-            on_progress=lambda percent, stage: context.job_store.set_progress(
-                job_id, float(percent), stage
-            ),
-        )
-        return "本地智能运行环境安装完成"
-
-    job_id = launch_threaded_job(
-        context,
-        job_type="indextts_runtime",
-        ref_id="indextts-runtime",
-        thread_prefix="indextts-runtime",
-        work=_install,
-        failure_message=_failure_with_origin,
-    )
-    return {"job_id": job_id}

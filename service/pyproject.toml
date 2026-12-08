@@ -42,6 +42,10 @@ ml = [
   "ctranslate2>=4.5",
   "scenedetect>=0.7",
   "librosa>=0.10",
+  # 说话人聚类（engines/analysis/clustering.py）直接用 sklearn.metrics。此前只是
+  # 被 librosa 顺带装进来：上游哪天不再依赖它，安装包就会缺件（冻结包只收被 import
+  # 到的模块）——自己用的自己声明。版本锁文件里已有，不新增下载。
+  "scikit-learn>=1.3",
   "soundfile>=0.13",
   "rapidocr>=3.10",
   # ORT 唯一消费者是 rapidocr（v0.2.5 1.2）：CPU 轮换 GPU 轮，OCR 预扫吃 CUDA EP

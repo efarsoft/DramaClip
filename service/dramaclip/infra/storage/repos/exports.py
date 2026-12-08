@@ -163,6 +163,21 @@ def mark_cancelled(conn: sqlite3.Connection, export_id: str) -> None:
     conn.commit()
 
 
+def detach_output(conn: sqlite3.Connection, export_id: str) -> None:
+    """产物已不在原位（最终取消后移入回收站）：清掉描述这份产物的字段。
+
+    与 `reset_for_retry` 同一条理由——成绩单/完成时刻描述的是那份成片，成片已经
+    不归这条记录了，留着就是指向不存在东西的假绿灯。路径清空后界面如实显示
+    「成片文件还不在盘上」，不再去加载一个已经搬走的文件。
+    """
+    conn.execute(
+        "UPDATE export_jobs SET output_path = NULL, cover_path = NULL, completed_at = NULL,"
+        " selfcheck = NULL, selfcheck_state = NULL WHERE id = ?",
+        (export_id,),
+    )
+    conn.commit()
+
+
 def reset_stale_pending(conn: sqlite3.Connection) -> int:
     """启动清扫：崩溃残留的 pending 导出记为失败。
     """

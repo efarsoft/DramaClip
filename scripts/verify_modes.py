@@ -860,7 +860,12 @@ def write_baseline(path: Path, media_name: str, rows: list[dict[str, Any]]) -> i
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--media", default=r"D:\BaiduNetdiskDownload\小小球神不好惹")
+    ap.add_argument(
+        "--media",
+        required=True,
+        help="短剧素材目录（每集一个视频）。不给默认值：素材在哪是每台机器自己的事，"
+        "写死一个路径换台机器就成假「环境未就绪」（nightly 由仓库变量注入）",
+    )
     ap.add_argument("--modes", default="full_narration", help="逗号分隔，或 all")
     ap.add_argument("--out", default="")
     ap.add_argument("--job-timeout", type=float, default=1800.0)

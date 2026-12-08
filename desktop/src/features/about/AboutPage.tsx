@@ -262,8 +262,9 @@ function DataPathRow({
 }
 
 /** 联系与反馈卡：公众号（更新动态/技巧）与交流群（反馈/交流）两码并存。
- * 个人群码 7 天有效，随版本发布换码——换码=覆盖
- * desktop/src/assets/images/wechat-group.jpg 与 docs/images/wechat-group.png 两份资产。 */
+ * 群码 7 天有效，随版本发布换码——换码只覆盖 assets/images/wechat-group.jpg。
+ * 同一张群码一共三处：这里、README（docs/images/wechat-group.png）、
+ * 飞书手册「六、反馈与建议」的图块。三处同源，用 tools/crop_wechat_group.py 出两份资产。 */
 function WechatBlock(): ReactElement {
   const qrcodes: readonly { readonly src: string; readonly alt: string; readonly label: string }[] = [
     { src: wechatQrcode, alt: '微信公众号二维码', label: '公众号' },

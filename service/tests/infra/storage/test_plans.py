@@ -143,11 +143,11 @@ def test_defects_json_roundtrips_and_nulls_read_as_empty(
     defects = [
         {
             "target": "copy",
-            "rule_id": "COPY_LINE_CAP",
+            "rule_id": "COPY_NO_METANARRATIVE",
             "layer": "copy",
             "severity": "hard",
             "location": "lines",
-            "message": "超长：8",
+            "message": "出现元叙述：n1",
             "fix_hint": "",
             "needs_human": False,
         }
