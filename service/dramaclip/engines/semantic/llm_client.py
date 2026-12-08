@@ -371,7 +371,7 @@ class LlmClient:
             req = urllib.request.Request(
                 f"{self._config.base_url}/chat/completions",
                 data=_encode_payload({**payload, "stream": True}),
-                headers=headers,
+                headers={**headers, "Accept": "text/event-stream"},
                 method="POST",
             )
             try:
