@@ -75,6 +75,21 @@ def update_subtitle_band(conn: sqlite3.Connection, episode_id: str, band_json: s
     return cursor.rowcount > 0
 
 
+def set_characters(conn: sqlite3.Connection, episode_id: str, characters_json: str) -> bool:
+    """仅覆盖 characters（人物识别结果落库），其余列保留。
+
+    人物表是 speaker 重建作业的产物：分析 upsert 不写它（识别依赖全剧对齐，
+    单集分析完成时还没有 mapping）；重建作业每次全量刷新。analyzed_at 不动——
+    它是“分析完成时间”，人物表可以在分析完成很久之后因改名字而刷新。
+    """
+    cursor = conn.execute(
+        "UPDATE episode_analysis SET characters = ? WHERE episode_id = ?",
+        (characters_json, episode_id),
+    )
+    conn.commit()
+    return cursor.rowcount > 0
+
+
 def update_asr_segments(conn: sqlite3.Connection, episode_id: str, segments_json: str) -> bool:
     """仅覆盖 asr_segments（用户修正转写），其余语义列保留。"""
     cursor = conn.execute(

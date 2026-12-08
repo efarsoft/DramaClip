@@ -86,12 +86,14 @@ def rebuild(
         )
 
     mapping = _write_mapping(context, project_id)
+    characters_count = _write_characters(context, project_id)
     persons = _persons_of(context, project_id, mapping)
     if job_id is not None:
         names = "｜".join(
             f"{person['name']}（{len(person['episodes'])} 集）" for person in persons[:8]
         )
-        context.notifier.log("info", f"人物识别：{names}" if names else "人物识别：没有可对齐的集")
+        base = f"人物识别：{names}" if names else "人物识别：没有可对齐的集"
+        context.notifier.log("info", f"{base}；人物表已落库 {characters_count} 集", job_id=job_id)
         if failed:
             context.notifier.log(
                 "warn",
@@ -104,6 +106,7 @@ def rebuild(
         "persons": persons,
         "skipped": len(episodes) - len(pending),
         "failed": failed,
+        "characters": characters_count,
     }
 
 
@@ -213,6 +216,62 @@ def _write_mapping(context: Any, project_id: str) -> dict[str, str]:
         {SPEAKER_MAPPING_SETTINGS_KEY: json.dumps(merged, ensure_ascii=False)},
     )
     return auto
+
+
+def _write_characters(context: Any, project_id: str) -> int:
+    """把每集人物表落 `episode_analysis.characters`（业主 2026-12-08：识别结果要能查证）。
+
+    每个标签一条：`{label, name, segments, sample}`。name 取「集号|标签」自动键，
+    人工裸标签键优先——与 `narration_inputs.apply_speaker_mapping` 同口径；
+    没取名证据的就是 null，宁可少猜不可乱猜。转写缺失/坏 JSON 的集跳过：
+    保持原值不写空表，别把旧账盖掉。
+    """
+    mapping = _parse_mapping(
+        projects_repo.get_settings(context.conn, project_id).get(SPEAKER_MAPPING_SETTINGS_KEY)
+    )
+    written = 0
+    for episode in episodes_repo.list_by_project(context.conn, project_id):
+        if episode["status"] != "done":
+            continue
+        episode_id = str(episode["id"])
+        record = analysis_repo.get(context.conn, episode_id)
+        if record is None or not record["asr_segments"]:
+            continue
+        try:
+            segments = json.loads(record["asr_segments"])
+        except (TypeError, ValueError):
+            continue
+        counts: dict[str, int] = {}
+        samples: dict[str, str] = {}
+        for item in segments:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("speaker") or "").strip()
+            text = str(item.get("text") or "").strip()
+            if not label:
+                continue
+            counts[label] = counts.get(label, 0) + 1
+            if label not in samples and text:
+                samples[label] = text
+        if not counts:
+            continue
+        number = int(episode["episode_number"])
+        characters = []
+        for label in sorted(counts, key=lambda lb: -counts[lb]):
+            name = mapping.get(f"{number}|{label}") or mapping.get(label)
+            characters.append(
+                {
+                    "label": label,
+                    "name": name,
+                    "segments": counts[label],
+                    "sample": samples.get(label, "")[:60],
+                }
+            )
+        analysis_repo.set_characters(
+            context.conn, episode_id, json.dumps(characters, ensure_ascii=False)
+        )
+        written += 1
+    return written
 
 
 def _parse_mapping(raw: Any) -> dict[str, str]:

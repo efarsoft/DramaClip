@@ -153,6 +153,16 @@ def test_rebuild_writes_person_mapping_with_episode_keys(
     names = {person["name"]: person["episodes"] for person in result["persons"]}
     assert names["石头"] == [1, 9]
     assert len(clusters_repo.list_by_project(memory_db, project_id)) == 4
+    assert result["characters"] == 2
+    by_number = {
+        int(episode["episode_number"]): str(episode["id"])
+        for episode in episodes_repo.list_by_project(memory_db, project_id)
+    }
+    chars = json.loads(analysis_repo.get(memory_db, by_number[1])["characters"])
+    by_label = {entry["label"]: entry for entry in chars}
+    assert by_label["角色A"]["name"] == "石头"
+    assert by_label["角色A"]["sample"] == "我叫石头，你记着。"
+    assert by_label["角色B"]["name"] is None, "本集没有取名证据：人物表里名字就是 null"
 
 
 def test_rebuild_skips_episodes_that_already_have_centroids(
@@ -203,6 +213,40 @@ def test_rebuild_engine_without_speaker_centroids_degrades_silently(
     result = flow.rebuild(context, project_id)
     assert result["failed"] == [1]
     assert clusters_repo.list_by_project(memory_db, project_id) == []
+
+
+def test_rebuild_writes_characters_even_without_centroids(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """没有 CAM++ 也得有人物表：标签从转写来，名字等 mapping——宁可空名不空表。"""
+    context = _context(memory_db, tmp_path, SimpleNamespace())
+    project_id = _project(memory_db, tmp_path, {1: [("角色A", "你好。"), ("角色B", "滚。")]})
+    result = flow.rebuild(context, project_id)
+    assert result["failed"] == [1]
+    assert result["characters"] == 1
+    episode_id = str(episodes_repo.list_by_project(memory_db, project_id)[0]["id"])
+    chars = json.loads(analysis_repo.get(memory_db, episode_id)["characters"])
+    by_label = {entry["label"]: entry for entry in chars}
+    assert set(by_label) == {"角色A", "角色B"}
+    assert by_label["角色A"]["name"] is None
+    assert by_label["角色A"]["segments"] == 1
+
+
+def test_rebuild_characters_prefer_manual_bare_names(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """人工裸标签键的名字在人物表里生效——与 apply_speaker_mapping 同口径。"""
+    context = _context(memory_db, tmp_path, _FakeTranscriber({}))
+    project_id = _project(memory_db, tmp_path, {1: [("角色A", "我叫石头。")]})
+    projects_repo.update_settings(
+        memory_db,
+        project_id,
+        {"speaker.mapping": json.dumps({"角色A": "人工定的名字"}, ensure_ascii=False)},
+    )
+    flow.rebuild(context, project_id)
+    episode_id = str(episodes_repo.list_by_project(memory_db, project_id)[0]["id"])
+    chars = json.loads(analysis_repo.get(memory_db, episode_id)["characters"])
+    assert chars[0]["name"] == "人工定的名字"
 
 
 def test_rebuild_rpc_refuses_while_analysis_runs(

@@ -118,3 +118,35 @@ def test_reupsert_without_visual_track_preserves_previous(memory_db: sqlite3.Con
     assert row is not None
     assert json.loads(str(row["visual_track"])) == {"contact_sheet": "/d/e1.png"}
 
+
+
+def test_set_characters_roundtrip(memory_db: sqlite3.Connection) -> None:
+    """characters 列：speaker 重建作业的落库通道，get() 原样取回。"""
+    episode_id = _seed_episode(memory_db)
+    _upsert(memory_db, episode_id)
+    assert repo.set_characters(
+        memory_db,
+        episode_id,
+        json.dumps([{"label": "角色A", "name": None}], ensure_ascii=False),
+    )
+    record = repo.get(memory_db, episode_id)
+    assert json.loads(record["characters"]) == [{"label": "角色A", "name": None}]
+
+
+def test_upsert_keeps_characters_and_set_characters_keeps_asr(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """两列互不覆盖：分析 upsert 不许盖人物表，人物表落库不许碰转写。
+
+    分析 upsert 没有 characters 参数（识别依赖全剧对齐，单集完成时还没有
+    mapping），重跑分析后人物表必须原样保留。
+    """
+    episode_id = _seed_episode(memory_db)
+    _upsert(memory_db, episode_id)
+    repo.set_characters(memory_db, episode_id, json.dumps([{"label": "角色A"}]))
+    _upsert(memory_db, episode_id)
+    assert json.loads(repo.get(memory_db, episode_id)["characters"]) == [{"label": "角色A"}]
+    repo.set_characters(memory_db, episode_id, json.dumps([{"label": "角色B"}]))
+    record = repo.get(memory_db, episode_id)
+    assert json.loads(record["characters"]) == [{"label": "角色B"}]
+    assert record["asr_segments"] == "[]"
