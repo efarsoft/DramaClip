@@ -36,6 +36,10 @@ WRITE_OR_HEAVY = frozenset(
         "analysis.update_asr",
         "analysis.speaker_mapping",
         "analysis.rebuild_speakers",
+        # 剧集档案读的是全项目每集转写的 JSON 并逐集算哈希（43 集量级），不是小查询；
+        # 重算还要写 story_bibles。两者都留在工作池，别让它们挤掉只读小池的 3 个工人。
+        "analysis.story_bible",
+        "analysis.rebuild_story_bible",
         "analysis.resync_semantic",
         # 精修：抽音频（ffmpeg 子进程）+ 跑第二通道模型，几十秒级，工作池。
         "analysis.refine_episode",

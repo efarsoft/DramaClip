@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { analysisApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
+import { StoryBibleBlock } from './StoryBibleBlock';
 import { useRebuildSpeakers } from './useRebuildSpeakers';
 
 /** 行样式（与热词条同款 meta 字号）。 */
@@ -221,7 +222,9 @@ export function SpeakerMappingCard({
         {rebuild.message && (
           <span style={{ ...META, color: tokens.textSecondary }}>{rebuild.message}</span>
         )}
+        <StoryBibleBlock projectId={projectId} />
       </div>
     </Card>
   );
 }
+

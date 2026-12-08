@@ -1,0 +1,230 @@
+"""剧集档案 StoryBible：从已有分析产出一份可核验的骨架，不让模型起名。
+
+设计取舍（2026-12-08 业主裁决「具体的你规划和实施吧」后的定为）：
+
+- **名字只来自人**。声纹聚簇的标签（角色A/B）跨集不是同一个人——`casting.py` 已写明同一
+  标签会混进几个人的台词，所以默认按「集号+标签」分人；只有人工映射（`speaker.mapping`）
+  把两集标成同一个名字时才合并。没映射就降级成代称，不猜职业、不猜关系。
+- **每句话都是原句**。角色的 `evidence` 直接取 ASR 的 text，`first_seen` 取该标签第一次
+  开口的真实秒数；编造的具体感（「沈修远买凶」那一类）在这里没有入口。
+- **爆点落在真时间轴上**。`climax_at` 取该集 `highlights` 最高分的 start，没有高光就退到
+  `conflict_scores` 最高分的场景中点；两者都没有就不给（null），不拿时长比例糊一个。
+- **不编 logline / throughline / 关系**。这三个要概括和判断，骨架层留 null，等有 LLM 的
+  一层去填，并在填的时候自己承担引用责任。
+- **episodes.summary 是台词摘录不是摘要**，`summary_kind="quotes"` 显式标出来，下游要显示
+  时不会把「原句」当「概括」用。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+#: 档案版本：骨架层（非 LLM）。换生成方式必须换这个串，缓存与「已过期」判断都认它。
+STORY_BIBLE_MODEL = "skeleton-v1"
+
+#: 每集最多保留的爆点候选数（只用于让下游看到备选，第一个才是 climax_at）。
+_MAX_CLIMAX_ALT = 3
+#: 每个角色最多留几条原句证据。
+_MAX_EVIDENCE = 3
+#: 摘录单句截断长度：长句进档案只为了让下游认出「谁在说什么」。
+_QUOTE_LIMIT = 40
+#: 一句话都没说的标签不立角色（纯度极低的簇会落在这里）。
+_MIN_SPEAK_SECONDS = 1.0
+
+
+def _parse(value: Any) -> list[dict[str, Any]]:
+    """JSON 列 → 列表；坏数据一律空表（档案缺一块，好过带脏数据往下走）。"""
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
+    if not value:
+        return []
+    try:
+        parsed = json.loads(str(value))
+    except (TypeError, ValueError):
+        return []
+    return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
+
+
+def _lines_of(record: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """一集的分析 → 带说话人、时间、原句的台词行（丢掉缺字段的）。"""
+    if not record:
+        return []
+    out: list[dict[str, Any]] = []
+    for item in _parse(record.get("asr_segments")):
+        try:
+            start = float(item["start"])
+            end = float(item["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text or end <= start:
+            continue
+        speaker = str(item.get("speaker") or "").strip() or "未标注"
+        out.append({"start": start, "end": end, "text": text, "speaker": speaker})
+    out.sort(key=lambda line: line["start"])
+    return out
+
+
+def _named(speaker: str, episode_number: int, mapping: dict[str, str]) -> str | None:
+    """人工映射：先查带集号键，再回落裸标签（与 `apply_speaker_mapping` 同一口径）。"""
+    return mapping.get(f"{episode_number}|{speaker}") or mapping.get(speaker)
+
+
+def _climax(record: dict[str, Any] | None) -> tuple[float | None, list[float]]:
+    """该集的爆点秒数：高光最高分 > 冲突分最高场景中点 > 无。"""
+    highlights = sorted(
+        (
+            item
+            for item in _parse((record or {}).get("highlights"))
+            if isinstance(item.get("start"), (int, float))
+        ),
+        key=lambda item: -float(item.get("score") or 0),
+    )
+    if highlights:
+        alts = [round(float(item["start"]), 3) for item in highlights[:_MAX_CLIMAX_ALT]]
+        return alts[0], alts
+    scenes = [
+        item
+        for item in _parse((record or {}).get("conflict_scores"))
+        if isinstance(item.get("start"), (int, float)) and isinstance(item.get("end"), (int, float))
+    ]
+    if not scenes:
+        return None, []
+    best = max(scenes, key=lambda item: float(item.get("score") or 0))
+    middle = (float(best["start"]) + float(best["end"])) / 2
+    return round(middle, 3), []
+
+
+def _cast(lines: list[dict[str, Any]]) -> list[str]:
+    """本集说话人，按开口秒数降序（说话多的人通常是这一集的主角）。"""
+    seconds: dict[str, float] = {}
+    for line in lines:
+        seconds[line["speaker"]] = seconds.get(line["speaker"], 0.0) + (
+            line["end"] - line["start"]
+        )
+    ranked = sorted(seconds.items(), key=lambda kv: -kv[1])
+    return [name for name, value in ranked if value >= _MIN_SPEAK_SECONDS]
+
+
+def _episode_entry(
+    number: int, lines: list[dict[str, Any]], record: dict[str, Any] | None
+) -> dict[str, Any]:
+    climax, alts = _climax(record)
+    quote = "" if not lines else lines[0]["text"][:_QUOTE_LIMIT]
+    head = f"{len(lines)} 句台词，{len(_cast(lines))} 个说话人"
+    return {
+        "no": number,
+        "summary": head + (f"；开头：「{quote}」" if quote else ""),
+        "summary_kind": "quotes",
+        "cast": _cast(lines),
+        "climax_at": climax,
+        "climax_alts": alts,
+        "line_count": len(lines),
+    }
+
+
+def _characters(
+    per_episode: list[tuple[int, list[dict[str, Any]]]], mapping: dict[str, str]
+) -> list[dict[str, Any]]:
+    """按「映射名」或「集号+标签」分人；只收真开过口的。"""
+    bucket: dict[str, dict[str, Any]] = {}
+    for number, lines in per_episode:
+        for line in lines:
+            name = _named(line["speaker"], number, mapping)
+            key = f"name:{name}" if name else f"label:{number}:{line['speaker']}"
+            entry = bucket.setdefault(
+                key,
+                {
+                    "canonical": name or f"{line['speaker']}（第{number}集）",
+                    "named": bool(name),
+                    "labels": [],
+                    "episodes": [],
+                    "seconds": 0.0,
+                    "first_seen": None,
+                    "evidence": [],
+                },
+            )
+            if line["speaker"] not in entry["labels"]:
+                entry["labels"].append(line["speaker"])
+            if number not in entry["episodes"]:
+                entry["episodes"].append(number)
+            entry["seconds"] += line["end"] - line["start"]
+            seen = f"第{number}集 {line['start']:.1f}s"
+            if entry["first_seen"] is None:
+                entry["first_seen"] = seen
+            if len(entry["evidence"]) < _MAX_EVIDENCE and line["text"] not in entry["evidence"]:
+                entry["evidence"].append(line["text"])
+    out = []
+    for entry in bucket.values():
+        if entry["seconds"] < _MIN_SPEAK_SECONDS:
+            continue
+        entry["seconds"] = round(entry["seconds"], 2)
+        entry["episodes"].sort()
+        out.append(entry)
+    out.sort(key=lambda item: -item["seconds"])
+    return out
+
+
+def build(
+    *,
+    title: str,
+    episodes: list[dict[str, Any]],
+    analyses: dict[str, dict[str, Any]],
+    mapping: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """组装档案。`episodes` 要带 id 与 episode_number；`analyses` 以 episode id 为键。"""
+    pairs = mapping or {}
+    per_episode: list[tuple[int, list[dict[str, Any]]]] = []
+    entries: list[dict[str, Any]] = []
+    for episode in sorted(episodes, key=lambda ep: int(ep.get("episode_number") or 0)):
+        number = int(episode.get("episode_number") or 0)
+        record = analyses.get(str(episode.get("id")))
+        lines = _lines_of(record)
+        per_episode.append((number, lines))
+        if lines or record:
+            entries.append(_episode_entry(number, lines, record))
+    characters = _characters(per_episode, pairs)
+    return {
+        "title": title,
+        "logline": None,
+        "characters": characters,
+        "episodes": entries,
+        "throughline": None,
+        "model": STORY_BIBLE_MODEL,
+        "analyzed_episodes": len(entries),
+        "total_episodes": len(episodes),
+    }
+
+
+def fingerprint(
+    *,
+    title: str,
+    episodes: list[dict[str, Any]],
+    analyses: dict[str, dict[str, Any]],
+    mapping: dict[str, str] | None = None,
+) -> str:
+    """参与生成的分析快照哈希：任何一集重分析、映射改动都会变。
+
+    只取「会让档案不一样」的量（分析时间、台词条数与末句时间、爆点与冲突的场景数），
+    不取整份 JSON——否则字幕样式之类的无关字段一动，全项目档案集体过期。
+    """
+    parts = ["v1", title, json.dumps(sorted((mapping or {}).items()), ensure_ascii=False)]
+    for episode in sorted(episodes, key=lambda ep: int(ep.get("episode_number") or 0)):
+        record = analyses.get(str(episode.get("id"))) or {}
+        lines = _lines_of(record)
+        parts.append(
+            "|".join(
+                [
+                    str(episode.get("id")),
+                    str(episode.get("episode_number")),
+                    str(record.get("analyzed_at") or ""),
+                    str(len(lines)),
+                    f"{lines[-1]['end']:.2f}" if lines else "",
+                    str(len(_parse(record.get("highlights")))),
+                    str(len(_parse(record.get("conflict_scores")))),
+                ]
+            )
+        )
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()

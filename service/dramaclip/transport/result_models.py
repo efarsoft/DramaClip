@@ -188,6 +188,16 @@ class SpeakerMappingResult(_WireModel):
     mapping: dict[str, str]
 
 
+class StoryBibleResult(_WireModel):
+    """剧集档案读出：没有档案也是合法结果（present=False），过期由 stale 说明。"""
+
+    present: bool
+    stale: bool | None = None
+    model: str | None = None
+    created_at: int | None = None
+    payload: dict[str, Any] | None = None
+
+
 class ModelInfo(_WireModel):
     model_id: str
     kind: str
@@ -455,6 +465,8 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "analysis.episode_detail": AnalysisEpisodeDetailResult,
     "analysis.export_transcripts": AnalysisExportTranscriptsResult,
     "analysis.speaker_mapping": SpeakerMappingResult,
+    "analysis.story_bible": StoryBibleResult,
+    "analysis.rebuild_story_bible": StoryBibleResult,
     "analysis.rebuild_speakers": JobAcceptedResult,
     "models.list": ModelsListResult,
     "models.download": JobAcceptedResult,

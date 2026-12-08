@@ -11,7 +11,8 @@ import type {
   ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
   ToolsTtsResult, ToolsUsageResult,
   TtsCleanReferenceResult, TtsPreviewResult, VerifyReport, WorkItem as WorksItem,
-  PublishData, PublishReport, SetCtaResult, StorageInfo, MigrationResult } from '@dramaclip/protocol';
+  PublishData, PublishReport, SetCtaResult, StorageInfo, MigrationResult,
+  StoryBibleResult } from '@dramaclip/protocol';
 
 function bridge(): DramaClipBridge {
   return window.dramaclip;
@@ -176,6 +177,12 @@ export const analysisApi = {
    *  分析作业收尾已自动增量跑；这个接口给「重建人物表」按钮和旧项目补跑用。 */
   rebuildSpeakers: (projectId: string): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('analysis.rebuild_speakers', { project_id: projectId }),
+  /** 剧集档案：读（无档案时 present=false）；stale 由服务端现算哈希判定。 */
+  storyBible: (projectId: string): Promise<StoryBibleResult> =>
+    rpc<StoryBibleResult>('analysis.story_bible', { project_id: projectId }),
+  /** 剧集档案：按当前分析快照重算（骨架层，零 LLM；名字只来自人物映射或标签）。 */
+  rebuildStoryBible: (projectId: string): Promise<StoryBibleResult> =>
+    rpc<StoryBibleResult>('analysis.rebuild_story_bible', { project_id: projectId }),
   resyncSemantic: (projectId: string, episodeId: string): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('analysis.resync_semantic', {
       project_id: projectId,

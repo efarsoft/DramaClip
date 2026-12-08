@@ -811,6 +811,51 @@ export interface ModelSource {
   readonly web_url: string;
 }
 
+export interface StoryBible {
+  readonly title: string;
+  /** 概括层（logline / throughline）留空：骨架层不许编，等会引用原文的那层去填。 */
+  readonly logline: string | null;
+  readonly throughline: string | null;
+  readonly model: string;
+  readonly analyzed_episodes: number;
+  readonly total_episodes: number;
+  readonly characters: readonly StoryCharacter[];
+  readonly episodes: readonly StoryEpisode[];
+}
+
+export interface StoryCharacter {
+  /** 人工映射的名字，或「角色A（第3集）」这种集级代称——没确认的人不许有名字。 */
+  readonly canonical: string;
+  readonly named: boolean;
+  readonly labels: readonly string[];
+  readonly episodes: readonly number[];
+  readonly seconds: number;
+  readonly first_seen: string | null;
+  /** ASR 原句，不是概括。 */
+  readonly evidence: readonly string[];
+}
+
+export interface StoryEpisode {
+  readonly no: number;
+  readonly summary: string;
+  /** 目前只有 quotes：summary 是台词摘录，不是概括。 */
+  readonly summary_kind: string;
+  readonly cast: readonly string[];
+  /** 该集爆点的真实秒数（高光最高分 > 冲突分最高场景中点 > null）。 */
+  readonly climax_at: number | null;
+  readonly climax_alts: readonly number[];
+  readonly line_count: number;
+}
+
+export interface StoryBibleResult {
+  readonly present: boolean;
+  /** null=还没建过；true=分析变过，档案里的人与爆点可能对不上现在的片子。 */
+  readonly stale: boolean | null;
+  readonly model?: string | null;
+  readonly created_at?: number | null;
+  readonly payload?: StoryBible | null;
+}
+
 export interface ModelInfo {
   /** 内置清单里的身份；清单外的目录只在 import_records 里出现，不占这一列。 */
   readonly model_id: string;
@@ -1239,6 +1284,8 @@ export const METHOD_NAMES = [
   'analysis.update_asr',
   'analysis.speaker_mapping',
   'analysis.rebuild_speakers',
+  'analysis.story_bible',
+  'analysis.rebuild_story_bible',
   'analysis.resync_semantic',
   'analysis.refine_episode',
   'analysis.start',

@@ -63,6 +63,7 @@ from dramaclip.engines.exporter import (
 from dramaclip.engines.narration.conversion import defects
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic import llm_budget
+from dramaclip.flows import story_bible_flow
 from dramaclip.infra import config
 from dramaclip.infra.clock import now_ms
 from dramaclip.infra.ffmpeg import (
@@ -145,6 +146,29 @@ def _submit_export(
     return job_id
 
 
+def _warn_if_bible_stale(
+    context: AppContext, project_id: str, seen: set[str]
+) -> None:
+    """剧集档案过期就在任务详情留痕（评审文档 Q2：下游不知道过期）。
+
+    不拦提交：过期说明「概括可能对不上现在的片子」，片子本身还能出；拦下来只会让人
+    为了出片去点一次重建，而重建也不该由出片强加。
+    """
+    if project_id in seen:
+        return
+    seen.add(project_id)
+    try:
+        state = story_bible_flow.status(context, project_id)
+    except Exception:  # noqa: BLE001 - 提示是增强不是义务，读不到不许挡出片
+        return
+    if state.get("present") and state.get("stale"):
+        context.notifier.log(
+            "warning",
+            "剧集档案已过期（分析更新过）：本条文案引用的人物与爆点可能对不上，"
+            "建议先在「人物表」重算档案再出片",
+        )
+
+
 def submit(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     """阶段4：把已规划好的方案排队渲染。规划与渲染就此分开。一条方案一个 export job；
     同一次调用里重复的 plan_id 只出一次片；坏的逐条拒绝并给理由，好的一起走。"""
@@ -184,11 +208,13 @@ def submit(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         raise RpcDomainError(_ERR_AIGC_CONFIG, _AIGC_MISSING_PRODUCER_MSG)
     accepted: list[dict[str, str]] = []
     rejected: list[dict[str, str]] = []
+    warned_bible: set[str] = set()
     for plan_id in plan_ids:
         plan_row = plans_repo.get(context.conn, plan_id)
         if plan_row is None:
             rejected.append({"plan_id": plan_id, "reason": f"编排方案不存在: {plan_id}"})
             continue
+        _warn_if_bible_stale(context, str(plan_row["project_id"]), warned_bible)
         try:
             plan_data = PlanData.model_validate(plan_row["plan_data"])
             _assert_renderable(plan_row, plan_data)

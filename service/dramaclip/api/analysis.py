@@ -22,7 +22,7 @@ from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures
 from dramaclip.engines.semantic import (
     pipeline as semantic_pipeline,  # noqa: F401 - 测试经 analysis_api.semantic_pipeline 打桩，引用面保留
 )
-from dramaclip.flows import speaker_identity_flow
+from dramaclip.flows import speaker_identity_flow, story_bible_flow
 from dramaclip.flows.analysis import (
     _analysis_semaphore,
     _run_analysis_gated,
@@ -81,6 +81,10 @@ def register(router: Router, context: AppContext) -> None:
     )
     router.register(
         "analysis.rebuild_speakers", lambda params: rebuild_speakers(context, params)
+    )
+    router.register("analysis.story_bible", lambda params: story_bible(context, params))
+    router.register(
+        "analysis.rebuild_story_bible", lambda params: rebuild_story_bible(context, params)
     )
     router.register("analysis.refine_episode", lambda params: refine_episode(context, params))
 
@@ -476,6 +480,30 @@ def speaker_mapping(context: AppContext, params: dict[str, Any]) -> dict[str, An
         },
     )
     return {"mapping": cleaned}
+
+
+def story_bible(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """读剧集档案（无则 `present=false`），并现场判过期。
+
+    过期由哈希现算，不由写入方声明：任何一集重分析或改人工映射，`stale` 立刻为真，
+    下游据此决定「还用不用这份人设」，而不是等出片后才发现称呼对不上。
+    """
+    project_id = str(params.get("project_id", ""))
+    if projects_repo.get(context.conn, project_id) is None:
+        raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, f"项目不存在: {project_id}")
+    return story_bible_flow.render_for_api(story_bible_flow.status(context, project_id))
+
+
+def rebuild_story_bible(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """按当前分析快照重算档案并落库（骨架层，零 LLM：名字只来自映射或标签）。"""
+    project_id = str(params.get("project_id", ""))
+    if projects_repo.get(context.conn, project_id) is None:
+        raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, f"项目不存在: {project_id}")
+    try:
+        record = story_bible_flow.rebuild(context, project_id)
+    except ValueError as exc:
+        raise RpcDomainError(_ERR_NO_ANALYSIS, str(exc)) from exc
+    return story_bible_flow.render_for_api({**record, "present": True})
 
 
 def rebuild_speakers(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:

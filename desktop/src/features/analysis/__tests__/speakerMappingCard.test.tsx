@@ -18,6 +18,9 @@ vi.mock('../../../services/client', () => ({
     speakerMapping,
     rebuildSpeakers: vi.fn(),
     status: vi.fn(),
+    // 档案块要读状态：本文件只关心人物行，档案一律"还没建"，不让它插话。
+    storyBible: vi.fn(() => Promise.resolve({ present: false, stale: null })),
+    rebuildStoryBible: vi.fn(() => Promise.resolve({ present: false, stale: null })),
   },
 }));
 

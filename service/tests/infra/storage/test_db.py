@@ -67,6 +67,7 @@ def test_migrate_idempotent() -> None:
             "031_speaker_clusters.sql",
             "032_speaker_cluster_purity.sql",
             "033_remove_subtitle_flow_plans.sql",
+            "034_story_bibles.sql",
         ]
         assert db.migrate(conn) == expected_migrations
         assert db.migrate(conn) == []  # 第二次全量跳过
