@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import difflib
-import hashlib
 import json
 import statistics
 import sys
@@ -30,6 +29,10 @@ from pathlib import Path
 from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT / "service") not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT / "service"))
+
+from tools.fixture_digest import fixture_digest  # noqa: E402
 
 # ── 指标一：CER（转写字错率）─────────────────────────────────────────────
 # 编辑距离 / 标注字数。中文按**字**计（不切词）：短剧转写评估的误差单位就是字，
@@ -260,7 +263,7 @@ def load_golden_set(fixtures_dir: Path) -> dict[str, Any]:
                 "self_aligned": False,
                 "real_model": True,
                 "sample_count": len(samples),
-                "fixture_sha256": hashlib.sha256(pack_path.read_bytes()).hexdigest(),
+                "fixture_sha256": fixture_digest(pack_path),
                 "annotation_method": pack.get("annotation_method", "unknown")
                 if isinstance(pack, dict)
                 else "unknown",

@@ -112,6 +112,19 @@
       "evidence": ["https://modelscope.cn/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch"],
       "notes": "ModelScope 官方元数据 license=Apache License 2.0。"
     },
+    "fun-asr-nano-gguf": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-07",
+      "evidence": [
+        "https://modelscope.cn/organization/FunAudioLLM",
+        "https://github.com/FunAudioLLM/Fun-ASR"
+      ],
+      "notes": "ModelScope FunAudioLLM 模型卡（Fun-ASR-Nano GGUF，2026.06.22）标注 Apache License 2.0。区分两件事：FunASR 工具包源码是 MIT，模型权重按各自模型卡授权；本条目只登记 GGUF 权重，按模型卡 Apache-2.0 分发，保留许可与版权声明。"
+    },
     "fsmn-vad": {
       "asset_type": "model",
       "license": "Apache-2.0",

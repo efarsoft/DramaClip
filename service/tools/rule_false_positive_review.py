@@ -7,15 +7,18 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
-from tools import rule_false_positive as rfp
-
 _ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from tools import rule_false_positive as rfp  # noqa: E402
+from tools.fixture_digest import fixture_digest  # noqa: E402
+
 _DEFAULT_FIXTURE = _ROOT / "review_fixtures" / "rule_false_positive_v1.json"
 _DEFAULT_LEDGER = _ROOT / "review_fixtures" / "rule_false_positive_review_v1.json"
 _DEFAULT_PACKET = _ROOT / "review_fixtures" / "rule_false_positive_review_packet_v1.md"
@@ -38,16 +41,12 @@ def _samples(path: Path) -> list[dict[str, Any]]:
     return [sample for sample in raw if isinstance(sample, dict)]
 
 
-def _hash(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def init_ledger(fixture_path: Path, ledger_path: Path) -> dict[str, Any]:
     """生成待签字 ledger；保留 fixture 哈希，签字后换样本会被 check 拒绝。"""
     samples = _samples(fixture_path)
     ledger = {
         "schema_version": "dramaclip.rule-false-positive-review.v1",
-        "fixture_sha256": _hash(fixture_path),
+        "fixture_sha256": fixture_digest(fixture_path),
         "threshold": rfp._MAX_FALSE_POSITIVE_RATE,  # noqa: SLF001 - 同一阈值真相源
         "reviewer": "",
         "reviewed_at": "",
@@ -75,7 +74,7 @@ def render_packet(fixture_path: Path, packet_path: Path) -> dict[str, Any]:
         "# R5-7 硬规则人工抽检包",
         "",
         f"- 样本数：{len(samples)}",
-        f"- 夹具 SHA-256：`{_hash(fixture_path)}`",
+        f"- 夹具 SHA-256：`{fixture_digest(fixture_path)}`",
         f"- 自动回放：{automatic.get('false_positives', 0)}/{len(samples)} 条 hard 误伤",
         "- 决策填写：`accept` / `false_positive` / `needs_fix`；`pending` 不算签字。",
         "- `false_positive` 才计入误伤率；`needs_fix` 单独计数，不冒充误伤。",
@@ -113,7 +112,7 @@ def check(fixture_path: Path, ledger_path: Path) -> dict[str, Any]:
     if fixture is None or ledger is None or not fixture_samples:
         return {"status": "unknown", "message": "夹具或签字账缺失/损坏"}
     expected_hash = str(ledger.get("fixture_sha256") or "")
-    actual_hash = _hash(fixture_path)
+    actual_hash = fixture_digest(fixture_path)
     if expected_hash != actual_hash:
         return {
             "status": "fail",

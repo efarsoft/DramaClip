@@ -7,13 +7,15 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
-from dramaclip.engines.narration.copy_audit import review_copy
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from dramaclip.engines.narration.copy_audit import review_copy  # noqa: E402
+from tools.fixture_digest import fixture_digest  # noqa: E402
 
 _ROOT = Path(__file__).resolve().parents[1]
 _DEFAULT_FIXTURE = _ROOT / "review_fixtures" / "rule_false_positive_v1.json"
@@ -77,7 +79,7 @@ def evaluate(path: Path) -> dict[str, Any]:
         "false_positives": false_positives,
         "false_positive_rate": rate,
         "threshold": _MAX_FALSE_POSITIVE_RATE,
-        "fixture_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "fixture_sha256": fixture_digest(path),
         "findings": findings,
         "evidence": {
             "kind": "frozen_accepted_plans",

@@ -1,0 +1,485 @@
+<title>实际推剧账号与脚本拆解｜28 个样本、11 条逐条分析</title>
+<callout emoji="💡" background-color="light-blue" border-color="blue">
+<p><b>核心发现：</b>真正在推剧的账号，不靠讲道理，靠“3 秒给结果、30 秒给不公、60 秒给反击、结尾留证据”。教程号教流程，推剧号卖的是“下一集还想看”。</p>
+<ul>
+<li><b>五种形态：</b>单集强钩子、连续剧卡点、合集纯享、盘点推荐、剧场分发；前三种最值得先拆。</li>
+<li><b>脚本共性：</b>先给最大冲突或结果，再补人物关系；每 20–30 秒加一个新事实；结尾停在证据、身份或选择上。</li>
+<li><b>对 DramaClip：</b>高光不是画面高光，是“冲突句、证据句、反转句”；产品要能识别这三类句子，而不是只切热闹片段。</li>
+</ul>
+</callout>
+<p>这份清单来自 2026 年 12 月 2 日抖音公开搜索：8 组关键词、每组前 15 条视频，筛掉教程、教学、收学员、授权、投流类内容，只留实际发推剧作品的账号。28 个账号按内容形态分组；其中 11 条作品做了 ASR 逐条拆解，其余只依据标题和页面可见信息，不冒充逐字稿。</p>
+<h2>一、28 个账号样本</h2>
+<p>账号名可点进主页，代表作品可点开视频。点赞数是页面显示，只用于判断内容热度，不代表账号全部作品水平；部分作品标题只带话题，表格用内容概括标注。</p>
+<h3>（一）解说号：把一部剧讲成一条完整因果链</h3>
+<table>
+<colgroup><col width="105"/><col width="275"/><col width="65"/><col width="275"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>账号</p></th><th background-color="light-gray"><p>代表作品</p></th><th background-color="light-gray"><p>点赞</p></th><th background-color="light-gray"><p>可复用点</p></th></tr></thead>
+<tbody>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAATcxTyxtBm10vpFr0qDAyajUCSbuwjDMEO_w0o2GdKNI"><b>不知名的解说家</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7713767741144026431">8 分半完整解说｜热门短剧推荐</a></p></td>
+<td><p>3.4万</p></td>
+<td><p>长解说不靠快剪，靠一部剧的完整因果链留人。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAA9yJ0QoqtPXl6OWtj3f3zhSJ9n-C_Aak7l0foGRJT9wA"><b>静儿说剧</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7698729201364706041">小女孩总翻垃圾桶捡鸡叉骨，老板的一次善举改变了她一生</a></p></td>
+<td><p>3.3万</p></td>
+<td><p>善意、惨剧、夺产三段递进，每 30 秒加一个事实。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAmZ8PZOVqostDhm0xEgUpFXP1J-wCICzLM6g6Ka3J_hYWsEYOjflxTPPX7ipEjv-8"><b>球球影探</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7706842655524359464">亲哥把弟弟推去喂虎，谁知小伙坠崖反倒开启逆袭</a></p></td>
+<td><p>9.1万</p></td>
+<td><p>一个视觉符号撑起高概念，开头就把最大反差抛出。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAfnBNINaiNvKS-myv951KwCuOD9fwnvgI4BQ33eb0-_NY_eJeKsAepullUol1lOHk"><b>暮色解说</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7611950591962533146">儿媳因公公不分房给她，竟停了他的续命套餐</a></p></td>
+<td><p>2.3万</p></td>
+<td><p>极端不公加极端反制，前 5 秒给全片最大动作。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAANRwt_b8Jdv_9N9jghtTlbh1g03YiTz23kN6YytVW2zY"><b>可乐哥</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7700661055080418595">太阳胎记认亲（2:35 完整解说）</a></p></td>
+<td><p>1.4万</p></td>
+<td><p>胎记、试探、DNA、救子，四步证据链推进。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAA8ujgN-MoVvnZ4YPXtBaMt2enJ6InMaMoDtpcYcE9JaTmYs5WIuCaLuerNzOT6drA"><b>香姐影视</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7666666221648145593">小乞丐替嫁，竟意外查出夫君身中剧毒</a></p></td>
+<td><p>3897</p></td>
+<td><p>替嫁、神医、毒杀，类型叠加但主线始终是报恩。</p></td>
+</tr>
+</tbody></table>
+<h3>（二）盘点与推荐号：卖的是选剧服务</h3>
+<table>
+<colgroup><col width="105"/><col width="275"/><col width="65"/><col width="275"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>账号</p></th><th background-color="light-gray"><p>代表作品</p></th><th background-color="light-gray"><p>点赞</p></th><th background-color="light-gray"><p>可复用点</p></th></tr></thead>
+<tbody>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAC54gOeuohH2AcQeEwbljXowlQHuaJDJ1o5dq6-9fQJH1Rnx0pwN-EC-oNb8Mb67Q"><b>陈荔枝儿</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7713923863209707072">11月短剧总结，15部必看的爆款高质量精选短剧</a></p></td>
+<td><p>1.0万</p></td>
+<td><p>15 部按类型和人群分组，一部一句评价，强主观安利。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAvj0OqBqms37vcnC7UFMVAWUoLpmSAMXI8AbhZW6RciSKEEDScKB9AIRZrJiTyqYb"><b>猫咪陪你追剧</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7713949076324125961">热门短剧推荐（9:55 长解说）</a></p></td>
+<td><p>1729</p></td>
+<td><p>靠长时长和沉浸感替代强剪辑，适合睡前场景。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAA5z590vFtOtXlTldUi_NmLIXg3CYpGMXNoYdFEslHUB-t2WboYmn3aK_3gaj70zq6"><b>甜玺</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7713952252343356726">2026年漫剧年度盘点谁才是你心中的第一名</a></p></td>
+<td><p>3395</p></td>
+<td><p>排名加争议点，评论区自然吵起来。</p></td>
+</tr>
+</tbody></table>
+<h3>（三）单集与剧场号：一集一个钩子，连续更新</h3>
+<table>
+<colgroup><col width="105"/><col width="275"/><col width="65"/><col width="275"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>账号</p></th><th background-color="light-gray"><p>代表作品</p></th><th background-color="light-gray"><p>点赞</p></th><th background-color="light-gray"><p>可复用点</p></th></tr></thead>
+<tbody>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAj1L2uwxbZBdQG0uo-GDL_1QE5lIDkbdUNsSodks0P3Oce0aQshhd64SyCRvKKeVC"><b>无恙</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7713365993049438336">第2集｜这个多少钱啊？</a></p></td>
+<td><p>7.6万</p></td>
+<td><p>90 秒单场景，父女错认加疾病信息差。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAA-kL-wbJJTuQYq6eyyrOov1IXoCBoMLq9qy1o7VDg4e_GT1d2nt48sVsg1RmhMMCE"><b>州州短剧</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7712753669392928019">同学会前女友让我当司机</a></p></td>
+<td><p>2499</p></td>
+<td><p>同学会打脸，旧账加隐藏身份，20 秒一次羞辱。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAto78aZrRVZvODc-rxtxeokCPDPlTxc70vGoLb2Y4Pbtv0EQgssXe7Jr_fqInxheV"><b>晶派追剧</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7713924380601879817">原来她暗恋七年，留在这座城只为能多见他一面</a></p></td>
+<td><p>2008</p></td>
+<td><p>9 分钟长剧，暗恋加临场换人，靠慢热情绪。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAxHca8XueZPwNVgMxwMQQ9dgeuVsWGPavbMHiejlNuNXXRK0nnx52th2Mmdfmqobe"><b>德馨剧场</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7712888438214642954">［高质量短剧］火爆现言总裁完结短剧，不近女色的白切黑追妻之路，超级甜！</a></p></td>
+<td><p>23</p></td>
+<td><p>替身女友把恋爱当项目，数字目标制造爽点。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAPb7Q9u5TzujC8fNzfz0XIi9pMJlPo13nkcU7LwEZc3ow65z513dXlYKv9qZsgBG8"><b>小追剧场</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7712288164576054569">保姆拿雇主豪宅给儿子当婚房，正主一进门全露馅了</a></p></td>
+<td><p>2076</p></td>
+<td><p>身份错位加正主上门，单一场景完成审判。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAACHMeDWllnjGmJnDB1YGQyBiePsm6uDf7KI_utFsxFBd5-iy0ju-NoNHUv8zaVhKl"><b>昭锋微剧场</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7714147795950734634">借口带娃却在酒店私会，派出所调监控丈夫丑态彻底暴露</a></p></td>
+<td><p>280</p></td>
+<td><p>家庭伦理加监控证据，制造侦查感。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAANq1Bg23yi0EFfdaSZE-ZkwQ8Wiivk1mdtOweNGSfTHGhZvhGDKfRgH0KIUwzqnJ9"><b>低调锋芒</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7714282469126664817">全桌都笑我是底层员工，李总却起身给……</a></p></td>
+<td><p>167</p></td>
+<td><p>底层员工被嘲到亮身份，标准打脸模型。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAzwpiMnu9r6_i36y_STAJ9FmJUwk4fXIckDJj3fSctbhxUTZ1Cvud05MBo0k2kcnB"><b>点众剧场</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7604775118933380392">江敛发现妻子出轨</a></p></td>
+<td><p>18.9万</p></td>
+<td><p>官方剧场，完整剧集加演员/IP，靠版权和稳定更新。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAB1iMH2BH5rh1QLZNUhxlYVft1raR4hyePa4KDMpbo-RIHrz7zMnWwHfEj2hkCuTL"><b>红果-热血剧场</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7603653784551623963">亲爸变养父</a></p></td>
+<td><p>1.3万</p></td>
+<td><p>平台剧场，完整剧加正版分发，适合看渠道差异。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAA1Zw5IEAIuJRfBN5Vq5WohQOynbz3w_70w5_xwAGBgis"><b>西瑶短剧</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7667014440600046863">一朝身登乾坤顶</a></p></td>
+<td><p>1.1万</p></td>
+<td><p>逆袭爽剧，标题直接给结果，封面给身份反差。</p></td>
+</tr>
+</tbody></table>
+<h3>（四）合集与长剧号：一次看爽，靠时长和集数</h3>
+<table>
+<colgroup><col width="105"/><col width="275"/><col width="65"/><col width="275"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>账号</p></th><th background-color="light-gray"><p>代表作品</p></th><th background-color="light-gray"><p>点赞</p></th><th background-color="light-gray"><p>可复用点</p></th></tr></thead>
+<tbody>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAbBnNhmSPeu-sWxVv9oIpLKwyU5LXq-ANmloQkxdhYOXVk4-q_g7xrNpPYtcoZ61Q"><b>晚风说剧</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7712659066220252470">《浮财照人心》（13:25 完整剧）</a></p></td>
+<td><p>4128</p></td>
+<td><p>805 秒长剧，靠证据链和冷静复仇，不是大吼大叫。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAY0lt_G1ZYit6HKBZ-tqKzWAmMgf_5zkI_LgOUCHm0mSO3Nx45TGvga_EAL6spB94"><b>西瓜逆袭剧场</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7712664383431740713">离婚那天我认回了亲生父亲</a></p></td>
+<td><p>3775</p></td>
+<td><p>认亲加打脸双线，每次公开场合给一次身份压制。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAyEEX0uBJaVx4FD0lCxSNQPyBXd7Fp38nfHznvjB6LC4"><b>呼哈短剧</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7660208346766658831">第二十集 老板想离婚，安排司机余风接近其妻，余风借机走向人生巅峰</a></p></td>
+<td><p>2.6万</p></td>
+<td><p>分集连续，司机逆袭，靠集数钩子。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAATq1c6NCnrGpfsU8idKugm0-dYtkN167Er1ZRjmpspOqNRDb8T-KWHhTszxoV_OiA"><b>情境剧场</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7643671653838261547">功劳被夺还遭年龄歧视，转身离去拿捏公司命脉</a></p></td>
+<td><p>6411</p></td>
+<td><p>职场不公加身份反转，强共鸣。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAbrqewb_Iw5JjxIy-DTq_mr2QVKWRBJy4JQFOWLMvONYUSQjEbcl0FXoXR2R3CeX3"><b>甜蜜看剧</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7714197772114693418">#短剧推荐#满级食神在都市</a></p></td>
+<td><p>1.0万</p></td>
+<td><p>同一剧多集切片，靠剧名和连续更新。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAv5DPYfmaFOVhDBLDGfzQWjJR18yP_Rv-pQyZpGnA_tp-iC54CwL8Aq2Xgc9F4-WR"><b>九九剧社</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7711305688047308075">男友带我看的婚房竟是我的房</a></p></td>
+<td><p>1447</p></td>
+<td><p>1 分 18 竖屏切片，靠单一场景冲突。</p></td>
+</tr>
+</tbody></table>
+<h3>（五）漫剧与系列号：视觉风格先行</h3>
+<table>
+<colgroup><col width="105"/><col width="275"/><col width="65"/><col width="275"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>账号</p></th><th background-color="light-gray"><p>代表作品</p></th><th background-color="light-gray"><p>点赞</p></th><th background-color="light-gray"><p>可复用点</p></th></tr></thead>
+<tbody>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAfyUi_tSQWI4WTA8ceAD14dPAHQlqO5L0bka-nQ0NHrIq3I3lbxc7tGhL4k_6uear"><b>汐汐</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7714286413115026651">星时相许 纯享55min，老粉从45min开始</a></p></td>
+<td><p>9759</p></td>
+<td><p>55 分钟纯享，靠“一次看爽”和固定角色。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAPK9Q9H6yMMRXpu9aL8bbRzLaZxUdQBDd21q-N261WU9W5dVHE4a2IfiorLfnO3pa"><b>知心短剧</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7656363608665787663">#漫剧推荐</a></p></td>
+<td><p>7.9万</p></td>
+<td><p>漫剧推荐，靠选剧品味和视觉风格。</p></td>
+</tr>
+<tr>
+<td><p><a href="https://www.douyin.com/user/MS4wLjABAAAAW46OjUMWzKOn7bT3VCppvMxgEQJiEHGjgDfouzwjJeivE5UwvHYJYhkaag214vPM"><b>柚柚漫</b></a></p></td>
+<td><p><a href="https://www.douyin.com/video/7713788645848780086">青梅竹马的男友对我有重度依赖症N01-12，一次看过瘾</a></p></td>
+<td><p>6963</p></td>
+<td><p>12 集连更，靠“一次看过瘾”的合集结构。</p></td>
+</tr>
+</tbody></table>
+<h2>二、11 条脚本逐条拆解</h2>
+<p>下面按“开头—推进—升级—结尾”拆，不逐字复述全片。ASR 为机器转写，专有名词可能有误；结构判断按语义整理，引用台词只保留能说明方法的短句。</p>
+<h3>静儿说剧｜《小女孩总翻垃圾桶捡鸡叉骨》</h3>
+<p><b>数据：</b>3:51｜3.3万 赞｜<a href="https://www.douyin.com/video/7698729201364706041">打开作品</a></p>
+<ul>
+<li><b>开头：</b>先给结果：“一次伸手养出个真冠军”，再倒叙烤鸡店老板和小女孩。</li>
+<li><b>建立善意：</b>鸡叉骨→悄悄加鸡腿→女孩退回鸡腿→回赠番茄。用“不贪”证明她值得被帮。</li>
+<li><b>第一次升级：</b>冬天女孩失踪，赤脚跑 5 公里，递存折说“救救我”。揭示赌父、病姥。</li>
+<li><b>第二次升级：</b>姥姥肺癌晚期、托孤、去世；葬礼刚结束，亲父后妈回来抢房。</li>
+<li><b>结尾：</b>停在最愤怒的“房产证呢”，切“左下角观看全集”。</li>
+</ul>
+<p><b>可复用点：</b>情绪三段式：暖→惨→怒。每 30 秒加一个新事实，反派最后出场，CTA 放在情绪最高点。</p>
+<h3>暮色解说｜《儿媳因公公不分房给她，竟停了他的续命套餐》</h3>
+<p><b>数据：</b>4:16｜2.3万 赞｜<a href="https://www.douyin.com/video/7611950591962533146">打开作品</a></p>
+<ul>
+<li><b>开头：</b>“因为公公分家产不分给女人，下一秒取消 800 万救命钱”，一句话给完全片最大动作。</li>
+<li><b>建立不公：</b>年夜饭敬酒、宣布分房，其他儿媳都有，唯独三儿媳被一句“你工资高，不缺”带过。</li>
+<li><b>加压：</b>丈夫让她忍、嫂子嘲讽；她说出 832 万是卖掉父母唯一房产。</li>
+<li><b>反击：</b>医院拿出“唯一出资人/决策人”协议，终止治疗；公公吐血，家人威胁离婚。</li>
+<li><b>结尾：</b>她同意离婚，家门口一对多对峙，卡在下一步。</li>
+</ul>
+<p><b>可复用点：</b>先给最狠动作，再解释为什么。用钱、房、协议把家庭冲突变成可验证的账，反转不靠巧合。</p>
+<h3>可乐哥｜《太阳胎记认亲》</h3>
+<p><b>数据：</b>2:35｜1.4万 赞｜<a href="https://www.douyin.com/video/7700661055080418595">打开作品</a></p>
+<ul>
+<li><b>开头：</b>父亲给新生儿画太阳记号，颜料洗不掉；20 年后儿子戴手套隐藏。</li>
+<li><b>悬念：</b>父亲在境外矿场看到奴隶手背同款胎记，意识到“我有两个儿子”。</li>
+<li><b>试探：</b>假儿子回家探口风，父亲用“小时候打过你”设套，假儿子答错。</li>
+<li><b>证据：</b>父亲假装转股份，让司机做指纹和 DNA：假儿子 0%，矿场青年 99.99%。</li>
+<li><b>结尾：</b>“叫上兄弟带上家伙，炸矿区接亲儿子”，从认亲升级到救人。</li>
+</ul>
+<p><b>可复用点：</b>一个视觉母题贯穿全片；每次推理都有物证；结尾必须有一个行动，不只给结论。</p>
+<h3>香姐影视｜《小乞丐替嫁，竟意外查出夫君身中剧毒》</h3>
+<p><b>数据：</b>3:56｜3897 赞｜<a href="https://www.douyin.com/video/7666666221648145593">打开作品</a></p>
+<ul>
+<li><b>开头：</b>小乞丐偷馒头，新娘拍落又递糕，先让观众判断“她是好人”。</li>
+<li><b>误会：</b>小乞丐想救新娘逃婚，被打晕，醒来已成了替嫁新娘。</li>
+<li><b>宅斗：</b>病秧子新郎、宾客说“煞星”、老太太留下她；新郎醒来给她盘缠放她走。</li>
+<li><b>转类型：</b>她饿到破防吃八宝鸭，喜剧beat；随后把脉说“你不是病，是中毒”。</li>
+<li><b>结尾：</b>药是催命符，谁在下毒？切全集/下一集。</li>
+</ul>
+<p><b>可复用点：</b>每 20 秒换一个类型：善缘→替嫁→宅斗→喜剧→悬疑，但主线“报恩”不变。</p>
+<h3>德馨剧场｜《替身女友》</h3>
+<p><b>数据：</b>3:47｜23 赞｜<a href="https://www.douyin.com/video/7712888438214642954">打开作品</a></p>
+<ul>
+<li><b>开头：</b>“当了 5 年替身女友，现在该把男朋友还给我了”，白月光回国。</li>
+<li><b>反套路：</b>女主不哭，算“让位费”：10 万加 40 万等于 50 万；卖表卖西装。</li>
+<li><b>目标：</b>“离 3000 万退休目标只差最后 200 万”，反复出现的数字钩子。</li>
+<li><b>升级：</b>5 周年手镯被白月光截胡，她转手卖 180 万，裴总补 200 万，达标。</li>
+<li><b>结尾：</b>白月光要她的房间改画室，她仍礼貌，三天后离职；切“限时解锁全集”。</li>
+</ul>
+<p><b>可复用点：</b>把“被抛弃”改成“离职结算”。数字目标反复出现，既制造爽点，也制造喜剧。</p>
+<h3>无恙｜《第3集｜你万万想不到的结局》</h3>
+<p><b>数据：</b>1:30｜5562 赞｜<a href="https://www.douyin.com/video/7713612559128478050">打开作品</a></p>
+<ul>
+<li><b>开头：</b>父亲买肉给女儿做回锅肉，忘带钱；女主代付。</li>
+<li><b>关系误会：</b>父亲让她送菜回家、还 3000；她问“你是谁”，他把她认成女儿。</li>
+<li><b>反转：</b>家人出现：“爸他是谁”“别拿阿尔兹海默病当借口，你压根没病”“你就一个儿子，哪来的女儿”。</li>
+<li><b>结尾：</b>身份成谜，观众不知道谁在说谎。</li>
+</ul>
+<p><b>可复用点：</b>90 秒单场景，靠“他是谁/她是谁”双重错认。疾病不是卖点，是信息差。</p>
+<h3>晚风说剧｜《浮财照人心》</h3>
+<p><b>数据：</b>13:25｜4128 赞｜<a href="https://www.douyin.com/video/7712659066220252470">打开作品</a></p>
+<ul>
+<li><b>开头：</b>两双拖鞋：妻子的粉色拖鞋，43 码男式拖鞋。丈夫不踹门，改智能锁密码，去车里睡。</li>
+<li><b>证据链：</b>车牌、保安、窗帘、临时密码、指纹记录、停车费、岳母一句“我连密码都不知道”。</li>
+<li><b>对峙：</b>8 点开门，岳父母、物业在场；小三躲衣柜；妻子反咬“非法拘禁”，丈夫亮开锁记录。</li>
+<li><b>二次反转：</b>录音揭示妻子和小三计划离婚；小三妻子到场；一把备用钥匙暴露。</li>
+<li><b>结尾：</b>离婚、财产、诉讼，留结果。</li>
+</ul>
+<p><b>可复用点：</b>冷静复仇比大吼更适合长视频。每个道具都是证据，一场戏内完成审判。</p>
+<h3>州州短剧｜《同学会前女友让我当司机》</h3>
+<p><b>数据：</b>2:31｜2499 赞｜<a href="https://www.douyin.com/video/7712753669392928019">打开作品</a></p>
+<ul>
+<li><b>开头：</b>“听说你还在跑代驾，今晚给我开车，一晚几百”；“我们签 3000 万，你这种人一辈子见不到”。</li>
+<li><b>羞辱：</b>同学起哄、让他挪车、说不接单是摆架子。</li>
+<li><b>反击：</b>“以前挣钱不丢人，今天不接你的也不丢人。”</li>
+<li><b>旧账：</b>8600 借款/培训费，他拿出记录：“我总得把证据补上。”</li>
+<li><b>身份钩：</b>晴天资本创始人同名“周野”，结尾“同名不同命”，观众先懂。</li>
+</ul>
+<p><b>可复用点：</b>同学会是最省成本的打脸场。每 20 秒一次羞辱，最后用名字揭身份。</p>
+<h3>州州短剧｜《七周年旅行/三人游戏》</h3>
+<p><b>数据：</b>2:39｜2499 赞｜<a href="https://www.douyin.com/video/7712771956650691875">打开作品</a></p>
+<ul>
+<li><b>开头：</b>女主迟到，男友和闺蜜已经拍完情侣写真：“是他该谢你。”</li>
+<li><b>边界：</b>闺蜜刷她的卡买东西；回忆里餐厅、旅行都被“替”她去。</li>
+<li><b>爆发：</b>“可这一次，我介意了。7 周年旅行取消。这场 3 人游戏，我不奉陪了。”</li>
+<li><b>煤气灯：</b>“你不会介意吧”“回头单独陪你”“我跟小川什么关系你最清楚”。</li>
+<li><b>结尾：</b>女主内心独白，情绪悬置。</li>
+</ul>
+<p><b>可复用点：</b>三人行和边界感。用重复台词制造压迫，不用大反转也能留住。</p>
+<h3>西瓜逆袭剧场｜《离婚那天我认回了亲生父亲》</h3>
+<p><b>数据：</b>11:46｜3775 赞｜<a href="https://www.douyin.com/video/7712664383431740713">打开作品</a></p>
+<ul>
+<li><b>开头：</b>神秘人报信：“你走失 20 年的女儿在你公司上班，正被前夫和小三欺负。”</li>
+<li><b>认亲：</b>父亲冲去公司；儿子拦“她还不知道”；先解决眼前。</li>
+<li><b>打脸：</b>开除经理和小三，法务/监察查利益输送，公开给女儿撑腰。</li>
+<li><b>渐进：</b>不能直接认；赔偿卡“密码是你生日”；升职商务部经理；前夫和小三崩溃。</li>
+<li><b>结尾：</b>安排朋友做助理，反派找舅舅，父亲接她回家。</li>
+</ul>
+<p><b>可复用点：</b>认亲和打脸双线。每次公开场合给一次身份压制，延迟认亲保悬念。</p>
+<h3>陈荔枝儿｜《11月短剧总结，15部必看》</h3>
+<p><b>数据：</b>3:56｜1.0万 赞｜<a href="https://www.douyin.com/video/7713923863209707072">打开作品</a></p>
+<ul>
+<li><b>开头：</b>“11 月短剧总结，15 部必看”，时间、数量、筛选承诺一次给全。</li>
+<li><b>结构：</b>前 7 部 AI 漫剧，逐部“剧名+类型+一句评价+适合谁”；后 5 部真人剧；最后 5 部下饭/甜剧。</li>
+<li><b>语言：</b>“太顶了”“巨牛”“一股清流”“真的很冷”，强主观，像朋友安利。</li>
+<li><b>结尾：</b>“12 月见”，固定月度栏目。</li>
+</ul>
+<p><b>可复用点：</b>盘点号卖的是选剧服务。分类加人群标签，一部一句评价，固定栏目化。</p>
+<h2>三、五种账号的内容方案</h2>
+<ol>
+<li><b>单集强钩子号（1–3 分钟）。</b>一集只打一个极端事件：分房不公、替嫁中毒、同学会羞辱、离婚认父。开头先给结果或最大动作，30 秒内完成人物关系，60 秒给第一次反击，结尾停在“证据还没亮完”。适合抖音、视频号、小红书视频。</li>
+<li><b>连续剧卡点号（3–15 分钟一集）。</b>每集解决一个证据或身份问题，结尾卡在“认亲、揭穿、选择”。无恙、州州、呼哈都是这个模型。关键是每集有一个新事实，不能只靠上集回忆。</li>
+<li><b>合集纯享号（30–60 分钟）。</b>标题直接给时长、集数、纯享/无删减；前 10 秒给剧名、人物关系、最大看点；中段保留 3–5 个高光段落，但因果不能断。汐汐、甜蜜看剧、九九剧社分别对应 55 分钟、多集切片、1 分钟切片。</li>
+<li><b>盘点推荐号（3–10 分钟）。</b>按月/按类型/按人群做榜单；一部一句评价，必须回答“适合谁看”。陈荔枝儿的 15 部清单、甜玺的年度盘点，卖的都是选剧服务，不是剧情本身。</li>
+<li><b>剧场/版权号（完整剧集）。</b>点众、红果、呼哈这类账号靠完整剧、演员/IP、稳定更新和正版分发。内容上不追求单条爆点，追求“看完这一集还有下一集”。</li>
+</ol>
+<h2>四、四套可直接套用的脚本模板</h2>
+<h3>模板 A｜单集强钩子（示例节奏，时长由冲突弧决定）</h3>
+<ol>
+<li><b>0–3 秒：</b>“她为这个家垫了 800 万，分房时却没有她的名字。”先给结果，不介绍背景。</li>
+<li><b>3–10 秒：</b>补关系：谁付出、谁得利、谁装傻。用一句台词完成，不用旁白。</li>
+<li><b>10–30 秒：</b>加一次公开羞辱或证据被无视，让观众替主角憋屈。</li>
+<li><b>30–50 秒：</b>主角做一个极端但合理的动作：停治疗、撤资、亮身份、报警、取消婚礼。</li>
+<li><b>50–60 秒：</b>不解决问题，停在“还有一份证据没亮”或“下一集她会怎么选”。</li>
+</ol>
+<h3>模板 B｜连续剧追更（示例节奏，长度跟原集和故事走）</h3>
+<ol>
+<li><b>开头 5 秒：</b>上集结果一句带过，立刻给新冲突，不重复前情。</li>
+<li><b>前 1 分钟：</b>关系升级：从夫妻矛盾升级到家族、公司、身份；让对手先赢一次。</li>
+<li><b>中段 2 分钟：</b>主角收集一个物证：录音、指纹、转账、监控、胎记、钥匙。</li>
+<li><b>后 1 分钟：</b>公开场合亮证据，完成一次打脸；但留下一个更大的问题。</li>
+<li><b>结尾 10 秒：</b>下一集钩子：认亲、开除、离婚、救子、开庭，给明确动作。</li>
+</ol>
+<h3>模板 C｜合集纯享（示例节奏，长度由故事决定）</h3>
+<ol>
+<li><b>0–10 秒：</b>剧名＋集数＋时长＋最大看点：“60 分钟纯享，前 10 分钟就反转三次”。</li>
+<li><b>10–60 秒：</b>人物关系图用口播讲清：谁欠谁、谁骗谁、谁要抢什么。</li>
+<li><b>1–8 分钟：</b>保留 3–5 个高光段落，每段解决一个因果；过场用一句解说带过。</li>
+<li><b>8–10 分钟：</b>给结局或半季收束，留下下一季/下一部。</li>
+</ol>
+<h3>模板 D｜5 分钟月度盘点</h3>
+<ol>
+<li><b>0–5 秒：</b>“11 月 15 部必看，先收藏，不然月底找不到。”</li>
+<li><b>每部 15–20 秒：</b>剧名＋类型＋一句好看在哪＋适合谁；不要复述剧情。</li>
+<li><b>分组：</b>AI 漫剧、真人爽剧、下饭甜剧，每组 5 部，降低理解成本。</li>
+<li><b>结尾：</b>“你心中的第一名是谁？12 月继续盘。”把评论变成下一期选题。</li>
+</ol>
+<h2>五、对 DramaClip 的 5 个直接启发</h2>
+<ol>
+<li><b>重新定义“高光”。</b>这些脚本的高光不是画面最热闹，而是“冲突句、证据句、反转句”。高光提取要优先识别台词中的“凭什么”“证据在这”“你给我等着”，而不是只按画面变化切。</li>
+<li><b>做三种叙事任务，不是三个时长档。</b>同一部剧可以出拉新、追更、留存三版；产品只锁任务、素材范围和结尾类型，时长由素材和成片效果决定，不预设 60 秒/3 分钟/合集。</li>
+<li><b>把人物关系当第一资产。</b>所有高赞脚本都在前 30 秒讲清“谁欠谁、谁骗谁、谁抢谁”。产品里的角色、关系、动机，比场景和画风更决定完播。</li>
+<li><b>证据链可以模板化。</b>胎记、拖鞋、指纹、转账、监控、钥匙，都是“可拍出来的证据”。DramaClip 可以把“证据道具”做成脚本字段，规划时自动提醒埋点。</li>
+<li><b>账号矩阵按内容形态分。</b>品牌号讲产品，解说号讲剧，切片号做分发，盘点号做选剧；不要用一个账号同时讲产品、教程和剧情。</li>
+</ol>
+<h2>六、研究边界</h2>
+<ul>
+<li><b>样本边界：</b>28 个账号来自 8 组关键词的前 15 条结果，不是抖音全量；点赞和发布时间会继续变化。</li>
+<li><b>脚本边界：</b>11 条作品做了 ASR，其余 17 个账号只依据标题、话题和页面可见信息，不能当作逐字稿。</li>
+<li><b>内容边界：</b>部分视频因版权方设置无法解析；ASR 可能有错字、漏句，引用台词只保留方法相关的短句。</li>
+<li><b>合规边界：</b>这份文档只研究内容结构和表达方法，不提供授权、版权、搬运或投流建议；实际发布以平台规则和版权合同为准。</li>
+</ul>
+<p><b>下一步最值得做的：</b>把这 11 条拆解成“钩子句库、证据道具库、结尾卡点库”，再用 DramaClip 对同一部剧生成 3 个版本，做一轮完播和追更对比。不是继续收集更多账号，而是把已有样本变成可测试的模板。</p>
+<h2>七、三库：把 11 条样本变成可调用模板</h2>
+<callout emoji="🧰" background-color="light-blue" border-color="blue">
+<p><b>三库不是语录合集。</b></p>
+<ul>
+<li>每条都要有“句式骨架、适用条件、来源样本”，否则只是摘抄。</li>
+<li>每条都要能落到 DramaClip 的规划字段，不能只停留在文档。</li>
+<li>三库先各做最小版本：钩子 6 类、证据 7 族、结尾 5 类；够跑一轮测试即可。</li>
+</ul>
+</callout>
+<p>这一节只做一件事：把“看着有道理”的拆解，变成“下次写方案可以直接调用”的模板。来源都指回上一节的 11 条样本，方便随时回看原片。</p>
+<h3>（一）钩子句库：第一句只负责让人停下来</h3>
+<table>
+<colgroup><col width="90"/><col width="250"/><col width="180"/><col width="190"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>类型</p></th><th background-color="light-gray"><p>句式骨架</p></th><th background-color="light-gray"><p>适用条件</p></th><th background-color="light-gray"><p>来源样本</p></th></tr></thead>
+<tbody>
+<tr><td><p><b>结果前置</b></p></td><td><p>“她为这个家垫了 800 万，分房时却没有她的名字。”</p></td><td><p>付出与回报极端错位；先给结果，再补关系。</p></td><td><p>暮色解说</p></td></tr>
+<tr><td><p><b>最大动作前置</b></p></td><td><p>“因为 A，下一秒 B。”</p></td><td><p>全片有停药、撤资、报警、离婚这类极端动作。</p></td><td><p>暮色解说</p></td></tr>
+<tr><td><p><b>身份错认</b></p></td><td><p>“一个日常动作，牵出一句‘你是谁’。”</p></td><td><p>单场景、父女/夫妻/亲子错认，信息差足够大。</p></td><td><p>无恙</p></td></tr>
+<tr><td><p><b>公开羞辱</b></p></td><td><p>“听说你还在 X，今晚给我 Y。”</p></td><td><p>同学会、公司、饭局等等级场，有人群围观。</p></td><td><p>州州短剧</p></td></tr>
+<tr><td><p><b>视觉母题</b></p></td><td><p>“一个记号/物件，20 年后再次出现。”</p></td><td><p>胎记、手套、旧照片等高概念，画面能反复给特写。</p></td><td><p>可乐哥</p></td></tr>
+<tr><td><p><b>时间数量承诺</b></p></td><td><p>“X 月，N 部必看，先收藏。”</p></td><td><p>盘点、合集、月度栏目，卖的是选剧服务。</p></td><td><p>陈荔枝儿</p></td></tr>
+</tbody></table>
+<p><b>填空规则：</b></p>
+<ul>
+<li>第一句只放结果、动作或错认，不放片名、作者、时间背景。</li>
+<li>第二句补关系：谁付出、谁得利、谁装傻；30 秒内让观众知道“谁欠谁”。</li>
+<li>一条钩子只承诺一个最大问题；不要第一句同时塞身份、财产、疾病三个信息。</li>
+<li>禁用“今天给大家讲”“注意看这个男人叫小帅”这类模板开场，也不要用“家人们谁懂啊”代替事实。</li>
+</ul>
+<h3>（二）证据道具库：把情绪冲突变成可验证的账</h3>
+<table>
+<colgroup><col width="80"/><col width="210"/><col width="190"/><col width="230"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>道具族</p></th><th background-color="light-gray"><p>代表道具</p></th><th background-color="light-gray"><p>叙事功能</p></th><th background-color="light-gray"><p>埋点与兑现</p></th></tr></thead>
+<tbody>
+<tr><td><p><b>身份类</b></p></td><td><p>胎记、手套、旧照片、同名、生日密码</p></td><td><p>证明“他是谁”，制造认亲/替身/错认。</p></td><td><p>第一集给特写；第三集用 DNA、密码或旧照兑现。</p></td></tr>
+<tr><td><p><b>财产类</b></p></td><td><p>房产证、存折、协议、转账记录、发票</p></td><td><p>把家庭/职场冲突变成可算的账。</p></td><td><p>开头报数字；冲突点亮凭证；结尾结算归属。</p></td></tr>
+<tr><td><p><b>居住痕迹</b></p></td><td><p>拖鞋、窗帘、牙刷、衣柜、停车费</p></td><td><p>让观众先于角色发现“家里有别人”。</p></td><td><p>前 10 秒给异常物件；对峙时逐件解释。</p></td></tr>
+<tr><td><p><b>门禁监控</b></p></td><td><p>监控、开锁记录、指纹、临时密码、车牌</p></td><td><p>制造侦查感，提供无法抵赖的硬证据。</p></td><td><p>中段埋；公开场合亮；让反派先否认再被打脸。</p></td></tr>
+<tr><td><p><b>身体医疗</b></p></td><td><p>病历、DNA、毒药、药方、续命套餐</p></td><td><p>把“伤害”变成可验证事实。</p></td><td><p>关系建立后埋；病危、解毒、抢救时兑现。</p></td></tr>
+<tr><td><p><b>关系契约</b></p></td><td><p>结婚证、离婚协议、录音、聊天记录、情侣写真、备用钥匙</p></td><td><p>证明背叛、承诺或边界被侵犯。</p></td><td><p>日常物先出现；摊牌时亮；最后留一份没亮。</p></td></tr>
+<tr><td><p><b>时间目标</b></p></td><td><p>7 周年、5 年替身、20 年走失、3000 万目标</p></td><td><p>给角色一个可倒计时的目标，制造追更。</p></td><td><p>开头报数；中段反复；结尾结算或差一点。</p></td></tr>
+</tbody></table>
+<p><b>证据链规则：</b></p>
+<ul>
+<li>一件道具只解决一个矛盾；不要让一个物件同时证明身份、爱情和财产。</li>
+<li>标准节奏是“先出现一次，再被无视一次，最后亮出一次”；没有前两次，第三次不响。</li>
+<li>道具必须拍得出来：能在画面里看见、能被角色拿在手里、能给出特写；纯旁白说的证据不算。</li>
+<li>让角色念出关键数字、名字、日期；不要用旁白替观众总结“原来他早就有证据”。</li>
+<li>落到产品字段：`prop_id`、`first_seen`、`payoff`、`owner`、`target`、`status`（埋下/被抢/亮出/反杀）。</li>
+</ul>
+<h3>（三）结尾卡点库：最后 3 秒只做一件事</h3>
+<table>
+<colgroup><col width="110"/><col width="250"/><col width="210"/><col width="140"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>类型</p></th><th background-color="light-gray"><p>最后一句骨架</p></th><th background-color="light-gray"><p>停在什么</p></th><th background-color="light-gray"><p>来源样本</p></th></tr></thead>
+<tbody>
+<tr><td><p><b>证据未亮完</b></p></td><td><p>“还有一份证据，我没亮。”</p></td><td><p>观众知道主角还有牌，但不知道牌面。</p></td><td><p>静儿说剧</p></td></tr>
+<tr><td><p><b>身份未揭穿</b></p></td><td><p>“你到底是谁？” / “同名不同命。”</p></td><td><p>身份差最后一层窗户纸。</p></td><td><p>无恙、州州短剧</p></td></tr>
+<tr><td><p><b>选择未做</b></p></td><td><p>“这一次，我不奉陪了。”</p></td><td><p>主角刚做选择，后果还没演。</p></td><td><p>州州短剧、德馨剧场</p></td></tr>
+<tr><td><p><b>行动已启动</b></p></td><td><p>“叫上兄弟，带上家伙，去接人。”</p></td><td><p>行动开始，结果未知。</p></td><td><p>可乐哥、暮色解说</p></td></tr>
+<tr><td><p><b>下一集钩子</b></p></td><td><p>“谁在下毒？” / “12 月见。”</p></td><td><p>明确下一集的问题，或固定栏目约定。</p></td><td><p>香姐影视、陈荔枝儿</p></td></tr>
+</tbody></table>
+<p><b>收尾规则：</b></p>
+<ul>
+<li>不总结道理，不复述剧情，不说“这个故事告诉我们”。</li>
+<li>最后 3 秒只做一件事：亮新证据、揭新身份、做选择、启动行动、抛下一集问题。</li>
+<li>CTA 放在情绪最高点或悬念点之后；先让观众“想知道”，再让观众“去哪看”。</li>
+<li>长视频可以给阶段结果，但必须留一个未结算的代价；不要把所有账都算完。</li>
+</ul>
+<h3>（四）11 条样本到三库的映射</h3>
+<table>
+<colgroup><col width="120"/><col width="130"/><col width="230"/><col width="120"/><col width="200"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>样本</p></th><th background-color="light-gray"><p>钩子</p></th><th background-color="light-gray"><p>证据道具</p></th><th background-color="light-gray"><p>结尾</p></th><th background-color="light-gray"><p>一句话模板</p></th></tr></thead>
+<tbody>
+<tr><td><p>静儿说剧</p></td><td><p>结果前置（善意反差）</p></td><td><p>鸡叉骨、鸡腿、存折、房产证</p></td><td><p>证据未亮完</p></td><td><p>暖→惨→怒，反派最后出场。</p></td></tr>
+<tr><td><p>暮色解说</p></td><td><p>最大动作前置</p></td><td><p>800 万、分房、协议、病历</p></td><td><p>选择未做</p></td><td><p>先给最狠动作，再解释为什么。</p></td></tr>
+<tr><td><p>可乐哥</p></td><td><p>视觉母题</p></td><td><p>太阳胎记、手套、指纹、DNA、股份</p></td><td><p>行动已启动</p></td><td><p>一个记号贯穿，每次推理都有物证。</p></td></tr>
+<tr><td><p>香姐影视</p></td><td><p>善意误会</p></td><td><p>馒头、糕点、八宝鸭、毒药、药方</p></td><td><p>下一集钩子</p></td><td><p>每 20 秒换类型，主线不变。</p></td></tr>
+<tr><td><p>德馨剧场</p></td><td><p>关系错位 + 数字目标</p></td><td><p>手镯、表、西装、50 万/3000 万</p></td><td><p>选择未做</p></td><td><p>把“被抛弃”改成“离职结算”。</p></td></tr>
+<tr><td><p>无恙</p></td><td><p>身份错认</p></td><td><p>回锅肉、3000 块、阿尔兹海默</p></td><td><p>身份未揭穿</p></td><td><p>90 秒单场景，双重错认。</p></td></tr>
+<tr><td><p>晚风说剧</p></td><td><p>日常异常</p></td><td><p>拖鞋、密码、指纹、车牌、监控、钥匙</p></td><td><p>结果留白</p></td><td><p>冷静复仇，一场戏内完成审判。</p></td></tr>
+<tr><td><p>州州同学会</p></td><td><p>公开羞辱</p></td><td><p>代驾、3000 万合同、8600 记录、同名</p></td><td><p>身份未揭穿</p></td><td><p>每 20 秒一次羞辱，名字揭身份。</p></td></tr>
+<tr><td><p>州州七周年</p></td><td><p>边界侵犯</p></td><td><p>情侣写真、卡、旅行、7 周年</p></td><td><p>选择未做</p></td><td><p>重复台词制造压迫，不靠大反转。</p></td></tr>
+<tr><td><p>西瓜逆袭剧场</p></td><td><p>认亲 + 打脸</p></td><td><p>走失 20 年、生日密码、职位、法务</p></td><td><p>身份未揭穿</p></td><td><p>延迟认亲，每次公开场合给一次身份压制。</p></td></tr>
+<tr><td><p>陈荔枝儿</p></td><td><p>时间数量承诺</p></td><td><p>15 部片单、类型标签、人群标签</p></td><td><p>固定栏目</p></td><td><p>一部一句评价，回答“适合谁”。</p></td></tr>
+</tbody></table>
+<h2>八、一剧三版：三种叙事任务，不绑时长</h2>
+<callout emoji="🎯" background-color="light-orange" border-color="orange">
+<p><b>先定死的是任务，不是秒数。</b>同一部剧出三版，分别承担拉新、追更、留存；时长由素材和成片效果决定。出片后只显示实际时长，不拿 60 秒、3–5 分钟、合集当交付门槛。</p>
+</callout>
+<table>
+<colgroup><col width="90"/><col width="210"/><col width="180"/><col width="170"/><col width="190"/></colgroup>
+<thead><tr><th background-color="light-gray"><p>版本</p></th><th background-color="light-gray"><p>叙事任务</p></th><th background-color="light-gray"><p>素材范围</p></th><th background-color="light-gray"><p>结尾</p></th><th background-color="light-gray"><p>看什么</p></th></tr></thead>
+<tbody>
+<tr><td><p><b>A 拉新版</b></p></td><td><p>只打一个最强冲突：谁欠谁、欠多少。</p></td><td><p>单集或一段高光，够讲完一个冲突。</p></td><td><p>停在证据未亮完。</p></td><td><p>3 秒留存；观众是否一眼看懂谁欠谁。</p></td></tr>
+<tr><td><p><b>B 追更版</b></p></td><td><p>一集一个证据或身份升级，上一集结果一句带过。</p></td><td><p>按原集顺序，能接上下一集。</p></td><td><p>卡下一集的问题或行动。</p></td><td><p>完播；评论是否追问；下一集播放。</p></td></tr>
+<tr><td><p><b>C 留存版</b></p></td><td><p>多集因果完整，给阶段结果。</p></td><td><p>连续多集，能独立看懂。</p></td><td><p>收在阶段结果，留一个未结算的代价。</p></td><td><p>合集完播；主页访问；收藏与追更。</p></td></tr>
+</tbody></table>
+<p><b>DramaClip 配置：</b>复用现有模式，不新造引擎。拉新版走单集钩子/超短钩子，追更版走单集解说，留存版走合集长剧；三版共用同一素材、同一配音/字幕/封面风格。产品只锁“叙事任务、素材范围、结尾类型”，不锁秒数；标题只随任务变化，不做另一种标题党。</p>
+<p><b>三版怎么比：</b>不横向比完播率。任务不同、时长不同，横比没有意义。每版只看自己的任务有没有完成：拉新看 3 秒留存和关系是否讲清；追更看完播、评论追问和下一集播放；留存看合集完播、主页访问和收藏。</p>
+<p><b>推进方式：</b>不再把 72 小时 A/B 当发版门槛。三版先按任务口径上线，发布后用账号后台真实数据复盘；没有数据就写“待复盘”，不写“已验证”。</p>
+<p><b>记录字段：</b>版本、叙事任务、素材范围、钩子类型、证据道具、结尾类型、实际时长、3 秒留存、完播率、分享/播放、评论关键词、主页访问、下一集/合集播放、判定。</p>
+<h2>九、最小落地顺序</h2>
+<ol>
+<li><b>先定稿三库。</b>钩子 6 类、证据 7 族、结尾 5 类；每条带来源样本和句式骨架，不追求大而全。</li>
+<li><b>接进 DramaClip 规划层。</b>把三库做成项目级资产或提示词片段：`hook_library`、`evidence_library`、`ending_library`；选题和成稿时按剧型调用，不让模型自由发挥。</li>
+<li><b>做“一剧三版”的三种任务。</b>复用现有模式，不新造引擎；只锁叙事任务、素材范围、结尾类型，不锁秒数；出片后显示实际时长。</li>
+<li><b>用真实发布数据复盘。</b>同账号发三版，按各自任务看指标；不设 72 小时门槛，没数据就写“待复盘”，不写“已验证”。</li>
+<li><b>只留有效的 1–2 条模板。</b>输的版本不删，标注“不适合这部剧型”；三库随复盘结果迭代，不再继续收集新账号。</li>
+</ol>
+<p><b>验收口径：</b>三库每条都有来源样本和可填空骨架；同一部剧能出拉新、追更、留存三版，时长由素材决定；三版各自的任务指标能记录；没有数据时不把“未验证”写成“已验证”。做到这四件事，这一轮才算完成。</p>

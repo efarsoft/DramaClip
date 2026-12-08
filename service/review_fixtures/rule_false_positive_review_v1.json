@@ -1,6 +1,6 @@
 {
   "schema_version": "dramaclip.rule-false-positive-review.v1",
-  "fixture_sha256": "01fdaf7683455a34c192dab8f88ca0cc35d14379203c493f4bf254533f286b71",
+  "fixture_sha256": "afe1c1260e82ad5c8ebea46514cd80fdd43f11d830ad9c9316e172e8a0836a4c",
   "threshold": 0.05,
   "reviewer": "",
   "reviewed_at": "",

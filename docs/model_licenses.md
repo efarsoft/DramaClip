@@ -26,6 +26,7 @@
 | Kokoro-82M | Apache-2.0 | approved | [HF 模型卡](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) |
 | CosyVoice3-0.5B / CosyVoice-300M | Apache-2.0 | approved | [CosyVoice3 HF](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512)、[CosyVoice-300M HF](https://huggingface.co/FunAudioLLM/CosyVoice-300M) |
 | Paraformer-large | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch) |
+| Fun-ASR-Nano-GGUF | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/FunAudioLLM/Fun-ASR-Nano-GGUF)、[上游 Fun-ASR](https://github.com/QwenAudio/Fun-ASR) |
 | FSMN-VAD | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_fsmn_vad_zh-cn-16k-common-pytorch) |
 | CAM++ SV | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common) |
 | Qwen3-VL 2B / 4B / 8B GGUF | Apache-2.0 | approved | [2B ModelScope](https://modelscope.cn/models/Qwen/Qwen3-VL-2B-Instruct-GGUF)、[4B HF](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF)、[8B HF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) |
@@ -63,3 +64,4 @@
 
 - 2026-11-13：首核 IndexTTS-2.5 与 demucs，业主按当时非商用定位裁决。
 - 2026-12-05：全量复核现役本地模型与运行时资产，建立 JSON 机器台账与发布门；修正根许可缺失的过时说明。
+- 2026-12-07：补登记 Fun-ASR-Nano-GGUF 精修模型，上游 Fun-ASR 按 Apache-2.0 分发。

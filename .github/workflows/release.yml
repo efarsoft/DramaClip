@@ -18,6 +18,9 @@ jobs:
     needs: ci
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      # Windows runner 的管道默认 cp1252：许可门与人工签字门都打印带中文的 JSON，不设就崩在打印上
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
 

@@ -345,10 +345,14 @@
 
 ### R4-3 · P2-10 文档真值
 
-- [ ] 修正 `README.md` 模式数、主 ASR 路径、数据边界话术。
-- [ ] 修正 `docs/service/04-数据模型.md` 的 K 默认、migration 029、export-state invariants。
-- [ ] 修正文档中不存在的文件引用（`02-引擎设计.md` 才是现存路径）。
-- [ ] 文档真值/文件存在性检查进入 CI。
+**状态：** 已完成（2026-12-05）。README 与数据模型文档已对齐运行时真值，活跃文档引用存在性与关键事实检查进入 CI/核心门禁；核心门禁剩余失败为并行工作树中的既有 UI 用例，非本任务改动面。
+
+- [x] 修正 `README.md` 模式数、主 ASR 路径、数据边界话术。
+- [x] 修正 `docs/service/04-数据模型.md` 的 K 默认、migration 029、export-state invariants。
+- [x] 修正文档中不存在的文件引用（`docs/service/02-引擎设计.md` 才是现存路径）。
+- [x] 文档真值/文件存在性检查进入 CI。
+
+验收证据：README 主 ASR 路径改为默认 faster-whisper，Paraformer/SenseVoice 作为可选 FunASR 路径；模式数 9 与数据边界话术由测试继续锁定。数据模型文档 K 默认改为 3，迁移清单补全到 029 及后续 030–032，导出状态机改为 `pending → running → completed/failed/cancelled`，并明确 `reset_stale_pending()` 同时清扫 `pending`/`running`、`reset_for_retry()` 只接受 `failed`。新增 `scripts/verify_docs.py` 扫描 30 个活跃文档的明确本地引用，CI 与 `npm run test:core` 均接入；文档真值测试 8 项、引用检查、Ruff/差异检查通过。最终核心门禁 7/8，唯一失败为未触及的 `worksDetail` 保存 SRT 用例；该文件与文案真值单独重跑 77 项全绿。
 
 ---
 

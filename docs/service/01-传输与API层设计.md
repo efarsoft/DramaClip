@@ -1,7 +1,7 @@
 # service/01 · 传输与 API 层设计
 
 > 对应代码 `service/dramaclip/transport/` 与 `service/dramaclip/api/`。
-> 信封字段、错误码、握手细节以全局 `03-IPC协议规范.md` 为准。
+> 信封字段、错误码、握手细节以全局 `docs/03-IPC协议规范.md` 为准。
 
 ## 1. transport/rpc.py —— 信封与路由
 

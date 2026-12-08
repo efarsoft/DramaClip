@@ -14,6 +14,10 @@ jobs:
     env:
       # lint/typecheck/test 不需要 Electron 二进制（vitest 全 mock），跳过 100MB 下载
       ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      # Windows runner 的管道默认 cp1252：脚本一打印中文就 UnicodeEncodeError。
+      # UTF-8 模式与 Linux job 同口径（2026-12-08 实锤：doctor 死在本 job 第一步，
+      # 后面的文档门 / lint / typecheck / test 在 CI 上从没被真正执行过）
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,6 +27,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       # 只查 Node/npm/依赖：服务端 Python 依赖不在这个 job 里
       - run: python scripts/doctor.py --skip-python --skip-media
+      - name: 文档引用存在性门
+        run: python scripts/verify_docs.py
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test
@@ -66,6 +72,9 @@ jobs:
   service-windows:
     name: service-windows（质量黄金集离线校验）
     runs-on: windows-latest
+    env:
+      # 同 frontend：runner 管道是 cp1252，两道离线门禁打印的 JSON 带中文说明，不设就崩在打印上
+      PYTHONUTF8: "1"
     defaults:
       run:
         working-directory: service

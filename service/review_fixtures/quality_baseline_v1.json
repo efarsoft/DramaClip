@@ -1,6 +1,6 @@
 {
   "schema_version": "dramaclip.quality-baseline.v1",
-  "fixture_sha256": "03633a383f223855962cf4090e4c78237a3b1b2013ec7f4038f6efdbff1cfe8f",
+  "fixture_sha256": "465f57edcbb8f22976ca175ad301c3cca0da8c2afd9182ccf689cd30dc20b3d3",
   "metrics": {
     "cer": 0.0668,
     "word_boundary": {

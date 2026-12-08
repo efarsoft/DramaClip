@@ -1,7 +1,7 @@
 # R5-7 硬规则人工抽检包
 
 - 样本数：50
-- 夹具 SHA-256：`01fdaf7683455a34c192dab8f88ca0cc35d14379203c493f4bf254533f286b71`
+- 夹具 SHA-256：`afe1c1260e82ad5c8ebea46514cd80fdd43f11d830ad9c9316e172e8a0836a4c`
 - 自动回放：0/50 条 hard 误伤
 - 决策填写：`accept` / `false_positive` / `needs_fix`；`pending` 不算签字。
 - `false_positive` 才计入误伤率；`needs_fix` 单独计数，不冒充误伤。

@@ -2,11 +2,28 @@
 
 2026-12-07 R5-7 基线：30 条审查检查（hard 9 / soft 21），8 条唯一硬规则；
 `numerals_cn` 明确归确定性后处理，不进提示词。
+
+2026-12-08 补账（本次只记账、不放宽）：`copy_audit` 相对 R5-7 基线多了三条检查，
+都是真缺口、各查一种不同的病，合并只会丢覆盖，所以台账抬到 33/hard 11/hard_rules 10：
+
+- `COPY_SENTENCE_LENGTH`：收尾一句一口气念不完（配音与字幕都兜不住）。
+  2026-12-08 起只拦收尾槽，其余槽的长句不再算缺陷（业主：「字数不是太重要」）。
+- `COPY_NUMERALS_RESIDUE`：中文化之后仍残留阿拉伯数字/百分号，配音必读错。
+- `COPY_CTA_NOT_STANDALONE`：导看动作和剧情挤在同一句里（抽检 44/50 条压缩病句）。
+
+纪律不变（再往上加要付代价）：新增一条检查之前，先说明它查的是哪一种**其它检查
+查不到**的失败模式；说不清就是重复，应该合并而不是记账。
 """
 
 from __future__ import annotations
 
 from tools import rule_coverage
+
+#: 2026-12-08 实测：33 条 / hard 11 / soft 21 / 唯一硬规则 10。
+_MAX_CHECKS = 33
+_MAX_HARD = 11
+_MAX_SOFT = 21
+_MAX_HARD_RULES = 10
 
 
 def test_no_generation_rule_is_unchecked() -> None:
@@ -28,12 +45,12 @@ def test_every_prompt_rule_is_placed_or_deterministic() -> None:
 
 def test_check_counts_only_go_down() -> None:
     coverage = rule_coverage.scan()
-    assert len(coverage.checks) <= 31
-    assert coverage.severity_counts.get("hard", 0) <= 9
-    assert coverage.severity_counts.get("soft", 0) <= 21
+    assert len(coverage.checks) <= _MAX_CHECKS
+    assert coverage.severity_counts.get("hard", 0) <= _MAX_HARD
+    assert coverage.severity_counts.get("soft", 0) <= _MAX_SOFT
     hard_rules = {
         check.quote_key or check.rule_id
         for check in coverage.checks
         if check.severity == "hard"
     }
-    assert len(hard_rules) <= 8
+    assert len(hard_rules) <= _MAX_HARD_RULES

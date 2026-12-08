@@ -4,7 +4,7 @@ description: 短剧成片生产链一条龙执行——把已导入素材的剧�
 license: MIT
 compatibility: >-
   DramaClip 服务已启动（网关需服务内 Router，独立 CLI 会如实回 501），项目已建且素材已导入；
-  未配文案 LLM 时用 raw_clip / subtitle_flow 两个免文案模式。
+  未配文案 LLM 时用 raw_clip 这个免文案模式。
 metadata:
   owner: efarsoft
   version: "0.2.7"
@@ -29,7 +29,7 @@ metadata:
 ```
 
 - 分析阶段幂等：已分析过的集自动跳过，不重转写
-- 模式选择：未配文案 LLM 时用 `["raw_clip"]`（纯原片）或 `["subtitle_flow"]`（金句流）——两个免文案模式
+- 模式选择：未配文案 LLM 时只能用 `["raw_clip"]`（纯原片剪辑）——它是唯一免文案模式
 - 配了文案 LLM：可选全部九种模式，K=3 起步（候选互异 + 评分排序）
 
 ## 任务状态查询

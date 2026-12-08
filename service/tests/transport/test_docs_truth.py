@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from dramaclip.engines.narration.mode_vocab import SUPPORTED_MODES
+from dramaclip.infra import config
+from dramaclip.infra.storage.repos import exports as exports_repo
 
 
 def test_wire_transport_docs_match_loopback_tcp(repo_root: Path) -> None:
@@ -47,3 +50,46 @@ def test_mode_badge_matches_supported_mode_registry(repo_root: Path) -> None:
     assert len(SUPPORTED_MODES) == 9
     assert f"出片模式-{len(SUPPORTED_MODES)}-" in readme
     assert "出片模式-10-" not in readme
+
+
+def test_readme_asr_default_matches_runtime(repo_root: Path) -> None:
+    readme = (repo_root / "README.md").read_text(encoding="utf-8")
+    assert config.DEFAULTS["asr.engine"] == "faster_whisper"
+    assert "**ASR 转写**：faster-whisper" in readme
+    assert "paraformer 逐段转写" not in readme
+    assert "推荐 Paraformer-large" not in readme
+    assert "**paraformer-large（funasr）** - 中文转写主通道" not in readme
+
+
+def test_data_model_k_default_matches_runtime(repo_root: Path) -> None:
+    doc = (repo_root / "docs" / "service" / "04-数据模型.md").read_text(encoding="utf-8")
+    key = "narration.variants_per_mode"
+    row = next(line for line in doc.splitlines() if line.startswith(f"| `{key}` |"))
+    assert f"| `{key}` | `{config.DEFAULTS[key]}` |" in row
+
+
+def test_data_model_migration_list_matches_files(repo_root: Path) -> None:
+    doc = (repo_root / "docs" / "service" / "04-数据模型.md").read_text(encoding="utf-8")
+    section = doc.split("**已应用迁移清单**", 1)[1].split("## 5.", 1)[0]
+    documented = re.findall(r"`(\d{3}_[^`]+\.sql)`", section)
+    migrations = repo_root / "service/dramaclip/infra/storage/migrations"
+    actual = [path.name for path in migrations.glob("*.sql")]
+    assert sorted(documented) == sorted(actual)
+    assert f"实测 {len(actual)} 个文件" in section
+
+
+def test_data_model_export_state_invariants_match_runtime(repo_root: Path) -> None:
+    doc = (repo_root / "docs" / "service" / "04-数据模型.md").read_text(encoding="utf-8")
+    assert {
+        exports_repo.STATUS_PENDING,
+        exports_repo.STATUS_RUNNING,
+        exports_repo.STATUS_COMPLETED,
+        exports_repo.STATUS_FAILED,
+        exports_repo.STATUS_CANCELLED,
+    } == {"pending", "running", "completed", "failed", "cancelled"}
+    compact = " ".join(doc.split())
+    assert "`exports_repo.reset_stale_pending()` 同时清扫 `pending` 与 `running`" in compact
+    assert "`mark_running()`" in compact
+    assert "`mark_cancelled()`" in compact
+    assert "`reset_for_retry()` 只接受 `failed`" in compact
+    assert "当前没有任何代码路径把导出行写成" not in compact

@@ -1,0 +1,234 @@
+<title>DramaClip 0.2.7 模型与运行环境排障手册：下载、检测、生效、装环境</title>
+
+<p><b>摘要：</b>模型问题通常不是“模型坏了”，而是卡在五层中的某一层：本机能不能跑、文件在不在、文件全不全、能力通不通、有没有被选中生效。本文按这五层给出判断顺序和修复动作，覆盖下载失败、装完检测不到、检测通过却用不了、运行环境装不上四类问题。</p>
+
+<p>全文路线：一、五层判断 → 二、选模型 → 三、下载 → 四、检测不到 → 五、检测通过却用不了 → 六、智能运行环境 → 七、最短修复顺序。本文以 Windows 桌面版为准。</p>
+
+<h1>一、先判断卡在哪一层</h1>
+
+<p>同一个“用不了”，可能停在完全不同的位置。先按下面五层定位，不要一上来就删模型重下。</p>
+
+<table>
+<colgroup><col width="14"/><col width="28"/><col width="28"/><col width="30"/></colgroup>
+<thead>
+<tr><th background-color="light-gray"><p>层级</p></th><th background-color="light-gray"><p>回答什么问题</p></th><th background-color="light-gray"><p>在哪里看</p></th><th background-color="light-gray"><p>通过标准</p></th></tr>
+</thead>
+<tbody>
+<tr><td><p>1 本机条件</p></td><td><p>这台机器跑不跑得动</p></td><td><p>引擎中心 → 本机运行条件</p></td><td><p>可运行；不是“内存不足 / 磁盘不足”</p></td></tr>
+<tr><td><p>2 文件存在</p></td><td><p>目录里有没有权重</p></td><td><p>资产行的安装态</p></td><td><p>不是“缺模型”</p></td></tr>
+<tr><td><p>3 文件完整</p></td><td><p>必需文件齐不齐、是不是半截</p></td><td><p>资产行 → 体检 / 批量校验</p></td><td><p>不是“不完整 / 未校验”</p></td></tr>
+<tr><td><p>4 能力可用</p></td><td><p>引擎和运行时能不能真跑</p></td><td><p>资产行 → 自检；运行环境</p></td><td><p>不是“待自检 / 待接入”</p></td></tr>
+<tr><td><p>5 已生效</p></td><td><p>设置里选没选它</p></td><td><p>对应能力域的生效卡</p></td><td><p>当前模型是它，且已保存</p></td></tr>
+</tbody>
+</table>
+
+<p><b>先记住一句话：</b>对本地模型，“已安装”只说明目录里找到了一个权重文件，不保证完整；云端模型的“已安装”只代表接线通过，不代表本地有权重。“就绪”才是校验通过加自检通过。装完检测不到、检测到却用不了，基本都是把这两件事当成了一件事。</p>
+
+<table>
+<colgroup><col width="18"/><col width="44"/><col width="38"/></colgroup>
+<thead>
+<tr><th background-color="light-gray"><p>本地资产行状态</p></th><th background-color="light-gray"><p>它真正的意思</p></th><th background-color="light-gray"><p>下一步</p></th></tr>
+</thead>
+<tbody>
+<tr><td><p>缺模型</p></td><td><p>目标目录里没有找到权重</p></td><td><p>下载，或用“导入本地模型”</p></td></tr>
+<tr><td><p>未校验</p></td><td><p>文件在，但还没做完整检查</p></td><td><p>点“体检”</p></td></tr>
+<tr><td><p>不完整</p></td><td><p>体检有 fail：缺文件、半截文件、快照不对等</p></td><td><p>看失败项，补齐或重新下载</p></td></tr>
+<tr><td><p>待自检</p></td><td><p>文件校验过了，但能力还没跑过</p></td><td><p>点“自检”；通过才叫就绪</p></td></tr>
+<tr><td><p>待接入</p></td><td><p>引擎还没接这条推理路径，或运行环境/依赖没就绪；文件在也不能选为生效</p></td><td><p>先装运行环境并重启；仍待接入就只能当储备</p></td></tr>
+<tr><td><p>就绪</p></td><td><p>校验通过 + 自检通过</p></td><td><p>可以选为生效并跑任务</p></td></tr>
+</tbody>
+</table>
+
+<p>注意“待自检”可以选为生效，因为自检是就绪口径，不是准入闸；但没自检就不知道它能不能真跑，建议先点“自检”。相反，“不完整”和“待接入”不能选为生效，按钮会是灰的。</p>
+
+<p>配乐 BGM 分两条路：本地 ACE-Step 没有“选为生效”，也没有自检动作；判断可用看主模型、VAE、文本编码器三件套都校验通过，且配乐页的 music 运行环境就绪。云端 Fun-Music 是另一条配置：在配乐页“云端配置”段启用一条，生成直接走云端，不需要 music 运行环境。配乐资产行上的“待自检”仍只是通用状态标签。</p>
+
+<img path="@./docs/images/ui-engines.png" caption="引擎中心：顶部看本机运行条件和运行环境，下面按能力域进入模型资产。"/>
+
+<h1>二、先选对模型</h1>
+
+<p>不要先把清单全下。一台机器先跑一条主链，跑通后再加配音、画面理解或配乐。表里的体积是标称，磁盘实占以资产行的“磁盘实占”为准。</p>
+
+<table>
+<colgroup><col width="16"/><col width="28"/><col width="56"/></colgroup>
+<thead>
+<tr><th background-color="light-gray"><p>用途</p></th><th background-color="light-gray"><p>推荐</p></th><th background-color="light-gray"><p>体积与边界</p></th></tr>
+</thead>
+<tbody>
+<tr><td><p>中文转写主力</p></td><td><p>Paraformer-large</p></td><td><p>约 880–910MB（清单标称 880，首启文案 910）；中文准确率高，自带标点，CPU 也能跑；需要本地智能运行环境里的 FunASR 组</p></td></tr>
+<tr><td><p>最快跑通</p></td><td><p>faster-whisper-small</p></td><td><p>约 480MB；不依赖本地运行环境；中文精度不如 Paraformer，适合先验证流程或低配机器</p></td></tr>
+<tr><td><p>更高精度</p></td><td><p>faster-whisper-medium / large-v3</p></td><td><p>约 1.5GB / 3GB；large-v3 建议有 GPU，否则单集转写会明显变慢</p></td></tr>
+<tr><td><p>角色分离</p></td><td><p>FSMN-VAD + CAM++</p></td><td><p>约 1MB + 28MB；做说话人分离和角色聚类时是前置件，不用分离可以先不下</p></td></tr>
+<tr><td><p>本地配音</p></td><td><p>Kokoro-82M</p></td><td><p>约 350MB；100 个中文音色，离线免费；和 Paraformer 共用同一个本地运行环境</p></td></tr>
+<tr><td><p>音色克隆</p></td><td><p>IndexTTS-2.5</p></td><td><p>约 5.1GB；需要 3–10 秒干净人声做参考；建议 NVIDIA 4GB 以上显存</p></td></tr>
+<tr><td><p>更重的克隆</p></td><td><p>Fun-CosyVoice3-0.5B</p></td><td><p>约 9.75GB；含 RL/base 双底座，磁盘和内存压力都大，首装不建议直接上</p></td></tr>
+<tr><td><p>画面理解</p></td><td><p>Qwen3-VL 2B / 4B / 8B</p></td><td><p>约 1.6GB / 3GB / 5.8GB；2B 适合 16GB 内存，4B 均衡，8B 建议 32GB 以上内存；主模型 GGUF + mmproj 两个文件，少一个就校验不过</p></td></tr>
+<tr><td><p>配乐</p></td><td><p>ACE-Step v1.5</p></td><td><p>主模型、VAE、文本编码器合计约 6.3GB；三件都要校验通过，缺一件就生成不了。可选 LM 0.6B 另约 1.4GB，不装也能生成；本地生成需要独立的 music 运行环境。云端可选百炼 Fun-Music（邀测，无本地资产；填 Workspace 专属音乐端点，按生成时长计费），不需要本地运行环境。</p></td></tr>
+</tbody>
+</table>
+
+<p>CosyVoice-300M 的清单标称约 5.4GB、注记写约 2.6GB，两个口径不一致；首装不拿它做推荐，实际体积以资产行显示为准。</p>
+
+<p>CosyVoice 的资产注记还写着“隔离 conda env 桥”，这是旧口径；当前 CosyVoice-300M 和 CosyVoice3 都走 runtimes/tts-venv，与 IndexTTS 共用，不需要另建 conda 环境。报错里若出现“Python 3.10 conda env”也是旧文案，按引擎页“安装运行环境”处理。</p>
+
+<h2>首次安装，只做这三件事</h2>
+
+<table>
+<colgroup><col width="18"/><col width="40"/><col width="20"/><col width="22"/></colgroup>
+<thead>
+<tr><th background-color="light-gray"><p>路线</p></th><th background-color="light-gray"><p>要下什么</p></th><th background-color="light-gray"><p>额外运行环境</p></th><th background-color="light-gray"><p>适合</p></th></tr>
+</thead>
+<tbody>
+<tr><td><p>最快跑通</p></td><td><p>Whisper Small</p></td><td><p>无</p></td><td><p>先验证分析流程，或机器配置较低</p></td></tr>
+<tr><td><p>中文短剧主力</p></td><td><p>Paraformer-large + FSMN-VAD + CAM++</p></td><td><p>本地智能运行环境，约 2–6GB</p></td><td><p>中文台词、标点、角色分离都要</p></td></tr>
+<tr><td><p>本地配音</p></td><td><p>Kokoro-82M</p></td><td><p>同一个本地运行环境，不重复装</p></td><td><p>不想用云端 TTS，想要离线音色</p></td></tr>
+</tbody>
+</table>
+
+<p>本机条件面板会按“模型体积 × 1.25”算磁盘余量，按“体积 × 1.5，且不超过总内存六成”算内存。它给的是可行性结论，不是性能承诺；GPU 只影响速度，不影响能不能跑。</p>
+
+<p>文案 LLM 不在本表：它不是下载的模型，而是填一个 OpenAI 兼容端点（本地 Ollama / LM Studio 同协议）。它没配，七个文案模式会逐条失败；这跟 ASR/TTS 模型无关。</p>
+
+<h1>三、下载：入口、选源、失败处理</h1>
+
+<p><b>入口：</b>引擎中心 → 对应能力域（语音识别 ASR / 配音 TTS / 画面理解 VL / 配乐）。ASR、TTS、VL、配乐都可以在“本地模型”和“云端配置”之间切换；下载模型仍只在本地模型段。再到模型资产/资产库，找到目标模型行，点“下载”。</p>
+
+<p><b>云端配置：</b>ASR 新增配置会自动选中首个 ASR 预设（Qwen-Audio 3.1 ASR）并填入真实模型名；切换服务商时，自动填入的名称会跟着换，手改过的名称不会被覆盖。ASR 的接口地址是形态开关：<b>留空</b>走百炼 SDK 固定端点（Qwen-Audio 3.1 提供句级/字级时间戳与说话人分离）；<b>填地址</b>走标准 OpenAI 音频转写协议，适配器向 <b>{base_url}/audio/transcriptions</b> 以 multipart 上传本地音频，可接 Groq Whisper、硅基流动 SenseVoice、OpenAI Whisper 或自建网关。Whisper 系服务商能给句级/字级时间戳；只回文本的服务商（如 SenseVoice）按 60 秒停顿切片生成近似句段。标准协议没有统一的说话人字段，通用适配器不做说话人分离；需要角色分离时仍选百炼固定端点。百炼 Qwen3-ASR 的“OpenAI 兼容”实际是 <b>chat/completions</b> 且只收公网 URL/Base64，不属于本适配器，不要把它填进这里的接口地址。TTS 的地址同样是形态开关（留空走百炼 SDK，填了走标准 /audio/speech）；画面理解、配乐按服务商填地址，配乐云端走百炼 Fun-Music 的 Workspace 专属音乐端点。</p>
+
+<p><b>选源：</b>只有一个源时直接开始；有多个源会弹气泡。优先级是 ModelScope（国内）→ 国内镜像（更快）→ HF 官方源。iic 系（SenseVoice、Paraformer、FSMN-VAD、CAM++、CosyVoice-300M）只挂 ModelScope；Whisper 四档挂的是 ModelScope 镜像。国内网络优先 ModelScope，HF 官方源通常需要网络加速。</p>
+
+<p><b>过程：</b>下载中会显示“下载中 45% · 3.2 MB/s · 剩 3分20秒”，可以取消；某个源失败会自动换下一个源，所有源都失败才报原因并给“重试”。带下载白名单的仓库（GGUF 等）只拉清单里的文件，不会把同仓的 F16 大文件一起拖下来。</p>
+
+<p><b>完成后：</b>下载完成后，文件层先变成“已安装”，通常还是“未校验”；如果本地运行环境还没装，ASR 资产会直接显示“待接入”。这时不要直接去分析，先点资产行的“体检”（会触发校验并展开明细），或点工具栏的“批量校验”；当前生效的模型也可以点生效卡的“校验资产”。</p>
+
+<h2>下载失败对照表</h2>
+
+<table>
+<colgroup><col width="34"/><col width="30"/><col width="36"/></colgroup>
+<thead>
+<tr><th background-color="light-gray"><p>界面提示</p></th><th background-color="light-gray"><p>通常原因</p></th><th background-color="light-gray"><p>处理</p></th></tr>
+</thead>
+<tbody>
+<tr><td><p>所有下载源都连接被拒——大概率是代理/VPN 开着但没连上，或防火墙拦截</p></td><td><p>系统代理端口没通，所有源一起被拒</p></td><td><p>关掉代理/VPN，或换网络后重试；仍不行再查防火墙</p></td></tr>
+<tr><td><p>下载域名的证书校验失败（当前网络疑似拦截/代理了该站点）</p></td><td><p>HTTPS 被中间网络替换了证书</p></td><td><p>换网络（如手机热点），或在下载气泡里换源</p></td></tr>
+<tr><td><p>网络不通/域名解析失败</p></td><td><p>断网、DNS 或代理配置异常</p></td><td><p>先确认浏览器能打开对应站点，再检查代理</p></td></tr>
+<tr><td><p>源站要求授权（模型设了访问门槛）</p></td><td><p>HF 侧 401：模型设了访问门槛，或该仓库需要登录/授权</p></td><td><p>换 ModelScope 源；没有源就手动下载后导入</p></td></tr>
+<tr><td><p>源站说没有这个文件（404/403）</p></td><td><p>仓库迁移或文件改名</p></td><td><p>换源；仍 404 就手动下载后导入</p></td></tr>
+<tr><td><p>源站临时故障（5xx）</p></td><td><p>源站短时不可用</p></td><td><p>稍后重试，或换源</p></td></tr>
+<tr><td><p>下载内容校验失败（半成品已删，不会污染续传）</p></td><td><p>文件被截断、代理注入或源文件异常</p></td><td><p>直接重试；反复失败换源</p></td></tr>
+<tr><td><p>仓库清单为空</p></td><td><p>源站临时故障或仓库已迁走</p></td><td><p>换源；仍为空就手动导入</p></td></tr>
+<tr><td><p>磁盘不足</p></td><td><p>下载或落盘时实际空间不足；本机运行条件用“体积 × 1.25”做预估，不是精确剩余量</p></td><td><p>设置 → 存储 → 更改数据目录，迁到空间更大的盘</p></td></tr>
+<tr><td><p>下载长时间卡在同一百分比 / 速度上不去</p></td><td><p>源被限速或连接卡住</p></td><td><p>取消后换源；不要反复点同一个源</p></td></tr>
+</tbody>
+</table>
+
+<p>下载中断后，已下部分会保留，重试从断点继续；但不要手动去 data/models 里删半截目录，也不要把浏览器下载的文件随手丢进安装目录。清理和重下走界面的“清理残留”“重新下载”“删除模型”。</p>
+
+<h1>四、装完为什么检测不到</h1>
+
+<p>“检测不到”不是单一原因，先按下面六项排查。</p>
+
+<ol>
+<li><b>放错目录。</b>资产库只认数据目录下 models/&lt;placement&gt; 这一棵树。默认数据目录是 C:\Users\&lt;用户&gt;\AppData\Roaming\DramaClip\data；浏览器默认下到“下载”文件夹，资产库不会自动去找。用资产行的“定位”看目标目录，或者直接走“导入本地模型”。</li>
+<li><b>Whisper 目录形状不对。</b>Whisper 必须放成 HF 缓存结构：models/asr/faster-whisper/models--Systran--faster-whisper-small/snapshots/&lt;hash&gt;/model.bin（ModelScope 源可能落成 snapshots/main）。只把 model.bin 直接丢进 asr/faster-whisper，不会被识别；用导入向导让它自己认、自己落位。</li>
+<li><b>只下了一半。</b>缺 config.json、tokenizer.json、vocabulary.txt，或者 GGUF 只有主模型没有 mmproj，都会表现为“文件在但校验不过”。目录里出现 .incomplete 这类半截文件也不是有效权重，体检会把它记为“中断残留”的 warn，用“清理残留”处理。</li>
+<li><b>运行环境没装，引擎还没接。</b>Paraformer、SenseVoice 依赖 FunASR；FunASR 不在时，资产可能显示“已安装”，但引擎是“待接入”，生效卡下拉里也选不到。先装本地智能运行环境，再回来校验/自检。</li>
+<li><b>状态缓存还没刷新。</b>资产列表的状态有 60 秒缓存；手动把目录放进去后，等 60 秒或重启应用。下载、导入、删除、迁移这类有变更点的操作会自动让缓存失效，单纯重开页面不一定绕过这 60 秒。</li>
+<li><b>数据目录已经迁走。</b>如果你在“设置 → 存储”点过“更改数据目录…”，迁移是复制不是搬移：模型会随整个 data 目录复制到新盘，完成后应用自动重启，旧目录改名为 .bak-日期。只有你手动改路径、或只拷了一部分文件时，旧目录的模型才不会出现在新目录；先看设置里的当前数据目录，再决定重新导入或下载。</li>
+</ol>
+
+<p><b>“校验资产”到底查什么：</b>目录存在、必需文件齐全、权重不是 0 字节、HF 快照提交号和清单能对上、没有 .incomplete 残留、没有重复副本、引擎是否接入。fail 会判“不完整”；warn（例如残留、无清单、重复副本）不拦“选为生效”，但要按提示修掉。引擎是否接入另由 engine_ready 决定，未接入直接显示“待接入”，不能生效。</p>
+
+<p>如果文件明明在、校验也过了，但还是检测不到，优先看“引擎接入”这一项：它决定的是这条推理路径有没有接进工厂，不是文件在不在。待接入的资产可以下载备用，不能选为生效。</p>
+
+<p><b>源站下不动，就走导入本地模型：</b>资产库 → 导入本地模型 → ① 选来源 → ② 识别与体检（只读，一个字节不动）→ ③ 落位（复制到规范目录（推荐）/ 移动过去 / 仅登记路径）→ ④ 完成。体检不过只有一条出口：勾选“按现状导入，并标记为不完整（缺：…；补齐前不能生效）”；“仅登记”会显示“外部资产 · 引擎未接入”，只能移除，不能选为生效。</p>
+
+<h1>五、检测通过却用不了</h1>
+
+<p>“校验通过”只证明文件齐；“自检通过”才证明 ASR/TTS/VL 引擎能真跑（配乐没有自检，见第一节）。下面这些是“文件在、但用不了”的常见形态。</p>
+
+<table>
+<colgroup><col width="30"/><col width="34"/><col width="36"/></colgroup>
+<thead>
+<tr><th background-color="light-gray"><p>现象</p></th><th background-color="light-gray"><p>真正原因</p></th><th background-color="light-gray"><p>处理</p></th></tr>
+</thead>
+<tbody>
+<tr><td><p>资产行“待自检”，分析却报错</p></td><td><p>文件校验过了，能力没跑过，直接上任务</p></td><td><p>先点“自检”，通过后再重跑分析</p></td></tr>
+<tr><td><p>下载完了，分析还是走旧模型</p></td><td><p>只下载了，没在生效卡里“选为生效”</p></td><td><p>到对应能力域，把当前模型切到它，保存后下次分析生效</p></td></tr>
+<tr><td><p>切了模型，任务还是旧结果</p></td><td><p>保存后没有新开任务，旧任务读的是旧设置</p></td><td><p>新开一次分析/出片；生效时机是“下次分析/下次任务”</p></td></tr>
+<tr><td><p>转写很慢，像没用显卡</p></td><td><p>CUDA 运行库没装，或“运行设备”设了自动，能力不满足时回退 CPU</p></td><td><p>本机运行条件里下载 CUDA 运行库，重启服务；要承诺 GPU 就把设备设为 CUDA</p></td></tr>
+<tr><td><p>设了 CUDA，任务直接失败</p></td><td><p>CUDA 是承诺，失败不会静默换 CPU</p></td><td><p>先装运行库；卡不支持就改回“自动”或 CPU</p></td></tr>
+<tr><td><p>IndexTTS 自检报“需要参考音频作为音色，当前 voice 为空”</p></td><td><p>模型没坏，是没选音色/参考音频</p></td><td><p>在配音生效卡选音色，或给 3–10 秒干净人声 wav；再试听</p></td></tr>
+<tr><td><p>CosyVoice/IndexTTS 报“运行环境未就绪”</p></td><td><p>本地智能运行环境没装齐，或缺对应依赖组</p></td><td><p>回 ASR/TTS 页的安装槽，装运行环境；状态“待更新”也要补装</p></td></tr>
+<tr><td><p>画面理解校验过了，分析没有画面轨 / 画面理解被跳过</p></td><td><p>llama.cpp 视觉运行时没装，或档位超过本机内存；运行时不装时，视觉轨按分档跳过并留 warn，不挡出片</p></td><td><p>画面理解页点“下载运行时”，装好后重跑分析；8B 换 4B/2B 再试</p></td></tr>
+<tr><td><p>配乐模型校验过了，生成失败</p></td><td><p>music 运行环境没装，或主模型/VAE/文本编码器三件套没齐；它和 tts-venv 是两套</p></td><td><p>本地配乐先装 music 运行环境（首次约 3–6GB），三件套逐个校验通过，别拿 TTS 的运行环境顶；若启用的是云端配乐，改查云端配置的 Workspace 地址、API Key、模型名和账户开通状态。</p></td></tr>
+<tr><td><p>七个文案模式逐条失败</p></td><td><p>文案 LLM 没配；它不是下载的模型，是 OpenAI 兼容端点</p></td><td><p>引擎中心 → 文案 LLM，填端点和密钥；或先用纯原片剪辑/字幕金句流</p></td></tr>
+</tbody>
+</table>
+
+<p>生效动作本身很简单：到对应能力域的生效卡，把当前模型切到目标模型，保存。ASR 是“保存后下次分析”，TTS 是“保存后下次任务”，视觉是“下次分析”。切完先用一集或一句试听验证，不要直接排一整批。</p>
+
+<h1>六、智能运行环境怎么装</h1>
+
+<p><b>它是什么：</b>数据目录下的一套独立 Python 环境（runtimes/tts-venv），不是应用安装包。它带独立 Python 3.11、torch、FunASR、Kokoro、IndexTTS、CosyVoice 和人声分离依赖，约 2–6GB。四族能力共用这一套，torch 只下一份；装一次，ASR 和 TTS 都能用。</p>
+
+<p><b>什么时候必须装：</b>用 Paraformer、SenseVoice 做本地识别；用 Kokoro 做本地配音；用 IndexTTS/CosyVoice 做音色克隆；用人声分离。Whisper 不需要它；画面理解走 llama.cpp，配乐走 music-venv，也都不走这一套。</p>
+
+<p><b>入口：</b>引擎中心 → 总览 → 本机运行条件里的“运行环境”行，看“本地智能运行环境”的状态，点“去安装”；或者到语音识别 ASR / 配音 TTS 页，页面上会出现安装槽，按钮是“安装运行环境”。</p>
+
+<ol>
+<li>先看数据盘余量：运行环境 2–6GB，再加你要下的模型；不够先去“设置 → 存储”迁目录。</li>
+<li>点“安装运行环境”，等阶段进度走完：uv → 独立 Python → torch → 双栈依赖 → FunASR → Kokoro → 人声分离 → 源码 → import 自检。</li>
+<li>安装中不要反复点，也不要手动删 data/runtimes；中途失败槽位不会消失，原因会留在槽里，按钮变“重试安装”。</li>
+<li>当前页依赖组装齐后槽位才消失；仍显示“待更新”说明还缺依赖组。回模型页重新“体检/自检”；如果仍显示“待接入”，重启服务/应用再看。</li>
+</ol>
+
+<table>
+<colgroup><col width="20"/><col width="48"/><col width="32"/></colgroup>
+<thead>
+<tr><th background-color="light-gray"><p>运行环境状态</p></th><th background-color="light-gray"><p>含义</p></th><th background-color="light-gray"><p>动作</p></th></tr>
+</thead>
+<tbody>
+<tr><td><p>未安装 / 未装齐</p></td><td><p>本地识别、克隆配音、Kokoro 不可用</p></td><td><p>点“安装运行环境”</p></td></tr>
+<tr><td><p>待更新</p></td><td><p>本页依赖组缺一块，和已装内容共存</p></td><td><p>补装当前页的依赖组</p></td></tr>
+<tr><td><p>安装中</p></td><td><p>正在下载/创建环境</p></td><td><p>等进度，不要重复点</p></td></tr>
+<tr><td><p>安装失败</p></td><td><p>槽位保留，原因常驻</p></td><td><p>按原因处理后点“重试安装”</p></td></tr>
+<tr><td><p>状态未知</p></td><td><p>探测失败，不等于没装</p></td><td><p>点“重试探测”，不要直接重装</p></td></tr>
+<tr><td><p>已安装</p></td><td><p>运行环境主体在；本页依赖组齐了才可用，缺组会显示“待更新”</p></td><td><p>回模型页校验、自检</p></td></tr>
+</tbody>
+</table>
+
+<p>安装失败的常见外部原因：代理/VPN 没连上、镜像源临时失败、数据盘空间不足、目录权限不足。先看槽位里的原话，再按原因处理；原话没写杀软，就不要先怀疑杀软，不要靠反复重装碰运气。</p>
+
+<h2>另外三套运行环境，别混</h2>
+
+<table>
+<colgroup><col width="24"/><col width="32"/><col width="18"/><col width="26"/></colgroup>
+<thead>
+<tr><th background-color="light-gray"><p>运行环境</p></th><th background-color="light-gray"><p>管什么</p></th><th background-color="light-gray"><p>体积</p></th><th background-color="light-gray"><p>入口</p></th></tr>
+</thead>
+<tbody>
+<tr><td><p>本地智能运行环境</p></td><td><p>FunASR、Kokoro、IndexTTS、CosyVoice、人声分离</p></td><td><p>约 2–6GB</p></td><td><p>ASR/TTS 页安装槽</p></td></tr>
+<tr><td><p>CUDA 运行库</p></td><td><p>NVIDIA 转写加速</p></td><td><p>约 600MB</p></td><td><p>本机运行条件 → CUDA 运行库</p></td></tr>
+<tr><td><p>llama.cpp 视觉运行时</p></td><td><p>Qwen3-VL 画面理解</p></td><td><p>N 卡 CUDA 变体约 678MB；其余机型 CPU 变体约 24MB</p></td><td><p>画面理解页 → 下载运行时</p></td></tr>
+<tr><td><p>music 运行环境</p></td><td><p>本地 ACE-Step 配乐（云端 Fun-Music 不走它）</p></td><td><p>约 3–6GB</p></td><td><p>配乐页安装</p></td></tr>
+</tbody>
+</table>
+
+<p>CUDA 运行库只对 NVIDIA 有意义：没有 NVIDIA 卡不用装，转写走 CPU；装了但没重启，页面仍可能显示未生效。下载中会提示“约 600MB，完成后重启服务生效”。</p>
+
+<h1>七、最短修复顺序</h1>
+
+<ol>
+<li>先看“本机运行条件”：磁盘、内存、显卡、运行环境四项，确认不是磁盘不足或内存不足。</li>
+<li>决定路线：只求跑通选 Whisper Small，不装运行环境；要中文主力选 Paraformer-large，先装本地智能运行环境。</li>
+<li>装运行环境，等槽位消失；需要 GPU 的再装 CUDA 运行库，按提示重启服务。</li>
+<li>下载模型，完成后点“体检”或“校验资产”；失败按提示补齐或换源重下。</li>
+<li>校验通过后点“自检”；通过后才是“就绪”（本地配乐没有自检，三件套校验通过且 music 环境就绪即可生成；云端配乐启用配置后直接生成）。</li>
+<li>到对应能力域把模型“选为生效”（本地配乐不需要选为生效；云端配乐在配乐页“云端配置”段启用一条），保存，新开一集分析或一次试听。</li>
+<li>还失败，就读任务回执或槽位里的原话，回到本文第三、五节的对照表，按原话定位，不要凭感觉重装。</li>
+</ol>
+
+<p><b>不要做的四件事：</b>不要把清单里的模型全下一遍；不要把浏览器下载的文件直接丢进 data/models；不要在下载或安装中反复点同一个按钮；不要在无 NVIDIA 的机器上装 CUDA。</p>
+
+<p>按这个顺序走，先定位到具体是哪一层，比在“模型坏了”和“软件坏了”之间来回猜要快。</p>
