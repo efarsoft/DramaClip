@@ -9,7 +9,12 @@ import pytest
 
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures, SceneInfo
 from dramaclip.engines.semantic import conflict, genre, ranker
-from dramaclip.engines.semantic.llm_client import LlmUnavailable, parse_json_blob
+from dramaclip.engines.semantic.llm_client import (
+    LlmContentBlocked,
+    LlmLengthExceeded,
+    LlmUnavailable,
+    parse_json_blob,
+)
 from dramaclip.engines.semantic.models import ConflictScore
 
 
@@ -24,7 +29,7 @@ class FakeLlm:
     def model(self) -> str:
         return "fake-model"
 
-    def chat_json(self, system: str, user: str, temperature: float = 0.3) -> dict | list:
+    def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> dict | list:
         self.calls.append((system, user))
         return parse_json_blob(self.reply)
 
@@ -35,6 +40,22 @@ def test_parse_json_blob_plain_and_fenced() -> None:
     assert parse_json_blob('结果如下：{"c":3} 完毕') == {"c": 3}
     with pytest.raises(LlmUnavailable):
         parse_json_blob("不是 JSON")
+
+
+def test_parse_json_blob_names_truncation_by_finish_reason() -> None:
+    """截断必须说“被截断”：只写“未返回有效 JSON”让复盘者分不清是模型不会还是预算不够。"""
+    with pytest.raises(LlmLengthExceeded) as caught:
+        parse_json_blob('{"angles":[{"name":"截断', finish_reason="length")
+    assert "finish_reason=length" in str(caught.value)
+    assert caught.value.finish_reason == "length"
+    assert "angles" in caught.value.raw_head
+
+
+def test_parse_json_blob_names_content_filter_by_finish_reason() -> None:
+    with pytest.raises(LlmContentBlocked) as caught:
+        parse_json_blob("被替换成空响应", finish_reason="content_filter")
+    assert "content_filter" in str(caught.value)
+    assert caught.value.finish_reason == "content_filter"
 
 
 def test_parse_json_blob_tolerates_trailing_comma() -> None:
@@ -76,7 +97,7 @@ def test_conflict_falls_back_without_llm() -> None:
 
 def test_conflict_llm_failure_falls_back() -> None:
     class Broken(FakeLlm):
-        def chat_json(self, system: str, user: str, temperature: float = 0.3) -> dict | list:
+        def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> dict | list:
             raise LlmUnavailable("网络炸了")
 
     scenes = [SceneInfo(start=0, end=10)]
@@ -146,7 +167,7 @@ def test_conflict_trace_counts_scenes_the_model_left_unanswered(tmp_path: Path) 
 
 def test_conflict_trace_records_why_it_degraded(tmp_path: Path) -> None:
     class Broken(FakeLlm):
-        def chat_json(self, system: str, user: str, temperature: float = 0.3) -> dict | list:
+        def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> dict | list:
             raise LlmUnavailable("网络炸了")
 
     trace = tmp_path / "conflict.json"

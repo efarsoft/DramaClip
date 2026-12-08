@@ -18,7 +18,7 @@ class FakeLLM:
         self.payload = payload
         self.prompts: list[str] = []
 
-    def chat_json(self, _system: str, user: str, temperature: float = 0.3) -> Any:
+    def chat_json(self, _system: str, user: str, temperature: float = 0.3, **_k: Any) -> Any:
         self.prompts.append(user)
         if isinstance(self.payload, Exception):
             raise self.payload
@@ -279,7 +279,7 @@ class _SeqLLM:
         self.payloads = list(payloads)
         self.prompts: list[str] = []
 
-    def chat_json(self, _system: str, user: str, temperature: float = 0.3) -> Any:
+    def chat_json(self, _system: str, user: str, temperature: float = 0.3, **_k: Any) -> Any:
         self.prompts.append(user)
         return self.payloads.pop(0)
 

@@ -25,6 +25,9 @@ from dramaclip.engines.narration.models import StorySpine
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
 
 ANGLE_LLM_TIMEOUT_S = 240.0  # 与成稿同量级：要读完整剧摘录再给 K 条角度
+# 单轮角度输出的 token 预算：不给 max_tokens 时网关默认可能只有几百，
+# 一条角度还没写完就被截断，解析必然失败（2026-12-08 实锤：finish_reason=length）。
+ANGLE_MAX_TOKENS = 4096
 _ATTEMPTS = 2
 _MAX_NAME_CHARS = 12
 _MAX_REASON_CHARS = 60
@@ -618,7 +621,7 @@ def select_angles(
                 _REEL_SYSTEM_PROMPT if zero_copy else _SYSTEM_PROMPT
             )
             set_prompt_key("prompt.angles_system")
-            raw = llm.chat_json(system, prompt)
+            raw = llm.chat_json(system, prompt, max_tokens=ANGLE_MAX_TOKENS)
             briefs = _sanitize(
                 raw,
                 k=k,
@@ -630,7 +633,14 @@ def select_angles(
             )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
             last_error = f"{type(exc).__name__}: {exc}"
-            attempts.append({"error": last_error})
+            entry: dict[str, Any] = {"error": last_error}
+            if isinstance(exc, LlmUnavailable):
+                raw_head = exc.raw_head  # 失败也留原始响应头：只写「未返回有效 JSON」复盘不出根因
+                if raw_head:
+                    entry["raw_head"] = raw_head
+                if exc.finish_reason:
+                    entry["finish_reason"] = exc.finish_reason
+            attempts.append(entry)
             continue
         attempts.append({"raw": raw, "accepted": True})
         break

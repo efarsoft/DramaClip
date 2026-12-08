@@ -22,7 +22,7 @@ class _FakeClient:
     def __init__(self, payload: object, **kwargs: object) -> None:
         self.payload = payload
 
-    def chat_json(self, system: str, user: str, temperature: float = 0.3) -> object:
+    def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> object:
         return {"titles": ["假标题一"], "caption": "假文案。", "tags": ["短剧推荐"]}
 
 

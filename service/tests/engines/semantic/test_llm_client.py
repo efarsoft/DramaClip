@@ -342,3 +342,51 @@ def test_no_retry_also_covers_the_non_stream_fallback(
         llm_client.client_for(_CONFIGURED, retry=False).ping()
     assert len(calls) == 2
     assert sleeps == []
+
+
+def test_stream_records_finish_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    """流式也要收 finish_reason：没有它，截断与模型胡写在后端看来一模一样。"""
+    client = llm_client.client_for(_CONFIGURED)
+    frames = [
+        "data: "
+        + json.dumps(
+            {"choices": [{"delta": {"content": '{"a":'}, "finish_reason": None}]}
+        ),
+        "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+        "data: [DONE]",
+    ]
+    resp = io.BytesIO(("\n".join(frames) + "\n").encode("utf-8"))
+    out = client._read_sse(resp)  # noqa: SLF001 - 包内测试边界
+    assert out == '{"a":'
+    assert client._last_finish_reason == "length"  # noqa: SLF001
+
+
+def test_failed_json_still_records_usage_and_keeps_raw_head(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """解析失败已经花了 token：账要记，原始响应头要留，截断原因要说清。"""
+    client = llm_client.client_for(_CONFIGURED)
+    seen: dict[str, Any] = {}
+    captured: list[dict[str, Any]] = []
+
+    def fake_post(self: Any, payload: dict[str, Any]) -> str:
+        seen["payload"] = payload
+        self._last_usage = {
+            "prompt_tokens": 11,
+            "completion_tokens": 22,
+            "total_tokens": 33,
+        }
+        self._last_finish_reason = "length"
+        return '{"angles":[{"name":"截断'
+
+    monkeypatch.setattr(llm_client.LlmClient, "_post", fake_post)
+    monkeypatch.setattr(
+        llm_client.llm_trace, "record_usage", lambda usage: captured.append(usage)
+    )
+    with pytest.raises(llm_client.LlmLengthExceeded) as caught:
+        client.chat_json("s", "u", max_tokens=4096)
+    assert seen["payload"]["max_tokens"] == 4096
+    assert captured and captured[0]["completion_tokens"] == 22
+    assert captured[0]["estimated"] is False
+    assert caught.value.finish_reason == "length"
+    assert "angles" in caught.value.raw_head

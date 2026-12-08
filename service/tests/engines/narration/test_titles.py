@@ -19,7 +19,7 @@ class FakeClient:
         self.payload = payload
         self.systems: list[str] = []
 
-    def chat_json(self, system: str, _user: str, temperature: float = 0.3) -> Any:
+    def chat_json(self, system: str, _user: str, temperature: float = 0.3, **_k: Any) -> Any:
         self.systems.append(system)
         return self.payload
 

@@ -29,6 +29,10 @@ class _StreamUnavailable(Exception):
 class LlmUnavailable(Exception):
     """LLM 未配置或不可达（调用方降级）。"""
 
+    # 失败时可能带上的诊断面（无响应时为默认值）；类型在此声明，避免各点 setattr。
+    raw_head: str = ""
+    finish_reason: str | None = None
+
 
 class LlmContentBlocked(LlmUnavailable):
     """内容审核拒绝（区别于网络/限流/鉴权）：调用方可针对性降级而非烧重试。"""
@@ -37,6 +41,9 @@ class LlmContentBlocked(LlmUnavailable):
 class LlmQuotaExceeded(LlmUnavailable):
     """今日/总额度耗尽（PerDay 配额类 429）：重试必然再败，任务层应停批提示充值。"""
 
+
+class LlmLengthExceeded(LlmUnavailable):
+    """输出被 max_tokens 截断（finish_reason=length）：重试并抬高预算才可能完整。"""
 
 #: 云厂商内容审核拒绝的典型标识（错误体/消息关键词，小写匹配）
 _CONTENT_BLOCKED_MARKERS = (
@@ -231,6 +238,8 @@ class LlmClient:
         self._timeout_s = timeout_s
         # 最近一次往返的厂商用量（流式用量帧 / 非流式 body["usage"]）；无则 None。
         self._last_usage: dict[str, Any] | None = None
+        # 最近一次往返的结束原因（流式/非流式的 finish_reason）：length 即被截断。
+        self._last_finish_reason: str | None = None
         # 退避表按实例存：长任务照旧两三轮自愈，交互式调用当场认输。
         self._net_backoff = _NET_RETRY_BACKOFF if retry else ()
         self._rate_backoff = tuple(_429_BACKOFF) if retry else ()
@@ -240,11 +249,16 @@ class LlmClient:
         return self._config.model
 
     def chat_json(
-        self, system: str, user: str, temperature: float | None = None
+        self,
+        system: str,
+        user: str,
+        temperature: float | None = None,
+        *,
+        max_tokens: int | None = None,
     ) -> dict[str, Any] | list[Any]:
         if not self._config.configured:
             raise LlmUnavailable(UNCONFIGURED_HINT)
-        payload = {
+        payload: dict[str, Any] = {
             "model": self._config.model,
             "messages": [
                 {"role": "system", "content": system},
@@ -253,14 +267,18 @@ class LlmClient:
             # 创意链路（剧本/逐槽填词/标题/金句）走 0.75，其余默认 0.3 保稳。
             "temperature": temperature if temperature is not None else 0.3,
         }
+        if max_tokens is not None:
+            payload["max_tokens"] = int(max_tokens)
         self._last_usage = None
+        self._last_finish_reason = None
         llm_trace.stamp_prompt(system)
         content = self._post(payload)
+        # 先记用量再解析：JSON 解析失败也已消耗供应商 token，账必须留下。
         llm_trace.record_usage(
             _normalize_usage(self._last_usage)
             or estimate_usage(system + "\n" + user, content)
         )
-        return parse_json_blob(content)
+        return parse_json_blob(content, finish_reason=self._last_finish_reason)
 
     def ping(self) -> float:
         start = time.monotonic()
@@ -288,8 +306,11 @@ class LlmClient:
             usage = body.get("usage")
             self._last_usage = usage if isinstance(usage, dict) else None
             try:
-                return str(body["choices"][0]["message"]["content"])
-            except (KeyError, IndexError, TypeError) as exc:
+                choice = body["choices"][0]
+                finish = choice.get("finish_reason")
+                self._last_finish_reason = str(finish) if finish else None
+                return str(choice["message"]["content"])
+            except (KeyError, IndexError, TypeError, AttributeError) as exc:
                 raise LlmUnavailable(f"LLM 响应格式异常: {redact_sensitive(str(exc))}") from exc
 
     def _stream_chat(
@@ -375,8 +396,16 @@ class LlmClient:
             if isinstance(usage, dict):
                 self._last_usage = usage
             try:
-                delta = obj["choices"][0]["delta"].get("content")
-            except (KeyError, IndexError, TypeError):
+                choice = obj["choices"][0]
+            except (KeyError, IndexError, TypeError, AttributeError):
+                continue  # 无 choices 的帧（用量帧/keep-alive）跳过
+            finish = choice.get("finish_reason")
+            if finish:
+                # 流式结束原因：length = 被 max_tokens 截断，content_filter = 被审核截断。
+                self._last_finish_reason = str(finish)
+            try:
+                delta = choice["delta"].get("content")
+            except (KeyError, TypeError, AttributeError):
                 continue  # 无 delta 的帧（角色帧/用量帧/keep-alive）跳过
             if delta:
                 pieces.append(str(delta))
@@ -450,8 +479,28 @@ def _strip_reasoning_blocks(text: str) -> str:
     return text.replace("</think>", "")
 
 
-def parse_json_blob(content: str) -> dict[str, Any] | list[Any]:
+def parse_json_blob(
+    content: str, *, finish_reason: str | None = None
+) -> dict[str, Any] | list[Any]:
     text = _strip_reasoning_blocks(content.strip())
+    # 报错要带上模型到底吐了什么：只写「未返回有效 JSON」的账，
+    # 事后翻 trace 只知道失败、不知道为什么（截断/寒暄/被审核替换都长这样）。
+    # 500 字比 120 字多留一段上下文；finish_reason 决定它是截断还是审核替换。
+    head = redact_sensitive(" ".join(text.split())[:500])
+    if finish_reason == "length":
+        exc: LlmUnavailable = LlmLengthExceeded(
+            f"LLM 输出被截断（finish_reason=length；输出开头：{head or '空响应'}）"
+        )
+        exc.raw_head = head
+        exc.finish_reason = finish_reason
+        raise exc
+    if finish_reason in ("content_filter", "sensitive"):
+        blocked = LlmContentBlocked(
+            f"LLM 输出被审核截断（finish_reason={finish_reason}；输出开头：{head or '空响应'}）"
+        )
+        blocked.raw_head = head
+        blocked.finish_reason = finish_reason
+        raise blocked
     for candidate in _json_candidates(text):
         try:
             parsed = json.loads(candidate)
@@ -459,10 +508,10 @@ def parse_json_blob(content: str) -> dict[str, Any] | list[Any]:
             continue
         if isinstance(parsed, (dict, list)):
             return parsed
-    # 报错要带上模型到底吐了什么：只写「未返回有效 JSON」的账，
-    # 事后翻 trace 只知道失败、不知道为什么（截断/寒暄/被审核替换都长这样）。
-    head = redact_sensitive(" ".join(text.split())[:120])
-    raise LlmUnavailable(f"LLM 未返回有效 JSON（输出开头：{head or '空响应'}）")
+    exc = LlmUnavailable(f"LLM 未返回有效 JSON（输出开头：{head or '空响应'}）")
+    exc.raw_head = head
+    exc.finish_reason = finish_reason
+    raise exc
 
 
 def _json_candidates(text: str) -> list[str]:

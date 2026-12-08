@@ -85,7 +85,7 @@ class _CaptureClient:
     def __init__(self) -> None:
         self.user = ""
 
-    def chat_json(self, _system: str, user: str) -> dict[str, Any]:
+    def chat_json(self, _system: str, user: str, **_k: Any) -> dict[str, Any]:
         self.user = user
         return {"angles": []}
 

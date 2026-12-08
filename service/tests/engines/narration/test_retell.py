@@ -18,7 +18,7 @@ class _StubClient:
         self._fail = fail
         self.calls: list[tuple[str, str]] = []
 
-    def chat_json(self, system: str, user: str, temperature: float | None = None) -> Any:
+    def chat_json(self, system: str, user: str, temperature: float | None = None, **_k: Any) -> Any:
         if self._fail:
             raise LlmUnavailable("LLM 未配置")
         self.calls.append((system, user))

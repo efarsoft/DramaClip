@@ -75,7 +75,7 @@ class _AlwaysOkLlm:
         self._payload = payload
         self.prompts: list[str] = []
 
-    def chat_json(self, _system: str, user: str, temperature: float = 0.3) -> Any:
+    def chat_json(self, _system: str, user: str, temperature: float = 0.3, **_k: Any) -> Any:
         self.prompts.append(user)
         return json.loads(self._payload)
 
@@ -297,7 +297,7 @@ class _TwoPhaseLlm:
         self.calls = 0
         self.prompts: list[str] = []
 
-    def chat_json(self, _system: str, user: str, temperature: float = 0.3) -> Any:
+    def chat_json(self, _system: str, user: str, temperature: float = 0.3, **_k: Any) -> Any:
         self.calls += 1
         self.prompts.append(user)
         return json.loads(self._first if self.calls == 1 else self._second)

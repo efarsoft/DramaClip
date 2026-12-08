@@ -554,7 +554,13 @@ def write_plan_copy(
             raw = llm.chat_json(system, round_prompt, temperature=0.75)
             filled = _sanitize(raw, plan.narration_texts, target_set)
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
-            attempts.append({"error": f"{type(exc).__name__}: {exc}"})
+            entry: dict[str, Any] = {"error": f"{type(exc).__name__}: {exc}"}
+            if isinstance(exc, LlmUnavailable):
+                if exc.raw_head:
+                    entry["raw_head"] = exc.raw_head
+                if exc.finish_reason:
+                    entry["finish_reason"] = exc.finish_reason
+            attempts.append(entry)
             if isinstance(exc, LlmUnavailable) and round_index < _ATTEMPTS - 1:
                 delay = _COPY_RETRY_BACKOFF_S[
                     min(round_index, len(_COPY_RETRY_BACKOFF_S) - 1)

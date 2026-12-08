@@ -46,7 +46,7 @@ class FakeLLM:
         self.systems: list[str] = []
         self.users: list[str] = []
 
-    def chat_json(self, system: str, user: str, temperature: float = 0.3) -> dict[str, Any]:
+    def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> dict[str, Any]:
         # 单元素脚本视为"每次都返回该结果"（write_script_episodes 内部会重试一次）
         self.calls += 1
         self.systems.append(system)

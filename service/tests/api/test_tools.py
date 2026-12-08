@@ -248,7 +248,7 @@ class _RewriteFakeLlm:
         self.payload: dict[str, Any] = {"text": ""}
         self.user = ""
 
-    def chat_json(self, system: str, user: str, temperature: float = 0.3) -> Any:
+    def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> Any:
         self.user = user
         return {"text": "改写后的文案", "notes": None}
 
@@ -264,7 +264,7 @@ def test_rewrite_paraphrase_annotates_generic_notes(
     })
 
     class _Llm(_RewriteFakeLlm):
-        def chat_json(self, system: str, user: str, temperature: float = 0.3) -> Any:
+        def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> Any:
             self.user = user
             return {"text": "改写后的稿子，记得关注点赞"}
 
@@ -289,7 +289,7 @@ def test_rewrite_card_style_injects_style_card(
     captured: dict[str, str] = {}
 
     class _Llm(_RewriteFakeLlm):
-        def chat_json(self, system: str, user: str, temperature: float = 0.3) -> Any:
+        def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> Any:
             captured["user"] = user
             captured["system"] = system
             return {"text": "按文风卡重写的稿子"}
