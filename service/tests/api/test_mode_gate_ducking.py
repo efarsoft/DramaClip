@@ -49,25 +49,50 @@ def _bed_gain_db(declared: str) -> float:
     return 20.0 * math.log10(float(declared))
 
 
-def test_prediction_subtracts_the_measured_limiter_cut() -> None:
-    """预测值 = 「过完段级天花板的干音」+「按声明压底的原声」，两者功率相加。
+def test_declared_chain_probe_rebuilds_the_whole_audio_path() -> None:
+    """预测值不是一个加法式，而是「按声明把整条音频链重跑一遍」量出来的那个数。
 
-    四个数是 2026-10-24 真机 `full_narration` 第 0 段（58.04–67.70s）逐环节量的：
-    干音 −13.6 LUFS / 真峰 +0.70 dBTP，同一条生产天花板滤镜把它削到 −17.2（cut −3.60），
-    源窗 −12.4 LUFS，声明压底 volume=0.1；成片实测 −17.2 LUFS。
+    两件事必须同时成立：`volume` / `atempo` 只从生产自己的 `filter_complex` 里读（探针
+    要是自己另写一份声明值，就跟生产失联了），而 `aformat` / 侧链 / `amix=normalize=0` /
+    天花板逐字复用 encoder 的构造（手抄一份只能证明门禁跟自己一致）。
+
+    为什么不许退回加法式：干音过天花板 + 原声按 20lg v 功率相加，漏掉的两级都随床的档位
+    变——侧链的压深随床有多响而变，`amix` 之后的天花板在床抬响以后给整段多削一档。8% 时
+    两级合计 0.2 dB（所以旧式看着一直对），25% 时实测残差 −3.4 dB，足够把每一段有台词的
+    段判成「压底没生效」。
     """
+    from dramaclip.engines.exporter import encoder
+
     gate = _load_mode_gate()
-    dry, cut, bed = -13.6, -3.60, -12.4
-    gain = _bed_gain_db("0.1")
-    measured = -17.2
+    graph = (
+        "[0:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=0.25,atempo=1.04[bg];"
+        "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,atempo=1.04,"
+        "asplit=2[tts][sc];"
+        f"[bg][sc]{encoder._SIDECHAIN_COMPRESS}[bed];"
+        "[bed][tts]amix=inputs=2:duration=first:normalize=0,"
+        f"{encoder._peak_ceiling_filter()},ebur128=framelog=quiet[a]"
+    )
+    seen: list[list[str]] = []
 
-    assert gate._expected_mixed_lufs(dry, cut, bed, gain) == pytest.approx(-17.07, abs=0.01)
-    assert gate._expected_mixed_lufs(dry, 0.0, bed, gain) == pytest.approx(-13.54, abs=0.01)
+    def fake_sh(args: list[str]) -> Any:
+        seen.append(args)
+        return type("P", (), {"stderr": "  I:         -18.1 LUFS  Threshold", "returncode": 0})()
 
-    # 补上限幅级 → 残差 −0.13 dB 过门；漏算 → −3.66 dB（那轮报的最差段 −4.62，同一个形状）
-    tol = gate.DUCK_RESIDUAL_TOL_DB
-    assert abs(measured - gate._expected_mixed_lufs(dry, cut, bed, gain)) <= tol
-    assert abs(measured - gate._expected_mixed_lufs(dry, 0.0, bed, gain)) > tol
+    original = gate.sh
+    gate.sh = fake_sh
+    try:
+        got = gate._declared_mix_lufs(
+            Path("ep1.mp4"), Path("dry.wav"),
+            start=0.5, end=6.5, volume="0.25",
+            filter_complex="[0:a]volume=0.25,atempo=1.04[bg]",
+        )
+    finally:
+        gate.sh = original
+
+    assert got == pytest.approx(-18.1)
+    assert seen and seen[0][seen[0].index("-filter_complex") + 1] == graph
+    assert gate._atempo_of("[0:a]volume=0.25,atempo=1.04[bg]") == "1.04"
+    assert gate._atempo_of("[0:a]volume=0.25[bg]") is None
 
 
 def test_limiter_probe_reuses_production_filter_builders() -> None:
@@ -110,8 +135,12 @@ def _record(tmp_path: Path, **kw: Any) -> dict[str, Any]:
 def _patch_readings(
     monkeypatch: pytest.MonkeyPatch, gate, readings: dict[str, tuple[float | None, float | None]],
     probe: tuple[float | None, float | None], bed_lufs: float | None,
+    declared_mix: float | None = -17.07,
 ) -> list[str]:
-    """把三处响度量法换成假读数，并记下探针遍收到的滤镜串（真不真复用生产构造由上一条用例管）。"""
+    """把三处读数换成假值：段/干音响度、干音天花板探针、源窗口，外加声明链探针的返回。
+
+    探针遍收到的滤镜串（真不真复用生产构造）由上一条用例管；这里只喂数。
+    """
     seen: list[str] = []
 
     def fake_ebur128(path: Path, pre_filters: str = "") -> tuple[float | None, float | None]:
@@ -122,6 +151,7 @@ def _patch_readings(
 
     monkeypatch.setattr(gate, "ebur128", fake_ebur128)
     monkeypatch.setattr(gate, "source_window_lufs", lambda *a: bed_lufs)
+    monkeypatch.setattr(gate, "_declared_mix_lufs", lambda *a, **k: declared_mix)
     return seen
 
 

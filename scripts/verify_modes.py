@@ -340,23 +340,58 @@ def _declared_bed_volume(filter_complex: object) -> str | None:
     return None if match is None else match.group(1)
 
 
-def _expected_mixed_lufs(dry_lufs: float, limiter_cut_db: float,
-                         bed_lufs: float, bed_gain_db: float) -> float:
-    """混音段应有的响度：干音先被段级天花板削掉 `limiter_cut_db`，再与压底后的原声功率相加。
+def _atempo_of(filter_complex: object) -> str | None:
+    """从生产滤镜串里读 atempo：探针必须和生产用同一个 speed，否则量的是另一段音频。"""
+    match = re.search(r"atempo=([\d.]+)", str(filter_complex))
+    return None if match is None else match.group(1)
 
-    限幅这一级必须算进来：`alimiter` 在 amix **之后**（`encoder._peak_ceiling_filter()`），
-    所以进 AAC 的整段都被它的增益包络乘过一遍；出厂就热的干音（真峰高于天花板）会带着
-    整段一起降，实测 indextts2 的段削掉 3.2–3.6 dB，而 kokoro 那轮 ≈0 dB——旧算式把这级
-    漏了，判据就从"压底失灵"的形状变成"换个响引擎即假红"的形状。
 
-    `limiter_cut_db` 只能量不能推：LUFS 降多少与峰值超出天花板多少没有函数关系（alimiter
-    是带 attack/release 的包络，且平顶后的波形峰均比会变），所以同一条滤镜单独跑一遍干音。
+def _declared_mix_lufs(
+    source: Path,
+    dry: Path,
+    *,
+    start: float,
+    end: float,
+    volume: str,
+    filter_complex: object,
+) -> float | None:
+    """按**声明值**重建整条音频链（不漏任何一级）量出来的响度。
 
-    原声那一侧不需要过限幅：`volume=` 声明值 ≤0.1 让床的真峰最多约 −20 dBFS，离 −9 dBFS
-    天花板还差一档，它自己碰不到限幅；与干音同相叠加时也只把削峰深度推进 ~0.4 dB（两侧
-    实测残差 −0.08…−0.22 dB，落在容差内）。
+    旧算式 `干音过天花板 + 原声按 20lg v` 少了两级，而这两级都随床的档位变：
+    · 侧链——旁白一开口就把床压下去，压深随床有多响而变（8% 时床比旁白低 23 dB，压不压
+      对总响度只有 0.2 dB 的事；25% 时低 13.5 dB，压掉的那部分直接进总响度）；
+    · `amix` 之后的天花板——床抬响以后混音峰值变高，限幅器给**整段**多削一档，这一级
+      只有量混音本身才拿得到，而拿混音预测混音就是自证。
+    所以探针改成"照声明把链子重跑一遍"：`volume` / `atempo` 从生产自己的 `filter_complex`
+    里读，`aformat` / 侧链 / `amix=normalize=0` / 天花板逐字复用 encoder 的构造。它**不**看
+    生产把哪路接进哪路，于是"volume 写了但挂错链路""amix 偷偷归一化"照旧会被实测与探针
+    的差抓出来（探针是声明的形状，生产没照做才偏）。
     """
-    return power_sum_db(dry_lufs + limiter_cut_db, bed_lufs + bed_gain_db)
+    speed = _atempo_of(filter_complex)
+    if speed is None:
+        return None
+    fmt = encoder._audio_format_filter()
+    graph = (
+        f"[0:a]{fmt},volume={volume},atempo={speed}[bg];"
+        f"[1:a]{fmt},atempo={speed},asplit=2[tts][sc];"
+        f"[bg][sc]{encoder._SIDECHAIN_COMPRESS}[bed];"
+        f"[bed][tts]amix=inputs=2:duration=first:normalize=0,"
+        f"{encoder._peak_ceiling_filter()},ebur128=framelog=quiet[a]"
+    )
+    proc = sh(
+        [
+            FFMPEG, "-hide_banner", "-nostats", "-ss", f"{start:.3f}", "-to", f"{end:.3f}",
+            "-i", str(source), "-i", str(dry),
+            "-filter_complex", graph, "-map", "[a]", "-f", "null", "-",
+        ]
+    )
+    for line in proc.stderr.splitlines():
+        if line.strip().startswith("I:"):
+            try:
+                return float(line.split("I:")[1].strip().split()[0])
+            except (ValueError, IndexError):
+                return None
+    return None
 
 
 def _fmt(value: Any, digits: int = 1) -> str:
@@ -531,13 +566,12 @@ def _check_ducking(mode: str, captured: list[dict[str, Any]]) -> tuple[list[str]
       滤镜少没少，而不是数值对不对——变异实测把 ducked 音量改成 1.0 时这一道照样绿，
       那种失效只有声学道抓得住。
     · 声学道——每段量四个真数：该段自己的 TTS 干音 N、同一份干音**过完段级天花板**之后的
-      N′（`_limiter_probe_filters` 那一遍）、该段**源窗口**的 R128 S（压底之前的原声有多响）、
-      混音产物 M。压底按声明生效时 M 应当等于 `_expected_mixed_lufs(N, N′−N, S, 20·lg v)`；
-      实测与它的差超过 `DUCK_RESIDUAL_TOL_DB` 就是压底没照声明做事。只查命令不够：volume=
-      写了但挂错链路、amix 又偷偷归一化，都是听得见的事故、看不见的红。参照物必须带上 S：
-      单拿 M−N 当判据的话，它的上界由素材热度决定而不是由压底决定。N′ 也必须有：限幅器挂在
-      amix 之后、对整段生效，漏掉这一级的判据在响引擎上必假红——补法只能是把它量进来，
-      不是放宽容差。
+      N′（`_limiter_probe_filters` 那一遍，只用于把「引擎出厂电平变响」单独上账）、混音
+      产物 M、以及按声明（`volume=` / `atempo=` 从生产滤镜里读）把整条音频链重跑一遍的
+      E（`_declared_mix_lufs`）。压底按声明生效时 M−E 应当落在 ±`DUCK_RESIDUAL_TOL_DB`
+      内；实测与它的差超过容差就是压底没照声明做事。只查命令不够：volume= 写了但挂错链路、
+      amix 又偷偷归一化，都是听得见的事故、看不见的红。E 必须过整链、不能拿 N′+原声功率
+      相加估：侧链与 amix 之后的天花板都随床的档位变（8% 时合计 0.2 dB，25% 时 3.4 dB）。
 
     量不到一律算红、不算通过：段文件、干音、源窗口与干音的天花板探针遍都在本次渲染摸得着
     的地方，读不到就是判据覆盖为 0——那正是本门禁历史上「零值空转通过」的形状。探针遍量不到
@@ -597,24 +631,41 @@ def _check_ducking(mode: str, captured: list[dict[str, Any]]) -> tuple[list[str]
             continue
         limiter_cut = limited_lufs - dry_lufs
         limiter_cuts.append(limiter_cut)
-        bed_gain = 20.0 * math.log10(float(declared))
-        residuals.append(
-            voiced - _expected_mixed_lufs(dry_lufs, limiter_cut, bed_lufs, bed_gain)
+        # 预测值按**声明**把整条音频链重跑一遍：`volume` / `atempo` 从生产自己的
+        # `filter_complex` 里读，`aformat` / 侧链 / `amix=normalize=0` / 天花板逐字复用
+        # encoder 的构造。旧算式（干音过天花板 + 原声按 20lg v 功率相加）少掉的那两级都
+        # 随床的档位变：侧链的压深随床有多响而变；amix 之后的天花板在床抬响以后给整段
+        # 多削一档。8% 时两级合计只值 0.2 dB，所以旧算式看起来一直对；抬到 25% 实测残差
+        # −3.4 dB，够把每一段有台词的段都判成"压底没生效"。
+        expected = _declared_mix_lufs(
+            source,
+            dry,
+            start=float(record["start"]),
+            end=float(record["end"]),
+            volume=str(declared),
+            filter_complex=str(record["filter_complex"]),
         )
+        if expected is None:
+            failures.append(
+                f"{mode}: {segment.name} 的声明链（volume={declared}）没过成探针 —— "
+                "整链那一级的响度量不出来，不许退回按干音 + 原声功率相加估计"
+            )
+            continue
+        residuals.append(voiced - expected)
+        if abs(residuals[-1]) > DUCK_RESIDUAL_TOL_DB:
+            # 不拿方向当诊断写进结论：正残差实测是压底失效（+8.83…+9.91），但负残差还有
+            # amix 偷偷归一化、探针与生产滤镜不一致两种形状——都是听得见的事故，区分它们
+            # 要看的不是符号而是 `duck_residuals` 逐段值（全体一致 = 命令级问题，个别段
+            # 炸开 = 素材级）。这里只负责把"偏离了声明"报出来。
+            failures.append(
+                f"{mode}: 段 {segment.name}（角色 {audio_role}，压底 {declared}）实测响度与"
+                f"「按声明重跑整链」探针差 {residuals[-1]:+.2f} dB（容差 "
+                f"±{DUCK_RESIDUAL_TOL_DB} dB）—— 压底没照声明做事"
+            )
     if mixed and not residuals:
         failures.append(f"{mode}: {len(mixed)} 段混音一段都没量到 —— 本行压底结论无效")
     worst = max(residuals, key=abs) if residuals else None
     worst_cut = min(limiter_cuts) if limiter_cuts else None
-    if worst is not None and abs(worst) > DUCK_RESIDUAL_TOL_DB:
-        # 不拿方向当诊断写进结论：正残差实测是压底失效（+8.83…+9.91），但负残差还有 amix
-        # 偷偷归一化、探针遍与生产滤镜不一致两种形状——都是听得见的事故，区分它们要看的不是
-        # 符号而是 `duck_residuals` 逐段值（全体一致 = 命令级问题，个别段炸开 = 素材级）。
-        # 这里只负责把"偏离了声明"报出来。
-        failures.append(
-            f"{mode}: 混音段实测响度与「过完段级天花板的干音 + 按声明音量压底的原声」的"
-            f"预测值最大偏差 {worst:+.2f} dB（容差 ±{DUCK_RESIDUAL_TOL_DB} dB，两侧实测值见"
-            "该常量注释） —— 压底没照声明做事"
-        )
     return failures, {
         "duck_segments": len(mixed),
         "duck_measured": len(residuals),
