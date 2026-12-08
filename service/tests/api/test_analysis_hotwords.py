@@ -78,3 +78,65 @@ def test_hotwords_accept_all_declared_separators(
         _context(memory_db, tmp_path), episodes, threading.Event(), project_id=drama
     )[3]
     assert hotwords.split() == ["甲", "乙", "丙", "丁"]
+
+
+def _noting_context(
+    memory_db: sqlite3.Connection, tmp_path: Path, transcriber: Any
+) -> tuple[SimpleNamespace, list[tuple[str, str]]]:
+    lines: list[tuple[str, str]] = []
+    context = _context(memory_db, tmp_path)
+    context.notifier = SimpleNamespace(
+        log=lambda level, message, **_kw: lines.append((level, message))
+    )
+    context.analysis_runtime = SimpleNamespace(transcriber=transcriber)
+    return context, lines
+
+
+def test_engine_that_cannot_take_hotwords_is_announced(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """SenseVoice / 百炼吃不下热词：任务日志说清楚是谁、丢了几个、该怎么办。"""
+    context, lines = _noting_context(
+        memory_db,
+        tmp_path,
+        lambda: SimpleNamespace(name="sensevoice", supports_hotwords=False),
+    )
+
+    analysis_job._note_hotword_support(context, "骆养性 崇祯", "job-1")
+
+    assert len(lines) == 1
+    level, message = lines[0]
+    assert level == "warn"
+    assert "sensevoice" in message and "2 个" in message and "Paraformer" in message
+
+
+def test_hotword_notice_stays_quiet_when_nothing_is_lost(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    built: list[int] = []
+    context, lines = _noting_context(
+        memory_db,
+        tmp_path,
+        lambda: built.append(1) or SimpleNamespace(name="paraformer", supports_hotwords=True),
+    )
+
+    analysis_job._note_hotword_support(context, "骆养性", "job-1")  # 引擎吃得下
+    analysis_job._note_hotword_support(context, "  ", "job-1")  # 本来就没有热词
+
+    assert lines == []
+    assert len(built) == 1, "没有热词时不该去碰引擎——引擎构建本身可能失败"
+
+
+def test_hotword_notice_survives_an_engine_that_fails_to_build(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """引擎建不起来由逐集分析照旧报错；留痕这一步不许抢跑把作业带倒。"""
+
+    def _boom() -> None:
+        raise RuntimeError("模型加载失败")
+
+    context, lines = _noting_context(memory_db, tmp_path, _boom)
+
+    analysis_job._note_hotword_support(context, "骆养性", "job-1")
+
+    assert lines == []

@@ -15,9 +15,11 @@ function renderCard(segments: AsrSegment[]) {
     <TranscriptCard
       segments={segments}
       resyncing={false}
+      refining={false}
       onSeek={vi.fn()}
       onSaveEdit={vi.fn()}
       onResync={vi.fn()}
+      onRefine={vi.fn()}
     />,
   );
 }
@@ -62,9 +64,11 @@ it('真名映射后 Chip 显示真名，颜色仍按原标签稳定（2.2）', (
         { start: 2, end: 4, text: '乙说', speaker: '角色B' },
       ]}
       resyncing={false}
+      refining={false}
       onSeek={vi.fn()}
       onSaveEdit={vi.fn()}
       onResync={vi.fn()}
+      onRefine={vi.fn()}
       speakerMapping={{ 角色A: '汪言' }}
     />,
   );
@@ -82,9 +86,11 @@ it('带集号的映射优先于裸标签（同一标签不同集可以是两个�
     <TranscriptCard
       segments={[{ start: 0, end: 2, text: '甲说', speaker: '角色A' }]}
       resyncing={false}
+      refining={false}
       onSeek={vi.fn()}
       onSaveEdit={vi.fn()}
       onResync={vi.fn()}
+      onRefine={vi.fn()}
       speakerMapping={{ 角色A: '旧人工名', '9|角色A': '石头' }}
       episodeNumber={9}
     />,
@@ -98,9 +104,11 @@ it('本集没有带集号的键时回落到裸标签（兼容老的人工映射�
     <TranscriptCard
       segments={[{ start: 0, end: 2, text: '甲说', speaker: '角色A' }]}
       resyncing={false}
+      refining={false}
       onSeek={vi.fn()}
       onSaveEdit={vi.fn()}
       onResync={vi.fn()}
+      onRefine={vi.fn()}
       speakerMapping={{ 角色A: '旧人工名', '9|角色A': '石头' }}
       episodeNumber={1}
     />,

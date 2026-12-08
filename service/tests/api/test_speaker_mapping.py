@@ -151,3 +151,55 @@ def test_collect_episode_inputs_applies_mapping(
     assert inputs[0]["segments"][0]["speaker"] == "汪言"
     unmapped = flows_narration._collect_episode_inputs(context, episodes, None)
     assert unmapped[0]["segments"][0]["speaker"] == "角色A"
+
+
+def test_collect_episode_inputs_applies_episode_scoped_mapping(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """带集号的键必须在剧本链路也生效——自动识别人物写的全是这种键。
+
+    历史缺口：`collect_episode_inputs` 调 `apply_speaker_mapping` 时没传集号，
+    带集号的键永远查不到，只有人工建的裸标签生效，人物识别结果进不了剧本。
+    """
+    project_id = _project_with_episode(memory_db, tmp_path)
+    context = _context(memory_db, tmp_path)
+    episode_id = str(episodes_repo.list_by_project(memory_db, project_id)[0]["id"])
+    analysis_repo.upsert(
+        memory_db,
+        episode_id,
+        asr_segments=json.dumps(
+            [{"start": 1.0, "end": 3.0, "text": "大哥：洗头不？", "speaker": "角色A"}]
+        ),
+        scene_data=None,
+        audio_features=None,
+    )
+    episodes = episodes_repo.list_by_project(memory_db, project_id)
+    number = int(episodes[0]["episode_number"])
+    inputs = flows_narration._collect_episode_inputs(
+        context, episodes, {f"{number}|角色A": "石头"}
+    )
+    assert inputs[0]["segments"][0]["speaker"] == "石头"
+
+
+def test_collect_episode_inputs_carries_cast_terms(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """本集叫法随原料进剧本：模型没有合法称呼就只能自己编。"""
+    project_id = _project_with_episode(memory_db, tmp_path)
+    context = _context(memory_db, tmp_path)
+    episode_id = str(episodes_repo.list_by_project(memory_db, project_id)[0]["id"])
+    analysis_repo.upsert(
+        memory_db,
+        episode_id,
+        asr_segments=json.dumps(
+            [
+                {"start": 1.0, "end": 2.0, "text": "大哥：洗头不？", "speaker": "角色A"},
+                {"start": 2.0, "end": 3.0, "text": "大哥：进来坐嘛。", "speaker": "角色A"},
+            ]
+        ),
+        scene_data=None,
+        audio_features=None,
+    )
+    episodes = episodes_repo.list_by_project(memory_db, project_id)
+    inputs = flows_narration._collect_episode_inputs(context, episodes)
+    assert inputs[0]["cast"][:1] == ["大哥"]

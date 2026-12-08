@@ -41,6 +41,11 @@ class EpisodeMaterial:
     asr: list[AsrSegment]
     beats: tuple[float, ...] = ()
     frames: tuple[dict[str, str], ...] = ()
+    # 本集「剧里怎么喊人」（F4）：无意冒号前缀与台词里反复出现的称呼词，
+    # 由分析层 hotwords.cast_terms 统计。**只给词，不给归属**——转写标签是声纹
+    # 聚簇，同一标签能混进几个人的台词，按前缀指认说话人必错。默认空元组：
+    # 旧库/装配层拿不到台词时行为与之前一致。
+    cast: tuple[str, ...] = ()
     # 声学静音区间（秒，升序，互不重叠）：由分析层 speech_zones 的补集导出，
     # 供台词句边界吸附做「句界落在真实停顿上」的声学精修。默认空：旧库记录
     # 无 speech_zones 或装配层拿不到 audio_features 时行为与之前一致。
@@ -84,6 +89,37 @@ def scene_visual_score(
     return sum(inside) / len(inside) if inside else 5.0
 
 
+def scene_paradox_ratio(
+    material: MaterialByEpisode | None, scene: EpisodeScene
+) -> float:
+    """场景窗口内标为「视觉悖论」的帧占比（0~1）；无帧/无标记返回 0.0。
+
+    VL 的 ``hook_strategy=视觉悖论`` = 画面元素与身份/常识强反差（盛装配狼狈、
+    豪车配工装）。抖音/快手短剧推广的开场共识是「前两秒先给最强的视觉反差」，
+    所以片头首帧在「冲突分 × 视觉冲击力」之外再乘这一项——它是加成不是主判据：
+    冲突分与视觉分都低时，光有反差也抢不到首帧。
+
+    无画面轨的集恒 0.0，首帧选择与之前逐字节一致（分档语义）。
+    """
+    if material is None:
+        return 0.0
+    entry = material.get(scene.episode_id)
+    if entry is None or not entry.frames:
+        return 0.0
+    inside = [
+        frame
+        for frame in entry.frames
+        if float(frame.get("t") or 0) >= scene.start - 1e-6
+        and float(frame.get("t") or 0) <= scene.end + 1e-6
+    ]
+    if not inside:
+        return 0.0
+    hits = sum(
+        1 for frame in inside if str(frame.get("hook_strategy") or "").strip() == "视觉悖论"
+    )
+    return hits / len(inside)
+
+
 def has_dialogue(material: MaterialByEpisode, scene: EpisodeScene) -> bool:
     """场景窗口与该集任一台词段相交才算「有声可放」；缺该集原料不误杀。
 
@@ -108,6 +144,39 @@ def score_order(scene: EpisodeScene) -> tuple[int, int, float, int]:
     """冲突分降序 + 确定性次键（集号、集内起点、scene_index）。
     """
     return (-scene.score, scene.number, scene.start, scene.scene_index)
+
+
+def free_windows(
+    occupied: list[tuple[float, float]],
+    duration: float,
+    *,
+    min_len: float = 2.0,
+) -> list[tuple[float, float]]:
+    """一集里没被原声占用的连续区间（旁白可以压的画面）。
+
+    2026-12-08 业主裁决「不限制字数，依据实际音频的时长挑选画面」：文案说完由
+    TTS 给长度，画面再按这个长度去挑。旧候选池只覆盖「原声窗之间的空隙」，等于
+    把文案长度上限钉死在空隙大小上——空隙 2 秒就只能写 2 秒的话。一集 100 秒、
+    原声只占 40 秒，剩下 60 秒画面本来就是可以用的，没有任何理由闲置。
+
+    返回按起点升序、长度 ≥ min_len 的区间；`occupied` 允许乱序与重叠。
+    """
+    if duration <= 0:
+        return []
+    spans = sorted(
+        (max(0.0, start), min(duration, end))
+        for start, end in occupied
+        if end > start
+    )
+    free: list[tuple[float, float]] = []
+    cursor = 0.0
+    for start, end in spans:
+        if start - cursor >= min_len:
+            free.append((round(cursor, 3), round(start, 3)))
+        cursor = max(cursor, end)
+    if duration - cursor >= min_len:
+        free.append((round(cursor, 3), round(duration, 3)))
+    return free
 
 
 def stamp(
@@ -158,7 +227,7 @@ def label_of(material: MaterialByEpisode, episode_id: str) -> str:
         raise ValueError(f"集 {episode_id} 没有装配进取材原料表，无从给出集名") from None
 
 
-# ---- A3 段长跟随台词：三模式（金句流/交叉/超短）共用的唯一口径 ----------------
+# ---- A3 段长跟随台词：（交叉/超短/长剧情）共用的唯一口径 ----------------
 SCENE_WINDOW_MAX_S = 8.0
 # 下限与 snap_window_end 的 min_len 同口径：低于两秒的画面在竖屏上就是「闪了一下」，
 # 比不卡点更伤（B9 规则）。
@@ -243,8 +312,8 @@ def scene_window_on_span(
     """窗口锚到台词 span（A3 锚定修正，2026-10-27 审计）：窗长已按 span 收缩，
     锚点也要跟着台词走，不能继续钉在镜头边界上。
 
-    旧实现锚 scene.start：最强台词在场景中后段时窗尾落在句中甚至句前——金句流
-    「字幕放空炮」（字幕是金句、原声里没这句）、交叉原声拍错过台词。有 span 时
+    旧实现锚 scene.start：最强台词在场景中后段时窗尾落在句中甚至句前——字幕
+    放空炮（字幕是这句、原声里没这句）、交叉原声拍错过台词。有 span 时
     从台词前 0.4s 起播（钳进场景边界）；无 span 满窗回退镜头边界（与旧行为
     逐字节一致）。返回 (start, end)，调用方随后对 end 做 B9 节拍吸附。
     """

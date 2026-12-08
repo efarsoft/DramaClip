@@ -4,7 +4,7 @@ cast_hints：字幕条派生的人物表候选称呼（转写只剩「角色A」
 
 from __future__ import annotations
 
-from dramaclip.engines.analysis.hotwords import cast_hints, merge_extra
+from dramaclip.engines.analysis.hotwords import cast_hints, cast_terms, merge_extra
 from dramaclip.engines.analysis.models import OcrSegment
 
 
@@ -62,3 +62,40 @@ def test_cast_hints_ignores_non_cjk_prefix_and_empty() -> None:
     assert cast_hints([]) == []
     hints = cast_hints([_bar("00:12 你放开我"), _bar("00:15 别过来")])
     assert hints == []
+
+
+# ---- cast_terms：单集台词的「剧里怎么喊人」（F4）-------------------------
+
+
+def test_cast_terms_prefers_prefix_and_drops_pronouns() -> None:
+    """冒号前缀是最强的叫法；代词做前缀（「你们：…」）不算称呼。"""
+    texts = [
+        "大哥：洗头不？",
+        "大哥：进来坐嘛。",
+        "老板：按摩不？",
+        "你们：别走啊",
+    ]
+    terms = cast_terms(texts)
+
+    assert terms[:2] == ["大哥", "老板"]
+    assert "你们" not in terms
+
+
+def test_cast_terms_counts_bare_appellation_twice() -> None:
+    """不带冒号、但在台词里被喊两次以上的称呼也算本集叫法（一次可能是噪声）。"""
+    terms = cast_terms(["老公我害怕", "老公你别走", "妈妈"])
+    assert "老公" in terms
+    assert "妈妈" not in terms
+
+
+def test_cast_terms_is_pure_word_list_not_attribution() -> None:
+    """只给词、不给归属：同一个人（同一段转写）冒出三个呼语就都留着——
+    这正是聚簇把别人的台词并进来的真机样子，按前缀指认说话人必错。"""
+    terms = cast_terms(["大哥：走的那天我磕了三个头", "老板：进来坐", "先生：您慢走"])
+    assert set(terms) == {"大哥", "老板", "先生"}
+
+
+def test_cast_terms_empty_when_no_names() -> None:
+    assert cast_terms([]) == []
+    assert cast_terms(["你走不走？", "我不走。"]) == []
+

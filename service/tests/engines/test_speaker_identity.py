@@ -9,6 +9,8 @@ from dramaclip.engines.analysis.speaker_identity import (
     align,
     mapping_of,
     name_of,
+    self_names,
+    strong_names,
 )
 
 
@@ -202,3 +204,70 @@ def test_loose_self_intro_alone_is_not_a_name() -> None:
         }
     ]
     assert mapping_of(rows) == {}
+
+
+# 「我是 + 谓语」四例取自真机语料（2026-12-07）：两部剧里「我是/我叫」的硬匹配
+# 只有「石头」是真名，其余全是表态。当时各只出现一次才没被写成人名。
+_PREDICATE_LINES = [
+    "对，我是被冤枉的。",
+    "但这个冤枉，我是心甘情愿。",
+    "我是个幸运的女人，能遇到修远和子衿两个男人。",
+    "后面再不行，我叫王哥上八千八百八十八块的红包。",
+]
+
+
+def test_predicates_after_wo_shi_are_not_self_reports() -> None:
+    assert self_names(_PREDICATE_LINES) == []
+    rows = [{"episode_number": 1, "label": "角色A", "texts": _PREDICATE_LINES * 2}]
+    assert strong_names(rows) == set()
+    assert name_of(_PREDICATE_LINES * 2, []) == ""
+
+
+def test_repeated_predicate_does_not_name_two_speakers() -> None:
+    """同一句表态被两个角色各说两遍：门槛（硬自报 ≥2）照样够，所以必须靠词法闸挡。"""
+    lines = ["我是不会走的。", "我是不会走。"]
+    rows = [
+        {"episode_number": 1, "label": "角色A", "texts": lines},
+        {"episode_number": 1, "label": "角色B", "texts": lines},
+    ]
+    assert mapping_of(rows) == {}
+
+
+# 2026-12-08 补漏：「我是想…」「我叫一声…」两个开头不含虚词、首字也不在谓语首字表里，
+# 原先能当名字漏过去（「想问问」「一声大哥」）。
+_MODAL_AND_QUANTIFIER_LINES = [
+    "我是想问问你这事怎么办。",
+    "我是想帮你，可我帮不上。",
+    "我是答应你，可我做不到。",
+    "我叫一声大哥，大哥你帮帮我。",
+    "我叫一下张三。",
+]
+
+
+def test_modal_and_quantifier_openings_are_not_self_reports() -> None:
+    assert self_names(_MODAL_AND_QUANTIFIER_LINES) == []
+    rows = [{"episode_number": 1, "label": "角色A", "texts": _MODAL_AND_QUANTIFIER_LINES * 2}]
+    assert strong_names(rows) == set()
+    assert name_of(_MODAL_AND_QUANTIFIER_LINES * 2, []) == ""
+
+
+def test_quantifier_rule_spares_real_names() -> None:
+    assert self_names(["我叫一鸣，请多关照。", "我是二娃。"]) == ["一鸣", "二娃"]
+
+
+def test_real_names_survive_the_tighter_rules() -> None:
+    """真名不丢：三种自报形态都认，ASR 丢了逗号（名字后紧跟代词）也认。"""
+    lines = ["我叫石头，你记着。", "我是石头。", "我石头，山东临沂人。", "我是石头你别怕。"]
+    assert self_names(lines) == ["石头"]
+    assert mapping_of([{"episode_number": 1, "label": "角色A", "texts": lines}]) == {
+        "1|角色A": "石头",
+    }
+
+
+def test_four_character_name_is_kept_whole() -> None:
+    assert self_names(["我是欧阳修文，请多指教。", "我叫欧阳修文。"]) == ["欧阳修文"]
+
+
+def test_third_person_is_not_a_self_report() -> None:
+    """「你不是石头」说的是别人；「我是苏婉清的老公」的说话人也不是苏婉清。"""
+    assert self_names(["你不是石头。", "他不是石头。", "我是苏婉清的老公。"]) == []

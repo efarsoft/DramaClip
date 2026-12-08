@@ -16,6 +16,7 @@ from typing import Any
 
 from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
+from dramaclip.engines.analysis import hotwords as hotwords_engine
 from dramaclip.engines.narration import (
     angles,
     casting,
@@ -41,21 +42,29 @@ from dramaclip.engines.narration.plan_inputs import (
     parse_beats,
     parse_conflicts,
     parse_highlights,
-    scene_cuts_of,
-    scored_windows_of,
     silences_of,
     visual_frames_of,
 )
 from dramaclip.engines.semantic.llm_client import is_configured
 from dramaclip.engines.semantic.models import ConflictScore, HighlightSegment
+from dramaclip.flows.narration_inputs import (
+    SPEAKER_MAPPING_SETTINGS_KEY as SPEAKER_MAPPING_SETTINGS_KEY,  # noqa: F401 - API 兼容重导出
+)
+from dramaclip.flows.narration_inputs import (
+    apply_speaker_mapping as _apply_speaker_mapping,
+)
+from dramaclip.flows.narration_inputs import (
+    cast_hints_of_project as _cast_hints_of_project,
+)
+from dramaclip.flows.narration_inputs import (
+    collect_episode_inputs as _collect_episode_inputs,
+)
+from dramaclip.flows.narration_inputs import (
+    speaker_mapping_of as _speaker_mapping_of,
+)
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
-
-# 真名映射（v0.2.5 2.2）：project.settings 单键（JSON 串，角色标签→真名）。
-# 存放裁决=强项目归属数据挂 projects.settings（migration 028 热词同款先例：
-# 全局表是跨剧泄漏源；随 project.duplicate 自动复制）。
-SPEAKER_MAPPING_SETTINGS_KEY = "speaker.mapping"
 
 
 def _score_batch(
@@ -72,7 +81,7 @@ def _score_batch(
     rows = plans_repo.list_by_batch(context.conn, project_id, job_id)
     if not rows:
         return
-    # 纯原片剪辑/字幕金句流设计上就没有旁白文案：拿「文案六维」去评它们，
+    # 纯原片剪辑设计上就没有旁白文案：拿「文案六维」去评它，
     # 评分器只能给全 1 分外加一句「补上开场首句口播」——那是把设计当缺陷报。
     # 真机实测：1.0 分把这两个模式永久踩在方案列表底部，建议还劝用户给不该有
     # 旁白的模式加旁白。它们不参与文案评分，score_total 留 NULL，
@@ -220,6 +229,17 @@ def _rewrite_copy_until_retellable(
         for c in first_report.confusions[:4]
     ]
     notes.extend(first_report.reasons)
+    # 层次两项（2026-12-08）：原地打转与开场泄底不进 verdict，但要带原句喂给重写
+    # 环节——只说「太平」模型只会再换一遍措辞，点出哪一句没推进才有靶子。
+    notes.extend(
+        f"原地打转：{item.get('note', '')}（原句：{str(item.get('quote', ''))[:40]}）"
+        for item in getattr(first_report, "flat", [])[:2]
+    )
+    if getattr(first_report, "spoiler", ""):
+        notes.append(
+            "层次错位：开场就把后面的答案说了"
+            f"（原句：{str(first_report.spoiler)[:40]}）——把「后来」留到收尾，开场只留缺口"
+        )
     target_ids = _rewrite_target_ids(plan, first_report)
     if not target_ids:
         context.notifier.log(
@@ -466,6 +486,120 @@ def _deterministic_variants(
     return variants
 
 
+#: 长剧情的窗口长度：连着放几集。业主 2026-12-07 定名时口播的是「三集」，
+#: 但代码不写死集数以外的假设——集不够就少一条，不缩窗凑数。
+_BINGE_WINDOW = 3
+
+
+def _episode_profile(
+    context: AppContext, episode_inputs: list[dict[str, Any]]
+) -> dict[int, tuple[int, bool]]:
+    """集号 → (该集最高冲突分, 是否可编排)。
+
+    可编排 = 有分析记录 + 有冲突场景 + 有台词。缺任一项的集放进窗口就是一段
+    「画面在动但没人说话」的黑洞，长剧情最受不了这个。
+    """
+    profile: dict[int, tuple[int, bool]] = {}
+    for episode in episode_inputs:
+        number = int(episode["number"])
+        record = analysis_repo.get(context.conn, str(episode["episode_id"]))
+        if record is None:
+            profile[number] = (0, False)
+            continue
+        try:
+            conflicts = parse_conflicts(record["conflict_scores"])
+            peak = max((scene.score for scene in conflicts), default=0)
+            usable = bool(conflicts) and bool(
+                narration_pipeline.parse_asr_segments(record["asr_segments"])
+            )
+        except Exception:  # noqa: BLE001 - 坏记录=这一集不可编排，不挡别的窗口
+            profile[number] = (0, False)
+            continue
+        profile[number] = (peak, usable)
+    return profile
+
+
+def _binge_windows(
+    profile: dict[int, tuple[int, bool]], k: int
+) -> list[list[int]]:
+    """从「集号 → (冲突峰, 可编排)」里选出 K 个互不重叠的连续集窗口。
+
+    纯函数（不碰 IO），窗口选择规则的全部分歧都在这里，测试直接打这个靶：
+
+    - 先在连续段内滑 `_BINGE_WINDOW` 集窗口，窗口内每集都必须可编排（缺一集整窗
+      弃用——连续性一断，「连着看」就没了立身之本，与 `_deterministic_variants`
+      的「缺数据排最后」相反）；
+    - 按窗口冲突峰之和降序贪心取，选中即剔除与它重叠的窗口；
+    - 输出按起始集号升序（播出顺序），不是得分顺序。
+    """
+    numbers = sorted(profile)
+    runs: list[list[int]] = []
+    for number in numbers:
+        if runs and number == runs[-1][-1] + 1:
+            runs[-1].append(number)
+        else:
+            runs.append([number])
+
+    windows: list[tuple[int, list[int], int]] = []
+    for run in runs:
+        for i in range(len(run) - _BINGE_WINDOW + 1):
+            span = run[i : i + _BINGE_WINDOW]
+            if not all(profile[n][1] for n in span):
+                continue
+            windows.append((span[0], span, sum(profile[n][0] for n in span)))
+
+    windows.sort(key=lambda item: (-item[2], item[0]))
+    chosen: list[list[int]] = []
+    used: set[int] = set()
+    for _start, span, _score in windows:
+        if len(chosen) >= max(1, k):
+            break
+        if used & set(span):
+            continue
+        used |= set(span)
+        chosen.append(span)
+    chosen.sort(key=lambda span: span[0])
+    return chosen
+
+
+def _binge_variants(
+    context: AppContext,
+    label: str,
+    episode_inputs: list[dict[str, Any]],
+    k: int,
+    excluded_angles: list[str],
+) -> list[_Variant]:
+    """长剧情：K 条 = K 个互不重叠的连续集窗口。
+
+    与其他模式的根本区别：它的编排是确定性的（同一窗口重跑逐帧相同），所以变体
+    不能靠「换个叙事角度」（`_angle_variants`），也不能靠「换一个锚定集」
+    （`_deterministic_variants` 的单集锚定会把长剧情退化回原声直出）。唯一成立的
+    变体轴是**换一段集**。
+
+    选法：把可用集切成连续段 → 段内滑 3 集窗口 → 窗口内每集必须可编排（缺一集
+    整窗弃用，与 `_deterministic_variants` 的「缺数据排最后」相反：连续性一断，
+    「连着看」就没有立身之本）→ 按窗口冲突峰之和降序贪心取，选中即剔除重叠窗口
+    → 取前 K 条按起始集号升序输出（输出顺序 = 播出顺序，不是得分顺序）。
+    """
+    profile = _episode_profile(context, episode_inputs)
+    chosen = _binge_windows(profile, k)
+
+    variants: list[_Variant] = []
+    for span in chosen:
+        name = f"{label}·第{span[0]}-{span[-1]}集"
+        if name in excluded_angles:
+            continue
+        variants.append(
+            _Variant(
+                name=name,
+                reason=f"第 {span[0]}–{span[-1]} 集连着放：这三集冲突最密，看到一半就想追全集",
+                episode_numbers=list(span),
+                angle_block="",
+            )
+        )
+    return variants
+
+
 def _angle_variants(
     context: AppContext,
     mode: str,
@@ -549,13 +683,12 @@ def _casting_for(
         scenes_by_episode.append((number, episode_id, conflicts))
         highlights.extend(parse_highlights(record["highlights"]))
         audio = audio_of(record.get("audio_features"))
+        raw_asr = narration_pipeline.parse_asr_segments(record["asr_segments"])
         material[episode_id] = casting.EpisodeMaterial(
             number=number,
-            asr=_apply_speaker_mapping(
-                narration_pipeline.parse_asr_segments(record["asr_segments"]),
-                speaker_mapping,
-                episode_number=number,
-            ),
+            asr=_apply_speaker_mapping(raw_asr, speaker_mapping, episode_number=number),
+            # 叫法取自**未映射**的原文：映射改的是说话人标签，不是台词里怎么喊人。
+            cast=tuple(hotwords_engine.cast_terms([seg.text for seg in raw_asr])),
             beats=parse_beats(record["audio_features"]),
             # 语义层声画对位：画面轨帧进逐段填词（_slot_block 按取材区间切片消费）；
             # 未跑视觉轨的集空元组，槽位块落到「无画面轨」分档，行为不变。
@@ -564,38 +697,6 @@ def _casting_for(
             silences=silences_of(audio),
         )
     return casting.stamp(scenes_by_episode), highlights, material
-
-
-def _cast_hints_of_project(
-    context: AppContext, episodes: list[dict[str, Any]]
-) -> str:
-    """全剧 OCR 字幕条 → 人物表候选称呼（顿号分隔）；没有 OCR 就空串。
-
-    字幕是逐句台词且带「谁在说」的冒号前缀（部分片源），比 ASR 转写更接近
-    播出稿；说话人聚类塌缩、转写只剩「角色A」时，这是选题唯一能用的合法称呼。
-    """
-    from dramaclip.engines.analysis import hotwords as hotwords_engine
-    from dramaclip.engines.analysis.models import OcrSegment
-
-    bars: list[Any] = []
-    for episode in episodes:
-        record = analysis_repo.get(context.conn, str(episode["id"]))
-        raw = (record or {}).get("ocr_segments")
-        if not raw:
-            continue
-        try:
-            items = json.loads(raw)
-        except (TypeError, ValueError):
-            continue  # 坏 JSON 不拖垮规划：候选称呼是增强不是义务
-        if not isinstance(items, list):
-            continue
-        for item in items:
-            if isinstance(item, dict) and str(item.get("text") or "").strip():
-                try:
-                    bars.append(OcrSegment.model_validate(item))
-                except Exception:  # noqa: BLE001 - 单条形状不对就跳过
-                    continue
-    return "、".join(hotwords_engine.cast_hints(bars))
 
 
 def _inject_run_settings(
@@ -649,95 +750,3 @@ def _settle_failed(context: AppContext, job_id: str, error: str) -> None:
         context.notifier.log(
             "error", f"任务 {job_id} 状态写入失败({exc})；原始原因：{error}"
         )
-
-
-def _speaker_mapping_of(settings: dict[str, str]) -> dict[str, str]:
-    """settings 里的真名映射（JSON 串）；缺失/坏 JSON/形不对一律空表——映射是
-    增强不是义务，不为它付「这条方案出不了片」的代价。"""
-    raw = settings.get(SPEAKER_MAPPING_SETTINGS_KEY)
-    if not raw:
-        return {}
-    try:
-        parsed = json.loads(str(raw))
-    except (TypeError, ValueError):
-        return {}
-    if not isinstance(parsed, dict):
-        return {}
-    return {
-        str(key).strip(): str(value).strip()
-        for key, value in parsed.items()
-        if str(key).strip() and str(value).strip()
-    }
-
-
-def _apply_speaker_mapping(
-    segments: list[Any], mapping: dict[str, str] | None, *, episode_number: int | None = None
-) -> list[Any]:
-    """真名映射应用（v0.2.5 2.2）：[角色X] → 真名在原料装配时落定——编剧/文案/
-    audit 三链的「推断真名」从 LLM 猜变为确定性输入。未映射标签原样保留；
-    空映射原列表直通（与 2.2 之前逐字节一致）。
-
-    查表顺序：先查带集号的键 `9|角色A`（自动识别写的就是这一种），再回落到裸标签
-    `角色A`（老的人工映射/兼容）。角色号本身是集内编号，跨集不可比——只查裸标签
-    会让第 1 集的人名套到第 9 集另一个人身上（《莞城那条街》实据）。
-    """
-    if not mapping:
-        return segments
-    scoped = f"{episode_number}|" if episode_number is not None else None
-    out: list[Any] = []
-    for seg in segments:
-        name = None
-        if seg.speaker and scoped is not None:
-            name = mapping.get(f"{scoped}{seg.speaker}")
-        if name is None and seg.speaker:
-            name = mapping.get(seg.speaker)
-        if name is not None:
-            seg = seg.model_copy(update={"speaker": name})
-        out.append(seg)
-    return out
-
-
-def _collect_episode_inputs(
-    context: AppContext,
-    episodes: list[dict[str, Any]],
-    speaker_mapping: dict[str, str] | None = None,
-) -> list[dict[str, Any]]:
-    """收集全部完成集的转写输入（跨集剧本原料），按集号升序。"""
-    inputs: list[dict[str, Any]] = []
-    for episode in sorted(episodes, key=lambda ep: int(ep["episode_number"])):
-        record = analysis_repo.get(context.conn, str(episode["id"]))
-        if record is None:
-            continue
-        segments = _apply_speaker_mapping(
-            narration_pipeline.parse_asr_segments(record["asr_segments"]),
-            speaker_mapping,
-        )
-        if not segments:
-            continue
-        inputs.append(
-            {
-                "number": int(episode["episode_number"]),
-                "episode_id": str(episode["id"]),
-                "duration": float(episode.get("duration") or 0.0),
-                "segments": [
-                    {
-                        "start": seg.start,
-                        "end": seg.end,
-                        "text": seg.text,
-                        "speaker": seg.speaker,
-                    }
-                    for seg in segments
-                ],
-                # 镜头切点（PySceneDetect 边界，秒）：编排层把解说窗吸附到切点上，
-                # 剪口落在换镜头处=画面不撕裂。切点缺失（旧库/解析失败）时空表，
-                # 编排层原值返回。
-                "scene_cuts": scene_cuts_of(record.get("scene_data")),
-                # 画面轨（P2c·文画咬合）：逐帧画面实据；未跑视觉轨的集空表（分档语义）
-                "visual_track": visual_frames_of(record.get("visual_track")),
-                # 冲突高峰与高光（带评分与理由）：选题模型据此绑集与定母题——
-                # 关键拍在哪些集，看档案不看猜。旧库缺列时空表，档案块整体缺席。
-                "conflict_scores": scored_windows_of(record.get("conflict_scores")),
-                "highlights": scored_windows_of(record.get("highlights")),
-            }
-        )
-    return inputs

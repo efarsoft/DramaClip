@@ -1,0 +1,126 @@
+"""规划原料装配：项目真名映射、逐集转写输入与 OCR 人物称呼候选。"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from dramaclip.api.context import AppContext
+from dramaclip.engines.analysis import hotwords as hotwords_engine
+from dramaclip.engines.narration import pipeline as narration_pipeline
+from dramaclip.engines.narration.plan_inputs import (
+    scene_cuts_of,
+    scored_windows_of,
+    visual_frames_of,
+)
+from dramaclip.infra.storage.repos import analysis as analysis_repo
+
+SPEAKER_MAPPING_SETTINGS_KEY = "speaker.mapping"
+
+
+def speaker_mapping_of(settings: dict[str, str]) -> dict[str, str]:
+    """settings 里的真名映射；缺失/坏 JSON/形状不对一律空表。"""
+    raw = settings.get(SPEAKER_MAPPING_SETTINGS_KEY)
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(str(raw))
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {
+        str(key).strip(): str(value).strip()
+        for key, value in parsed.items()
+        if str(key).strip() and str(value).strip()
+    }
+
+
+def apply_speaker_mapping(
+    segments: list[Any], mapping: dict[str, str] | None, *, episode_number: int | None = None
+) -> list[Any]:
+    """真名映射应用：先查带集号键，再回落裸标签；空映射原列表直通。"""
+    if not mapping:
+        return segments
+    scoped = f"{episode_number}|" if episode_number is not None else None
+    out: list[Any] = []
+    for seg in segments:
+        name = None
+        if seg.speaker and scoped is not None:
+            name = mapping.get(f"{scoped}{seg.speaker}")
+        if name is None and seg.speaker:
+            name = mapping.get(seg.speaker)
+        if name is not None:
+            seg = seg.model_copy(update={"speaker": name})
+        out.append(seg)
+    return out
+
+
+def collect_episode_inputs(
+    context: AppContext,
+    episodes: list[dict[str, Any]],
+    speaker_mapping: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """收集全部完成集的转写输入（跨集剧本原料），按集号升序。"""
+    inputs: list[dict[str, Any]] = []
+    for episode in sorted(episodes, key=lambda ep: int(ep["episode_number"])):
+        record = analysis_repo.get(context.conn, str(episode["id"]))
+        if record is None:
+            continue
+        segments = apply_speaker_mapping(
+            narration_pipeline.parse_asr_segments(record["asr_segments"]),
+            speaker_mapping,
+            # 带集号键（自动映射全是这种）不带集号就永远查不到：剧本链路曾因此
+            # 只有人工建的裸标签生效，人物识别结果进不了剧本。
+            episode_number=int(episode["episode_number"]),
+        )
+        if not segments:
+            continue
+        inputs.append(
+            {
+                "number": int(episode["episode_number"]),
+                "episode_id": str(episode["id"]),
+                "duration": float(episode.get("duration") or 0.0),
+                "cast": hotwords_engine.cast_terms([seg.text for seg in segments]),
+                "segments": [
+                    {
+                        "start": seg.start,
+                        "end": seg.end,
+                        "text": seg.text,
+                        "speaker": seg.speaker,
+                    }
+                    for seg in segments
+                ],
+                "scene_cuts": scene_cuts_of(record.get("scene_data")),
+                "visual_track": visual_frames_of(record.get("visual_track")),
+                "conflict_scores": scored_windows_of(record.get("conflict_scores")),
+                "highlights": scored_windows_of(record.get("highlights")),
+            }
+        )
+    return inputs
+
+
+def cast_hints_of_project(context: AppContext, episodes: list[dict[str, Any]]) -> str:
+    """全剧 OCR 字幕条 → 人物表候选称呼；没有 OCR 就空串。"""
+    from dramaclip.engines.analysis import hotwords as hotwords_engine
+    from dramaclip.engines.analysis.models import OcrSegment
+
+    bars: list[Any] = []
+    for episode in episodes:
+        record = analysis_repo.get(context.conn, str(episode["id"]))
+        raw = (record or {}).get("ocr_segments")
+        if not raw:
+            continue
+        try:
+            items = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if isinstance(item, dict) and str(item.get("text") or "").strip():
+                try:
+                    bars.append(OcrSegment.model_validate(item))
+                except Exception:  # noqa: BLE001 - 单条形状不对就跳过
+                    continue
+    return "、".join(hotwords_engine.cast_hints(bars))

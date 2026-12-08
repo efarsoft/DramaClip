@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter
 
 from dramaclip.engines.analysis.models import OcrSegment
@@ -87,7 +88,6 @@ _APPELLATIONS = (
 
 _PREFIX_SEP = ("：", ":")
 
-
 def _named_prefix(text: str) -> str:
     """字幕条「苏晚：你放开我」里冒号前的人名；不是这个形状就回空串。"""
     for sep in _PREFIX_SEP:
@@ -132,3 +132,63 @@ def cast_hints(bars: list[OcrSegment], *, top_n: int = 8) -> list[str]:
     if hints:
         logger.info("人物表候选称呼 %d 个：%s", len(hints), "、".join(hints))
     return hints
+
+
+# ---- 本集「剧里怎么喊人」：单集台词的称呼表（F4）----------------------
+#
+# 为什么需要它：转写里的说话人只有「角色A/B/C」（声纹聚类），填词模型没有任何
+# 合法称呼可用，只能自己编「寡妇」「老板」，或者干脆写「角色A」——审查器
+# COPY_SPEAKER_RESOLVE 就是抓这个的。而台词本身天天在喊人：「大哥：洗头不？」
+# 「老公，我们怎么办」。这些词是剧里现成的叫法，抄出来交给填词，比让模型猜准。
+#
+# 刻意**不做**「谁是谁」的对应：真机 1223 段里，同一个标签的台词能冒出三个不同的
+# 呼语（大哥/老板/先生），说明是聚簇把别人的台词并了进来，按前缀指认说话人必错。
+# 这里只给词表，不给归属——归属由读台词的模型自己判断。
+
+#: 冒号前出现这些词不算称呼（代词、虚词、口头语）。
+_TEXT_STOP = frozenset(
+    {
+        "你们", "我们", "他们", "她们", "大家", "自己", "别人", "这个", "那个",
+        "什么", "怎么", "为什么", "不是", "没有", "知道", "觉得", "告诉", "现在",
+        "刚才", "今天", "明天", "昨天", "以后", "以前", "时候", "东西", "事情",
+        "不行", "可以", "真的", "就是", "还是", "但是", "因为", "所以", "如果",
+        "一个", "两个", "这么", "那么", "多少", "哪里", "这儿", "那儿",
+    }
+)
+
+#: 一句台词开头的「X：」——烧录字幕与 ASR 都把呼语放在最前面。
+_LEAD = re.compile(r"^\s*([\u4e00-\u9fa5]{2,4})\s*[：:]")
+
+_CAST_TOP_N = 6
+#: 光在句子里出现（不带冒号）的称呼至少要说这么多次才算本集叫法。
+_CAST_TERM_MIN = 2
+
+
+def cast_terms(texts: list[str], *, top_n: int = _CAST_TOP_N) -> list[str]:
+    """一集台词里「剧里怎么喊人」：冒号前缀优先，其次台词里反复出现的称呼词。
+
+    返回按证据强弱排序的词表（最多 `top_n` 个），**不回答谁是谁**。
+    只做纯文本统计，不调模型：一集 60~100 句台词，毫秒级。
+    """
+    prefix_counts: Counter[str] = Counter()
+    term_counts: Counter[str] = Counter()
+    for text in texts:
+        line = str(text or "").strip()
+        if not line:
+            continue
+        match = _LEAD.match(line)
+        if match is not None:
+            head = match.group(1)
+            if head not in _TEXT_STOP:
+                prefix_counts[head] += 1
+        for term in _APPELLATIONS:
+            if term in line:
+                term_counts[term] += 1
+    ordered = [word for word, count in prefix_counts.most_common()]
+    ordered += [
+        word
+        for word, count in term_counts.most_common()
+        if count >= _CAST_TERM_MIN and word not in ordered
+    ]
+    return ordered[:top_n]
+

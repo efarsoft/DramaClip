@@ -27,9 +27,17 @@ MIN_SEGMENTS = 3
 
 # 自报姓名：「我叫石头」「我是苏婉清」「我石头，山东临沂人」（后一句是 ASR 把
 # 「我是石头」吃掉「是」的常见形态，短剧自报家门高频）。
+#
+# 名字后面必须断句（2026-12-07 真机语料）：标点、句末，或紧跟代词——「我是石头你
+# 别怕」是 ASR 丢了逗号的形态。不断句一律不认：定长截取只会截出半截谓语（「我是心
+# 甘情愿」截成「心甘情」），或者把后半句当成名字（「我叫王哥上八千八百八十八块的
+# 红包」）；「我是苏婉清的老公」的说话人也不是苏婉清。「你不是石头」主语不是自己。
+_BREAK_AFTER_NAME = r"(?=$|[，,。！？；;：:、…\s”’」』)]|[你我他她它您咱])"
 _SELF_ID = (
-    re.compile(r"我(?:叫|是|名字叫)([\u4e00-\u9fa5]{2,3})"),
-    re.compile(r"我([\u4e00-\u9fa5]{2,3})[，,。！？]"),
+    re.compile(
+        r"(?<![你我他她它您咱])我(?:叫|是|名字叫)([\u4e00-\u9fa5]{2,4})" + _BREAK_AFTER_NAME
+    ),
+    re.compile(r"我(?![叫是])([\u4e00-\u9fa5]{2,3})(?=[，,。！？])"),
 )
 
 # 被称呼：「石头：你傻不傻」「波子，别听他的」。冒号多是 ASR 把呼语逗号转成的，
@@ -48,8 +56,70 @@ _NOT_NAMES = frozenset(
         "刚才", "今天", "明天", "昨天", "以后", "以前", "时候", "东西", "事情",
         "不行", "可以", "真的", "就是", "还是", "但是", "因为", "所以", "如果",
         "一个", "两个", "这么", "那么", "多少", "哪里", "这儿", "那儿",
+        # 称呼与身份（2026-12-07 真机：「小伙子：来一张！」被叫 4 次，成了够硬的名字）
+        "小伙子", "小姑娘", "姑娘", "美女", "帅哥", "丫头", "小子", "宝贝", "亲爱的",
+        "同学", "学生", "朋友", "哥们", "师父", "师兄", "师姐", "少爷", "夫人", "太太",
+        "女士", "大爷", "大叔", "大妈", "大嫂", "姐夫", "妹夫", "老弟", "老哥", "二哥",
+        "二姐", "掌柜", "客官", "公子", "大人", "殿下", "陛下", "皇上", "王爷", "娘娘",
+        "保安", "司机", "秘书", "助理", "管家", "保姆", "骗子", "傻子", "笨蛋", "废物",
+        "疯子", "混蛋", "流氓", "未婚妻", "未婚夫",
+        # 「我是 + 这些」是表态，不是自报
+        "心甘情愿", "对不起", "无所谓", "倒霉", "幸运", "委屈", "开玩笑", "真心",
+        "故意", "认真", "自愿", "清白", "无辜",
     }
 )
+
+# 虚词与否定、副词不进人名：候选里出现任何一个就是谓语（「你爸爸」「不会走」）。
+# 只收确实不进人名的字——「曾」「都」是姓，不在此列。
+_FUNCTION_CHARS = frozenset(
+    "你我他她它您咱的了地得不没很太更最都也还就才这那什么谁哪吗呢吧啊呀嘛哦么"
+    "被把让给跟和与或及已"
+)
+
+# 形容词、动词开头的候选是表态（「真心」「开玩笑」）。首字同样只收不当人名字的：
+# 心怡、爱华、可欣、谢广坤、牛莉、美玲、喜儿、来福、莫言 这些姓与名首字都不收。
+# 「想」「答」2026-12-08 补：「我是想问问你」「我是答应你」原先漏成「想问问」「答应」。
+_PREDICATE_HEADS = frozenset(
+    "不没无非未别太挺顶最更好真认对错累饿困傻疯蠢笨醉丑愿肯敢要会能该得作做当去回"
+    "走留住坐站说讲问告诉请求劝恨怕懂记忘见有用姓带替帮像装算陪等找救叫让跟被把给"
+    "想答"
+)
+
+# 「我叫一声大哥」叫的是称呼，不是自报：数词 + 量词开头的一律不是人名。
+# 量词只收真能跟在「叫」后面的，「一鸣」「二娃」这类名字不受影响。
+_QUANTIFIER_OPENING = re.compile(r"^[一二两几半][声句个位名家口条趟下]")
+
+
+def _plausible_name(candidate: str) -> bool:
+    """候选像人名才收。
+
+    真机语料（2026-12-07，两部剧 844 句）：「我是/我叫 X」的硬匹配 5 条里只有 1 条是
+    真名，其余是「我是被冤枉的」这类谓语——断句规则先挡掉截半截的，剩下的靠这里。
+    """
+    if candidate in _NOT_NAMES:
+        return False
+    if _FUNCTION_CHARS.intersection(candidate):
+        return False
+    if _QUANTIFIER_OPENING.match(candidate):
+        return False
+    return candidate[0] not in _PREDICATE_HEADS and not candidate.endswith("人")
+
+
+def _self_reports(text: str) -> list[tuple[str, bool]]:
+    """一句话里的自报：[(候选名, 是否硬自报)]，已过词法闸。"""
+    return [
+        (match.group(1), index == 0)
+        for index, pattern in enumerate(_SELF_ID)
+        for match in pattern.finditer(text)
+        if _plausible_name(match.group(1))
+    ]
+
+
+def _vocatives(text: str) -> list[str]:
+    """一句话里被叫的候选名，已过词法闸。"""
+    return [
+        match.group(1) for match in _VOCATIVE.finditer(text) if _plausible_name(match.group(1))
+    ]
 
 
 def align(
@@ -147,17 +217,12 @@ def name_of(texts: list[str], others: list[str]) -> str:
     """
     own: dict[str, int] = {}
     for text in texts:
-        for pattern in _SELF_ID:
-            for match in pattern.finditer(text):
-                candidate = match.group(1)
-                if candidate not in _NOT_NAMES:
-                    own[candidate] = own.get(candidate, 0) + 1
+        for candidate, _hard in _self_reports(text):
+            own[candidate] = own.get(candidate, 0) + 1
     called: dict[str, int] = {}
     for text in others:
-        for match in _VOCATIVE.finditer(text):
-            candidate = match.group(1)
-            if candidate not in _NOT_NAMES:
-                called[candidate] = called.get(candidate, 0) + 1
+        for candidate in _vocatives(text):
+            called[candidate] = called.get(candidate, 0) + 1
     scored: list[tuple[int, int, str]] = []
     for candidate in set(own) | set(called):
         self_hits = own.get(candidate, 0)
@@ -215,11 +280,8 @@ def self_names(texts: list[str]) -> list[str]:
     """这一批台词里「我自己说的名字」，按出现次数降序（确定性顺序）。"""
     hits: dict[str, int] = {}
     for text in texts:
-        for pattern in _SELF_ID:
-            for match in pattern.finditer(text):
-                candidate = match.group(1)
-                if candidate not in _NOT_NAMES:
-                    hits[candidate] = hits.get(candidate, 0) + 1
+        for candidate, _hard in _self_reports(text):
+            hits[candidate] = hits.get(candidate, 0) + 1
     return [name for name, _count in sorted(hits.items(), key=lambda item: (-item[1], item[0]))]
 
 
@@ -231,22 +293,18 @@ def strong_names(rows: list[dict[str, Any]]) -> set[str]:
 
     真机教训（2026-12-05）：软自报单用会出「全包了」「不是人」这种假名——「我全包了。」
     「我不是人。」都符合那条正则。所以软自报必须再有被叫作证，孤证不认。
+    硬自报也要先过 `_plausible_name`：「我是被冤枉的」重复两遍同样是孤证，不是名字。
     """
     strict: dict[str, int] = {}
     loose: dict[str, int] = {}
     called: dict[str, int] = {}
     for row in rows:
         for text in (str(item) for item in row.get("texts", ())):
-            for index, pattern in enumerate(_SELF_ID):
-                bucket = strict if index == 0 else loose
-                for match in pattern.finditer(text):
-                    candidate = match.group(1)
-                    if candidate not in _NOT_NAMES:
-                        bucket[candidate] = bucket.get(candidate, 0) + 1
-            for match in _VOCATIVE.finditer(text):
-                candidate = match.group(1)
-                if candidate not in _NOT_NAMES:
-                    called[candidate] = called.get(candidate, 0) + 1
+            for candidate, is_hard in _self_reports(text):
+                bucket = strict if is_hard else loose
+                bucket[candidate] = bucket.get(candidate, 0) + 1
+            for candidate in _vocatives(text):
+                called[candidate] = called.get(candidate, 0) + 1
     strong: set[str] = set()
     for candidate in set(strict) | set(loose) | set(called):
         hard = strict.get(candidate, 0)

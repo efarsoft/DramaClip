@@ -1,38 +1,57 @@
 /** 转写卡片：分段文本可点击定位、行内编辑（回车提交、Esc 取消、失焦提交非空修改；清空回车删段）。 */
-import { Button, Card } from 'antd';
+import { Button, Card, Space } from 'antd';
 import { useState } from 'react';
 import type { AsrSegment } from '@dramaclip/protocol';
 import { layout, tokens } from '../../styles/theme';
+import { castTermsOf } from './castTerms';
 
 export function TranscriptCard({
   segments,
   resyncing,
+  refining,
   onSeek,
   onSaveEdit,
   onResync,
+  onRefine,
   speakerMapping,
   episodeNumber,
 }: {
   segments: readonly AsrSegment[];
   resyncing: boolean;
+  /** 精修进行中（含首次下载模型的时长）。 */
+  refining: boolean;
   onSeek: (seconds: number) => void;
   onSaveEdit: (index: number, text: string) => void;
   onResync: () => void;
+  onRefine: () => void;
   /** 真名映射（2.2）：Chip 显示真名，颜色仍按原标签稳定散列。 */
   speakerMapping?: Record<string, string>;
   /** 当前集号：映射键按「集|标签」查（角色号是集内编号，跨集不可比）。 */
   episodeNumber?: number;
 }): React.ReactElement {
+  // 本集叫法（只给词、不给归属）：用户判断「这人到底是谁」的入口，比逐行找名字快。
+  const cast = castTermsOf(segments.map((segment) => segment.text));
   return (
     <Card
       size="small"
       title="ASR 转写（点击文本修正：回车提交、Esc 取消、失焦提交改动；清空回车删除该段）"
       extra={
-        <Button size="small" loading={resyncing} onClick={onResync}>
-          重跑语义
-        </Button>
+        <Space size={8}>
+          <Button size="small" loading={refining} disabled={segments.length === 0} onClick={onRefine}>
+            精修本集
+          </Button>
+          <Button size="small" loading={resyncing} onClick={onResync}>
+            重跑语义
+          </Button>
+        </Space>
       }
     >
+      {cast.length > 0 && (
+        <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textSecondary, marginBottom: tokens.spaceSm }}>
+          这集怎么喊人：{cast.join('、')}
+          <span style={{ color: tokens.textTertiary }}>（台词里的叫法，谁是谁要看台词判断）</span>
+        </div>
+      )}
       {segments.length === 0 ? (
         <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>尚未转写</span>
       ) : (
