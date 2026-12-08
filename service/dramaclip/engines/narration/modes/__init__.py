@@ -10,6 +10,7 @@ from dramaclip.engines.narration.casting import (
     MaterialByEpisode,
     episode_order,
     has_dialogue,
+    scene_paradox_ratio,
     scene_visual_score,
     score_order,
 )
@@ -19,6 +20,7 @@ from dramaclip.engines.narration.models import (
     StrategySpec,
     TimelineSegment,
 )
+from dramaclip.engines.narration.story_contract import closing_brief
 from dramaclip.engines.semantic.models import HighlightSegment
 
 # raw_clip 筛选（原案 6.7）：冲突≥70、单场景 3-25s
@@ -31,6 +33,7 @@ _RAW_CLIP_FALLBACK_COUNT = 6  # 门槛放宽兜底的条数上限（不再借 le
 # 的 scene_visual_score 同源），无画面轨的集加成恒 0——黄金集（无画面轨 fixture）
 # 选段零漂移即由此保证（对拍 tools/quality_eval --check）。
 _RAW_CLIP_VISUAL_W = 2.0
+_INTRO_PARADOX_BONUS = 0.3  # 开场首帧的视觉反差加成上限（乘性，最猛 +30%）
 _INTRO_MAX_S = 30.0  # 片头段保守时长（TTS 实际时长在导出时回填）
 _INTRO_SLOT_ID = "intro-1"
 _CTA_SLOT_ID = "cta-1"
@@ -178,7 +181,7 @@ def _snap_windows_to_dialogue(
         for position, index in enumerate(indices):
             segment = updated[index]
             if segment.audio != "original" or str(segment.narration_id or "") == "cta-1":
-                continue  # 旁白占位窗（渲染期实测重排）与金句流重播卡（设计性重叠）不吸
+                continue  # 旁白占位窗（渲染期实测重排）与 CTA 重播卡（设计性重叠）不吸
             entry = material.get(segment.episode_id)
             if entry is None:
                 continue
@@ -251,11 +254,15 @@ def build_intro(
         if len(voiced) >= 2:
             ordered = voiced
     if ordered:
-        # 开场选段双因子（2026-10-28 VL 主线）：台词冲突 × 视觉冲击力——
-        # 「画面平淡但台词猛」的场景不再霸占片头黄金 3 秒。无画面数据时
-        # scene_visual_score 归 5.0（中性），退化为纯冲突分排序。
+        # 开场选段三因子（2026-12-08）：台词冲突 × 视觉冲击力 × 视觉反差。
+        # 「画面平淡但台词猛」的场景不再霸占片头黄金 3 秒；本集若有标为「视觉悖论」
+        # 的帧（画面元素与身份强反差），再乘一档加成——短视频开场的通行共识是
+        # 先给最强反差。无画面数据时两项都取中性（视觉 5.0、悖论 0），退化为纯冲突分。
         best = max(
-            ordered, key=lambda s: s.score * scene_visual_score(material, s)
+            ordered,
+            key=lambda s: s.score
+            * scene_visual_score(material, s)
+            * (1.0 + _INTRO_PARADOX_BONUS * scene_paradox_ratio(material, s)),
         )
         if ordered[0] is not best:
             ordered.remove(best)
@@ -295,7 +302,10 @@ def build_intro(
             ),
             NarrationText(
                 id=_CTA_SLOT_ID,
-                brief="收尾引导：一句，留缺口并指向看全集，不超过 15 字，禁止关注/点赞",
+                # 两句制：结构与导看动作的措辞只有一份（story_contract.closing_brief）。
+                # 原来写「一句留缺口并指向看全集，不超过 15 字」——缺口和导看挤进
+                # 15 字，模型只能压成半句（抽检包 CTA 不成句 44/50）。
+                brief=closing_brief("留缺口，不超过十五字，禁止剧透最大反转"),
             ),
         ],
         strategy=strategy,
@@ -435,7 +445,7 @@ def _retract_unanswered_questions(
 
 
 def by_episode_originals(timeline: list[TimelineSegment]) -> dict[str, list[int]]:
-    """原声窗（剔除金句流重播卡）按集分组的序号表——吸附/扩展/去尾问共用的骨架。"""
+    """原声窗（剔除 CTA 重播卡）按集分组的序号表——吸附/扩展/去尾问共用的骨架。"""
     grouped: dict[str, list[int]] = {}
     for index, segment in enumerate(timeline):
         if (

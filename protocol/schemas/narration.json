@@ -66,6 +66,63 @@
         },
         "publish_meta": {
           "$ref": "#/x-models/PublishMeta"
+        },
+        "defects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/x-models/PlanDefect"
+          },
+          "default": [],
+          "description": "生成时规则审查未通过项的落库快照（narration_plans.defects_json）；空数组=审查通过或该行未跑审查（旧库）"
+        }
+      }
+    },
+    "PlanDefect": {
+      "type": "object",
+      "required": [
+        "target",
+        "rule_id",
+        "layer",
+        "severity",
+        "message"
+      ],
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": ["copy", "script", "mode"],
+          "description": "哪套审查给的结论：copy=逐槽填词，script=剧本文档，mode=模式结构"
+        },
+        "rule_id": {
+          "type": "string",
+          "description": "规则 id（如 COPY_SENTENCE_LENGTH / COPY_CTA_NOT_STANDALONE），前端据此取人读名"
+        },
+        "layer": {
+          "type": "string",
+          "description": "规则所属层：structure / fund_base / fund_full / fund_slot / copy"
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["hard", "soft"],
+          "description": "hard=拦；soft=需人工看一眼"
+        },
+        "location": {
+          "type": "string",
+          "default": "",
+          "description": "出问题的字段路径或槽位 id（多个用分号连）"
+        },
+        "message": {
+          "type": "string",
+          "description": "规则自己写的一句话结论（含具体槽位）"
+        },
+        "fix_hint": {
+          "type": "string",
+          "default": "",
+          "description": "可执行修法；空串=只有定位没有修法"
+        },
+        "needs_human": {
+          "type": "boolean",
+          "default": false,
+          "description": "soft 规则默认需人工复核"
         }
       }
     },
@@ -106,7 +163,7 @@
       "properties": {
         "copy_llm_calls": {
           "type": "integer",
-          "description": "本条方案的成稿往返数：有旁白槽位即 1，raw_clip/subtitle_flow 为 0。选题往返是模式级共担，不计在单条账上"
+          "description": "本条方案的成稿往返数：有旁白槽位即 1，raw_clip 为 0。选题往返是模式级共担，不计在单条账上"
         },
         "tts_calls": {
           "type": "integer",
@@ -137,10 +194,10 @@
         "cross_narration",
         "full_narration",
         "dialogue_narration",
-        "subtitle_flow",
         "ultra_short_hook",
         "dual_host_chat",
-        "inner_monologue"
+        "inner_monologue",
+        "long_story"
       ]
     },
     "StyleInfo": {

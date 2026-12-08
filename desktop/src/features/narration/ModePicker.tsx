@@ -2,7 +2,7 @@
 import { Alert, Button, Card, Select, Tag } from 'antd';
 import { PageSection } from '../../components/layout/PageKit';
 import type { ModeRecommendation, NarrationMode, PromoTask } from '@dramaclip/protocol';
-import { MODE_INFO, modeLabel } from '../../components/modeMeta';
+import { MODE_INFO, SELECTABLE_MODES, modeLabel } from '../../components/modeMeta';
 import { layout, tokens } from '../../styles/theme';
 import type { PlanBatch } from './usePlanBatch';
 import { StageProgress } from './StageProgress';
@@ -143,8 +143,9 @@ function PlanToolbar({
   } as const;
   // 纯剪辑/字幕流没有旁白，目标对它不生效（只出 k 条）：总数与服务端 task_axis_of 同口径
   const total = modes.reduce((sum, mode) => {
-    const needsCopy = MODE_INFO.find((item) => item.mode === mode)?.needs.includes('copy') ?? false;
-    return sum + k * (needsCopy ? promoTasks.length : 1);
+    const item = MODE_INFO.find((entry) => entry.mode === mode);
+    const scoped = item?.taskScoped !== false && item?.needs.includes('copy');
+    return sum + k * (scoped === true ? promoTasks.length : 1);
   }, 0);
   return (
     <>
@@ -177,7 +178,7 @@ function PlanToolbar({
             </Tag.CheckableTag>          );
         })}
         <span style={{ ...metaStyle, marginLeft: tokens.spaceMd }}>
-          已选 {String(modes.length)} / {String(MODE_INFO.length)} 个模式
+          已选 {String(modes.length)} / {String(SELECTABLE_MODES.length)} 个模式
         </span>
         {modes.length === 0 && (
           <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.colorWarning }}>
@@ -188,7 +189,7 @@ function PlanToolbar({
           size="small"
           disabled={
             batch.planning
-            || (modes.length === MODE_INFO.length && promoTasks.length === PROMO_TASK_OPTIONS.length)
+            || (modes.length === SELECTABLE_MODES.length && promoTasks.length === PROMO_TASK_OPTIONS.length)
           }
           title="勾上全部模式与三个目标"
           onClick={onSelectAll}
@@ -245,7 +246,7 @@ function ModeGrid({
 }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: tokens.spaceMd }}>
-      {MODE_INFO.map((item) => (
+      {SELECTABLE_MODES.map((item) => (
         <ModeTile
           key={item.mode}
           label={item.label}

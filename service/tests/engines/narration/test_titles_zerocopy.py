@@ -1,4 +1,4 @@
-"""零文案模式的标题/发布物料生成（发布套件补全）：raw_clip/金句流不再一票拒绝。"""
+"""零文案模式的标题/发布物料生成（发布套件补全）：纯原片剪辑不再一票拒绝。"""
 
 from typing import Any
 
@@ -87,32 +87,6 @@ def test_zero_copy_window_excerpts_take_priority(
     assert "选中窗口的实际台词摘录" in llm.user and "黑卡拍在桌上" in llm.user
     assert llm.user.index("选中窗口的实际台词摘录") < llm.user.index("影片信息")
     assert "禁止取材窗口之外" in llm.user
-
-
-def test_zero_copy_subtitle_flow_uses_golden_lines(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """金句流：时间轴上的金句字幕就是内容依据，逐行进 prompt。"""
-    plan = {
-        "mode": "subtitle_flow",
-        "narration_texts": [],
-        "timeline": [
-            {
-                "episode_id": "ep1",
-                "start": 30.0,
-                "end": 34.0,
-                "audio": "original",
-                "subtitle_text": "我作为未婚妻，不该过来看看吗？",
-            }
-        ],
-    }
-    llm = _FakeLlm(
-        {"titles": ["未婚妻当众发难"], "caption": "这场婚礼要变天", "tags": ["爽剧"]}
-    )
-    monkeypatch.setattr(titles, "client_for", lambda *a, **k: llm)
-    result = titles.generate(plan, _settings(), trace_path=None)
-    assert "不该过来看看吗" in llm.user, "金句字幕必须作为内容依据进 prompt"
-    assert result["caption"] == "这场婚礼要变天"
 
 
 def test_no_basis_still_refuses() -> None:

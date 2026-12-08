@@ -55,6 +55,30 @@ export function promoTaskName(plan: NarrationPlan): string {
   return PROMO_TASK_NAMES[promoTaskOf(plan.plan_data)] ?? '';
 }
 
+/** 文案审查规则 id → 卡面人读名。真源在 service 的 copy_audit.py；这里只抄名字，
+ *  新加规则时同步这张表（名字错了只是字难看，不伤判据——判据在服务端）。 */
+const COPY_RULE_NAMES: Readonly<Record<string, string>> = {
+  COPY_SENTENCE_LENGTH: '单句太长',
+  COPY_NUMERALS_RESIDUE: '数字写法',
+  COPY_CTA_NOT_STANDALONE: '导看动作没单独成句',
+  COPY_COVER_ALL_IDS: '漏了槽位',
+  COPY_NO_METANARRATIVE: '旁白自述',
+  COPY_DOES_THE_JOB: '空槽',
+  COPY_SPEAKER_RESOLVE: '声纹没换成人话',
+};
+
+export interface CopyFindingView {
+  /** 卡面短名（规则的人读名）。 */
+  readonly rule: string;
+  /** 出问题的槽位 id；空串=整条。 */
+  readonly where: string;
+  /** 服务端原话（含具体槽位与句子），进 title。 */
+  readonly message: string;
+  /** 可执行修法；空串=只有定位。 */
+  readonly fix: string;
+  readonly hard: boolean;
+}
+
 export interface PlanCardView {
   readonly planId: string;
   readonly mode: string;
@@ -82,6 +106,8 @@ export interface PlanCardView {
   readonly pickable: boolean;
   /** 不能出片时的原因；可出片为空串。 */
   readonly gate: string;
+  /** 服务端文案审查结论（copy_audit 落库快照）；空数组=通过或该行未跑审查。 */
+  readonly copyFindings: readonly CopyFindingView[];
 }
 
 export function planCardView(plan: NarrationPlan): PlanCardView {
@@ -105,7 +131,49 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
     assets: assetLine(plan),
     pickable: plan.status === 'ready' && blockReason === '',
     gate: blockReason !== '' ? blockReason : (plan.status === 'ready' ? '' : '过不了转化门禁，不能出片'),
+    copyFindings: copyFindingsOf(plan),
   };
+}
+
+/** 服务端 copy 层审查结论 → 卡面几行字。
+ *
+ *  只取 `target === 'copy'`：script（剧本文档）与 mode（模式结构）的结论跟「这条文案
+ *  念出来顺不顺」不是一件事，混进同一行会让「文案体检」变成大杂烩。
+ *  判据只有一份（服务端 copy_audit）：旧库行的 defects 由服务端读时补算，这里不猜。
+ */
+function copyFindingsOf(plan: NarrationPlan): CopyFindingView[] {
+  const defects = plan.defects;
+  if (!isUnknownArray(defects)) return [];
+  const rows: CopyFindingView[] = [];
+  for (const item of defects) {
+    if (!isRecord(item)) continue;
+    if (item.target !== 'copy') continue;
+    const ruleId = typeof item.rule_id === 'string' ? item.rule_id : '';
+    rows.push({
+      rule: COPY_RULE_NAMES[ruleId] ?? (ruleId !== '' ? ruleId : '文案问题'),
+      where: typeof item.location === 'string' ? item.location : '',
+      message: typeof item.message === 'string' ? item.message : '',
+      fix: typeof item.fix_hint === 'string' ? item.fix_hint : '',
+      hard: item.severity === 'hard',
+    });
+  }
+  return rows;
+}
+
+/** 卡面一行：`单句太长（hook-2）`；没有槽位就只写规则名。 */
+export function copyFindingLabel(finding: CopyFindingView): string {
+  return finding.where === '' ? finding.rule : `${finding.rule}（${finding.where}）`;
+}
+
+/** 一条方案的文案体检结论（只看「过/不过」，不看具体哪句）。
+ *
+ *  批量出片前要知道「这几条里有几条念不通」，卡面本身各写一行太散，聚合口径必须
+ *  和卡面同序：只看服务端结论（copy_audit.review_plan_copy）。前端不再自带判据，
+ *  旧库行的 defects 由服务端读时补算。空文案不算问题——纯原片剪辑没有旁白，
+ *  没有文案不是文案问题（服务端那边 narration_texts 为空时不报 copy 项）。
+ */
+export function copyVerdict(plan: NarrationPlan): 'clean' | 'issue' {
+  return copyFindingsOf(plan).length > 0 ? 'issue' : 'clean';
 }
 
 /** 首段文案的首句（卖点预览）；PlanQueue 完成行复用，不各抄一份截断规则。 */

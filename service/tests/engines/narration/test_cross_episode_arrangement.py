@@ -11,7 +11,7 @@
 ③ `_fit_duration` 的预算不得被末场景豁免顶穿——单集时代够不到预算（活库最大
    单集 204.2 场景秒，超旧时长的 300 上限），跨集两集就到 405.8；
 ④ `scene_index` 只在**一集内**唯一，跨集时用它做身份比较会认错场景；
-⑤ `subtitle_flow` 的金句必须取自该场景**自己那一集**的台词表。
+⑤ 台词表按集隔离：任一模式取台词都只许看该场景**自己那一集**（`casting.dialogue_of`）。
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from dramaclip.engines.narration.modes import build_intro, build_raw_clip
 from dramaclip.engines.narration.modes_p2 import build_dual_host, build_monologue
 from dramaclip.engines.narration.modes_w5 import build_cross, build_ultra_short
 from dramaclip.engines.narration.modes_w8 import build_full
-from dramaclip.engines.narration.modes_w9 import build_subtitle_flow
 from dramaclip.engines.semantic.models import ConflictScore
 from tests.engines.narration.conftest import assert_slots_paired
 
@@ -67,7 +66,6 @@ def test_every_builder_stamps_the_episode_of_each_segment() -> None:
         "full_narration": build_full(scenes, _STRATEGY),
         "dual_host_chat": build_dual_host(scenes, _STRATEGY),
         "inner_monologue": build_monologue(scenes, _STRATEGY),
-        "subtitle_flow": build_subtitle_flow(scenes, _material(), _STRATEGY),
     }
     for mode, plan in plans.items():
         assert plan.timeline, f"{mode} 出了个空时间轴"
@@ -219,8 +217,12 @@ def test_cross_narration_segment_carries_the_anchor_episode() -> None:
     )
 
 
-def test_subtitle_flow_takes_each_line_from_its_own_episode() -> None:
-    """金句必须取自该场景**自己那一集**的台词表：两集秒轴重合时会捞到别集的句子。"""
+def test_dialogue_is_read_from_the_scene_own_episode_only() -> None:
+    """台词按集隔离：两集秒轴完全重合时，取台词只许看该场景**自己那一集**的台词表。
+
+    （原用例挂在字幕金句流的段字幕上；该模式 2026-12-07 下线，判据本身仍须有人钉，
+    故改成直接钉唯一的取台词入口 `casting.dialogue_of`。）
+    """
     scenes = stamp(
         [
             (1, "ep1", [_scene(0, 0.0, 95)]),
@@ -235,12 +237,7 @@ def test_subtitle_flow_takes_each_line_from_its_own_episode() -> None:
             number=2, asr=[AsrSegment(start=1.0, end=4.0, text="第二集的金句")]
         ),
     }
-    plan = build_subtitle_flow(scenes, material, _STRATEGY)
-    # 按**段序号**取值，不按集号：末尾还有一个 CTA 卡片段复用最后一集的尾部画面，
-    # 用 {episode_id: text} 收会把两个 ep2 段压成一个，断言就在读错的对象。
-    lines = [(segment.episode_id, segment.subtitle_text) for segment in plan.timeline]
-    assert lines == [
-        ("ep1", "第一集的金句"),
-        ("ep2", "第二集的金句"),
-        ("ep2", "后面更狠——点进去看全集"),
-    ], lines
+    for scene in scenes:
+        lines = [line.text for line in casting.dialogue_of(material, scene.episode_id)]
+        want = "第一集的金句" if scene.episode_id == "ep1" else "第二集的金句"
+        assert lines == [want], f"{scene.episode_id} 取到了别集的台词：{lines}"

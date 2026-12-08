@@ -223,6 +223,47 @@ def test_raw_clip_snap_yields_when_extension_hits_next_window() -> None:
     assert (plan.timeline[0].start, plan.timeline[0].end) == (6.0, 8.0)
 
 
+def test_intro_prefers_paradox_scene_for_opening_frame() -> None:
+    """冲突分与视觉分都并列时，优先「视觉悖论」帧的场景做首帧。
+
+    依据（2026-12-08 调研）：抖音/快手短剧推广的开场共识是前两秒先给最强视觉反差；
+    VL 的 hook_strategy=视觉悖论 就是这个信号。等式其它项拉平时才由它定胜负。
+    """
+    from dramaclip.engines.analysis.models import AsrSegment
+    from dramaclip.engines.narration.casting import EpisodeMaterial
+
+    scenes = [
+        ConflictScore(scene_index=0, start=0.0, end=6.0, score=80),
+        ConflictScore(scene_index=1, start=6.0, end=12.0, score=80),
+    ]
+    asr = [
+        AsrSegment(start=1.0, end=4.0, text="甲"),
+        AsrSegment(start=7.0, end=10.0, text="乙"),
+    ]
+
+    def _frame(t: float, strategy: str) -> dict:
+        return {
+            "t": t, "shot": "中景", "scene": "客厅", "people": "两人",
+            "action": "对话", "mood": "平静", "watch_score": 6,
+            "hook_strategy": strategy,
+        }
+
+    plain = {"ep1": EpisodeMaterial(number=1, asr=asr)}
+    paradox = {
+        "ep1": EpisodeMaterial(
+            number=1,
+            asr=asr,
+            frames=(_frame(2.0, "无"), _frame(8.0, "视觉悖论")),
+        )
+    }
+
+    fallback = build_intro(stamp([(1, "ep1", scenes)]), _STRATEGY, plain)
+    assert fallback.timeline[0].start == 0.0, "无画面轨：并列取首个，行为与之前一致"
+
+    plan = build_intro(stamp([(1, "ep1", scenes)]), _STRATEGY, paradox)
+    assert plan.timeline[0].start == 6.0, "有悖论帧：把那个场景提到首帧"
+
+
 def test_intro_filters_mute_body_scenes() -> None:
     """片头正片哑段过滤：最高冲突是无声动作戏也不得占黄金 3 秒后的第一段正片。"""
     from dramaclip.engines.analysis.models import AsrSegment

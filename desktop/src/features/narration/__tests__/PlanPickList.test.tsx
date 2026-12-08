@@ -49,6 +49,7 @@ const idleBatch = {
   spec: null,
   run: vi.fn(),
     rerollOne: vi.fn(() => Promise.resolve()),
+  rerollMany: vi.fn(() => Promise.resolve()),
   cancel: vi.fn(),
 };
 
@@ -159,6 +160,53 @@ it('覆盖度行常驻卡头：取材集去重 n / 全剧 m', () => {
   pickList([plan('a', ['e1', 'e2']), plan('b', ['e2'])], idleQueue, 3);
   expect(screen.getByText(/本次规划覆盖/)).toBeTruthy();
   expect(screen.getByText('2/3')).toBeTruthy();
+});
+
+it('底栏合计体检：几条通过、几条要改，只重掷要改的那几条', () => {
+  const rerollMany = vi.fn(() => Promise.resolve());
+  // 判据只有服务端一份：有 copy 层结论就是「要改」，没有就是「通过」。
+  // 前端不再按文案字面自己判（那样会和服务端长成两套尺子）。
+  const dirty: NarrationPlan = {
+    ...plan('dirty', ['e1']),
+    plan_data: {
+      mode: 'cross_narration',
+      timeline: [],
+      narration_texts: [{ id: 'n0', text: '他摔了门就走。这一去就是3年。' }],
+    },
+    defects: [
+      {
+        target: 'copy',
+        rule_id: 'COPY_SENTENCE_LENGTH',
+        layer: 'copy',
+        severity: 'soft',
+        location: 'n0',
+        message: '有句一口气念不完（超 25 字）的槽位：n0',
+        fix_hint: '',
+        needs_human: true,
+      },
+    ],
+  };
+  // 干净的那条：服务端没有 copy 层结论
+  const clean: NarrationPlan = {
+    ...plan('clean', ['e1']),
+    plan_data: {
+      mode: 'cross_narration',
+      timeline: [],
+      narration_texts: [{ id: 'n0', text: '他摔了门就走。点击左下角看全集。' }],
+    },
+    defects: [],
+  };
+  render(
+    <PlanPickList
+      batch={{ ...idleBatch, plans: [dirty, clean], rerollMany }}
+      queue={idleQueue}
+      episodeCount={2}
+      avgBytes={null}
+    />,
+  );
+  expect(screen.getByText(/文案体检 1 条通过 · 1 条要改/)).not.toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /只重掷这 1 条/ }));
+  expect(rerollMany).toHaveBeenCalledWith([dirty]);
 });
 
 it('集数拿不到时覆盖度行缺席，不拿 0/0 充数', () => {

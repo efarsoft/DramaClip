@@ -130,6 +130,37 @@ def test_prompt_carries_slot_brief_and_local_transcript(llm: Any) -> None:
     assert "第 0 幕的原话" not in block and "第 2 幕的原话" not in block, "槽位之间不许串台词"
 
 
+def test_prompt_carries_per_episode_cast_terms(llm: Any) -> None:
+    """本集「剧里怎么喊人」必须进填词 prompt：模型手里没有合法称呼，只能自己编。"""
+    tagged = [
+        AsrSegment(start=i * 12.0 + 1, end=i * 12.0 + 5, text=f"第 {i} 幕的原话", speaker="角色A")
+        for i in range(4)
+    ]
+    material: casting.MaterialByEpisode = {
+        "ep1": casting.EpisodeMaterial(
+            number=1, asr=tagged, cast=("大哥", "老板", "石头")
+        )
+    }
+    llm.queue = [_lines()]
+    copywriter.write_plan_copy(
+        _plan(), material, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+    prompt = llm.calls[0]
+    assert "剧里怎么喊人" in prompt
+    assert "第1集：大哥、老板、石头" in prompt
+    assert "不是「谁是谁」" in prompt, "只给词不给归属，别让模型以为这是对应表"
+    assert "[角色X] 是声纹标签" in prompt
+
+
+def test_cast_block_is_silent_when_no_terms(llm: Any) -> None:
+    """没有称呼证据就不占 prompt：空表不写标题，不诱导模型自己造名字。"""
+    llm.queue = [_lines()]
+    copywriter.write_plan_copy(
+        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+    assert "剧里怎么喊人" not in llm.calls[0]
+
+
 def test_partial_rewrite_asks_only_for_target_slots() -> None:
     """局部重写的输出契约只含目标槽：别再让模型回全稿，白烧 completion。"""
     system, _user = copywriter.build_copy_request(
@@ -637,3 +668,100 @@ def test_rewrite_prompt_states_outcome_not_micro_steps() -> None:
     assert "重写目标" in user
     assert "谁、要什么、钱/物从谁到谁" in user
     assert "此刻还悬着什么" in user
+
+
+# ---- 画面轨进提示词（2026-12-08：VL 给全九模式用，无 VL 时逐字节不变）----
+
+
+def _frames(pairs: list[tuple[float, str, str, int]], *, paradox: tuple[float, ...] = ()) -> tuple:
+    """[(t, 景别, 情绪, 视觉分)] → EpisodeMaterial.frames 形状。"""
+    return tuple(
+        {
+            "t": t,
+            "shot": shot,
+            "scene": "室内客厅",
+            "people": "黑发女性",
+            "action": "对坐交谈",
+            "mood": mood,
+            "watch_score": score,
+            "hook_strategy": "视觉悖论" if t in paradox else "无",
+        }
+        for t, shot, mood, score in pairs
+    )
+
+
+def _material_with(frames: tuple) -> casting.MaterialByEpisode:
+    return {
+        "ep1": casting.EpisodeMaterial(number=1, asr=_SEGMENTS, frames=frames)
+    }
+
+
+def test_copy_request_carries_top_frames_only_in_opening_slot() -> None:
+    """有画面轨：全集「最抓人的三帧」只进开场槽，后续槽只留本区间实据。
+
+    信息只给用得上的那个角色——这和「全片冲突原话只给开场槽」是同一条纪律。
+    给每个槽都塞全集概览，等于请每个槽把好画面都写一遍：2026-12-08 实测这样
+    会让 user 提示词 +44%、长句硬伤 2→6 条（整集 top8 全倒的那版）。
+    """
+    frames = _frames(
+        [(2.0, "特写", "悲伤", 8), (20.0, "中景", "紧张", 6), (48.0, "特写", "绝望", 9)]
+    )
+    _, user = copywriter.build_copy_request(
+        _plan(), _material_with(frames), _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+    assert user.count("这一集最抓人的三帧") == 1, "概览只出现在开场槽"
+    assert "只作参照" in user
+    assert "48.0s" in user
+
+
+def test_episode_top_frames_caps_at_three() -> None:
+    """每集最多三条：六条高分帧也只取前三条（防提示词被素材撑爆）。"""
+    frames = _frames([(float(t), "中景", "紧张", 9) for t in range(0, 60, 10)])
+    lines = copywriter._episode_top_frames_block(_material_with(frames), "ep1")
+    assert len(lines) == 3
+
+
+def test_copy_request_without_frames_stays_text_only() -> None:
+    """无画面轨：概览块不出现——分档语义，没跑 VL 的库提示词与之前逐字节一致。"""
+    _, user = copywriter.build_copy_request(
+        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+    assert "这一集最抓人的三帧" not in user
+    assert "每集视觉冲击力最高" not in user
+    assert "画面怎么写" not in user, "无帧不给景别写法提示，避免空话占位"
+    assert "该区间无画面轨" in user, "逐槽位那行保持不变（旧行为）"
+
+
+def test_slot_hint_lands_emotion_on_face_when_best_frame_is_closeup() -> None:
+    """最强帧是特写：提示把情绪落到脸或手上，别摊开写整间屋子（竖屏取景框小）。"""
+    frames = _frames([(1.0, "特写", "悲伤", 9), (3.0, "中景", "悲伤", 5)])
+    hint = copywriter._visual_slot_hint(list(frames))
+    assert "脸或手上" in hint
+    assert "整间屋子" in hint
+    assert "15–25 字" in hint, "只写「念得完」没用，给数字才会真的拆句"
+    assert "两个动作" in hint, "长句的病根是一个句子塞两个动作"
+
+
+def test_slot_hint_stays_quiet_on_average_frames() -> None:
+    """过场帧（视觉分 5-6）不给景别提示：没什么可写的，提示只会占位。"""
+    frames = _frames([(1.0, "特写", "平静", 5), (3.0, "特写", "平静", 6)])
+    assert copywriter._visual_slot_hint(list(frames)) == ""
+
+
+def test_slot_hint_warns_that_wide_shots_read_empty_on_phone() -> None:
+    """全是大景别：提示写人物动作，不描写空间——竖屏里远景发空。"""
+    frames = _frames([(1.0, "全景", "平静", 8), (3.0, "远景", "平静", 7)])
+    hint = copywriter._visual_slot_hint(list(frames))
+    assert "远景发空" in hint
+
+
+def test_slot_hint_tracks_mood_shift_inside_the_slot() -> None:
+    """同槽内情绪有变化：按变化写，别一路同一个状态。"""
+    frames = _frames([(1.0, "中景", "平静", 5), (3.0, "特写", "震惊", 8)])
+    hint = copywriter._visual_slot_hint(list(frames))
+    assert "平静" in hint and "震惊" in hint
+    assert "变化" in hint
+
+
+def test_slot_hint_is_empty_without_frames() -> None:
+    assert copywriter._visual_slot_hint([]) == ""

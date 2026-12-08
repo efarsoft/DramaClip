@@ -9,6 +9,7 @@ from __future__ import annotations
 from functools import cache
 from typing import Any
 
+from dramaclip.engines.narration.casting import free_windows as casting_free_windows
 from dramaclip.engines.narration.layout import (
     _SOURCE_FIT_TOL_S,
     _fit_start_to_dialogue,
@@ -54,9 +55,13 @@ def _full_start_options(
     window_upper = min(candidate.end, source_limit)
     if window_upper - window_lower + _SOURCE_FIT_TOL_S < duration:
         return []
-    # 宽候选窗只能围绕槽位原绑定画面向前后扩展，不能漂到无关剧情。
-    lower = max(window_lower, float(segment.start) - duration)
-    latest = min(window_upper - duration, float(segment.end))
+    # 2026-12-08 业主裁决「按实际音频时长挑选画面」：候选窗内任意位置都可用。
+    # 旧实现把起点锁在「本槽原绑定画面」前后一个 duration 内，等于候选池再大也
+    # 只能贴着锚点取——文案一长就必然放不下、只能收短重写，绕回了字数限制。
+    # 漂移仍由排序管住：score 的第三键是 |start - segment.start|，贴得近的先选，
+    # 远处候选只在近处装不下时才会被用到。
+    lower = window_lower
+    latest = window_upper - duration
     if latest < lower - 1e-6:
         return []
     preferred = min(max(float(segment.start), lower), latest)
@@ -67,14 +72,14 @@ def _full_start_options(
             duration,
             window_lower,
             window_upper,
-            (scene_cuts or {}).get(segment.episode_id, []),
+            (scene_cuts or {}).get(candidate.episode_id, []),
         )
         start = _fit_start_to_dialogue(
             start,
             duration,
             window_lower,
             window_upper,
-            (dialogue_spans or {}).get(segment.episode_id, []),
+            (dialogue_spans or {}).get(candidate.episode_id, []),
         )
         if (
             start < lower - 1e-6
@@ -138,6 +143,8 @@ def select_full(
 
     grouped = _candidates_by_slot(plan)
     segments = plan.timeline
+    positions = _episode_positions(segments)
+    allow_cross = {"on": False}
     for segment in segments:
         if segment.narration_id and source_durations.get(segment.episode_id, 0.0) <= 0:
             raise RuntimeError(
@@ -160,24 +167,34 @@ def select_full(
         best = solve(index + 1, cursors)
         best = (best[0], best[1], best[2], best[3], (index,) + best[4])
         for candidate_index, candidate in enumerate(candidates):
-            if candidate.episode_id != segment.episode_id:
+            same_episode = candidate.episode_id == segment.episode_id
+            # 短剧二创本来就从多集素材里挑画面（给 10 集就是为了跨集取材），所以
+            # 跨集不是异常、是常规一档：首轮仍只在本集找（排序更准也更贴剧情），
+            # 本集确实放不下才开闸去别集，且按集序距离加权重罚，能借邻集就不借远集。
+            if not same_episode and not allow_cross["on"]:
+                continue
+            limit = source_durations.get(candidate.episode_id, 0.0)
+            if limit <= 0:
                 continue
             for start in _full_start_options(
                 segment,
                 candidate,
                 duration,
-                cursor_map.get(segment.episode_id, 0.0),
-                source_durations[segment.episode_id],
+                cursor_map.get(candidate.episode_id, 0.0),
+                limit,
                 scene_cuts,
                 dialogue_spans,
             ):
                 updated = dict(cursor_map)
-                updated[segment.episode_id] = start + duration
+                updated[candidate.episode_id] = start + duration
                 suffix = solve(index + 1, tuple(sorted(updated.items())))
+                movement = _full_movement(
+                    segment, candidate, start, limit, same_episode, positions, source_durations
+                )
                 score = (
                     suffix[0] + 1,
                     suffix[1] + candidate.priority,
-                    suffix[2] + abs(start - float(segment.start)),
+                    suffix[2] + movement,
                     ((index, start, candidate_index),) + suffix[3],
                     suffix[4],
                 )
@@ -186,6 +203,76 @@ def select_full(
         return best
 
     _placed, _priority, _movement, choices, unplaced_indices = solve(0, ())
+    # 本集一段都放不下时才开跨集：常态下解空间不变，不会为了「多一个选项」
+    # 把整集候选乘进搜索里。
+    if unplaced_indices and _borrow_for_unplaced(
+        unplaced_indices, segments, grouped, positions, source_durations
+    ):
+        allow_cross["on"] = True
+        solve.cache_clear()
+        _placed, _priority, _movement, choices, unplaced_indices = solve(0, ())
+    return _assemble_full_timeline(
+        segments, voiced, grouped, choices, unplaced_indices, log
+    )
+
+
+def _full_movement(
+    segment: TimelineSegment,
+    candidate: SceneCandidate,
+    start: float,
+    limit: float,
+    same_episode: bool,
+    positions: list[str],
+    source_durations: dict[str, float],
+) -> float:
+    """画面与旁白的「剧情进度差」，折算成秒。
+
+    画面该配哪一段，看的是「这段旁白讲到故事的哪儿」，不是「画面属于哪一集」
+    （2026-12-08 业主：跨集出文案、旁白、剧情、故事才是合理的）。各集时长不同，
+    直接比秒数没意义，所以统一换成集内进度比例再比：第 3 集 40% 处的画面对
+    「第 2 集 40% 处的旁白」就是近的。集号本身不参与打分。
+    """
+    own_limit = source_durations.get(segment.episode_id, 0.0) or 1.0
+    movement = abs(start / limit - float(segment.start) / own_limit) * _PROGRESS_SCALE_S
+    if not same_episode:
+        # 进度对齐是主判据，集序只做微调：同样贴进度的画面里，邻集的剧情连续性
+        # 更好，仅此而已——不是给跨集加罚。
+        movement += _EPISODE_TIEBREAK_S * _episode_distance(
+            candidate.episode_id, segment.episode_id, positions
+        )
+    return movement
+
+
+def _borrow_for_unplaced(
+    unplaced_indices: list[int] | tuple[int, ...],
+    segments: list[TimelineSegment],
+    grouped: dict[str, list[SceneCandidate]],
+    positions: list[str],
+    source_durations: dict[str, float],
+) -> bool:
+    """给放不下的槽位补「整集借画面」候选，返回是否真借到了。"""
+    borrowed = 0
+    for index in unplaced_indices:
+        segment = segments[index]
+        slot = str(segment.narration_id or "")
+        extras = _borrow_whole_episodes(
+            slot, index, segment.episode_id, positions, source_durations
+        )
+        if extras:
+            grouped.setdefault(slot, []).extend(extras)
+            borrowed += len(extras)
+    return borrowed > 0
+
+
+def _assemble_full_timeline(
+    segments: list[TimelineSegment],
+    voiced: Voiced,
+    grouped: dict[str, list[SceneCandidate]],
+    choices: tuple[Choice, ...],
+    unplaced_indices: tuple[int, ...],
+    log: LogFn | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """把搜索结论铺成时间轴：选中的写实坐标，放不下的如实上报。"""
     chosen = {index: (start, candidate_index) for index, start, candidate_index in choices}
     dropped = set(unplaced_indices)
     timeline: list[dict[str, Any]] = []
@@ -212,7 +299,11 @@ def select_full(
             start, candidate_index = chosen[index]
             candidate = grouped[slot][candidate_index]
             duration = voiced[slot][2]
+            # 集号必须跟着候选走：跨集取景时画面来自 candidate.episode_id，坐标也是
+            # 按那一集的秒数算的。沿用编排期集号会让下游按错的集裁剪（画面错人、
+            # 越界误判），也会在时间轴上看起来像两段旁白抢同一段画面。
             payload.update(
+                episode_id=candidate.episode_id,
                 start=start,
                 end=round(start + duration, 3),
                 subtitle_text=voiced[slot][1],
@@ -229,27 +320,31 @@ def select_full(
 def _cross_candidate_clear(
     candidate: SceneCandidate, originals: list[TimelineSegment]
 ) -> bool:
+    """候选能不能用：本集候选要守住「贴着锚点、不压原声」，跨集候选只守「不压原声」。
+
+    2026-12-08 业主裁决「再也不弃段」：本集连续画面不够时允许借别集空镜。借来的
+    画面在**自己那一集**里找位置，拿它跟锚点集的秒数比没有意义，所以位置检查只在
+    同集时生效；「不与任何原声窗重叠」这一条对两者都成立，仍然照查。
+    """
     if not 0 <= candidate.order <= len(originals):
         return False
     if candidate.order < len(originals):
         anchor = originals[candidate.order]
-        if (
-            candidate.episode_id != anchor.episode_id
-            or candidate.end > anchor.start + _SOURCE_FIT_TOL_S
-        ):
-            return False
-        if candidate.order > 0:
-            previous = originals[candidate.order - 1]
-            if (
-                previous.episode_id == candidate.episode_id
-                and candidate.start < previous.end - _SOURCE_FIT_TOL_S
-            ):
+        if candidate.episode_id == anchor.episode_id:
+            if candidate.end > anchor.start + _SOURCE_FIT_TOL_S:
                 return False
+            if candidate.order > 0:
+                previous = originals[candidate.order - 1]
+                if (
+                    previous.episode_id == candidate.episode_id
+                    and candidate.start < previous.end - _SOURCE_FIT_TOL_S
+                ):
+                    return False
     elif originals:
         last = originals[-1]
         if (
-            candidate.episode_id != last.episode_id
-            or candidate.start < last.end - _SOURCE_FIT_TOL_S
+            candidate.episode_id == last.episode_id
+            and candidate.start < last.end - _SOURCE_FIT_TOL_S
         ):
             return False
     return all(
@@ -258,6 +353,103 @@ def _cross_candidate_clear(
         or candidate.start >= original.end - _SOURCE_FIT_TOL_S
         for original in originals
     )
+
+
+def _episode_positions(originals: list[TimelineSegment]) -> list[str]:
+    order: list[str] = []
+    for segment in originals:
+        if segment.episode_id not in order:
+            order.append(segment.episode_id)
+    return order
+
+
+_PROGRESS_SCALE_S = 60.0  # 进度差折算成秒的量纲：差 100% 相当于 60 秒的偏离
+_EPISODE_TIEBREAK_S = 6.0  # 同进度下邻集优先的微调量（远小于一个典型偏好差）
+
+
+def _episode_distance(episode_id: str, anchor_id: str, positions: list[str]) -> int:
+    if episode_id not in positions or anchor_id not in positions:
+        return len(positions)
+    return abs(positions.index(episode_id) - positions.index(anchor_id))
+
+
+def _borrow_whole_episodes(
+    slot: str,
+    order: int,
+    anchor_episode: str,
+    positions: list[str],
+    source_durations: dict[str, float],
+) -> list[SceneCandidate]:
+    """本集放不下时，把别集整集当候选交出去（短剧二创本来就从多集素材挑画面）。
+
+    只给**首轮确实放不下**的槽生成，所以常态下一个候选都不多；集数有限
+    （几十集），不会把选景搜索撑成指数。排序用集序距离，邻集优先。
+    """
+    found: list[SceneCandidate] = []
+    for episode_id, limit in source_durations.items():
+        if episode_id == anchor_episode or limit <= 0:
+            continue
+        found.append(
+            SceneCandidate(
+                episode_id=episode_id,
+                start=0.0,
+                end=round(limit, 3),
+                slot_id=slot,
+                order=order,
+                priority=20,  # 与「本集四档」区分；用哪一集由剧情进度决定，不按集号排序
+            )
+        )
+    return found
+
+
+def _borrow_candidates(
+    slot: str,
+    order: int,
+    anchor_episode: str,
+    originals: list[TimelineSegment],
+    source_durations: dict[str, float],
+    duration: float,
+) -> list[SceneCandidate]:
+    """给确实放不下的槽，从**别的集**借一段空镜（业主裁决「再也不弃段」）。
+
+    交叉解说的原声正常音量播放，旁白压不上去（两路人声打架），能用的连续画面
+    只有「原声窗之间的余量」。本集被原声切得只剩零碎几段、而一段旁白要 25 秒
+    时，唯一不丢旁白的办法就是借别集画面——代价是旁白讲第 2 集、画面上是第 3
+    集的人。业主已知并接受，但只作为最后一档：每集只给最长的两段可用空镜，
+    且长度必须够放下这段旁白，避免候选膨胀把选景搜索拖成指数。
+    """
+    occupied: dict[str, list[tuple[float, float]]] = {}
+    for segment in originals:
+        occupied.setdefault(segment.episode_id, []).append(
+            (float(segment.start), float(segment.end))
+        )
+    positions = _episode_positions(originals)
+    anchor_position = positions.index(anchor_episode) if anchor_episode in positions else 0
+    found: list[SceneCandidate] = []
+    for episode_id, limit in source_durations.items():
+        if episode_id == anchor_episode or limit <= 0:
+            continue
+        windows = [
+            (start, end)
+            for start, end in casting_free_windows(occupied.get(episode_id, []), limit)
+            if end - start + _SOURCE_FIT_TOL_S >= duration
+        ]
+        if not windows:
+            continue
+        windows.sort(key=lambda item: item[1] - item[0], reverse=True)
+        position = positions.index(episode_id) if episode_id in positions else len(positions)
+        for start, end in windows[:2]:
+            found.append(
+                SceneCandidate(
+                    episode_id=episode_id,
+                    start=round(start, 3),
+                    end=round(end, 3),
+                    slot_id=slot,
+                    order=order,
+                    priority=20 + abs(position - anchor_position),
+                )
+            )
+    return found
 
 
 def select_cross(
@@ -329,6 +521,82 @@ def select_cross(
         return best
 
     _placed, _priority, _movement, choices, unplaced_indices = solve(0, -1, ())
+    # 首轮放不下的槽才去别集借空镜：常态下候选池不变，搜索规模不受影响。
+    if unplaced_indices and _borrow_for_unplaced_cross(
+        unplaced_indices, bridges, plan, originals, voiced, grouped, source_durations, log
+    ):
+        solve.cache_clear()
+        _placed, _priority, _movement, choices, unplaced_indices = solve(0, -1, ())
+    return _assemble_cross_timeline(
+        bridges, originals, voiced, grouped, choices, unplaced_indices, log
+    )
+
+
+def _borrow_for_unplaced_cross(
+    unplaced_indices: tuple[int, ...],
+    bridges: list[tuple[int, TimelineSegment]],
+    plan: PlanData,
+    originals: list[TimelineSegment],
+    voiced: Voiced,
+    grouped: dict[str, list[SceneCandidate]],
+    source_durations: dict[str, float],
+    log: LogFn | None,
+) -> bool:
+    """交叉解说的跨集借景：给放不下的桥位补候选，返回是否真借到了。"""
+    original_ordinal: dict[int, int] = {}
+    running = 0
+    for index, segment in enumerate(plan.timeline):
+        if segment.audio != "narration":
+            original_ordinal[index] = running
+            running += 1
+    borrowed = 0
+    for bridge_index in unplaced_indices:
+        timeline_index, segment = bridges[bridge_index]
+        slot = str(segment.narration_id or "")
+        duration = voiced[slot][2]
+        anchor_order = next(
+            (
+                original_ordinal[position]
+                for position in range(timeline_index + 1, len(plan.timeline))
+                if position in original_ordinal
+            ),
+            len(originals),
+        )
+        if anchor_order < len(originals):
+            anchor_episode = originals[anchor_order].episode_id
+        elif originals:
+            anchor_episode = originals[-1].episode_id
+        else:
+            continue
+        extra = _borrow_candidates(
+            slot,
+            anchor_order,
+            anchor_episode,
+            originals,
+            source_durations,
+            duration,
+        )
+        if extra:
+            grouped.setdefault(slot, []).extend(extra)
+            borrowed += len(extra)
+            _emit(
+                log,
+                f"交叉布局：{slot} 本集凑不出 {duration:.2f}s 的连续画面，"
+                f"从其他集取景（{len(extra)} 个候选，按集序距离优先）",
+            )
+    return borrowed > 0
+
+
+def _assemble_cross_timeline(
+    bridges: list[tuple[int, TimelineSegment]],
+    originals: list[TimelineSegment],
+    voiced: Voiced,
+    grouped: dict[str, list[SceneCandidate]],
+    choices: tuple[Choice, ...],
+    unplaced_indices: tuple[int, ...],
+    log: LogFn | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """把桥位的搜索结论插回原片顺序：同序位按起点排，原片一段不动。"""
     chosen = {
         bridges[bridge_index][0]: (start, candidate_index)
         for bridge_index, start, candidate_index in choices

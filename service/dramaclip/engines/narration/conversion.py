@@ -7,7 +7,10 @@ from dramaclip.engines.narration.models import PlanData
 # 与 audit._FORBIDDEN_CTA_RE 同表收敛（「收藏」曾漏：审查挂了门禁却放行）；
 # audit 侧「关注」宽匹配是有意的——审查比发布门禁严一档，两边不许再各自漂移。
 _BANNED = ("关注我", "点赞", "收藏", "二维码")
-_CTA_OK = ("全集", "点进去", "后面更狠")
+#: 收尾里认作「指向看全集」的词。审查（copy_audit）与门禁共用这一份，
+#: 各自再写一套正则就会出现「审查放行、门禁拦截」的双标准。
+CTA_TOKENS = ("全集", "点进去", "后面更狠")
+_CTA_OK = CTA_TOKENS
 
 
 def defects(plan: PlanData) -> list[str]:
@@ -20,7 +23,7 @@ def defects(plan: PlanData) -> list[str]:
         issues.append("开场不足半秒，钩子站不住")
     issues.extend(_timeline_defects(plan))
     # 纯剪辑（raw_clip）零旁白零 CTA：只查时间轴。
-    # 收尾文案检查是给带解说/金句卡的形态用的。
+    # 收尾文案检查是给带解说/CTA 卡的形态用的。
     if plan.mode == "raw_clip":
         return issues
     last = _cta_text(plan)
@@ -75,7 +78,7 @@ def _timeline_defects(plan: PlanData) -> list[str]:
     - intro / ultra_short 的 CTA 卡复用最后场景尾部画面（`_CTA_FALLBACK_S`，
       结尾卡叠在既有画面上，不新取素材）；
     - cross 的场景间旁白桥「画面延续到下一场景开头」（modes_w5 注释原文）；
-    - subtitle_flow 的结尾 CTA 卡同款复用（original 音频 + subtitle_text）。
+    - 片头解说的结尾 CTA 卡同款复用（original 音频 + subtitle_text）。
     把设计当缺陷的后果是四个规则模式**恒为 draft、永远不能出片**（批次一引入
     的真回归：draft 不能渲，规则模式生产线全断；当时单测夹具全是手搓的
     full_narration 时间轴、无 CTA 卡形状，所以没兜住）。
@@ -118,14 +121,14 @@ def _cta_text(plan: PlanData) -> str:
     """收尾文案看时间轴最后一段，不看旁白列表末条。
 
     intro_narration 的钩子在片头：若用 ``narration_texts[-1]``，片头写了「看全集」
-    也会过门禁，成片最后两秒仍是原声。字幕金句流的 CTA 在 ``subtitle_text``。
+    也会过门禁，成片最后两秒仍是原声。无旁白模式的 CTA 在 ``subtitle_text``。
     """
     last = plan.timeline[-1]
     if last.narration_id:
         for item in plan.narration_texts:
             if item.id == last.narration_id:
                 return item.text.strip()
-        # 原声收尾卡（金句流 CTA：original + narration_id=cta-1，无旁白槽位）
+        # 原声收尾卡（CTA：original + narration_id=cta-1，无旁白槽位）
         # 回退字幕文本——收尾文案在字幕上，不在旁白列表里
         return (last.subtitle_text or "").strip()
     return (last.subtitle_text or "").strip()

@@ -14,9 +14,9 @@ from dramaclip.engines.analysis.models import AsrSegment
 from dramaclip.engines.narration import (
     modes,
     modes_p2,
+    modes_p3,
     modes_w5,
     modes_w8,
-    modes_w9,
     style_seed,
 )
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
@@ -52,23 +52,28 @@ from dramaclip.engines.tts import base as tts_base
 from dramaclip.infra import compute_budget
 
 MODE_LABELS = {
+    # 命名口径（2026-12-07 两轮裁决）：模式名保持业主用惯的旧名——他明确说过
+    # 新名「我还是比较喜欢以前的名称」，改名只保留在 `desc` 一层（副标题写价值）。
+    # mode id 与 label 都不动，前端 modeMeta 的 label 必须与此表逐字一致。
     "raw_clip": "纯原片剪辑",
     "intro_narration": "片头解说",
     "cross_narration": "交叉解说",
     "ultra_short_hook": "超短悬念版",
     "dialogue_narration": "剧情解说",
     "full_narration": "全片解说",
-    "subtitle_flow": "字幕金句流",
     "dual_host_chat": "双人对谈",
     "inner_monologue": "内心独白",
+    "long_story": "长剧情",
 }
 
 #: 已下线模式登记表：下线的模式从标签表与白名单里**删干净**，只在这里留名，
 # 供 AI 模式推荐净化历史缓存（老项目的推荐缓存/方案行里可能还带着）。
 # 2026-10-27 业主裁决高光混剪并入纯原片剪辑（raw_clip 单入口），2026-11-12
 # 业主裁决完全清除（生成/渲染/消费分支全删，存量方案行由迁移 027 删除）。
-# 当前为空：九种模式全部在供应。
-RETIRED_MODES: frozenset[str] = frozenset()
+# 2026-12-07 业主裁决字幕金句流完全下线（「它的差异化只是字幕换成金句」）：
+# 编排器 modes_w9、PlanMode 枚举值、自检期望、协议类型一并删除，存量方案行
+# 由迁移 033 删除。
+RETIRED_MODES: frozenset[str] = frozenset({"subtitle_flow"})
 
 
 def build_plan(
@@ -78,7 +83,6 @@ def build_plan(
     material: MaterialByEpisode,
     settings: dict[str, str],
     source_durations: dict[str, float] | None = None,
-    golden_lines: dict[str, list[tuple[float, float]]] | None = None,
     spine: StorySpine | None = None,
 ) -> PlanData:
     """按模式生成编排方案（纯计算，不触 IO）。
@@ -91,7 +95,7 @@ def build_plan(
     def _finish(plan: PlanData) -> PlanData:
         # 原声窗台词句边界吸附全模式收口（业主 2026-10-27 策略：对话必须自然说完
         # 再转场）：装得下收进整句、撞邻窗退到句前/句后。raw_clip 系在各自 build
-        # 内已吸过（幂等）；旁白占位窗与金句流重播卡由函数内跳过。
+        # 内已吸过（幂等）；旁白占位窗由函数内跳过。
         plan = plan.model_copy(
             update={
                 "timeline": modes.snap_windows_to_dialogue(plan.timeline, material),
@@ -119,14 +123,12 @@ def build_plan(
         )
     if mode == "full_narration":
         return _finish(modes_w8.build_full(scenes, strategy, spine, source_durations))
-    if mode == "subtitle_flow":
-        return _finish(
-            modes_w9.build_subtitle_flow(scenes, material, strategy, golden_lines)
-        )
     if mode == "dual_host_chat":
-        return _finish(modes_p2.build_dual_host(scenes, strategy))
+        return _finish(modes_p2.build_dual_host(scenes, strategy, material))
     if mode == "inner_monologue":
-        return _finish(modes_p2.build_monologue(scenes, strategy))
+        return _finish(modes_p2.build_monologue(scenes, strategy, material))
+    if mode == "long_story":
+        return _finish(modes_p3.build_long_story(scenes, strategy, material))
     raise ValueError(f"模式暂未支持: {mode}（{MODE_LABELS.get(mode, mode)} 将随后续阶段启用）")
 
 

@@ -120,6 +120,26 @@ def _payload(count: int = 3) -> dict[str, Any]:
     return {"angles": [_angle(i + 1, i + 1) for i in range(count)]}
 
 
+def _flat_angle(index: int, episode: int) -> dict[str, Any]:
+    """模型按扁平 schema 输出：spine 字段平铺在角度上，没有 spine 这一层。"""
+    item = _angle(index, episode)
+    item.update(item.pop("spine"))
+    return item
+
+
+def test_flat_spine_fields_are_hoisted(llm: Any) -> None:
+    """2026-12-08 现场：五层嵌套时 deepseek-flash 每条角度都少写一个 `}`，
+    angles 数组提前闭合，任何 k 都解析失败。改成平铺字段后走同一套校验收口。
+    """
+    llm.queue = [{"angles": [_flat_angle(i + 1, i + 1) for i in range(3)]}]
+    briefs = _select()
+    assert [brief.name for brief in briefs] == ["角度1", "角度2", "角度3"]
+    assert briefs[0].spine is not None
+    assert briefs[0].spine.cast == ["老周", "厂长"]
+    assert briefs[0].spine.evidence_props[0].name == "账本"
+    assert briefs[0].spine.relationships[0].relation == "债主与扣账本的厂长"
+
+
 def _select(**overrides: Any) -> list[angles.AngleBrief]:
     kwargs: dict[str, Any] = {
         "mode": "full_narration",

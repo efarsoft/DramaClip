@@ -82,7 +82,7 @@ def test_intro_hook_cta_does_not_pass_for_the_ending() -> None:
 
 def test_last_segment_subtitle_cta_passes() -> None:
     plan = PlanData(
-        mode="subtitle_flow",
+        mode="raw_clip",
         timeline=[
             TimelineSegment(
                 episode_id="ep1", start=0.0, end=3.0, audio="original", subtitle_text="金句"

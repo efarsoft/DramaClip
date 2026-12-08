@@ -68,8 +68,8 @@ def _structure_prompt(mode: str, *, partial: bool = False) -> str:
         # 纪律 + SLOT 手艺卡）逐字承担——同一指令在一份 system 里出现
         # 两三遍不提高遵从率，只摊薄其它规则的注意力（2026-11-04 审查 #8）。
         "【软约束（评分扣分）】\n"
-        "- 篇幅由内容决定，不设字数上限；画面空隙较短时优先简洁，"
-        "但不要为压时长删掉关键事实，最终由 TTS 实测时长与布局重排决定。\n"
+        "- 篇幅由内容决定，不设字数上限：画面会按配音实测时长挑选并向前后扩窗，"
+        "所以只管把这一幕讲透——不注水，也不为适配画面删事实；\n"
         "- {no_same_ending_adjacent}；\n"
         "- {core_motif_cap}\n"
         "【交稿前自检】\n"
@@ -106,6 +106,43 @@ def system_prompt(
     return structure + scriptwriter.fundamentals_layer(overrides, scope="slot", mode=mode)
 
 
+#: 冲突字面：解说里「赌注/摊牌」几乎总落在这几个字上。只用来排序摘句，
+#: 不参与审查评分（评分是 score_packet 的事，这里只解决「开场手里没料」）。
+_CONFLICT_CHARS: tuple[str, ...] = (
+    "钱", "死", "滚", "离婚", "凭什么", "你敢", "求", "救", "杀", "骗",
+    "卖", "跪", "恨", "闭嘴", "散", "断", "穷", "赔", "抢", "赶",
+)
+_CONFLICT_MIN_LEN = 6
+_CONFLICT_MAX_LEN = 26
+_CONFLICT_TOP_K = 4
+
+
+def _conflict_quotes(material: casting.MaterialByEpisode) -> list[str]:
+    """全片字面冲突最高的几句原话，供开场槽取材。
+
+    背景：开场槽只压住头几秒画面，它自己区间内的台词常常只是寒暄或背景交代，
+    写开场时手里没有冲突素材，模型只能拿「还没…」「都以为…」撑住——抽检包里
+    36 处「还没…」就是这么长出来的。这里把全片最狠的几句捞出来，作为**可引用
+    的原话**给它，时间轴不动、取材区间不动。
+    """
+    scored: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    for episode_id in material:
+        for seg in casting.dialogue_of(material, episode_id):
+            text = (seg.text or "").strip()
+            if not (_CONFLICT_MIN_LEN <= len(text) <= _CONFLICT_MAX_LEN):
+                continue
+            if text in seen:
+                continue
+            hits = sum(1 for ch in _CONFLICT_CHARS if ch in text)
+            if hits == 0:
+                continue
+            seen.add(text)
+            scored.append((hits, text))
+    scored.sort(key=lambda item: (-item[0], len(item[1])))
+    return [text for _hits, text in scored[:_CONFLICT_TOP_K]]
+
+
 def _slot_block(
     texts: list[NarrationText],
     segments: list[TimelineSegment],
@@ -116,10 +153,15 @@ def _slot_block(
 
     ``target_ids`` 给定时只把这些槽标成「重写本槽」，其余槽给已有文案作上下文，
     模型只许改目标槽——复述缺口通常只落在一两句，全稿重写会顺手改坏本来通过的部分。
+
+    第一个槽额外拿到「全片冲突最高的几句原话」：开场只看得见自己那几秒画面，
+    不给它全片冲突素材，它只能靠占位句撑门面。
     """
     by_id = {segment.narration_id: segment for segment in segments if segment.narration_id}
+    # 开场素材只算一次（跨集扫全片），不随槽位重复扫描
+    opening_quotes = _conflict_quotes(material)
     lines: list[str] = []
-    for text in texts:
+    for slot_index, text in enumerate(texts):
         segment = by_id.get(text.id)
         if segment is None:
             raise ValueError(f"槽位 {text.id} 没有配对画面段：编排器漏写 narration_id")
@@ -145,6 +187,20 @@ def _slot_block(
         )
         lines.append(head + (f"｜本槽事实：{text.fact}" if text.fact else ""))
         lines.append(f"  取材：{label}，画面区间：{segment.start:.1f}-{segment.end:.1f}s")
+        if slot_index == 0 and opening_quotes:
+            lines.append(
+                "  全片冲突最高的原话（开场取材用：需要点出赌注或摊牌时，可原样引用其中"
+                "一句并加引号；它们属于别的集、别的时间，只借这句话，不许把事件搬到你这一槽）："
+            )
+            lines.extend(f"    「{quote}」" for quote in opening_quotes)
+        if slot_index == 0:
+            top_frames = _episode_top_frames_block(material, segment.episode_id)
+            if top_frames:
+                lines.append(
+                    "  这一集最抓人的三帧（只作参照：判断这一集的气质、开场先给哪一帧；"
+                    "写进本段的画面仍以本槽区间内的实据为准，不必逐帧描述）："
+                )
+                lines.extend(f"    {line}" for line in top_frames)
         inside = [
             seg for seg in pool if seg.start < segment.end and seg.end > segment.start
         ]
@@ -152,8 +208,8 @@ def _slot_block(
             # 声纹标签随行（多人对手戏引原话不张冠李戴）；无分离数据时照旧
             tagged = any(seg.speaker for seg in inside)
             lines.append(
-                "  区间内台词（[角色X] 是声纹标签，同一标签即同一人，"
-                "写文案换成你推断的真名）：" if tagged else "  区间内台词："
+                "  区间内台词（[角色X] 是声纹标签，只说明谁在说话；"
+                "写文案用「剧里怎么喊人」里的词）：" if tagged else "  区间内台词："
             )
             lines.extend(
                 f"    {f'[{seg.speaker}] ' if seg.speaker else ''}"
@@ -176,6 +232,9 @@ def _slot_block(
             lines.extend(
                 f"    {scriptwriter.format_frame_line(frame)}" for frame in frames
             )
+            hint = _visual_slot_hint(frames)
+            if hint:
+                lines.append(hint)
         else:
             lines.append("    （该区间无画面轨：画面描写维持台词锚定，不得编造镜头细节）")
     return "\n".join(lines)
@@ -271,6 +330,126 @@ def _spine_block(spine: StorySpine | None) -> str:
     )
 
 
+def _cast_block(
+    texts: list[NarrationText], segments: list[TimelineSegment], material: casting.MaterialByEpisode
+) -> str:
+    """本片取材集「剧里怎么喊人」：只给词，不给归属。
+
+    转写里的说话人只有「角色A/B/C」（声纹聚类），填词模型手里没有合法称呼，只能
+    自己编一个（审查器 COPY_SPEAKER_RESOLVE 抓的就是这个），或者干脆写「角色A」。
+    台词里本来天天在喊人——「大哥：洗头不？」「老公，我们怎么办」——这些是剧里
+    现成的叫法，抄给它比让它猜准。
+
+    刻意不写「谁是大哥」：同一标签的台词里能冒出三个不同呼语（聚簇把别人的台词
+    并了进来），按前缀指认说话人必错。归属由读台词的模型自己判断。
+    """
+    by_id = {segment.narration_id: segment for segment in segments if segment.narration_id}
+    seen: dict[str, casting.EpisodeMaterial] = {}
+    for text in texts:
+        segment = by_id.get(text.id)
+        if segment is None:
+            continue
+        entry = material.get(segment.episode_id)
+        if entry is not None and entry.cast:
+            seen.setdefault(segment.episode_id, entry)
+    if not seen:
+        return ""
+    lines = ["\n\n【本片里剧里怎么喊人（台词里现成的叫法，写文案直接用这些词）】"]
+    for entry in sorted(seen.values(), key=lambda item: item.number):
+        lines.append(f"第{entry.number}集：{'、'.join(entry.cast)}")
+    lines.append(
+        "这些是剧里喊人的词，不是「谁是谁」——哪句话是谁说的，你按台词自己判断。"
+        "表里没有的人就写「那人」「她」「对方」，不许另起名字。"
+    )
+    return "\n".join(lines)
+
+
+#: 每集在概览里最多列三帧：只补「这一集拿得出什么」的视野，不是逐帧清单。
+#: 给满 top8 会让 user 提示词涨 44%（实测 5283→7612 字），模型转成描述性长句。
+_BOARD_TOP_K = 3
+
+
+def _episode_top_frames_block(
+    material: casting.MaterialByEpisode, episode_id: str
+) -> list[str]:
+    """某一集「最抓人的三帧」：只给开场槽看，用来判断这一集的气质与先给什么。
+
+    为什么只给开场：后续槽位自带区间实据，再给全集只会让它们「把好画面都写一遍」，
+    实测会把文案拖成逐帧描述（长句硬伤 2→6 条）。这与既有设计同一条纪律——
+    全片冲突原话也只喂开场槽（``_conflict_quotes``），信息只给用得上的那个角色。
+
+    把整集 top8 全倒进去同样是错的（user 提示词 +44%），所以压到三条，并写明
+    「只作参照、写进某段仍以该段区间实据为准」。无帧返回空表。
+    """
+    entry = material.get(episode_id)
+    if entry is None or not entry.frames:
+        return []
+    top = sorted(
+        entry.frames, key=lambda frame: float(frame.get("watch_score") or 0), reverse=True
+    )[:_BOARD_TOP_K]
+    top.sort(key=lambda frame: float(frame.get("t") or 0.0))
+    return [scriptwriter.format_frame_line(frame) for frame in top]
+
+
+#: 竖屏里承载情绪的最小景别（调研口径）：特写/近景能落到脸与手，全景在手机屏上发空。
+_CLOSE_SHOTS = ("特写", "近景")
+_WIDE_SHOTS = ("全景", "远景")
+#: 只在真有一帧够抓人时提示景别用法：5-6 分的过场帧没什么可写，提示只会占位。
+_HINT_STRONG_SCORE = 7.0
+
+
+def _visual_slot_hint(frames: list[dict[str, str]]) -> str:
+    """按本槽画面实据给一句写法提示：景别适配竖屏 + 情绪走向。
+
+    依据 2026-12-08 调研（抖音/快手短剧推广与二创解说的通行做法，见方案文档 4.7）：
+    竖屏取景框只装得下一个人一张脸，情绪靠特写/近景承载；大景别在手机屏上信息弱。
+    这条只影响「把这个槽写成什么画面细节」，不改剧情、不改长度。
+
+    刻意不列举动作词（「眼神、泪、攥紧…」）——实测那样写模型会把两个动作塞进
+    同一句，长句硬伤从 2 条涨到 5 条。只说「落到脸或手上」，让它自己选一个。
+
+    只输出一句、措辞用「优先/若」，因为这些是素材实况不是硬规则；无帧返回空串，
+    无画面轨集的提示词与之前逐字节一致。
+    """
+    if not frames:
+        return ""
+    shots = [str(frame.get("shot") or "").strip() for frame in frames]
+    moods: list[str] = []
+    for frame in frames:
+        mood = str(frame.get("mood") or "").strip()
+        if mood and mood not in moods:
+            moods.append(mood)
+    best = max(frames, key=lambda frame: float(frame.get("watch_score") or 0))
+    best_shot = str(best.get("shot") or "").strip()
+    hints: list[str] = []
+    if float(best.get("watch_score") or 0) >= _HINT_STRONG_SCORE:
+        if any(token in best_shot for token in _CLOSE_SHOTS):
+            hints.append(
+                f"本槽最抓人的一帧是{best_shot}：情绪落到脸或手上，别摊开写整间屋子"
+            )
+        elif shots and all(
+            any(token in shot for token in _WIDE_SHOTS) for shot in shots if shot
+        ):
+            hints.append(
+                "本槽素材以全景为主，竖屏里远景发空：写人在做什么、手里拿着什么，"
+                "不要描写空间与场面"
+            )
+    if len(moods) >= 2:
+        hints.append(
+            f"本槽情绪从「{moods[0]}」走到「{moods[-1]}」：按这个变化写，不要一路同一个状态"
+        )
+    if not hints:
+        return ""
+    # 画面细节与「一口气念完」是两条会打架的约束（实测：给了画面实据，模型容易
+    # 把一句话堆成两个动作），所以在同一处把断句纪律再钉一次，且给数字——
+    # 只写「念得完」它照旧堆动作，写「15–25 字」才真的拆句。
+    return (
+        "  画面怎么写："
+        + "；".join(hints)
+        + "。一句只说一件事，每句 15–25 字，不要把两个动作塞进同一句。"
+    )
+
+
 def build_copy_request(
     plan: PlanData,
     material: casting.MaterialByEpisode,
@@ -297,6 +476,7 @@ def build_copy_request(
         + genre_emphasis_block(genre)
         + angle_block
         + _spine_block(plan.spine)
+        + _cast_block(plan.narration_texts, plan.timeline, material)
         + "\n文案槽位：\n"
         + _slot_block(plan.narration_texts, plan.timeline, material, target_ids)
         + (
@@ -318,28 +498,14 @@ def build_copy_request(
 
 
 def _attach_copy_defects(plan: PlanData) -> PlanData:
-    """终稿逐槽审查快照（A1）：槽位覆盖/元叙述一次算清，随方案落库。"""
-    from dramaclip.engines.narration.copy_audit import review_copy  # noqa: PLC0415
+    """终稿逐槽审查快照（A1）：槽位覆盖/元叙述一次算清，随方案落库。
 
-    times = {seg.narration_id: seg for seg in plan.timeline if seg.narration_id}
-    slots = []
-    for text in plan.narration_texts:
-        seg = times.get(text.id)
-        slots.append(
-            {
-                "id": text.id,
-                "task": text.brief,
-                "start": seg.start if seg else 0.0,
-                "end": seg.end if seg else 0.0,
-                "lines": [],
-            }
-        )
-    report = review_copy(
-        [{"id": text.id, "text": text.text} for text in plan.narration_texts],
-        slots,
-        mode=plan.mode,
-    )
-    return plan.model_copy(update={"defects": report.defect_rows()})
+    算交给 copy_audit.review_plan_copy——那是文案体检的唯一出口，读侧（旧库补算）
+    也走同一份，不许两处各长一套尺子。
+    """
+    from dramaclip.engines.narration.copy_audit import review_plan_copy  # noqa: PLC0415
+
+    return plan.model_copy(update={"defects": review_plan_copy(plan)})
 
 
 def write_plan_copy(

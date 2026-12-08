@@ -18,6 +18,7 @@ from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import (
     copywriter,
     diversity,
+    mode_audit,
     overlap,
     script_driver,
     scriptwriter,
@@ -35,6 +36,7 @@ from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
 from dramaclip.flows.narration import (
     _angle_variants,
+    _binge_variants,
     _casting_for,
     _collect_prior_texts,
     _deterministic_variants,
@@ -45,10 +47,10 @@ from dramaclip.flows.narration import (
     _score_batch,
     _settle_failed,
     _slot_label,
-    _speaker_mapping_of,
     _Variant,
     _worst_overlap,
 )
+from dramaclip.flows.narration_inputs import speaker_mapping_of as _speaker_mapping_of
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 
@@ -172,8 +174,12 @@ def _settle_plan_batch(
 
 
 def _task_axis_for(mode: str, tasks: list[str]) -> list[str]:
-    """该模式要吃哪些叙事目标：纯剪辑/字幕流没有旁白，一个目标就够（不重复出片）。"""
-    return [""] if mode in _ZERO_COPY_MODES else tasks
+    """该模式要吃哪些叙事目标：纯剪辑/字幕流没有旁白，一个目标就够（不重复出片）。
+
+    长剧情同办：它的变体轴是「换一段集」而不是「换一个叙事目标」，按目标各出一批
+    只会把同一段集连放 K×目标数 遍——逐帧相同，纯属白烧 TTS。
+    """
+    return [""] if mode in _ZERO_COPY_MODES or mode == "long_story" else tasks
 
 
 def _traced_angle_variants(
@@ -193,6 +199,9 @@ def _traced_angle_variants(
         stage="plan", job_id=job_id, project_id=project_id, mode=mode,
         angle="", variant_index=0,
     ):
+        if mode == "long_story":
+            # 确定性编排，变体轴只有「换一段集」：不跑选题模型，也就不会烧 token
+            return _binge_variants(context, label, episode_inputs, k, excluded_angles)
         if mode in _ZERO_COPY_MODES:
             try:
                 return _angle_variants(
@@ -424,24 +433,6 @@ def _reject_overlap(plan: PlanData, accepted: list[tuple[_Variant, PlanData]]) -
         )
 
 
-def _pick_golden(
-    mode: str, settings: dict[str, str], material: dict[str, Any]
-) -> dict[str, list[tuple[float, float]]] | None:
-    """字幕金句流交给 LLM 判定（2026-10-08 业主裁决）：按集编号回填，LLM 不可用回退规则。"""
-    if mode != "subtitle_flow":
-        return None
-    from dramaclip.engines.narration import golden_lines as golden_mod
-
-    dialogue_by_episode = {
-        episode_id: [
-            (no, seg.start, seg.end, seg.text)
-            for no, seg in enumerate(entry.asr, start=1)
-        ]
-        for episode_id, entry in material.items()
-    }
-    return golden_mod.pick_for_material(settings, dialogue_by_episode)
-
-
 def _plan_one(
     context: AppContext,
     mode: str,
@@ -491,11 +482,11 @@ def _plan_one(
         # 复述质检：不达标只留痕不自动重写——整篇重写与首稿同价，是否换血让
         # 不达标率数据说话；卡点进通知面与 trace，人工裁决「重掷此条」。
         _retell_gate(plan, settings, trace_dir, context.notifier, context=context)
-        return plan, used_ids
+        # 剧本驱动没有 material（时间轴自带台词窗），只按声明的取材集查越界。
+        return mode_audit.apply(plan, episodes=used_ids), used_ids
     scenes, highlights, material = _casting_for(
         context, episodes, variant, speaker_mapping=speaker_mapping
     )
-    golden = _pick_golden(mode, settings, material)
     plan = narration_pipeline.build_plan(
         mode,
         scenes,
@@ -507,7 +498,6 @@ def _plan_one(
         source_durations={
             str(episode["id"]): float(episode["duration"] or 0.0) for episode in episodes
         },
-        golden_lines=golden,
         spine=variant.spine,
     )
     if not plan.timeline:
@@ -570,4 +560,8 @@ def _plan_one(
             angle_name=variant.name,
         )
     used_ids = sorted({segment.episode_id for segment in plan.timeline})
-    return plan.model_copy(update={"arc": variant.arc, "promo_task": promo_task}), used_ids
+    plan = plan.model_copy(update={"arc": variant.arc, "promo_task": promo_task})
+    # 模式结构审查放在最后：此时文案已定稿、时间轴已回填，查的是「这个模式
+    # 承诺的形态到底有没有发生」。与 copy 缺陷并列落库（本函数只追加不覆盖）。
+    plan = mode_audit.apply(plan, material=material, episodes=used_ids)
+    return plan, used_ids

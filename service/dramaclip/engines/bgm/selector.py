@@ -37,7 +37,9 @@ _TARGET_BPM: dict[str, float] = {
 }
 
 # 源片自带 BGM 且原声为主体的模式：不叠第二层音乐（产品口径，见模块 docstring 3）
-_BGM_OFF_MODES = frozenset({"raw_clip", "dialogue_narration"})
+# long_story 2026-12-07 加入：它的正文全是剧里的戏，导语只有每集一句，
+# 铺 BGM 会跟原片的情绪音乐打架（与 raw_clip 同族理由）。
+_BGM_OFF_MODES = frozenset({"raw_clip", "dialogue_narration", "long_story"})
 
 
 def should_add_bgm(mode: str) -> bool:

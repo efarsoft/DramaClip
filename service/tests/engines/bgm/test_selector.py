@@ -75,10 +75,10 @@ def test_dominant_missing_label_falls_back_to_subtitle_text() -> None:
 
 
 def test_should_add_bgm_mode_table() -> None:
-    off = {"raw_clip", "dialogue_narration"}
+    off = {"raw_clip", "dialogue_narration", "long_story"}
     on = {
         "intro_narration", "cross_narration", "ultra_short_hook", "full_narration",
-        "subtitle_flow", "dual_host_chat", "inner_monologue",
+        "dual_host_chat", "inner_monologue",
     }
     for mode in off:
         assert should_add_bgm(mode) is False, f"{mode} 源声为主，不叠床"
@@ -86,7 +86,7 @@ def test_should_add_bgm_mode_table() -> None:
         assert should_add_bgm(mode) is True
     assert off | on == {
         "raw_clip", "intro_narration", "cross_narration", "ultra_short_hook",
-        "dialogue_narration", "full_narration", "subtitle_flow",
+        "dialogue_narration", "full_narration", "long_story",
         "dual_host_chat", "inner_monologue",
     }, "九个模式一个不能漏"
 

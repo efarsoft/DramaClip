@@ -1,0 +1,420 @@
+"""模式结构审查：每个模式承诺的结构，在时间轴上是否真的发生。
+
+与另外两套审查互补，各查一层：
+
+- ``audit`` / ``copy_audit``：文案写得对不对（措辞、事实、CTA 合规）
+- ``exporter.selfcheck``：成片技术合规吗（时长、静音、冻帧、音画同步）
+- **本模块**：这个模式承诺的形态做到了没有
+  （对谈是不是交替、片头是不是真的前置、原声是不是每段都有台词）
+
+2026-12-07 立标准：九模式从早期定稿后没被回头检查过，根因是从来没有
+「这个模式做得算不算合格」的定义。没有靶子，优化只能靠感觉。
+
+口径与 ``audit`` 一致：只报「哪条结构没守住 + 怎么改」，不给综合分。
+``hard`` = 结构不成立（该方案不该出）；``soft`` = 形态走样（可出，但需人看一眼）。
+
+已知边界：
+- 只判能从 ``PlanData`` + 可选 ``material`` 推出来的结构，不判「像不像真人聊」这类
+  需要听觉判断的事（那归盲测）。
+- 说话人相关判据要等 ``material.asr[].speaker`` 可靠才有意义，现在只在能判时判，
+  判不出来就跳过——不报「无法判定」这种噪音。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from dramaclip.engines.narration.casting import MaterialByEpisode
+from dramaclip.engines.narration.findings import Finding, ReviewReport
+from dramaclip.engines.narration.models import PlanData
+
+_LAYER = "structure"
+_INTRO_SLOT = "intro-1"
+_CTA_SLOT = "cta-1"
+# 连续几段同类音频算「没有交替」：两段是正常呼吸（如钩子 + 正片开场），
+# 三段同类才是结构走样。
+_ALTERNATION_RUN = 3
+
+
+def _fail(
+    rule_id: str,
+    severity: str,
+    message: str,
+    *,
+    location: str = "",
+    fix_hint: str = "",
+) -> Finding:
+    return Finding(
+        rule_id=rule_id,
+        layer=_LAYER,
+        severity=severity,
+        passed=False,
+        message=message,
+        location=location,
+        needs_human=severity == "soft",
+        fix_hint=fix_hint,
+    )
+
+
+def _audio_run(timeline: Sequence[object]) -> tuple[str, int] | None:
+    """最长连续同类音频：返回 (audio, 段数)，全空返回 None。"""
+    longest: tuple[str, int] | None = None
+    run_audio: str | None = None
+    run_len = 0
+    for segment in timeline:
+        audio = str(getattr(segment, "audio", "original"))
+        if audio == run_audio:
+            run_len += 1
+        else:
+            run_audio, run_len = audio, 1
+        if longest is None or run_len > longest[1]:
+            longest = (audio, run_len)
+    return longest
+
+
+# ---------------------------------------------------------------------------
+# 通用：任何模式都该成立的两条
+# ---------------------------------------------------------------------------
+
+
+def _common(plan: PlanData) -> list[Finding]:
+    found: list[Finding] = []
+    for index, segment in enumerate(plan.timeline):
+        if segment.end - segment.start <= 0:
+            found.append(
+                _fail(
+                    "MODE_NONPOSITIVE_DURATION",
+                    "hard",
+                    f"第 {index + 1} 段时长不为正（{segment.start}–{segment.end}）",
+                    location=f"timeline[{index}]",
+                    fix_hint="这一段渲染出来是 0 秒或倒放，重掷或检查取景边界",
+                )
+            )
+            break
+    same_episode: dict[str, float] = {}
+    for index, segment in enumerate(plan.timeline):
+        last = same_episode.get(segment.episode_id)
+        if last is not None and segment.start < last:
+            found.append(
+                _fail(
+                    "MODE_ORDER_INVERTED",
+                    "soft",
+                    f"第 {index + 1} 段在同集内回到更早的位置，时间轴会跳回",
+                    location=f"timeline[{index}]",
+                    fix_hint="多为选段后未按时间序重排；换角度重掷通常恢复",
+                )
+            )
+            break
+        same_episode[segment.episode_id] = segment.end
+    return found
+
+
+# ---------------------------------------------------------------------------
+# 按模式
+# ---------------------------------------------------------------------------
+
+
+def _audit_raw_clip(
+    plan: PlanData, material: MaterialByEpisode | None, _episodes: Sequence[str] | None
+) -> list[Finding]:
+    found: list[Finding] = []
+    if any(segment.audio != "original" for segment in plan.timeline):
+        found.append(
+            _fail(
+                "MODE_RAW_NOT_ORIGINAL",
+                "hard",
+                "原声直出出现了非原声段（旁白/压底），这个模式没有旁白槽位",
+                fix_hint="编排器应只产出 original 段；出现即取景/回填链路串了模式",
+            )
+        )
+    if material is not None:
+        silent: list[int] = []
+        for index, segment in enumerate(plan.timeline):
+            entry = material.get(segment.episode_id)
+            if entry is None:
+                continue  # 缺该集原料不误杀（与原声直出的哑段过滤同口径）
+            if not any(
+                seg.end > segment.start and seg.start < segment.end for seg in entry.asr
+            ):
+                silent.append(index)
+        if silent:
+            where = ", ".join(str(i + 1) for i in silent[:5])
+            found.append(
+                _fail(
+                    "MODE_RAW_DIALOGUE_GAP",
+                    "soft",
+                    f"{len(silent)} 段没有台词在场（第 {where} 段）",
+                    fix_hint="原声直出的卖点是原声台词，哑段混进来比少一段更伤；重掷可换开",
+                )
+            )
+    return found
+
+
+def _audit_intro(
+    plan: PlanData, _material: MaterialByEpisode | None, _episodes: Sequence[str] | None
+) -> list[Finding]:
+    found: list[Finding] = []
+    if not plan.timeline or plan.timeline[0].narration_id != _INTRO_SLOT:
+        found.append(
+            _fail(
+                "MODE_INTRO_SLOT_MISSING",
+                "hard",
+                "首段不是片头钩子槽位（intro-1），预告式的前置就没了",
+                location="timeline[0]",
+                fix_hint="首段必须挂 intro-1；被顶走说明排序或长度回填改写了首段",
+            )
+        )
+    if not any(segment.narration_id == _CTA_SLOT for segment in plan.timeline):
+        found.append(
+            _fail(
+                "MODE_INTRO_NO_CTA",
+                "hard",
+                "结尾没有 CTA 槽位",
+                fix_hint="编排器应补 cta-1 段",
+            )
+        )
+    return found
+
+
+def _audit_cross(
+    plan: PlanData, _material: MaterialByEpisode | None, _episodes: Sequence[str] | None
+) -> list[Finding]:
+    found: list[Finding] = []
+    run = _audio_run(plan.timeline)
+    if run is not None and run[1] >= _ALTERNATION_RUN:
+        found.append(
+            _fail(
+                "MODE_CROSS_NOT_ALTERNATING",
+                "soft",
+                f"连续 {run[1]} 段都是「{run[0]}」，交叉解说变成了整段同质",
+                fix_hint="多为原声窗被吞或桥段占位未铺；重掷可换开",
+            )
+        )
+    return found
+
+
+def _audit_full(
+    plan: PlanData, _material: MaterialByEpisode | None, _episodes: Sequence[str] | None
+) -> list[Finding]:
+    found: list[Finding] = []
+    if any(segment.audio == "original" for segment in plan.timeline):
+        found.append(
+            _fail(
+                "MODE_FULL_ORIGINAL_ISLAND",
+                "soft",
+                "全剧串讲出现了未被压底的原声段，节奏会突然中断",
+                fix_hint="全片解说应全程 ducked；孤立原声段多为槽位未配对",
+            )
+        )
+    return found
+
+
+def _audit_dialogue(
+    plan: PlanData, _material: MaterialByEpisode | None, episodes: Sequence[str] | None
+) -> list[Finding]:
+    if not episodes:
+        return []
+    allowed = set(episodes)
+    outside = [segment.episode_id for segment in plan.timeline if segment.episode_id not in allowed]
+    if outside:
+        return [
+            _fail(
+                "MODE_DIALOGUE_EPISODE_SHIFT",
+                "hard",
+                f"时间轴用了方案声明之外的 {len(set(outside))} 集素材，成片和文案的取材对不上",
+                fix_hint="剧本驱动的时间轴必须落在选中角度声明的集内；越界说明取材映射串了",
+            )
+        ]
+    return []
+
+
+def _audit_dual_host(
+    plan: PlanData, _material: MaterialByEpisode | None, _episodes: Sequence[str] | None
+) -> list[Finding]:
+    found: list[Finding] = []
+    # 2026-12-07 骨架重做后时间轴是「原声证据段 + 旁白段」交替：只有旁白段该被
+    # 压低，证据段必须全音量——按旧口径「全段 ducked」判，新骨架会被整条误报。
+    narrated = [segment for segment in plan.timeline if segment.narration_id]
+    if any(segment.audio != "ducked" for segment in narrated):
+        found.append(
+            _fail(
+                "MODE_DUAL_NOT_DUCKED",
+                "soft",
+                "对谈段不是压底混音，原声会被整段丢掉",
+                fix_hint="对谈要让人听到剧；旁白段 audio 应为 ducked",
+            )
+        )
+    if plan.timeline and not any(segment.audio == "original" for segment in plan.timeline):
+        found.append(
+            _fail(
+                "MODE_DUAL_NO_EVIDENCE",
+                "soft",
+                "全片没有一句原声：两个人在干聊，观众看不到剧里到底怎么了",
+                fix_hint="每个冲突峰前应有一句原声证据段（锚最强台词 span）",
+            )
+        )
+    voices = [text.voice for text in plan.narration_texts]
+    if len(set(voices)) < 2:
+        found.append(
+            _fail(
+                "MODE_DUAL_SINGLE_VOICE",
+                "hard",
+                "对谈只配到一个音色，两个人在聊不成立",
+                fix_hint="A/B 两个音色都必须落到槽位",
+            )
+        )
+    run = 0
+    longest = 0
+    for index, voice in enumerate(voices):
+        # 只查「同一音色连续出现」，不假定哪一个是 A：音色名归设置，不归审查。
+        if index > 0 and voice == voices[index - 1]:
+            run += 1
+        else:
+            run = 1
+        longest = max(longest, run)
+    if longest >= _ALTERNATION_RUN:
+        found.append(
+            _fail(
+                "MODE_DUAL_NOT_ALTERNATING",
+                "soft",
+                f"同一个音色连说 {longest} 段，对谈变成了独白",
+                fix_hint="槽位应 A/B 交替；连续同类多为段落数或排序被改",
+            )
+        )
+    return found
+
+
+def _audit_monologue(
+    plan: PlanData, _material: MaterialByEpisode | None, _episodes: Sequence[str] | None
+) -> list[Finding]:
+    voices = {text.voice for text in plan.narration_texts if text.voice}
+    if len(voices) > 1:
+        return [
+            _fail(
+                "MODE_MONO_MULTI_VOICE",
+                "hard",
+                f"内心独白出现了 {len(voices)} 个音色，一个人的 OS 不成立",
+                fix_hint="全片只应有一个音色",
+            )
+        ]
+    return []
+
+
+def _audit_long_story(
+    plan: PlanData, material: MaterialByEpisode | None, _episodes: Sequence[str] | None
+) -> list[Finding]:
+    """长剧情：连着放几集——一集接一集、每集有导语、正文是原声。"""
+    found: list[Finding] = []
+    if not plan.timeline:
+        return found
+
+    def label_of(episode_id: str) -> str:
+        entry = (material or {}).get(episode_id)
+        return f"第{entry.number}集" if entry is not None else episode_id[:8]
+
+    # 集块：同一个集只能有一段连续画面。回到前面用过的集 = 跳集，连播感立刻断。
+    blocks: list[tuple[str, list[object]]] = []
+    for segment in plan.timeline:
+        if blocks and blocks[-1][0] == segment.episode_id:
+            blocks[-1][1].append(segment)
+        else:
+            blocks.append((segment.episode_id, [segment]))
+    seen = [episode_id for episode_id, _segments in blocks]
+    if len(seen) != len(set(seen)):
+        repeated = next(ep for ep in seen if seen.count(ep) > 1)
+        found.append(
+            _fail(
+                "MODE_LONG_EPISODE_INTERLEAVED",
+                "hard",
+                f"时间轴回到了{label_of(repeated)}：连播变成了跳集",
+                fix_hint="长剧情每个集只能出现一段连续画面，集内按时间序推进",
+            )
+        )
+    if len(set(seen)) < 2:
+        found.append(
+            _fail(
+                "MODE_LONG_TOO_SHORT",
+                "soft",
+                "只连了一集：这条片和原声直出没有区别，撑不起「连着看」",
+                fix_hint="窗口至少连 2 集（默认 3 集）",
+            )
+        )
+
+    # 每个集块必须由导语开场：第二集开始观众不知道演到哪了，就会划走。
+    missing = [
+        label_of(episode_id)
+        for episode_id, segments in blocks
+        if not getattr(segments[0], "narration_id", None)
+        or str(getattr(segments[0], "audio", "")) != "ducked"
+    ]
+    if missing:
+        found.append(
+            _fail(
+                "MODE_LONG_INTRO_MISSING",
+                "hard",
+                f"{'、'.join(missing)} 没有导语开场，观众接不上上一集",
+                fix_hint="每个集块第一段应是压底导语段（ducked + narration_id）",
+            )
+        )
+
+    if not any(str(getattr(s, "audio", "")) == "original" for s in plan.timeline):
+        found.append(
+            _fail(
+                "MODE_LONG_NO_ORIGINAL",
+                "soft",
+                "全片没有原声段：长剧情靠的是剧里的戏，不是旁白讲戏",
+                fix_hint="正文应由各集冲突峰的原声段构成",
+            )
+        )
+    return found
+
+
+_CHECKERS = {
+    "raw_clip": _audit_raw_clip,
+    "intro_narration": _audit_intro,
+    "cross_narration": _audit_cross,
+    "full_narration": _audit_full,
+    "dialogue_narration": _audit_dialogue,
+    "dual_host_chat": _audit_dual_host,
+    "inner_monologue": _audit_monologue,
+    "long_story": _audit_long_story,
+}
+
+
+def audit_mode(
+    plan: PlanData,
+    *,
+    material: MaterialByEpisode | None = None,
+    episodes: Sequence[str] | None = None,
+) -> ReviewReport:
+    """按模式承诺的结构审查一条方案。
+
+    ``material``：逐集台词原料，给到才能判「这段有没有台词」「窗是否切在句中」；
+    ``episodes``：方案声明的取材集 id，给到才能判剧本驱动是否越界。
+    两者缺省时对应判据跳过——不报「无法判定」的噪音。
+    """
+    findings: list[Finding] = []
+    if not plan.timeline:
+        findings.append(
+            _fail(
+                "MODE_EMPTY_TIMELINE",
+                "hard",
+                "时间轴为空：这条方案渲染出来是 0 秒的片",
+                fix_hint="换角度重掷，或确认取材集有可用素材",
+            )
+        )
+        return ReviewReport(target="mode", findings=findings)
+    findings.extend(_common(plan))
+    checker = _CHECKERS.get(plan.mode)
+    if checker is not None:
+        findings.extend(checker(plan, material, episodes))
+    return ReviewReport(target="mode", findings=findings)
+
+
+def apply(plan: PlanData, *, material: MaterialByEpisode | None = None,
+          episodes: Sequence[str] | None = None) -> PlanData:
+    """审查并把未通过项写进 ``plan.defects``（落库与方案卡都读这里）。"""
+    rows = audit_mode(plan, material=material, episodes=episodes).defect_rows()
+    if not rows:
+        return plan
+    return plan.model_copy(update={"defects": [*plan.defects, *rows]})

@@ -33,7 +33,9 @@ _FALLBACK_ORDER = ["dialogue_narration", "cross_narration", "raw_clip"]
 #: 可供应模式（下线模式不进推荐面：进菜单=LLM 可选=出片页自动勾上=撞「模式暂未支持」，
 # 2026-11-12 真机实锤——已下线的高光混剪曾从全量标签表混进推荐并被缓存）。
 # 标签表已随完全清除同步瘦身，这层过滤是给「下次下线」与历史缓存兜底的。
-_OFFERABLE = {mode: label for mode, label in MODE_LABELS.items() if mode not in RETIRED_MODES}
+_OFFERABLE = {
+    mode: label for mode, label in MODE_LABELS.items() if mode not in RETIRED_MODES
+}
 _MENU = "\n".join(f"- {mode}: {label}" for mode, label in _OFFERABLE.items())
 _SYSTEM = (
     "你是短剧推广出片顾问。根据剧集的题材与高光信息，从模式菜单里挑出最"

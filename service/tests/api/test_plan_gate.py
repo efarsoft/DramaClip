@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -68,8 +69,84 @@ def test_list_plans_returns_block_reason_when_cta_missing(
     assert "收尾没有指向看全集" in rows[0]["block_reason"]
 
 
+def test_list_plans_carries_copy_defects_to_the_wire(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """文案审查结论必须随 list_plans 出到前端——方案卡「文案体检」的判据只能在服务端。
+
+    这条钉的是载荷形状：`defects` 是计划落库快照的独立一列（defects_json），
+    `_annotate_gate` 只把**门禁**第一条塞进 block_reason，与审查结论是两回事。
+    历史上前端读不到这一列，只好在前端重算一套，两套尺子迟早分叉。
+    """
+    project_id = str(projects_repo.create(memory_db, "体检剧", str(tmp_path))["id"])
+    defects = [
+        {
+            "target": "copy",
+            "rule_id": "COPY_CTA_NOT_STANDALONE",
+            "layer": "copy",
+            "severity": "hard",
+            "location": "b",
+            "message": "整条收尾只有一句，导看动作压在这截剧情后面：怎算看全集",
+            "fix_hint": "先在句号处断一次",
+            "needs_human": False,
+        }
+    ]
+    plans_repo.create(
+        memory_db,
+        project_id,
+        "full_narration",
+        ["ep1"],
+        _plan_without_cta().model_dump(),
+        status="ready",
+        defects_json=json.dumps(defects, ensure_ascii=False),
+    )
+    harness = _harness(memory_db)
+
+    rows = _rpc(harness, "narration.list_plans", {"project_id": project_id})
+
+    assert rows[0]["defects"] == defects
+
+
+def test_list_plans_computes_defects_for_old_rows_without_snapshot(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """旧库行（defects_json 为 NULL）也要有体检结论：服务端读时按同一份审查器补算。
+
+    用户截图里 32 条方案全显示「文案体检 32 条通过」，就是旧行没有快照、前端又不敢
+    自己判的结果。补算放在读侧，界面只需要渲染——判据始终只有 copy_audit 一份。
+    """
+    project_id = str(projects_repo.create(memory_db, "旧库剧", str(tmp_path))["id"])
+    # 收尾只有一句、导看动作粘在剧情后面，且这一句一口气念不完：
+    # copy_audit 必然报「导看不成句（硬）+ 单句太长（收尾零容忍）」
+    plan = PlanData(
+        mode="full_narration",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=3.0, audio="ducked", narration_id="a"
+            )
+        ],
+        narration_texts=[
+            NarrationText(
+                id="a",
+                text="他把门摔上就走了你都不知道她这些年是怎么熬过来的现在点左下角免费观看全集",
+            )
+        ],
+    )
+    plans_repo.create(
+        memory_db, project_id, "full_narration", ["ep1"], plan.model_dump(), status="ready"
+    )
+    harness = _harness(memory_db)
+
+    rows = _rpc(harness, "narration.list_plans", {"project_id": project_id})
+
+    rule_ids = {row["rule_id"] for row in rows[0]["defects"]}
+    assert "COPY_CTA_NOT_STANDALONE" in rule_ids
+    assert "COPY_SENTENCE_LENGTH" in rule_ids
+    assert all(row["target"] == "copy" for row in rows[0]["defects"])
+
+
 def _plan_of_mode(mode: str) -> PlanData:
-    timeline = [] if mode in ("raw_clip", "subtitle_flow") else [
+    timeline = [] if mode == "raw_clip" else [
         TimelineSegment(
             episode_id="ep1", start=0.0, end=3.0, audio="ducked", narration_id="a"
         )

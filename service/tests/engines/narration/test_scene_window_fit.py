@@ -1,15 +1,15 @@
-"""A3：段长跟随实际台词时长——金句流/交叉解说/超短三模式共用一个口径。
+"""A3：段长跟随实际台词时长——交叉解说/超短两模式共用一个口径。
 
 业主质量线：「听感与画面，需要考虑加一些过渡方案，不要硬切，看着很蛋疼」
 「时长服从故事」。固定 8s 段长的病：台词 2s 说完、画面还要空挂 6s 无信息。
 
-每条用例对应一个真实坏法：
+（字幕金句流 2026-12-07 完全下线，它那批"窗=场景自然边界"的用例随模式下线一并移除；
+口径仍由这些用例钉着：）
 
 - 无台词不收（收了没依据），且计划与固定 8s 时代**逐字节一致**（硬验收）；
 - 台词 span + 0.5s 呼吸尾垫收进 [2, 8]，且不超场景边界；
 - B9 节拍吸附必须排在收缩**之后**（先吸附再收缩 = 卡点失效）；
-- 三处模式同一台词 span 得同一窗长（口径只有一处真相）；
-- CTA 卡片段 / 旁白占位段不随台词收缩（它们的长度不归台词管）；
+- 两处模式同一台词 span 得同一窗长（口径只有一处真相）；
 - 收缩不给转化门禁新增缺陷。
 """
 
@@ -21,7 +21,6 @@ from dramaclip.engines.narration.casting import stamp
 from dramaclip.engines.narration.conversion import defects
 from dramaclip.engines.narration.models import StrategySpec
 from dramaclip.engines.narration.modes_w5 import build_cross, build_ultra_short
-from dramaclip.engines.narration.modes_w9 import build_subtitle_flow
 from dramaclip.engines.semantic.models import ConflictScore
 
 _STRATEGY = StrategySpec()
@@ -73,71 +72,6 @@ def test_fit_never_exceeds_the_scene() -> None:
     """场景本身短于台词 span → 取 min：窗口不得超出场景边界。"""
     assert casting.fit_scene_window(2.5, (0.0, 3.0)) == 2.5
     assert casting.fit_scene_window(1.5, (0.0, 1.0)) == 1.5  # 场景比下限还短也照实收
-
-
-# ---- 字幕金句流（modes_w9） -------------------------------------------------
-
-def test_subtitle_flow_window_follows_the_line() -> None:
-    plan = build_subtitle_flow(_one_scene(), _material([_line(0.5, 3.5)]), _STRATEGY)
-    body = plan.timeline[0]
-    # 台词 3s → 段长 3.5s（3s+尾垫）；窗口锚到台词（0.5-0.4 头垫起播）
-    # 窗长=场景自然边界（2026-10-27 业主实锤后金句流退出收缩公式），起点仍跟台词
-    assert (body.start, body.end) == (0.1, 12.0)
-    assert body.subtitle_text == "你给我滚出去！骗子！", "字幕仍是那句最强金句"
-
-
-def test_subtitle_flow_no_more_shrink_caps() -> None:
-    """金句流不再收缩：台词再长也只取场景自然边界，8s 上限与 2s 下限不复存在。"""
-    plan = build_subtitle_flow(
-        _one_scene(20.0), _material([_line(0.0, 10.0)]), _STRATEGY
-    )
-    assert (plan.timeline[0].start, plan.timeline[0].end) == (0.0, 20.0)
-
-
-def test_subtitle_flow_scene_without_dialogue_keeps_full_window() -> None:
-    """有台词的场景收、没台词的场景保持 8s：同一条时间轴上两种形态并存。"""
-    scenes = stamp(
-        [
-            (
-                1,
-                "ep1",
-                [
-                    ConflictScore(scene_index=0, start=0.0, end=12.0, score=90),
-                    ConflictScore(scene_index=1, start=20.0, end=32.0, score=80),
-                ],
-            )
-        ]
-    )
-    plan = build_subtitle_flow(scenes, _material([_line(0.5, 3.5)]), _STRATEGY)
-    body = plan.timeline[:-1]
-    # 金句流窗长=场景自然边界（2026-10-27 退出收缩公式），起点仍跟台词
-    assert [(s.start, s.end) for s in body] == [(0.1, 12.0), (20.0, 32.0)]
-
-
-def test_subtitle_flow_no_dialogue_keeps_scene_bounds() -> None:
-    """无台词场景：窗=场景自然边界（旧固定 8s 时代的 8.0/7.9 吸附随收缩公式一并退役）。"""
-    with_beat = build_subtitle_flow(_one_scene(), _material([], (7.9,)), _STRATEGY)
-    without_beat = build_subtitle_flow(_one_scene(), _material([]), _STRATEGY)
-    assert (with_beat.timeline[0].start, with_beat.timeline[0].end) == (0.0, 12.0)
-    assert (without_beat.timeline[0].start, without_beat.timeline[0].end) == (0.0, 12.0)
-    assert (with_beat.timeline[-1].start, with_beat.timeline[-1].end) == (9.0, 12.0)
-
-
-def test_subtitle_flow_beat_snap_only_within_tolerance() -> None:
-    """金句流退出收缩公式后：窗长=场景自然边界，B9 吸附只做容差内微调——
-    拍点 3.4 距场景 end 12.0 在容差外，end 保持场景边界不动。"""
-    plan = build_subtitle_flow(
-        _one_scene(), _material([_line(0.0, 3.0)], (3.4,)), _STRATEGY
-    )
-    assert (plan.timeline[0].start, plan.timeline[0].end) == (0.0, 12.0)
-
-
-def test_subtitle_flow_cta_card_is_untouched() -> None:
-    """CTA 定长卡不随台词收缩：仍是最后场景尾部 3s。"""
-    plan = build_subtitle_flow(_one_scene(), _material([_line(0.5, 3.5)]), _STRATEGY)
-    cta = plan.timeline[-1]
-    assert (cta.start, cta.end) == (9.0, 12.0)
-    assert cta.subtitle_text is not None and "全集" in cta.subtitle_text
 
 
 # ---- 交叉解说（modes_w5.build_cross） ---------------------------------------
@@ -200,22 +134,16 @@ def test_ultra_short_snap_happens_after_shrink() -> None:
     assert (cta.start, cta.end) == (3.4, 18.4)
 
 
-# ---- 三模式口径一致 ----------------------------------------------------------
+# ---- 两模式口径一致 ----------------------------------------------------------
 
-def test_cross_and_ultra_share_one_duration_rule_flow_is_scene_bounds() -> None:
-    """交叉原声拍与超短冲突窗仍共用台词收缩公式（治空挂）；金句流已于
-    2026-10-27 退出（窗=场景自然边界，业主实锤 2-4s 幻灯片快切）。"""
+def test_cross_and_ultra_share_one_duration_rule() -> None:
+    """同一场景 + 同一句台词：两模式的原声窗长必须相等（口径只有一处真相）。"""
     asr = [_line(0.5, 3.5)]
-    """同一场景 + 同一句台词：三个模式的原声窗长必须逐一相等（口径只有一处真相）。"""
-    asr = [_line(0.5, 3.5)]
-    flow = build_subtitle_flow(_one_scene(), _material(asr), _STRATEGY)
     cross = build_cross(_one_scene(), _STRATEGY, _material(asr))
     ultra = build_ultra_short(_one_scene(), _STRATEGY, _material(asr))
-    flow_len = flow.timeline[0].end - flow.timeline[0].start
     cross_len = cross.timeline[0].end - cross.timeline[0].start
     ultra_len = ultra.timeline[1].end - ultra.timeline[1].start
     assert cross_len == ultra_len == 3.5
-    assert flow_len == 11.9  # 金句流：场景 0-12s 全长 − 0.1s 头垫
 
 
 # ---- 转化门禁：收缩不得新增缺陷 ----------------------------------------------
@@ -229,11 +157,8 @@ def _defect_kinds(plan: object) -> list[str]:
 
 
 def test_shrink_adds_no_new_conversion_defects() -> None:
-    """金句流收缩后必须干净过门禁；w5 两模式规划期本就有占位缺陷
-    （旁白文案未成稿 / hook 段与冲突窗同起点重叠），收缩只许改秒数、不许加类别。"""
+    """w5 两模式收缩只许改秒数、不许加类别（规划期本就有占位缺陷）。"""
     asr = [_line(0.5, 3.5)]
-    flow = build_subtitle_flow(_one_scene(), _material(asr), _STRATEGY)
-    assert defects(flow) == []
 
     cross_shrunk = build_cross(_one_scene(), _STRATEGY, _material(asr))
     cross_baseline = build_cross(_one_scene(), _STRATEGY)

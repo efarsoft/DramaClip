@@ -90,3 +90,15 @@ def test_speaker_absent_keeps_bare_lines() -> None:
     assert "00:00-00:01 集1台词0" in prompt
     assert "[]" not in prompt and "[None]" not in prompt
 
+
+def test_episode_cast_terms_rendered_under_the_header() -> None:
+    """本集怎么喊人：进集标题下那一行，明说「只给叫法，谁是谁按台词判断」。"""
+    ep = _ep(1, 2)
+    ep["cast"] = ["大哥", "石头"]
+    prompt = scriptwriter.format_transcript_episodes([ep])
+    assert "本集怎么喊人：大哥、石头" in prompt
+    assert "谁是谁按台词判断" in prompt
+    # 没有叫法证据的集不占行
+    bare = scriptwriter.format_transcript_episodes([_ep(2, 2)])
+    assert "本集怎么喊人" not in bare
+

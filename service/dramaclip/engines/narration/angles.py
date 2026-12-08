@@ -51,7 +51,7 @@ _SYSTEM_PROMPT = (
     "【输出】\n"
     '只输出 JSON：{"angles": [{"name": "角度名", "reason": "为什么这条角度值得单出一条片",'
     ' "hook": "这条片的开场钩子首句", "arc": "母题id", "episode_numbers": [集号整数],'
-    ' "spine": {"protagonist": "主角名字+身份+和谁什么关系",'
+    ' "protagonist": "主角名字+身份+和谁什么关系",'
     ' "goal": "这一条里他具体要办成/保住什么", "counterpart": "谁挡他+两人关系",'
     ' "transaction": "谁给谁什么/多少/条件；没有就写没有",'
     ' "turn": "哪一刻身份或选择翻了", "cliffhanger": "结尾卡在哪个未决动作",'
@@ -67,7 +67,10 @@ _SYSTEM_PROMPT = (
     ' "owner": "此刻在谁手里", "target": "这件东西指向/压住谁；没有就写无",'
     ' "first_seen": "第几集、什么场合第一次出现",'
     ' "payoff": "第几集、什么场合最后兑现；没兑现写未兑现",'
-    ' "status": "埋下/被抢/亮出/被调包/已兑现"}]}}]}，不要其他文字。\n'
+    ' "status": "埋下/被抢/亮出/被调包/已兑现"}]}]}，不要其他文字。\n'
+    "上面 protagonist 到 cliffhanger、以及 cast/evidence/relationships/"
+    "evidence_props，都是「每条角度」的直接字段：角度对象里没有 spine 这一层。"
+    "要几条角度就写几个角度对象，对象之间用英文逗号隔开，每个对象自己一对 {} 收尾。\n"
     "【硬约束（解析器会校验）】\n"
     f"- 角度名互不相同，各不超过 {_MAX_NAME_CHARS} 字；\n"
     f"- reason 不超过 {_MAX_REASON_CHARS} 字，hook 不超过 {_MAX_HOOK_CHARS} 字；\n"
@@ -102,7 +105,7 @@ _SYSTEM_PROMPT = (
     "- 每条 hook 里有没有一个具体的身份、数字或事件？"
 )
 
-# 零文案模式（raw_clip/字幕金句流）专用：没有旁白槽位，母题/钩子/
+# 零文案模式（raw_clip）专用：没有旁白槽位，母题/钩子/
 # 句式规则无处落地——选题只干一件不可替代的事：挑跨集冲突链并命名（2026-10-20，
 # 业主否掉单集锚定：吸引力在跨集因果链）。提示词不付母题菜单与文案约束的成本。
 _REEL_SYSTEM_PROMPT = (
@@ -316,6 +319,37 @@ def _validate_assets(spine: StorySpine, transcript: str) -> None:
     _validate_relationships(spine)
     _validate_evidence_props(spine, transcript)
 
+_SPINE_FIELDS = (
+    "protagonist",
+    "goal",
+    "counterpart",
+    "transaction",
+    "turn",
+    "cliffhanger",
+    "cast",
+    "evidence",
+    "relationships",
+    "evidence_props",
+)
+
+
+def _hoist_spine(item: dict[str, Any]) -> dict[str, Any]:
+    """把平铺在角度上的 spine 字段收进 ``spine``。
+
+    模型按扁平 schema 输出（2026-12-08：五层嵌套时 deepseek-flash 每条角度都
+    少写一个 ``}``，``angles`` 数组提前闭合，任何 k 都必然解析失败）；旧 prompt、
+    旧 override 的嵌套写法原样放行，两种形状都收。
+    """
+    if isinstance(item.get("spine"), dict):
+        return item
+    spine = {field: item[field] for field in _SPINE_FIELDS if field in item}
+    if not spine:
+        return item
+    rest = {key: value for key, value in item.items() if key not in _SPINE_FIELDS}
+    rest["spine"] = spine
+    return rest
+
+
 def _sanitize(
     raw: Any,
     *,
@@ -339,6 +373,7 @@ def _sanitize(
     for item in items[:k]:
         if not isinstance(item, dict):
             raise ValueError("angles 里存在非对象项")
+        item = _hoist_spine(item)
         try:
             candidate = AngleBrief.model_validate(item)
         except ValidationError as exc:
@@ -510,7 +545,7 @@ def select_angles(
 ) -> list[AngleBrief]:
     """为一个模式选出 K 条互异角度；答不出互异就抛，不凑数。
 
-    ``zero_copy``（raw_clip/字幕金句流）：换零文案专用提示词——只挑
+    ``zero_copy``（raw_clip）：换零文案专用提示词——只挑
     跨集冲突链并命名，不付母题菜单/钩子/句式约束的成本（那些无处落地）；
     验收同步放宽 hook/arc（见 _sanitize）。``promo_task``（一剧三版）：
     只影响选题与结尾类型，不携带任何秒数目标。

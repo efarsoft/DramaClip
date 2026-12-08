@@ -32,6 +32,7 @@ it('坏方案在规划队列明确显示不可渲染，列表不炸', () => {
     error: '',
     run: vi.fn(),
     rerollOne: vi.fn(() => Promise.resolve()),
+    rerollMany: vi.fn(() => Promise.resolve()),
     cancel: vi.fn(),
   };
 

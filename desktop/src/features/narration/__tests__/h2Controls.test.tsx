@@ -27,6 +27,7 @@ const idleBatch: PlanBatch = {
   spec: null,
   run: vi.fn(resolved),
   rerollOne: vi.fn(resolved),
+  rerollMany: vi.fn(resolved),
   cancel: vi.fn(resolved),
 };
 

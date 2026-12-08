@@ -59,6 +59,7 @@ const idleBatch = {
   spec: null,
   run: vi.fn(),
   rerollOne: vi.fn(() => Promise.resolve()),
+  rerollMany: vi.fn(() => Promise.resolve()),
   cancel: vi.fn(),
 };
 

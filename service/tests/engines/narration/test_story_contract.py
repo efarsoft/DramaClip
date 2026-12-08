@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 from dramaclip.engines.narration.models import NarrationText, PlanData, StorySpine
-from dramaclip.engines.narration.story_contract import bind_contract, roles_for
+from dramaclip.engines.narration.story_contract import (
+    CTA_SENTENCE,
+    ROLE_BRIEFS,
+    bind_contract,
+    closing_brief,
+    roles_for,
+)
 
 
 def _spine() -> StorySpine:

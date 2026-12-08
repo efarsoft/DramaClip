@@ -9,11 +9,74 @@ script 审查（review_script）是两个独立目标——前者审「逐槽填
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from dramaclip.engines.narration.audit import _METANARRATIVE_RE, _SPEAKER_LABEL_RE
+from dramaclip.engines.narration.conversion import cta_missing
 from dramaclip.engines.narration.findings import Finding, ReviewReport
+from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration.numerals import to_chinese_numerals
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS as _RULES
+
+#: 一口气念得完的上限（字）。桌面前端不再自带一份，只渲染本模块的结论。
+#: 只用于**收尾槽**（CTA 必须一口气说完）；其余槽的长句不再判缺陷，见
+#: `_readability_findings` 的说明。
+LONG_SENTENCE_CHARS = 25
+
+#: 收尾末句允许的指令开头。与离线基线 score_packet 的 ACTION_TAIL 同表，
+#: 再加提示词里给的第二套写法（立即观看全集）——两边不许各自长出新词。
+_CTA_INSTRUCTION = (
+    "点击左下角", "点左下角", "左下角进", "点进去", "点击下方", "左下角看",
+    "点击观看", "点击看全集", "立即观看全集", "立即看全集", "马上看全集",
+)
+
+_SENTENCE_SPLIT = re.compile(r"[。！？!?；;\n]+")
+
+#: 末句前的标点（拆句后残留的逗号/破折号），只剥开头。
+_LEAD_PUNCT = re.compile(r"^[，,、—\- ]+")
+
+#: 中文化之后仍然残留的数字/符号——这类字符进 TTS 必读错，且不是「故意保留」。
+_NUMERAL_RESIDUE = re.compile(r"[0-9０-９%％~～]")
+
+
+def _sentences(text: str) -> list[str]:
+    return [part.strip() for part in _SENTENCE_SPLIT.split(text) if part.strip()]
+
+
+def _closing_id(slots: list[dict[str, Any]]) -> str | None:
+    """收尾槽 = 编排器给的最后一个槽（时间轴末段旁白，门禁同一定义）。"""
+    return slots[-1].get("id") if slots else None
+
+
+
+def review_plan_copy(plan: PlanData) -> list[dict[str, Any]]:
+    """一条方案的文案体检结论（落库形状）。
+
+    **唯一出口**：写方案时（copywriter._attach_copy_defects）与读旧方案时
+    （api.narration._annotate_gate 补算）都走这里。桌面前端不再自带一份判据——
+    以前前端 copyCheck.ts 里还抄了一套 25 字/CTA 词表，两边靠注释口头对齐，
+    改了一边另一边就是错的尺子；现在界面只渲染这里的结论。
+    """
+    times = {seg.narration_id: seg for seg in plan.timeline if seg.narration_id}
+    slots: list[dict[str, Any]] = []
+    for text in plan.narration_texts:
+        seg = times.get(text.id)
+        slots.append(
+            {
+                "id": text.id,
+                "task": text.brief,
+                "start": seg.start if seg else 0.0,
+                "end": seg.end if seg else 0.0,
+                "lines": [],
+            }
+        )
+    report = review_copy(
+        [{"id": text.id, "text": text.text} for text in plan.narration_texts],
+        slots,
+        mode=plan.mode,
+    )
+    return report.defect_rows()
 
 
 def review_copy(
@@ -78,5 +141,114 @@ def review_copy(
         needs_human=True,
     ))
 
-    return ReviewReport(target="copy", findings=findings,
-                        meta={"mode": mode, "n_lines": len(lines)})
+    findings.extend(_readability_findings(lines, slots, mode))
+    findings.extend(_closing_sentence_findings(lines, slots, mode))
+
+    # 每槽最长句只作观测（不进缺陷）：字数不是质量标准，但出了「某一句特别长」
+    # 时运维/调试要能看见是哪一个 —— 只放 meta，前端只渲染 defect_rows，不显示。
+    longest = {
+        str(line.get("id", "")): max(
+            (len(s) for s in _sentences(line.get("text", "") or "")), default=0
+        )
+        for line in lines
+    }
+    return ReviewReport(
+        target="copy",
+        findings=findings,
+        meta={"mode": mode, "n_lines": len(lines), "longest_sentence": longest},
+    )
+
+
+def _readability_findings(
+    lines: list[dict[str, Any]], slots: list[dict[str, Any]], mode: str
+) -> list[Finding]:
+    """念出来会不会别扭：**收尾槽**一口气念不完 + 数字写法（中文化后的残留）。
+
+    这条规则只拦收尾那一句（2026-12-08 业主裁决「字数不是太重要，语义和层次
+    更重要」）：CTA 必须在最后几秒一口气说完，念不完就是废句，硬拦成立。
+    其余槽的长句属于措辞节奏，只记进报告 meta 供观测，不再当缺陷——此前它们
+    会挂一条 soft，还会因为 location 里并进收尾槽而被整体判成 hard，等于用
+    一个边缘指标替整篇文案背锅。
+
+    行总长仍不设上限（长文案能否落下由 TTS 实测与布局决定）。
+    """
+    closing = _closing_id(slots)
+    long_ids: list[str] = []
+    residue_ids: list[str] = []
+    for line in lines:
+        line_id = str(line.get("id", ""))
+        text = line.get("text", "") or ""
+        if line_id == closing and any(
+            len(s) > LONG_SENTENCE_CHARS for s in _sentences(text)
+        ):
+            long_ids.append(line_id)
+        if _NUMERAL_RESIDUE.search(to_chinese_numerals(text)):
+            residue_ids.append(line_id)
+    findings = [
+        Finding(
+            "COPY_SENTENCE_LENGTH", "copy", "hard", not long_ids,
+            "收尾末句一口气念得完" if not long_ids
+            else f"收尾末句一口气念不完（超 {LONG_SENTENCE_CHARS} 字）：{long_ids}",
+            location=";".join(long_ids) if long_ids else "",
+            prompt_quote=_RULES["cta_three_part"],
+            fix_hint=(
+                f"把收尾末句在自然停顿处拆成两句，让导看动作单独成句、"
+                f"每句不超过 {LONG_SENTENCE_CHARS} 字"
+            ) if long_ids else "",
+        ),
+        Finding(
+            "COPY_NUMERALS_RESIDUE", "copy", "hard",
+            not residue_ids,
+            "数字已全中文读法" if not residue_ids
+            else f"数字写法中文化后仍有残留的槽位：{residue_ids}（配音会读错）",
+            location=";".join(residue_ids) if residue_ids else "",
+            prompt_quote=_RULES["numerals_cn"],
+        ),
+    ]
+    return findings
+
+
+def _closing_sentence_findings(
+    lines: list[dict[str, Any]], slots: list[dict[str, Any]], mode: str
+) -> list[Finding]:
+    """导看动作必须单独成句：收尾最后一句要是指令句，不是剧情句。
+
+    抽检 50 条里 CTA 不成句 44 条（88%），病根是「半句剧情 + 行动引导」连读——
+    实锤「撂话别办，温手珠账怎算看全集」：整条收尾只有一句，动作被压在一截
+    剧情后面，读起来「怎算看全集」根本不成句。
+
+    判法（与离线基线 score_packet 的 ③ 同轴，不许两套尺子）：
+    - 整条收尾只有一句、且不是指令开头 → 硬拦（挤成一句就是病句）；
+    - 收尾断成了多句、但末句不是指令开头 → 软提示（看得懂，只是不像人在劝）。
+
+    未带导看动作的收尾不在这里报——那是门禁 conversion.cta_missing 的活。
+    """
+    closing = _closing_id(slots)
+    if closing is None or mode == "raw_clip":
+        return []
+    text = next(
+        (line.get("text", "") or "" for line in lines if str(line.get("id")) == closing), ""
+    )
+    if not text.strip() or cta_missing(text):
+        return []
+    sentences = _sentences(text)
+    last = _LEAD_PUNCT.sub("", sentences[-1])
+    standalone = last.startswith(_CTA_INSTRUCTION)
+    glued = not standalone and len(sentences) == 1
+    return [Finding(
+        "COPY_CTA_NOT_STANDALONE", "copy", "hard" if glued else "soft", standalone,
+        "导看动作单独成句" if standalone
+        else (
+            f"整条收尾只有一句，导看动作压在这截剧情后面：{last}"
+            if glued
+            else f"收尾末句不是指令句（{last}），动作被放到剧情后面"
+        ),
+        location=closing if not standalone else "",
+        prompt_quote=_RULES["cta_three_part"],
+        needs_human=not glued,
+        fix_hint=(
+            "先在句号处断一次，让剧情落一句；导看动作另起一句、以"
+            "「点击左下角，免费观看全集」或「立即观看全集」开头"
+        ) if not standalone else "",
+    )]
+

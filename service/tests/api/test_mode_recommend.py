@@ -231,6 +231,7 @@ def test_retired_mode_is_off_the_menu_and_never_recommended(
     system = fake_llm.instances[0].last_system
     assert "highlight_cut" not in system and "高光混剪" not in system, "菜单里不该有退役模式"
     assert "纯原片剪辑" in system, "可供应模式要在菜单里"
+    assert "字幕金句流" not in system, "已下线模式（2026-12-07）不该进菜单"
     modes = [m["mode"] for m in result["modes"]]
     assert "highlight_cut" not in modes
     assert modes[0] == "dialogue_narration"

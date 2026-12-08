@@ -10,7 +10,7 @@ import { CardActionButton } from '../../components/CardActionButton';
 import { copyRowsOf } from './copyRows';
 import { modeLabel } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
-import { planCardView, type PlanCardView } from './planCards';
+import { planCardView, copyFindingLabel, type PlanCardView } from './planCards';
 import { narrationTextsOf, timelineOf } from './planDataSafe';
 
 /** 成片时长预估（秒）：有旁白按 字数/4.2（与服务端 estimate_duration 同一口径，
@@ -119,14 +119,40 @@ export function PlanCard({
             {card.gate}
           </span>
         )}
+        <CopyCheckLine card={card} />
         <CardFooter card={card} plan={plan} materialsLabel={materialsLabel} />
       </div>
     </Card>
   );
 }
 
-/** 卡头：角度标签 + 模式名 + 推荐/已选/不可出片徽章。 */
-function CardHeader({
+/** 文案体检一行：只渲染服务端结论（copy_audit.review_plan_copy 的 defects）。
+ *  前端不再自带判据——旧库行由服务端读时补算，界面不猜。 */
+function CopyCheckLine({ card }: { card: PlanCardView }): ReactElement {
+  if (card.copyFindings.length > 0) {
+    const labels = card.copyFindings.slice(0, 2).map(copyFindingLabel);
+    const rest = card.copyFindings.length - labels.length;
+    const detail = card.copyFindings
+      .map((f) => `${copyFindingLabel(f)}：${f.message}${f.fix !== '' ? `｜改法：${f.fix}` : ''}`)
+      .join('\n');
+    return (
+      <span
+        style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}
+        title={`文案体检（服务端审查）：\n${detail}`}
+      >
+        文案体检 · {labels.join(' · ')}
+        {rest > 0 ? ` · 另 ${String(rest)} 处` : ''}
+      </span>
+    );
+  }
+  return (
+    <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.textSecondary)}>
+      文案体检通过
+    </span>
+  );
+}
+
+/** 卡头：角度标签 + 模式名 + 推荐/已选/不可出片徽章。 */function CardHeader({
   card,
   recommended,
   checked,

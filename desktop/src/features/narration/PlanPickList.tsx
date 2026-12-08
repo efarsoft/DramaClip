@@ -7,7 +7,7 @@ import type { NarrationPlan } from '@dramaclip/protocol';
 import { modeLabel } from '../../components/modeMeta';
 import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
-import { recommendedIds } from './planCards';
+import { recommendedIds, copyVerdict } from './planCards';
 import { PlanCard } from './PlanCard';
 import { coverageOf, estimateDisk, type Coverage } from './produceView';
 import type { ExportQueue } from './useExportQueue';
@@ -53,6 +53,9 @@ export function PlanPickList({
 
   const coverage = coverageOf(plans, episodeCount);
   const disk = estimateDisk(picked.length, avgBytes);
+  // 选中的这几条里有几条念不通：卡面各写一行太散，出片前要一个合计（U4）
+  const pickedPlans = plans.filter((plan) => picked.includes(plan.id));
+  const dirtyPlans = pickedPlans.filter((plan) => copyVerdict(plan) === 'issue');
   return (
     <PageSection
       title="挑方案，去出片"
@@ -77,6 +80,11 @@ export function PlanPickList({
       <ProduceBar
         count={picked.length}
         total={plans.length}
+        dirtyCount={dirtyPlans.length}
+        planning={batch.planning}
+        onRerollDirty={() => {
+          void batch.rerollMany(dirtyPlans);
+        }}
         submitting={queue.submitting}
         diskGb={disk.diskGb}
         diskSource={disk.source}
@@ -122,6 +130,9 @@ function CoverageChip({ coverage }: { coverage: Coverage }): React.ReactElement 
 function ProduceBar({
   count,
   total,
+  dirtyCount,
+  planning,
+  onRerollDirty,
   submitting,
   diskGb,
   diskSource,
@@ -131,6 +142,10 @@ function ProduceBar({
 }: {
   count: number;
   total: number;
+  /** 选中的方案里文案体检不过的条数（聚合行 + 只重掷入口）。 */
+  dirtyCount: number;
+  planning: boolean;
+  onRerollDirty: () => void;
   submitting: boolean;
   diskGb: string | null;
   diskSource: string;
@@ -138,6 +153,7 @@ function ProduceBar({
   error: string;
   onProduce: () => void;
 }) {
+  const clean = count - dirtyCount;
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', marginTop: tokens.spaceLg, gap: tokens.spaceMd, flexWrap: 'wrap' }}>
@@ -148,6 +164,18 @@ function ProduceBar({
           <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.colorWarning }}>
             先勾选至少一条方案
           </span>
+        )}
+        {count > 0 && (
+          <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: dirtyCount > 0 ? tokens.colorWarning : tokens.textSecondary }}>
+            {dirtyCount > 0
+              ? `文案体检 ${String(clean)} 条通过 · ${String(dirtyCount)} 条要改`
+              : `文案体检 ${String(clean)} 条通过`}
+          </span>
+        )}
+        {dirtyCount > 0 && (
+          <Button size="small" loading={planning} onClick={onRerollDirty}>
+            只重掷这 {String(dirtyCount)} 条
+          </Button>
         )}
         <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
           成本预估

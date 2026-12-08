@@ -57,7 +57,7 @@ describe('buildTodos', () => {
   it('未配编剧模型是 error 级', () => {
     const items = buildTodos(base({ llmConfigured: false }));
     expect(items[0]?.severity).toBe('error');
-    expect(items[0]?.text).toContain('七个解说模式');
+    expect(items[0]?.text).toContain('八个要文案的模式');
   });
 
   it('analysis 失败 → 跳分析页', () => {

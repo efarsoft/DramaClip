@@ -46,17 +46,19 @@ def test_cross_slots_carry_narrative_roles() -> None:
     assert all(role for role in roles), roles
     first, ending = plan.narration_texts[0], plan.narration_texts[-1]
     assert "先说清谁是主角" in first.brief
-    assert "三段式" in ending.brief, "收尾仍用原 CTA 契约，不叠同义职责"
+    assert "收尾写两句" in ending.brief, "收尾用两句制契约，不叠同义职责"
 
 
-def test_cross_ending_brief_requires_three_part_cta() -> None:
-    """7.4：收尾槽 brief 升级三段式——锚点词+新缺口/损失+免费口径行动引导。
+def test_cross_ending_brief_requires_two_sentences() -> None:
+    """收尾槽 brief 改为两句制：倒置动作一句，导看动作单独一句。
 
-    实锤（7.4）：cross-6「新娘账怎么算，点进去看全集」缺免费口径与锚点词。
+    实锤：三段式挤进一个槽，模型连成「撂话别办，温手珠账怎算看全集」这种
+    不成句的压缩句（抽检包 CTA 不成句 44/50）。
     """
     plan = build_cross(stamp([(1, "ep1", _scenes())]), _STRATEGY)
     ending = [t for t in plan.narration_texts if t.id == "cross-6"][0]
-    assert "三段式" in ending.brief
+    assert "收尾写两句" in ending.brief
+    assert "句号断开" in ending.brief, "两句必须显式要求断开，否则模型仍会连读"
     assert "点击左下角" in ending.brief and "免费观看全集" in ending.brief
     assert "锚点词" in ending.brief
     mid = [t for t in plan.narration_texts if t.id == "cross-1"][0]
@@ -238,8 +240,13 @@ def test_build_plan_threads_material_into_ultra_short() -> None:
     assert (cta.start, cta.end) == (147.9, 162.9), "CTA 段不吸附"
 
 
-def test_cross_bridge_slots_carry_duration_hint_without_char_cap() -> None:
-    """桥段只带画面空隙时长提示，不设字数目标或硬闸；小空隙也能正常出槽。"""
+def test_cross_bridge_slots_point_at_audio_driven_scene_picking() -> None:
+    """桥段只说明「画面按实测时长挑」，不给空隙秒数、不设字数目标。
+
+    2026-12-08 业主裁决：不限制字数，依据实际音频时长挑选画面。写「空隙约 X 秒」
+    等于给模型一个心理上限，它会删事实、拆句来凑；而画面对齐由 TTS 后的
+    layout_after_tts 扩窗完成，不该在写作期就用秒数反向压文案。
+    """
     tight = stamp(
         [(1, "ep1", [
             ConflictScore(scene_index=0, start=0.0, end=8.0, score=90),
@@ -251,8 +258,9 @@ def test_cross_bridge_slots_carry_duration_hint_without_char_cap() -> None:
     bridges = [t for t in plan.narration_texts if t.id.startswith("cross-")]
     assert len(bridges) == 3
     for bridge in bridges[:-1]:
-        assert "画面空隙约" in bridge.brief
-        assert "TTS 实测时长" in bridge.brief
+        assert "画面按配音实测时长挑选" in bridge.brief
+        assert "画面空隙约" not in bridge.brief
+        assert "秒" not in bridge.brief
         assert "目标 ≤" not in bridge.brief
         assert "字" not in bridge.brief
 

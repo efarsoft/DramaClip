@@ -59,9 +59,13 @@ def generate(
 
     `min_timeout_s` 是下限：界面设的 `llm.timeout_s` 只能把它抬高。
 
-    零文案模式（纯原片剪辑/金句流）没有 narration_texts：内容依据退到时间轴
-    金句字幕（金句流）与 project_brief（剧名/角度，api 层组装）——标题规则
-    与解说链完全一致，只换内容依据。两头都空仍然抛（此前行为）。
+    零文案模式（纯原片剪辑）没有 narration_texts：内容依据退到 project_brief
+    （剧名/角度，api 层组装）与选中窗口的实际台词摘录——标题规则与解说链完全
+    一致，只换内容依据。两头都空仍然抛（此前行为）。
+
+    （2026-12-07 字幕金句流下线时，一并删掉了「退到时间轴金句字幕」那条分支：
+    供应模式里再没有"无旁白、只有字幕"的方案，留着它只会把原片剪辑的标题
+    往"金句合集"上引。）
 
     `visual_hooks`：VL 高 watch_score 帧的画面描述（api 层从 visual_track 收集），
     标题生成注入画面亮点——标题可以具体到画面（"她把婚书扔进火里的那一刻"），
@@ -73,15 +77,10 @@ def generate(
     """
     client = client_for(settings, min_timeout_s=min_timeout_s, site="候选标题")
     texts = [str(t.get("text", "")) for t in plan_data.get("narration_texts", []) if t.get("text")]
-    # 零文案模式（纯原片剪辑/金句流）没有 narration_texts：内容依据退到时间轴
-    # 金句字幕（金句流）与 project_brief（剧名/角度，api 层组装）——标题规则
-    # （不剧透/不违禁/≤20 字）与解说链完全一致，只换内容依据。
-    golden = [
-        str(segment.get("subtitle_text", "")).strip()
-        for segment in plan_data.get("timeline", [])
-        if str(segment.get("subtitle_text") or "").strip()
-    ]
-    if not texts and not golden and not project_brief:
+    # 零文案模式（纯原片剪辑）没有 narration_texts：内容依据退到 project_brief
+    # （剧名/角度，api 层组装）与下面的窗口实据——标题规则（不剧透/不违禁/≤20 字）
+    # 与解说链完全一致，只换内容依据。
+    if not texts and not project_brief and not window_excerpts:
         raise ValueError("该方案没有解说文案，无需生成标题")
     visual_block = ""
     if visual_hooks:
@@ -92,14 +91,6 @@ def generate(
     system = llm_prompts.system_override(settings, "prompt.titles_system") or _SYSTEM_PROMPT
     if texts:
         user = "解说文案：\n" + "\n".join(texts) + visual_block
-    elif golden:
-        user = (
-            "这是一条**原声金句合集**推广视频（无解说，画面配原声台词字幕）。"
-            "标题与发布文案从这些金句的冲突与情绪出发，"
-            "忠于台词呈现的剧情，禁止编造台词之外的情节。\n金句台词：\n"
-            + "\n".join(f"- {line}" for line in golden[:12])
-            + visual_block
-        )
     elif window_excerpts:
         # 零文案·窗口实据分支（v0.2.5 7.1）：标题承诺的爆点必须真的在窗口里
         user = (

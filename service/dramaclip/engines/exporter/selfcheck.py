@@ -49,7 +49,6 @@ _FREEZE_DURATION_RE = re.compile(r"freeze_duration:\s*(\d+(?:\.\d+)?)")
 # 光有音轨不够，那可能是纯原声顶替了解说。
 EXPECT_NARRATION: dict[str, str] = {
     "raw_clip": "none",
-    "subtitle_flow": "none",
     "intro_narration": "one",
     "cross_narration": "many",
     "ultra_short_hook": "many",
@@ -57,6 +56,8 @@ EXPECT_NARRATION: dict[str, str] = {
     "full_narration": "many",
     "dual_host_chat": "many",
     "inner_monologue": "many",
+    # 长剧情每集一句导语，3 集就是 3 段：按 one 判会让「导语只出了一条」漏过自检
+    "long_story": "many",
 }
 _NARRATION_FLOOR = {"one": 1, "many": 2}
 # 台词保护区外扩的逐段合法余量：safe_times 避字外移 + 尾垫，单段 ≤0.45s

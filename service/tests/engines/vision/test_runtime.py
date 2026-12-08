@@ -94,6 +94,53 @@ def test_open_session_gates(tmp_path) -> None:
     assert session is not None and session.model_id == "qwen3-vl-4b"
 
 
+def test_diagnose_missing_names_the_missing_piece(tmp_path) -> None:
+    """会话建不起来时必须说清缺哪一件——静默正是 44 集 frames 全空的成因。"""
+    models = tmp_path / "models"
+    model_dir = models / "vl" / "qwen3-vl-4b"
+    model_dir.mkdir(parents=True)
+    (model_dir / "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf").write_bytes(b"x")
+    settings = {"vision.model": "qwen3-vl-4b"}
+
+    exe = tmp_path / "tools" / "llama.cpp" / "llama-server.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+
+    # 运行时齐、编码器齐，只缺主模型
+    why = runtime.diagnose_missing(tmp_path, models, settings)
+    assert "没有主模型" in why
+    assert "推理运行时" not in why, "只报真正缺的那件，别把齐全的也列进去"
+
+    (model_dir / "Qwen3VL-4B-Instruct-Q4_K_M.gguf").write_bytes(b"x")
+
+    # 模型齐了、运行时缺——正是开发态 data/ 的真实情形
+    exe.unlink()
+    why = runtime.diagnose_missing(tmp_path, models, settings)
+    assert "推理运行时" in why and "llama-server.exe" in why
+    assert "开发态" in why, "必须点出 dev/prod 两个数据目录不共享，否则用户只会去重装模型"
+
+    exe.write_bytes(b"MZ")
+    assert runtime.diagnose_missing(tmp_path, models, settings) == ""
+
+    # 没开视觉档：不诊断（调用方据 enabled() 决定要不要报）
+    assert runtime.diagnose_missing(tmp_path, models, {}) == ""
+
+
+def test_diagnose_missing_lists_blank_cloud_keys() -> None:
+    settings = {
+        "vision.cloud": "1",
+        "vision.cloud_base_url": "https://x",
+        "vision.cloud_model": "q",
+    }
+    why = runtime.diagnose_missing(Path("."), Path("."), settings)
+    assert "vision.cloud_api_key" in why
+    assert runtime.diagnose_missing(
+        Path("."), Path("."),
+        {"vision.cloud": "1", "vision.cloud_base_url": "https://x",
+         "vision.cloud_api_key": "k", "vision.cloud_model": "q"},
+    ) == ""
+
+
 class _FakeResp:
     """urlopen 返回体：/health 只看 status，chat 走 json.load(→read)。"""
 

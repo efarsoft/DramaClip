@@ -43,14 +43,21 @@ _MODE_SPECS: tuple[ModeSpec, ...] = (
     ModeSpec("ultra_short_hook", tts=True, script_driven=False),
     ModeSpec("dialogue_narration", tts=True, script_driven=True),
     ModeSpec("full_narration", tts=True, script_driven=False),
-    ModeSpec("subtitle_flow", tts=False, script_driven=False),
+    # 字幕金句流（subtitle_flow）2026-12-07 业主裁决完全下线：它与纯原片剪辑的
+    # 全部差别只是「字幕换成金句」，该能力归字幕预设（karaoke-pop 等 climax 档），
+    # 撑不起一个模式。编排器 modes_w9、PlanMode 枚举值、自检期望一并删除，
+    # 存量方案行由 migrations/033 删除，历史推荐缓存由 mode_recommend 读时净化。
     ModeSpec("dual_host_chat", tts=True, script_driven=False),
     ModeSpec("inner_monologue", tts=True, script_driven=False),
+    # 2026-12-07 补位：九模式里唯一缺的转化型素材（涨粉/停留都有，转化没有）。
+    # 确定性编排（连续集窗口），不跑选题模型——K 条由 _binge_variants 按窗口切。
+    ModeSpec("long_story", tts=True, script_driven=False),
 )
 
 SUPPORTED_MODES = tuple(spec.name for spec in _MODE_SPECS)
 
 # 与 TTS 合成并行的两组：剧情解说已由 LLM 剧本驱动，每段都要配音，不再属"无 TTS"。
+# 2026-12-07 字幕金句流下线后，这一组只剩纯原片剪辑一个（它是唯一真正零 LLM 的）。
 _NO_TTS_MODES = frozenset(spec.name for spec in _MODE_SPECS if not spec.tts)
 # 零文案模式（=_NO_TTS_MODES）：没有旁白槽位，母题/钩子/句式约束无处落地——
 # 选题换零文案专用提示词（只挑跨集冲突链并命名，_REEL_SYSTEM_PROMPT），失败回落

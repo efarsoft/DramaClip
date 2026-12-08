@@ -31,9 +31,90 @@ def test_review_copy_good_passes() -> None:
 
 
 def test_review_copy_allows_long_lines() -> None:
-    """字数不是硬违反：长文案能否落下由 TTS 实测时长与布局决定。"""
+    """行总长仍不设上限：长文案能否落下由 TTS 实测时长与布局决定。
+
+    限的是一句的长度——同一段拆成多句短句即可，字数多不是问题。
+    """
+    long_line = "她当众撕了婚书。顾家没有一个人敢拦。他把协议捡起来又放下。" * 3
     report = review_copy(
-        [{"id": "a", "text": "字" * 200}], [{"id": "a"}], mode="full_narration"
+        [{"id": "a", "text": long_line}], [{"id": "a"}], mode="full_narration"
     )
     assert report.passed
     assert all(f.rule_id != "COPY_LINE_CAP" for f in report.findings)
+
+
+def test_review_copy_flags_sentence_that_cannot_be_spoken_in_one_breath() -> None:
+    """只有收尾槽的长句算缺陷；其余槽的长句只记 meta（字数不是质量标准）。"""
+    slots = [{"id": "s1", "task": "开场"}, {"id": "s2", "task": "收尾"}]
+    one_long = "她当着全家人的面把那份写了三年的离婚协议撕得粉碎" * 2 + "。"
+    ok = review_copy(
+        [{"id": "s1", "text": one_long + "顾家没人敢拦。"}, {"id": "s2", "text": "点击左下角看全集。"}],
+        slots,
+    )
+    hit = next(f for f in ok.findings if f.rule_id == "COPY_SENTENCE_LENGTH")
+    assert hit.passed, "非收尾槽的长句不是缺陷"
+
+    # 非收尾槽句句都长：仍然不报缺陷，但 meta 里要看得见最长句
+    two_long = one_long + one_long
+    report = review_copy(
+        [{"id": "s1", "text": two_long}, {"id": "s2", "text": "点击左下角看全集。"}],
+        slots,
+    )
+    hit = next(f for f in report.findings if f.rule_id == "COPY_SENTENCE_LENGTH")
+    assert hit.passed, "语义与层次才是主线，字数不再挡交付"
+    assert report.meta["longest_sentence"]["s1"] > 25
+
+    # 同一句放到收尾槽：硬拦
+    report = review_copy(
+        [{"id": "s1", "text": "她把协议撕了。"}, {"id": "s2", "text": one_long}],
+        slots,
+    )
+    hit = next(f for f in report.findings if f.rule_id == "COPY_SENTENCE_LENGTH")
+    assert not hit.passed and hit.severity == "hard"
+    assert hit.fix_hint
+
+
+def test_review_copy_flags_numerals_that_survive_chinese_conversion() -> None:
+    """中文读法过关；中文化后仍残留的符号=配音必读错，硬拦。"""
+    ok = review_copy(
+        [{"id": "a", "text": "两千斤的锅，八年，四十七块，百分之三十的股份。"}], [{"id": "a"}]
+    )
+    assert all(
+        f.passed for f in ok.findings if f.rule_id == "COPY_NUMERALS_RESIDUE"
+    )
+    bad = review_copy(
+        [{"id": "a", "text": "两千到三千~，你猜她拿了多少。"}], [{"id": "a"}]
+    )
+    hit = next(f for f in bad.findings if f.rule_id == "COPY_NUMERALS_RESIDUE")
+    assert not hit.passed and hit.severity == "hard"
+
+
+def test_review_copy_flags_cta_glued_to_plot_sentence() -> None:
+    """导看动作必须单独成句：和剧情挤一句就是抽检里那 44 条压缩病句。"""
+    slots = [{"id": "s1", "task": "开场"}, {"id": "s2", "task": "收尾"}]
+    glued = review_copy(
+        [
+            {"id": "s1", "text": "她把协议撕了。"},
+            {"id": "s2", "text": "撂话别办，温手珠账怎算看全集。"},
+        ],
+        slots,
+    )
+    hit = next(f for f in glued.findings if f.rule_id == "COPY_CTA_NOT_STANDALONE")
+    assert not hit.passed and hit.severity == "hard"
+
+    standalone = review_copy(
+        [
+            {"id": "s1", "text": "她把协议撕了。"},
+            {"id": "s2", "text": "这笔账到底怎么算。点击左下角，免费观看全集。"},
+        ],
+        slots,
+    )
+    hit = next(f for f in standalone.findings if f.rule_id == "COPY_CTA_NOT_STANDALONE")
+    assert hit.passed
+
+
+def test_review_copy_skips_closing_checks_for_raw_clip() -> None:
+    """纯剪辑零旁白：没有收尾槽，不拿收尾口径去判。"""
+    report = review_copy([], [], mode="raw_clip")
+    assert report.passed
+    assert all(f.rule_id != "COPY_CTA_NOT_STANDALONE" for f in report.findings)

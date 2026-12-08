@@ -12,7 +12,7 @@ from typing import Any
 
 from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
-from dramaclip.engines.narration import mode_recommend, variant_scoring
+from dramaclip.engines.narration import copy_audit, mode_recommend, variant_scoring
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration import promo_task as promo_task_rules
 from dramaclip.engines.narration import styles as styles_lib
@@ -97,6 +97,10 @@ def _annotate_gate(row: dict[str, Any]) -> dict[str, Any]:
         return annotated
     annotated["copy_source"] = plan.planner
     annotated["copy_source_expected"] = expected_copy_source(plan.mode)
+    if not annotated.get("defects"):
+        # 旧库行（0.2.6 之前落库的）没有 defects_json：读时按同一份审查器补算，
+        # 别让界面去猜。补算不落库，只在这次载荷里带上。
+        annotated["defects"] = copy_audit.review_plan_copy(plan)
     issues = defects(plan)
     if issues:
         annotated["block_reason"] = issues[0]

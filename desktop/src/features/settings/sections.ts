@@ -99,7 +99,7 @@ function productionSection(dynamic: DynamicOptions): SectionSpec {
     {
       type: 'info',
       label: '模式与文案引擎',
-      help: '九种出片模式里，七种解说类需要先配置文案 LLM；「纯原片剪辑」与「金句流」两种免 LLM 可用。未配置时解说类会明确提示，不会静默失败',
+      help: '九种出片模式里，八种需要先配置文案 LLM；只有「纯原片剪辑」免 LLM 可用。未配置时其余模式会明确提示，不会静默失败',
     },
     {
       type: 'info',

@@ -5,7 +5,7 @@ import { Alert } from 'antd';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { ExportJob, ModeRecommendation, NarrationMode, Project, PromoTask } from '@dramaclip/protocol';
 import { PageFooter, PageHeader as PageKitHeader, PageShell } from '../../components/layout/PageKit';
-import { MODE_INFO } from '../../components/modeMeta';
+import { MODE_INFO, SELECTABLE_MODES } from '../../components/modeMeta';
 import { exportApi, narrationApi, projectApi, settingsApi } from '../../services/client';
 import { dramaEntryPath } from '../../app/routes';
 import { rememberDrama } from '../../stores/lastDrama';
@@ -68,9 +68,10 @@ function CapacityReadout({
   modeCount: number;
   k: number;
 }): ReactElement | null {
-  const FREE_MODE_COUNT = 2; // 纯原片剪辑 + 金句流（零文案模式，全链不触 LLM）
+  // 只有纯原片剪辑是真正零 LLM 的（字幕金句流需要 LLM 挑金句，已于 2026-12-07 完全下线）
+  const FREE_MODE_COUNT = 1;
   if (llmConfigured === null) return null;
-  const available = llmConfigured ? 9 : FREE_MODE_COUNT;
+  const available = llmConfigured ? SELECTABLE_MODES.length : FREE_MODE_COUNT;
   const planned = modeCount * k;
   const llmPart =
     !llmConfigured
@@ -318,7 +319,7 @@ function PageHeader({ projectName }: { projectName?: string }): React.ReactEleme
   return (
     <PageKitHeader
       title={`${projectName ?? '…'} · 出片中心`}
-      desc="先出方案再出片：AI 编排的角度、文案、配音在这一步看得见"
+      desc="出片前先看文案，别等成片才发现念不通：文案、角度、配音都在这页，看完再烧算力"
       actions={
         <Link to="/works" style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, color: tokens.colorPrimary }}>
           前往作品库 →

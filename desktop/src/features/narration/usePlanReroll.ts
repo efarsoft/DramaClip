@@ -8,7 +8,8 @@ import { promoTaskOf } from './planDataSafe';
 
 export interface PlanRerollDeps {
   readonly projectId: string;
-  readonly planning: boolean;
+  /** 占用闸（ref 不是 state）：批量重掷要连续跑 N 次，state 闭包在循环里永远是旧值。 */
+  readonly busyRef: { current: boolean };
   readonly jobIdRef: { current: string | null };
   readonly setPlanning: (value: boolean) => void;
   readonly setError: (value: string) => void;
@@ -46,11 +47,12 @@ async function awaitReroll(
 }
 
 export function usePlanReroll(deps: PlanRerollDeps): (plan: NarrationPlan) => Promise<void> {
-  const { projectId, planning, jobIdRef, setPlanning, setError, setFailDetail, setStageText, setPlans } =
+  const { projectId, busyRef, jobIdRef, setPlanning, setError, setFailDetail, setStageText, setPlans } =
     deps;
   return useCallback(
     async (plan: NarrationPlan): Promise<void> => {
-      if (planning) return;
+      if (busyRef.current) return;
+      busyRef.current = true;
       setPlanning(true);
       setError('');
       setFailDetail('');
@@ -81,10 +83,11 @@ export function usePlanReroll(deps: PlanRerollDeps): (plan: NarrationPlan) => Pr
         setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
         jobIdRef.current = null;
+        busyRef.current = false;
         setPlanning(false);
         setStageText('');
       }
     },
-    [planning, projectId, jobIdRef, setPlanning, setError, setFailDetail, setStageText, setPlans],
+    [busyRef, projectId, jobIdRef, setPlanning, setError, setFailDetail, setStageText, setPlans],
   );
 }

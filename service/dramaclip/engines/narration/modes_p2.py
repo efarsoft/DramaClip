@@ -1,20 +1,47 @@
-"""P2 模式编排（原案 6.10/6.11）：双人对谈式与角色内心独白式。
+"""P2 模式编排（原案 6.10/6.11）：双人聊与主角视角。
+
+2026-12-07 骨架重做（业主裁决「成片质量优先，时长不设限」）：
+
+- **双人聊**旧实现按段序奇偶分配音色，A/B 各说各的四条固定模板，同一场景只给
+  固定 10s、镜头一律 `ducked` 把原声整段丢弃——成片是两个 AI 平行独白，观众听
+  不到剧里任何一句台词。现在改为「证据 + 反应」交替：每个冲突峰先放一句原声
+  （锚到该场景最强台词的 span，段长跟句长收缩），紧接着由 A（没看过的人）或 B
+  （看过的人）对着这句话说；B 必须回应 A 的上一问，A 只负责问和追问。
+- **主角视角**旧实现同样固定 10s 不看台词，且句长与情绪无关。现在段长跟场景
+  长度走，情绪峰（score≥85）给足、过渡段收短，段间用游标推进保证不重叠。
+- 两个模式都接受 `material`：拿不到台词表时降级为「整段旁白」（与旧行为一致），
+  不会因为缺原料而炸——台词是增强，不是硬输入。
 """
 
 from __future__ import annotations
 
-from dramaclip.engines.narration.casting import EpisodeScene, episode_order, score_order
+from dataclasses import dataclass
+
+from dramaclip.engines.narration import casting
+from dramaclip.engines.narration.casting import (
+    EpisodeScene,
+    MaterialByEpisode,
+    episode_order,
+    score_order,
+)
 from dramaclip.engines.narration.models import (
     NarrationText,
     PlanData,
     StrategySpec,
     TimelineSegment,
 )
+from dramaclip.engines.narration.story_contract import closing_brief
 
-_VOICE_A = "zh-CN-YunxiNeural"  # 主持人（男）
-_VOICE_B = "zh-CN-XiaoyiNeural"  # 嘉宾（女）
-_SCENE_S = 10.0
-_MAX_SCENES = 8
+_VOICE_A = "zh-CN-YunxiNeural"  # A：替观众问的人（没看过）
+_VOICE_B = "zh-CN-XiaoyiNeural"  # B：讲剧的人（看过）
+_MAX_SCENES = 5
+_TALK_MIN_S = 4.0  # 旁白窗下限：低于 4s 一句 30 字的话必然溢出
+_TALK_MAX_S = 10.0  # 旁白窗上限：与旧实现单段 10s 同口径
+_RAW_MAX_S = 5.0  # 「证据」原声只放一句，不做整段放映
+_RAW_MIN_S = casting.SCENE_WINDOW_MIN_S  # 2.0：短于此的原声在竖屏上只是闪一下
+
+ROLE_A = "A｜替观众问（没看过这部剧）"
+ROLE_B = "B｜讲剧的人（看过全集）"
 
 
 def _pick(scenes: list[EpisodeScene]) -> list[EpisodeScene]:
@@ -22,47 +49,140 @@ def _pick(scenes: list[EpisodeScene]) -> list[EpisodeScene]:
     return sorted(ranked, key=episode_order)
 
 
+@dataclass
+class _Beat:
+    """一个冲突峰的两个窗口：先说证据（原声），再说话（旁白）。"""
+
+    scene: EpisodeScene
+    raw: tuple[float, float] | None = None
+    talk: tuple[float, float] | None = None
+
+
+def _beats(
+    scenes: list[EpisodeScene], material: MaterialByEpisode | None
+) -> list[_Beat]:
+    """把场景摊成「原声窗 + 旁白窗」，用集内游标保证不重叠、不越界。
+
+    同一集里前一个峰的原声已经吃掉的时间，后一个峰不能再放一遍——短剧一集常有
+    两三个峰挤在相邻镜头里，不推游标就会看到画面往回跳。
+    """
+    cursors: dict[str, float] = {}
+    out: list[_Beat] = []
+    for scene in _pick(scenes):
+        cursor = cursors.get(scene.episode_id, scene.start)
+        start = max(scene.start, cursor)
+        if start >= scene.end - 1.0:
+            continue
+        beat = _Beat(scene=scene)
+        span = casting.strongest_span_of(material, scene)
+        if span is not None:
+            length = min(
+                casting.fit_scene_window(scene.end - scene.start, span), _RAW_MAX_S
+            )
+            raw_start, raw_end = casting.scene_window_on_span(scene, span, length)
+            raw_start = max(raw_start, start)
+            if raw_end - raw_start >= _RAW_MIN_S:
+                beat.raw = (round(raw_start, 3), round(raw_end, 3))
+                start = raw_end
+        talk_len = min(max(scene.end - start, _TALK_MIN_S), _TALK_MAX_S)
+        beat.talk = (round(start, 3), round(start + talk_len, 3))
+        cursors[scene.episode_id] = start + talk_len
+        out.append(beat)
+    return out
+
+
+def _talk_slots(count: int) -> list[tuple[str, str, str]]:
+    """按旁白条数定角色：(voice, role, brief)。首条恒为 A 开场，末条恒为 B 收尾。
+
+    角色跟着**功能**走而不是跟着段序走：中间段无论被跳过多少个峰，奇数位是 B
+    讲义、偶数位是 A 追问，A/B 之间始终是「一问一答」的关系。
+    """
+    slots: list[tuple[str, str, str]] = []
+    for index in range(count):
+        if index == 0:
+            slots.append(
+                (
+                    _VOICE_A,
+                    ROLE_A,
+                    "开场：以没看过的人的身份抛一个真问题（这女的图什么 / 她为什么还回去），"
+                    "只问不解释剧情，一句话把观众也按进同一个疑问里",
+                )
+            )
+        elif index == count - 1:
+            slots.append(
+                (
+                    _VOICE_B,
+                    ROLE_B,
+                    closing_brief(
+                        "给这部剧的狠点下定论（一句话，不铺陈）",
+                        ban="不点名平台、不喊关注；语气是跟朋友安利，不是播报",
+                    ),
+                )
+            )
+        elif index % 2 == 1:
+            slots.append(
+                (
+                    _VOICE_B,
+                    ROLE_B,
+                    "回应：先直接回答上一条 A 的那个问题（谁对谁做了什么，只讲事实），"
+                    "再用一句情绪反应收尾；不许另起话题，不许复述原声台词",
+                )
+            )
+        else:
+            slots.append(
+                (
+                    _VOICE_A,
+                    ROLE_A,
+                    "追问：以没看过的人的身份顺着刚才那句追问一句（那你怎么办 / 她为什么还忍），"
+                    "一句带情绪的问句，不给答案",
+                )
+            )
+    return slots
+
+
 def build_dual_host(
     scenes: list[EpisodeScene],
     strategy: StrategySpec,
+    material: MaterialByEpisode | None = None,
 ) -> PlanData:
-    """双人对谈（原案 6.10）：A 抛话题、B 推剧情，交替对谈 + 原声压低。"""
-    picked = _pick(scenes)
-    if not picked:
+    """双人聊：A 替观众问、B 讲给 A 听，每个冲突峰先放一句原声作证据。"""
+    beats = _beats(scenes, material)
+    if not beats:
         return PlanData(mode="dual_host_chat", strategy=strategy)
 
-    count = len(picked)
+    talk_beats = [beat for beat in beats if beat.talk is not None]
+    slots = _talk_slots(len(talk_beats))
+
     timeline: list[TimelineSegment] = []
     texts: list[NarrationText] = []
-    for index, scene in enumerate(picked):
-        slot_id = f"dual-{index + 1}"
-        voice = _VOICE_A if index % 2 == 0 else _VOICE_B
-        speaker = "主持人 A" if index % 2 == 0 else "嘉宾 B"
-        if index == 0:
-            # 「听说…」反问开场是双人对谈体裁的高赞实证句式，把观众拽进对话
-            brief = (
-                f"{speaker} 开场抛话题：用剧名点出这片为什么值得看，"
-                "可用「听说…」式反问开场（「听说两个人相约追剧，总有人忍不住先看？」式）"
+    talk_index = 0
+    for beat in beats:
+        if beat.raw is not None:
+            timeline.append(
+                TimelineSegment(
+                    episode_id=beat.scene.episode_id,
+                    start=beat.raw[0],
+                    end=beat.raw[1],
+                    # 无 narration_id：证据段是纯画面，不给它挂旁白槽位
+                    audio="original",
+                )
             )
-        elif index == count - 1:
-            brief = f"{speaker} 收尾：放狠话评结局并引导看全集"
-        elif index % 2 == 1:
-            brief = f"{speaker} 接话：情绪反应 + 补一个刚才没说的细节"
-        else:
-            brief = f"{speaker} 抛下一层：把冲突往更狠处推一句"
-        end = round(min(scene.start + _SCENE_S, scene.end), 3)
+        if beat.talk is None:
+            continue
+        voice, role, brief = slots[talk_index]
+        slot_id = f"dual-{talk_index + 1}"
         timeline.append(
             TimelineSegment(
-                episode_id=scene.episode_id,
-                start=round(scene.start, 3),
-                end=end,
-                # ducked=原声压低混音（兑现 docstring 承诺；narration 会整段丢弃
-                # 原声——对谈成片里没有一句原声台词，2026-10-27 审计 C9 立案）
+                episode_id=beat.scene.episode_id,
+                start=beat.talk[0],
+                end=beat.talk[1],
+                # ducked：原声压到背景，让对话可听但仍能听见剧里的动静
                 audio="ducked",
                 narration_id=slot_id,
             )
         )
-        texts.append(NarrationText(id=slot_id, brief=brief, voice=voice))
+        texts.append(NarrationText(id=slot_id, brief=brief, role=role, voice=voice))
+        talk_index += 1
     return PlanData(
         mode="dual_host_chat", timeline=timeline, narration_texts=texts, strategy=strategy
     )
@@ -71,40 +191,49 @@ def build_dual_host(
 def build_monologue(
     scenes: list[EpisodeScene],
     strategy: StrategySpec,
+    material: MaterialByEpisode | None = None,
 ) -> PlanData:
-    """角色内心独白（原案 6.11）：主角第一人称 OS 贯穿，情绪内收。"""
-    picked = _pick(scenes)
-    if not picked:
+    """主角视角：第一人称心声贯穿，段长跟场景走，情绪峰给足、过渡段收短。"""
+    beats = _beats(scenes, material)
+    if not beats:
         return PlanData(mode="inner_monologue", strategy=strategy)
 
-    count = len(picked)
+    count = len(beats)
     timeline: list[TimelineSegment] = []
     texts: list[NarrationText] = []
-    for index, scene in enumerate(picked):
+    for index, beat in enumerate(beats):
+        if beat.talk is None:
+            continue
         slot_id = f"mono-{index + 1}"
         if index == 0:
-            # 「当你…」代入句是第一视角体裁的高赞实证句式（「当你开着迈巴赫回村」）
             brief = (
                 "第一人称开场：「当你…」式代入把观众按进主角位置，"
-                "一句话抛出此刻的处境与误判"
+                "一句话抛出此刻的处境与误判，不许交代前情"
             )
         elif index == count - 1:
-            brief = "第一人称收尾：态度反转落定，留缺口引导看全集"
-        elif scene.score >= 85:
-            brief = "第一人称高潮：这一刻主角想明白了什么，短促、带情绪"
+            # 独白收尾同样走两句制：留缺口 + 导看动作单独成句（文案只有一份）。
+            brief = closing_brief(
+                "第一人称收尾，态度反转落定，留一个没说完的缺口",
+                ban="禁止关注/点赞/收藏",
+            )
+        elif beat.scene.score >= 85:
+            brief = "第一人称高潮：这一刻主角想明白了什么，短促、带情绪，一句话砸下去"
         else:
-            brief = "第一人称推进：忍让如何一点点失效"
-        end = round(min(scene.start + _SCENE_S, scene.end), 3)
+            brief = "第一人称推进：承接上一句的情绪，讲忍让如何一点点失效，不许跳段"
         timeline.append(
             TimelineSegment(
-                episode_id=scene.episode_id,
-                start=round(scene.start, 3),
-                end=end,
+                episode_id=beat.scene.episode_id,
+                start=beat.talk[0],
+                end=beat.talk[1],
                 audio="narration",
                 narration_id=slot_id,
             )
         )
-        texts.append(NarrationText(id=slot_id, brief=brief, voice=_VOICE_A))
+        texts.append(
+            NarrationText(
+                id=slot_id, brief=brief, role="主角本人（第一人称）", voice=_VOICE_A
+            )
+        )
     return PlanData(
         mode="inner_monologue", timeline=timeline, narration_texts=texts, strategy=strategy
     )

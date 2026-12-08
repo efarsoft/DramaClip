@@ -44,7 +44,7 @@ it('坏方案缺 plan_data 时仍可重掷，并默认按拉新目标排除原�
   };
   const { result } = renderHook(() => usePlanReroll({
     projectId: 'proj',
-    planning: false,
+    busyRef: { current: false },
     jobIdRef,
     setPlanning,
     setError,

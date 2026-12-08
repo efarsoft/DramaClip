@@ -94,8 +94,8 @@ export function buildTodos(input: TodoInput): TodoItem[] {
   if (!input.llmConfigured) {
     items.push({
       key: 'llm',
-      text: 'LLM 未配置：七个解说模式不会产出方案',
-      detail: '仅「纯原片剪辑」「字幕金句流」不依赖编剧模型；分析层改用关键词打分',
+      text: 'LLM 未配置：八个要文案的模式不会产出方案',
+      detail: '仅「纯原片剪辑」不依赖编剧模型；分析层改用关键词打分',
       severity: 'error',
       action: { kind: 'navigate', label: '去配置', path: '/engines/llm' },
     });

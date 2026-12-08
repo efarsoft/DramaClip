@@ -160,7 +160,7 @@ def test_only_sound_only_modes_skip_tts_group() -> None:
 
     剧情解说在剧本链落地后每段都要配音，留在无 TTS 组等于宣称它没有旁白。
     """
-    tts_free = frozenset({"raw_clip", "subtitle_flow"})
+    tts_free = frozenset({"raw_clip"})
     assert tts_free == narration_api._NO_TTS_MODES
 
 
@@ -1401,7 +1401,7 @@ def test_zero_copy_modes_deterministically_anchor_episodes(
 ) -> None:
     """零文案模式（raw_clip 等）不付选题往返：按集冲突峰确定性锚定，互异且无母题。
 
-    2026-10-20 逐一核对：raw_clip/字幕金句流没有文案面，角度/母题/钩子
+    2026-10-20 逐一核对：raw_clip 没有文案面，角度/母题/钩子
     对成片零影响——为它们付 LLM 选题往返是「付钱不收货」。互异轴=锚定集（峰值
     降序），K 封顶于集数；母题恒空（方案卡不出紫标，不再许空头承诺）。
     """

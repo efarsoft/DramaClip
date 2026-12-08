@@ -49,6 +49,10 @@ class RetellReport:
     #: 目标/结尾无法从旁白复述时，裁判眼里「最该交代却没交代」的旁白原句
     goal_gap: str = ""
     suspense_gap: str = ""
+    #: 原地打转：只是把前文说过的事换个说法再说一遍、没有推进的原句（2026-12-08）
+    flat: list[dict[str, str]] = field(default_factory=list)
+    #: 层次错位：第一段就把后面的答案/「后来」说了出来（2026-12-08）
+    spoiler: str = ""
 
     def answer(self, key: str) -> str:
         return str(self.answers.get(key) or "").strip()
@@ -90,11 +94,23 @@ _SYSTEM_PROMPT = """你是一位从没看过这部短剧的普通观众。下面
     }
   ],
   "goal_gap": "goal 答不出时，引用旁白里最该交代目标、却没交代的原句；答得出留空",
-  "suspense_gap": "unresolved 答不出时，引用旁白里最该交代处境或悬念的原句；答得出留空"
+  "suspense_gap": "unresolved 答不出时，引用旁白里最该交代处境或悬念的原句；答得出留空",
+  "progression": {
+    "flat": [
+      {
+        "quote": "只是把前文说过的事换个说法再说一遍、没带来新信息的旁白原句（一字不差）",
+        "note": "一句话说明为什么算原地打转"
+      }
+    ],
+    "spoiler": "第一段就把后面的答案、结局或「后来怎么了」说了出来？有就摘那一句；没有留空"
+  }
 }
 issue 含义：unclear=没讲明白；persona_mix=人物记混或指代不清；dense=信息太密；
 boring=流水账走神；jump=跳接突兀。
 confusions 只记真实的卡点，没有就给空数组；不要为了凑数编造卡点。
+progression 只判「有没有往前推」：解说稿本来就该一段推进一层，一段只是把上一段
+换个说法再说一遍，观众就会拖走；第一段先给结果可以（悬念式开场），但把「为什么」
+和「后来」提前说完就泄底了。都没有就给空数组和空串。
 所有 quote / gap 必须从【解说旁白】原文摘录，不要概括，不要编一句不存在的话。"""
 
 
@@ -156,6 +172,27 @@ def retell_check(
         reasons.append("结尾处境与悬念不明")
     if len(confusions) >= _FAIL_CONFUSIONS:
         reasons.append(f"卡点达 {len(confusions)} 处")
+
+    # 层次两项只留痕、不进 verdict（2026-12-08 业主：「语义和层次更重要」）。
+    # 进 verdict 会让「节奏平」变成全线挂掉——层次是改进方向，不是出片门槛；
+    # 但重写循环要能用它，所以照 confusions 的规矩做原句接地。
+    raw_progression = answer.get("progression")
+    flat: list[dict[str, str]] = []
+    spoiler = ""
+    if isinstance(raw_progression, dict):
+        for item in raw_progression.get("flat") or []:
+            if not isinstance(item, dict):
+                continue
+            entry = {
+                "quote": str(item.get("quote") or "")[:120],
+                "note": str(item.get("note") or "")[:120],
+            }
+            if _grounded(entry["quote"], narration_norm):
+                flat.append(entry)
+        spoiler = str(raw_progression.get("spoiler") or "").strip()[:120]
+        if not _grounded(spoiler, narration_norm):
+            spoiler = ""
+
     return RetellReport(
         retell=retell,
         answers=answers,
@@ -165,4 +202,6 @@ def retell_check(
         reasons=reasons,
         goal_gap=goal_gap,
         suspense_gap=suspense_gap,
+        flat=flat,
+        spoiler=spoiler,
     )

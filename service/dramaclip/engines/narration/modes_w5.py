@@ -10,6 +10,7 @@ from dramaclip.engines.narration.casting import (
     beats_of,
     episode_order,
     fit_scene_window,
+    free_windows,
     has_dialogue,
     scene_window_on_span,
     score_order,
@@ -22,7 +23,7 @@ from dramaclip.engines.narration.models import (
     StrategySpec,
     TimelineSegment,
 )
-from dramaclip.engines.narration.story_contract import ROLE_BRIEFS, roles_for
+from dramaclip.engines.narration.story_contract import ROLE_BRIEFS, closing_brief, roles_for
 
 _HOOK_TTS_FALLBACK_S = 4.0  # TTS 时长回填前的保守估算
 
@@ -38,6 +39,7 @@ _SNAP_MIN_LEN_S = 2.0
 
 
 _BRIDGE_MIN_GAP_S = 0.5  # 零空隙桥不设位的门槛：空隙不足 0.5s 结构上无旁白容身之处
+_SOURCE_FIT_TOL_S = 0.05  # 与原声窗的容差，与 layout/scene_selection 同口径
 
 
 def _cross_slots(texts: list[NarrationText]) -> list[NarrationText]:
@@ -109,7 +111,64 @@ def _cross_candidates(
                     priority=later_index - next_index,
                 )
             )
+    _append_free_windows(candidates, originals, bridges, source_durations)
     return candidates
+
+
+_FREE_WINDOW_MIN_S = 2.0
+_FREE_PRIORITY_BASE = 5
+def _append_free_windows(
+    candidates: list[SceneCandidate],
+    originals: list[TimelineSegment],
+    bridges: list[tuple[str, int, int | None]],
+    source_durations: dict[str, float],
+) -> None:
+    """先把一集里剩下没被原声占用的画面也放进候选池。
+
+    2026-12-08 业主裁决「不要限制字数，依据实际音频时长挑选画面」：旧池只收
+    「两段原声之间的缝隙」，一集 80–117 秒里原声才占 40 秒，剩下一半画面明明
+    空着却不进池，文案一长就只能收短。这里按集补「全集空闲区间」，优先级排在
+    所有缝隙候选之后，仍然满足「不与原声重叠、order 单调」。
+    """
+    taken = {(c.slot_id, c.episode_id, round(c.start, 3), round(c.end, 3)) for c in candidates}
+    by_episode: dict[str, list[tuple[int, TimelineSegment]]] = {}
+    for index, segment in enumerate(originals):
+        by_episode.setdefault(segment.episode_id, []).append((index, segment))
+
+    for slot, _previous_index, next_index in bridges:
+        episode_id = (
+            originals[next_index].episode_id if next_index is not None else originals[-1].episode_id
+        )
+        entries = by_episode.get(episode_id, [])
+        if not entries:
+            continue
+        occupied = [(segment.start, segment.end) for _index, segment in entries]
+        for start, end in free_windows(
+            occupied, source_durations.get(episode_id, 0.0), min_len=_FREE_WINDOW_MIN_S
+        ):
+            order = next(
+                (
+                    index
+                    for index, segment in entries
+                    if segment.start >= end - _SOURCE_FIT_TOL_S
+                ),
+                len(originals),
+            )
+            key = (slot, episode_id, round(start, 3), round(end, 3))
+            if key in taken:
+                continue
+            taken.add(key)
+            anchor = next_index if next_index is not None else len(originals)
+            candidates.append(
+                SceneCandidate(
+                    episode_id=episode_id,
+                    start=round(start, 3),
+                    end=round(end, 3),
+                    slot_id=slot,
+                    order=order,
+                    priority=_FREE_PRIORITY_BASE + abs(order - anchor),
+                )
+            )
 
 
 def refresh_cross_candidates(
@@ -209,8 +268,7 @@ def build_cross(
         bridge = "原声片段之间的串联：承接上一幕，可用一句内反差点透两幕落差，给下一幕留半句钩"
         emit_slot = True
         if index + 1 < len(picked):
-            # 画面空隙只作写作提示，不换算成字数硬闸：文案是否放得下必须由 TTS
-            # 实测时长与布局重排决定，不能在这里逼模型删事实来凑字数。
+            # 空隙只用来判断「这里有没有地方放旁白」，不进提示词、不换算字数。
             nxt = picked[index + 1]
             floor = cursor.get(nxt.episode_id, 0.0)
             gap = max(0.0, float(nxt.start) - floor)
@@ -219,23 +277,20 @@ def build_cross(
                 # 跳集因果由前后场景的画面序列自明，渲染期无桥可弃。
                 emit_slot = False
             else:
+                # 不把空隙秒数写进契约（2026-12-08 业主裁决：不限制字数，画面按配音
+                # 实测时长挑选）。写秒数等于给模型一个「这槽只能写这么长」的心理上限，
+                # 它就会删事实、拆句、写成电报体来凑；而画面本来就能按实测时长
+                # 向前后扩窗、改锚到更大候选（layout_after_tts 的候选池）。
                 bridge += (
-                    f"（本段旁白的画面空隙约 {gap:.0f} 秒（编排期估算，渲染期按实测"
-                    "微调）；优先简洁，但不要为压进空隙删掉关键事实，最终由 TTS 实测时长"
-                    "与布局重排决定）"
+                    "（画面按配音实测时长挑选、向前后扩窗，不受此刻空隙长短限制："
+                    "这一幕该讲清楚的就讲清楚，别为凑画面删事实，也别注水）"
                 )
             brief = bridge
         else:
-            # 三段式收尾（v0.2.5 7.4 实锤：cross-6「新娘账怎么算，点进去看全集」
-            # 缺免费口径与锚点词）——对齐 cta_three_part 规则与 ultra cta-1 范例：
-            # 反转动作带锚点词（金额/物件/称呼，摘自原片台词）→ 新缺口/损失 →
-            # 免费口径行动引导。
-            brief = (
-                "收尾三段式：先半句扣住本幕反转的具体动作（带锚点词：金额/物件/"
-                "称呼，摘自原片台词，禁止编造情节）；再一句撕开新缺口或点明不看完"
-                "的损失；末句行动引导「点击左下角，免费观看全集」或「立即观看全集」"
-                "（可带剧名）。禁止关注/点赞"
-            )
+            # 收尾两句制：文案只有一份（story_contract.closing_brief），这里不抄。
+            # 原来三段式挤在一个槽里，模型只能连成「撂话别办，温手珠账怎算看全集」
+            # 这种不成句的压缩句（抽检包 CTA 不成句 44/50）。
+            brief = closing_brief()
         if emit_slot:
             texts.append(NarrationText(id=slot_id, brief=brief))
             bridges.append((slot_id, index, index + 1 if index + 1 < len(picked) else None))
@@ -351,12 +406,10 @@ def build_ultra_short(
         ),
         NarrationText(
             id="cta-1",
-            brief=(
-                "收尾引导：先半句撕开新的缺口（绝不剧透最大反转），缺口可升级为"
-                "「代价式」——暗示现在退出的损失（不看完你都会惦记），"
-                "禁止编造不存在的情节；再行动引导"
-                "「点击左下角，免费观看全集」或「立即观看全集」（可带剧名）；"
-                "禁止空喊关注/点赞/收藏"
+            brief=closing_brief(
+                "撕开新的缺口（绝不剧透最大反转），缺口可升级为「代价式」——"
+                "暗示现在退出的损失（不看完你都会惦记），禁止编造不存在的情节",
+                ban="禁止空喊关注/点赞/收藏",
             ),
         ),
     ]

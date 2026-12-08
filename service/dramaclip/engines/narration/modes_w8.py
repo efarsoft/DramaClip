@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dramaclip.engines.narration import casting
 from dramaclip.engines.narration.casting import EpisodeScene, episode_order, score_order
 from dramaclip.engines.narration.models import (
     NarrationText,
@@ -73,6 +74,26 @@ def build_full(
         )
         if upper > lower:
             bounds.append((round(lower, 3), round(upper, 3), 2))
+        # 本集没被任何原声窗占用的画面（2026-12-08 裁决）：文案长度由 TTS 定，
+        # 画面按需要去挑，不该被「场景之间那点空隙」钉死。放在最低优先级——
+        # 只有贴着本槽的空隙都放不下时才用它。
+        if source_limit:
+            occupied = [
+                (float(item.start), float(item.end))
+                for item in picked
+                if item.episode_id == scene.episode_id
+            ]
+            bounds.extend(
+                (start, stop, 3)
+                for start, stop in casting.free_windows(occupied, source_limit)
+            )
+            # 最后兜底：整集都能用（2026-12-08 业主裁决「再也不弃段」）。
+            # full 模式的时间轴只有旁白段、原片全程铺底、原声本来压成背景
+            # （`audio="ducked"`），所以旁白盖哪一段画面都不会丢台词——真正要守的
+            # 只有「两段旁白不许占同一段画面」（由布局游标保证）。前面四档挤不下时
+            # 允许在全集里找位置，排序仍优先贴本槽场景（score 第三键）。
+            if source_limit > _FULL_SCENE_S:
+                bounds.append((0.0, round(source_limit, 3), 4))
         seen: set[tuple[float, float]] = set()
         for start, stop, priority in bounds:
             if stop <= start or (start, stop) in seen:

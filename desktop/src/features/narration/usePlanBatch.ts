@@ -36,6 +36,8 @@ export interface PlanBatch {
   run: (modes: NarrationMode[], k: number, promoTasks?: PromoTask[]) => Promise<void>;
   /** 重掷单条：同模式产出 1 条新方案、排除被掷掉的那条（粒度定案=单条不是整批）。 */
   rerollOne: (plan: NarrationPlan) => Promise<void>;
+  /** 批量重掷（只重掷体检不过的那几条）：逐条串行，不并发烧算力。 */
+  rerollMany: (targets: readonly NarrationPlan[]) => Promise<void>;
   cancel: () => Promise<void>;
 }
 
@@ -115,106 +117,36 @@ interface ResumePorts {
   readonly applySpec: (spec: PlanBatchSpec) => void;
 }
 
-/** 重进页面时找回家的路：有在跑作业 → 重新挂轮询；没有 → 把库里最近一批捞回来。 */
-async function resumeActiveBatch(ports: ResumePorts): Promise<void> {
-  const { jobs } = await jobsApi.list(20, true);
-  if (ports.stopped()) return;
-  const active = jobs.find(
-    (job) =>
-      job.type === 'narration'
-      && job.ref_id === ports.projectId
-      && (job.status === 'running' || job.status === 'pending'),
-  );
-  const all = await narrationApi.listPlans(ports.projectId);
-  if (ports.stopped()) return;
-  if (active === undefined) {
-    const picked = latestBatch(all);
-    ports.showLatest(picked.batchId, picked.plans);
-    return;
-  }
-  ports.showActive(active, all.filter((p) => p.batch_id === active.id));
-  const restored = await restoreSpec(ports.projectId).catch((): PlanBatchSpec | null => null);
-  if (restored !== null && !ports.stopped()) ports.applySpec(restored);
-  if (ports.stopped()) return;
-  await ports.pollUntilTerminal(active.id, active.id);
+interface ResumeSetters {
+  readonly projectId: string;
+  readonly jobIdRef: { current: string | null };
+  readonly pollUntilTerminal: (jobId: string, batch: string) => Promise<void>;
+  readonly setBatchId: (id: string | null) => void;
+  readonly setPlans: (plans: NarrationPlan[]) => void;
+  readonly setPlanning: (value: boolean) => void;
+  readonly setPercent: (value: number) => void;
+  readonly setStageText: (value: string) => void;
+  readonly setFailDetail: (value: string) => void;
+  readonly setSpec: (spec: PlanBatchSpec) => void;
 }
 
-export function usePlanBatch(projectId: string): PlanBatch {
-  const [planning, setPlanning] = useState(false);
-  const [percent, setPercent] = useState(0);
-  const [stageText, setStageText] = useState('');
-  const [plans, setPlans] = useState<NarrationPlan[]>([]);
-  const [failDetail, setFailDetail] = useState('');
-  const [batchId, setBatchId] = useState<string | null>(null);
-  const [spec, setSpec] = useState<PlanBatchSpec | null>(null);
-  const [error, setError] = useState('');
-  const jobIdRef = useRef<string | null>(null);
-  const enterFast = useJobsStore((state) => state.enterFast);
-  useEffect(() => {
-    // 规划在跑：向 jobs 单写方登记快消费档（轮询节距提到 2s，进度不闷）
-    if (!planning) return;
-    return enterFast();
-  }, [enterFast, planning]);
-
-  const cancel = useCallback(async (): Promise<void> => {
-    const jobId = jobIdRef.current;
-    if (jobId === null) return;
-    await jobsApi.cancel(jobId);
-  }, []);
-
-  /** 轮询一只规划作业直到终态：方案增量取回 + 失败明细透出（run/resume 共用）。 */
-  const pollUntilTerminal = useCallback(
-    (jobId: string, batch: string): Promise<void> =>
-      pollPlanJob(jobId, batch, {
-        projectId,
-        tick: (progress, message, detail) => {
-          setPercent(progress);
-          setStageText(message);
-          setFailDetail(detail);
-        },
-        plans: setPlans,
-        fail: setError,
-      }),
-    [projectId],
-  );
-
-  const run = useCallback(
-    async (modes: NarrationMode[], k: number, promoTasks: PromoTask[] = ['pull_new']): Promise<void> => {
-      if (modes.length === 0 || planning) return;
-      const tasks: PromoTask[] = promoTasks.length > 0 ? [...promoTasks] : ['pull_new'];
-      setPlanning(true);
-      setPlans([]);
-      setError('');
-      setPercent(0);
-      setFailDetail('');
-      setStageText('提交规划任务');
-      try {
-        const { job_id: jobId, batch_id: batch } = await narrationApi.planVariants(
-          projectId,
-          modes,
-          k,
-          undefined,
-          tasks,
-        );
-        jobIdRef.current = jobId;
-        setBatchId(batch);
-        setSpec({ modes: [...modes], k, promoTasks: tasks });
-        await pollUntilTerminal(jobId, batch);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-      } finally {
-        jobIdRef.current = null;
-        setPlanning(false);
-        setStageText('');
-      }
-    },
-    [planning, pollUntilTerminal, projectId],
-  );
-
-  // 页面重进：先找回在跑的规划作业（type=narration + 同 ref_id + 未终态）重新挂轮询；
-  // 没有在跑作业时也要把库里已有方案捞回来——方案是持久资产，不该随导航消失。
-  // 卸载守卫必须经 stopped() 读：立即调用的异步 IIFE 按 IIFE 声明点内联分析，
-  // let 布尔和对象属性都会被初始值收窄成字面量 false；函数返回类型不参与收窄。
+/** 页面重进：先找回在跑的规划作业（type=narration + 同 ref_id + 未终态）重新挂轮询；
+ *  没有在跑作业时也要把库里已有方案捞回来——方案是持久资产，不该随导航消失。
+ *  卸载守卫必须经 stopped() 读：立即调用的异步 IIFE 按 IIFE 声明点内联分析，
+ *  let 布尔和对象属性都会被初始值收窄成字面量 false；函数返回类型不参与收窄。 */
+function useResumeBatch(ports: ResumeSetters): void {
+  const {
+    projectId,
+    jobIdRef,
+    pollUntilTerminal,
+    setBatchId,
+    setPlans,
+    setPlanning,
+    setPercent,
+    setStageText,
+    setFailDetail,
+    setSpec,
+  } = ports;
   useEffect(() => {
     if (projectId === '' || jobIdRef.current !== null) return;
     const guard: { cancelled: boolean } = { cancelled: false };
@@ -252,11 +184,137 @@ export function usePlanBatch(projectId: string): PlanBatch {
     return () => {
       guard.cancelled = true;
     };
-  }, [pollUntilTerminal, projectId]);
+  }, [
+    jobIdRef,
+    pollUntilTerminal,
+    projectId,
+    setBatchId,
+    setFailDetail,
+    setPercent,
+    setPlans,
+    setPlanning,
+    setSpec,
+    setStageText,
+  ]);
+}
+
+/** 重进页面时找回家的路：有在跑作业 → 重新挂轮询；没有 → 把库里最近一批捞回来。 */
+async function resumeActiveBatch(ports: ResumePorts): Promise<void> {
+  const { jobs } = await jobsApi.list(20, true);
+  if (ports.stopped()) return;
+  const active = jobs.find(
+    (job) =>
+      job.type === 'narration'
+      && job.ref_id === ports.projectId
+      && (job.status === 'running' || job.status === 'pending'),
+  );
+  const all = await narrationApi.listPlans(ports.projectId);
+  if (ports.stopped()) return;
+  if (active === undefined) {
+    const picked = latestBatch(all);
+    ports.showLatest(picked.batchId, picked.plans);
+    return;
+  }
+  ports.showActive(active, all.filter((p) => p.batch_id === active.id));
+  const restored = await restoreSpec(ports.projectId).catch((): PlanBatchSpec | null => null);
+  if (restored !== null && !ports.stopped()) ports.applySpec(restored);
+  if (ports.stopped()) return;
+  await ports.pollUntilTerminal(active.id, active.id);
+}
+
+export function usePlanBatch(projectId: string): PlanBatch {
+  const [planning, setPlanning] = useState(false);
+  const [percent, setPercent] = useState(0);
+  const [stageText, setStageText] = useState('');
+  const [plans, setPlans] = useState<NarrationPlan[]>([]);
+  const [failDetail, setFailDetail] = useState('');
+  const [batchId, setBatchId] = useState<string | null>(null);
+  const [spec, setSpec] = useState<PlanBatchSpec | null>(null);
+  const [error, setError] = useState('');
+  const jobIdRef = useRef<string | null>(null);
+  /** 占用闸：一次只跑一只规划/重掷作业。用 ref，批量重掷串行调用时才看得见上一次的占用。 */
+  const busyRef = useRef(false);
+  const enterFast = useJobsStore((state) => state.enterFast);
+  useEffect(() => {
+    // 规划在跑：向 jobs 单写方登记快消费档（轮询节距提到 2s，进度不闷）
+    if (!planning) return;
+    return enterFast();
+  }, [enterFast, planning]);
+
+  const cancel = useCallback(async (): Promise<void> => {
+    const jobId = jobIdRef.current;
+    if (jobId === null) return;
+    await jobsApi.cancel(jobId);
+  }, []);
+
+  /** 轮询一只规划作业直到终态：方案增量取回 + 失败明细透出（run/resume 共用）。 */
+  const pollUntilTerminal = useCallback(
+    (jobId: string, batch: string): Promise<void> =>
+      pollPlanJob(jobId, batch, {
+        projectId,
+        tick: (progress, message, detail) => {
+          setPercent(progress);
+          setStageText(message);
+          setFailDetail(detail);
+        },
+        plans: setPlans,
+        fail: setError,
+      }),
+    [projectId],
+  );
+
+  const run = useCallback(
+    async (modes: NarrationMode[], k: number, promoTasks: PromoTask[] = ['pull_new']): Promise<void> => {
+      if (modes.length === 0 || busyRef.current) return;
+      const tasks: PromoTask[] = promoTasks.length > 0 ? [...promoTasks] : ['pull_new'];
+      busyRef.current = true;
+      setPlanning(true);
+      setPlans([]);
+      setError('');
+      setPercent(0);
+      setFailDetail('');
+      setStageText('提交规划任务');
+      try {
+        const { job_id: jobId, batch_id: batch } = await narrationApi.planVariants(
+          projectId,
+          modes,
+          k,
+          undefined,
+          tasks,
+        );
+        jobIdRef.current = jobId;
+        setBatchId(batch);
+        setSpec({ modes: [...modes], k, promoTasks: tasks });
+        await pollUntilTerminal(jobId, batch);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        jobIdRef.current = null;
+        busyRef.current = false;
+        setPlanning(false);
+        setStageText('');
+      }
+    },
+    [pollUntilTerminal, projectId],
+  );
+
+  // 页面重进：先找回在跑的规划作业重新挂轮询，没有就捞回库里最近一批（见 useResumeBatch）
+  useResumeBatch({
+    projectId,
+    jobIdRef,
+    pollUntilTerminal,
+    setBatchId,
+    setPlans,
+    setPlanning,
+    setPercent,
+    setStageText,
+    setFailDetail,
+    setSpec,
+  });
 
   const rerollOne = usePlanReroll({
     projectId,
-    planning,
+    busyRef,
     jobIdRef,
     setPlanning,
     setError,
@@ -265,5 +323,29 @@ export function usePlanBatch(projectId: string): PlanBatch {
     setPlans,
   });
 
-  return { planning, percent, stageText, plans, failDetail, batchId, spec, error, run, rerollOne, cancel };
+  // 只重掷体检不过的那几条：串行跑（一条一个作业），失败不中断后面的——用户要的是
+  // 「把那几条换掉」，不是「换一条就停」。
+  const rerollMany = useCallback(
+    async (targets: readonly NarrationPlan[]): Promise<void> => {
+      for (const plan of targets) {
+        await rerollOne(plan);
+      }
+    },
+    [rerollOne],
+  );
+
+  return {
+    planning,
+    percent,
+    stageText,
+    plans,
+    failDetail,
+    batchId,
+    spec,
+    error,
+    run,
+    rerollOne,
+    rerollMany,
+    cancel,
+  };
 }

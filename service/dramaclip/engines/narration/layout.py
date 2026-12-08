@@ -401,7 +401,7 @@ def _patch_timeline(
     cursor: dict[str, float] = {}
     unplaced: list[dict[str, Any]] = []
     for index, segment in enumerate(timeline):
-        # CTA 重播白名单（w9 金句流收尾卡，audio=original + narration_id=cta-1）：
+        # CTA 重播白名单（片头解说收尾卡，audio=original + narration_id=cta-1）：
         # 设计语义=复用末场景尾帧压 CTA 字幕，占位重叠窗按原样保留——游标 clamp 会
         # 把它顶到场景后的未取材画面，末场景贴集尾时甚至原样越界判死（2026-10-27
         # 审计 C8）。场景末≤源长 ⇒ 窗口恒在源内；恒为末段，不推进游标。
