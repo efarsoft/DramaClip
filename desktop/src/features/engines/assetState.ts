@@ -18,7 +18,15 @@ import type { ModelDownloadState } from '../../stores/ui';
 
 export type Reports = ReadonlyMap<string, VerifyReport>;
 
-export type AssetState = 'ready' | 'untested' | 'unverified' | 'incomplete' | 'missing' | 'reserve';
+export type AssetState =
+  | 'ready'
+  | 'untested'
+  | 'unverified'
+  | 'incomplete'
+  | 'missing'
+  | 'reserve'
+  /** 后端状态是 ready，但最近一次真实运行没跑通——展示层降级，见 displayState。 */
+  | 'failed';
 
 export type EngineTab = 'asr' | 'tts' | 'llm' | 'vision' | 'music';
 
@@ -38,6 +46,7 @@ const LABEL: Record<AssetState, string> = {
   incomplete: '不完整',
   missing: '缺模型',
   reserve: '待接入',
+  failed: '上次没跑通',
 };
 
 export function reportsOf(list: readonly VerifyReport[]): Reports {
@@ -67,17 +76,26 @@ export function stateLabel(state: AssetState): string {
 }
 
 /**
- * 「就绪」的旁证：最近一次真实运行是什么时候、成没成。
+ * 「就绪」旁边那句：说**你用过它没有**，而不是再声明一遍「还没证明能用」。
  *
- * 只有 `ready` 才值得说这句——别的状态本来就没在承诺能跑。没有账本时不许沉默：
- * 「还没真跑过」正好是读者需要知道的那个限制（自检只证明加载得了）。
+ * 上一版写成「就绪 · 还没真跑过」，等于一句话里一边保证能用、一边声明没证据，
+ * 读着自相矛盾。拆开说就不别扭了：状态词只说这件资产的层级（文件 + 加载验过），
+ * 旁注只说你对它做过什么——没试听过 / 12 分钟前合成过。
  */
-export function runEvidence(model: ModelInfo, nowMs: number): string | undefined {
+export function usageNote(model: ModelInfo, nowMs: number): string {
   const run = model.last_run;
-  if (run === undefined) return '还没真跑过';
+  if (run === undefined) return '还没试听过';
   const ago = humanAgo(run.ts, nowMs);
-  if (!run.ok) return `最近一次运行失败（${ago}）`;
-  return `${ago}合成成功`;
+  return run.ok ? `${ago}合成过` : `${ago}没跑通`;
+}
+
+/**
+ * 展示用的状态词：只有真跑挂过才降级——那时「就绪」是在替一次失败打掩护。
+ * 没跑过不降级：文件与加载都验过了，第一次出片本来就是用它。
+ */
+export function displayState(model: ModelInfo, state: AssetState): AssetState {
+  if (state === 'ready' && model.last_run !== undefined && !model.last_run.ok) return 'failed';
+  return state;
 }
 
 /** 毫秒时间戳 → 「12 分钟前」这类人话；一分钟内给「刚刚」。 */

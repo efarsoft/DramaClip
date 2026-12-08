@@ -16,7 +16,8 @@ import {
   downloadFailureNote,
   failureNote,
   formatBytes,
-  runEvidence,
+  usageNote,
+  displayState,
   warnNote,
   warnSummary,
 } from './assetState';
@@ -170,12 +171,14 @@ function StateCell({
   const warns = note === undefined && state !== 'reserve' ? warnSummary(report) : undefined;
   // 失败态上屏（附录 B② + 规格 H3 §3.1.2）：分类原因写在行里，不只在一次性 toast 或悬停里
   const failed = downloadFailureNote(download);
+  // 展示层状态：真跑挂过的「就绪」降级成「上次没跑通」——否则绿点是在替一次失败打掩护
+  const shown = displayState(model, state);
   return (
     <span style={{ minWidth: 0 }}>
       <StateBadge
-        state={state}
-        // 「就绪」后面补一句真凭据：加载过不等于推得出，没跑过就直说没跑过
-        note={state === 'ready' ? runEvidence(model, Date.now()) : undefined}
+        state={shown}
+        // 旁注说「你用过它没有」，不再说「还没证明能用」——后者与「就绪」自相矛盾
+        note={state === 'ready' ? usageNote(model, Date.now()) : undefined}
         progress={download?.status === 'downloading' ? download.percent : undefined}
       />
       {failed !== undefined && (

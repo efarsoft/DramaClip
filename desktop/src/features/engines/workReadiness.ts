@@ -58,11 +58,16 @@ function assetStep(
     reportFor(input.reports, model.model_id),
     input.selftests?.[model.model_id],
   );
+  // 真跑挂过时不换个词说「就绪」（资产行也会降级成「上次没跑通」），但不拦开工：
+  // 一次失败常常是音色或文案的问题，改一下再跑就是，把它当准入门禁会把人锁在门外。
+  const failed = state === 'ready' && model.last_run !== undefined && !model.last_run.ok;
   return {
     key,
     index,
     label,
-    detail: `${model.name} · ${stateLabel(state)}`,
+    detail: failed
+      ? `${model.name} · 上次没跑通，出片前先试听一次`
+      : `${model.name} · ${stateLabel(state)}`,
     ok: OK_STATES.has(state),
     tab: key,
   };

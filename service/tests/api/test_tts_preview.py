@@ -15,7 +15,7 @@ import pytest
 
 from dramaclip.api import tts as tts_api
 from dramaclip.engines.tts import factory
-from dramaclip.infra import config
+from dramaclip.infra import config, run_ledger
 
 
 class FakeEngine:
@@ -134,6 +134,34 @@ def test_preview_params_override_settings(tmp_path: Path, fake_engine: FakeEngin
     assert fake_engine.created == ["edge"]
     assert fake_engine.calls[0][:2] == ("这一句我自己写", "zh-CN-YunjianNeural")
     assert result["engine"] == "edge"
+
+
+def test_preview_writes_the_run_ledger_so_ready_has_evidence(
+    tmp_path: Path, fake_engine: FakeEngine
+) -> None:
+    """试听是「真的出声了」最便宜的证据：几秒就能把「还没试听过」变成有据可查。"""
+    run_ledger.reset_cache()
+    context = _context(tmp_path)
+
+    tts_api.preview(context, {})
+
+    row = run_ledger.load(tmp_path)["edge"]
+    assert row["ok"] is True and row["ts"] > 0
+
+
+def test_failed_preview_is_recorded_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """试听炸了也要记：界面不许一直挂着上一次成功的时间。"""
+    run_ledger.reset_cache()
+    _install(monkeypatch, ExplodingEngine())
+    context = _context(tmp_path)
+
+    with pytest.raises(Exception):
+        tts_api.preview(context, {})
+
+    row = run_ledger.load(tmp_path)["edge"]
+    assert row["ok"] is False and "模型文件读不出来" in row["note"]
 
 
 def test_preview_rejects_unwired_engine_without_touching_factory(

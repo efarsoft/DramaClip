@@ -19,8 +19,9 @@ import {
   formatBytes,
   partitionAssets,
   reportsOf,
-  runEvidence,
+  displayState,
   humanAgo,
+  usageNote,
   stateLabel,
   warnCount,
   warnNote,
@@ -30,25 +31,37 @@ import {
 import type { ModelDownloadState } from '../../../stores/ui';
 import { externalRecord, importRecord, model, report, selftestOk } from './fixtures';
 
-describe('runEvidence：就绪要有真凭据', () => {
+describe('就绪的旁注：说你用过它没有，而不是再说一遍没证明', () => {
   const NOW = 1_700_000_000_000;
 
-  it('跑通过 → 给「多久之前合成成功」，而不是一句干巴巴的就绪', () => {
-    expect(runEvidence(model({ last_run: { ts: NOW - 12 * 60_000, ok: true, note: '' } }), NOW)).toBe(
-      '12 分钟前合成成功',
+  it('没试听过 → 「还没试听过」，不再写「还没真跑过」（与「就绪」读着打架）', () => {
+    const text = usageNote(model(), NOW);
+    expect(text).toBe('还没试听过');
+    expect(text).not.toContain('真跑过');
+  });
+
+  it('试听或出片跑通 → 「多久之前合成过」', () => {
+    expect(usageNote(model({ last_run: { ts: NOW - 12 * 60_000, ok: true, note: '' } }), NOW)).toBe(
+      '12 分钟前合成过',
     );
   });
 
-  it('从来没跑过 → 直说没跑过（自检只证明加载得了）', () => {
-    expect(runEvidence(model(), NOW)).toBe('还没真跑过');
+  it('跑挂过 → 状态词本身降级成「上次没跑通」，绿点子不再替失败打掩护', () => {
+    const failedRun = model({
+      last_run: { ts: NOW - 3 * 3_600_000, ok: false, note: 'RuntimeError: 环境不可用' },
+    });
+    expect(displayState(failedRun, 'ready')).toBe('failed');
+    expect(stateLabel('failed')).toBe('上次没跑通');
+    expect(usageNote(failedRun, NOW)).toBe('3 小时前没跑通');
   });
 
-  it('跑挂过 → 说失败并带时间，绝不留着上次成功的旧光', () => {
-    const text = runEvidence(
-      model({ last_run: { ts: NOW - 3 * 3_600_000, ok: false, note: 'RuntimeError: 环境不可用' } }),
-      NOW,
-    );
-    expect(text).toBe('最近一次运行失败（3 小时前）');
+  it('没跑过不降级：文件和加载都验过，第一次出片本来就是用它', () => {
+    expect(displayState(model(), 'ready')).toBe('ready');
+  });
+
+  it('其他状态不受运行账本影响', () => {
+    const failedRun = model({ last_run: { ts: NOW, ok: false, note: '' } });
+    expect(displayState(failedRun, 'untested')).toBe('untested');
   });
 
   it('人话刻度：一分钟内给刚刚，超过一天给天', () => {

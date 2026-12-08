@@ -21,6 +21,7 @@ from dramaclip.engines.tts import factory, reference_clean, reference_qc, vocal_
 from dramaclip.engines.tts.base import DEFAULT_VOICE, audio_container, audio_duration_s
 from dramaclip.engines.tts.cache_identity import preview_key
 from dramaclip.engines.tts.factory import create as create_tts
+from dramaclip.infra import run_ledger
 from dramaclip.infra.compute import ComputeReport
 from dramaclip.transport.rpc import Router, RpcDomainError
 
@@ -164,12 +165,21 @@ def preview(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         )
     models_dir = context.data_dir / "models"
     voice = _resolve_voice(context, engine, params, models_dir)
-    path, report = _preview_audio(context, engine, voice, text, models_dir)
-    duration = audio_duration_s(path)
-    if duration <= 0:
-        raise RpcDomainError(
-            _ERR_TTS_SYNTH, f"试听音频时长无效（{duration:.2f}s）：{path}（换个音色再试）"
+    # 试听是「这件资产真的出声了」的最便宜证据（几秒 vs 出一次片半小时）：
+    # 成败都记账，界面上的「就绪」才有东西可指。
+    try:
+        path, report = _preview_audio(context, engine, voice, text, models_dir)
+        duration = audio_duration_s(path)
+        if duration <= 0:
+            raise RpcDomainError(
+                _ERR_TTS_SYNTH, f"试听音频时长无效（{duration:.2f}s）：{path}（换个音色再试）"
+            )
+    except Exception as exc:
+        run_ledger.record(
+            context.data_dir, engine, ok=False, note=f"{type(exc).__name__}: {exc}"
         )
+        raise
+    run_ledger.record(context.data_dir, engine, ok=True)
     result: dict[str, Any] = {
         "path": str(path),
         "duration_s": round(duration, 3),
