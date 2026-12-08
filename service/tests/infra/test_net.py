@@ -535,24 +535,25 @@ def test_proxy_endpoints_dedupes_and_skips_unparseable() -> None:
     assert net.proxy_endpoints({}) == ()
 
 
-def test_https_handler_tolerates_missing_check_hostname(
+def test_https_handler_passes_only_context(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """3.12 的 HTTPSHandler 收了 check_hostname 却不落到实例上。
+    """3.12 的 HTTPSConnection 不收 check_hostname，HTTPSHandler 也不存该属性。
 
-    读 self._check_hostname 会让每一次 HTTPS 请求都抛 AttributeError——现场
-    表现为整批出片全部 '_NotingHTTPSHandler' object has no attribute
-    '_check_hostname'。缺这个属性时必须兜底成 None，而不是崩。
+    现场两次翻车都在这：读 ``_check_hostname`` → AttributeError；把它塞进
+    ``do_open`` → ``HTTPSConnection.__init__() got an unexpected keyword
+    argument 'check_hostname'``。这里钉住「只传 context」。
     """
     handler = net._NotingHTTPSHandler()
-    assert not hasattr(handler, "_check_hostname"), "父类开始落这个属性了，兜底可以撤"
     captured: dict[str, Any] = {}
 
     def fake_do_open(*args: Any, **kwargs: Any) -> str:
         captured.update(kwargs)
+        captured["conn"] = args[0]
         return "ok"
 
     monkeypatch.setattr(handler, "do_open", fake_do_open)
     assert handler.https_open(urllib.request.Request("https://example.test/x")) == "ok"
-    assert captured["check_hostname"] is None
-    assert "context" in captured
+    assert captured["conn"] is net._NotingHTTPSConnection
+    assert set(captured) == {"conn", "context"}, "多余参数会让 HTTPSConnection 直接 TypeError"
+    assert captured["context"] is not None

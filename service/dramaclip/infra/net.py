@@ -29,14 +29,13 @@ import ipaddress
 import logging
 import os
 import socket
-import ssl
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.response
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -242,20 +241,20 @@ class _NotingHTTPHandler(urllib.request.HTTPHandler):
 
 
 class _NotingHTTPSHandler(urllib.request.HTTPSHandler):
-    # 这两个属性运行时由父类 __init__ 赋值，类型存根没有登记；这里只补类型，不动行为
-    if TYPE_CHECKING:
-        _context: ssl.SSLContext | None
-        _check_hostname: bool | None
+    """只替换连接类，其余照抄标准库。
+
+    标准库（3.12）的 ``HTTPSHandler`` 把 ``check_hostname`` 应用到 **context**
+    上，实例上既不存 ``_check_hostname``，``https_open`` 也只传 ``context``。
+    照抄旧版签名会连踩两坑：读不到 ``_check_hostname``（AttributeError），
+    再把它传进 ``do_open``，``HTTPSConnection.__init__`` 根本不收这个参数
+    （TypeError）。2026-12-08 两批报错分别是这两坑。
+    """
 
     def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
-        # 3.12 的 HTTPSHandler.__init__ 收了 check_hostname 却不落到实例上（实测
-        # vars() 里只有 _debuglevel/_context），直接读 self._check_hostname 会在
-        # 每次 HTTPS 请求上抛 AttributeError，整批出片全灭。
+        # 3.12 的 HTTPSHandler.__init__ 把 _context 收在实例上，存根没登记；
+        # 运行时有值，这里只做类型忽略，行为不动。
         return self.do_open(
-            _NotingHTTPSConnection,
-            req,
-            context=getattr(self, "_context", None),
-            check_hostname=getattr(self, "_check_hostname", None),
+            _NotingHTTPSConnection, req, context=self._context  # type: ignore[attr-defined]
         )
 
 
