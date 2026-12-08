@@ -11,6 +11,11 @@ from typing import Any
 
 from dramaclip.engines.analysis.models import SpeechZone
 from dramaclip.engines.dedup import jitter
+from dramaclip.engines.exporter.bed_level import (
+    _DUCKED_BED_VOLUME,
+    _NARRATION_BED_VOLUME,
+    bed_volume,
+)
 from dramaclip.engines.exporter.segment_command import (
     _usable_erase_rects,
     cut_segment_args,
@@ -70,6 +75,7 @@ def _declared_inputs(
     tts_audio: str | None,
     subtitle_source: str,
     fades: tuple[float, float, float, float],
+    bed: str,
 ) -> dict[str, object]:
     vin, vout, ain, aout = fades
     inputs: dict[str, object] = {
@@ -97,6 +103,14 @@ def _declared_inputs(
         inputs["ai_label"] = config.label_spec.fingerprint
     if config.drama_spec is not None:
         inputs["drama_name"] = config.drama_spec.fingerprint
+    # 只有「抬了原声」才进签名：抬音量改的是成片听感，旧段必须重建，否则会把上一版 8%
+    # 的音频当成分档后的 25% 复用出去。等于旧口径的段不记这个键——否则一次升级会让
+    # 全库段缓存全部失效、整片重渲，而它们的音频本来是对的。
+    legacy_bed = (
+        _NARRATION_BED_VOLUME if segment.audio == "narration" else _DUCKED_BED_VOLUME
+    )
+    if bed != legacy_bed:
+        inputs["bed_volume"] = bed
     return inputs
 
 
@@ -151,6 +165,7 @@ def _fresh_job(
     inputs: dict[str, object],
     fades: tuple[float, float, float, float],
     rng: random.Random,
+    bed: str,
 ) -> SegmentJob:
     vin, vout, ain, aout = fades
     safe_start, safe_end = jitter.safe_times(segment.start, segment.end, zones, rng=rng)
@@ -176,6 +191,7 @@ def _fresh_job(
         jitter_enabled=config.jitter_enabled,
         transition=segment.transition,
         ass_path=ass_path,
+        bed_volume=bed,
         out_size=config.out_size,
         video_codec=config.video_codec,
         fps=config.output_fps,
@@ -220,6 +236,9 @@ def build_segment_jobs(config: BuildSegmentsInput) -> tuple[list[SegmentJob], in
     config.work_dir.mkdir(parents=True, exist_ok=True)
     rng = random.Random()
     total = len(segments)
+    # 整条片有没有原声窗：没有就是「全片解说」形（剧只能从压底里听见），有就说明剧在那些
+    # 窗里已按原音量放过、旁白窗不该再抬（见 bed_level.bed_volume 的 lift）。
+    lift_bed = not any(seg.audio == "original" for seg in segments)
     _prune_stale_segments(config.work_dir, total)
     jobs: list[SegmentJob] = []
     zones_cache: dict[str, list[SpeechZone]] = {}
@@ -249,8 +268,17 @@ def build_segment_jobs(config: BuildSegmentsInput) -> tuple[list[SegmentJob], in
             audio_change_out=nxt is not None and nxt.audio != segment.audio,
         )
         subtitle_source = _subtitle_source(segment, config)
+        # 压底档位在 jitter 之前、按编剧给的原窗口判：判据只回答「这段有没有人在说话」，
+        # 边缘挪几百毫秒不该改答案；放在 jitter 之后还会让复用段无法复算同一个值。
+        bed = bed_volume(
+            segment.audio,
+            zones=zones,
+            start=segment.start,
+            end=segment.end,
+            lift=lift_bed,
+        )
         inputs = _declared_inputs(
-            config, segment, source, zones, tts_audio, subtitle_source, fades
+            config, segment, source, zones, tts_audio, subtitle_source, fades, bed
         )
         reused = _reuse_job(config, index, segment, seg_path, inputs, subtitle_source)
         if reused is not None:
@@ -270,6 +298,7 @@ def build_segment_jobs(config: BuildSegmentsInput) -> tuple[list[SegmentJob], in
                 inputs,
                 fades,
                 rng,
+                bed,
             )
         )
     return jobs, reused_count

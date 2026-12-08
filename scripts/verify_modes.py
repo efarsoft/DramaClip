@@ -35,6 +35,7 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -329,6 +330,16 @@ def _limiter_probe_filters() -> str:
     return f"{encoder._audio_format_filter()},{encoder._peak_ceiling_filter()}"
 
 
+def _declared_bed_volume(filter_complex: object) -> str | None:
+    """从滤镜串里读原声压底写下的那个数（`volume=0.08` / `0.25`）。
+
+    读命令、不读常量：分档之后同一角色会落两档，按「应该是哪一档」去核就变成了自己跟
+    自己对齐。这里只做两件事——滤镜里有没有这个数（没落地），这个数在不在允许档内。
+    """
+    match = re.search(r"volume=(0?\.\d+)", str(filter_complex))
+    return None if match is None else match.group(1)
+
+
 def _expected_mixed_lufs(dry_lufs: float, limiter_cut_db: float,
                          bed_lufs: float, bed_gain_db: float) -> float:
     """混音段应有的响度：干音先被段级天花板削掉 `limiter_cut_db`，再与压底后的原声功率相加。
@@ -532,9 +543,9 @@ def _check_ducking(mode: str, captured: list[dict[str, Any]]) -> tuple[list[str]
     的地方，读不到就是判据覆盖为 0——那正是本门禁历史上「零值空转通过」的形状。探针遍量不到
     尤其不许退回"拿没过限幅的干音算"，那等于把响引擎那一档永远判不出来。
     """
-    bed_volumes = {
-        "narration": encoder._NARRATION_BED_VOLUME,
-        "ducked": encoder._DUCKED_BED_VOLUME,
+    allowed_volumes = {
+        "narration": {encoder._NARRATION_BED_VOLUME},
+        "ducked": {encoder._DUCKED_BED_VOLUME, encoder._DIALOGUE_BED_VOLUME},
     }
     failures: list[str] = []
     passthrough = [c for c in captured if c["audio"] == "original"]
@@ -548,11 +559,20 @@ def _check_ducking(mode: str, captured: list[dict[str, Any]]) -> tuple[list[str]
     limiter_cuts: list[float] = []
     for record in mixed:
         segment = Path(str(record["out_path"]))
-        declared = bed_volumes.get(str(record["audio"]))
-        if declared and f"volume={declared}" not in str(record["filter_complex"]):
+        audio_role = str(record["audio"])
+        # 压底音量按段定（有台词的衬底段抬到 25%，判据见 bed_level），所以门禁读**滤镜里
+        # 真正写下的那个数**去算预测响度，只拿常量白名单核它有没有落在允许的档上。
+        declared = _declared_bed_volume(record["filter_complex"])
+        if declared is None:
             failures.append(
-                f"{mode}: 段 {segment.name}（角色 {record['audio']}）滤镜里没有 "
-                f"volume={declared} —— 压底参数没落地"
+                f"{mode}: 段 {segment.name}（角色 {audio_role}）滤镜里没有 volume= —— "
+                "压底参数没落地"
+            )
+            continue
+        if audio_role in allowed_volumes and declared not in allowed_volumes[audio_role]:
+            failures.append(
+                f"{mode}: 段 {segment.name}（角色 {audio_role}）压底音量 {declared} "
+                f"不在允许档 {sorted(allowed_volumes[audio_role])} 里 —— 分档判据越界"
             )
         dry = Path(str(record["tts_path"]))
         source = Path(str(record["source"]))
@@ -566,10 +586,6 @@ def _check_ducking(mode: str, captured: list[dict[str, Any]]) -> tuple[list[str]
         if voiced is None or dry_lufs is None or bed_lufs is None:
             failures.append(f"{mode}: {segment.name} 三处响度没量齐（段={voiced}"
                             f" 干音={dry_lufs} 源窗口={bed_lufs}），压底判据本轮不可信")
-            continue
-        if declared is None:
-            failures.append(f"{mode}: {segment.name} 角色 {record['audio']} 没有声明压底音量，"
-                            "压底判据量不了它")
             continue
         # 干音再过一遍生产天花板：预测混音段响度要用的是限幅**之后**的那一份
         limited_lufs, _ = ebur128(dry, pre_filters=_limiter_probe_filters())

@@ -11,6 +11,11 @@ import os
 import random
 
 from dramaclip.engines.dedup import params as dedup_params
+from dramaclip.engines.exporter.bed_level import (  # noqa: F401 - 转出口，调用方按名字读
+    _DIALOGUE_BED_VOLUME,
+    _DUCKED_BED_VOLUME,
+    _NARRATION_BED_VOLUME,
+)
 from dramaclip.engines.exporter.film_assembly import _COLOR_ARGS, _SEGMENT_SAMPLE_RATE
 from dramaclip.engines.exporter.hw_encoders import _video_codec_params
 from dramaclip.engines.subtitle import caption_font
@@ -32,16 +37,20 @@ _SEGMENT_PEAK_CEILING_DBFS = -9.0
 # 段级音频格式逐字统一（48k/stereo，挂在音频链头一级）：amix 会把 mono 旁白与
 # stereo 原声协商成 mono 下混，布局换点还会让 ebur128 出两块 Summary 且响度读数
 # 不复现（实测整片漂 ~1.2 LU）。aformat 挂头+限幅器收尾是三方案实测最优（挂尾
-# 段真峰高 0.4 dB 破 0）；音量常量被真机门禁按名字读，只在此定义一次。
+# 段真峰高 0.4 dB 破 0）；音量常量被真机门禁按名字读，只在 `bed_level` 定义一次。
 _SEGMENT_CHANNEL_LAYOUT = "stereo"
 
-# 压底段的原声音量（旁白段 10% / 全片衬底段 8%）。真机门禁按名字读这两个数——它要用同一个
-# 值算出该段的预测响度再去量实测，所以音量只在这里定义一次。写成字符串是因为它直接拼进滤镜。
-_NARRATION_BED_VOLUME = "0.1"
-_DUCKED_BED_VOLUME = "0.08"
+# 压底音量在这里只做转发：值定义在 `bed_level`（旁白段 10% / 衬底段 8% / 有台词的衬底段
+# 25%），判据与理由也留在那边，真机门禁与 encoder 一直按名字从这里读。
+#
 # 旁白开口时再压原声：threshold 0.05 ≈ -26 dBFS，安静 TTS 不触发（静音旁白的避让深度
 # 仍等于 volume= 声明值，见 test_duck_depth_is_acoustically_real）。限幅器仍收尾。
 _SIDECHAIN_COMPRESS = "sidechaincompress=threshold=0.05:ratio=6:attack=20:release=250"
+
+
+def _legacy_bed_volume(audio: str) -> str:
+    """调用方没传档位时按角色的旧口径（旁白 10% / 衬底 8%）。"""
+    return _NARRATION_BED_VOLUME if audio == "narration" else _DUCKED_BED_VOLUME
 
 
 def _audio_format_filter() -> str:
@@ -229,6 +238,7 @@ def cut_segment_args(
     drama_name_vf: str | None = None,
     fps: float = _FALLBACK_FPS,
     jitter_enabled: bool = False,
+    bed_volume: str | None = None,
 ) -> list[str]:
     """构建单段切割命令（Phase A）。
 
@@ -328,18 +338,17 @@ def cut_segment_args(
         source,
     ]
     if audio in ("narration", "ducked") and tts_audio:
-        # 旁白/压底段：TTS 主音 + 原声压低（旁白段原声 10%，全片衬底 8%）
+        # 旁白/压底段：TTS 主音 + 原声压低。档位由调用方按段判好传进（`bed_level`：旁白 10%、
+        # 衬底无台词 8% / 有台词 25%），没传就按角色旧口径。
         # normalize=0 必须显式给：ffmpeg 的 amix 默认把每路除以输入数（此处各砍 6dB），
         # 那样上面的 bg_volume 声明值与实际听感差一倍，响度无人负责。最终响度由 Phase C 统一收口。
         #
         # 求和之后必须挂限幅器：normalize=0 也把 amix 那 6 dB 的意外余量一起去掉了，
         # 旁白 + 原声可以直接冲过 0 dBFS。滤镜选型与 `level=disabled` / `latency=true`
         # 为什么不可省，见 `_peak_ceiling_filter`；实测数字见 test_mix。
-        #
-        # 这两个音量真机门禁按名字读（scripts/verify_modes.py 逐段核对滤镜里真的写了
-        # volume=，并按它算出"这一段应当有多响"去量实测）：写成字面量的话，改了这里只有
-        # 成片听得出差别，而那是业主立案④「解说与原声同音量叠放」的形状。
-        bg_volume = _NARRATION_BED_VOLUME if audio == "narration" else _DUCKED_BED_VOLUME
+        # 音量真机门禁逐段核对滤镜里真的写了 volume= 并按它算"这段应当有多响"去量实测：写成
+        # 字面量的话，改了这里只有成片听得出差别，那是业主立案④「解说与原声同音量」的形状。
+        bg_volume = bed_volume or _legacy_bed_volume(audio)
         args += ["-i", tts_audio]
         args += [
             "-filter_complex",

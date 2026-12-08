@@ -47,6 +47,7 @@ from dramaclip.engines.exporter.hw_encoders import pick_hw_encoder as pick_hw_en
 from dramaclip.engines.exporter.segment_cache import BuildSegmentsInput, build_segment_jobs
 from dramaclip.engines.exporter.segment_command import (  # noqa: E402, F401
     _DEFAULT_OUT_SIZE,
+    _DIALOGUE_BED_VOLUME,
     _DUCKED_BED_VOLUME,
     _ERASE_RECT_H_MAX,
     _ERASE_RECT_H_MIN,
