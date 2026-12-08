@@ -245,6 +245,64 @@ def test_plain_401_still_fails_fast(monkeypatch: pytest.MonkeyPatch) -> None:
     assert sleeps == []
 
 
+# ── 流式收尾：没有结束标记的半截不能当成品 ──────────────────────────────
+
+
+def _sse_lines(*chunks: str) -> Any:
+    return iter([f"data: {chunk}\n".encode() for chunk in chunks])
+
+
+def test_stream_without_end_marker_is_truncated() -> None:
+    """对端中途掐断时只有正文、既无 [DONE] 也无 finish_reason。
+
+    不判截断就会把半截当成品交给 JSON 解析，报「未返回有效 JSON」——把网络
+    故障误诊成「模型不会写 JSON」，方向全错（2026-12-08 现场 8 个模式全栽在这）。
+    """
+    client = llm_client.client_for(_CONFIGURED)
+    body = _sse_lines(
+        '{"choices":[{"delta":{"content":"{\\"angles\\":["}}]}',
+        '{"choices":[{"delta":{"content":"{\\"name\\":\\"x\\""}}]}',
+    )
+    with pytest.raises(llm_client._StreamTruncated):
+        client._read_sse(body)
+
+
+def test_stream_with_done_marker_is_complete() -> None:
+    client = llm_client.client_for(_CONFIGURED)
+    assert client._read_sse(_sse_lines('{"choices":[{"delta":{"content":"ok"}}]}', "[DONE]")) == "ok"
+
+
+def test_stream_with_finish_reason_is_complete_without_done() -> None:
+    """不少网关只给 finish_reason、不给 [DONE]：那是完整收尾，不能误判截断。"""
+    client = llm_client.client_for(_CONFIGURED)
+    body = _sse_lines('{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}')
+    assert client._read_sse(body) == "ok"
+
+
+def test_truncated_stream_is_retried_then_gives_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """截断按网络类退避重试；两轮仍断才认输，文案要说清白截断。"""
+    sleeps: list[float] = []
+    monkeypatch.setattr(llm_client.time, "sleep", sleeps.append)
+
+    class _Resp:
+        def __init__(self) -> None:
+            self._lines = iter([b'data: {"choices":[{"delta":{"content":"half"}}]}\n'])
+
+        def __enter__(self) -> Any:
+            return self
+
+        def __exit__(self, *_a: Any) -> bool:
+            return False
+
+        def __iter__(self) -> Any:
+            return self._lines
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_k: _Resp())
+    with pytest.raises(llm_client.LlmUnavailable, match="提前掐断"):
+        llm_client.client_for(_CONFIGURED).ping()
+    assert sleeps == [5.0, 15.0]
+
+
 def test_http_error_detail_is_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
     secret = "sk-abcdef1234567890"
     endpoint = "https://example.test/v1"

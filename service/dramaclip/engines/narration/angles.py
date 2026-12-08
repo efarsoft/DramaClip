@@ -25,9 +25,12 @@ from dramaclip.engines.narration.models import StorySpine
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
 
 ANGLE_LLM_TIMEOUT_S = 240.0  # 与成稿同量级：要读完整剧摘录再给 K 条角度
-# 单轮角度输出的 token 预算：不给 max_tokens 时网关默认可能只有几百，
-# 一条角度还没写完就被截断，解析必然失败（2026-12-08 实锤：finish_reason=length）。
-ANGLE_MAX_TOKENS = 4096
+# 单轮角度输出的 token 预算：实测本机网关接受 32K（8K 也接受），官方允许
+# 到 384K。原来卡 8192 会被 reasoning 吃空 → finish_reason=length。
+ANGLE_MAX_TOKENS = 32768
+# 选题是结构化短输出，不需要思考。实测 thinking 关掉后 reasoning 0 token、
+# 正文直达；开着 high 时 reasoning 能占 9k+ token，把预算吃光、正文 0 字。
+ANGLE_THINKING_OFF = True
 _ATTEMPTS = 2
 _MAX_NAME_CHARS = 12
 _MAX_REASON_CHARS = 60
@@ -534,6 +537,21 @@ def _prompt(
     )
 
 
+def _retry_prompt(base: str, last_error: str) -> str:
+    """首轮原样，重试时把上一轮校验失败原因钉进提示词末尾。
+
+    模型看不见校验器，同一段提示词重问一遍只会重复同一个错
+    （实机：两次都写「寡妇」这类转写里没有的角色名）。
+    """
+    if not last_error:
+        return base
+    return (
+        f"{base}\n\n上一轮输出没通过校验：{last_error}\n"
+        "请按上面的要求重出：只输出完整 JSON；人物表里的每个名字都必须是"
+        "台词转写里出现过的称呼，不许自己起名或写身份代称。"
+    )
+
+
 def select_angles(
     mode: str,
     *,
@@ -609,19 +627,18 @@ def select_angles(
     for _ in range(_ATTEMPTS):
         # 重试必须带上一轮的失败原因：模型看不见校验器，同一段提示词重问一遍
         # 只会重复同一个错（实机：两次都写「寡妇」这类转写里没有的角色名）。
-        prompt = user_prompt
-        if last_error:
-            prompt += (
-                f"\n\n上一轮输出没通过校验：{last_error}\n"
-                "请按上面的要求重出：只输出完整 JSON；人物表里的每个名字都必须是"
-                "台词转写里出现过的称呼，不许自己起名或写身份代称。"
-            )
+        prompt = _retry_prompt(user_prompt, last_error)
         try:
             system = llm_prompts.system_override(settings, "prompt.angles_system") or (
                 _REEL_SYSTEM_PROMPT if zero_copy else _SYSTEM_PROMPT
             )
             set_prompt_key("prompt.angles_system")
-            raw = llm.chat_json(system, prompt, max_tokens=ANGLE_MAX_TOKENS)
+            raw = llm.chat_json(
+                system,
+                prompt,
+                max_tokens=ANGLE_MAX_TOKENS,
+                thinking_disabled=ANGLE_THINKING_OFF,
+            )
             briefs = _sanitize(
                 raw,
                 k=k,

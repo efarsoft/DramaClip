@@ -18,12 +18,28 @@ from dramaclip.infra.redaction import redact_secrets, redact_sensitive
 _REQUEST_TIMEOUT_S = 60
 _NET_RETRY_BACKOFF = (5.0, 15.0)  # 网络类失败短退避：抖动型故障两轮内多数自愈
 _429_BACKOFF = [30, 60, 120]
+#: 默认输出预算。不给时网关默认值常只有几百～4096，长一点的 JSON 直接
+#: finish_reason=length（2026-12-08 交叉解说第 1、2 条即此）。
+#: 实测本机网关 8K/32K/64K 都接受（200 + finish_reason=stop），
+#: 官方限制为 1..384K，故这里不再卡在 8K。
+DEFAULT_MAX_TOKENS = 32768
+#: 思考型模型的默认思考档。high 档 reasoning 可占 9k+ token，把预算吃空，
+#: 正文 0 字；选题/剧本这类要「有内容落地」的调用都该从低档起步。
+DEFAULT_REASONING_EFFORT = "low"
 
 logger = logging.getLogger(__name__)
 
 
 class _StreamUnavailable(Exception):
     """网关不支持 SSE 流（返回普通 JSON）或流全程无 content 帧的回退标记。"""
+
+
+class _StreamTruncated(Exception):
+    """流在对端闭合前结束：既没有 ``[DONE]``，也没有任何 ``finish_reason``。
+
+    这时 pieces 里是半截内容——JSON 一定解析不出，但报「未返回有效 JSON」会把
+    方向指错（看起来像模型不会写 JSON，其实是被掐断了）。必须重试。
+    """
 
 
 class LlmUnavailable(Exception):
@@ -75,6 +91,17 @@ _PERDAY_QUOTA_MARKERS = (
     "余额不足",
     "quota exceeded",
 )
+
+
+def _encode_payload(payload: dict[str, Any]) -> bytes:
+    """请求体按 UTF-8 原样编码中文，不做 ``\\uXXXX`` 转义。
+
+    默认 ``ensure_ascii=True`` 会把每个汉字写成 6 字节转义序列：同一份选题
+    请求转义后 94539B、不转义 52830B，多出来的 4 成全是转义符。实测带转义的
+    体积对上 DeepSeek 网关反复 550 / 401（Authentication Fails governor），
+    同一 prompt 去转义后一次 200（2026-12-08）。
+    """
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
 def estimate_usage(prompt: str, completion: str) -> dict[str, Any]:
@@ -255,6 +282,8 @@ class LlmClient:
         temperature: float | None = None,
         *,
         max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+        thinking_disabled: bool = False,
     ) -> dict[str, Any] | list[Any]:
         if not self._config.configured:
             raise LlmUnavailable(UNCONFIGURED_HINT)
@@ -267,8 +296,26 @@ class LlmClient:
             # 创意链路（剧本/逐槽填词/标题/金句）走 0.75，其余默认 0.3 保稳。
             "temperature": temperature if temperature is not None else 0.3,
         }
-        if max_tokens is not None:
-            payload["max_tokens"] = int(max_tokens)
+        # 不给预算时网关默认值往往只有几百～4096：一条角度都写不完就
+        # finish_reason=length（2026-12-08 实锤）。默认抬到 8192。
+        payload["max_tokens"] = int(
+            max_tokens if max_tokens is not None else DEFAULT_MAX_TOKENS
+        )
+        # 思考型模型（deepseek-flash / v3.2）默认高档思考，reasoning 会把整个
+        # 预算吃光、正文 0 字（实测 8192 预算下 high 思考占 9809 token）。
+        # 默认降到低档，让预算留给正文；调用方要长思考可显式传 high。
+        if thinking_disabled:
+            # 关思考与 reasoning_effort 同时出现会被网关判成非法组合，
+            # 直接 401 Authentication Fails (governor)（2026-12-08 实测）。
+            payload["thinking"] = {"type": "disabled"}
+        else:
+            effort = (
+                reasoning_effort
+                if reasoning_effort is not None
+                else DEFAULT_REASONING_EFFORT
+            )
+            if effort:
+                payload["reasoning_effort"] = effort
         self._last_usage = None
         self._last_finish_reason = None
         llm_trace.stamp_prompt(system)
@@ -301,7 +348,7 @@ class LlmClient:
             return self._stream_chat(headers, payload)
         except _StreamUnavailable:
             body = self._urlopen_with_429_backoff(
-                headers, json.dumps(payload).encode("utf-8")
+                headers, _encode_payload(payload)
             )
             usage = body.get("usage")
             self._last_usage = usage if isinstance(usage, dict) else None
@@ -323,7 +370,7 @@ class LlmClient:
         while True:
             req = urllib.request.Request(
                 f"{self._config.base_url}/chat/completions",
-                data=json.dumps({**payload, "stream": True}).encode("utf-8"),
+                data=_encode_payload({**payload, "stream": True}),
                 headers=headers,
                 method="POST",
             )
@@ -365,6 +412,18 @@ class LlmClient:
                     redact_secrets(str(exc)), wait, net_failures, len(self._net_backoff),
                 )
                 time.sleep(wait)
+            except _StreamTruncated as exc:
+                net_failures += 1
+                if net_failures > len(self._net_backoff):
+                    raise LlmUnavailable(
+                        "LLM 流被提前掐断（没收到结束标记，回复不完整）"
+                    ) from exc
+                wait = self._net_backoff[net_failures - 1]
+                logger.warning(
+                    "LLM 流被提前掐断，%.0fs 后重试 (%d/%d)",
+                    wait, net_failures, len(self._net_backoff),
+                )
+                time.sleep(wait)
             except _StreamUnavailable:
                 raise  # 网关不支持流：交给 _post 回退非流式，不计失败账
 
@@ -372,6 +431,8 @@ class LlmClient:
         """消费 SSE 响应体，聚合 delta.content；空产物抛回退标记。"""
         pieces: list[str] = []
         saw_data = False
+        saw_done = False
+        saw_finish = False
         for raw_line in resp:
             line = raw_line.decode("utf-8", "replace").strip()
             if not line.startswith("data:"):
@@ -380,6 +441,7 @@ class LlmClient:
             if not data:
                 continue
             if data == "[DONE]":
+                saw_done = True
                 break
             saw_data = True
             try:
@@ -403,6 +465,7 @@ class LlmClient:
             if finish:
                 # 流式结束原因：length = 被 max_tokens 截断，content_filter = 被审核截断。
                 self._last_finish_reason = str(finish)
+                saw_finish = True
             try:
                 delta = choice["delta"].get("content")
             except (KeyError, TypeError, AttributeError):
@@ -415,6 +478,11 @@ class LlmClient:
             if not saw_data:
                 raise _StreamUnavailable()
             raise _StreamUnavailable()
+        # 有正文却没有任何收尾（既无 [DONE] 也无 finish_reason）：对端中途掐断，
+        # 手里这份是半截，直接当成品会让 JSON 解析报「未返回有效 JSON」——把
+        # 网络故障误诊成模型不会写 JSON。正常网关至少给其中一个。
+        if not saw_done and not saw_finish:
+            raise _StreamTruncated()
         return "".join(pieces)
 
     def _urlopen_with_429_backoff(
