@@ -166,6 +166,17 @@ def _declared_keys(models: dict[str, Any], name: str) -> set[str]:
     return keys
 
 
+#: check_* 里不进 SelfCheck 成绩单的那些：键 -> 为什么（必须有消费方，不许挂空）。
+#:
+#: 只许减不许增：真接进 payload 了就必须从这里删（上面那条断言会当场红）。
+_CHECKS_OUTSIDE_REPORT: dict[str, str] = {
+    "audio_coverage": (
+        "音轨覆盖片尾只做审计留痕（export_audit._audit_audio_coverage 出 warn + 账本），"
+        "不进 selfcheck 成绩单；真机形态是侧链按旁白结束收尾把原声一起截断。"
+    ),
+}
+
+
 def test_selfcheck_report_matches_schema_and_ts(
     repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -224,7 +235,16 @@ def test_selfcheck_report_matches_schema_and_ts(
             for key in ret.value.keys
             if isinstance(key, ast.Constant)
         }
-        name = _model_name(declared[node.name.removeprefix("check_")])
+        item_key = node.name.removeprefix("check_")
+        if item_key in _CHECKS_OUTSIDE_REPORT:
+            # 这类检查只服务成片审计留痕，不进 selfcheck 成绩单（2026-12-09 实况：
+            # check_audio_coverage 由 export_audit._audit_audio_coverage 单独消费）。
+            # 一旦有人把它接进 run() 的 payload，下面那条 stale 断言会逼着销账。
+            assert item_key not in declared, (
+                f"{item_key} 已进 SelfCheck 成绩单，请从 _CHECKS_OUTSIDE_REPORT 删除"
+            )
+            continue
+        name = _model_name(declared[item_key])
         assert name is not None
         missing = returned - _declared_keys(models, name)
         assert not missing, f"{node.name} 写出的键 {name} 没声明：{sorted(missing)}"
