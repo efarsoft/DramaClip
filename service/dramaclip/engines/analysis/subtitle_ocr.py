@@ -15,6 +15,7 @@ from typing import Any
 
 from dramaclip.engines.analysis.models import OcrSegment
 from dramaclip.engines.analysis.transcriber import simplify
+from dramaclip.infra import compute
 from dramaclip.infra.ffmpeg import runner
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,6 +40,8 @@ _OCR_CHUNK_FRAMES = 300    # 1fps 下与 _OCR_CHUNK_S 对齐
 _MIN_BAR_CHARS = 2        # 字幕条最短字数：单字残条=切镜半帧噪声
 # 引擎代际标记：跨轮缓存按它判新旧（换代即失效）；-r2=带包络行距吸收（v0.2.5 6.1）
 ENGINE_TAG = "rapidocr3-ppocrv6-r2"
+# 回执只在首次构造引擎时记一条（detect_band / extract 各会构造一次）。
+_OCR_REPORT_LOGGED = False
 
 # OCR 单帧结果：文本 + 归一化纵向位置（top, bottom）
 FrameResult = list[tuple[str, float, float, float]]
@@ -621,18 +624,24 @@ def _similar(a: str, b: str) -> bool:
     return a == b or SequenceMatcher(None, a, b).ratio() >= _MERGE_RATIO
 
 
-def _rapidocr_params() -> dict[str, Any] | None:
-    """OCR 引擎参数：N 卡在场才传 use_cuda，其余机器默认 CPU（v0.2.5 1.2）。
+def _ocr_compute_report() -> dict[str, Any]:
+    """OCR 算力回执：固定 CPU 档（2026-12-08 业主裁决）。
 
-    门控只看 nvidia-smi 在场（宽容判定）：ORT CUDA EP 的算力下限与 torch 不是
-    一条线——CUDA 12 构建仍支持 sm_50（M4000），torch 的 7.0 线不适用；CUDA
-    真不可用时 rapidocr 自带 provider 级回退（provider 配置校验不过只 warning
-    后回 CPU EP 建会话），不炸不谎。主 venv 已换 onnxruntime-gpu 轮（ml extra），
-    CPU 轮机器传 use_cuda 同样静默回 CPU，只是白付一次检查。
+    历史上这里按 `nvidia-smi` 在场请求 CUDA，但真机 A/B 实测 CUDA EP 无收益
+    （M4000 上 1191ms/帧 vs CPU 1136ms/帧 = 0.95x，28 帧识别文本 26 帧逐字
+    一致；证据 `data/_ab/res_cpu.json` / `res_cuda118.json`，结论落在
+    `docs/08 §2.1`）。档位是裁决不是探测：要不要放开给新卡，得先改文档并
+    补新的逐帧证据，不能靠代码留旧分支「兼容两种说法」。
+
+    回执让「安装态 ≠ 运行态」在 OCR 上也成立——日志能直接回答这一集跑了什么。
     """
-    if shutil.which("nvidia-smi") is None:
-        return None
-    return {"EngineConfig.onnxruntime.use_cuda": True}
+    return compute.ComputeReport(
+        component="analysis.ocr",
+        requested="cpu",
+        resolved="cpu",
+        actual="cpu",
+        reason="fixed-tier",
+    ).to_dict()
 
 
 def _rapidocr() -> OcrCallable:
@@ -641,11 +650,16 @@ def _rapidocr() -> OcrCallable:
     rapidocr 3.x 统一包（PP-OCRv6 系模型，艺术字容错显著优于旧 v4 系）：
     引擎 onnxruntime，模型随 wheel 分发首次用时校验。v3 返回 RapidOCROutput
     （boxes/txts/scores 三列表），归一化回 FrameResult 与旧格式对齐。
+
+    构造不传 params：OCR 固定 CPU 档（见 `_ocr_compute_report`）。
     """
+    global _OCR_REPORT_LOGGED
     from rapidocr import RapidOCR
 
-    params = _rapidocr_params()
-    engine = RapidOCR(params=params) if params is not None else RapidOCR()
+    if not _OCR_REPORT_LOGGED:
+        _OCR_REPORT_LOGGED = True
+        _LOGGER.info("OCR 算力回执: %s", _ocr_compute_report())
+    engine = RapidOCR()
 
     def call(image_path: str) -> FrameResult:
         result = engine(image_path)

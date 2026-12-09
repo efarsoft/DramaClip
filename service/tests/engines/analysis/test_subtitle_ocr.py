@@ -434,15 +434,38 @@ def test_band_from_does_not_absorb_distant_decor() -> None:
     assert band.top >= 0.7, f"远簇被吸进带里：{band}"
 
 
-# ---- OCR GPU 门控（v0.2.5 1.2：主 venv 换 onnxruntime-gpu 轮）----
+# ---- OCR 算力档位（2026-12-08 裁决：固定 CPU）----
 
 
-def test_rapidocr_params_gate_on_nvidia_smi(monkeypatch: pytest.MonkeyPatch) -> None:
-    """N 卡在场才传 use_cuda：ORT CUDA EP 算力线与 torch 不同（CUDA12 仍支持 sm_50），
-    真不可用时 rapidocr 自带 provider 级 CPU 回退，门控不必替它判。"""
+def test_ocr_pinned_to_cpu_tier(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OCR 固定 CPU 档（2026-12-08 业主裁决，docs/08 §2.1）。
+
+    这里曾经按 nvidia-smi 在场就传 use_cuda——真机 A/B 实测 CUDA EP 无收益
+    （M4000 上 1191ms/帧 vs CPU 1136ms/帧 = 0.95x）。档位是裁决不是探测：
+    要放开给新卡，先改 docs/08 并补新的逐帧证据，别靠改这条测试「顺手修回去」。
+    """
+    import rapidocr
+
+    captured: dict[str, object] = {}
+
+    class _FakeEngine:
+        def __init__(self, **kwargs: object) -> None:
+            captured.update(kwargs)
+
+        def __call__(self, _image_path: str) -> object:  # pragma: no cover - 不触发识别
+            return None
+
+    monkeypatch.setattr(rapidocr, "RapidOCR", _FakeEngine)
+    # N 卡在场也不许请求 CUDA：档位来自裁决，不来自探测
     monkeypatch.setattr(
         subtitle_ocr.shutil, "which", lambda _name: r"C:\Program Files\NVIDIA\smi.exe"
     )
-    assert subtitle_ocr._rapidocr_params() == {"EngineConfig.onnxruntime.use_cuda": True}
-    monkeypatch.setattr(subtitle_ocr.shutil, "which", lambda _name: None)
-    assert subtitle_ocr._rapidocr_params() is None, "无 nvidia-smi 默认 CPU 参数（None=全默认）"
+    subtitle_ocr._rapidocr()
+    assert "params" not in captured, "OCR 固定 CPU 档：构造不得传 params（docs/08 §2.1）"
+
+    report = subtitle_ocr._ocr_compute_report()
+    assert report["component"] == "analysis.ocr"
+    assert report["requested"] == "cpu"
+    assert report["resolved"] == "cpu"
+    assert report["actual"] == "cpu"
+    assert report["fallback"] is False
