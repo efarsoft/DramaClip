@@ -369,6 +369,17 @@ export interface AnalysisResults {
   readonly highlights?: Readonly<Record<string, HighlightSegment[]>>;
   readonly conflict_scores?: Readonly<Record<string, ConflictScorePoint[]>>;
   readonly prescreen?: Readonly<Record<string, PrescreenRow>>;
+  /** 本集自动识别的人物表（随 episode_detail 按集补拉）。 */
+  readonly characters?: Readonly<Record<string, EpisodeCastMember[]>>;
+}
+
+/** 本集自动识别的一个人物（speaker_identity_flow 落库）：label 是集内簇标签，
+ * name 是跨集取到的真名（证据不够为 null——宁可少猜不可乱猜），sample 是一段样例台词。 */
+export interface EpisodeCastMember {
+  readonly label: string;
+  readonly name: string | null;
+  readonly segments: number;
+  readonly sample: string;
 }
 
 /** analysis.episode_detail：单集详情（按集分拆）。
@@ -383,6 +394,8 @@ export interface EpisodeDetailResult {
   readonly prescreen?: PrescreenRow | null;
   /** 该集没跑视觉轨（或没有帧）为 null。 */
   readonly visual_track?: VisualTrack | null;
+  /** 本集自动识别的人物表；没分析过/坏列为空数组。 */
+  readonly characters?: EpisodeCastMember[];
 }
 
 /** ---- narration / export 命名空间（W4）---- */

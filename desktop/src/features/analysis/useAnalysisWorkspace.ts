@@ -106,6 +106,7 @@ export function mergeEpisodeDetail(
     conflict_scores: placed(prev?.conflict_scores, id, detail.conflict_scores),
     prescreen: placed(prev?.prescreen, id, detail.prescreen),
     visual_tracks: placed(prev?.visual_tracks, id, detail.visual_track),
+    characters: placed(prev?.characters, id, detail.characters ?? []),
   };
 }
 

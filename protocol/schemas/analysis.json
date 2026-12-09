@@ -4,6 +4,34 @@
   "title": "analysis 命名空间（W2：阶段二精准分析；prescreen 见 W10）",
   "namespace": "analysis",
   "x-models": {
+    "EpisodeCastMember": {
+      "type": "object",
+      "description": "本集自动识别的一个人物（speaker_identity_flow 落库 episode_analysis.characters）：label 是集内簇标签，name 是跨集取到的真名（证据不够为 null），sample 是一段样例台词。",
+      "required": [
+        "label",
+        "name",
+        "segments",
+        "sample"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segments": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sample": {
+          "type": "string"
+        }
+      }
+    },
     "AsrSegment": {
       "type": "object",
       "required": [
@@ -700,6 +728,12 @@
               "object",
               "null"
             ]
+          },
+          "characters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/x-models/EpisodeCastMember"
+            }
           }
         }
       }

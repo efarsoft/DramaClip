@@ -2,7 +2,13 @@
 import { tokens } from '../../styles/theme';
 import { App as AntdApp, Alert, Card, Empty } from 'antd';
 import { memo, useMemo, useState } from 'react';
-import type { AnalysisResults, AsrSegment, Episode, VisualFrame } from '@dramaclip/protocol';
+import type {
+  AnalysisResults,
+  AsrSegment,
+  Episode,
+  EpisodeCastMember,
+  VisualFrame,
+} from '@dramaclip/protocol';
 import { ActionsCard, PlayerHighlightsRow } from './DetailCards';
 import { reanalyzeEpisode } from './reanalyze';
 import { CurveCard } from './CurveCard';
@@ -57,6 +63,11 @@ export const EpisodeDetail = memo(function EpisodeDetail({
     [activeEpisodeId, results],
   );
   const visualFrames = visualTrack?.frames ?? [];
+  // 本集人物表（speaker_identity_flow 落库）：随详情按集补拉，只读展示
+  const cast = useMemo(
+    () => (activeEpisodeId === null ? [] : (results?.characters?.[activeEpisodeId] ?? [])),
+    [activeEpisodeId, results],
+  );
   // 真名映射（2.2）：项目级单份，映射卡编辑、转写卡 Chip 显示共用同一份状态
   const [speakerMapping, setSpeakerMapping] = useState<Record<string, string>>({});
   const speakerLabels = useMemo(() => {
@@ -89,6 +100,7 @@ export const EpisodeDetail = memo(function EpisodeDetail({
       )}
       <BottomCards
         transcript={transcript}
+        cast={cast}
         resyncing={resync.running}
         refining={refine.running}
         onSeek={seek}
@@ -117,6 +129,7 @@ export const EpisodeDetail = memo(function EpisodeDetail({
 
 interface BottomProps {
   transcript: readonly AsrSegment[];
+  cast: readonly EpisodeCastMember[];
   resyncing: boolean;
   refining: boolean;
   onSeek: (seconds: number) => void;
@@ -135,6 +148,7 @@ interface BottomProps {
 function BottomCards(props: BottomProps): React.ReactElement {
   return (
     <>
+      {props.cast.length > 0 && <EpisodeCastCard cast={props.cast} />}
       {props.speakerLabels.length > 0 && (
         <SpeakerMappingCard
           projectId={props.projectId}
@@ -158,6 +172,68 @@ function BottomCards(props: BottomProps): React.ReactElement {
       />
       <ActionsCard onReanalyze={props.onReanalyze} />
     </>
+  );
+}
+
+/** 本集人物表卡（只读）：speaker_identity_flow 自动识别的落库结果；改名走下方人物卡，
+ * 这里不提供编辑——同一个信息两处可改必然漂移。没证据的人物只出集内标签（name=null）。 */
+export function EpisodeCastCard({ cast }: { cast: readonly EpisodeCastMember[] }): React.ReactElement {
+  const mono = { fontFamily: tokens.fontFamilyMono } as const;
+  const meta = {
+    fontSize: tokens.text.meta.size,
+    lineHeight: tokens.text.meta.leading,
+  } as const;
+  return (
+    <Card
+      size="small"
+      title={
+        <span>
+          本集人物{' '}
+          <span style={{ ...mono, color: tokens.textTertiary }}>{String(cast.length)} 人</span>
+        </span>
+      }
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
+        {cast.map((member) => (
+          <div
+            key={member.label}
+            style={{ display: 'flex', gap: tokens.spaceSm, alignItems: 'baseline', minWidth: 0 }}
+          >
+            <span
+              style={{
+                ...meta,
+                color: tokens.textPrimary,
+                fontWeight: 600,
+                flexShrink: 0,
+              }}
+            >
+              {member.name ?? member.label}
+            </span>
+            <span style={{ ...meta, color: tokens.textTertiary, flexShrink: 0 }}>
+              {[
+                member.name !== null ? member.label : '',
+                `${String(member.segments)} 段`,
+              ]
+                .filter((part) => part !== '')
+                .join(' · ')}
+            </span>
+            {member.sample !== '' && (
+              <span
+                style={{
+                  ...meta,
+                  color: tokens.textSecondary,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                「{member.sample}」
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }
 

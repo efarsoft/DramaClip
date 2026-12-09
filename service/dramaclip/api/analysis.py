@@ -767,6 +767,9 @@ def episode_detail(context: AppContext, params: dict[str, Any]) -> dict[str, Any
         "conflict_scores": _loads_list(record["conflict_scores"]) if record else [],
         "prescreen": prescreen,
         "visual_track": visual if isinstance(visual, dict) and visual.get("frames") else None,
+        # 本集人物表（speaker_identity_flow 落库）：没分析过为空表；坏 JSON
+        # 与其它列同口径降级空表——丢的是这张卡的展示，不是整个接口。
+        "characters": _loads_list(record["characters"]) if record else [],
     }
 
 

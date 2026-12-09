@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 from pathlib import Path
@@ -478,3 +479,40 @@ def test_parse_sensevoice_tolerates_malformed_timestamps() -> None:
     segments = _parse_sensevoice(raw)
     assert segments, "合法行仍要产出"
     assert all(seg.end > seg.start for seg in segments)
+
+
+def test_episode_detail_exposes_characters(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """人物表经 episode_detail 暴露：没分析过为空表，坏 JSON 列降级空表不炸 RPC。"""
+    _project_id, episodes = _project_with_episodes(memory_db, tmp_path)
+    context = _context(memory_db, tmp_path)
+    episode_id = str(episodes[0]["id"])
+
+    # 没分析过的集：空表（不是 None——契约里 characters 恒为数组）
+    detail = analysis_api.episode_detail(context, {"episode_id": episode_id})
+    assert detail["characters"] == []
+
+    analysis_repo.upsert(
+        memory_db, episode_id, asr_segments="[]", scene_data=None, audio_features=None
+    )
+    analysis_repo.set_characters(
+        memory_db,
+        episode_id,
+        json.dumps(
+            [{"label": "角色A", "name": "石头", "segments": 63, "sample": "大哥：洗头不？"}],
+            ensure_ascii=False,
+        ),
+    )
+    detail = analysis_api.episode_detail(context, {"episode_id": episode_id})
+    assert detail["characters"] == [
+        {"label": "角色A", "name": "石头", "segments": 63, "sample": "大哥：洗头不？"}
+    ]
+
+    # 坏 JSON：与 asr/highlight 等列同口径——降级空表，丢的是这张卡的展示
+    memory_db.execute(
+        "UPDATE episode_analysis SET characters = '{bad' WHERE episode_id = ?", (episode_id,)
+    )
+    memory_db.commit()
+    detail = analysis_api.episode_detail(context, {"episode_id": episode_id})
+    assert detail["characters"] == []

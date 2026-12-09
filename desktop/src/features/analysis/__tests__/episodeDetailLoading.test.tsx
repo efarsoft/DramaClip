@@ -55,6 +55,7 @@ function detailOf(episodeId: string, text: string): EpisodeDetailResult {
     conflict_scores: [{ scene_index: 0, start: 0, end: 1, score: 7 }],
     prescreen: null,
     visual_track: null,
+    characters: [{ label: '角色A', name: null, segments: 2, sample: text }],
   };
 }
 
@@ -79,6 +80,10 @@ describe('单集详情加载', () => {
     expect(view.result.current.activeEpisodeId).toBe('a');
     expect(view.result.current.results?.highlights?.a).toHaveLength(1);
     expect(view.result.current.results?.conflict_scores?.a).toHaveLength(1);
+    // 人物表随同一份详情按集归位，不展开成下标键
+    expect(view.result.current.results?.characters?.a).toEqual([
+      { label: '角色A', name: null, segments: 2, sample: 'a 的台词' },
+    ]);
     expect(episodeDetail).toHaveBeenCalledTimes(1);
   });
 
