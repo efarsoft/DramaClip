@@ -454,3 +454,37 @@ def test_parse_request_invalid_json_raises_value_error() -> None:
 def test_parse_request_missing_method_raises_value_error() -> None:
     with pytest.raises(ValueError):
         parse_request('{"jsonrpc":"2.0","id":1}')
+
+
+def test_episode_detail_characters_shape_is_validated() -> None:
+    """characters 进模型校验：此前靠 extra="allow" 静默放行，字段形状零校验。
+
+    这正是 characters 落库时漂移过一次的位置（2026-12-09 审查 §4-P1-1）。
+    """
+    from pydantic import ValidationError
+
+    from dramaclip.transport.result_models import (
+        AnalysisEpisodeDetailResult,
+        EpisodeCastMemberWire,
+    )
+
+    valid = {
+        "episode_id": "e1",
+        "asr_segments": [],
+        "highlights": [],
+        "conflict_scores": [],
+        "characters": [
+            {"label": "角色A", "name": "石头", "segments": 63, "sample": "大哥：洗头不？"},
+            {"label": "角色B", "name": None, "segments": 20, "sample": "我爹去年冬天……"},
+        ],
+    }
+    model = AnalysisEpisodeDetailResult.model_validate(valid)
+    assert [member.name for member in model.characters] == ["石头", None]
+
+    # name 缺省即 None：证据不够只给集内标签是合法形状，不是坏数据
+    bare = EpisodeCastMemberWire.model_validate({"label": "角色C", "segments": 3, "sample": "……"})
+    assert bare.name is None
+
+    drifted = {**valid, "characters": [{"label": "角色A", "segments": "63", "sample": "x"}]}
+    with pytest.raises(ValidationError, match="segments"):
+        AnalysisEpisodeDetailResult.model_validate(drifted)

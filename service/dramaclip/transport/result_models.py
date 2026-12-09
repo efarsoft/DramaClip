@@ -123,6 +123,20 @@ class AsrSegmentWire(_WireModel):
     emotion: str | None = None
 
 
+class EpisodeCastMemberWire(_WireModel):
+    """本集人物表的 wire 形状（`speaker_identity_flow` 落库 → `episode_detail` 下发）。
+
+    `name` 允许 None：证据不够只给集内标签（宁可少猜不可乱猜）。字段名与
+    `protocol/schemas/analysis.json` 的 `EpisodeCastMember` 逐字对应；此前这个
+    字段完全没进模型，靠 `extra="allow"` 静默放行（2026-12-09 审查 §4-P1-1）。
+    """
+
+    label: str
+    name: str | None = None
+    segments: int
+    sample: str
+
+
 class HighlightWire(_WireModel):
     start: float | int
     end: float | int
@@ -173,6 +187,7 @@ class AnalysisEpisodeDetailResult(_WireModel):
     conflict_scores: list[ConflictScoreWire]
     prescreen: dict[str, Any] | None = None
     visual_track: dict[str, Any] | None = None
+    characters: list[EpisodeCastMemberWire] = []
 
 
 class AnalysisExportTranscriptsResult(_WireModel):
