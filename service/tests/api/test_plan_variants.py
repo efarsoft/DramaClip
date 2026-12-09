@@ -1439,7 +1439,9 @@ def test_zero_copy_modes_deterministically_anchor_episodes(
         def __init__(self, _config: Any, timeout_s: float = 60.0) -> None:
             pass
 
-        def chat_json(self, system: str, _user: str, temperature: float = 0.3, **_k: Any) -> dict[str, Any]:
+        def chat_json(
+            self, system: str, _user: str, temperature: float = 0.3, **_k: Any
+        ) -> dict[str, Any]:
             angle_calls.append(system)
             return {"angles": []}
 

@@ -404,7 +404,7 @@ def _accept_angle(
     allowed_cast: tuple[str, ...],
     seen: set[str],
     arc_seen: dict[str, int],
-) -> AngleBrief:
+) -> tuple[AngleBrief, list[str]]:
     """验收单条角度；不合格就抛，由 ``_sanitize`` 记下原因后跳过这一条。
 
     ``seen``/``arc_seen`` 只在这条验收通过后才记账——被淘汰的条目不占用

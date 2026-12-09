@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dramaclip.engines.narration.conversion import defects
+from dramaclip.engines.narration.conversion import defects, grade
 from dramaclip.engines.narration.models import NarrationText, PlanData, TimelineSegment
 
 
@@ -204,8 +204,8 @@ def test_raw_clip_still_checks_timeline_legality() -> None:
     assert any("结束不晚于开始" in issue for issue in defects(plan))
 
 
-def test_ultra_short_thin_copy_is_a_defect() -> None:
-    """超短全稿 <60 字 = 钩子没展开就收尾（首版实测 24 字/6 秒残件）→ draft 重掷。"""
+def test_ultra_short_thin_copy_is_not_rejected_for_length() -> None:
+    """篇幅由内容与 TTS 实测决定：短文案不因少于 60 字被判 draft。"""
     plan = PlanData(
         mode="ultra_short_hook",
         timeline=[
@@ -218,8 +218,8 @@ def test_ultra_short_thin_copy_is_a_defect() -> None:
             NarrationText(id="cta-1", text="点击左下角看全集"),
         ],
     )
-    issues = defects(plan)
-    assert any("钩子没展开" in item for item in issues), issues
+    assert defects(plan) == []
+    assert grade(plan) == "ready"
 
 
 def test_ultra_short_dense_copy_passes() -> None:

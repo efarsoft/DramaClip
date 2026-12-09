@@ -53,8 +53,8 @@
 - `quality_eval.py --check-baseline`：CI 只拦相对冻结基线退化；
   允许的增量为 CER +0.02、词界中位 +0.15s、P95 +0.30s、recall -0.10。
 - 基线校验夹具 SHA-256；样本变化必须重新建立基线。
-- `quality_eval.py --check`：保留严格绝对质量门，当前返回失败，供人工发布门使用。
-- Windows CI 已切换到漂移门；绝对红基线由人工门跟踪。
+- `quality_eval.py --check`：严格绝对质量门；Release 在打包前执行，当前返回失败，因此会阻断发布，直到 CER/词界达到阈值。
+- Windows CI 只跑漂移门；Release 另跑严格门，绝对红基线不再依赖口头人工门。
 
 ## 4. 验证
 

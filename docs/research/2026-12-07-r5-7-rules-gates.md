@@ -24,17 +24,24 @@
 
 ## 3. 误伤抽检门
 
-- 冻结 50 条真实 `status=ready` 规划方案，来自 R5-0 六批与 M0 冻结集；
+- 冻结 50 条真实 `status=ready` copy 方案，来自 R5-0 六批与 M0 冻结集；
   覆盖 full/cross/intro/ultra_short 模式。
-- 夹具：`service/review_fixtures/rule_false_positive_v1.json`。
-- 工具：`service/tools/rule_false_positive.py --check`。
-- 读数：50 条回放，hard 误伤 0，误伤率 0.0%（阈值 ≤5%）。
-- 证据边界：这是生产已接受方案的自动回放，不等同人工逐条听审；报告与工具均明确标注。
+- 另冻结 1 条从 M0 已接受 `dialogue_narration` 方案的 `plan_data` 还原的 script 样本，
+  专门覆盖 `review_script` 与 D3 `STRUCT_HOOK_FACT`。
+- 夹具：`service/review_fixtures/rule_false_positive_v1.json` 与
+  `service/review_fixtures/rule_false_positive_script_v1.json`。
+- 工具：`service/tools/rule_false_positive.py --check`；同时报告 copy/script 覆盖数。
+- 读数：script 1 条 hard 误伤 0；D3 由 script 回放与专项回归覆盖。当前 copy 夹具在后续
+  `copy_audit` 规则演进后有 26/50 hard 误伤，默认组合门为 fail，需单独处理。
+- 证据边界：这是生产已接受方案的自动回放，不等同人工逐条听审；script 样本由已接受
+  `plan_data` 还原，也不是原始 LLM JSON 的逐字副本。
 - 人工审件：`service/review_fixtures/rule_false_positive_review_packet_v1.md`。
-- 签字账：`service/review_fixtures/rule_false_positive_review_v1.json`，当前 50 条全部 `pending`。
+- 签字账：`service/review_fixtures/rule_false_positive_review_v1.json`，当前 50 条全部 `pending`；
+  script 自动回归样本不混入人工签字账。
 - 签字门：`python tools/rule_false_positive_review.py check`；缺 `reviewer`/`reviewed_at`、待审项、
   非法决策、夹具哈希漂移或人工误伤率 >5% 均不放行。Release 工作流已接入此门。
-- 当前状态：自动回放通过，人工签字未完成；不得把自动回放写成人工验收通过。
+- 当前状态：script 覆盖已补齐；copy 门在当前规则下仍红；人工签字未完成。不得把 script
+  0 误伤写成 copy 门通过，也不得把自动回放写成人工验收通过。
 
 ## 4. 回滚纪律
 
@@ -46,7 +53,8 @@
 
 - R5-7 与签字门定向：117 passed。
 - `rule_coverage --strict`：通过。
-- `rule_false_positive.py --check`：通过，0/50。
+- `rule_false_positive.py --check`：script 样本 0 硬误伤；默认组合门因 copy 26/50 误伤失败。
+- `tests/tools/test_rule_false_positive.py`：7 passed，覆盖 D3 soft、混合夹具计数与真实 script 夹具。
 - Ruff、Mypy、`git diff --check`：通过。
 - 最终 `npm run test:core`：8/8。通过项为前端 lint、typecheck、core tests、skill links、
   文档引用、service Ruff、service Mypy、service core tests。
