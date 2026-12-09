@@ -15,10 +15,13 @@ import pytest
 from tools.eval_plan import (
     _cost_range,
     _episode_inputs,
+    _filter_retells_for_batch,
     _input_hash,
     _prompt_hash,
+    _resume_job_id,
     _trace_quality_metrics,
     _usage_summary,
+    _write_resume_meta,
     _write_run_meta,
 )
 
@@ -65,11 +68,13 @@ def test_write_run_meta_answers_four_questions(
         judge1_total=9,
         strict_dual=4,
         angles_path=angles,
+        episode_limit=10,
     )
     assert meta["model"] == "test-model-x"
     assert len(meta["prompt_hash"]) == 16
     assert len(meta["input_hash"]) == 16
     assert meta["sample_size"] == 9
+    assert meta["episode_limit"] == 10
     assert meta["total_tokens"] == 390_000
     assert meta["pass_at_1"]["rate"] == round(6 / 9, 4)
     assert meta["pass_at_1"]["strict_dual"] == 4
@@ -211,6 +216,77 @@ def test_input_hash_changes_when_angles_change(
     hash_a = _input_hash(memory_db, "p1", ["full_narration"], 3, angles_a)
     hash_b = _input_hash(memory_db, "p1", ["full_narration"], 3, angles_b)
     assert hash_a != hash_b
+
+
+def test_resume_uses_output_dir_batch_and_rejects_parameter_drift(tmp_path: Path) -> None:
+    _write_resume_meta(
+        tmp_path,
+        job_id="job-old",
+        project_id="p1",
+        modes=["full_narration", "cross_narration"],
+        k=3,
+        episode_limit=10,
+    )
+    assert _resume_job_id(
+        tmp_path,
+        project_id="p1",
+        modes=["full_narration", "cross_narration"],
+        k=3,
+        episode_limit=10,
+    ) == "job-old"
+    with pytest.raises(SystemExit, match="模式不一致"):
+        _resume_job_id(
+            tmp_path,
+            project_id="p1",
+            modes=["full_narration"],
+            k=3,
+            episode_limit=10,
+        )
+
+
+def test_resume_falls_back_to_run_meta_but_never_guesses_latest_batch(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "run.json").write_text(
+        json.dumps(
+            {
+                "job_id": "job-run",
+                "project_id": "p1",
+                "modes": ["full_narration"],
+                "k": 3,
+                "episode_limit": 10,
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert _resume_job_id(
+        tmp_path,
+        project_id="p1",
+        modes=["full_narration"],
+        k=3,
+        episode_limit=10,
+    ) == "job-run"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(SystemExit, match="拒绝按项目最近批次猜测"):
+        _resume_job_id(
+            empty,
+            project_id="p1",
+            modes=["full_narration"],
+            k=3,
+            episode_limit=10,
+        )
+
+
+def test_resume_filters_retells_from_other_batches() -> None:
+    rows = [{"id": "plan-1"}, {"id": "plan-2"}]
+    existing = [
+        {"plan_id": "plan-1", "judge": 1},
+        {"plan_id": "plan-old", "judge": 1},
+    ]
+    assert _filter_retells_for_batch(rows, existing) == [
+        {"plan_id": "plan-1", "judge": 1}
+    ]
 
 
 def test_tier_baseline_hard_gates(monkeypatch: pytest.MonkeyPatch) -> None:

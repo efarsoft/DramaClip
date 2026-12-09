@@ -269,7 +269,8 @@ def test_stream_without_end_marker_is_truncated() -> None:
 
 def test_stream_with_done_marker_is_complete() -> None:
     client = llm_client.client_for(_CONFIGURED)
-    assert client._read_sse(_sse_lines('{"choices":[{"delta":{"content":"ok"}}]}', "[DONE]")) == "ok"
+    body = _sse_lines('{"choices":[{"delta":{"content":"ok"}}]}', "[DONE]")
+    assert client._read_sse(body) == "ok"
 
 
 def test_stream_with_finish_reason_is_complete_without_done() -> None:

@@ -11,6 +11,7 @@ from typing import Any
 _EXPECTED_BATCHES = 3
 _EXPECTED_EPISODES = 10
 _EXPECTED_MODES = ["full_narration", "cross_narration"]
+_MAX_FAILED_PLANS = 1
 
 
 def _run_path(path: Path) -> Path:
@@ -97,8 +98,12 @@ def summarize_runs(run_dirs: list[Path]) -> dict[str, Any]:
     strict_dual = sum(int((row.get("pass_at_1") or {}).get("strict_dual") or 0) for row in rows)
     judge2_passed = sum(int((row.get("pass_at_1") or {}).get("judge2_passed") or 0) for row in rows)
     judge2_total = sum(int((row.get("pass_at_1") or {}).get("judge2_total") or 0) for row in rows)
-    if sample_size < 18:
-        missing.append(f"样本数 {sample_size} < 18")
+    failed_plans = max(expected_sample_size - sample_size, 0)
+    if failed_plans > _MAX_FAILED_PLANS:
+        missing.append(
+            f"失败方案 {failed_plans} > {_MAX_FAILED_PLANS}"
+            f"（成功 {sample_size}/{expected_sample_size}）"
+        )
 
     tier = "baseline" if not missing else "smoke"
     return {
@@ -107,7 +112,7 @@ def summarize_runs(run_dirs: list[Path]) -> dict[str, Any]:
         "batches": len(rows),
         "expected_sample_size": expected_sample_size,
         "sample_size": sample_size,
-        "failed_plans": expected_sample_size - sample_size,
+        "failed_plans": failed_plans,
         "model": next(iter(models), ""),
         "prompt_hash": next(iter(prompt_hashes), ""),
         "total_tokens": total_tokens,

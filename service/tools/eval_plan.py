@@ -1,6 +1,7 @@
 """M0 规划评测：冻结角度 → 生产 plan_runner → 双裁复述 → run.json。
 
-首跑选题并冻结 angles.json；对照批用 --angles 复用同一输入，--resume 只补缺失方案/裁判。
+首跑选题并冻结 angles.json；对照批用 --angles 复用同一输入，--resume 只补当前输出目录
+绑定的同批方案/裁判，不按项目最近批次猜测。
 判据是硬违反率、复述通过率与 token；成本按官方价格区间记录，不伪装账单。
 """
 
@@ -565,6 +566,7 @@ def _write_run_meta(
         "judge2_temp": judge2_temp if judges >= 2 else None,
         "model": model,
         "episode_count": episode_count,
+        "episode_limit": episode_limit,
         "prompt_hash": prompt_hash,
         "input_hash": input_hash,
         "sample_size": plan_count,
@@ -596,6 +598,75 @@ def _write_run_meta(
         json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     return meta
+
+
+def _load_json_object(path: Path) -> dict[str, Any] | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _write_resume_meta(
+    out_dir: Path,
+    *,
+    job_id: str,
+    project_id: str,
+    modes: list[str],
+    k: int,
+    episode_limit: int | None,
+) -> None:
+    """在开跑前落批次身份；后续 --resume 只认当前输出目录，不猜项目最近批次。"""
+    payload = {
+        "schema_version": "dramaclip.eval-resume.v1",
+        "job_id": job_id,
+        "project_id": project_id,
+        "modes": modes,
+        "k": k,
+        "episode_limit": episode_limit,
+    }
+    (out_dir / "resume.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def _resume_job_id(
+    out_dir: Path,
+    *,
+    project_id: str,
+    modes: list[str],
+    k: int,
+    episode_limit: int | None,
+) -> str:
+    """从当前输出目录的 resume.json/run.json 恢复批次，并拒绝参数漂移。"""
+    path = out_dir / "resume.json"
+    if not path.is_file():
+        path = out_dir / "run.json"
+    if not path.is_file():
+        raise SystemExit("当前输出目录没有 resume.json/run.json，拒绝按项目最近批次猜测")
+    meta = _load_json_object(path)
+    if meta is None or not str(meta.get("job_id") or ""):
+        raise SystemExit(f"批次元数据损坏：{path}")
+    if str(meta.get("project_id") or "") != project_id:
+        raise SystemExit(f"续跑项目不一致：{path}")
+    if meta.get("modes") != modes:
+        raise SystemExit(f"续跑模式不一致：{path}")
+    if int(meta.get("k") or 0) != k:
+        raise SystemExit(f"续跑 K 不一致：{path}")
+    if meta.get("episode_limit") != episode_limit:
+        raise SystemExit(f"续跑集数不一致：{path}")
+    return str(meta["job_id"])
+
+
+def _filter_retells_for_batch(
+    rows: list[dict[str, Any]], existing: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """旧输出目录可能残留别的批次裁判；只保留本批 plan_id。"""
+    valid_ids = {str(row.get("id") or "") for row in rows}
+    return [
+        row for row in existing if str(row.get("plan_id") or "") in valid_ids
+    ]
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -631,16 +702,23 @@ def _cmd_run(args: argparse.Namespace) -> int:
     logs_dir = data_dir / "logs" / "llm"
     logs_dir.mkdir(parents=True, exist_ok=True)
     if args.resume:
-        row = conn.execute(
-            "SELECT batch_id FROM narration_plans WHERE project_id = ?"
-            " AND batch_id IS NOT NULL ORDER BY created_at DESC LIMIT 1",
-            (project_id,),
-        ).fetchone()
-        if row is None:
-            raise SystemExit("没有可续跑的评测批次")
-        job_id = str(row[0])
+        job_id = _resume_job_id(
+            out_dir,
+            project_id=project_id,
+            modes=modes,
+            k=k,
+            episode_limit=args.episode_limit,
+        )
     else:
         job_id = f"eval-{time.time_ns()}"
+        _write_resume_meta(
+            out_dir,
+            job_id=job_id,
+            project_id=project_id,
+            modes=modes,
+            k=k,
+            episode_limit=args.episode_limit,
+        )
 
     # 组跨集输入（项目名/题材/转写/风格指令）——选题与全链共用同一份
     import dramaclip.flows.narration as flows_narration
@@ -671,7 +749,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
     print(f"批完成: job={job_id}，方案 {len(plans)} 条")
     existing_retells: list[dict[str, Any]] = []
     if args.resume and (out_dir / "retells.json").is_file():
-        existing_retells = json.loads((out_dir / "retells.json").read_text(encoding="utf-8"))
+        loaded_retells = json.loads((out_dir / "retells.json").read_text(encoding="utf-8"))
+        if isinstance(loaded_retells, list):
+            existing_retells = _filter_retells_for_batch(rows, loaded_retells)
     skip = {(str(row["plan_id"]), int(row["judge"])) for row in existing_retells}
     retell_rows = existing_retells + _retell_plans(
         plans,
