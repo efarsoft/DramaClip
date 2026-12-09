@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { AsrSegment } from '@dramaclip/protocol';
 import { layout, tokens } from '../../styles/theme';
 import { castTermsOf } from './castTerms';
+import { speakerNameOf } from './speakerKeys';
 
 export function TranscriptCard({
   segments,
@@ -237,9 +238,12 @@ function SpeakerChip({
   if (!speaker) {
     return null;
   }
-  const scoped =
-    episodeNumber === undefined ? undefined : mapping?.[`${String(episodeNumber)}|${speaker}`];
-  return <Chip text={scoped ?? mapping?.[speaker] ?? speaker} color={speakerColor(speaker)} />;
+  return (
+    <Chip
+      text={speakerNameOf(mapping, episodeNumber, speaker) ?? speaker}
+      color={speakerColor(speaker)}
+    />
+  );
 }
 
 const SPEAKER_PALETTE = tokens.speakerPalette;

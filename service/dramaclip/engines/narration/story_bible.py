@@ -21,6 +21,8 @@ import hashlib
 import json
 from typing import Any
 
+from dramaclip.engines.analysis.speaker_identity import speaker_name_of
+
 #: 档案版本：骨架层（非 LLM）。换生成方式必须换这个串，缓存与「已过期」判断都认它。
 STORY_BIBLE_MODEL = "skeleton-v1"
 
@@ -68,8 +70,8 @@ def _lines_of(record: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def _named(speaker: str, episode_number: int, mapping: dict[str, str]) -> str | None:
-    """人工映射：先查带集号键，再回落裸标签（与 `apply_speaker_mapping` 同一口径）。"""
-    return mapping.get(f"{episode_number}|{speaker}") or mapping.get(speaker)
+    """人工映射：先查带集号键，再回落裸标签（与其他消费点同一口径）。"""
+    return speaker_name_of(mapping, episode_number, speaker)
 
 
 def _climax(record: dict[str, Any] | None) -> tuple[float | None, list[float]]:

@@ -173,6 +173,35 @@ def align(
     return out
 
 
+def speaker_key(episode_number: int, label: str) -> str:
+    """`speaker.mapping` 的键：``<集号>|<集内标签>``。
+
+    集号是必须的：同一个「角色A」在第 1 集和第 9 集指两个不同的人。这条规则
+    此前被五处各拼一遍——取名、写映射、读台词证据、选段应用、剧集档案取名，
+    任一处漂移都会让「同一句话认成两个人」静默发生且无人报错。
+    """
+    return f"{int(episode_number)}|{label}"
+
+
+def speaker_name_of(
+    mapping: dict[str, str] | None, episode_number: int | None, label: str
+) -> str | None:
+    """查名字：带集号键优先，回落裸标签（人工建的旧键）；空串视作没名字。
+
+    回落裸标签是历史兼容：0.2.5 前的映射只有「角色A -> 石头」这种不带集号的形式，
+    人工建的键必须继续生效。空串按「没名字」处理而不是当成名字——把说话人设成
+    空串会让下游分不清「这人不认识」和「这人没说话」。
+    """
+    if not mapping:
+        return None
+    if episode_number is not None:
+        scoped = str(mapping.get(speaker_key(episode_number, label)) or "").strip()
+        if scoped:
+            return scoped
+    bare = str(mapping.get(label) or "").strip()
+    return bare or None
+
+
 def _trustworthy(row: dict[str, Any]) -> bool:
     """这一簇够不够「像一个人」：样本够多、而且簇内不是一盘散沙。
 
@@ -202,7 +231,7 @@ def who_is_who(
         number = int(row["episode_number"])
         if number not in entry["episodes"]:
             entry["episodes"].append(number)
-        entry["labels"].append(f"{number}|{row['label']}")
+        entry["labels"].append(speaker_key(number, str(row["label"])))
         entry["texts"].extend(str(text) for text in row.get("texts", ()))
         entry["seconds"] += float(row.get("seconds", 0.0))
     return summary
@@ -271,7 +300,7 @@ def mapping_of(rows: list[dict[str, Any]]) -> dict[str, str]:
     for row in rows:
         for name in self_names([str(text) for text in row.get("texts", ())]):
             if name in strong:
-                out[f"{int(row['episode_number'])}|{row['label']}"] = name
+                out[speaker_key(row["episode_number"], str(row["label"]))] = name
                 break
     return out
 

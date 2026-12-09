@@ -203,3 +203,54 @@ def test_collect_episode_inputs_carries_cast_terms(
     episodes = episodes_repo.list_by_project(memory_db, project_id)
     inputs = flows_narration._collect_episode_inputs(context, episodes)
     assert inputs[0]["cast"][:1] == ["大哥"]
+
+
+# ---- 键规则单点（P1-3）----
+
+
+def test_speaker_key_is_episode_scoped() -> None:
+    """键 = 集号|标签：同一个「角色A」在不同集必须是两个键。"""
+    from dramaclip.engines.analysis.speaker_identity import speaker_key
+
+    assert speaker_key(1, "角色A") == "1|角色A"
+    assert speaker_key(9, "角色A") != speaker_key(1, "角色A")
+
+
+def test_speaker_name_of_prefers_scoped_then_bare() -> None:
+    """回退顺序：带集号键优先，其次人工裸标签键（0.2.5 前的老形式）。"""
+    from dramaclip.engines.analysis.speaker_identity import speaker_name_of
+
+    mapping = {"1|角色A": "石头", "9|角色A": "苏婉清", "角色B": "大哥"}
+    assert speaker_name_of(mapping, 1, "角色A") == "石头"
+    assert speaker_name_of(mapping, 9, "角色A") == "苏婉清"
+    # 该集没建键 → 回落裸标签；裸键是跨集覆盖
+    assert speaker_name_of(mapping, 2, "角色A") is None
+    assert speaker_name_of(mapping, 2, "角色B") == "大哥"
+    assert speaker_name_of({}, 1, "角色A") is None
+    assert speaker_name_of(None, 1, "角色A") is None
+
+
+def test_speaker_name_of_treats_blank_as_unknown() -> None:
+    """空串/纯空白不是名字：把说话人设成空串会让下游分不清「不认识」与「没说话」。"""
+    from dramaclip.engines.analysis.speaker_identity import speaker_name_of
+
+    assert speaker_name_of({"1|角色A": "", "角色A": "石头"}, 1, "角色A") == "石头"
+    assert speaker_name_of({"1|角色A": "   "}, 1, "角色A") is None
+
+
+def test_no_hand_rolled_mapping_key_in_package() -> None:
+    """包内不得再手拼映射键：五处各拼一遍正是这条规则漂移的成因（P1-3）。
+
+    只认 `mapping.get(f"…` 这种直查写法——单点函数内部允许拼串，但查表不许绕开它。
+    """
+    import re
+
+    root = Path(__file__).resolve().parents[2] / "dramaclip"
+    pattern = re.compile(r'mapping\.get\(f"')
+    offenders = [
+        f"{path.relative_to(root).as_posix()}:{number}"
+        for path in root.rglob("*.py")
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if pattern.search(line)
+    ]
+    assert offenders == [], "手拼映射键的查表点：" + "; ".join(offenders)

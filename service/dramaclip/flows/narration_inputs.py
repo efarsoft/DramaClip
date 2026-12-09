@@ -7,6 +7,7 @@ from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.engines.analysis import hotwords as hotwords_engine
+from dramaclip.engines.analysis.speaker_identity import speaker_name_of
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration.plan_inputs import (
     scene_cuts_of,
@@ -42,14 +43,10 @@ def apply_speaker_mapping(
     """真名映射应用：先查带集号键，再回落裸标签；空映射原列表直通。"""
     if not mapping:
         return segments
-    scoped = f"{episode_number}|" if episode_number is not None else None
     out: list[Any] = []
     for seg in segments:
-        name = None
-        if seg.speaker and scoped is not None:
-            name = mapping.get(f"{scoped}{seg.speaker}")
-        if name is None and seg.speaker:
-            name = mapping.get(seg.speaker)
+        speaker = str(getattr(seg, "speaker", "") or "").strip()
+        name = speaker_name_of(mapping, episode_number, speaker) if speaker else None
         if name is not None:
             seg = seg.model_copy(update={"speaker": name})
         out.append(seg)

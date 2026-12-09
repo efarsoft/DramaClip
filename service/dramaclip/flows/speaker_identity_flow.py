@@ -18,7 +18,11 @@ from pathlib import Path
 from typing import Any, cast
 
 from dramaclip.engines.analysis import pipeline
-from dramaclip.engines.analysis.speaker_identity import mapping_of
+from dramaclip.engines.analysis.speaker_identity import (
+    mapping_of,
+    speaker_key,
+    speaker_name_of,
+)
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
@@ -184,7 +188,7 @@ def _texts_by_episode_label(context: Any, project_id: str) -> dict[str, list[str
             speaker = str(item.get("speaker") or "").strip()
             text = str(item.get("text") or "").strip()
             if speaker and text:
-                out.setdefault(f"{number}|{speaker}", []).append(text)
+                out.setdefault(speaker_key(number, speaker), []).append(text)
     return out
 
 
@@ -196,7 +200,7 @@ def _write_mapping(context: Any, project_id: str) -> dict[str, str]:
     texts = _texts_by_episode_label(context, project_id)
     # 取名要台词作证据（自报姓名/被称呼），挂在行上随 align 一起走
     for row in rows:
-        row["texts"] = texts.get(f"{int(row['episode_number'])}|{row['label']}", [])
+        row["texts"] = texts.get(speaker_key(row["episode_number"], str(row["label"])), [])
     # 没证据的行不写键：本集标签原样显示「角色A」，比硬塞一个「角色7」干净；
     # 旧版本写过的自动键会被这次重写清掉（merged 只留手动裸键）。
     auto = mapping_of(rows)
@@ -258,7 +262,7 @@ def _write_characters(context: Any, project_id: str) -> int:
         number = int(episode["episode_number"])
         characters = []
         for label in sorted(counts, key=lambda lb: -counts[lb]):
-            name = mapping.get(f"{number}|{label}") or mapping.get(label)
+            name = speaker_name_of(mapping, number, label)
             characters.append(
                 {
                     "label": label,

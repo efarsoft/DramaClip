@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { analysisApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
+import { parseSpeakerKey, speakerKeyOf, speakerNameOf } from './speakerKeys';
 import { StoryBibleBlock } from './StoryBibleBlock';
 import { useRebuildSpeakers } from './useRebuildSpeakers';
 
@@ -17,21 +18,16 @@ const META = {
   lineHeight: tokens.text.meta.leading,
 } as const;
 
-/** 自动键：`集号|角色标签`（与 narration 消费端同一格式）。 */
-function scopedKey(episodeNumber: number, label: string): string {
-  return `${String(episodeNumber)}|${label}`;
-}
+/** 自动键：`集号|角色标签`（唯一定义点在 ./speakerKeys）。 */
 
 /** 人物表：按名字归并带集号的键 → [{name, episodes}]，集多的在前。 */
 export function personsOf(mapping: Record<string, string>): { name: string; episodes: number[] }[] {
   const byName = new Map<string, Set<number>>();
   for (const [key, name] of Object.entries(mapping)) {
-    const [head, label] = key.split('|');
-    if (label === undefined) continue;
-    const episode = Number(head);
-    if (!Number.isFinite(episode)) continue;
+    const parsed = parseSpeakerKey(key);
+    if (parsed === null) continue;
     const set = byName.get(name) ?? new Set<number>();
-    set.add(episode);
+    set.add(parsed.episode);
     byName.set(name, set);
   }
   return [...byName.entries()]
@@ -138,7 +134,7 @@ export function SpeakerMappingCard({
   );
   /** 本集这一行显示什么：带集号的键优先，其次人工裸键（与文案链查表顺序一致）。 */
   const effectiveOf = (label: string): string =>
-    mapping[scopedKey(episodeNumber, label)] ?? mapping[label] ?? '';
+    speakerNameOf(mapping, episodeNumber, label) ?? '';
 
   const commit = async (next: Record<string, string>): Promise<void> => {
     try {
@@ -154,7 +150,7 @@ export function SpeakerMappingCard({
 
   const save = async (label: string, raw: string): Promise<void> => {
     const name = raw.trim();
-    const key = scopedKey(episodeNumber, label);
+    const key = speakerKeyOf(episodeNumber, label);
     if (name === effectiveOf(label)) return;
     const next: Record<string, string> = {};
     for (const [entry, value] of Object.entries(mapping)) {
@@ -187,7 +183,7 @@ export function SpeakerMappingCard({
       <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm }}>
         {labels.map((label) => {
           const name = effectiveOf(label);
-          const auto = mapping[scopedKey(episodeNumber, label)] !== undefined;
+          const auto = mapping[speakerKeyOf(episodeNumber, label)] !== undefined;
           return (
             <SpeakerLabelRow
               key={label}
