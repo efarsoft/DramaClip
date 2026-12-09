@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import dramaclip.engines.subtitle.caption_font as caption_font_mod
+from dramaclip.engines.subtitle import caption_font as captured_font
 from dramaclip.infra.ffmpeg import cover as cover_engine
 from dramaclip.infra.ffmpeg import runner
 
@@ -109,7 +110,8 @@ def test_composition_chain_with_title(
     calls = _record_runs(monkeypatch)
     out = tmp_path / "cover.jpg"
     assert cover_engine.extract_cover(
-        tmp_path / "ep1.mp4", out, seek_s=21.5, title="她的反击", composition_vf=_COMPOSITION
+        tmp_path / "ep1.mp4", out, seek_s=21.5, title="她的反击", composition_vf=_COMPOSITION,
+        font_face=captured_font.bundled_face_path(),
     )
     vf = _vf(calls[0])
     assert vf.startswith(_COMPOSITION + "," + cover_engine._COVER_THUMB_VF + ",drawtext=")  # noqa: SLF001

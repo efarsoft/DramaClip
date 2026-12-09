@@ -44,6 +44,7 @@ def extract_cover(
     seek_s: float = 1.5,
     title: str | None = None,
     composition_vf: str | None = None,
+    font_face: Path | None = None,
 ) -> bool:
     """先试钩子帧（默认成片 1.5s），越界回退 1s、再回退第一帧；均失败返回 False。
 
@@ -54,10 +55,16 @@ def extract_cover(
     之前，用于从源素材截帧时复现成片构图（increase 填充 → 跟脸裁窗 → 输出分辨率，
     三级链由调用方拼好，见 api/export._cover_source_frame）；默认 None 时命令与旧
     形状逐字节一致。
+
+    `font_face`：烧标题用的随包字面文件，**由调用方解析后传入**（字幕域归
+    engines，infra 不许反向 import 它）。未传=没有可用字面，与「随包字体不可用」
+    同一降级（warn + 无字层截帧）。
     """
     lines = _wrap_title(title) if title is not None else None
     if lines is not None:
-        face = bundled_font_face()
+        # 字体面由调用方解析后传进来（infra 不认识字幕域，不许反向 import engines）；
+        # 未传 = 没有可用的字面，与「随包字体不可用」同一降级。
+        face = font_face
         if face is None:
             _LOGGER.warning("随包字体不可用，封面标题字层降级为无字层截帧：%r", title)
         else:
@@ -135,26 +142,6 @@ def _fontsize_for(lines: list[str]) -> int:
     """按出图宽反推字号：CJK 全角字宽≈fontsize，留 10% 边距，边界随宽度等比。"""
     longest = max(len(line) for line in lines)
     return max(_FONT_MIN, min(_FONT_MAX, int(_COVER_WIDTH * 0.9 / longest)))
-
-
-def bundled_font_face() -> Path | None:
-    """随包字体文件（drawtext 要 fontfile= 具体文件，CaptionFont 只给 files_dir）。
-
-    公开入口：封面标题字层与成片 AI 标注（engines/exporter/ai_label.py）共用。
-    """
-    # 惰性导入：infra→engines 仅此一处，且只在真的要烧字层时才付出导入成本
-    from dramaclip.engines.subtitle import caption_font as caption_font_mod
-
-    try:
-        font = caption_font_mod.caption_font()
-    except (OSError, ValueError):
-        return None
-    faces = sorted(
-        path
-        for path in font.files_dir.glob("*")
-        if path.suffix.lower() in caption_font_mod.FACE_SUFFIXES
-    )
-    return faces[0] if faces else None
 
 
 def filter_path(path: Path) -> str:

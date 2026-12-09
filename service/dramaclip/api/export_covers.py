@@ -19,6 +19,7 @@ from dramaclip.api.context import AppContext
 from dramaclip.api.export_audit import _note_degraded
 from dramaclip.engines.analysis.models import OcrSegment
 from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.subtitle import caption_font
 from dramaclip.engines.subtitle.ass_generator import (
     TRAILING_MARKS,
     coverage_promised,
@@ -241,6 +242,15 @@ def _cover_source_frame(
     return source, seek_s, composition
 
 
+def _bundled_face() -> Path | None:
+    """封面标题字层要的随包字面：解析归字幕域，infra 只收结果路径。
+
+    api 层看得见 routes 两侧，由这里解析后传给 `extract_cover`——那才是
+    正常方向（infra 不许反向 import engines，见 test_layering）。
+    """
+    return caption_font.bundled_face_path()
+
+
 def _extract_cover(
     context: AppContext,
     export_id: str,
@@ -274,11 +284,12 @@ def _extract_cover(
     if source_frame is not None:
         source, seek_s, composition = source_frame
         if ffmpeg_cover.extract_cover(
-            source, cover_path, seek_s=seek_s, title=title, composition_vf=composition
+            source, cover_path, seek_s=seek_s, title=title, composition_vf=composition,
+            font_face=_bundled_face()
         ):
             exports_repo.set_cover(context.conn, export_id, str(cover_path))
             return
-    if ffmpeg_cover.extract_cover(out_path, cover_path, title=title):
+    if ffmpeg_cover.extract_cover(out_path, cover_path, title=title, font_face=_bundled_face()):
         exports_repo.set_cover(context.conn, export_id, str(cover_path))
 
 
@@ -530,11 +541,13 @@ def generate_platform_covers(
                 if frame is not None:
                     source, seek_s, _base = frame
                     ok = ffmpeg_cover.extract_cover(
-                        source, target, seek_s=seek_s, title=title, composition_vf=composition
+                        source, target, seek_s=seek_s, title=title, composition_vf=composition,
+                        font_face=_bundled_face()
                     )
             if not ok and out_path.is_file():
                 ok = ffmpeg_cover.extract_cover(
-                    out_path, target, title=title, composition_vf=composition
+                    out_path, target, title=title, composition_vf=composition,
+                    font_face=_bundled_face()
                 )
             if ok:
                 covers[name] = str(target)
@@ -562,7 +575,7 @@ def ensure_covers(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
             plan_row = plans_repo.get(context.conn, plan_id)
             if plan_row is not None:
                 title = _cover_title(context, plan_row)
-        if ffmpeg_cover.extract_cover(out_path, cover_path, title=title):
+        if ffmpeg_cover.extract_cover(out_path, cover_path, title=title, font_face=_bundled_face()):
             exports_repo.set_cover(context.conn, str(row["id"]), str(cover_path))
             generated += 1
     return {"ok": True, "generated": generated}

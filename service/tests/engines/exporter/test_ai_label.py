@@ -80,7 +80,7 @@ def test_label_vf_shape() -> None:
 def _stub_font(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     face = tmp_path / "NotoSansSC-Regular.otf"
     face.write_bytes(b"fake-font")
-    monkeypatch.setattr(ai_label.ffmpeg_cover, "bundled_font_face", lambda: face)
+    monkeypatch.setattr(ai_label.caption_font, "bundled_face_path", lambda: face)
     return face
 
 
@@ -112,7 +112,7 @@ def test_prepare_fingerprint_tracks_font_content(
 def test_prepare_without_font_raises(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(ai_label.ffmpeg_cover, "bundled_font_face", lambda: None)
+    monkeypatch.setattr(ai_label.caption_font, "bundled_face_path", lambda: None)
     with pytest.raises(ai_label.AiLabelError, match="字体"):
         ai_label.prepare(tmp_path, (1080, 1920))
 

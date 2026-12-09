@@ -98,3 +98,21 @@ def fontsdir_option(font: CaptionFont) -> str:
     份 ASS 在随包字面下每字步进 0.691em，落到系统兜底是 0.789em。
     """
     return f"fontsdir='{font.files_dir.as_posix().replace(':', chr(92) + ':')}'"
+
+
+def bundled_face_path() -> Path | None:
+    """随包字体面里实际要给 drawtext 用的那个文件（没有就 None）。
+
+    为什么住在这里：封面标题字层（infra/ffmpeg/cover）与成片 AI 标注
+    （engines/exporter/ai_label）都要它，而「随包字体在哪、哪些后缀算字面」是
+    字幕域的知见，不是基础设施的。infra 侧只收一个已解析好的文件路径——否则
+    infra 要反向 import engines 才拿得到它（2026-12-09 审查 §4-P1-2）。
+    """
+    try:
+        font = caption_font()
+    except (OSError, ValueError):
+        return None
+    faces = sorted(
+        path for path in font.files_dir.glob("*") if path.suffix.lower() in FACE_SUFFIXES
+    )
+    return faces[0] if faces else None

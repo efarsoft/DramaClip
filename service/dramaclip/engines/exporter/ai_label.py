@@ -20,6 +20,7 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from dramaclip.engines.subtitle import caption_font
 from dramaclip.infra import config
 from dramaclip.infra.ffmpeg import cover as ffmpeg_cover
 
@@ -74,7 +75,7 @@ def prepare(work_dir: Path, out_size: tuple[int, int]) -> AiLabelSpec:
     摘要覆盖文案 + 画布派生的字号/边距 + 字体文件内容；textfile 路径不进摘要
     （它随 work_dir 变化，进签名会让每次续跑都判不可复用）。
     """
-    face = ffmpeg_cover.bundled_font_face()
+    face = caption_font.bundled_face_path()
     if face is None:
         raise AiLabelError("随包字体不可用，无法烧制 AI 生成标注")
     work_dir.mkdir(parents=True, exist_ok=True)

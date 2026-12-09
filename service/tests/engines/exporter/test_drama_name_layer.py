@@ -67,7 +67,7 @@ def test_layer_vf_top_left() -> None:
 def _stub_font(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     face = tmp_path / "NotoSansSC-Regular.otf"
     face.write_bytes(b"fake-font")
-    monkeypatch.setattr(drama_name_layer.ffmpeg_cover, "bundled_font_face", lambda: face)
+    monkeypatch.setattr(drama_name_layer.caption_font, "bundled_face_path", lambda: face)
     return face
 
 
@@ -98,7 +98,7 @@ def test_empty_name_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 
 
 def test_missing_font_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(drama_name_layer.ffmpeg_cover, "bundled_font_face", lambda: None)
+    monkeypatch.setattr(drama_name_layer.caption_font, "bundled_face_path", lambda: None)
     with pytest.raises(drama_name_layer.DramaNameLayerError, match="字体"):
         drama_name_layer.prepare(tmp_path, (1080, 1920), "大明王朝")
 

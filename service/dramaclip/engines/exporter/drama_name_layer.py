@@ -12,6 +12,7 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
+from dramaclip.engines.subtitle import caption_font
 from dramaclip.infra import config
 from dramaclip.infra.ffmpeg import cover as ffmpeg_cover
 
@@ -63,7 +64,7 @@ def prepare(work_dir: Path, out_size: tuple[int, int], drama_name: str) -> Drama
     name = drama_name.strip()
     if not name:
         raise DramaNameLayerError("剧名为空，无法烧制剧名常驻层")
-    face = ffmpeg_cover.bundled_font_face()
+    face = caption_font.bundled_face_path()
     if face is None:
         raise DramaNameLayerError("随包字体不可用，无法烧制剧名常驻层")
     work_dir.mkdir(parents=True, exist_ok=True)
