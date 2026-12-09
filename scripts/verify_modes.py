@@ -92,6 +92,12 @@ MAX_FREEZE_S = 2.0  # 任一静止段超过这么久即判失败
 #   · Phase C `loudnorm` 原地重编码：**+0.032s**（20 段那支：音频轨 40.427→40.458，视频轨不动）。
 # 三倍余量仍低于最短一段（安全切点下限 `jitter._MIN_SEGMENT_S` 0.45s），丢一段不会被吃掉。
 DURATION_RECONCILE_TOL_S = 0.10
+# 每段拼接自己带一点零头：真机 2026-12-09 单槽跑实测（8 段，整条 full_narration）
+# 逐段「成片区间 − 段产物时长」= +0.008…+0.058s，合计 +0.206s，而 Σ段产物 = 119.994s
+# 与规划 119.99s 相等——丢段没发生，多出来的是每段一帧左右的 mux 零头。旧注释写
+# 「与段数无关」，那是 20 段那支没量逐段区间的误读；实测随段数线性增长，所以容差按
+# 段数建模：`基础 + 每段 × 段数`。0.06 是实测最坏值的三倍余量，仍远小于最短一段。
+DURATION_PER_SEGMENT_TOL_S = 0.06
 
 # 设计上"全程压底"的模式：`engines/narration/modes_w8.py::build_full` 给每一段都写
 # `audio="ducked"`，所以这个模式的时间轴里不该出现原声直通段。业主立案④的排查项原话是
@@ -312,6 +318,35 @@ def source_window_lufs(video: Path, start: float, end: float) -> float | None:
     return None
 
 
+def film_segment_windows(film: Path) -> dict[int, tuple[float, float]]:
+    """从成片的 `.filmmap.json` 读出「第 N 段在成片里占哪一段」（按 `seq` 键）。
+
+    为什么需要这一层：压底判据要量**混音后的段**，而生产在导出成功后就把 `seg_*.mp4`
+    收走了（`export_render._cleanup_export_segments`，只留 `.sig` 与 `.ass`）。真机首跑
+    （2026-12-09）的结果是 8 段混音一段都量不到、整行判据作废——判据量的对象在生产路径
+    上根本不存在。成片是交付物本身，`filmmap` 又已经记了每段的 `film_start`，按它切窗口
+    量同一个东西，还顺带把"拼进去的是不是规划的那几段"一起量了。
+    """
+    filmmap = film.with_name(f"{film.stem}.filmmap.json")
+    if not filmmap.is_file():
+        return {}
+    try:
+        rows = json.loads(filmmap.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(rows, list):
+        return {}
+    total = probe_duration_s(film)
+    ordered = sorted(
+        (int(r["seq"]), float(r["film_start"])) for r in rows if "seq" in r and "film_start" in r
+    )
+    windows: dict[int, tuple[float, float]] = {}
+    for index, (seq, start) in enumerate(ordered):
+        end = ordered[index + 1][1] if index + 1 < len(ordered) else total
+        if end > start:
+            windows[seq] = (start, end)
+    return windows
+
 def power_sum_db(*levels: float) -> float:
     """若干路声音按功率相加后的响度（dB）。
 
@@ -371,9 +406,14 @@ def _declared_mix_lufs(
     if speed is None:
         return None
     fmt = encoder._audio_format_filter()
+    # 侧链补静音这一级必须照抄：生产用它把侧链补到段长，`sidechaincompress` 才不会在
+    # 旁白说完处收尾、把床一起截短（2026-12-09 尾巴无声的根因）。探针少这一级，量的是
+    # 一条比成片短的链，残差会随「旁白比画面短多少」漂。
+    out_dur = max((float(end) - float(start)) / float(speed), 0.05)
     graph = (
         f"[0:a]{fmt},volume={volume},atempo={speed}[bg];"
-        f"[1:a]{fmt},atempo={speed},asplit=2[tts][sc];"
+        f"[1:a]{fmt},atempo={speed},asplit=2[tts][sc0];"
+        f"[sc0]apad=whole_dur={out_dur:.3f}[sc];"
         f"[bg][sc]{encoder._SIDECHAIN_COMPRESS}[bed];"
         f"[bed][tts]amix=inputs=2:duration=first:normalize=0,"
         f"{encoder._peak_ceiling_filter()},ebur128=framelog=quiet[a]"
@@ -431,6 +471,28 @@ def probe_duration_s(video: Path) -> float:
         return float(json.loads(proc.stdout)["format"]["duration"])
     except Exception:  # noqa: BLE001 - 探测失败按 0 处理，交给时长断言去判
         return 0.0
+
+
+def audio_vs_video_s(film: Path) -> float | None:
+    """成片音轨比视频轨短多少秒（正数=音轨先结束，尾部没声音）。
+
+    为什么要单独上一列：2026-12-09 单槽那支 `full_narration` 成片，视频到 120.16s、
+    音轨只到 117.54s，最后约 2.5s 是空的，而当时所有判据都是绿的——响度、真峰、冻结、
+    段数都不管"声音有没有铺到画面末尾"。先记成观测量，等下一支片子量到再决定定数。
+    """
+    proc = sh([FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,duration",
+               "-of", "json", str(film)])
+    try:
+        streams = json.loads(proc.stdout)["streams"]
+    except Exception:  # noqa: BLE001 - 量不到就不上账，不给 0 假装正好
+        return None
+    video = next((float(s["duration"]) for s in streams
+                  if s.get("codec_type") == "video" and s.get("duration")), None)
+    audio = next((float(s["duration"]) for s in streams
+                  if s.get("codec_type") == "audio" and s.get("duration")), None)
+    if video is None or audio is None:
+        return None
+    return round(video - audio, 2)
 
 
 def segment_recorded_duration(seg_path: Path) -> float:
@@ -554,7 +616,9 @@ def _mode_table_drift() -> list[str]:
     return problems
 
 
-def _check_ducking(mode: str, captured: list[dict[str, Any]]) -> tuple[list[str], dict[str, Any]]:
+def _check_ducking(
+    mode: str, captured: list[dict[str, Any]], film: Path | None = None
+) -> tuple[list[str], dict[str, Any]]:
     """语音避让（业主立案④「解说与原声同音量叠放」）的段级判据。
 
     三道一起才成立：
@@ -576,6 +640,12 @@ def _check_ducking(mode: str, captured: list[dict[str, Any]]) -> tuple[list[str]
     量不到一律算红、不算通过：段文件、干音、源窗口与干音的天花板探针遍都在本次渲染摸得着
     的地方，读不到就是判据覆盖为 0——那正是本门禁历史上「零值空转通过」的形状。探针遍量不到
     尤其不许退回"拿没过限幅的干音算"，那等于把响引擎那一档永远判不出来。
+
+    **混音段从哪量**：只能量**段产物**。成片不行——Phase C 的 `loudnorm` 是整片归一，
+    2026-12-09 实测整片被抬高约 3.0 dB（8 段残差齐刷刷 +3.0），而声明链探针量的是归一
+    之前的电平，两者差一个整片增益，逐段残差就全成了假红。所以门禁自己把
+    `DRAMACLIP_KEEP_EXPORT_SEGMENTS=1` 打开（生产默认仍清段文件），段文件读不到就直接
+    判红并说明原因——不许拿成片窗口凑一个看着像结论的数。
     """
     allowed_volumes = {
         "narration": {encoder._NARRATION_BED_VOLUME},
@@ -610,7 +680,14 @@ def _check_ducking(mode: str, captured: list[dict[str, Any]]) -> tuple[list[str]
             )
         dry = Path(str(record["tts_path"]))
         source = Path(str(record["source"]))
-        if not segment.is_file() or not dry.is_file() or not source.is_file():
+        if not segment.is_file():
+            failures.append(
+                f"{mode}: 段 {segment.name} 不在盘上 —— 压底判据只能量段产物（成片已过"
+                " Phase C 整片归一，绝对电平与声明链不可比）。门禁本应保留段文件，"
+                "跑到这里说明保留没生效（DRAMACLIP_KEEP_EXPORT_SEGMENTS）"
+            )
+            continue
+        if not dry.is_file() or not source.is_file():
             failures.append(f"{mode}: 量不到压底（{segment.name} / {dry.name} /"
                             f" {source.name} 有不在的）")
             continue
@@ -737,7 +814,8 @@ def _check_source_fit(
 
 
 def _check_duration_reconciliation(
-    mode: str, captured: list[dict[str, Any]], film_duration_s: float
+    mode: str, captured: list[dict[str, Any]], film_duration_s: float,
+    film: Path | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """成片时长必须等于「各段 Phase A 产物时长之和」（业主立案⑤，裁决＝把上限重定义为规划时长）。
 
@@ -800,18 +878,31 @@ def _check_duration_reconciliation(
     if drift == 0.0:
         # round 会留下 -0.0：这一列印的是带符号数，"-0.00" 读起来像"少了点什么"。
         drift = 0.0
-    if abs(drift) > DURATION_RECONCILE_TOL_S:
+    # 容差按段数建模：基础 0.10 + 每段 0.06（真机逐段区间实测，见常量注释）。段数取**成片
+    # 里实际拼进去的段数**——`filmmap` 有就用它，没有才退回产物数；多拼进去的段正是它要多抓的。
+    in_film = len(film_segment_windows(film)) if film is not None else 0
+    pieces = in_film or len(measured)
+    tol = round(DURATION_RECONCILE_TOL_S + DURATION_PER_SEGMENT_TOL_S * pieces, 2)
+    if in_film and in_film != len(measured):
+        failures.append(
+            f"{mode}: 成片里有 {in_film} 段，生产只记了 {len(measured)} 段产物 —— "
+            "有段被拼了进来却没走这次的渲染记账（残留的 seg_*.mp4？）"
+        )
+    if abs(drift) > tol:
         why = ("段在 concat 阶段丢了" if drift < 0
                else "有多出的段被拼了进去（残留的 seg_*.mp4？）")
         failures.append(
             f"{mode}: 成片 {film_duration_s:.2f}s 对不上规划 {planned:.2f}s"
-            f"（{len(measured)} 段产物，差 {drift:+.2f}s > 容差 {DURATION_RECONCILE_TOL_S}s）"
+            f"（{len(measured)} 段产物，差 {drift:+.2f}s > 容差 {tol}s"
+            f"＝基础 {DURATION_RECONCILE_TOL_S} + {pieces}×{DURATION_PER_SEGMENT_TOL_S}）"
             f" —— {why}"
         )
     return failures, {
         "planned_output_s": planned,
         "planned_segments_measured": len(measured),
         "duration_from_sig": from_sig,
+        "duration_tolerance_s": tol,
+        "segments_in_film": in_film,
         "duration_vs_planned_s": drift,
     }
 
@@ -832,6 +923,9 @@ _BASELINE_FLOAT_METRICS: dict[str, float] = {
     # 这件事只剩这一列能报漂移（indextts2 真机 −3.6 dB / kokoro ≈0 dB）。容差取 1.5：
     # 比这两个引擎的真实差小，换电平必报；比同一条 ebur128 量法的自复现抖动（≤0.2）大。
     "duck_worst_limiter_db": 1.5,
+    # 音轨比画面短多少秒（正数=尾部没声音）。2026-12-09 那支真机成片差 2.62s 却全绿，
+    # 容差取 0.5：正常成片实测差在 0.2s 内（raw_clip 0.04 / ultra_short_hook 0.22）。
+    "audio_vs_video_s": 0.5,
 }
 _FREEZE_DRIFT_S = 0.5
 
@@ -967,6 +1061,12 @@ def main() -> int:
         default=str(REPO / "service" / "review_fixtures"),
         help="质量黄金集标注样本目录（--quality-gate 消费；缺省 review_fixtures）",
     )
+    ap.add_argument(
+        "--drop-segments",
+        action="store_true",
+        help="跑完让生产照常删 seg_*.mp4（默认**保留**：压底判据只能量段产物，成片已过 "
+        "Phase C 整片归一，绝对电平与声明链不可比）",
+    )
     args = ap.parse_args()
 
     # 离线质量门禁（B3-13）：量化指标漂移先于真机规格门禁——几秒跑完，
@@ -1056,6 +1156,11 @@ def main() -> int:
     # 不设它，上面联好的 runtimes 联接没人读，配了 indextts2/cosyvoice 的机器上
     # 门禁一律判「未装运行环境」而以退出码 2 收场——桌面端启动服务时也设了这个变量。
     os.environ["DRAMACLIP_DATA_DIR"] = str(work)
+    # 段产物**默认保留**：压底判据量的是"声明链 vs 实际混音"，两者都必须在 Phase C
+    # 整片归一之前。成片已被 loudnorm 抬高整片增益（真机 +3.0 dB），拿成片窗口量出来
+    # 的残差是齐刷刷的假红。`--drop-segments` 只是给"我知道这次不查压底"的人开的口子。
+    if not args.drop_segments:
+        os.environ["DRAMACLIP_KEEP_EXPORT_SEGMENTS"] = "1"
 
     media = Path(args.media)
     if not media.is_dir():
@@ -1216,6 +1321,9 @@ def main() -> int:
             "integrated_lufs": integrated,
             "true_peak_dbtp": true_peak,
             "max_freeze_s": round(max_freeze_s(clip), 2),
+            # 音轨有没有铺到画面末尾（正数=尾部没声音）。只有观测、暂不判红：
+            # 定数要等第二支真实成片量到再定，先让这一列进 summary 与基线。
+            "audio_vs_video_s": audio_vs_video_s(clip),
             "planner": plan.get("planner"),
             "segments": len(timeline),
             "episodes_used": episodes_used,
@@ -1316,15 +1424,15 @@ def main() -> int:
                 f"{mode}: 只用了 {rec['episodes_used']} 集素材，--require-cross-episode "
                 "要求成片真的跨集（默认不加这个开关，见上方注释）"
             )
-        duck_failures, duck_rec = _check_ducking(mode, CAPTURED)
+        duck_failures, duck_rec = _check_ducking(mode, CAPTURED, clip)
         failures.extend(duck_failures)
         rec.update(duck_rec)
         fit_failures, fit_rec = _check_source_fit(mode, CAPTURED)
         failures.extend(fit_failures)
         rec.update(fit_rec)
-        # 立案⑤：成片时长必须等于 Σ 各段 Phase A 产物时长（容差是实测出来的，见函数文档）。
+        # 立案⑤：成片时长必须等于 Σ 各段 Phase A 产物时长（容差按段数建模，见函数文档）。
         dur_failures, dur_rec = _check_duration_reconciliation(
-            mode, CAPTURED, float(rec["duration_s"]))
+            mode, CAPTURED, float(rec["duration_s"]), clip)
         failures.extend(dur_failures)
         rec.update(dur_rec)
         rows.append(rec)

@@ -353,9 +353,16 @@ def _cleanup_export_segments(context: AppContext, export_id: str) -> None:
     """导出成功后收走段文件（长跑稳定性④）：seg_*.mp4 + concat.txt 占大头，
     留着没有复用价值（成片已交付、sig 签名供断点续跑判定保留）。
     清理失败不挡成功——磁盘上多留几 GB 比误报导出失败好。
+
+    `DRAMACLIP_KEEP_EXPORT_SEGMENTS=1` 时不删：只有段产物能回答"这一段的音频为什么
+    比画面短"（2026-12-09 那支成片音轨比视频短 2.6s，段文件已被收走，无从下刀）。
     """
+    import os as _os
     import shutil as _shutil
 
+    if _os.environ.get("DRAMACLIP_KEEP_EXPORT_SEGMENTS") in ("1", "true", "yes"):
+        context.notifier.log("info", "已按 DRAMACLIP_KEEP_EXPORT_SEGMENTS 保留段文件")
+        return
     work = context.work_dir / "export" / export_id
     try:
         if not work.is_dir():

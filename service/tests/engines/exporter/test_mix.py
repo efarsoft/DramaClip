@@ -84,6 +84,23 @@ def test_amix_does_not_normalize_inputs() -> None:
     assert "volume=0.08," in joined_ducked and "normalize=0" in joined_ducked
 
 
+def test_sidechain_is_padded_to_segment_length() -> None:
+    """侧链补静音：旁白比画面短时，不许让压底后的床跟着旁白一起结束。
+
+    2026-12-09 真机根因——`sidechaincompress` 以侧链结束时刻收尾，于是整段音频长度
+    = 旁白长度。8 段实测每段音频比画面短 0.15～0.74s，160.3s 的成片音轨只到 157.76s，
+    最后 2.54s 空画面，而当时所有判据都是绿的。`apad=whole_dur=<段长>` 把侧链补到段长，
+    床就不会被截断（补的是静音，静音不触发压缩）。
+    """
+    for audio in ("narration", "ducked"):
+        args = _args(audio, "n1.mp3")
+        graph = args[args.index("-filter_complex") + 1]
+        assert "apad=whole_dur=3.000" in graph, "侧链没补到段长（3.0s 窗口）"
+        # 补的是侧链那一支的副本，旁白自己不许被拉长成静音尾巴进 amix 的语义
+        assert "[sc0]apad=whole_dur=3.000[sc]" in graph
+        assert "[1:a]" in graph and "asplit=2[tts][sc0]" in graph
+
+
 def test_sidechain_ducks_bed_before_amix() -> None:
     """旁白开口时原声再压一截：侧链在 amix 前，限幅器仍收尾。"""
     for audio in ("narration", "ducked"):

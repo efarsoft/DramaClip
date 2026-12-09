@@ -34,6 +34,7 @@ const KNOWN_KEYS = new Set([
   'download.hf_mirror',
   'download.ms_base',
   'hardware.max_parallel_jobs',
+  'hardware.tts_parallel',
 ]);
 
 const dynamic: DynamicOptions = {
@@ -141,5 +142,20 @@ describe('视频编码选项（规格 §4.4：值必须是 ffmpeg 真编码器�
     expect(field?.help).toContain('AMF');
     expect(field?.help).toContain('QSV');
     expect(field?.help).not.toContain('DirectML');
+  });
+});
+
+describe('配音并行数（2026-12-09 内存超卖事故后补的入口）', () => {
+  it('默认项是串行，自动排在它后面（保留但默认不启用）', () => {
+    const field = section('hardware').fields.find((f) => f.key === 'hardware.tts_parallel');
+    const options = field?.options?.({}) ?? [];
+    expect(options[0]).toEqual({ label: '串行（推荐）', value: '1' });
+    expect(options.map((o) => o.value)).toContain('0');
+  });
+
+  it('帮助文案把「自动会先扣系统预留」说清楚，不承诺并行一定更快', () => {
+    const field = section('hardware').fields.find((f) => f.key === 'hardware.tts_parallel');
+    expect(field?.help).toContain('预留');
+    expect(field?.help).not.toContain('更快');
   });
 });

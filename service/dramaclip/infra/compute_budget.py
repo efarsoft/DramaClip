@@ -8,11 +8,14 @@
 各处写死。
 
 口径：
-- `hardware.tts_parallel`：>0 为显式槽位上限；0/空/非法 = 自动。
-- 自动 = min(4, CPU//4, 内存可容纳槽位数)，本地克隆系（每 worker 常驻约 5GB
-  模型）比云端（每槽仅一条 HTTP 连接）保守得多。
+- `hardware.tts_parallel`：>0 为显式槽位上限；0/空/非法 = 自动。**出厂默认是 1（串行）**，
+  自动档只给明确想要并行的人用。
+- 自动 = min(4, CPU//4, 可用内存扣掉系统预留后能容纳的槽位数)，本地克隆系（每 worker
+  常驻一整份模型）比云端（每槽仅一条 HTTP 连接）保守得多。
 - 小内存机器（<12GB）对本地克隆系恒为 1：两个模型同时常驻会把系统压进交换区，
   「并行更快」在换页面前不成立。
+- 内存要**扣预留再除**：机器不是只跑配音，浏览器/剪辑软件还要活；一块 64GB 的机器
+  空闲 26GB 时并不等于能塞 4 个 10GB 模型。
 """
 
 from __future__ import annotations
@@ -23,14 +26,20 @@ import os
 _LOCAL_CLONE_ENGINES = frozenset({"indextts2", "cosyvoice"})
 
 _MAX_TTS_WORKERS = 4
-#: 每个本地克隆 worker 的常驻估算（IndexTTS2 实测约 5GB，留 6GB 余量）
-_LOCAL_WORKER_RAM_GB = 6.0
+#: 每个本地克隆 worker 的常驻估算：取引擎卡上 IndexTTS-2.5 的模型体积 10.22GB 再加
+#: 运行开销。旧值 6.0 是 2026-12 初的粗估，比模型本身还小 4.2GB——真机后果：64GB
+#: 机器空闲 25.9GB 时算出 4 槽，4 个 worker 同时冷启把内存挤爆，某个 worker 600s
+#: 没回就绪被看门狗杀掉（「IndexTTS worker 就绪握手超时」）。
+_LOCAL_WORKER_RAM_GB = 10.5
 #: 云端/轻量引擎每槽只占一条连接，内存不是约束
 _CLOUD_WORKER_RAM_GB = 0.2
 #: 本地克隆系每个 worker 的推理线程组：4 线程 × 4 worker 正好吃满 16 线程
 _THREADS_PER_LOCAL_WORKER = 4
 _THREADS_PER_CLOUD_WORKER = 2
 _SMALL_RAM_GB = 12.0
+#: 系统预留：至少 8GB，且不少于总内存的 1/4——留给人机共用的其他软件，不是留给配音。
+_SYSTEM_RESERVE_MIN_GB = 8.0
+_SYSTEM_RESERVE_SHARE = 0.25
 
 
 def cpu_count() -> int:
@@ -65,18 +74,23 @@ def threads_per_worker(engine_name: str) -> int:
 
 
 def auto_tts_workers(engine_name: str) -> int:
-    """自动档：核数、内存两道闸取小，外加上限 4。"""
+    """自动档：核数、内存两道闸取小，外加上限 4。
+
+    `by_ram` 用的是「空闲扣掉系统预留」而不是空闲本身：机器不是只跑配音。这台 64GB
+    机器空闲 25.9GB、预留 16GB，剩 9.9GB 连一个 10.5GB 的槽都放不下 → 自动档给 1，
+    与「宁可慢、不许把系统压进交换区」的立场一致。
+    """
     local = is_local_clone_engine(engine_name)
     per_worker_gb = _LOCAL_WORKER_RAM_GB if local else _CLOUD_WORKER_RAM_GB
     total_gb, free_gb = _ram_gb()
     if local and total_gb and total_gb < _SMALL_RAM_GB:
         return 1
     by_cpu = max(1, cpu_count() // threads_per_worker(engine_name))
-    by_ram = (
-        _MAX_TTS_WORKERS
-        if free_gb <= 0
-        else max(1, int(free_gb // per_worker_gb))
-    )
+    if free_gb <= 0:
+        by_ram = _MAX_TTS_WORKERS
+    else:
+        reserve_gb = max(_SYSTEM_RESERVE_MIN_GB, total_gb * _SYSTEM_RESERVE_SHARE)
+        by_ram = max(1, int((free_gb - reserve_gb) // per_worker_gb))
     return max(1, min(_MAX_TTS_WORKERS, by_cpu, by_ram))
 
 

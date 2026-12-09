@@ -357,7 +357,13 @@ def cut_segment_args(
             # stereo"时会选 mono，把原声**下混**掉（实测数字与该选 stereo 的理由见常量注释）。
             # 两路都钉成 stereo 之后 amix 无需协商，求和保持 stereo。
             f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg];"
-            f"[1:a]{_audio_format_filter()},atempo={speed},asplit=2[tts][sc];"
+            # 侧链这一路必须**补齐到段长**再进 sidechaincompress：它按侧链结束时刻收尾，
+            # 旁白比画面短时（真机 8 段实测短 0.15～0.74s）会把压底后的原声一起截断，
+            # 于是整段音频比画面短、成片尾巴没声音（2026-12-09：160.3s 的片子音轨只到
+            # 157.76s，累积 2.54s 空画面）。`apad` 补的是静音，侧链静音不触发压缩，
+            # 听觉上等于「旁白说完后床恢复原样」——那正是想要的行为。
+            f"[1:a]{_audio_format_filter()},atempo={speed},asplit=2[tts][sc0];"
+            f"[sc0]apad=whole_dur={out_dur:.3f}[sc];"
             f"[bg][sc]{_SIDECHAIN_COMPRESS}[bed];"
             f"[bed][tts]amix=inputs=2:duration=first:normalize=0,"
             f"{audio_tail}[a]",

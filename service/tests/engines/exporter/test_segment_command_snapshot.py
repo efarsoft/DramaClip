@@ -51,11 +51,14 @@ _CASES = {
 
 _HASHES = {
     "original": "f9fcc1c995396a3efedec94db6781e1e80870a04683ebee0d5b716ae5075ca45",
-    "narration": "f4b0b9310ed7debdc7115a4e2f1d39bd12189fa34d8f6fac1cece6205e100518",
-    "ducked_fade": "f47d1a42dd0bed7af4a0dc0d4b94268007b7559706600b2e4d269feb31881c6a",
+    # 2026-12-09 侧链补静音（`[sc0]apad=whole_dur=…`）：旁白比画面短时 sidechaincompress
+    # 按侧链收尾，会把压底后的原声一起截断，成片尾巴没声音（真机 160.3s 片子音轨只到
+    # 157.76s）。三条带 TTS 的案例哈希随之更新，另三条（original/erase/ass_label）不变。
+    "narration": "70b37f7e6f365fae52cd907a978401907f73fd393c58450587210373cfed1616",
+    "ducked_fade": "4a3572547e1090c3f93625b79c331eed4523c0ea9cece6a1d3f333afa604a7a0",
     "erase": "19dc8041bff3b4ef3246f32017ca9b4b1699b29d492e7db8434f510431042016",
     "ass_label": "7803977835dfefea632b31e6ed61e3eac05e2ee33ffdd558f5b19a8b6e8c5a40",
-    "hw_jitter": "e06140e88a6c20cc26db9f9fb204ac495c383629224efa0f464b8a5011c8b2fd",
+    "hw_jitter": "db0a1ad23abf5de03c240965311b1149b01df54ab95ec54806f442fb8aeef9d4",
 }
 
 

@@ -32,9 +32,36 @@ def test_small_ram_forces_single_local_worker(monkeypatch) -> None:
 
 
 def test_auto_is_bounded_by_free_ram(monkeypatch) -> None:
-    _patch_specs(monkeypatch, total=64.0, free=13.0)
-    # 13GB 可用 / 6GB 每槽 = 2 槽，哪怕 16 线程能塞下 4 个
-    assert compute_budget.tts_workers("0", "indextts2") == 2
+    _patch_specs(monkeypatch, total=64.0, free=48.0)
+    # 48GB 可用 - 16GB 系统预留 = 32GB，每槽 10.5GB → 3 槽（CPU 16//4=4，取小）
+    assert compute_budget.tts_workers("0", "indextts2") == 3
+
+
+def test_auto_reserves_memory_for_other_apps(monkeypatch) -> None:
+    """真机事故（2026-12-09）：空闲 25.9GB 被算成 4 槽，4 个 IndexTTS 同时冷启挤爆内存。
+
+    空闲不是可支配：要扣系统预留（≥8GB 且 ≥总量 1/4）再除每槽体积。
+    """
+    _patch_specs(monkeypatch, total=63.9, free=25.9)
+    # 25.9 - 16（1/4 预留）= 9.9GB，放不下一个 10.5GB 的槽 → 1
+    assert compute_budget.tts_workers("0", "indextts2") == 1
+
+
+def test_per_worker_estimate_covers_the_real_model_size(monkeypatch) -> None:
+    """每槽估算必须 ≥ 引擎实测模型体积，否则自动档就是在超卖内存。
+
+    2026-12-09：`_LOCAL_WORKER_RAM_GB` 还写着 6.0，而引擎卡上 IndexTTS-2.5 的模型
+    是 10.22GB——常数比模型本身还小，正是「4 个 worker 同时冷启 → 600s 就绪超时」的
+    根。这条用例把两者钉在一起：换模型、改常数，任意一边变小都会红。
+    """
+    assert compute_budget._LOCAL_WORKER_RAM_GB >= 10.22
+    assert compute_budget._LOCAL_WORKER_RAM_GB > 6.0
+
+
+def test_small_free_ram_still_yields_one_slot(monkeypatch) -> None:
+    _patch_specs(monkeypatch, total=64.0, free=20.0)
+    # 扣掉预留只剩 4GB：连一个槽都放不下，但仍然给 1（不许给 0）
+    assert compute_budget.tts_workers("0", "indextts2") == 1
 
 
 def test_auto_never_below_one(monkeypatch) -> None:

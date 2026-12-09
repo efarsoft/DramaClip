@@ -67,7 +67,10 @@ def test_declared_chain_probe_rebuilds_the_whole_audio_path() -> None:
     graph = (
         "[0:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=0.25,atempo=1.04[bg];"
         "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,atempo=1.04,"
-        "asplit=2[tts][sc];"
+        "asplit=2[tts][sc0];"
+        # 侧链补静音这一级必须照抄生产：sidechaincompress 按侧链收尾，旁白比画面短
+        # 就会把床一起截短（2026-12-09 尾巴无声）。段长 (6.5-0.5)/1.04 = 5.769s。
+        "[sc0]apad=whole_dur=5.769[sc];"
         f"[bg][sc]{encoder._SIDECHAIN_COMPRESS}[bed];"
         "[bed][tts]amix=inputs=2:duration=first:normalize=0,"
         f"{encoder._peak_ceiling_filter()},ebur128=framelog=quiet[a]"
@@ -289,4 +292,116 @@ def test_hot_dry_audio_passes_the_duck_gate(
     old_predicted = gate.power_sum_db(dry_lufs, bed + _bed_gain_db(encoder._NARRATION_BED_VOLUME))
     assert voiced - old_predicted < -gate.DUCK_RESIDUAL_TOL_DB, (
         f"旧模型残差只有 {voiced - old_predicted:.2f} dB，本用例拦不住漏算限幅级的回归"
+    )
+
+
+def _film_with_map(tmp_path: Path, *, windows: list[tuple[int, float]], total: float) -> Path:
+    """造一支成片占位 + 它的 `.filmmap.json`（只有 `seq` / `film_start` 两列被门禁消费）。"""
+    film = tmp_path / "film.mp4"
+    film.write_bytes(b"x")
+    rows = [{"seq": seq, "film_start": start} for seq, start in windows]
+    (tmp_path / "film.filmmap.json").write_text(
+        __import__("json").dumps(rows), encoding="utf-8"
+    )
+    return film
+
+
+def test_duck_refuses_to_measure_from_the_normalized_film(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """段文件不在就直接判红并说明原因，不许拿成片窗口凑数。
+
+    2026-12-09 试过「按 filmmap 在成片上量窗口」，8 段残差齐刷刷 +3.0 dB：成片已经过
+    Phase C 的整片 loudnorm（这一晚抬了约 3 dB），而声明链探针量的是归一之前的电平——
+    差一个整片增益就全成了假红。判据只能量段产物，所以门禁默认保留段文件。
+    """
+    gate = _load_mode_gate()
+    dry = tmp_path / "dry.wav"
+    dry.write_bytes(b"x")
+    source = tmp_path / "ep1.mp4"
+    source.write_bytes(b"x")
+    seg = tmp_path / "seg_003.mp4"
+    record = _record(tmp_path, out_path=str(seg))
+    seg.unlink()
+    film = _film_with_map(tmp_path, windows=[(2, 0.0), (3, 6.0), (4, 12.0)], total=18.0)
+    monkeypatch.setattr(gate, "probe_duration_s", lambda *_a, **_k: 18.0)
+
+    failures, stats = gate._check_ducking("full_narration", [record], film)
+
+    assert any("Phase C" in f for f in failures), failures
+    assert stats["duck_measured"] == 0
+
+
+def test_duration_tolerance_models_the_per_segment_mux_slack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """8 段那 0.21s 是每段一帧的拼接零头，不是丢了/多了段——容差必须随段数增长。
+
+    真机 2026-12-09：Σ段产物 119.994s = 规划 119.99s，成片 120.203s，逐段多 0.008–0.058s。
+    旧容差 0.10 判红；按 `基础 + 每段` 建模后同一支片子是绿的，而真丢一整段（≥2s）照样红。
+    """
+    gate = _load_mode_gate()
+    captured = []
+    for index, seconds in enumerate([20.981, 16.650, 13.842, 15.850,
+                                     13.710, 11.869, 14.242, 12.850]):
+        seg = tmp_path / f"seg_{index:03d}.mp4"
+        _write_sig(seg, seconds)
+        captured.append({"out_path": str(seg)})
+    film = _film_with_map(
+        tmp_path,
+        windows=[(i, s) for i, s in enumerate([0.0, 20.989, 37.677, 51.538,
+                                               67.426, 81.148, 93.037, 107.292])],
+        total=120.203,
+    )
+    monkeypatch.setattr(gate, "probe_duration_s", lambda *_a, **_k: 120.203)
+
+    failures, stats = gate._check_duration_reconciliation(
+        "full_narration", captured, 120.203, film
+    )
+
+    assert failures == [], failures
+    assert stats["duration_vs_planned_s"] == pytest.approx(0.21, abs=0.01)
+    assert stats["duration_tolerance_s"] == pytest.approx(0.58, abs=0.01)
+    assert stats["segments_in_film"] == 8
+
+    # 同一支片子真丢一段（少 12s）必须红，容差按段数放大不许把丢段吃掉
+    failures, _ = gate._check_duration_reconciliation(
+        "full_narration", captured[:7], 108.2, film
+    )
+    assert failures, "少一整段却判绿——容差建模放过头了"
+
+
+def test_filmmap_segment_count_mismatch_is_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """成片里有 9 段、生产只记了 8 段 = 有段被拼进来没走记账（残留 seg_*.mp4）。"""
+    gate = _load_mode_gate()
+    captured = []
+    for index in range(8):
+        seg = tmp_path / f"seg_{index:03d}.mp4"
+        _write_sig(seg, 10.0)
+        captured.append({"out_path": str(seg)})
+    film = _film_with_map(
+        tmp_path, windows=[(i, i * 10.0) for i in range(9)], total=90.0
+    )
+    monkeypatch.setattr(gate, "probe_duration_s", lambda *_a, **_k: 90.0)
+
+    failures, stats = gate._check_duration_reconciliation(
+        "full_narration", captured, 90.0, film
+    )
+
+    assert any("有段被拼了进来" in f for f in failures), failures
+    assert stats["segments_in_film"] == 9
+
+
+def _write_sig(seg: Path, seconds: float) -> None:
+    """按生产签名格式落一个 sidecar（段文件不存在，门禁必须从签名读时长）。"""
+    import json
+
+    from dramaclip.engines.exporter.signatures import _SIG_VERSION, _sig_path_for
+
+    seg.parent.mkdir(parents=True, exist_ok=True)
+    _sig_path_for(seg).write_text(
+        json.dumps({"version": _SIG_VERSION, "recorded": {"duration_s": seconds}}),
+        encoding="utf-8",
     )
