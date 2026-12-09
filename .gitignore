@@ -81,3 +81,7 @@ tmp-rel/
 # 真相源始终是 skills/，新克隆的机器跑一次脚本即可重建。
 .agents/
 .claude/
+
+# 技能加载临时副本（Agent 客户端在仓库根落的学习产物）：
+# 真相源在技能包，一次 git add -A 就会误入库。
+.loomy-skill-learned-*/

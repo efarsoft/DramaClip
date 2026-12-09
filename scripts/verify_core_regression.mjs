@@ -108,6 +108,9 @@ function runService() {
       'tests/infra/test_line_budget.py',
       'tests/infra/test_secrets.py',
       'tests/infra/test_redaction.py',
+      // 出片链路的网络基座：代理回退/直连重试/HTTPS 守卫都在这里，
+      // 漏出清单会让「本地绿、CI 红」（2026-12-09 审查 §4-P0-1 实证）。
+      'tests/infra/test_net.py',
       'tests/infra/test_atomic_file.py',
       'tests/infra/test_logging.py',
       'tests/engines/test_llm_trace.py',
