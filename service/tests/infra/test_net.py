@@ -14,17 +14,20 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime
 import http.client
 import io
 import os
 import socket
 import socketserver
+import ssl
 import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -95,14 +98,64 @@ class _Server(ThreadingHTTPServer):
 
 
 @contextlib.contextmanager
-def _serving(handler: type[BaseHTTPRequestHandler], port: int = 0) -> Iterator[str]:
+def _serving(
+    handler: type[BaseHTTPRequestHandler],
+    port: int = 0,
+    tls: tuple[Path, Path] | None = None,
+) -> Iterator[str]:
+    """起一个本地站点；给了 (证书, 私钥) 就走 TLS。返回 host:port。"""
     httpd = _Server(("127.0.0.1", port), handler)
+    if tls is not None:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(tls[0]), str(tls[1]))
+        httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
     threading.Thread(target=httpd.serve_forever, args=(0.05,), daemon=True).start()
     try:
         yield f"127.0.0.1:{httpd.server_address[1]}"
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+@pytest.fixture()
+def tls_origin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[str]:
+    """本地 HTTPS 站点：自签一张给 site.test 的证书，并让默认校验上下文信任它。
+
+    信任走 SSL_CERT_FILE（OpenSSL 的默认信任文件入口），不关证书校验、不碰
+    私有函数——要测的就是「入口发得出一个通过完整校验的 HTTPS 请求」。
+    """
+    x509 = pytest.importorskip("cryptography.x509")
+    hashes = pytest.importorskip("cryptography.hazmat.primitives.hashes")
+    serialization = pytest.importorskip("cryptography.hazmat.primitives.serialization")
+    ec = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ec")
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, _SITE_HOST)])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(_SITE_HOST)]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "test-ca.pem"
+    key_path = tmp_path / "test-key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert_path))
+    with _serving(_Origin, tls=(cert_path, key_path)) as address:
+        yield f"{_SITE_HOST}:{address.split(':', 1)[1]}"
 
 
 @pytest.fixture(autouse=True)
@@ -535,25 +588,73 @@ def test_proxy_endpoints_dedupes_and_skips_unparseable() -> None:
     assert net.proxy_endpoints({}) == ()
 
 
-def test_https_handler_passes_only_context(
-    monkeypatch: pytest.MonkeyPatch,
+# ---- HTTPS：真发请求 ----
+#
+# 2026-12-08 的事故面：入口的 HTTPS 处理器照抄了旧版标准库的参数签名，读一个 3.12
+# 已经不存在的属性，每一次 HTTPS 请求都抛 AttributeError，两批出片全灭。当时 40 条
+# 用例全是本地明文 HTTP，没有一条真发 HTTPS。下面几条补的就是这个洞，并钉住
+# 「不对标准库这两个方法的签名做任何假设」。
+
+
+def test_https_request_passes_full_certificate_checks(
+    opener: Any, monkeypatch: pytest.MonkeyPatch, tls_origin: str
 ) -> None:
-    """3.12 的 HTTPSConnection 不收 check_hostname，HTTPSHandler 也不存该属性。
+    """证书链与主机名校验照常生效，请求照常成功。"""
+    attempts = _count_attempts(monkeypatch)
+    assert _get(f"https://{tls_origin}/ok.txt") == b"from-origin"
+    assert attempts == ["direct"]
 
-    现场两次翻车都在这：读 ``_check_hostname`` → AttributeError；把它塞进
-    ``do_open`` → ``HTTPSConnection.__init__() got an unexpected keyword
-    argument 'check_hostname'``。这里钉住「只传 context」。
-    """
-    handler = net._NotingHTTPSHandler()
-    captured: dict[str, Any] = {}
 
-    def fake_do_open(*args: Any, **kwargs: Any) -> str:
-        captured.update(kwargs)
-        captured["conn"] = args[0]
-        return "ok"
+def test_https_handler_never_rewrites_stdlib_open_methods() -> None:
+    """入口只在 do_open 换连接类：http_open / https_open 必须还是标准库原版。"""
+    assert "http_open" not in vars(net._NotingHTTPHandler)
+    assert "https_open" not in vars(net._NotingHTTPSHandler)
+    assert net._NotingHTTPHandler.do_open is not urllib.request.HTTPHandler.do_open
 
-    monkeypatch.setattr(handler, "do_open", fake_do_open)
-    assert handler.https_open(urllib.request.Request("https://example.test/x")) == "ok"
-    assert captured["conn"] is net._NotingHTTPSConnection
-    assert set(captured) == {"conn", "context"}, "多余参数会让 HTTPSConnection 直接 TypeError"
-    assert captured["context"] is not None
+
+def test_https_still_rejects_untrusted_certificate(
+    opener: Any, monkeypatch: pytest.MonkeyPatch, tls_origin: str
+) -> None:
+    """信任库里没有这张证书：必须是证书校验失败，不能悄悄放行。"""
+    monkeypatch.setenv("SSL_CERT_FILE", str(Path(__file__).with_name("no-such-ca.pem")))
+    with pytest.raises(urllib.error.URLError) as raised:
+        _get(f"https://{tls_origin}/ok.txt")
+    assert isinstance(raised.value.reason, ssl.SSLCertVerificationError)
+
+
+def test_https_falls_back_to_direct_when_proxy_is_dead(
+    opener: Any, monkeypatch: pytest.MonkeyPatch, tls_origin: str
+) -> None:
+    """https 目标走代理要先建隧道（CONNECT）：代理连不上，直连重试照样过完整校验。"""
+    _use_proxy(monkeypatch)
+    attempts = _count_attempts(monkeypatch)
+    assert _get(f"https://{tls_origin}/ok.txt") == b"from-origin"
+    assert attempts == ["proxied", "direct"]
+
+
+def test_https_falls_back_when_proxy_refuses_tunnel(
+    opener: Any, monkeypatch: pytest.MonkeyPatch, tls_origin: str
+) -> None:
+    """代理活着但不肯建隧道（请求还没送到目标站点）：同样直连重试。"""
+    attempts = _count_attempts(monkeypatch)
+    with _serving(_RecordingProxy) as proxy:  # 普通站点没有 do_CONNECT，对 CONNECT 回 501
+        _use_proxy(monkeypatch, proxy)
+        assert _get(f"https://{tls_origin}/ok.txt") == b"from-origin"
+    assert attempts == ["proxied", "direct"]
+
+
+def test_default_ssl_context_is_built_once_per_process(
+    monkeypatch: pytest.MonkeyPatch, tls_origin: str
+) -> None:
+    """Windows 上建一次证书上下文要枚举系统证书库：进程内复用，不按请求重建。"""
+    calls: list[int] = []
+    real = ssl.create_default_context
+
+    def counting() -> ssl.SSLContext:
+        calls.append(1)
+        return real()
+
+    monkeypatch.setattr(net.ssl, "create_default_context", counting)
+    first = net._default_ssl_context()
+    assert net._default_ssl_context() is first
+    assert len(calls) == 1

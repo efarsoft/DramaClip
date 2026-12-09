@@ -29,6 +29,7 @@ import ipaddress
 import logging
 import os
 import socket
+import ssl
 import threading
 import time
 import urllib.error
@@ -236,26 +237,26 @@ class _NotingHTTPSConnection(http.client.HTTPSConnection):
 
 
 class _NotingHTTPHandler(urllib.request.HTTPHandler):
-    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
-        return self.do_open(_NotingHTTPConnection, req)
+    # 不重写 http_open：只在这一层把连接类换成记账的那个，标准库传给 do_open 的
+    # 参数原样透传。标准库这两个方法的参数签名在补丁版间变过（3.12 的 https_open
+    # 只传 context、实例上也不存 check_hostname）——照抄一份等于把私有细节钉进
+    # 自己的代码，2026-12-08 两批出片因此全灭。这里对签名零假设。
+    def do_open(
+        self, http_class: Any, req: urllib.request.Request, **http_conn_args: Any
+    ) -> http.client.HTTPResponse:
+        if http_class is http.client.HTTPConnection:
+            http_class = _NotingHTTPConnection
+        return super().do_open(http_class, req, **http_conn_args)
 
 
 class _NotingHTTPSHandler(urllib.request.HTTPSHandler):
-    """只替换连接类，其余照抄标准库。
-
-    标准库（3.12）的 ``HTTPSHandler`` 把 ``check_hostname`` 应用到 **context**
-    上，实例上既不存 ``_check_hostname``，``https_open`` 也只传 ``context``。
-    照抄旧版签名会连踩两坑：读不到 ``_check_hostname``（AttributeError），
-    再把它传进 ``do_open``，``HTTPSConnection.__init__`` 根本不收这个参数
-    （TypeError）。2026-12-08 两批报错分别是这两坑。
-    """
-
-    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
-        # 3.12 的 HTTPSHandler.__init__ 把 _context 收在实例上，存根没登记；
-        # 运行时有值，这里只做类型忽略，行为不动。
-        return self.do_open(
-            _NotingHTTPSConnection, req, context=self._context  # type: ignore[attr-defined]
-        )
+    # 同上：证书校验、主机名校验都在标准库自己建的 context 上，这里一个字不碰。
+    def do_open(
+        self, http_class: Any, req: urllib.request.Request, **http_conn_args: Any
+    ) -> http.client.HTTPResponse:
+        if http_class is http.client.HTTPSConnection:
+            http_class = _NotingHTTPSConnection
+        return super().do_open(http_class, req, **http_conn_args)
 
 
 class ProxyFallbackOpener(urllib.request.OpenerDirector):
@@ -306,15 +307,36 @@ class ProxyFallbackOpener(urllib.request.OpenerDirector):
     def _one(
         fullurl: str | urllib.request.Request, data: Any, timeout: Any, *, proxied: bool
     ) -> urllib.response.addinfourl:
-        noting = (_NotingHTTPHandler(), _NotingHTTPSHandler())
+        handlers: tuple[urllib.request.BaseHandler, ...] = (
+            _NotingHTTPHandler(),
+            _NotingHTTPSHandler(context=_default_ssl_context()),
+        )
         opener = (
-            urllib.request.build_opener(*noting)
+            urllib.request.build_opener(*handlers)
             if proxied
-            else urllib.request.build_opener(urllib.request.ProxyHandler({}), *noting)
+            else urllib.request.build_opener(urllib.request.ProxyHandler({}), *handlers)
         )
         return cast(
             urllib.response.addinfourl, opener.open(fullurl, data, timeout)
         )
+
+
+_SSL_LOCK = threading.Lock()
+_SSL_CONTEXT: ssl.SSLContext | None = None
+
+
+def _default_ssl_context() -> ssl.SSLContext:
+    """默认校验上下文（证书链 + 主机名校验），进程内只建一次。
+
+    Windows 上建一次要枚举系统证书库（本机实测 16 毫秒）。入口每次请求现建
+    opener，上下文不缓存就等于给每一次云端 HTTPS 调用加一笔固定开销；标准库的
+    全局入口同样是只建一次。``context`` 是 HTTPSHandler 的公开构造参数。
+    """
+    global _SSL_CONTEXT
+    with _SSL_LOCK:
+        if _SSL_CONTEXT is None:
+            _SSL_CONTEXT = ssl.create_default_context()
+        return _SSL_CONTEXT
 
 
 def _watch() -> None:
@@ -335,8 +357,10 @@ def install() -> None:
 
 
 def _reset() -> None:
-    """测试用：停下看门线程，还原看门结论与进程环境里的 ``NO_PROXY``。"""
+    """测试用：停下看门线程，还原看门结论、进程环境里的 ``NO_PROXY`` 与证书上下文缓存。"""
+    global _SSL_CONTEXT
     _STOP.set()
     with _LOCK:
         _restore_bypass()
         _VERDICT.reset()
+    _SSL_CONTEXT = None
