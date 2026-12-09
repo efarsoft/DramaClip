@@ -362,6 +362,13 @@ export interface VisualTrack {
   readonly frames?: readonly VisualFrame[];
 }
 
+/** `analysis.results` 的**线上返回**形状：服务端一次拼装全剧 ASR/高光/冲突/画面轨。
+ *
+ * 它**不**含 characters——人物表是随 `episode_detail` 按集补拉的（见 `EpisodeDetailResult`）。
+ * 页面把人一点要的“线上返回 + 按集补拉”放在一起看，那用 `AnalysisPageState`。
+ * 两个类型分开而不再混用一个：混着的时候 `characters` 会被当成 `analysis.results`
+ * 真会返回的字段，服务端却从不返回（2026-12-09 审查 §4-P1-1 点名的漂移）。
+ */
 export interface AnalysisResults {
   readonly episodes: EpisodeAnalysisResult[];
   readonly asr_segments?: Readonly<Record<string, AsrSegment[]>>;
@@ -369,6 +376,10 @@ export interface AnalysisResults {
   readonly highlights?: Readonly<Record<string, HighlightSegment[]>>;
   readonly conflict_scores?: Readonly<Record<string, ConflictScorePoint[]>>;
   readonly prescreen?: Readonly<Record<string, PrescreenRow>>;
+}
+
+/** 页面聚合状态：线上返回 + 按集补拉回来的字段（归位后按集号索引）。 */
+export interface AnalysisPageState extends AnalysisResults {
   /** 本集自动识别的人物表（随 episode_detail 按集补拉）。 */
   readonly characters?: Readonly<Record<string, EpisodeCastMember[]>>;
 }

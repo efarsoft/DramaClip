@@ -3,7 +3,7 @@ import { tokens } from '../../styles/theme';
 import { App as AntdApp, Alert, Card, Empty } from 'antd';
 import { memo, useMemo, useState } from 'react';
 import type {
-  AnalysisResults,
+  AnalysisPageState,
   AsrSegment,
   Episode,
   EpisodeCastMember,
@@ -23,7 +23,7 @@ interface DetailProps {
   projectId: string;
   episodes: Episode[];
   activeEpisodeId: string | null;
-  results: AnalysisResults | null;
+  results: AnalysisPageState | null;
   onReload: () => void;
 }
 
@@ -255,7 +255,7 @@ function runResync(
 }
 
 function transcriptOf(
-  results: AnalysisResults | null,
+  results: AnalysisPageState | null,
   activeEpisodeId: string | null,
 ): readonly AsrSegment[] {
   if (activeEpisodeId === null || results === null) return [];

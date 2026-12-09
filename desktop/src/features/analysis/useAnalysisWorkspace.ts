@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type {
   AnalysisJobStatus,
-  AnalysisResults,
+  AnalysisPageState,
   Episode,
   EpisodeDetailResult,
   Project,
@@ -54,9 +54,9 @@ function placed<T>(
  * 键摘掉后选中集会被重新拉一次；真没台词的集摘要段数为 0，不会进这张名单。
  */
 export function dropEmptyAsr(
-  prev: AnalysisResults | null,
+  prev: AnalysisPageState | null,
   episodeIds: readonly string[],
-): AnalysisResults | null {
+): AnalysisPageState | null {
   if (prev === null || episodeIds.length === 0) return prev;
   const drop = new Set(episodeIds);
   const kept = Object.entries(prev.asr_segments ?? {}).filter(([key]) => !drop.has(key));
@@ -71,8 +71,8 @@ export function dropEmptyAsr(
  * 一次：服务端真读不到时也不反复打接口。
  */
 function useStaleAsrRetry(
-  results: AnalysisResults | null,
-  setResults: Dispatch<SetStateAction<AnalysisResults | null>>,
+  results: AnalysisPageState | null,
+  setResults: Dispatch<SetStateAction<AnalysisPageState | null>>,
   retried: RefObject<Set<string>>,
 ): void {
   useEffect(() => {
@@ -95,9 +95,9 @@ function useStaleAsrRetry(
  * 空列表照样落键：键在 = 这集拉过了，键不在 = 还没拉——选中集据此判断要不要拉。
  */
 export function mergeEpisodeDetail(
-  prev: AnalysisResults | null,
+  prev: AnalysisPageState | null,
   detail: EpisodeDetailResult,
-): AnalysisResults {
+): AnalysisPageState {
   const id = detail.episode_id;
   return {
     episodes: prev?.episodes ?? [],
@@ -189,7 +189,7 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
   const [project, setProject] = useState<Project | null>(null);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [activeEpisodeId, setActiveEpisodeId] = useState<string | null>(null);
-  const [results, setResults] = useState<AnalysisResults | null>(null);
+  const [results, setResults] = useState<AnalysisPageState | null>(null);
   const [job, setJob] = useState<AnalysisJobStatus | null>(null);
   /** 设置里的两枚数：默认勾选集数（full_threshold）+ 高分线（prescreen_threshold，仅标注）。 */
   const [thresholds, setThresholds] = useState(DEFAULT_THRESHOLDS);
@@ -350,7 +350,7 @@ export interface AnalysisWorkspace {
   toggleSelected: (episodeId: string, checked: boolean) => void;
   activeEpisodeId: string | null;
   setActiveEpisodeId: (id: string) => void;
-  results: AnalysisResults | null;
+  results: AnalysisPageState | null;
   job: AnalysisJobStatus | null;
   /** 首进默认勾选的集数上限（`analysis.full_threshold` 现值）：列表头据此写「默认前 N 集」。 */
   defaultSelectionLimit: number;
