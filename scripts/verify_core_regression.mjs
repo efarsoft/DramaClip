@@ -94,6 +94,7 @@ function runService() {
       'tests/infra/test_jobs.py',
       'tests/api/test_jobs_clear.py',
       'tests/transport/test_contract_sync.py',
+      'tests/transport/test_result_shapes.py',
       'tests/transport/test_docs_truth.py',
       'tests/transport/test_rpc.py',
       'tests/transport/test_dispatcher.py',

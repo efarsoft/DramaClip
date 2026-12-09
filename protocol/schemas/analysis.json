@@ -364,11 +364,20 @@
       "result": {
         "type": "object",
         "required": [
-          "ok"
+          "job_id",
+          "cancelling"
         ],
         "properties": {
-          "ok": {
-            "type": "boolean"
+          "job_id": {
+            "type": "string"
+          },
+          "cancelling": {
+            "type": "boolean",
+            "description": "true=已发出取消信号；false=不可中断或已终态，原因见 reason"
+          },
+          "reason": {
+            "type": "string",
+            "description": "cancelling=false 时的如实原因（任务已终态 / 任务不可中断）"
           }
         }
       }
