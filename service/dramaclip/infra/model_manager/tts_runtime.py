@@ -56,6 +56,25 @@ from dramaclip.infra.stale_cache import StaleWhileRevalidate
 
 _LOGGER = logging.getLogger(__name__)
 
+#: 包根（``dramaclip/``）：worker 脚本路径从它推算，不为拿 ``__file__`` 去 import
+#: engines——那是 infra → engines 的反向边（2026-12-09 审查 §4-P1-2）。
+_PACKAGE_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _worker_script(*parts: str) -> Path:
+    """engines 侧 worker 脚本的真实路径，形如 ``_worker_script("tts", "workers", "x.py")``。
+
+    ``parts`` 是 engines/ 之后的相对段（引擎域内路径，本函数只负责把它落到包根下）。
+
+    为什么按路径推算而不 import 那个模块：本进程只需要「磁盘上哪个文件」这一个
+    事实，import 会把 engines 整条依赖拉进主进程，还为 infra → engines 造一条
+    反向边。路径与打包落位同构：``build-service.py`` 把每个 ``workers/`` 整目录
+    以 ``dramaclip/engines/...`` 相对路径随包（``--add-data``），而冻结态模块的
+    ``__file__`` 也落在 ``_MEIPASS/dramaclip/...`` 下——推到包根再拼相对路径，
+    源码态与安装包态得到同一个位置。漂移由 ``test_worker_scripts_resolve`` 守卫。
+    """
+    return _PACKAGE_ROOT.joinpath("engines", *parts)
+
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _UV_VERSION = "0.8.4"
 _UV_SOURCES = [
@@ -410,11 +429,9 @@ def _probe_ort_dml(py: Path) -> dict[str, Any]:
 
 
 def _run_ort_probe(py: Path, worker_args: list[str]) -> dict[str, Any]:
-    from dramaclip.engines.tts.workers import separation_worker
-
     try:
         result = subprocess.run(  # noqa: S603 - 固定解释器固定参数
-            [str(py), str(Path(separation_worker.__file__)), *worker_args],
+            [str(py), str(_worker_script("tts", "workers", "separation_worker.py")), *worker_args],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             timeout=180, creationflags=_NO_WINDOW, check=False,
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
@@ -782,9 +799,7 @@ def install(
     _pct(96, "自检（首次 import 较慢）")
     if not status(data_dir)["installed"]:
         raise RuntimeError("自检失败：venv 已建但 indextts 导入异常，可重试修复")
-    from dramaclip.engines.tts.workers import cosyvoice_worker
-
-    worker_src = Path(cosyvoice_worker.__file__)
+    worker_src = _worker_script("tts", "workers", "cosyvoice_worker.py")
     cv_check = subprocess.run(  # noqa: S603 - 固定解释器固定参数
         [str(py), str(worker_src), "--check"],
         capture_output=True, text=True, timeout=300,

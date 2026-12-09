@@ -258,3 +258,21 @@ def test_invalidate_status_forces_a_fresh_probe(
     tts_runtime.invalidate_status(tmp_path)
 
     assert tts_runtime.status(tmp_path)["installed"] is True
+
+
+def test_worker_scripts_resolve() -> None:
+    """worker 脚本按包根推算，不靠 import（infra 不为拿 __file__ 去 import engines）。
+
+    打包时 workers/ 整目录随包、冻结态 __file__ 也在 _MEIPASS/dramaclip 下，
+    所以源码态与安装包态推到包根后拼的是同一个相对路径。这里钉住两边一致：
+    推算出来的文件必须真的在源码树里存在，否则探针会拿一个不存在的脚本去跑。
+    """
+    for parts in (
+        ("tts", "workers", "separation_worker.py"),
+        ("tts", "workers", "cosyvoice_worker.py"),
+    ):
+        script = tts_runtime._worker_script(*parts)  # noqa: SLF001 - 同包路径守卫
+        assert script.is_file(), f"worker 脚本不存在：{script}"
+        assert script.is_relative_to(tts_runtime._PACKAGE_ROOT), "必须在包内"  # noqa: SLF001
+        # 与打包落位同构：包根之后就是 engines/…
+        assert script.relative_to(tts_runtime._PACKAGE_ROOT).parts[:2] == ("engines", "tts")  # noqa: SLF001

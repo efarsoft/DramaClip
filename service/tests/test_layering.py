@@ -7,7 +7,9 @@ api 的整个依赖闭包（`api/agent_gateway` 这类 HTTP 工具面也跟着�
 `AppContext` 想搬家要动十几个模块（2026-12-09 审查 §4-P1-2）。
 
 已修的部分：`AppContext` 下沉到 `dramaclip/context.py`，作业启动壳下沉到
-`flows/job_runner.py`。本测试把这两条守住，并给尚未下沉的行为边留一本只减不增的账。
+`flows/job_runner.py`，续跑的重试动作改由装配层注入回调（流程层不再 import api）；
+`infra/model_manager/tts_runtime` 不再为取 worker 脚本 `__file__` 去 import engines。
+本测试把这些守住，并给尚未下沉的边留一本只减不增的账。
 """
 
 from __future__ import annotations
@@ -28,6 +30,22 @@ _REVERSE_EDGES: dict[str, str] = {}
 # 遮住下一次漂移，所以清干净后必须删掉。
 
 _API_IMPORT = re.compile(r"^\s*(?:from dramaclip\.api[\s.]|import dramaclip\.api\b)", re.MULTILINE)
+_ENGINES_IMPORT = re.compile(
+    r"^\s*(?:from dramaclip\.engines[\s.]|import dramaclip\.engines\b)", re.MULTILINE
+)
+
+#: infra 反向用到 engines 的欠账（`docs/service/00 §2` 明列为违规）。只许减不许增。
+_INFRA_REVERSE_EDGES: dict[str, str] = {
+    "infra/model_manager/registry.py": (
+        "模型「是否真接线」要读 engines 的两张 supported 表（tts/factory、analysis/runtime）——"
+        "能力表归引擎域。正解是把判定改成由装配层注入 capability 查询，但该文件正在并行改造"
+        "（工作树有未提交改动），本批不动。"
+    ),
+    "infra/ffmpeg/cover.py": (
+        "封面标题字层要取随包字体面（engines/subtitle/caption_font）。正解是把字体面解析上移给"
+        "调用方或参数注入，但它贯穿 extract_cover 的 25 处调用（含 10 处测试），单独一批做。"
+    ),
+}
 
 
 def _flows_modules() -> list[Path]:
@@ -90,3 +108,40 @@ def test_flows_do_not_import_agent_gateway_transitively() -> None:
     assert result.returncode == 0, f"导入 flows 失败：{result.stderr[-2000:]}"
     pulled = [name for name in result.stdout.strip().split(",") if name]
     assert pulled == [], f"导入 flows 时被拖进了 api 模块：{pulled}"
+
+def _infra_modules() -> list[Path]:
+    return sorted((_PACKAGE / "infra").rglob("*.py"))
+
+
+def test_infra_does_not_import_engines() -> None:
+    """`docs/service/00 §2` 明列 `infra import engines` 为违规：基础设施不许依赖业务引擎。
+
+    原来的实况是三处：`registry.py` 读引擎的两张 supported 表、`cover.py` 取随包字体面、
+    `tts_runtime.py` 为拿 worker 脚本 `__file__` 去 import 引擎模块。第三处已改成按包根
+    推算路径（源码态与安装包态同一个位置，`test_worker_scripts_resolve` 守着）；前两处
+    各有实质改造量，记在 `_INFRA_REVERSE_EDGES` 上，只许减不许增。
+    """
+    offenders: list[str] = []
+    for path in _infra_modules():
+        relative = path.relative_to(_PACKAGE).as_posix()
+        if relative in _INFRA_REVERSE_EDGES:
+            continue
+        if _ENGINES_IMPORT.search(path.read_text(encoding="utf-8")):
+            offenders.append(relative)
+    assert offenders == [], (
+        "infra 反向依赖 engines：" + "; ".join(offenders) + "——引擎能力请由装配层注入，"
+        "路径/资产请按包内相对位置推算；确需欠账必须登记到 _INFRA_REVERSE_EDGES 并写明理由"
+    )
+
+
+def test_infra_reverse_edge_ledger_is_live() -> None:
+    """infra 账本同样只减不增：改干净了就必须销账。"""
+    stale = [
+        name
+        for name in _INFRA_REVERSE_EDGES
+        if (_PACKAGE / name).exists()
+        and not _ENGINES_IMPORT.search((_PACKAGE / name).read_text(encoding="utf-8"))
+    ]
+    missing = [name for name in _INFRA_REVERSE_EDGES if not (_PACKAGE / name).exists()]
+    assert stale == [], f"这些模块已不再反向依赖 engines，请从账本删除：{stale}"
+    assert missing == [], f"账本里的模块已不存在，请清理：{missing}"
