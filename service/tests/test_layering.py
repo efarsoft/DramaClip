@@ -35,13 +35,12 @@ _ENGINES_IMPORT = re.compile(
 )
 
 #: infra 反向用到 engines 的欠账（`docs/service/00 §2` 明列为违规）。只许减不许增。
-_INFRA_REVERSE_EDGES: dict[str, str] = {
-    "infra/model_manager/registry.py": (
-        "模型「是否真接线」要读 engines 的两张 supported 表（tts/factory、analysis/runtime）——"
-        "能力表归引擎域。正解是判定改成由装配层注入 capability 查询，但该文件在工作树里有"
-        "别人未提交的改动，改它会把半成品一起入库，本批不动。"
-    ),
-}
+_INFRA_REVERSE_EDGES: dict[str, str] = {}
+# 已清空（2026-12-09）：
+# - `infra/model_manager/tts_runtime.py` → worker 脚本路径按包根推算，不再 import engines
+# - `infra/ffmpeg/cover.py` → 字体面解析上移字幕域，extract_cover 收 font_face 参数
+# - `infra/model_manager/registry.py` → 能力表经中性入口 `dramaclip.capabilities` 查
+# 账本留空条目会遮住下一次漂移，所以清干净就删。
 # cover.py 已清（2026-12-09）：字体面解析上移到字幕域 `caption_font.bundled_face_path()`，
 # extract_cover 收 `font_face` 参数（api 层解析后传入，未传=无字面降级）。账本清干净后
 # 必须删条目，否则下一次漂移会被它遮住。

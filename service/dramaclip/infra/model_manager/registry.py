@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dramaclip import capabilities
+
 
 @dataclass(frozen=True)
 class ModelSpec:
@@ -371,17 +373,15 @@ def engine_ready(spec: ModelSpec) -> bool:
     """该模型归属的合成/识别路径是否真接进了工厂——「可用」与「储备」的唯一判据。
 
     名单只存在于两处：``engines/tts/factory.supported()`` 与
-    ``engines/analysis/runtime.supported()``。这里只做查表，不再抄一份。
+    ``engines/analysis/runtime.supported()``。这里只做查表，不再抄一份；**查表经
+    ``dramaclip.capabilities``**——基础设施按分层规约不许 import engines
+    （docs/service/00 §2），中性入口替它问（2026-12-09 审查 §4-P1-2）。
     """
     if spec.engine == "fun_asr_nano":
         # 精修通道是独立二进制（llama-funasr），不依赖 funasr 包也不进主引擎清单：
         # 代码已接线即算 ready，资产的实 gate 是文件在场（体检）与运行时安装态。
         return True
-    if spec.kind == "tts":
-        from dramaclip.engines.tts.factory import supported
-    elif spec.kind == "asr":
-        from dramaclip.engines.analysis.runtime import supported
-    elif spec.kind == "vision":
+    if spec.kind == "vision":
         # 视觉运行时（engines/vision）已接线：档位激活的实 gate 是模型文件在场
         # （体检 ok）+ 分析时 open_session 对 llama-server 的二次判据。
         return True
@@ -389,7 +389,9 @@ def engine_ready(spec: ModelSpec) -> bool:
         # 配乐运行时（engines/music）已接线：生成是引擎中心的显式动作，资产的实
         # gate 是三件套文件在场（体检 ok）+ music 运行环境安装（music_runtime）。
         return True
-    return spec.kind in ("tts", "asr") and spec.engine in supported()
+    if spec.kind not in ("tts", "asr"):
+        return False
+    return spec.engine in capabilities.wired_engines(spec.kind)
 
 
 # 每引擎的必需相对路径（相对「模型根目录」；含 * 者按一次通配匹配，目录直接写名字）。
