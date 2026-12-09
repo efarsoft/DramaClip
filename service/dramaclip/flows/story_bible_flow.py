@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from dramaclip.api.context import AppContext
+from dramaclip.context import AppContext
 from dramaclip.engines.narration import story_bible as bible_engine
 from dramaclip.flows.narration_inputs import speaker_mapping_of
 from dramaclip.infra.storage.repos import analysis as analysis_repo

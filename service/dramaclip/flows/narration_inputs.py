@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from dramaclip.api.context import AppContext
+from dramaclip.context import AppContext
 from dramaclip.engines.analysis import hotwords as hotwords_engine
 from dramaclip.engines.analysis.speaker_identity import speaker_name_of
 from dramaclip.engines.narration import pipeline as narration_pipeline

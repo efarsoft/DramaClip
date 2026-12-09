@@ -12,8 +12,7 @@ import json
 import threading
 from typing import Any
 
-from dramaclip.api.context import AppContext, llm_trace_dir
-from dramaclip.api.job_runner import launch_threaded_job
+from dramaclip.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import (
     copywriter,
@@ -34,6 +33,7 @@ from dramaclip.engines.narration.conversion import grade
 from dramaclip.engines.narration.mode_vocab import _ZERO_COPY_MODES
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
+from dramaclip.flows.job_runner import launch_threaded_job
 from dramaclip.flows.narration import (
     _angle_variants,
     _binge_variants,

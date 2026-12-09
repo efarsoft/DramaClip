@@ -15,7 +15,7 @@ import importlib
 from pathlib import Path
 from typing import Any
 
-from dramaclip.api.context import AppContext
+from dramaclip.context import AppContext
 from dramaclip.engines.analysis import pipeline
 
 

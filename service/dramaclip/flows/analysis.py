@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from dramaclip.api.context import AppContext, llm_trace_dir
+from dramaclip.context import AppContext, llm_trace_dir
 from dramaclip.engines.analysis import prescreen as prescreen_engine
 from dramaclip.engines.analysis.models import (
     AsrSegment,

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from dramaclip.api.context import AppContext, llm_trace_dir
+from dramaclip.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis import hotwords as hotwords_engine
 from dramaclip.engines.narration import (

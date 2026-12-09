@@ -95,6 +95,8 @@ function runService() {
       'tests/api/test_jobs_clear.py',
       'tests/transport/test_contract_sync.py',
       'tests/transport/test_result_shapes.py',
+      // 分层方向守卫：flows 反向依赖 api 即红（装配上下文/作业壳已下沉）
+      'tests/test_layering.py',
       'tests/transport/test_docs_truth.py',
       'tests/transport/test_rpc.py',
       'tests/transport/test_dispatcher.py',

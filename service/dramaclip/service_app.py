@@ -19,7 +19,7 @@ from dramaclip.api import build_router
 from dramaclip.api import models as models_api
 from dramaclip.api import tools as tools_api
 from dramaclip.api.agent_gateway import AgentGateway
-from dramaclip.api.context import AppContext, llm_trace_dir
+from dramaclip.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis.runtime import AnalysisRuntime
 from dramaclip.engines.tts.engines import indextts2

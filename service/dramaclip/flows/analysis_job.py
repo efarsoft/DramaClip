@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from dramaclip.api.context import AppContext
+from dramaclip.context import AppContext
 from dramaclip.engines.analysis import hotwords as hotwords_engine
 from dramaclip.engines.analysis import runtime, subtitle_ocr
 from dramaclip.engines.analysis.models import OcrSegment
