@@ -17,6 +17,12 @@ from typing import Any
 from dramaclip.engines.analysis.models import SpeechZone
 from dramaclip.engines.dedup import jitter  # noqa: F401 - 测试桩经 encoder.jitter 打桩
 from dramaclip.engines.exporter import ai_label, aigc_metadata, drama_name_layer, loudness
+
+# 压底音量三常量定义在 bed_level；segment_command 只是转手导进来的，严格类型检查不把
+# 「导进来的名字」当作对外导出——门面要从定义处转（与下面其它私有名同一写法）。
+from dramaclip.engines.exporter.bed_level import _DIALOGUE_BED_VOLUME as _DIALOGUE_BED_VOLUME
+from dramaclip.engines.exporter.bed_level import _DUCKED_BED_VOLUME as _DUCKED_BED_VOLUME
+from dramaclip.engines.exporter.bed_level import _NARRATION_BED_VOLUME as _NARRATION_BED_VOLUME
 from dramaclip.engines.exporter.bgm_bed import _mix_bgm_bed as _mix_bgm_bed
 from dramaclip.engines.exporter.film_assembly import (  # noqa: F401
     _COLOR_ARGS,
@@ -47,14 +53,11 @@ from dramaclip.engines.exporter.hw_encoders import pick_hw_encoder as pick_hw_en
 from dramaclip.engines.exporter.segment_cache import BuildSegmentsInput, build_segment_jobs
 from dramaclip.engines.exporter.segment_command import (  # noqa: E402, F401
     _DEFAULT_OUT_SIZE,
-    _DIALOGUE_BED_VOLUME,
-    _DUCKED_BED_VOLUME,
     _ERASE_RECT_H_MAX,
     _ERASE_RECT_H_MIN,
     _ERASE_SPAN_MERGE_S,
     _ERASE_SPAN_MIN_S,
     _FALLBACK_FPS,
-    _NARRATION_BED_VOLUME,
     _SEGMENT_CHANNEL_LAYOUT,
     _SEGMENT_PEAK_CEILING_DBFS,
     _SIDECHAIN_COMPRESS,
