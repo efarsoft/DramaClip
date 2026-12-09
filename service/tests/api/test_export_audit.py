@@ -82,6 +82,7 @@ def _render(
     *,
     actual_duration_s: float | None = None,
     probe_raises: bool = False,
+    audio_short_s: float | None = None,
 ) -> Path:
     """桩掉 ffmpeg 执行链与 probe，走生产入口 render_export。"""
     # Phase B 按 jobs 清单逐段验盘（_concat_manifest），假切割也必须落产物
@@ -102,7 +103,13 @@ def _render(
             raise ValueError("ffprobe 挂了")
         assert actual_duration_s is not None
         return probe_mod.MediaInfo(
-            duration_s=actual_duration_s, width=1080, height=1920, fps=30.0, has_audio=True
+            duration_s=actual_duration_s,
+            width=1080,
+            height=1920,
+            fps=30.0,
+            has_audio=True,
+            audio_duration_s=actual_duration_s - (audio_short_s or 0.0),
+            video_duration_s=actual_duration_s,
         )
 
     monkeypatch.setattr(export_api.probe, "probe", _fake_probe)
@@ -177,6 +184,40 @@ def test_audit_probe_failure_never_blocks_export(
     row = exports_repo.get(memory_db, export_id)
     assert row is not None and row["status"] == exports_repo.STATUS_COMPLETED
     assert row["error"] is None
+
+
+def test_audio_shorter_than_video_warns_about_silent_tail(
+    monkeypatch: pytest.MonkeyPatch, memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """音轨比画面短 2.5s：必须明账「尾巴没声音」，且导出仍是 completed。
+
+    这是本项目真机形态（侧链按旁白结束时刻收尾把原声截断）。silencedetect 三项
+    体检全绿也测不出它——音轨提前结束时没有样本可报。
+    """
+    context, export_id, plan_row, plan_data = _seed(memory_db, tmp_path)
+    _render(
+        monkeypatch, context, export_id, plan_row, plan_data,
+        actual_duration_s=30.0, audio_short_s=2.5,
+    )
+
+    row = exports_repo.get(memory_db, export_id)
+    assert row is not None and row["status"] == exports_repo.STATUS_COMPLETED, "留痕不许改状态"
+    warns = [message for message in _warns(context) if "音轨" in message]
+    assert len(warns) == 1, f"必须恰好一条音轨覆盖 warn：{_warns(context)}"
+    assert "2.50" in warns[0] and "侧链" not in warns[0]
+    assert "压底段" in warns[0], f"warn 要指到混音链：{warns[0]}"
+
+
+def test_audio_within_tolerance_stays_silent(
+    monkeypatch: pytest.MonkeyPatch, memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """音轨只短 0.06s（每段一帧的 mux 零头）：不吵。"""
+    context, export_id, plan_row, plan_data = _seed(memory_db, tmp_path)
+    _render(
+        monkeypatch, context, export_id, plan_row, plan_data,
+        actual_duration_s=30.0, audio_short_s=0.06,
+    )
+    assert [message for message in _warns(context) if "音轨" in message] == []
 
 
 # ---- 成片静默体检（开场 3 秒 / 结尾 3 秒 / 中段死气段）--------------------

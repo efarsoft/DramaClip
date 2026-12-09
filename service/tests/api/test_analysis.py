@@ -522,10 +522,13 @@ def test_prescreen_releases_contiguous_prefix_not_top_scores(
     sample_video: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """放行集按集序连续取前 N，不按分数跳集（业主裁定 2026-12-05：断档集剧情会崩）。
+    """先精转「按集序连续前 N」，剩余集等这批转完再补筛。
 
-    造一个「后面几集分更高」的局面：若还按分数放行，放行的就是第 4/5 集；
-    正确行为是前 2 集（N=2）进精转，高分但断档的第 5 集只留预筛分。
+    两条一起守：
+    1) 放行集由集序裁定，不按分数跳集（业主裁定 2026-12-05：断档集剧情会崩）。
+       这里造「后面几集分更高」的局面，若按分数放行就会放出第 4/5 集。
+    2) 全量预筛不再挡在精转前面：首轮只筛前 N 集，筛完立刻开转，剩下的分数
+       排在这批分析之后补——43 集时为这一项省十几分钟空等。
     """
     harness.context.settings["analysis.full_threshold"] = "2"
     scores = {1: 40.0, 2: 41.0, 3: 42.0, 4: 99.0, 5: 99.5}
@@ -544,40 +547,49 @@ def test_prescreen_releases_contiguous_prefix_not_top_scores(
         }
 
     monkeypatch.setattr(analysis_api.prescreen_engine, "prescreen_episode", fake_prescreen)
+
+    def _jobs(kind: str) -> list[dict[str, Any]]:
+        return [
+            job
+            for job in harness.context.job_store.list_recent()
+            if job["type"] == kind and job["ref_id"] == project_id
+        ]
+
+    def _wait_for(kind: str, *, skip: int = 0) -> dict[str, Any]:
+        deadline = time.time() + 30.0
+        while time.time() < deadline:
+            jobs = _jobs(kind)
+            if len(jobs) > skip:
+                return jobs[skip]
+            time.sleep(0.05)
+        raise AssertionError(f"{kind} 任务未在 30s 内出现")
+
+    from dramaclip.infra.storage.repos import prescreen as prescreen_repo
+
     project_id = _make_project(harness, tmp_path, sample_video, copies=5)
-    prescreen_jobs = [
-        job
-        for job in harness.context.job_store.list_recent()
-        if job["type"] == "prescreen" and job["ref_id"] == project_id
-    ]
-    assert len(prescreen_jobs) == 1
-    harness.wait_done(str(prescreen_jobs[0]["id"]))
+    first = _wait_for("prescreen")
+    harness.wait_done(str(first["id"]))
 
     rows = {
         int(episode["episode_number"]): str(episode["id"])
         for episode in episodes_repo.list_by_project(memory_db, project_id)
     }
-    from dramaclip.infra.storage.repos import prescreen as prescreen_repo
+    assert prescreen_repo.get(memory_db, rows[3]) is None, "首轮只筛前 N 集：第 3 集不该有预筛记录"
+    flags_head = {
+        number: prescreen_repo.get(memory_db, rows[number])["recommended"] for number in (1, 2)
+    }
+    assert flags_head == {1: 1, 2: 1}, "首轮筛的就是放行集"
 
+    analysis_job = _wait_for("analysis")
+    assert harness.wait_done(str(analysis_job["id"]))["status"] == "completed"
+
+    rest = _wait_for("prescreen", skip=1)
+    assert harness.wait_done(str(rest["id"]))["status"] == "completed"
     flags = {
         number: prescreen_repo.get(memory_db, episode_id)["recommended"]
         for number, episode_id in rows.items()
     }
-    assert flags == {1: 1, 2: 1, 3: 0, 4: 0, 5: 0}, "放行必须是按集序连续的前 N 集"
-
-    deadline = time.time() + 30.0
-    analysis_job: dict[str, Any] | None = None
-    while time.time() < deadline and analysis_job is None:
-        found = [
-            job
-            for job in harness.context.job_store.list_recent()
-            if job["type"] == "analysis" and job["ref_id"] == project_id
-        ]
-        analysis_job = found[0] if found else None
-        if analysis_job is None:
-            time.sleep(0.05)
-    assert analysis_job is not None, "预筛后应自动接精转"
-    assert harness.wait_done(str(analysis_job["id"]))["status"] == "completed"
+    assert flags == {1: 1, 2: 1, 3: 0, 4: 0, 5: 0}, "补筛不能让后几集变成「推荐精转」"
 
     final = {
         int(ep["episode_number"]): ep["status"]
@@ -592,6 +604,67 @@ def test_prescreen_releases_contiguous_prefix_not_top_scores(
     }
 
 
+def test_prescreen_release_settles_on_first_unanalyzed_episodes_and_stays_put(
+    harness: Harness,
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """续扫新增集：放行集从「第一个没分析完的集」数起，补筛不许改写放行结论。
+
+    两处曾经的坑，一起钉住：
+    1) 放行集若按「全项目含 done 的前 N 集」算，43 集分批导入时前 N 集早已分析完，
+       新导入的集永远拿不到推荐 → 预筛跑完却不开转。所以底表是「还没分析完的集」。
+    2) 补筛那一轮若再算一次放行集，会把第 N+1…2N 集标成「推荐精转」，与「按集序
+       连续前 N」打架。所以补筛 release=False，只补分数。
+    """
+    def fake_prescreen(video_path: Path, wav_path: Path) -> dict[str, float]:
+        wav_path.parent.mkdir(parents=True, exist_ok=True)
+        wav_path.write_bytes(b"")
+        return {
+            "audio_peak_density": 1.0,
+            "scene_cut_density": 1.0,
+            "voice_activity_ratio": 1.0,
+            "motion_intensity": 1.0,
+            "prescreen_score": 90.0,
+        }
+
+    monkeypatch.setattr(analysis_api.prescreen_engine, "prescreen_episode", fake_prescreen)
+    # 先建项目再改阈值：阈值带上去的话扫集当场就会自己开一轮预筛，挡住手动这一轮
+    project_id = _make_project(harness, tmp_path, sample_video, copies=5)
+    harness.context.settings["analysis.full_threshold"] = "2"
+    rows = {
+        int(episode["episode_number"]): str(episode["id"])
+        for episode in episodes_repo.list_by_project(memory_db, project_id)
+    }
+    # 第 1、2 集是上一批导入的、已经分析完的集
+    for number in (1, 2):
+        episodes_repo.set_status(memory_db, rows[number], "done")
+
+    from dramaclip.infra.storage.repos import prescreen as prescreen_repo
+
+    first = harness.rpc(
+        "analysis.prescreen",
+        {"project_id": project_id, "episode_ids": [rows[3], rows[4]]},
+    )
+    assert harness.wait_done(str(first["job_id"]))["status"] == "completed"
+    assert prescreen_repo.get(memory_db, rows[3])["recommended"] == 1
+    assert prescreen_repo.get(memory_db, rows[4])["recommended"] == 1
+
+    rest = harness.rpc(
+        "analysis.prescreen",
+        {"project_id": project_id, "episode_ids": [rows[5]], "release": False},
+    )
+    assert harness.wait_done(str(rest["job_id"]))["status"] == "completed"
+    flags = {
+        number: prescreen_repo.get(memory_db, episode_id)["recommended"]
+        for number, episode_id in rows.items()
+        if prescreen_repo.get(memory_db, episode_id) is not None
+    }
+    assert flags == {3: 1, 4: 1, 5: 0}, "补筛只补分数，不改放行结论"
+
+
 def test_scan_without_threshold_setting_does_not_autostart(
     harness: Harness, tmp_path: Path, sample_video: Path
 ) -> None:
@@ -600,6 +673,59 @@ def test_scan_without_threshold_setting_does_not_autostart(
     project_id = _make_project(harness, tmp_path, sample_video, copies=1)
     jobs = [job for job in harness.context.job_store.list_recent() if job["ref_id"] == project_id]
     assert jobs == []
+
+
+def test_start_blocks_before_queueing_when_asr_model_missing(
+    harness: Harness, tmp_path: Path, sample_video: Path
+) -> None:
+    """识别模型没下载：投递前挡住（-32209），不建 job、不把集标成 analyzing。
+
+    新用户第一次扫集就是这个形态：默认档位的权重还在引擎中心没下载。规则是
+    「一条可执行的指引」，不是「8 集排队跑完再刷 8 条失败」。
+    """
+    harness.context.settings["asr.engine"] = "faster_whisper"
+    harness.context.settings["asr.model"] = "small"
+    project_id = _make_project(harness, tmp_path, sample_video, copies=2)
+
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1, method="analysis.start", params={"project_id": project_id}
+        )
+    )
+
+    assert response.error is not None
+    assert response.error.code == -32209
+    assert "引擎中心" in response.error.message
+    assert "Whisper Small" in response.error.message
+    assert [
+        job for job in harness.context.job_store.list_recent() if job["type"] == "analysis"
+    ] == []
+    statuses = {
+        ep["status"] for ep in episodes_repo.list_by_project(harness.context.conn, project_id)
+    }
+    assert statuses == {"pending"}, "被挡住时集状态不该被改成 analyzing"
+
+
+def test_scan_without_asr_model_logs_one_guidance_instead_of_autostarting(
+    harness: Harness, tmp_path: Path, sample_video: Path
+) -> None:
+    """扫集后缺模型：不投作业，只留一条指向引擎中心的 warn（不是静默跳过）。"""
+    harness.context.settings["analysis.full_threshold"] = "15"
+    harness.context.settings["asr.engine"] = "faster_whisper"
+    harness.context.settings["asr.model"] = "small"
+    project_id = _make_project(harness, tmp_path, sample_video, copies=2)
+
+    assert [
+        job for job in harness.context.job_store.list_recent() if job["ref_id"] == project_id
+    ] == [], "缺模型时不该投任何作业"
+    warnings = [
+        msg["params"]["message"]
+        for msg in harness.sent
+        if msg["method"] == "log.append" and msg["params"]["level"] == "warn"
+    ]
+    assert any("引擎中心" in message and "没有自动开始分析" in message for message in warnings), (
+        f"必须留下一条可执行指引，实得 {warnings}"
+    )
 
 
 def test_results_sets_clipping_when_audio_features_clip(

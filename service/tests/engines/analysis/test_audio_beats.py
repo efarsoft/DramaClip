@@ -48,18 +48,24 @@ def _stub_librosa_beat(
     tempo: float = 120.0,
     frames: tuple[int, ...] = (16000, 32000),
 ) -> None:
-    """假 librosa.beat：beat_track 返回 (tempo, 帧号)，frames_to_time 按 sr 换算。"""
+    """假 librosa.beat：beat_track 返回 (tempo, 帧号)，frames_to_time 按 sr 换算。
+
+    假模块必须按**真 librosa 的形状**摆件：`frames_to_time` 只在顶层 `librosa`
+    上，`librosa.beat` 里没有它。2026-12-09 之前这里给 `librosa.beat` 塞了这个
+    不存在的函数，产品代码照着假模块写 `beat.frames_to_time`，真机 AttributeError
+    被 except 吞掉、beats 恒空而测试一直绿——桩比产品更"好用"就是测试失效。
+    """
     import numpy as np
 
     module = types.ModuleType("librosa.beat")
     module.beat_track = (  # type: ignore[attr-defined]
         lambda y, sr: (np.float32(tempo), np.asarray(frames))
     )
-    module.frames_to_time = (  # type: ignore[attr-defined]
-        lambda fr, sr: np.asarray(fr, dtype=float) / sr
-    )
     parent = types.ModuleType("librosa")
     parent.beat = module  # type: ignore[attr-defined]
+    parent.frames_to_time = (  # type: ignore[attr-defined]
+        lambda fr, sr: np.asarray(fr, dtype=float) / sr
+    )
     monkeypatch.setitem(sys.modules, "librosa", parent)
     monkeypatch.setitem(sys.modules, "librosa.beat", module)
 
@@ -137,3 +143,40 @@ def test_old_record_json_without_beats_field_validates_to_empty_list() -> None:
     features = AudioFeatures.model_validate(json.loads(legacy))
     assert features.beats == []
     assert features.bpm == 90.0
+
+
+def _write_click_wav(path: Path, *, period_s: float = 0.5, total_s: float = 8.0) -> None:
+    """120bpm 的点击轨：节拍位置确定，真 librosa 必须能量出来。"""
+    import numpy as np
+
+    rate = _RATE
+    samples = np.zeros(int(total_s * rate), dtype=np.float32)
+    click = int(0.04 * rate)
+    moment = 0.0
+    while moment < total_s - 0.1:
+        start = int(moment * rate)
+        samples[start : start + click] = 0.7
+        moment += period_s
+    pcm = np.clip(samples * 32767.0, -32768, 32767).astype(np.int16).tobytes()
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(pcm)
+
+
+def test_real_librosa_measures_bpm_and_beats(tmp_path: Path) -> None:
+    """真 librosa 端到端：120bpm 点击轨必须产出 bpm 与拍点。
+
+    刻意**不打桩**——上一版的假模块把 `frames_to_time` 摆在了 `librosa.beat` 上，
+    产品代码照着假 API 写，真机 AttributeError 静默吞掉，beats 从上线起恒为空。
+    只有真库才测得出这种「桩比真库好用」的漂移。
+    """
+    pytest.importorskip("librosa")
+    wav = tmp_path / "clicks.wav"
+    _write_click_wav(wav)
+    features = audio_analyzer.analyze_audio(wav)
+    assert features.bpm is not None, "真 librosa 下 bpm 不该为空"
+    assert 100.0 <= features.bpm <= 140.0, f"120bpm 点击轨量出 {features.bpm}"
+    assert len(features.beats) >= 8, f"8 秒 120bpm 至少 16 拍，实得 {len(features.beats)}"
+    assert features.beats == sorted(features.beats), "落库契约是升序"

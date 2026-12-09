@@ -19,6 +19,7 @@ from pathlib import Path
 
 from dramaclip.api.context import AppContext
 from dramaclip.api.export_audit import (
+    _audit_audio_coverage,
     _audit_duration,
     _emit_note,
     _log_clock_audit,
@@ -280,6 +281,8 @@ def render_export(
             context.conn, export_id, duration_s=media.duration_s, size_bytes=out_path.stat().st_size
         )
         _audit_duration(context, plan_data, media.duration_s)
+        # 音轨覆盖：silencedetect 看不见「音轨提前结束」，这一项补那个盲区
+        _audit_audio_coverage(context, media.audio_vs_video_s)
     except (ValueError, OSError) as exc:
         # 元信息回填/时长审计失败不影响导出成功——但"没回填、没核对"必须写进账面
         _note_degraded(context, "成片元信息回填与时长审计", "库里没有实测时长，事后核对也没做", exc)

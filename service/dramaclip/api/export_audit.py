@@ -212,6 +212,28 @@ def _run_silencedetect(output_path: str) -> str:
     return result.stderr
 
 
+def _audit_audio_coverage(context: AppContext, delta_s: float | None) -> None:
+    """音轨覆盖到片尾：音轨比画面短超过容差 = 尾巴没声音（只留痕，不拦片）。
+
+    silencedetect 看不见这个形态——音轨提前结束时它没有样本可报。本项目真机形态
+    是侧链压缩按旁白结束时刻收尾，把压底后的原声一起截断，成片最后 2.5 秒有画面
+    没声音，而旧的静默体检三项全部显示正常。
+    """
+    from dramaclip.engines.exporter import selfcheck as selfcheck_mod  # noqa: PLC0415 - 防环
+
+    verdict = selfcheck_mod.check_audio_coverage(delta_s)
+    if verdict["pass"] is not False:
+        return
+    subject = "成片音轨覆盖"
+    outcome = (
+        f"音轨比画面短 {abs(float(delta_s or 0.0)):.2f}s（容差"
+        f" {selfcheck_mod.AUDIO_COVERAGE_TOL_S:.1f}s）——片尾画面还在放、声音已经没了；"
+        "查混音链里压底段是否按旁白结束时刻收尾"
+    )
+    _emit_note(context, "warn", f"{subject}：{outcome}")
+    _ledger(context, subject, outcome)
+
+
 def _silent_windows(stderr: str, duration_s: float) -> list[tuple[float, float]]:
     """silencedetect 输出 → 静默区间表 [(start, end)]；片尾未闭合的 start 用时长补。
 

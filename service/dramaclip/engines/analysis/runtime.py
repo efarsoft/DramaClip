@@ -16,6 +16,8 @@ from dramaclip.engines.analysis.transcriber import (
     SenseVoiceEngine,
 )
 from dramaclip.infra import config, device_resolve
+from dramaclip.infra.model_manager import registry
+from dramaclip.infra.model_manager.builtin_specs import builtin_specs
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -198,3 +200,48 @@ def resolve_asr_device(engine: str, requested: str | None, data_dir: Path | None
 
 def language(settings: config.Settings) -> str:
     return settings.get("asr.language", "zh")
+
+
+#: 云端引擎没有本地权重：预检放行，缺 Key/网络由调用期按既有分档报错。
+_CLOUD_ENGINES = frozenset({"dashscope_cloud", "openai_compat_asr"})
+
+#: 本地引擎 → 需要的资产清单（模型 id，与 builtin_specs 同键）。
+_LOCAL_ASSETS = {
+    "sensevoice": ("sensevoice-small",),
+    "paraformer": ("paraformer-large",),
+}
+
+
+def missing_assets(settings: config.Settings, models_dir: Path) -> str | None:
+    """当前 ASR 配置要用的本地权重是否就位；缺失返回一句人读原因（带下载入口）。
+
+    为什么要有这一层：新用户第一次扫集时默认识别模型还没下载，整场分析会按集
+    逐条失败，任务中心刷出一屏红字——失败原因虽然写着「去引擎中心下载」，但
+    用户看到的是 8 条失败而不是 1 条待办。这里把判据前移到投递前，只查「本地
+    权重在不在」这一件事；设备/CUDA 运行库仍由引擎构建期自己报（多判一层就是
+    第二份判据，两边迟早说不一样的话）。
+    """
+    engine = settings.get("asr.engine", "faster_whisper")
+    if engine in _CLOUD_ENGINES:
+        return None
+    if engine == "faster_whisper":
+        size = settings.get("asr.model", "base")
+        wanted: tuple[str, ...] = (f"faster-whisper-{size}",)
+    else:
+        wanted = _LOCAL_ASSETS.get(engine, ())
+    if not wanted:
+        return None
+    specs = {spec.model_id: spec for spec in builtin_specs()}
+    for model_id in wanted:
+        spec = specs.get(model_id)
+        if spec is None:
+            continue
+        # size="cached"：只读进程内体积缓存，装没装每次实算——预检不能被
+        # 多 GB 目录的逐文件求和拖成秒级阻塞。
+        status = registry.detect_status(models_dir, spec, size="cached")
+        if status["status"] != "installed":
+            return (
+                f"识别模型「{spec.name}」还没下载（{spec.size_label}）——"
+                "先到引擎中心下载，再开始分析"
+            )
+    return None

@@ -121,6 +121,11 @@ def _estimate_bpm(
     一个没人消费的 BPM 数字。现在把帧转秒保留下来，编排层（narration/beat_align）
     用它做切点吸附。任何失败（无 librosa / beat_track 抛错）都降级为
     (None, [])：音频特征缺一块不该让整条分析失败。
+
+    `frames_to_time` 只挂在 librosa 顶层，`librosa.beat` 里没有这个函数（2026-12-09
+    实测 librosa 1.0.0）。此前写成 `beat.frames_to_time` 时，AttributeError 被下面的
+    except 一把兜住，于是 bpm 与 beats **同时**恒为空——B9 的切点吸附从上线起就没
+    生效过，而单测因为假 librosa 里塞了这个不存在的函数，一直是绿的。
     """
     try:
         # importlib 绕开静态导入：librosa.beat 是惰性重导出，mypy 在 strict 下
@@ -128,6 +133,7 @@ def _estimate_bpm(
         # 运行时行为，拿不到模块就是 None。
         import importlib
 
+        librosa = importlib.import_module("librosa")
         beat = importlib.import_module("librosa.beat")
     except ImportError:
         return None, []
@@ -136,7 +142,7 @@ def _estimate_bpm(
     try:
         tempo, frames = beat.beat_track(y=samples, sr=sample_rate)
         tempo_value = float(np.asarray(tempo).reshape(-1)[0]) if np.asarray(tempo).size else None
-        times = beat.frames_to_time(np.asarray(frames), sr=sample_rate)
+        times = librosa.frames_to_time(np.asarray(frames), sr=sample_rate)
         beats = sorted(round(float(t), 3) for t in np.asarray(times).reshape(-1))[:_BEATS_CAP]
     except Exception:  # noqa: BLE001 - 节拍提取是增强，不是分析正确性的一部分
         return None, []

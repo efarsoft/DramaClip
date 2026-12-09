@@ -45,6 +45,7 @@ def _run_prescreen(
     cancel_event: threading.Event,
     then_analyze: bool = False,
     handoff: Callable[[list[str]], None] | None = None,
+    release: bool = True,
 ) -> None:
     context.job_store.mark_running(job_id)
     total = len(targets)
@@ -102,20 +103,34 @@ def _run_prescreen(
         # 43 集里放出第 2、7、19、31 集这种断档组合，剧情连续性直接崩。预筛仍然打分
         # （分数落库、界面标注「高分」），但「谁能进精转」= 按集序连续取前 N 集，
         # N 就是「自动全量分析集数上限」——同一个数管同一件事，不立第二个旋钮。
-        limit = max(1, min(config.get_int(context.settings, "analysis.full_threshold"), 80))
-        ordered = sorted(targets, key=lambda ep: int(ep["episode_number"]))
-        allowed = {str(ep["id"]) for ep in ordered[:limit]}
-        for episode in targets:
-            prescreen_repo.set_recommended(
-                context.conn, str(episode["id"]), str(episode["id"]) in allowed
+        #
+        # 排序的底表是**全项目里还没分析完的集**，不是本次 targets：
+        # - 用 targets 排，补筛那一轮会把第 N+1…2N 集标成「推荐精转」（与连续前 N 打架）；
+        # - 用全项目排（含 done），续扫新增集的场景会把放行集算成早已分析完的前 N 集，
+        #   新集永远拿不到推荐（43 集分批导入就这么死掉过一次）。
+        # 补筛那一轮 release=False：放行结论在首轮已落库，补筛只补分数。
+        if release:
+            limit = max(1, min(config.get_int(context.settings, "analysis.full_threshold"), 80))
+            ordered = sorted(
+                (
+                    episode
+                    for episode in episodes_repo.list_by_project(context.conn, project_id)
+                    if episode["status"] != "done"
+                ),
+                key=lambda ep: int(ep["episode_number"]),
             )
-        if len(targets) > len(allowed):
-            context.notifier.log(
-                "info",
-                f"按集序连续放行前 {len(allowed)} 集进入精转（共预筛 {len(targets)} 集）；"
-                "其余集保留预筛结果，可改「全部精转」补齐",
-                job_id=job_id,
-            )
+            allowed = {str(ep["id"]) for ep in ordered[:limit]}
+            for episode in targets:
+                prescreen_repo.set_recommended(
+                    context.conn, str(episode["id"]), str(episode["id"]) in allowed
+                )
+            if len(ordered) > limit:
+                context.notifier.log(
+                    "info",
+                    f"预筛 {len(targets)} 集完成；按集序连续放行前 {len(allowed)} 集进入精转，"
+                    "其余集不自动精转（可用「全部精转」补齐）",
+                    job_id=job_id,
+                )
         context.job_store.set_progress(job_id, 100.0, "预筛完成")
         context.notifier.progress(job_id, 100.0, "预筛完成")
         context.job_store.mark_completed(job_id)
@@ -151,10 +166,13 @@ def _run_analysis_gated(
     targets: list[dict[str, Any]],
     cancel_event: threading.Event,
     resume_strict: bool = False,
+    then_prescreen: Callable[[], None] | None = None,
 ) -> None:
     """semaphore 包装：分析完成后释放并发闸。
 
     第 6 个位置参数由 `start` 按「是否点名选集」给出（`tracked` 只收 fn + *args）。
+    第 7 个位置参数是「剩余集预筛」的移交闭包（首扫超阈值时由 `start` 递进来）：
+    先出片、后补预筛分，闭包本体在 api，flows 不反向 import。
 
     直接作为 `notifier.tracked` 的任务体（而非返回一个待调用的闭包）：
     `tracked` 的契约是 `fn(*args)` 一步执行完，经它投递的任务必须自己跑完，
@@ -166,6 +184,13 @@ def _run_analysis_gated(
         _run_job(context, job_id, project_id, targets, cancel_event, resume_strict=resume_strict)
     finally:
         _analysis_semaphore.release()
+        # 移交必须在闸位释放之后、且作业已终态之后（预筛的并发闸按「同项目无
+        # 进行中任务」判）：取消的分析不补预筛，用户按了停就停。
+        if then_prescreen is not None and not cancel_event.is_set():
+            try:
+                then_prescreen()
+            except Exception as exc:  # noqa: BLE001 - 补筛失败不连坐已完成的精转
+                context.notifier.log("error", f"精转完成但剩余集预筛未启动: {exc}")
 
 
 def _run_resync(

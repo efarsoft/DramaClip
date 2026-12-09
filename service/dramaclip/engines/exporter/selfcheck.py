@@ -212,6 +212,24 @@ def check_freeze(max_freeze_s: float | None, *, reason: str | None = None) -> di
     return {"pass": max_freeze_s < MAX_FREEZE_S, "max_freeze_s": max_freeze_s}
 
 
+#: 音轨比画面短的容差：视频轨自带 ≤1 帧的 mux 零头（实测 +0.008…+0.058s/段），
+#: 0.5s 之内不算缺陷；超过就是「片尾还在放画面，声音已经没了」。
+AUDIO_COVERAGE_TOL_S = 0.5
+
+
+def check_audio_coverage(delta_s: float | None, *, reason: str | None = None) -> dict[str, Any]:
+    """音轨覆盖到片尾：|视频轨 − 音轨| ≤ 0.5s。
+
+    为什么单列这一项：silencedetect 只看得见「音轨里的静音段」，音轨提前结束时
+    它没有样本可报——成片尾巴 2.5 秒无声在旧体检里完全隐形（本项目真实形态：
+    侧链压缩按旁白结束时刻收尾，把压底后的原声一起截断）。这一项量的是两轨的
+    长度差，不是波形内容，所以补得上那个盲区。
+    """
+    if delta_s is None:
+        return {"pass": None, "reason": reason or "分轨时长量不到"}
+    return {"pass": abs(delta_s) <= AUDIO_COVERAGE_TOL_S, "delta_s": delta_s}
+
+
 # 成片文字落位的容差：承诺带半高 + 这一项。OCR 框贴着字面走，量的是墨迹不是盒，
 # 描边/阴影带来的边界抖动取 2% 画面高（≈38px@1920）——再小就被抽帧采样噪声吃掉。
 _CAPTION_CENTER_TOL = 0.02

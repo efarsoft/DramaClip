@@ -19,6 +19,7 @@ from dramaclip.engines.analysis import (
     prescreen as prescreen_engine,  # noqa: F401 - 测试经 analysis_api.prescreen_engine 打桩，引用面保留
 )
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures
+from dramaclip.engines.analysis.runtime import missing_assets
 from dramaclip.engines.semantic import (
     pipeline as semantic_pipeline,  # noqa: F401 - 测试经 analysis_api.semantic_pipeline 打桩，引用面保留
 )
@@ -54,6 +55,8 @@ _ERR_ANALYSIS_BUSY = -32205
 _ERR_MAPPING_INVALID = -32207
 # 精修通道资产未就绪：不是错误而是「还没下载」，前端据此弹下载确认而不是报错弹窗。
 _ERR_REFINE_NOT_READY = -32208
+# 识别模型未下载：投分析前就挡住，别让整场按集逐条失败（新用户第一次扫集的默认形态）。
+_ERR_ASR_NOT_READY = -32209
 _REFINE_MODEL_ID = "fun-asr-nano-gguf"
 
 # 自动识别按「集号|标签」逐集落键：43 集 × 3 个角色就是 129 条，60 条的上限会把
@@ -92,10 +95,19 @@ def register(router: Router, context: AppContext) -> None:
 def autostart_after_scan(
     context: AppContext, project_id: str, episode_count: int
 ) -> dict[str, Any] | None:
-    """扫集成功后按 analysis.full_threshold 调度：≤N 全量分析，>N 预筛后再分析入选集。
+    """扫集成功后按 analysis.full_threshold 调度。
+
+    - ≤N：全量分析。
+    - >N：只预筛「按集序连续的前 N 集」，随即精转这 N 集；剩余集的预筛排在这批
+      分析结束之后（`then_prescreen_rest`）。先前是「先预筛全量再精转」，但放行
+      集早就由集序裁定、分数只用于展示（infra/config.py:23），全量预筛不再 gate
+      精转——把它挡在前面，等于让用户为一张没人看的分数表多等十几分钟。
 
     设置里没有该键（测试夹具）或没有 job 运行时：什么都不做。
     生产 load() 必带默认 15。
+
+    识别模型没下载时不投任何作业，只留一条 warn 指到引擎中心：让 8 集排队跑完
+    再刷 8 条红字，比一开始就说「去下载」差得多。
     """
     settings = getattr(context, "settings", None)
     if not isinstance(settings, dict) or "analysis.full_threshold" not in settings:
@@ -104,10 +116,41 @@ def autostart_after_scan(
         return None
     if _active_ingest_job(context, project_id) is not None:
         return None
+    blocked = _asr_blocker(context)
+    if blocked is not None:
+        context.notifier.log("warn", f"{blocked}（本次没有自动开始分析）")
+        return None
     threshold = max(1, min(config.get_int(settings, "analysis.full_threshold"), 80))
     if episode_count <= threshold:
         return start(context, {"project_id": project_id})
-    return prescreen(context, {"project_id": project_id, "then_analyze": True})
+    pending = [
+        episode
+        for episode in episodes_repo.list_by_project(context.conn, project_id)
+        if episode["status"] in ("pending", "prescreened")
+    ]
+    ordered = sorted(pending, key=lambda ep: int(ep["episode_number"]))
+    head = [str(episode["id"]) for episode in ordered[:threshold]]
+    if not head:
+        # 没有待分析集（例如只剩 done）：交给预筛挑剩下的 stale 集，保持旧路径
+        return prescreen(context, {"project_id": project_id, "then_analyze": True})
+    return prescreen(
+        context,
+        {
+            "project_id": project_id,
+            "episode_ids": head,
+            "then_analyze": True,
+            "then_prescreen_rest": len(ordered) > len(head),
+        },
+    )
+
+
+def _asr_blocker(context: AppContext) -> str | None:
+    """识别资产预检；判据缺输入（夹具上下文没有 asr.engine）时放行，不造假红。"""
+    settings = getattr(context, "settings", None)
+    data_dir = getattr(context, "data_dir", None)
+    if not isinstance(settings, dict) or "asr.engine" not in settings or data_dir is None:
+        return None
+    return missing_assets(settings, Path(str(data_dir)) / "models")
 
 
 def _active_ingest_job(context: AppContext, project_id: str) -> dict[str, Any] | None:
@@ -134,7 +177,11 @@ def _assert_no_active_ingest(context: AppContext, project_id: str) -> None:
 
 
 def prescreen(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """阶段一：批量轻量预筛（原案 3附），结果落 episode_prescreen 并推荐。"""
+    """阶段一：批量轻量预筛（原案 3附），结果落 episode_prescreen 并推荐。
+
+    `episode_ids` 可只筛一批（首扫超阈值时先筛前 N 集，好让精转立刻开始）；
+    不传就是全量待筛集，与旧行为一致。
+    """
     project_id = str(params.get("project_id", ""))
     if projects_repo.get(context.conn, project_id) is None:
         raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, f"项目不存在: {project_id}")
@@ -146,12 +193,19 @@ def prescreen(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         # done 集源被换 → 预筛产物同样由源派生，纳入重筛（B8）
         or (episode["status"] == "done" and _source_stale(context, episode))
     ]
+    only = params.get("episode_ids")
+    if only is not None:
+        wanted = {str(item) for item in only}
+        targets = [episode for episode in targets if str(episode["id"]) in wanted]
     if not targets:
         raise RpcDomainError(_ERR_NO_EPISODES, "没有待预筛的集")
     job_id = context.job_store.create("prescreen", ref_id=project_id)
     cancel_event = threading.Event()
     context.cancel_events[job_id] = cancel_event
     then_analyze = bool(params.get("then_analyze", False))
+    then_prescreen_rest = bool(params.get("then_prescreen_rest", False))
+    # 放行结论只在首轮预筛裁定；补筛（release=False）只补分数，不改「推荐精转」
+    release = bool(params.get("release", True))
     try:
         context.executor.submit(
             context.notifier.tracked(
@@ -165,7 +219,16 @@ def prescreen(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
                 then_analyze,
                 # then_analyze 移交闭包：start 本体在 api（含闸位/无效项校验），
                 # flows 作业体不反向 import，由这里把入口递进去
-                lambda ids: start(context, {"project_id": project_id, "episode_ids": ids}),
+                lambda ids: start(
+                    context,
+                    {
+                        "project_id": project_id,
+                        "episode_ids": ids,
+                        # 剩余集预筛挂在精转之后：先出片，再补分数
+                        "then_prescreen_rest": then_prescreen_rest,
+                    },
+                ),
+                release,
             )
         )
     except BaseException:
@@ -218,6 +281,11 @@ def start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
                 )
     if not targets:
         raise RpcDomainError(_ERR_NO_EPISODES, "没有待分析的集")
+    # 资产预检放在建单之前：缺模型时整批会以同一种方式倒下，先挡住只留一句
+    # 可执行的指引（去引擎中心下载），不占闸位、不留僵尸 job。
+    blocked = _asr_blocker(context)
+    if blocked is not None:
+        raise RpcDomainError(_ERR_ASR_NOT_READY, blocked)
     original_statuses = {
         str(episode["id"]): (
             "prescreened"
@@ -259,6 +327,12 @@ def start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
                 # 「分析选中集」轻路径（force_retranscribe=False）剩的是 stale 集，
                 # 第一层可续，照常走续跑判据
                 episode_ids is not None and force_retranscribe is not False,
+                # 首扫超阈值时：这批精转结束后再把剩余集补筛（闭包在 api，flows 不自引）
+                (
+                    lambda: prescreen(context, {"project_id": project_id, "release": False})
+                    if params.get("then_prescreen_rest")
+                    else None
+                ),
             )
         )
     except BaseException:
