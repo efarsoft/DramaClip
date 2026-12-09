@@ -105,6 +105,19 @@ def test_cta_anchor_mentions_share_worthiness() -> None:
     assert "转发语" in prompt and "名场面共鸣" in prompt
 
 
+def test_hook_anchor_requires_immersion_and_gap() -> None:
+    """R5-2a：hook_power 判「代入点+预期差」；裸强刺激（当众打脸）移出满分锚点。
+
+    判据依据与 A/B 证据见 docs/research/2026-12-09-r5-2a-hook-power.md；
+    本测试只钉 prompt 形状：新锚点在场、旧满分锚点降档、5 档承接旧高分形态。
+    """
+
+    prompt = variant_scoring._SYSTEM_PROMPT
+    assert "代入点" in prompt and "预期差" in prompt, "9 档必须判代入点与预期差"
+    assert "当众打脸" not in prompt, "纯强刺激不再是满分锚点，降档进 5 分带"
+    assert "只有冲突事件没有预期差" in prompt, "5 档必须显式承接旧高分的失败形态"
+
+
 def test_six_dimensions_and_weights_frozen() -> None:
     assert variant_scoring.WEIGHTS == {
         "hook_power": 0.25,
