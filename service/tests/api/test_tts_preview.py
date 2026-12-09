@@ -157,7 +157,11 @@ def test_failed_preview_is_recorded_too(
     _install(monkeypatch, ExplodingEngine())
     context = _context(tmp_path)
 
-    with pytest.raises(Exception):
+    from dramaclip.transport.rpc import RpcDomainError
+
+    # 点名类型：preview 把引擎异常包成 RpcDomainError 抛给桌面端；裸 Exception 会把
+    # 「试听因为别的原因炸了」也算通过
+    with pytest.raises(RpcDomainError, match="模型文件读不出来"):
         tts_api.preview(context, {})
 
     row = run_ledger.load(tmp_path)["edge"]

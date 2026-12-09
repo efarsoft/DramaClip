@@ -39,6 +39,16 @@ _REQUIRED_FILES = ("config.yaml", "gpt.pth", "s2mel.pth")
 _RUNTIME_OK: bool | None = None
 
 
+def _runtime_ready() -> bool:
+    """导入探针已通过（进程内缓存）。
+
+    单独成函数而不是在各处直接写 ``_RUNTIME_OK is True``：类型检查器会把模块
+    变量在第一次判断之后收窄成「不是 True」，锁内的第二次检查在它看来就是
+    死分支——而那一次检查正是为「等锁期间别的线程已把探针跑通」留的。
+    """
+    return _RUNTIME_OK is True
+
+
 def _venv_python() -> Path:
     # 与 CosyVoice 共用的 TTS 运行时（infra/model_manager/tts_runtime.py 维护）
     return resolve_data_dir() / "runtimes" / "tts-venv" / "Scripts" / "python.exe"
@@ -141,10 +151,10 @@ def _probe_runtime() -> str | None:
     不再各自起一个 python 互相抢 IO。
     """
     global _RUNTIME_OK, _RUNTIME_PROBE_ERROR
-    if _RUNTIME_OK is True:
+    if _runtime_ready():
         return None
     with _RUNTIME_LOCK:
-        if _RUNTIME_OK is True:
+        if _runtime_ready():
             return None
         missing = _venv_missing()
         if missing:
