@@ -110,7 +110,7 @@ def _requirements_check(match: _Match | None, add: Any) -> list[str]:
     if match is None:
         add("必需文件", "fail", "未识别出模型，无法按引擎清单核对")
         return []
-    required = registry.requirements(match.spec.engine)
+    required = registry.required_files(match.spec)
     missing = registry.missing_requirements(match.root, required)
     if missing:
         add("必需文件", "fail", f"缺 {len(missing)} 项：{', '.join(missing)}")
@@ -277,7 +277,9 @@ def _signature_matches(source: Path) -> list[_Match]:
     hits: list[_Match] = []
     for root in _candidate_roots(source):
         for spec in registry.builtin_specs():
-            required = registry.requirements(spec.engine)
+            # 按资产自己的必需清单识别（不是引擎级缺省值）：同一引擎的不同资产文件名
+            # 可以不同，按引擎表一刀切会让其中一份永远识别不出。
+            required = registry.required_files(spec)
             if required and not registry.missing_requirements(root, required):
                 basis = _signature_basis(source, root, spec, required)
                 hits.append(_Match(spec, root, None, basis))

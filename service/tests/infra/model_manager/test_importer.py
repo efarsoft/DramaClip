@@ -54,6 +54,13 @@ def _whisper_files(root: Path, weight_bytes: int = MEDIUM_BYTES) -> None:
             _write(path, b"meta")
 
 
+def _large_v3_files(root: Path) -> None:
+    """large-v3 上游真实发的文件（2026-12-08 量自官方仓）：vocabulary 是 .json，没有 .txt。"""
+    for name in ("config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"):
+        _write(root / name, b"meta")
+    _sparse(root / "model.bin", int(3 * 1024**3))
+
+
 def _cache_dir(
     base: Path,
     repo_dir: str = "models--Systran--faster-whisper-medium",
@@ -117,6 +124,27 @@ def test_inspect_recognizes_a_flat_directory_by_its_files_and_name(tmp_path: Pat
     assert result["recognized"] is True
     assert result["model_id"] == "faster-whisper-medium"
     assert _check(result, "必需文件")["status"] == "pass"
+
+
+def test_inspect_accepts_a_large_v3_cache_with_its_real_file_names(tmp_path: Path) -> None:
+    """whisper 只认 HF 缓存布局，那就按新用户手动下回来的样子搭整份缓存目录。
+
+    快照里是上游真实的文件名（vocabulary.json）。核对曾按引擎级判据一律要
+    vocabulary.txt：缓存目录名认得出 large-v3，核对却报缺一个上游根本没有的文件——
+    这份资产在导入向导里永远过不了第 ② 步。
+    """
+    cache = tmp_path / "下载" / "models--Systran--faster-whisper-large-v3"
+    _large_v3_files(cache / "snapshots" / SNAPSHOT)
+    _write(cache / "refs" / "main", SNAPSHOT.encode())
+    _write(cache / "trees" / f"{SNAPSHOT}.json", b'{"files":[]}')
+
+    result = importer.inspect(tmp_path / "library", cache)
+
+    assert result["recognized"] is True, result["checks"]
+    assert result["model_id"] == "faster-whisper-large-v3"
+    assert _check(result, "必需文件")["status"] == "pass"
+    assert result["missing_files"] == []
+    assert result["ok"] is True, result["checks"]
 
 
 def test_inspect_recognizes_a_release_folder_nested_one_level_down(tmp_path: Path) -> None:

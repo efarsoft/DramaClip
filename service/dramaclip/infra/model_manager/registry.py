@@ -41,6 +41,11 @@ class ModelSpec:
     # 下载白名单：GGUF 等仓库同仓多量化（F16 单文件 16GB），整仓下载是灾难——
     # 非空时只下载列出的仓库相对路径，体检必需集仍走 required_files。
     download_files: tuple[str, ...] = ()
+    # 主仓库之外的同址附件：(仓库 id, 仓库相对路径集)。有的资产要的文件不在权重仓里，
+    # 而在**同一托管方的另一个仓库**——Fun-ASR-Nano 的 fsmn-vad.gguf，上游是从
+    # FunAudioLLM/fsmn-vad-GGUF 另行拉取的。ModelScope 源配 ModelScope 上的仓，HF
+    # 镜像/官方源配 HF 上的仓（所以要两处仓名相同才能这样登记）。落进本资产的 placement。
+    companions: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def sources(self) -> list[tuple[str, str]]:
         """可用下载源（国内优先排序）：[(kind, repo)]，kind ∈ modelscope/hf_mirror/huggingface。
@@ -474,8 +479,17 @@ def _missing_requirements(root: Path, required: tuple[str, ...]) -> list[str]:
 
 
 def requirements(engine: str) -> tuple[str, ...]:
-    """该引擎的必需文件集（相对模型根目录）——体检与导入向导共用同一份判据。"""
+    """该引擎的必需文件集（相对模型根目录）——引擎级缺省值。"""
     return _REQUIREMENTS.get(engine, ())
+
+
+def required_files(spec: ModelSpec) -> tuple[str, ...]:
+    """这份资产的必需文件集：资产自带清单就用它，否则取引擎级缺省值。
+
+    体检与导入识别必须同走这一处。各自拼 ``spec.required_files or 引擎表`` 时，只要有
+    一处漏了 ``or`` 前半段，同一份资产就会出现「体检认、导入不认」（或反过来）的分裂。
+    """
+    return spec.required_files or requirements(spec.engine)
 
 
 def missing_requirements(root: Path, required: tuple[str, ...]) -> list[str]:
@@ -540,7 +554,7 @@ def verify(models_dir: Path, spec: ModelSpec) -> dict[str, Any]:
         add("必需文件", "fail", f"{base} 下没有 {spec.repo_id.replace('/', '--')} 缓存目录")
     else:
         add("目录存在", "pass", str(base))
-        required = spec.required_files or _REQUIREMENTS.get(spec.engine, ())
+        required = required_files(spec)
         root = snapshot if snapshot is not None else base
         if cache is not None and snapshot is None:
             add("必需文件", "fail", f"{cache} 下没有已解析的快照目录（snapshots/<提交号>）")

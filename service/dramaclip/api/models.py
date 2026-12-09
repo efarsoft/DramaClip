@@ -204,6 +204,11 @@ def _watch_download(
                 # 先销账再收 completed：销账是「替换定局」的提交点——此后进程再走，
                 # 留下的只是暂存位残留（不影响新资产），而不是一次会把新资产撤下的还原。
                 _journal_clear(models_dir)
+                # 状态缓存同样要在收 completed 之前失效：completed 是界面眼里的「下载
+                # 结束」——一键引导一见作业离开在跑集就按 models.list 裁定成败。缓存
+                # TTL 内留着的是下载前的「未安装」，快于 TTL 的下载会被判成「下载未完成」
+                # （2026-12-09 冻结包实测）。下面的自动自检要跑数秒到分钟级，失效不能排在它后面。
+                registry.invalidate_model_caches(models_dir)
                 context.job_store.mark_completed(job_id)
                 # 先建后换的收口：新资产已完整落盘、体检通过且任务收成 completed，
                 # 此时才处置退位的旧字节与登记；失败/取消/被清扫都走不到这里。

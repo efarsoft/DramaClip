@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from dramaclip.infra.model_manager import downloader, fetch
+from dramaclip.infra.model_manager import downloader, fetch, registry
 from dramaclip.infra.model_manager.registry import ModelSpec, builtin_specs
 
 _EPS = {
@@ -462,6 +462,106 @@ def test_download_allowlist_total_miss_raises() -> None:
     spec = _spec("qwen3-vl-4b")
     with pytest.raises(RuntimeError, match="找不到登记的下载文件"):
         downloader._apply_download_allowlist(spec, [("renamed.gguf", 1, None, "x" * 40)])
+
+
+def test_download_allowlist_partial_miss_raises_instead_of_dropping() -> None:
+    """白名单三项仓库里只有两项：必须当场失败，而不是下两项就报「完成」。"""
+    spec = _spec("qwen3-vl-4b")
+    files: list[downloader.FileEntry] = [
+        ("Qwen3VL-4B-Instruct-Q4_K_M.gguf", 2_500_000_000, None, "x" * 40),
+        ("README.md", 1024, None, "x" * 40),
+    ]
+    with pytest.raises(RuntimeError, match="mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf"):
+        downloader._apply_download_allowlist(spec, files)
+
+
+# ---------------------------------------------------------------- 同址附件（主仓库之外的文件）
+
+_NANO_WEIGHTS_REPO = "FunAudioLLM/Fun-ASR-Nano-GGUF"
+_NANO_VAD_REPO = "FunAudioLLM/fsmn-vad-GGUF"
+#: 两处仓库真实发的文件（2026-12-08 核对 ModelScope 与 HF 镜像的文件清单，同形）。
+_NANO_WEIGHTS_FILES = {"funasr-encoder-f16.gguf", "qwen3-0.6b-q4km.gguf", "qwen3-0.6b-q8_0.gguf"}
+_NANO_VAD_FILES = {"fsmn-vad.gguf"}
+
+
+def test_nano_download_plan_matches_what_upstream_actually_ships() -> None:
+    """登记的下载计划必须是上游真发的：VAD 不在权重仓里，在上游另行拉取的另一个仓库。"""
+    spec = _spec("fun-asr-nano-gguf")
+    assert set(spec.download_files) <= _NANO_WEIGHTS_FILES
+    assert set(spec.required_files) <= _NANO_WEIGHTS_FILES | _NANO_VAD_FILES
+    assert {repo: set(rels) for repo, rels in spec.companions} == {_NANO_VAD_REPO: _NANO_VAD_FILES}
+
+
+def test_allowlisted_required_files_are_all_in_the_download_plan() -> None:
+    """带白名单的资产：体检必需的每一个文件都得在下载计划里（主仓白名单或同址附件）。
+
+    离线对账登记表本身——必需文件有、计划里没有，就是下多少次都补不上的缺口。
+    """
+    for spec in builtin_specs():
+        if not spec.download_files:
+            continue
+        plan = set(spec.download_files) | {rel for _repo, rels in spec.companions for rel in rels}
+        gap = [
+            name for name in registry.required_files(spec) if "*" not in name and name not in plan
+        ]
+        assert not gap, f"{spec.model_id} 的必需文件不在下载计划里: {gap}"
+
+
+def _fake_nano_repos(monkeypatch, *, vad_files: list[downloader.FileEntry]) -> list[str]:
+    """按真实仓库形状给出两处清单；返回收集下载地址的列表。"""
+    trees: dict[str, list[downloader.FileEntry]] = {
+        _NANO_WEIGHTS_REPO: [
+            ("funasr-encoder-f16.gguf", 469_331_008, "c" * 64, ""),
+            ("qwen3-0.6b-q4km.gguf", 484_219_776, "d" * 64, ""),
+            ("qwen3-0.6b-q8_0.gguf", 804_753_280, "e" * 64, ""),
+        ],
+        _NANO_VAD_REPO: vad_files,
+    }
+    monkeypatch.setattr(downloader, "list_tree", lambda _kind, repo, _eps: trees[repo])
+    urls: list[str] = []
+
+    def fake(url: str, dest: Path, _size: int, **_kwargs: Any) -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"payload")
+        urls.append(url)
+
+    monkeypatch.setattr(fetch, "download_file", fake)
+    return urls
+
+
+def test_nano_download_pulls_the_vad_model_from_its_own_repo(tmp_path: Path, monkeypatch) -> None:
+    """VAD 模型不在权重仓里：下载计划必须从它的仓库取，落进同一个 placement。
+
+    从前 VAD 被列进权重仓白名单，取交集时静默丢掉——下载报「完成」、界面报权重
+    就绪，精修一跑就报「权重缺失」（2026-12-08 实锤，全新安装必现）。
+    """
+    spec = _spec("fun-asr-nano-gguf")
+    urls = _fake_nano_repos(monkeypatch, vad_files=[("fsmn-vad.gguf", 1_720_512, "f" * 64, "")])
+
+    downloader._download_from(
+        "modelscope", spec.ms_repo, spec, tmp_path, _EPS, _Notifier(), threading.Event()
+    )
+
+    placed = tmp_path / spec.placement
+    assert sorted(path.name for path in placed.iterdir()) == sorted(spec.required_files)
+    assert [url for url in urls if url.endswith("/fsmn-vad.gguf")] == [
+        f"https://modelscope.cn/models/{_NANO_VAD_REPO}/resolve/master/fsmn-vad.gguf"
+    ]
+    # F16 级的 Q8 主干不在白名单里，不该被拉下来
+    assert not any(url.endswith("qwen3-0.6b-q8_0.gguf") for url in urls)
+    report = registry.verify(tmp_path, spec)
+    assert report["ok"] is True, report
+
+
+def test_nano_download_fails_when_the_vad_repo_lacks_the_file(tmp_path: Path, monkeypatch) -> None:
+    """附件仓库里也没有：如实失败并换源，不交出一份「完成」却缺文件的资产。"""
+    spec = _spec("fun-asr-nano-gguf")
+    _fake_nano_repos(monkeypatch, vad_files=[])
+
+    with pytest.raises(RuntimeError, match="fsmn-vad-GGUF"):
+        downloader._download_from(
+            "modelscope", spec.ms_repo, spec, tmp_path, _EPS, _Notifier(), threading.Event()
+        )
 
 
 

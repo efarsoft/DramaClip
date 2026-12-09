@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -318,18 +319,29 @@ def test_watchdog_marks_cancelled(
     assert job["status"] == "cancelled"
 
 
-def test_failure_with_origin_points_at_the_innermost_frame() -> None:
-    """无上下文报错（'NoneType' object is not subscriptable 一类）必须可回溯到行。"""
+def test_failure_with_origin_points_at_the_innermost_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无上下文报错（'NoneType' object is not subscriptable 一类）必须可回溯到行。
 
-    def _raise_deep() -> None:
-        raise TypeError("something broke")
+    判据是「帧的文件路径里有 dramaclip」——仓库目录名不含它时（导出树、别的盘位）
+    测试文件自己那一帧不算出处，所以从一个带这个名字的临时包里抛，不依赖仓库放在哪。
+    """
+    package = tmp_path / "dc_dramaclip_probe"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "boom.py").write_text(
+        "def raise_deep():\n    raise TypeError('something broke')\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    boom = importlib.import_module("dc_dramaclip_probe.boom")
 
     try:
-        _raise_deep()
+        boom.raise_deep()
     except TypeError as exc:
         message = models_api._failure_with_origin(exc)
     assert message.startswith("something broke"), message
-    assert "test_models_download.py" in message and "_raise_deep" in message, message
+    assert "boom.py" in message and "raise_deep" in message, message
 
 
 def test_failure_with_origin_keeps_message_without_frames() -> None:
@@ -602,3 +614,61 @@ def test_force_success_forgets_external_record_failure_keeps_it(
     assert importer.records(models_dir) == [], "成功后应按 delete 口径撤登记"
     assert (external / "model.bin").read_bytes() == b"external-old", "业主文件不动"
     assert context.job_store.get(job_id2) is not None
+
+
+def test_download_reads_installed_the_moment_the_job_leaves_running(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    stub_download: _StubDownload,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """作业一离开在跑集，models.list 必须已报「已安装」。
+
+    一键引导就是这样判成败的：轮询在跑集，作业一不在了就按 models.list 裁定。状态缓存
+    TTL 60 秒——下载快于 TTL 时缓存里还是下载前的「未安装」；失效要是排在自动自检
+    （数秒到分钟级）后面，一次成功的下载会被判成「下载未完成」（2026-12-09 冻结包
+    实测：Whisper Small 14 秒下完，清单仍报未安装）。
+    """
+    spec = downloader.spec_by_id(_MODEL_ID)
+    assert spec is not None
+    landed = (
+        tmp_path / "models" / spec.placement
+        / "models--Systran--faster-whisper-base" / "snapshots" / "rev1"
+    )
+
+    def _land(_context: object, _models_dir: Path, _spec: object) -> tuple[bool, str]:
+        landed.mkdir(parents=True, exist_ok=True)
+        (landed / "model.bin").write_bytes(b"x")
+        return True, ""
+
+    selftest_running = threading.Event()
+    release_selftest = threading.Event()
+
+    def _slow_selftest(*_args: object) -> None:
+        selftest_running.set()
+        release_selftest.wait(10.0)
+
+    monkeypatch.setattr(models_api, "_verify_landing", _land)
+    monkeypatch.setattr(models_api, "_auto_selftest", _slow_selftest)
+    monkeypatch.setattr(models_api.registry, "prefetch_sizes", lambda *_args, **_kwargs: None)
+    context = _context(memory_db, tmp_path)
+    # 下载前界面拉过清单（一键引导动手前就这么查）：缓存里留下「未安装」
+    before = {m["model_id"]: m["status"] for m in models_api.list_models(context)}
+    assert before[_MODEL_ID] == "not_installed"
+    job_id = _download(context, stub_download)
+
+    stub_download.on_done.set()
+    try:
+        assert selftest_running.wait(5.0), "看门狗没走到自动自检"
+        # 此刻作业已收 completed（在跑集里已没有它），自检还在跑
+        job = context.job_store.get(job_id)
+        assert job is not None and job["status"] == "completed"
+        after = {m["model_id"]: m["status"] for m in models_api.list_models(context)}
+        assert after[_MODEL_ID] == "installed", (
+            "作业已报完成、清单却还报未安装：状态缓存在作业收 completed 之后才失效，"
+            "快于缓存 TTL 的下载会被一键引导判成失败"
+        )
+    finally:
+        release_selftest.set()
+    stub_download.watchdogs[0].join(5.0)
+    assert context.cancel_events == {}

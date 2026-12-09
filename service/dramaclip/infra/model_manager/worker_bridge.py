@@ -15,6 +15,7 @@ import subprocess
 import threading
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -65,12 +66,30 @@ def readline_with_watchdog(
     return line
 
 
+@dataclass(frozen=True)
+class RuntimeHome:
+    """worker 归属的隔离运行环境：解释器怎么取、解释器不在时说什么。
+
+    缺省（不传）是配音/转写共用的 tts-venv。配乐是另一份 venv（music-venv，ACE-Step
+    只装在那里），由消费方自带取法——配乐 worker 此前走缺省取法，被 tts-venv 的解释器
+    拉起：没装配音运行环境时报「本地配音…去配音页修」，装了则因那里没有 acestep 而
+    启动失败，装完配乐运行环境、下完模型点生成照样出不了曲（2026-12-08 打桩截启动
+    参数实锤）。
+    """
+
+    python: Callable[[], Path]
+    missing: Callable[[Path], str]
+
+
 class VenvWorker:
     """一行请求一行应答的 venv worker 会话；单 worker 串行（模型推理本就不可并发）。"""
 
-    def __init__(self, worker_src: Path, config: dict[str, Any]) -> None:
+    def __init__(
+        self, worker_src: Path, config: dict[str, Any], *, home: RuntimeHome | None = None
+    ) -> None:
         self._worker_src = worker_src
         self._config = config
+        self._home = home
         self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
         self.ready: dict[str, Any] | None = None
@@ -84,7 +103,12 @@ class VenvWorker:
         from dramaclip.infra.model_manager import tts_runtime
         from dramaclip.infra.paths import resolve_data_dir
 
-        py = tts_runtime.venv_python(resolve_data_dir())
+        if self._home is not None:
+            py = self._home.python()
+            if not py.is_file():
+                raise RuntimeError(self._home.missing(py))
+        else:
+            py = tts_runtime.venv_python(resolve_data_dir())
         if not py.is_file():
             # 修法的落点按 worker 归属域定：这条文案会被用户直接读到，把他送去
             # 配音页找一个识别用的按钮，等于没修。
@@ -199,9 +223,11 @@ def unregister_venv_worker(worker: VenvWorker) -> None:
             _ACTIVE_WORKERS.remove(worker)
 
 
-def spawn_venv_worker(worker_src: Path, config: dict[str, Any]) -> VenvWorker:
+def spawn_venv_worker(
+    worker_src: Path, config: dict[str, Any], *, home: RuntimeHome | None = None
+) -> VenvWorker:
     """一步到位：构造 + 入册 + start（就绪握手）+ 返回。"""
-    worker = VenvWorker(worker_src, config)
+    worker = VenvWorker(worker_src, config, home=home)
     register_venv_worker(worker)
     worker.start()
     return worker

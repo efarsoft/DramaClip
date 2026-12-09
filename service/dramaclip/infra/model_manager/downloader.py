@@ -266,15 +266,32 @@ def resolve_revision(kind: str, repo: str, endpoints: Endpoints) -> str | None:
 def _apply_download_allowlist(spec: ModelSpec, files: list[FileEntry]) -> list[FileEntry]:
     """下载白名单（GGUF 等同仓多量化仓库）：只留登记的文件，F16 级巨物不碰。
 
-    白名单为空 = 整仓下载（旧行为）；登记了却一个都对不上 = 仓库改了名，如实报错。
+    白名单为空 = 整仓下载（旧行为）；登记的文件仓库里有一样没有就当场失败，由
+    源降级去换下一个源。从前是取交集、缺的静默丢掉：下载一路报「完成」，体检却
+    报缺文件、引擎一跑就报权重缺失——Fun-ASR-Nano 的 VAD 模型登记在了错误的仓库
+    里，新用户下完 950MB 之后精修每次必败（2026-12-08 实锤）。
     """
     if not spec.download_files:
         return files
     wanted = set(spec.download_files)
-    out = [item for item in files if item[0] in wanted]
-    if not out:
-        raise RuntimeError(f"仓库里找不到登记的下载文件: {sorted(wanted)}")
-    return out
+    absent = sorted(wanted - {item[0] for item in files})
+    if absent:
+        raise RuntimeError(f"仓库里找不到登记的下载文件: {absent}")
+    return [item for item in files if item[0] in wanted]
+
+
+def _companion_files(
+    kind: str, spec: ModelSpec, endpoints: Endpoints
+) -> list[tuple[str, FileEntry]]:
+    """主仓库之外的同址附件（``spec.companions``）→ [(所在仓库, 清单条目)]。"""
+    plan: list[tuple[str, FileEntry]] = []
+    for repo, wanted in spec.companions:
+        listed = {item[0]: item for item in list_tree(kind, repo, endpoints)}
+        absent = [rel for rel in wanted if rel not in listed]
+        if absent:
+            raise RuntimeError(f"仓库 {repo} 里找不到登记的下载文件: {absent}")
+        plan.extend((repo, listed[rel]) for rel in wanted)
+    return plan
 
 
 def _download_from(
@@ -299,9 +316,13 @@ def _download_from(
     files = list_tree(kind, repo, endpoints)
     if not files:
         raise RuntimeError("仓库文件清单为空")
-    files = _apply_download_allowlist(spec, files)
-    notifier.log("info", f"开始从 {kind} 下载 {spec.name}（{len(files)} 个文件）")
-    total = sum(size for _rel, size, _sha, _blob in files)
+    # 下载计划：(所在仓库, 清单条目)。主体来自所选仓库，附件来自同址的另一个仓库。
+    plan: list[tuple[str, FileEntry]] = [
+        (repo, item) for item in _apply_download_allowlist(spec, files)
+    ]
+    plan += _companion_files(kind, spec, endpoints)
+    notifier.log("info", f"开始从 {kind} 下载 {spec.name}（{len(plan)} 个文件）")
+    total = sum(item[1] for _origin, item in plan)
     state = {"done": 0, "base": 0, "percent": -1}
     meter = _RateMeter(total)
 
@@ -320,7 +341,7 @@ def _download_from(
             notifier.model_download(spec.model_id, min(percent, 99.0), **extra)
 
     manifest: list[dict[str, Any]] = []
-    for rel, size, sha256, blob_id in files:
+    for origin, (rel, size, sha256, blob_id) in plan:
         dest = _dest(models_dir, spec, rel, layout_rev)
         if dest.is_file() and (size <= 0 or dest.stat().st_size == size):
             state["done"] += size
@@ -328,7 +349,7 @@ def _download_from(
                 {"path": rel, "size": dest.stat().st_size, "sha256": sha256, "blob_id": blob_id}
             )
             continue
-        url = file_url(kind, repo, rel, endpoints)
+        url = file_url(kind, origin, rel, endpoints)
         state["base"] = state["done"]
         # 截断续传磨盘（装测 2026-11-17 实锤：1.4GB 在 88% 被静默掐断）：fetch
         # 已保留半成品，这里多轮续传从断点接着要——轮间小缓冲让被限速/回收的

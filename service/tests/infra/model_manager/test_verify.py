@@ -21,6 +21,15 @@ from dramaclip.infra.model_manager import registry
 from dramaclip.infra.model_manager.registry import ModelSpec, builtin_specs
 
 _WHISPER_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
+#: large-v3 上游真实发的文件（2026-12-08 量自官方仓与 ModelScope 镜像）：vocabulary 是
+#: .json，没有 .txt。
+_LARGE_V3_FILES = (
+    "config.json",
+    "model.bin",
+    "preprocessor_config.json",
+    "tokenizer.json",
+    "vocabulary.json",
+)
 _REV = "536b0662742c02347bc0e980a01041f333bce120"
 
 
@@ -28,7 +37,13 @@ def _spec(model_id: str) -> ModelSpec:
     return next(s for s in builtin_specs() if s.model_id == model_id)
 
 
-def _whisper_cache(base: Path, *, model: str = "medium", rev: str = _REV) -> Path:
+def _whisper_cache(
+    base: Path,
+    *,
+    model: str = "medium",
+    rev: str = _REV,
+    files: tuple[str, ...] = _WHISPER_FILES,
+) -> Path:
     """按 HF hub 缓存布局搭一份形态正确的 whisper 目录，返回缓存根。"""
     cache = base / f"models--Systran--faster-whisper-{model}"
     snapshot = cache / "snapshots" / rev
@@ -37,7 +52,7 @@ def _whisper_cache(base: Path, *, model: str = "medium", rev: str = _REV) -> Pat
     (cache / "refs" / "main").write_text(rev)
     (cache / "trees").mkdir()
     (cache / "trees" / f"{rev}.json").write_text("{}")
-    for name in _WHISPER_FILES:
+    for name in files:
         (snapshot / name).write_bytes(b"x" * 16)
     return cache
 
@@ -396,6 +411,34 @@ def test_verify_fails_when_a_required_file_is_absent(tmp_path: Path) -> None:
     report = registry.verify(tmp_path / "models", spec)
     assert report["ok"] is False
     assert next(c for c in report["checks"] if c["name"] == "必需文件")["status"] == "fail"
+
+
+def test_verify_accepts_large_v3_exactly_as_upstream_ships_it(tmp_path: Path) -> None:
+    """新用户下完 large-v3 的那一刻磁盘上就是这个形状，体检必须过。
+
+    判据曾按其余三档一律要 vocabulary.txt，而 large-v3 上游带的是 vocabulary.json：
+    3GB 下载「完成」后被判缺文件——界面上显示不完整、选不了生效。
+    """
+    spec = _spec("faster-whisper-large-v3")
+    base = tmp_path / "models" / spec.placement
+    base.mkdir(parents=True)
+    _whisper_cache(base, model="large-v3", files=_LARGE_V3_FILES)
+    report = registry.verify(tmp_path / "models", spec)
+    assert report["ok"] is True, report
+    assert next(c for c in report["checks"] if c["name"] == "必需文件")["status"] == "pass"
+
+
+def test_verify_still_catches_large_v3_without_any_vocabulary(tmp_path: Path) -> None:
+    """放宽的是文件名，不是判据：两种 vocabulary 一个都没有照样拦下。"""
+    spec = _spec("faster-whisper-large-v3")
+    base = tmp_path / "models" / spec.placement
+    base.mkdir(parents=True)
+    _whisper_cache(base, model="large-v3", files=_LARGE_V3_FILES[:-1])
+    report = registry.verify(tmp_path / "models", spec)
+    assert report["ok"] is False
+    check = next(c for c in report["checks"] if c["name"] == "必需文件")
+    assert check["status"] == "fail"
+    assert "vocabulary.json" in check["detail"]
 
 
 def test_verify_rejects_zero_byte_weights(tmp_path: Path) -> None:

@@ -81,6 +81,10 @@ _SPECS: tuple[ModelSpec, ...] = (
         speed=1,
         quality=5,
         desc="精度天花板，建议 GPU",
+        # 这一带的是 vocabulary.json，不是其余三档的 vocabulary.txt（2026-12-08 逐仓核对
+        # 官方仓与 ModelScope 镜像的文件清单，两源同形）。按引擎级判据一律要 .txt 时，
+        # 新用户下完 3GB 会被判「缺文件」：界面显示不完整、选不了生效，手动导入也识别不出。
+        required_files=("config.json", "model.bin", "tokenizer.json", "vocabulary.json"),
     ),
     # iic 系五模型（SenseVoice/Paraformer/VAD/CAM++/CosyVoice-300M）只挂 ModelScope
     # 单源：它们在 HuggingFace 的仓库已私有/下架（匿名 API 回 401「Invalid username
@@ -232,11 +236,12 @@ _SPECS: tuple[ModelSpec, ...] = (
             "qwen3-0.6b-q4km.gguf",
             "fsmn-vad.gguf",
         ),
-        download_files=(
-            "funasr-encoder-f16.gguf",
-            "qwen3-0.6b-q4km.gguf",
-            "fsmn-vad.gguf",
-        ),
+        # 权重仓里只有编码器与 LLM 两类 GGUF（官方仓、ModelScope、HF 镜像三处文件表
+        # 一致，2026-12-08 核对）。VAD 不在其中：上游的下载脚本是从
+        # FunAudioLLM/fsmn-vad-GGUF 另行拉取的（约 1.7MB），所以登记成同址附件。
+        # 从前把它列进权重仓白名单：下载静默跳过它并报「完成」，精修一跑就报权重缺失。
+        download_files=("funasr-encoder-f16.gguf", "qwen3-0.6b-q4km.gguf"),
+        companions=(("FunAudioLLM/fsmn-vad-GGUF", ("fsmn-vad.gguf",)),),
     ),
     # ---- 视觉轨（vision）：Qwen3-VL 三档，GGUF+mmproj 双文件（运行时 = engines/vision 的
     # llama-server 会话；耗时数字是 2026-11-12 真机实测，只写量过的档）----
@@ -312,7 +317,8 @@ _SPECS: tuple[ModelSpec, ...] = (
         speed=2,
         quality=5,
         desc="文字到音乐主干（SFT 版）：时长/BPM/调式元数据可控，[Instrumental] 出纯器乐",
-        required_files=("model.safetensors", "config.json"),
+        # silence_latent.pt：上游装载主模型时必读，缺了直接抛 FileNotFound——它和权重一样是硬需求
+        required_files=("model.safetensors", "config.json", "silence_latent.pt"),
         download_files=(
             "model.safetensors",
             "silence_latent.pt",
@@ -355,7 +361,12 @@ _SPECS: tuple[ModelSpec, ...] = (
         speed=5,
         quality=4,
         desc="Qwen3-Embedding 0.6B：把风格描述编码给 DiT，BGM 生成必需",
-        required_files=("Qwen3-Embedding-0.6B/model.safetensors",),
+        # config.json / tokenizer.json：上游 AutoModel / AutoTokenizer 从本地目录装载时必读
+        required_files=(
+            "Qwen3-Embedding-0.6B/model.safetensors",
+            "Qwen3-Embedding-0.6B/config.json",
+            "Qwen3-Embedding-0.6B/tokenizer.json",
+        ),
         download_files=(
             "Qwen3-Embedding-0.6B/added_tokens.json",
             "Qwen3-Embedding-0.6B/chat_template.jinja",

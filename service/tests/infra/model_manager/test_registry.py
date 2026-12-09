@@ -4,8 +4,26 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from dramaclip.infra.model_manager import registry
 from dramaclip.infra.model_manager.registry import ModelSpec, builtin_specs
+
+#: 四档 whisper 上游仓库的文件清单（2026-12-08 逐仓量自官方仓与 ModelScope 镜像，两源
+#: 同形；镜像另多一个平台自带的 configuration.json）。判据里出现清单之外的文件名，新用户
+#: 下完就永远过不了体检——large-v3 被要求 vocabulary.txt（它带的是 .json）是这么来的。
+_UPSTREAM_WHISPER_FILES = {
+    "faster-whisper-base": {"config.json", "model.bin", "tokenizer.json", "vocabulary.txt"},
+    "faster-whisper-small": {"config.json", "model.bin", "tokenizer.json", "vocabulary.txt"},
+    "faster-whisper-medium": {"config.json", "model.bin", "tokenizer.json", "vocabulary.txt"},
+    "faster-whisper-large-v3": {
+        "config.json",
+        "model.bin",
+        "preprocessor_config.json",
+        "tokenizer.json",
+        "vocabulary.json",
+    },
+}
 
 
 def test_catalog_has_tier_metadata() -> None:
@@ -84,4 +102,20 @@ def test_a_source_less_spec_offers_no_download_source() -> None:
         name="只能手工导入的模型",
     )
     assert spec.sources() == []
+
+
+@pytest.mark.parametrize("model_id", sorted(_UPSTREAM_WHISPER_FILES))
+def test_required_files_are_all_shipped_upstream(model_id: str) -> None:
+    """必需文件必须是上游真发的：判据里有上游没有的文件，下载完成后永远过不了体检，
+    界面上显示不完整、选不了生效。"""
+    spec = next(s for s in builtin_specs() if s.model_id == model_id)
+    assert set(registry.required_files(spec)) <= _UPSTREAM_WHISPER_FILES[model_id]
+
+
+def test_required_files_prefers_the_assets_own_list() -> None:
+    """资产自带清单优先于引擎级缺省值——同一引擎的不同资产文件名可以不同。"""
+    own = next(s for s in builtin_specs() if s.model_id == "faster-whisper-large-v3")
+    shared = next(s for s in builtin_specs() if s.model_id == "faster-whisper-medium")
+    assert "vocabulary.json" in registry.required_files(own)
+    assert registry.required_files(shared) == registry.requirements("faster_whisper")
 
