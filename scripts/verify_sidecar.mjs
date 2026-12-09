@@ -2,12 +2,13 @@
 /**
  * Sidecar 打包冒烟（W14 回归工具）：验证 PyInstaller 产物可独立运行——
  * 握手 → ping → 预设（DRAMACLIP_RESOURCES_DIR 注入）→ 模型清单 →
- * 合成视频预筛（ffmpeg + 分析引擎导入链）→ 优雅退出。
+ * 合成视频预筛（ffmpeg + 分析引擎导入链）→ 精转作业里的 OCR 字幕通道 →
+ * 曲库测 BPM（librosa 懒加载链）→ 优雅退出。
  * 用法：node scripts/verify_sidecar.mjs
  */
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,7 +45,9 @@ function handleLine(line) {
   const msg = JSON.parse(line);
   if (msg.type === 'hello') {
     console.log('[sidecar] 握手 OK:', msg.service_version);
-    send({ type: 'hello-ack', app_version: 'sidecar-smoke' });
+    // 协议版本必须回传整数：服务端 2026-12-05 起拒收不带 protocol_version 的确认帧
+    //（与 @dramaclip/protocol 的 PROTOCOL_VERSION 同值；service/tests/infra/test_ci_contract.py 对账）
+    send({ type: 'hello-ack', app_version: 'sidecar-smoke', protocol_version: 1 });
     return;
   }
   if (msg.id !== undefined && pending.has(msg.id)) {
@@ -83,6 +86,18 @@ function makeSampleVideo(dir, name) {
   return out;
 }
 
+/** 带鼓点的小样：底鼓每 0.5 秒一记（120 BPM）上面叠一个音调——给曲库测 BPM 用。 */
+function makeBeatTrack(dir) {
+  const out = path.join(dir, 'smoke-beat.ogg');
+  // 表达式里的逗号要转义，否则被当成滤镜选项分隔符
+  execFileSync(ffmpeg, [
+    '-y', '-f', 'lavfi', '-i',
+    'aevalsrc=0.6*lt(mod(t\\,0.5)\\,0.03)+0.2*sin(2*PI*440*t):s=22050:d=6',
+    '-c:a', 'libvorbis', out,
+  ], { stdio: 'pipe' });
+  return out;
+}
+
 /** 等 scan 内部 autostart 起的预筛作业到终态（全自动流水线时代：扫完即开工）。 */
 async function waitPrescreenJob(projectId, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -96,6 +111,51 @@ async function waitPrescreenJob(projectId, timeoutMs) {
     if (Date.now() > deadline) throw new Error('autostart 预筛作业超时');
     await new Promise((r) => setTimeout(r, 500));
   }
+}
+
+/** 预筛放行后 autostart 起的精转作业到终态。无模型环境它必然失败（「未找到本地
+ *  Whisper 模型」），但失败之前必经全剧挖掘——OCR 字幕通道正是在那一步真跑的。 */
+async function waitAnalysisJob(projectId, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const { jobs } = await rpc('jobs.list', { limit: 20 });
+    const hit = jobs.find(
+      (j) => j.ref_id === projectId && j.type === 'analysis'
+        && ['completed', 'failed', 'cancelled'].includes(j.status),
+    );
+    if (hit) return hit;
+    if (Date.now() > deadline) throw new Error('autostart 精转作业超时');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+/**
+ * OCR 字幕通道在分析里「失败不阻塞主链路」，只留一行告警——2026-12-08 导出打包时
+ * 它带着这行告警照样通过了冒烟（rapidocr 包内数据没随包），用户侧则是字幕 OCR 静默
+ * 失效、原片硬字幕擦不掉。所以冒烟必须读到「走到了这一步」且没有失败留痕。
+ * 标记与服务端日志原文逐字一致（service/tests/infra/test_ci_contract.py 对账）。
+ */
+const OCR_STAGE_MARK = '全剧挖掘（字幕OCR/热词）耗时';
+const OCR_FAILURE_MARKS = ['OCR 字幕通道失败', 'OCR 字幕通道不可用'];
+const ocrStage = { reached: false, failure: '' };
+
+/** sidecar 输出原样转发，同时按行盯住上面几个标记。 */
+function tapSidecarOutput(stream, mirror) {
+  let pending = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (chunk) => {
+    mirror.write(chunk);
+    pending += chunk;
+    let idx = pending.indexOf('\n');
+    while (idx >= 0) {
+      const line = pending.slice(0, idx);
+      pending = pending.slice(idx + 1);
+      if (line.includes(OCR_STAGE_MARK)) ocrStage.reached = true;
+      const hit = OCR_FAILURE_MARKS.find((mark) => line.includes(mark));
+      if (hit) ocrStage.failure = line.trim();
+      idx = pending.indexOf('\n');
+    }
+  });
 }
 
 function check(name, ok, detail = '') {
@@ -118,9 +178,11 @@ async function main() {
       DRAMACLIP_RESOURCES_DIR: path.join(repoRoot, 'resources'),
       PYTHONUNBUFFERED: '1',
     },
-    stdio: ['ignore', 'inherit', 'inherit'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
   childProcesses.push(child);
+  tapSidecarOutput(child.stdout, process.stdout);
+  tapSidecarOutput(child.stderr, process.stderr);
   await new Promise((r) => setTimeout(r, 8000)); // onedir 冷启动
 
   const ping = await rpc('system.ping');
@@ -146,6 +208,13 @@ async function main() {
   // 冒烟要验的链路）。单集时阈值最小也是 1，1≤1 恒走全量分析——无模型环境必失败。
   // 旧「自己再调一次 analysis.prescreen」在 autostart 把集挪出 pending 后必撞
   // 「没有待预筛的集」（CI 首次真跑实证）。
+  //
+  // 2026-12-09 起「首扫预检」把缺识别模型挡在投递之前（分析路径 -32209、自动路径
+  // 只留一条「先去引擎中心下载」的 warn 且不投作业）：冒烟用的是全新 data 目录、必然
+  // 没有权重，不显式绕开就一个作业都不会起，扫集后只能超时。这里把 ASR 指到云端
+  // ——预检对云端引擎放行，精转照常开跑，无 Key 时按分档失败，正好还是旧口径那句
+  // 「无模型环境它必然失败」；而 OCR/挖掘链跑在 ASR 之前，覆盖不受影响。
+  await rpc('settings.update', { values: { 'asr.engine': 'dashscope_cloud' } });
   await rpc('settings.update', { values: { 'analysis.full_threshold': 1 } });
   makeSampleVideo(work, 'sample-01.mp4');
   makeSampleVideo(work, 'sample-02.mp4');
@@ -153,6 +222,32 @@ async function main() {
   await rpc('project.scan_episodes', { project_id: project.id });
   const job = await waitPrescreenJob(project.id, 180000);
   check('analysis 预筛链（ffmpeg+引擎导入，autostart）', job.status === 'completed', `status=${job.status}`);
+
+  const analysis = await waitAnalysisJob(project.id, 120000);
+  await new Promise((r) => setTimeout(r, 1500)); // 管道里的日志行可能比 RPC 回包晚到
+  check(
+    'OCR 字幕通道在冻结包里可用（精转作业真跑到了字幕抽取）',
+    ocrStage.reached && ocrStage.failure === '',
+    ocrStage.failure ? ocrStage.failure.slice(-200)
+      : (ocrStage.reached ? `精转作业 status=${analysis.status}，字幕抽取无失败留痕`
+        : '没走到全剧挖掘这一步'),
+  );
+
+  // 懒加载依赖在冻结包里完整：曲库测 BPM 时 librosa 才被导入，它的依赖链深处还有
+  // 静态分析看不见的模块（unittest 曾躺在体积排除表里）——冻结包里曲库 BPM 与床曲
+  // 首拍测量全部静默降级，源码环境却正常（2026-12-09 冻结包实测）。放一首带鼓点的
+  // 小样进曲库再全库重扫，BPM 必须测得出。
+  const beatDir = path.join(dataDir, 'bgm', 'suspense');
+  mkdirSync(beatDir, { recursive: true });
+  makeBeatTrack(beatDir);
+  await rpc('bgm.rescan', {}, 180000); // 首次调用含 librosa 导入与即时编译
+  const library = await rpc('bgm.library');
+  const beat = library.tracks.find((t) => path.basename(t.file_path) === 'smoke-beat.ogg');
+  check(
+    '曲库 BPM 在冻结包里测得出（librosa 懒加载链完整）',
+    Boolean(beat) && typeof beat.bpm === 'number' && beat.bpm > 0,
+    beat ? `bpm=${beat.bpm}` : '重扫后曲库里没有这首小样',
+  );
 
   const shutdown = await rpc('system.shutdown');
   check('system.shutdown', shutdown.ok === true);

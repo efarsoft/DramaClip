@@ -110,5 +110,5 @@ jobs:
           tests/tools/test_model_licenses.py
       - name: 质量黄金集漂移门（冻结红基线，纯 stdlib 可离线跑）
         run: python tools/quality_eval.py --check-baseline
-      - name: 硬规则误伤门（50 条生产已接受方案回放）
+      - name: 硬规则误伤门（50 条 copy + 1 条 script 生产已接受方案回放）
         run: python tools/rule_false_positive.py --check

@@ -71,6 +71,10 @@ jobs:
           .venv/Scripts/python.exe -m pip install --upgrade pip
           .venv/Scripts/pip.exe install -e 'service[ml]' 'pyinstaller==6.22.2'
 
+      - name: R5-5 严格质量门（CER/词界/选段绝对阈值，未达标阻断发版）
+        working-directory: service
+        run: ../.venv/Scripts/python.exe tools/quality_eval.py --check
+
       - name: R5-7 人工抽检签字门（未签字/误伤率超 5% 阻断发版）
         working-directory: service
         run: ../.venv/Scripts/python.exe tools/rule_false_positive_review.py check

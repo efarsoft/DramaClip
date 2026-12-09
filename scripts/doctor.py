@@ -120,6 +120,30 @@ def _check_media() -> list[Check]:
     return checks
 
 
+def _missing_node_deps() -> list[str]:
+    """按 npm 的解析顺序逐个依赖找：先工作区自己的 node_modules，再仓库根。
+
+    不能拿「desktop/node_modules 存不存在」当判据。依赖能全部提升到仓库根时，全新
+    ``npm ci`` 根本不建这个目录——它只在版本冲突有残留、或跑过测试留下 vitest 缓存
+    时才出现。CI 的 runner 上 doctor 排在测试之前跑，按目录存在性判就是必红，而本机
+    因为跑过测试一直是绿的（2026-12-08 在全新检出上复现实锤）。
+    """
+    folders = (ROOT / "desktop", ROOT)
+    wanted: set[str] = set()
+    for folder in folders:
+        manifest = folder / "package.json"
+        if manifest.is_file():
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            for section in ("dependencies", "devDependencies"):
+                wanted.update(data.get(section) or {})
+    missing = []
+    for name in sorted(wanted):
+        package = "/".join(name.split("/")[:2]) if name.startswith("@") else name.split("/")[0]
+        if not any((folder / "node_modules" / package).is_dir() for folder in folders):
+            missing.append(name)
+    return missing
+
+
 def _check_desktop() -> list[Check]:
     checks = []
     node = shutil.which("node")
@@ -134,11 +158,12 @@ def _check_desktop() -> list[Check]:
     else:
         ok, version = False, "PATH 找不到 npm"
     checks.append(Check("npm", ok, version))
+    missing = _missing_node_deps()
     checks.append(
         Check(
             "node_modules",
-            (ROOT / "node_modules").exists() and (ROOT / "desktop" / "node_modules").exists(),
-            "已安装" if (ROOT / "desktop" / "node_modules").exists() else "缺依赖，先 npm ci",
+            not missing,
+            "已安装" if not missing else f"缺依赖 {', '.join(missing[:4])}，先 npm ci",
         )
     )
     return checks

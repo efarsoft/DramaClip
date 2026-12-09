@@ -17,6 +17,10 @@ LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 CODE_RE = re.compile(r"`([^`\n]+)`")
 ROOT_FILES = {"README.md", "LICENSE", "upgrade.md"}
 GENERATED_PREFIXES = ("resources/dramaclip-service/",)
+# 按设计不入库的本机生成物（.gitignore 的 ``.venv/`` 与 ``scratch/``）：虚拟环境、
+# 草稿脚本与证据包。文档提到它们是在说「装好/写好之后在这里」，不是仓库里的文件——
+# 全新检出里必然不存在，按引用查就成了只有在本机才绿的门（CI 首跑即 5 处悬空）。
+LOCAL_PREFIXES = ("service/.venv", ".venv", "service/scratch/", "scratch/")
 REPO_PREFIXES = (
     "docs/",
     "service/",
@@ -42,7 +46,7 @@ def looks_like_path(ref: str) -> bool:
     clean = ref.split("#", 1)[0].split("::", 1)[0].strip().strip("'\"")
     if clean.startswith(("http://", "https://", "mailto:", "#")):
         return False
-    if clean.startswith(GENERATED_PREFIXES):
+    if clean.startswith(GENERATED_PREFIXES) or clean.startswith(LOCAL_PREFIXES):
         return False
     if not clean or any(token in clean for token in ("<", ">", "*", "{", "}", "$")):
         return False
