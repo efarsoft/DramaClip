@@ -47,6 +47,9 @@ WRITE_OR_HEAVY = frozenset(
         "analysis.cancel",
         "analysis.episodes",
         "analysis.episode_detail",
+        # 全剧 ASR + 画面轨一次性拼装，是服务端最重的读；桌面端已无调用，
+        # 仅 agent 生产链在用。放工作池，不再占只读小池的 1/3（2026-12-09）。
+        "analysis.results",
         "analysis.export_transcripts",
         "narration.plan_variants",
         "narration.recommend_modes",

@@ -82,7 +82,9 @@ QUERY_CAPACITY = QUERY_WORKERS + 4
 # tests/test_service_app_pool.py 以协议全覆盖钉死分类不缺号、且写方法不得入表。
 EXPLICIT_LIGHT_QUERIES = frozenset(
     {
-        "analysis.results",
+        # analysis.results 不在此表（2026-12-09）：桌面端已无调用（「完整文案」弹窗
+        # 改按集拉 episode_detail），仅余 agent 生产链；它是全剧 ASR + 画面轨的
+        # 最重读，占 3 工人小池的 1/3 会把 project.list 等首屏读挤成排队。进工作池。
         "analysis.status",
         "bgm.library",
         "bgm.runtime_status",
