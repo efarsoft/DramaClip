@@ -3,8 +3,8 @@
  *  另带排期预估（时间轴画面窗之和）与文案全文查看（旁白逐段拼读）。 */
 import { Button, Card, Modal, Tag, Tooltip } from 'antd';
 import { SoundOutlined } from '@ant-design/icons';
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react';
-import type { AnalysisResults, NarrationPlan } from '@dramaclip/protocol';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react';
+import type { AsrSegment, EpisodeAnalysisResult, NarrationPlan } from '@dramaclip/protocol';
 import { analysisApi, mediaUrl, narrationApi } from '../../services/client';
 import { CardActionButton } from '../../components/CardActionButton';
 import { copyRowsOf } from './copyRows';
@@ -284,30 +284,52 @@ function clockOf(t: number): string {
 }
 
 function PlanCopyModal({ plan, open, onClose }: { plan: NarrationPlan; open: boolean; onClose: () => void }): ReactElement {
-  const [results, setResults] = useState<AnalysisResults | null>(null);
+  const [episodes, setEpisodes] = useState<readonly EpisodeAnalysisResult[]>([]);
+  const [asrSegments, setAsrSegments] = useState<Readonly<Record<string, AsrSegment[]>>>({});
+  // 本方案涉及的集：弹窗只要这些集的台词。分析页早已按集分拆，弹窗没理由再走
+  // analysis.results 把全剧 ASR + 画面轨一次拖回来（16MB 传输上限事故的最后
+  // 一个残留入口，2026-12-09 审查 §4-P1-5）。
+  const wantedIds = useMemo(
+    () => [...new Set(timelineOf(plan.plan_data).map((segment) => segment.episode_id))],
+    [plan.plan_data],
+  );
   useEffect(() => {
     if (!open) {
       return;
     }
     let alive = true;
     analysisApi
-      .results(plan.project_id)
-      .then((r) => {
-        if (alive) {
-          setResults(r);
+      .episodes(plan.project_id)
+      .then((summary) => {
+        if (!alive) {
+          return;
         }
+        setEpisodes(summary.episodes);
+        const known = new Set(summary.episodes.map((episode) => episode.episode_id));
+        const targets = wantedIds.filter((id) => known.has(id));
+        return Promise.all(
+          targets.map((id) =>
+            analysisApi
+              .episodeDetail(id)
+              .then((detail) => [id, detail.asr_segments] as const)
+              // 单集详情拉不到就退该集纯旁白视图，不挡整个弹窗
+              .catch(() => [id, [] as AsrSegment[]] as const),
+          ),
+        ).then((pairs) => {
+          if (alive) {
+            setAsrSegments(Object.fromEntries(pairs));
+          }
+        });
       })
       .catch(() => {
-        /* 分析数据取不到就退化为纯旁白视图（旧行为），弹窗不该因此报错 */
+        /* 摘要都取不到就退化为纯旁白视图（旧行为），弹窗不该因此报错 */
       });
     return () => {
       alive = false;
     };
-  }, [open, plan.project_id]);
+  }, [open, plan.project_id, wantedIds]);
 
-  const rows = results
-    ? copyRowsOf(plan.plan_data, results.episodes, results.asr_segments)
-    : copyRowsOf(plan.plan_data, []);
+  const rows = copyRowsOf(plan.plan_data, episodes, asrSegments);
 
   return (
     <Modal
