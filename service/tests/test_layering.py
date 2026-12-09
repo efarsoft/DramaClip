@@ -22,9 +22,10 @@ _PACKAGE = Path(__file__).resolve().parents[1] / "dramaclip"
 #: resume.py 在函数体里调 `api.export.retry`（守卫 + CAS 复位 + 投递都在那里）；
 #: 要把它变成 api → flows 的正常方向，得先把导出执行体一起下沉，而
 #: api/export_render.py 正在并行改造中，故本轮不动（审查 §4-P1-2 已注明）。
-_REVERSE_EDGES: dict[str, str] = {
-    "flows/resume.py": "重试导出复用 api.export.retry；待导出执行体下沉后改走 flows",
-}
+_REVERSE_EDGES: dict[str, str] = {}
+# 已清空（2026-12-09）：`flows/resume.py` 原在账上，重试动作改为由装配层注入
+# 回调（service_app 接 api.export.retry），流程层不再 import api。账本留着条目会
+# 遮住下一次漂移，所以清干净后必须删掉。
 
 _API_IMPORT = re.compile(r"^\s*(?:from dramaclip\.api[\s.]|import dramaclip\.api\b)", re.MULTILINE)
 

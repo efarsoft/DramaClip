@@ -20,9 +20,19 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from dramaclip.infra.storage.repos import exports as exports_repo
+
+#: 续跑动作：给 export_id，返回 {"job_id": ...}；拒绝续跑时抛异常（带 ``message``
+#: 的当业务域原因原样展示，其余按技术异常连类型一起展示）。
+#:
+#: 传进来而不是在流程层调 ``api.export.retry``：重试的守卫/CAS 复位/投递回滚
+#: 确实只有一份答案，但那份答案住在 api——流程层反向 import 它等于把 api 的整个
+#: 依赖闭包拖进启动链（2026-12-09 审查 §4-P1-2）。装配层（service_app）知道两边，
+#: 由它把这件事接起来，方向就恢复成 api → flows。
+ExportRetry = Callable[[str], dict[str, Any]]
 
 logger = logging.getLogger(__name__)
 
@@ -59,17 +69,14 @@ def interrupted_export_ids(conn: Any, limit: int = MAX_RESUME_PER_START) -> list
 
 
 def resume_interrupted_exports(
-    context: Any, *, limit: int = MAX_RESUME_PER_START
+    context: Any, *, retry_export: ExportRetry, limit: int = MAX_RESUME_PER_START
 ) -> dict[str, Any]:
     """把中断的导出逐条重新入队；返回 {resumed: [...], skipped: [...]}。
 
-    走 `api.export.retry` 而不是自己拼 `_submit_export`：重试本来就是「同一份
-    记录覆盖写」的既有语义（守卫、CAS 复位、投递失败回滚都在那里），续跑没有
-    任何理由另造一条并行路径。
+    续跑本身不另造一条渲染路径：``retry_export`` 由装配层注入成既有重试语义
+    （同一份记录覆盖写，守卫/CAS 复位/投递失败回滚都在那边）。本层只负责
+    「哪些该续、续几次就停、失败原因怎么写回」。
     """
-    from dramaclip.api import export as export_api
-    from dramaclip.transport.rpc import RpcDomainError
-
     resumed: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
     exhausted: list[str] = []
@@ -88,18 +95,22 @@ def resume_interrupted_exports(
             logger.warning("[resume] 导出 %s %s", export_id, reason)
             continue
         try:
-            result = export_api.retry(context, {"export_id": export_id})
-        except RpcDomainError as exc:
-            reason = str(getattr(exc, "message", exc))
-            skipped.append({"export_id": export_id, "reason": reason})
-            # 原因写回记录：不清就是每次启动都重试一条注定失败的活
-            exports_repo.mark_failed(
-                context.conn, export_id, f"自动续跑未开始：{reason}"
-            )
-            logger.warning("[resume] 导出 %s 无法续跑：%s", export_id, reason)
+            result = retry_export(export_id)
         except Exception as exc:  # noqa: BLE001 - 单条续跑失败不许拖垮启动
-            skipped.append({"export_id": export_id, "reason": f"{type(exc).__name__}: {exc}"})
-            logger.warning("[resume] 导出 %s 续跑异常：%s", export_id, exc)
+            # 带 message 的是业务域拒绝（方案被删、音色失效、已被抢先重试）：
+            # 那是给用户看的原因，原样展示；其余是技术异常，连类型一起落，便于排查。
+            domain_reason = getattr(exc, "message", None)
+            if domain_reason:
+                reason = str(domain_reason)
+                # 原因写回记录：不清就是每次启动都重试一条注定失败的活
+                exports_repo.mark_failed(
+                    context.conn, export_id, f"自动续跑未开始：{reason}"
+                )
+                logger.warning("[resume] 导出 %s 无法续跑：%s", export_id, reason)
+            else:
+                reason = f"{type(exc).__name__}: {exc}"
+                logger.warning("[resume] 导出 %s 续跑异常：%s", export_id, exc)
+            skipped.append({"export_id": export_id, "reason": reason})
         else:
             resumed.append({"export_id": export_id, "job_id": str(result.get("job_id", ""))})
             logger.info("[resume] 中断导出 %s 已自动重新入队", export_id)

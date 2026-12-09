@@ -172,7 +172,14 @@ def _auto_resume_exports(context: AppContext, settings: dict[str, str]) -> None:
     """
     if not config.get_bool(settings, "export.auto_resume"):
         return
-    summary = resume_flow.resume_interrupted_exports(context)
+    # 重试语义只有一份（api/export.retry：守卫/CAS 复位/投递回滚），由装配层接给
+    # 流程层——不能让 flows 反向 import api（2026-12-09 审查 §4-P1-2）。
+    from dramaclip.api import export as export_api
+
+    summary = resume_flow.resume_interrupted_exports(
+        context,
+        retry_export=lambda export_id: export_api.retry(context, {"export_id": export_id}),
+    )
     if summary["resumed"] or summary["skipped"]:
         print(
             f"[startup] 断点续跑：续跑 {len(summary['resumed'])} 条，"
