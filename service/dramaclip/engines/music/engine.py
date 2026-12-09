@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.music.generator import GenerateRequest
-from dramaclip.infra import compute
-from dramaclip.infra.model_manager import music_runtime, worker_bridge
+from dramaclip.infra import compute, runtime_copy
+from dramaclip.infra.model_manager import music_runtime, registry, worker_bridge
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,13 +37,30 @@ _VIEW: dict[str, str] = {
     "acestep-5Hz-lm-0.6B": "music/acestep-5Hz-lm-0.6B",
 }
 
-# 生成最低三件套（LM 可选）的文件判据——与 registry required_files 同口径的
-# 引擎侧轻探测副本（is_available 只做「在不在」，逐项核对是 registry.verify 的活）
-_REQUIRED_FILES: dict[str, tuple[str, ...]] = {
-    "acestep-v15-sft": ("model.safetensors", "config.json"),
-    "vae": ("vae/config.json", "vae/diffusion_pytorch_model.safetensors"),
-    "Qwen3-Embedding-0.6B": ("Qwen3-Embedding-0.6B/model.safetensors",),
-}
+# 生成最低三件套（LM 可选）：资产 id → 报错里的叫法。文件判据直接取资产登记表
+# （placement + required_files），不在这里手抄路径——手抄的那份把「junction 目标」和
+# 「placement 相对路径」叠在了一起（acestep-vae/vae/vae/config.json），模型按登记
+# 布局下齐了也永远判缺件，本地配乐进不到生成那一步（2026-12-09 冻结包实测）。
+# 逐项核对仍是 registry.verify 的活，is_available 只做「在不在」。
+_REQUIRED_ASSETS: tuple[tuple[str, str], ...] = (
+    ("acestep-v15", "acestep-v15-sft"),
+    ("acestep-v15-vae", "vae"),
+    ("acestep-text-encoder", "ACE-Step 文本编码器"),
+)
+
+
+def _missing_asset(models_dir: Path) -> str:
+    """三件套里第一个缺件的资产，返回「叫法：缺的文件」；都在就返回空串。"""
+    specs = {spec.model_id: spec for spec in registry.builtin_specs()}
+    for model_id, label in _REQUIRED_ASSETS:
+        spec = specs.get(model_id)
+        if spec is None:
+            return f"{label}（资产登记表里没有 {model_id}）"
+        base = models_dir / spec.placement
+        missing = [name for name in registry.required_files(spec) if not (base / name).is_file()]
+        if missing:
+            return f"{label}：{', '.join(missing)}"
+    return ""
 
 
 def _acestep_importable() -> bool:
@@ -85,6 +102,18 @@ def _ensure_checkpoints_view(models_dir: Path, data_dir: Path) -> Path:
     return root
 
 
+def _missing_runtime(py: Path) -> str:
+    """配乐 worker 的解释器不在时的人话：指到配乐页那个还没点过的按钮。
+
+    不套 runtime_copy 的统一标记——桌面端任务页凭那个标记挂「去配音页修复」，配乐
+    坏了被送去配音页等于没修；这一步文案由配乐页自己兜。
+    """
+    return (
+        f"配乐运行环境不可用：{runtime_copy.missing_venv_detail(py)}。"
+        "下一步：到「引擎中心 · 配乐 BGM」页点「安装运行环境」（首次约 3-6GB）"
+    )
+
+
 class AceStepEngine:
     """BGM 单曲生成（duck protocol：is_available/generate/compute）。"""
 
@@ -100,6 +129,11 @@ class AceStepEngine:
         self._models_dir = models_dir
         self._data_dir = data_dir or models_dir.parent
         self._device = compute.normalize_requested(device)
+        # 配乐 worker 只能由 music-venv 拉起（ACE-Step 只装在那里），不是共用的 tts-venv
+        self._home = worker_bridge.RuntimeHome(
+            python=lambda: music_runtime.venv_python(self._data_dir),
+            missing=_missing_runtime,
+        )
         self._worker: worker_bridge.VenvWorker | None = None
         self._hello: dict[str, Any] | None = None
         self._inproc_ctx: dict[str, Any] | None = None
@@ -112,12 +146,9 @@ class AceStepEngine:
     def is_available(self) -> tuple[bool, str]:
         if not _acestep_importable() and not music_runtime.installed(self._data_dir):
             return False, "未装配乐运行环境（引擎页「配乐 BGM · 安装运行环境」）"
-        for name, files in _REQUIRED_FILES.items():
-            base = self._models_dir / _VIEW[name]
-            missing = [f for f in files if not (base / f).is_file()]
-            if missing:
-                label = "ACE-Step 文本编码器" if name.startswith("Qwen3") else name
-                return False, f"缺模型资产 {label}：{', '.join(missing)}（先在引擎页下载）"
+        missing = _missing_asset(self._models_dir)
+        if missing:
+            return False, f"缺模型资产 {missing}（先在引擎页下载）"
         return True, "模型就绪"
 
     def synthesize(self, request: GenerateRequest, out_dir: Path) -> Path:
@@ -177,6 +208,7 @@ class AceStepEngine:
                 ),
                 "device": self._device,
             },
+            home=self._home,
         )
         self._hello = dict(self._worker.ready or {})
         return self._worker

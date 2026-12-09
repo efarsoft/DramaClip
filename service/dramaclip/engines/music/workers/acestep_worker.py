@@ -16,6 +16,8 @@ venv 进程不能 import dramaclip——本文件自包含。核心拆成 ``setu
 ``ACESTEP_CHECKPOINTS_DIR`` 下的注册名子目录装载（acestep-v15-sft / vae /
 Qwen3-Embedding-0.6B / 可选 acestep-5Hz-lm-0.6B）——目录由主进程以 Windows
 junction 预先映射（engine._ensure_checkpoints_view），worker 只认 config 给的根。
+上游装载前会按它自己的「主模型四件套」预检、缺件就地联网下载；我方只下三件套，
+worker 启动时先把这条下载路封死（``_keep_upstream_offline``）。
 """
 
 from __future__ import annotations
@@ -34,6 +36,17 @@ _LM_NAME = "acestep-5Hz-lm-0.6B"
 #: SFT（非 turbo）的扩散步数：上游口径 turbo=8、base 系 32–100，取下限保速度
 _INFERENCE_STEPS = 32
 
+# 上游 initialize_service 的预检模块（钉死版本）：里面的函数按模块全局名被查找
+_UPSTREAM_PRECHECK = "acestep.core.generation.handler.init_service_downloads"
+_UPSTREAM_PRECHECK_NAMES = (
+    "check_main_model_exists",
+    "ensure_main_model",
+    "ensure_dit_model",
+    "ensure_vae_model",
+)
+# 上游「主模型」里生成时真正装载的共用件（DiT 由紧跟其后的 check_model_exists 单独判）
+_SHARED_COMPONENTS = ("vae", "Qwen3-Embedding-0.6B")
+
 
 def _probe_device(requested: str) -> tuple[str, str]:
     """cuda 单线是有意：music-venv 钉 torch 2.7.1+cu128，无 xpu 轮（music_runtime
@@ -50,6 +63,43 @@ def _probe_device(requested: str) -> tuple[str, str]:
     except Exception as exc:  # noqa: BLE001 - 任何 CUDA 故障都按不可用处理
         torch.cuda.empty_cache()
         return "cpu", f"{type(exc).__name__}: {exc}"
+
+
+def _keep_upstream_offline() -> None:
+    """封掉上游的「缺件就地联网下载」，在场判据换成我方三件套。
+
+    上游 initialize_service 开头按「主模型四件套」判在场（acestep-v15-turbo / vae /
+    Qwen3-Embedding-0.6B / acestep-5Hz-lm-1.7B），缺任何一个就在进程内整仓联网下载：
+    数 GB、界面上没有任何进度、国内走 ModelScope，下不动就直接判装载失败。我方按资产
+    登记表只下 DiT(SFT)/VAE/文本编码器——turbo 与 1.7B LM 生成时根本不装载——模型下载
+    只走引擎中心。预检函数按模块全局名被查找，换掉即生效；名字对不上说明上游换了结构，
+    那份行为没人验过，宁可起不来也不放行下载。
+    """
+    import importlib  # noqa: PLC0415
+
+    precheck: Any = importlib.import_module(_UPSTREAM_PRECHECK)
+    downloader: Any = importlib.import_module("acestep.model_downloader")
+    has_weights = getattr(downloader, "_contains_model_weights", None)
+    changed = [
+        name for name in _UPSTREAM_PRECHECK_NAMES if not callable(getattr(precheck, name, None))
+    ]
+    if changed or not callable(has_weights):
+        lost = [*changed, *([] if callable(has_weights) else ["_contains_model_weights"])]
+        raise RuntimeError(
+            f"ACE-Step 上游的预检接口与钉死版本不一致（缺 {', '.join(lost)}），"
+            "已拒绝启动：请升级 DramaClip 后重试"
+        )
+    def shared_present(checkpoints_dir: Any = None) -> bool:
+        root = Path(str(checkpoints_dir))
+        return all(has_weights(root / name) for name in _SHARED_COMPONENTS)
+
+    def report_missing(component: str, *_args: Any, **_kwargs: Any) -> tuple[bool, str]:
+        return False, f"{component}缺件：请到「引擎中心 · 配乐 BGM」页下载或修复模型资产"
+
+    precheck.check_main_model_exists = shared_present
+    precheck.ensure_main_model = lambda *_args, **_kwargs: report_missing("主模型")
+    precheck.ensure_dit_model = lambda *_args, **_kwargs: report_missing("DiT 主模型")
+    precheck.ensure_vae_model = lambda *_args, **_kwargs: report_missing("VAE")
 
 
 def setup(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -78,6 +128,7 @@ def setup(cfg: dict[str, Any]) -> dict[str, Any]:
     if requested == "cuda" and device != "cuda":
         raise RuntimeError(f"请求 CUDA 但探针失败：{probe_reason or '未知原因'}")
 
+    _keep_upstream_offline()
     handler = AceStepHandler()
     _msg, ok = handler.initialize_service(
         project_root=str(checkpoints.parent),
