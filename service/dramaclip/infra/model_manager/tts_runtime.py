@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.infra import gpu
-from dramaclip.infra.model_manager import cuda_runtime
+from dramaclip.infra.model_manager import cuda_runtime, runtime_groups
 from dramaclip.infra.model_manager.fetch import download_file, require_sha256
 from dramaclip.infra.model_manager.uv_sources import _create_venv, _run_uv
 from dramaclip.infra.stale_cache import StaleWhileRevalidate
@@ -150,26 +150,7 @@ _SEPARATION_EXTRAS = [
     "samplerate==0.1.0",
     "scipy==1.13.1",
 ]
-# 本地 ASR（funasr，E-2 并入）：pin 与 dev 主 venv 实装一致（1.4.16 实测）。
-# fbank 后端用 kaldi-native-fbank（funasr 1.4 缺 fbank 实现时报 "torchaudio is
-# not installed"——torchaudio 与 torch 强耦合难装，knf 是无 torch 依赖的独立
-# C++ 实现，同 pyproject ml 组的既定取舍）。其余推理期依赖（librosa/soundfile/
-# scipy/pyyaml/modelscope/jieba）已被双栈组覆盖，不重复 pin。
-_ANALYSIS_EXTRAS = [
-    "funasr==1.4.16",
-    "kaldi-native-fbank==1.22.3",
-    "kaldiio==2.18.1",
-    "jaconv==0.5.0",
-    "opencc-python-reimplemented==0.1.7",
-]
-# 本地 TTS（kokoro，E-2 并入）：kokoro 包顶层 import torch+transformers，只能
-# 在本 venv 执行。misaki 取 [zh] extra（中文 g2p：jieba+pypinyin+num2words，
-# 解析器自取）；espeak-ng 不需要（zh 路径不走 espeak）。transformers 沿用双栈
-# 组的 4.52.1 pin——kokoro 只用 AlbertConfig 稳定 API，兼容性由尾部自检把守。
-_KOKORO_EXTRAS = [
-    "kokoro==0.9.4",
-    "misaki[zh]==0.9.4",
-]
+# 分析与 kokoro 两个依赖组的清单位于 runtime_groups（连同跳过判据与结尾验收）。
 # openai-whisper 20231117 在构建期需要 pkg_resources（已废）：20250625 是
 # Windows 实测可构建版（CosyVoice 只用它的 mel 前端）。
 # main 分支是移动目标：zip 字节数随上游推送变化，精确校验必碎——钉 commit。
@@ -735,20 +716,12 @@ def install(
             "--index-url", _PYPI_MIRROR)
     _check_cancel()
 
-    # ④b/④c 分析与 kokoro 依赖组（E-2 并入：与双栈共用本 venv 的 torch，单份不重复
-    # 下载）。跳过判据是 import 探针不是标记——存量已装 venv 没有新组，标记会说谎；
-    # 探针只在 install 流程跑（秒到十秒级），不进 status 高频端点。
-    if not _venv_imports_ok(py, ("funasr",)):
-        _pct(60, "安装分析依赖组（funasr，本地 ASR）")
-        _run_uv(uv, venv, "pip", "install", *_ANALYSIS_EXTRAS, "--index-url", _PYPI_MIRROR)
-    _check_cancel()
-    # 探针必须探到 misaki.zh：只探 kokoro 时，早先装过 kokoro 本体（只有
-    # misaki[en]）的存量 venv 会让这里恒判「已装」，中文 g2p 的 ordered-set /
-    # cn2an / pypinyin-dict 永远补不进来——Kokoro 自检必炸（2026-12-10 实锤）。
-    if not _venv_imports_ok(py, ("kokoro", "misaki.zh")):
-        _pct(66, "安装 kokoro 依赖组（本地 TTS，含中文 g2p）")
-        _run_uv(uv, venv, "pip", "install", *_KOKORO_EXTRAS, "--index-url", _PYPI_MIRROR)
-    _check_cancel()
+    # ④b/④c 分析与 kokoro 依赖组：安装与跳过判据都在 runtime_groups（单源，见那里
+    # 关于「标记会说谎、import 才是真相」的说明；kokoro 必须探到 misaki.zh，
+    # 2026-12-10 实锤：只探本体会让存量 venv 永远缺中文 g2p 的 ordered-set）。
+    runtime_groups.install_groups(
+        uv, venv, py, run_uv=_run_uv, check_cancel=_check_cancel, progress=_pct
+    )
 
     # ④d 人声分离 ORT：N 卡 + CUDA 运行库才装 GPU 轮，装完立刻真建 session 探测；
     # 探测失败回 CPU 轮并留原因——GPU 安装态不等于 GPU 可用。
@@ -811,16 +784,7 @@ def install(
     )
     if cv_check.returncode != 0:
         raise RuntimeError("自检失败：cosyvoice 导入异常，可重试修复")
-    # 结尾自检与跳过判据同口径（kokoro 必须带 misaki.zh）：只验 kokoro 会让
-    # 「装机成功」与「中文合得出来」之间留一道假绿。
-    for modules, label in (
-        (("funasr",), "本地 ASR"),
-        (("kokoro", "misaki.zh"), "本地 TTS（含中文 g2p）"),
-    ):
-        if not _venv_imports_ok(py, modules):
-            raise RuntimeError(
-                f"自检失败：{' + '.join(modules)} 导入异常（{label}），可重试修复"
-            )
+    runtime_groups.assert_groups_importable(py)
     invalidate_status(data_dir)  # 运行环境刚变：装前探到的旧态不许再回给界面
     _pct(100, "完成")
 
