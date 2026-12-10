@@ -72,7 +72,12 @@ devml = [
   # （2026-11-19 dev 机引擎自检实锤——devml 漏装它，进程内转写全挂）。
   # knf 是无 torch 依赖的独立 C++ 实现，与 tts-venv _ANALYSIS_EXTRAS 同款取舍。
   "kaldi-native-fbank>=1.22.3",
+  # kokoro 只声明 misaki[en]：中文 g2p（KPipeline(lang_code="z")）走 misaki.zh，
+  # 它的 [zh] extra 才带 ordered-set/cn2an/pypinyin-dict。不显式装 zh extra，
+  # 进程内合成必死在 `from ordered_set import OrderedSet`，冻结包同样缺件
+  # （2026-12-10 实锤：r4 包 _internal 里 ordered_set/cn2an 两样全无）。
   "kokoro>=0.9.4",
+  "misaki[zh]>=0.9.4",
 ]
 
 [project.scripts]

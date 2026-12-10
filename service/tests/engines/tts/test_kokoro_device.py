@@ -53,3 +53,24 @@ def test_kokoro_explicit_cuda_probe_failure_raises(
     engine = kokoro_mod.KokoroEngine(tmp_path, device="cuda")
     with pytest.raises(compute.ComputeUnavailableError):
         engine._ensure_pipeline()
+
+
+def test_kokoro_importable_needs_zh_g2p(monkeypatch: pytest.MonkeyPatch) -> None:
+    """进程内判据必须探到 misaki.zh：kokoro 只声明 misaki[en]。
+
+    缺 zh extra（ordered-set/cn2an/pypinyin-dict）时 KPipeline(lang_code="z")
+    会死在 ``from ordered_set import OrderedSet``——那时该退回 tts-venv worker，
+    而不是把一条 ModuleNotFoundError 当成引擎结论报给自检（2026-12-10 实锤：
+    r4 包 _internal 里 ordered_set/cn2an 两样全无，Kokoro 自检必红）。
+    """
+    import importlib.util
+
+    real = importlib.util.find_spec
+
+    def fake(name: str, package: str | None = None):
+        if name == "misaki.zh":
+            return None
+        return real(name, package)
+
+    monkeypatch.setattr(importlib.util, "find_spec", fake)
+    assert kokoro_mod._kokoro_importable() is False

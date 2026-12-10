@@ -742,8 +742,11 @@ def install(
         _pct(60, "安装分析依赖组（funasr，本地 ASR）")
         _run_uv(uv, venv, "pip", "install", *_ANALYSIS_EXTRAS, "--index-url", _PYPI_MIRROR)
     _check_cancel()
-    if not _venv_imports_ok(py, ("kokoro",)):
-        _pct(66, "安装 kokoro 依赖组（本地 TTS）")
+    # 探针必须探到 misaki.zh：只探 kokoro 时，早先装过 kokoro 本体（只有
+    # misaki[en]）的存量 venv 会让这里恒判「已装」，中文 g2p 的 ordered-set /
+    # cn2an / pypinyin-dict 永远补不进来——Kokoro 自检必炸（2026-12-10 实锤）。
+    if not _venv_imports_ok(py, ("kokoro", "misaki.zh")):
+        _pct(66, "安装 kokoro 依赖组（本地 TTS，含中文 g2p）")
         _run_uv(uv, venv, "pip", "install", *_KOKORO_EXTRAS, "--index-url", _PYPI_MIRROR)
     _check_cancel()
 
@@ -808,9 +811,16 @@ def install(
     )
     if cv_check.returncode != 0:
         raise RuntimeError("自检失败：cosyvoice 导入异常，可重试修复")
-    for module, label in (("funasr", "本地 ASR"), ("kokoro", "本地 TTS")):
-        if not _venv_imports_ok(py, (module,)):
-            raise RuntimeError(f"自检失败：{module} 导入异常（{label}），可重试修复")
+    # 结尾自检与跳过判据同口径（kokoro 必须带 misaki.zh）：只验 kokoro 会让
+    # 「装机成功」与「中文合得出来」之间留一道假绿。
+    for modules, label in (
+        (("funasr",), "本地 ASR"),
+        (("kokoro", "misaki.zh"), "本地 TTS（含中文 g2p）"),
+    ):
+        if not _venv_imports_ok(py, modules):
+            raise RuntimeError(
+                f"自检失败：{' + '.join(modules)} 导入异常（{label}），可重试修复"
+            )
     invalidate_status(data_dir)  # 运行环境刚变：装前探到的旧态不许再回给界面
     _pct(100, "完成")
 

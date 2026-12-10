@@ -28,9 +28,24 @@ def _venv_kokoro_installed() -> bool:
     return (venv / "Lib" / "site-packages" / "kokoro" / "__init__.py").is_file()
 
 
+def _findable(name: str) -> bool:
+    """find_spec 的容错版：父包不存在时 find_spec 会抛 ImportError 而不是返回 None。"""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def _kokoro_importable() -> bool:
-    """进程内 kokoro 可用（dev ml 组/测试桩）；测试经 monkeypatch 本函数切分支。"""
-    return importlib.util.find_spec("kokoro") is not None
+    """进程内 kokoro 可用（dev ml 组/测试桩）；测试经 monkeypatch 本函数切分支。
+
+    只探 kokoro 不够：kokoro 只声明 misaki[en]，而中文合成走
+    ``KPipeline(lang_code="z")`` → ``misaki.zh``，它要 ordered-set / cn2an /
+    pypinyin-dict。缺 zh extra 时进程内必死在 ``from ordered_set import
+    OrderedSet``（2026-12-10 实锤），此时应当退回 tts-venv worker（那条路装的是
+    misaki[zh]），而不是把一条 ModuleNotFoundError 当成引擎结论抛给自检。
+    """
+    return _findable("kokoro") and _findable("misaki.zh")
 
 
 class KokoroEngine:
