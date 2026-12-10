@@ -93,6 +93,16 @@ def test_quote_comes_from_lines_inside_the_window() -> None:
     assert candidates[0].quote == "窗口里的一句"
 
 
+def test_require_dialogue_spares_scenes_when_material_is_missing() -> None:
+    """要求「有声可放」时缺原料不误杀：整份原料没有（None）与缺该集一样保留，不当哑段剔掉。"""
+    scenes = [_scene(1, 10.0, 18.0, 82.0)]
+    silent = {"ep1": _material(1, [(30.0, 34.0, "窗口外的台词")])}
+
+    assert len(build_candidates(scenes, None, require_dialogue=True)) == 1
+    assert len(build_candidates(scenes, {}, require_dialogue=True)) == 1
+    assert build_candidates(scenes, silent, require_dialogue=True) == []
+
+
 def test_table_rows_carry_everything_the_prompt_needs() -> None:
     scenes = [_scene(1, 10.0, 18.0, 82.0)]
     row = as_table(build_candidates(scenes, {"ep1": _material(1, [(11.0, 15.0, "一句")])}))[0]

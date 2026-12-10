@@ -29,6 +29,7 @@ def test_composition_per_platform(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     def fake_extract(
         video: Path, out: Path, *, seek_s: float = 1.5,
         title: str | None = None, composition_vf: str | None = None,
+        font_face: str | None = None,
     ) -> bool:
         seen.append(composition_vf)
         out.write_bytes(b"jpg")
@@ -114,6 +115,7 @@ def test_dict_titles_burn_text_not_repr(
     def fake_extract(
         video: Path, out: Path, *, seek_s: float = 1.5,
         title: str | None = None, composition_vf: str | None = None,
+        font_face: str | None = None,
     ) -> bool:
         seen_titles.append(title)
         out.write_bytes(b"jpg")

@@ -308,7 +308,8 @@ def place_flow(
             spot, dropped = _fallback_spot(
                 placed, est, durations, transcripts, drop_on_tail=degraded
             )
-            if dropped:
+            # 兜底只会在弃段时回空（_fallback_spot 契约）；空落位一并按弃段留痕
+            if dropped or spot is None:
                 _record(overs, "dropped", text, est, 0.0, line.no)
                 continue
         number, start, end = spot

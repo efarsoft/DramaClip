@@ -120,12 +120,14 @@ def scene_paradox_ratio(
     return hits / len(inside)
 
 
-def has_dialogue(material: MaterialByEpisode, scene: EpisodeScene) -> bool:
-    """场景窗口与该集任一台词段相交才算「有声可放」；缺该集原料不误杀。
+def has_dialogue(material: MaterialByEpisode | None, scene: EpisodeScene) -> bool:
+    """场景窗口与该集任一台词段相交才算「有声可放」；缺原料不误杀（整份没有或缺该集）。
 
     原声窗的哑段过滤口径（raw_clip 先例，2026-10-27 审计后推广到全模式）：
     「原声台词」卖点里混进整段无声动作戏，比少一段更伤。
     """
+    if material is None:
+        return True
     entry = material.get(scene.episode_id)
     if entry is None:
         return True

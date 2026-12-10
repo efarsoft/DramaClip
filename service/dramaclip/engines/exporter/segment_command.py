@@ -273,7 +273,7 @@ def cut_segment_args(
     # 跨集尾接（S5）：本段画面在本集只够 `main_end`，剩下的从尾集 `tail_start` 起取。
     # 一段仍编成一段、旁白只有一条，声音不在集界处断——这是不拆两段共享
     # narration_id 的全部理由（拆开会在拼缝各挂一次淡入淡出）。
-    tail_source = tail_start = tail_end = 0.0
+    tail_source, tail_start, tail_end = "", 0.0, 0.0
     main_end = end
     if tail is not None:
         tail_source, tail_start, tail_end = tail

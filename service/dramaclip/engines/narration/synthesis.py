@@ -15,7 +15,7 @@ import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 from dramaclip.engines.narration import modes
 from dramaclip.engines.narration.models import PlanData
@@ -321,6 +321,12 @@ def _warn_stage_directions(item_id: str, text: str, log: LogFn | None) -> None:
         _emit(log, f"旁白 {item_id} 疑似舞台指令 {hits}——TTS 可能照念，建议改写为叙述", "warn")
 
 
+class _EmotiveSynthesize(Protocol):
+    """声明了 supports_emotion 的引擎：synthesize 比基类契约多收一个 `emo` 关键字。"""
+
+    def synthesize(self, text: str, voice: str, out_path: Path, *, emo: str = "") -> Path: ...
+
+
 def _engine_synthesize(
     engine: tts_base.TtsEngine, text: str, voice: str, out_path: Path, emo: str
 ) -> Path:
@@ -332,7 +338,7 @@ def _engine_synthesize(
     if emo:
         report = engine.capabilities() if hasattr(engine, "capabilities") else None
         if report is not None and getattr(report, "supports_emotion", False):
-            return engine.synthesize(text, voice, out_path, emo=emo)
+            return cast("_EmotiveSynthesize", engine).synthesize(text, voice, out_path, emo=emo)
     return engine.synthesize(text, voice, out_path)
 
 def _synthesize_into(

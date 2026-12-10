@@ -141,7 +141,7 @@ def main() -> int:
             for key in ("emo_vector", "emo_alpha", "emo_text", "duration_factor"):
                 if key in job:
                     kwargs[key] = job[key]
-            tts.infer(job["voice"], job["text"], job["out"], **kwargs)  # type: ignore[arg-type]
+            tts.infer(job["voice"], job["text"], job["out"], **kwargs)
             reply = {"id": job["id"], "ok": True}
         except Exception as exc:  # noqa: BLE001 - 逐段失败只回错误，进程不死（后续段继续）
             reply = {"id": job.get("id", "?"), "ok": False, "error": f"{type(exc).__name__}: {exc}"}

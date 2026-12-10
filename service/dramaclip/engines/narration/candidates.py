@@ -206,7 +206,7 @@ def candidates_from_inputs(
                         scene_index=int(window.get("scene_index") or 0),
                         start=float(window["start"]),
                         end=float(window["end"]),
-                        score=float(window["score"]),
+                        score=int(float(window["score"])),
                     )
                 )
             except (KeyError, TypeError, ValueError):

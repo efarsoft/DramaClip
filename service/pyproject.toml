@@ -126,10 +126,11 @@ module = [
 ignore_missing_imports = true
 follow_imports = "skip"
 
-# d3d_probe 是 win32-only 的 ctypes COM 直呼：mypy --platform linux 下
-# ctypes.WinDLL/HRESULT 等属性天然不存在，整模块豁免（探测失败回退 CIM）
+# win32-only 的 ctypes 直呼（d3d_probe：COM 探测，失败回退 CIM；process_guard：Job Object
+# 与工具快照收子进程）：非 Windows 平台下 ctypes.WinDLL / get_last_error 等属性天然不存在，
+# 整模块豁免——这两处只在 Windows 上执行，Windows 平台的同款 mypy 跑过是干净的
 [[tool.mypy.overrides]]
-module = ["dramaclip.infra.d3d_probe"]
+module = ["dramaclip.infra.d3d_probe", "dramaclip.infra.process_guard"]
 ignore_errors = true
 
 [tool.pytest.ini_options]

@@ -334,7 +334,7 @@ def _script_time_findings(
         if ub is not None and start > ub + _cross_tol:
             # 起点整段漂到集外是明显错填；集尾 5 秒内的溢出算跨集，不硬拒
             start_viol.append((i, ep, start, ub))
-        elif crossing:
+        elif crossing and ub is not None:
             crosses.append((i, ep, end, ub))
         prev = last_end_per_ep.get(ep)
         if not crossing and prev is not None and start < prev - 1e-6:
