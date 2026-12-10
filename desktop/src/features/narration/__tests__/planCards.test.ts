@@ -152,17 +152,17 @@ describe('叙事任务徽标', () => {
       planCardView(
         plan({ plan_data: { mode: 'full_narration', timeline: [], narration_texts: [], promo_task: 'pull_new' } }),
       ).task,
-    ).toBe('拉新');
+    ).toBe('投流切片');
     expect(
       planCardView(
         plan({ plan_data: { mode: 'full_narration', timeline: [], narration_texts: [], promo_task: 'follow_next' } }),
       ).task,
-    ).toBe('追更');
+    ).toBe('结尾钩子片');
     expect(
       planCardView(
         plan({ plan_data: { mode: 'full_narration', timeline: [], narration_texts: [], promo_task: 'retain' } }),
       ).task,
-    ).toBe('留存');
+    ).toBe('二创回顾');
   });
 
   it('旧库方案没有任务 → 空串，不占徽标', () => {

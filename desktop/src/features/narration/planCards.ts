@@ -37,11 +37,11 @@ const ARC_NAMES: Readonly<Record<string, string>> = {
   regret_hell: '追悔莫及',
 };
 
-/** 一剧三版的叙事任务 id → 人读名（徽标用）；旧库空串不渲染。 */
+/** 一剧三版的交付物形态 id → 人读名（徽标用）；旧库空串不渲染。 */
 const PROMO_TASK_NAMES: Readonly<Record<string, string>> = {
-  pull_new: '拉新',
-  follow_next: '追更',
-  retain: '留存',
+  pull_new: '投流切片',
+  follow_next: '结尾钩子片',
+  retain: '二创回顾',
 };
 
 /** 母题徽标文案；角度没带母题（旧库行/桩环境）为空串，界面不渲染徽标。 */

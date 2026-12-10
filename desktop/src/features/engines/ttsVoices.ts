@@ -70,6 +70,15 @@ export function voiceSettingKey(engine: string): string {
   return `tts.voice.${engine}`;
 }
 
+/**
+ * 克隆引擎的第二参考音：双人对谈里 A/B 两个角色各用一个音色。
+ * 键长成 `tts.voice.indextts2.a`，后端 `_EnginePool.voice_for_item` 按档读；
+ * 不配就两人同色（那是自己跟自己对话，模式等于废了），所以这一格必须能点开。
+ */
+export function voiceSlotKey(engine: string, slot: 'a' | 'b'): string {
+  return `${voiceSettingKey(engine)}.${slot}`;
+}
+
 function female(ids: string[]): { label: string; value: string }[] {
   return ids.map((id) => ({ label: `${id} · 女声`, value: id }));
 }

@@ -299,7 +299,19 @@ function ActiveCard({
         ),
       },
       ...(engine === 'indextts2'
-        ? [{ label: '人声分离', value: <SeparationBackendNote machine={machine} /> }]
+        ? [
+            { label: '人声分离', value: <SeparationBackendNote machine={machine} /> },
+            // 双人对谈模式要两个角色两把声音；留空就两人同色，出片时会提示
+            {
+              label: '对谈双角色',
+              value: (
+                <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: tokens.spaceSm }}>
+                  <RefVoiceSelect settings={settings} onSave={onSave} slot="a" />
+                  <RefVoiceSelect settings={settings} onSave={onSave} slot="b" />
+                </span>
+              ),
+            },
+          ]
         : []),
       // 云端引擎不看本机设备；只有本地引擎才摆这一行，避免「选了 CUDA 却走云端」的假选择。
       ...(engine === 'edge' || engine === 'cosyvoice_cloud' || engine === 'openai_compat'

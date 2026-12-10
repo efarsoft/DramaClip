@@ -4,17 +4,28 @@ import type { ReactElement } from 'react';
 import { pickAudioFile } from '../../services/client';
 import { tokens } from '../../styles/theme';
 import type { DomainTabProps } from './EnginesPage';
-import { voiceSettingKey } from './ttsVoices';
+import { voiceSettingKey, voiceSlotKey } from './ttsVoices';
 
+const DEFAULT_HINT = '未选择——合成需要一段 3~10 秒人声';
+const SLOT_HINT: Record<'a' | 'b', string> = {
+  a: '未选择——对谈里 A 角会跟 B 角同色',
+  b: '未选择——对谈里 B 角会跟 A 角同色',
+};
+
+/** `slot` 给了就写 `tts.voice.indextts2.a/.b`：双人对谈两个角色各一条参考音。 */
 export function RefVoiceSelect({
   settings,
   onSave,
+  slot,
 }: {
   settings: DomainTabProps['settings'];
   onSave: DomainTabProps['onSave'];
+  slot?: 'a' | 'b';
 }): ReactElement {
-  const key = voiceSettingKey('indextts2');
+  const key =
+    slot === undefined ? voiceSettingKey('indextts2') : voiceSlotKey('indextts2', slot);
   const value = settings[key] ?? '';
+  const empty = value === '';
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceSm }}>
       <Button
@@ -25,7 +36,7 @@ export function RefVoiceSelect({
           });
         }}
       >
-        {value === '' ? '选择参考音频' : '更换参考音频'}
+        {empty ? '选择参考音频' : '更换参考音频'}
       </Button>
       <span
         style={{
@@ -35,11 +46,11 @@ export function RefVoiceSelect({
           whiteSpace: 'nowrap',
           fontSize: tokens.text.badge.size,
           lineHeight: tokens.text.badge.leading,
-          color: value === '' ? tokens.colorWarning : tokens.textTertiary,
+          color: empty ? tokens.colorWarning : tokens.textTertiary,
         }}
         title={value}
       >
-        {value === '' ? '未选择——合成需要一段 3~10 秒人声' : value}
+        {empty ? (slot === undefined ? DEFAULT_HINT : SLOT_HINT[slot]) : value}
       </span>
     </span>
   );

@@ -11,6 +11,8 @@ import {
   isModelFreeEngine,
   ttsEngineLabel,
   voiceOptions,
+  voiceSettingKey,
+  voiceSlotKey,
 } from '../ttsVoices';
 
 describe('配音引擎下拉与音色表', () => {
@@ -44,8 +46,7 @@ describe('配音引擎下拉与音色表', () => {
     expect(isModelFreeEngine('kokoro')).toBe(false);
   });
 
-  it('cosyvoice 云端音色表对齐官方列表：性别分组修正、下架音色移除', () => {
-    const options = voiceOptions('cosyvoice_cloud');
+  it('cosyvoice 云端音色表对齐官方列表：性别分组修正、下架音色移除', () => {    const options = voiceOptions('cosyvoice_cloud');
     expect(options.length).toBeGreaterThan(0);
     const labelOf = new Map(options.map((o) => [o.value as string, o.label as string]));
     // 官方音色列表核对（help.aliyun.com/zh/model-studio/cosyvoice-voice-list）：
@@ -56,5 +57,12 @@ describe('配音引擎下拉与音色表', () => {
     expect(labelOf.get('longlaotie_v2')).toContain('男声');
     // longxiang_v2 已不在官方列表——留在表里就是一条合不成的路
     expect(labelOf.has('longxiang_v2')).toBe(false);
+  });
+
+  it('双角色音色键与后端读的键一致：错一个字两人就同色', () => {
+    expect(voiceSlotKey('indextts2', 'a')).toBe('tts.voice.indextts2.a');
+    expect(voiceSlotKey('indextts2', 'b')).toBe('tts.voice.indextts2.b');
+    // 主参考音的键不能被 A/B 顶掉（升级前只配了 `tts.voice` 的旧库靠它回落）
+    expect(voiceSettingKey('indextts2')).toBe('tts.voice.indextts2');
   });
 });

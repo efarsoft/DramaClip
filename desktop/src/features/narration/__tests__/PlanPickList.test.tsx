@@ -116,7 +116,7 @@ it('没有角度名的方案也照样显示任务与母题徽标', () => {
   };
   pickList([noAngle]);
   expect(screen.getByText('先扬后揭')).not.toBeNull();
-  expect(screen.getByText('拉新')).not.toBeNull();
+  expect(screen.getByText('投流切片')).not.toBeNull();
 });
 
 it('坏方案明确不可渲染，不能预选，但可重掷', () => {

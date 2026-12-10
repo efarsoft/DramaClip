@@ -108,7 +108,7 @@ describe('禁用按钮的可见前置条件', () => {
 describe('选模式底栏：目标多选与条数', () => {
   afterEach(cleanup);
 
-  it('ModePicker：目标三个芯片可见、可多选，不摆时长档', () => {
+  it('ModePicker：形态三个芯片可见、可多选，不摆时长档', () => {
     render(
       <ModePicker
         batch={idleBatch}
@@ -123,18 +123,18 @@ describe('选模式底栏：目标多选与条数', () => {
       />,
     );
     // 目标收进底栏且不再是下拉：三个口径都是可见芯片，范围说明挂在「目标」title 上
-    const goalLabel = screen.getByText('目标');
+    const goalLabel = screen.getByText('形态');
     expect(goalLabel.getAttribute('title')).toContain('不锁时长');
-    expect(screen.getByText(/拉新/)).toBeTruthy();
-    expect(screen.getByText(/追更/)).toBeTruthy();
-    expect(screen.getByText(/留存/)).toBeTruthy();
-    expect(document.querySelector('.ant-select-selection-item[title="拉新"]')).toBeNull();
+    expect(screen.getByText(/投流切片/)).toBeTruthy();
+    expect(screen.getByText(/结尾钩子片/)).toBeTruthy();
+    expect(screen.getByText(/二创回顾/)).toBeTruthy();
+    expect(document.querySelector('.ant-select-selection-item[title="投流切片"]')).toBeNull();
     expect(screen.queryByText('60 秒')).toBeNull();
     expect(screen.queryByText('3–5 分钟')).toBeNull();
     expect(screen.queryByText('合集')).toBeNull();
   });
 
-  it('ModePicker：点第二个目标 → 只报这一个目标（多选由页面状态合并）', () => {
+  it('ModePicker：点多一种形态 → 只报这一个目标（多选由页面状态合并）', () => {
     const onTogglePromoTask = vi.fn();
     render(
       <ModePicker
@@ -149,9 +149,9 @@ describe('选模式底栏：目标多选与条数', () => {
         onKChange={() => undefined}
       />,
     );
-    fireEvent.click(screen.getByText('留存'));
+    fireEvent.click(screen.getByText('二创回顾'));
     expect(onTogglePromoTask).toHaveBeenCalledWith('retain');
-    // 2 个目标 × 每目标 2 条 × 1 个模式 = 共 4 条
+    // 2 种形态 × 每形态 2 条 × 1 个模式 = 共 4 条
     expect(screen.getByText('共 4 条')).toBeTruthy();
   });
 

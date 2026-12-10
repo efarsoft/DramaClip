@@ -10,11 +10,12 @@ import { StageProgress } from './StageProgress';
 /** 与服务端 `_MAX_VARIANTS` 同口径；默认 3 = config 的 narration.variants_per_mode。 */
 const K_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
 
-/** 一剧三版：三种叙事任务，不设秒数档——长度由冲突弧/故事决定。 */
+/** 三种交付物形态（不是运营指标）：投流切片 / 结尾钩子片 / 二创回顾。
+ *  名字按「要交什么东西」取，用户一看就知道这条片子拿去干嘛；不设秒数档。 */
 const PROMO_TASK_OPTIONS: readonly { value: PromoTask; label: string; hint: string }[] = [
-  { value: 'pull_new', label: '拉新', hint: '只打一个最强冲突，结尾停在证据' },
-  { value: 'follow_next', label: '追更', hint: '一集一个证据/身份升级，结尾卡下一集' },
-  { value: 'retain', label: '留存', hint: '多集因果完整，让没看过的人也看懂' },
+  { value: 'pull_new', label: '投流切片', hint: '只打一个最强冲突，结尾停在证据' },
+  { value: 'follow_next', label: '结尾钩子片', hint: '一集一个证据/身份升级，结尾卡下一集' },
+  { value: 'retain', label: '二创回顾', hint: '挑老观众认得的最高光几段，跳因果' },
 ];
 
 export function ModePicker({
@@ -35,13 +36,13 @@ export function ModePicker({
   batch: PlanBatch;
   modes: NarrationMode[];
   k: number;
-  /** 已选目标，可多选：每个目标各出 k 条（2 个目标 = 每模式 2 条）。 */
+  /** 已选形态，可多选：每种形态各出 k 条（2 种形态 = 每模式 2 条）。 */
   promoTasks: PromoTask[];
   /** LLM 配置状态：false=确认未配置才转警示；null=读取失败不误导（按已配置展示）。 */
   llmConfigured?: boolean | null;
   recommendation?: ModeRecommendation | null;
   recLoading?: boolean;
-  /** 生成方案入口：页面先定格规格（模式×条数×目标）再启动（规格供规划队列画骨架）。 */
+  /** 生成方案入口：页面先定格规格（模式×条数×形态）再启动（规格供规划队列画骨架）。 */
   onGenerate: (modes: NarrationMode[], k: number, promoTasks: PromoTask[]) => void;
   onReroll?: () => void;
   onToggleMode: (mode: NarrationMode) => void;
@@ -141,7 +142,7 @@ function PlanToolbar({
     lineHeight: tokens.text.meta.leading,
     color: tokens.textTertiary,
   } as const;
-  // 纯剪辑/字幕流没有旁白，目标对它不生效（只出 k 条）：总数与服务端 task_axis_of 同口径
+  // 纯剪辑/字幕流没有旁白，形态对它不生效（只出 k 条）：总数与服务端 task_axis_of 同口径
   const total = modes.reduce((sum, mode) => {
     const item = MODE_INFO.find((entry) => entry.mode === mode);
     const scoped = item?.taskScoped !== false && item?.needs.includes('copy');
@@ -150,10 +151,10 @@ function PlanToolbar({
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', marginTop: tokens.spaceLg, gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-        {/* 目标收进底栏：和「出几条」同属生成前的规格，不再和模式网格争视觉权重。
-            三个目标做成可见芯片（不是下拉）：多选看着就成立，点一下即知选了哪几个。 */}
-        <span title="只锁任务/素材范围/结尾，不锁时长" style={metaStyle}>
-          目标
+        {/* 形态收进底栏：和「出几条」同属生成前的规格，不再和模式网格争视觉权重。
+            三种形态做成可见芯片（不是下拉）：多选看着就成立，点一下即知选了哪几个。 */}
+        <span title="只锁形态/素材范围/结尾，不锁时长" style={metaStyle}>
+          形态
         </span>
         {PROMO_TASK_OPTIONS.map((item) => {
           const active = promoTasks.includes(item.value);
@@ -191,13 +192,13 @@ function PlanToolbar({
             batch.planning
             || (modes.length === SELECTABLE_MODES.length && promoTasks.length === PROMO_TASK_OPTIONS.length)
           }
-          title="勾上全部模式与三个目标"
+          title="勾上全部模式与三种形态"
           onClick={onSelectAll}
         >
           全选
         </Button>
-        <span style={{ ...metaStyle, marginLeft: tokens.spaceSm }} title="每个已选目标各出这么多条">
-          每个目标
+        <span style={{ ...metaStyle, marginLeft: tokens.spaceSm }} title="每个已选形态各出这么多条">
+          每个形态
         </span>
         <Select
           size="small"
