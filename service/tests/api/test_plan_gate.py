@@ -122,7 +122,8 @@ def test_list_plans_computes_defects_for_old_rows_without_snapshot(
     """
     project_id = str(projects_repo.create(memory_db, "旧库剧", str(tmp_path))["id"])
     # 收尾只有一句、导看动作粘在剧情后面，且这一句一口气念不完：
-    # copy_audit 必然报「导看不成句（硬）+ 单句太长（收尾零容忍）」
+    # copy_audit 必然报「导看不成句（硬）+ 单句太长（收尾零容忍）」；
+    # 收尾上限 2026-12-10 校准到 45 字（63 条已接受稿实测 12–43 字），句子要超 45 才触发长度规则
     plan = PlanData(
         mode="full_narration",
         timeline=[
@@ -133,7 +134,10 @@ def test_list_plans_computes_defects_for_old_rows_without_snapshot(
         narration_texts=[
             NarrationText(
                 id="a",
-                text="他把门摔上就走了你都不知道她这些年是怎么熬过来的现在点左下角免费观看全集",
+                text=(
+                    "他把门摔上就走了你都不知道她这些年是怎么熬过来的"
+                    "孩子发烧到三十九度他连头都没回现在点左下角免费观看全集"
+                ),
             )
         ],
     )

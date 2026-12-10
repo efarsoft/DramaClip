@@ -22,7 +22,13 @@ from dramaclip.engines.narration.prompt_rules import RULE_TEXTS as _RULES
 #: 一口气念得完的上限（字）。桌面前端不再自带一份，只渲染本模块的结论。
 #: 只用于**收尾槽**（CTA 必须一口气说完）；其余槽的长句不再判缺陷，见
 #: `_readability_findings` 的说明。
-LONG_SENTENCE_CHARS = 25
+#:
+#: 45 不是拍的：2026-12-10 对生产库 63 条已接受方案全量回放，收尾末句长度
+#: 分布 12–43 字全部被管线接受并出片（25 字常数把 35% 的已接受稿判死）。
+#: 45 = 实测上界 43 + 余量；按语速 3.4 字/秒折合 13 秒——再长的单句才是
+#: 真念不完。与「CTA 是否单独成句」是两把尺子：黏连由 `COPY_CTA_NOT_STANDALONE`
+#: 把守（同批 63 条仅 1 条命中，与生产事实一致）。
+LONG_SENTENCE_CHARS = 45
 
 #: 收尾末句允许的指令开头。与离线基线 score_packet 的 ACTION_TAIL 同表，
 #: 再加提示词里给的第二套写法（立即观看全集）——两边不许各自长出新词。
@@ -58,6 +64,17 @@ def review_plan_copy(plan: PlanData) -> list[dict[str, Any]]:
     以前前端 copyCheck.ts 里还抄了一套 25 字/CTA 词表，两边靠注释口头对齐，
     改了一边另一边就是错的尺子；现在界面只渲染这里的结论。
     """
+    lines, slots = plan_copy_inputs(plan)
+    report = review_copy(lines, slots, mode=plan.mode)
+    return report.defect_rows()
+
+
+def plan_copy_inputs(plan: PlanData) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """从 plan_data 还原 review_copy 的 (lines, slots) 入参。
+
+    单列出来给误伤夹具重冻工具用：夹具回放与写方案时的体检必须吃同一形状，
+    各自手拼槽位表迟早漂移（前端抄词表翻过车的教训同款）。
+    """
     times = {seg.narration_id: seg for seg in plan.timeline if seg.narration_id}
     slots: list[dict[str, Any]] = []
     for text in plan.narration_texts:
@@ -71,12 +88,7 @@ def review_plan_copy(plan: PlanData) -> list[dict[str, Any]]:
                 "lines": [],
             }
         )
-    report = review_copy(
-        [{"id": text.id, "text": text.text} for text in plan.narration_texts],
-        slots,
-        mode=plan.mode,
-    )
-    return report.defect_rows()
+    return [{"id": text.id, "text": text.text} for text in plan.narration_texts], slots
 
 
 def review_copy(

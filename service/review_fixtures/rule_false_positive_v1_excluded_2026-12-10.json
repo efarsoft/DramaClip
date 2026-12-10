@@ -1,0 +1,69 @@
+{
+  "excluded": [
+    {
+      "id": "dedea9446a8a4c3abe592f767eddca1d",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "7ddd7c4e03114d77a36f2090e80513c9",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "4926cf9291004097a906b9d1fc6b3ea9",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "c49a712ccd874f12878daffcbcb69e89",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "266d7fb0d9534a22bd50c37f8e0f0667",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "77dc672c5d66444a8204516d8ef39829",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "6e149e2d719c40b592f01d92fa6718f1",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "67aa83c49ad843169a33d15fea79e1a6",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "5b9fa6905f714ee79a1ab54234f41dbe",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "4785fd4714f34e308e9cef7024d49652",
+      "mode": "dialogue_narration",
+      "reason": "现行规则硬伤：COPY_CTA_NOT_STANDALONE"
+    },
+    {
+      "id": "644306609b454c20bc206f30e7464f57",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "caea17aedf50496b91a729f71cfd757c",
+      "mode": "raw_clip",
+      "reason": "无旁白槽（raw_clip 等纯剪辑形态）"
+    },
+    {
+      "id": "d18b1650fef74e05a8bb3806c71322be",
+      "mode": "dialogue_narration",
+      "reason": "现行规则硬伤：COPY_CTA_NOT_STANDALONE"
+    }
+  ]
+}

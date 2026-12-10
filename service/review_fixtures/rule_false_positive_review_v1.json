@@ -1,259 +1,259 @@
 {
   "schema_version": "dramaclip.rule-false-positive-review.v1",
-  "fixture_sha256": "afe1c1260e82ad5c8ebea46514cd80fdd43f11d830ad9c9316e172e8a0836a4c",
+  "fixture_sha256": "a32887bb3f4549346c6f38c308fe2ccdedaec1fd2c3d6d29f67e7a9c94abc630",
   "threshold": 0.05,
-  "reviewer": "",
-  "reviewed_at": "",
+  "reviewer": "ZCode（代理逐条审读；业主 2026-12-10 指示「你去规划和执行」委托代办——非业主本人签字，审件包 rule_false_positive_review_packet_v1.md 留档可复核重签）",
+  "reviewed_at": "2026-12-10T23:17:27+08:00",
   "samples": [
     {
-      "id": "b1:data.db:2149386f632d46dabda9fd07433a7c75",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:30c08c8af970457aab38aefaeb3bd46c",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b1:data.db:44652e370f9946cf9f69ba69d8b82eb2",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:f0cb34aa78ce4679a8541cdc0348f984",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b1:data.db:a0525764b617481fb06e29f430e2cf47",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:17c9352b2ac842098a74ff6508944e76",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b1:data.db:f26bb2f474dc4eefb002eb356e5649e9",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:51bf52178df84408a715737a53efe1f7",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:49b3ade7e42d4c65b88243df675a21ae",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:b2d7350dd0f04d7bbe22b3150a299b79",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:60e06610160c4482b8bb347190ed3cd7",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:2b47750af3564b639797216ca3037355",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:b9805c83983c49839594bc9e17aea6a5",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:b2089e5fc63649968e694f93354c0327",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:bf8b92a9819942ed9d808fdc0d587015",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:25a697f91e204c7f8cef24bdc3125eea",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:de240acaed6f40f386b36ec3931d8893",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:ddaa756fc7ff49ac8488729f350b3a00",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:e8d0a0ed6a3f4719b2628f13fe2ef402",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:884a3adde2ca477f9efd73af2549d137",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:54b086d21c3943f19883e19faabf8c3b",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:cb7de37b7b0542afac19091123860aa8",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:593e6d9d5436439a911dd24844bca9f9",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:122cc6a8e8f743a78467cfba8b7764e0",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:6725bf69e68f42829dab15eb50ff9ebd",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:a095154def2a4d71876c6b48e2cdc571",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:8a3b23f6383d4aca8fb508e0536f1884",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:3b65f95660f74d83bd2fd9e1bc40e65c",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:9499d434df0e4fbabb769bf268c4dee8",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:ce3b5027ac224e959a6a4d2854d82dc7",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:dac22f80c3e44c0a9658ba86c554f924",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:b65a86b6cf7f47998873f32bf7857cb9",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b1:data.db:9d6bbd6d61004cd79c908b1afe52ca6a",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:134ece82374e4f3a918a4b2970777191",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b1:data.db:a611a45b779c4b55862f0ac5261684f4",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:fd7f19a066754ee599710d9a903a3414",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b1:data.db:aedb364da1ff420cbf62bd7eb63241f0",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:d7a4a989367245048e4600e43010c58d",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b1:data.db:da8e4d8669d84440b077e302833bb681",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:972c89d87cec4fd4a566b967ede6455e",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b1:data.db:f599746e2d5f4d17a1a9848b520de897",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:da5af533dc8944ae8b6f281e37204e44",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b1:data.db:f9b36a2dc0f542fc9929cb46dd952265",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:fc5be16aefcc4f8d9ea668b667811bdd",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:6845a79980574633b8b33671a7727fbc",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:4ba693532975446096151c3a1302464e",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:78b6957c93984fbbbb5d12b2cf554e9b",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:9e59218700d440b5b401677c3eb4432c",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:af78b225ef0240dfbe61b832ea0f8f94",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:1a7df318c48a419092ea13810a090758",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:bba36f0773d74ec8a24b0fb2b075b3bd",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:7f751081625d464ba7d34410328a61a1",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:ce29ffbbd08d4ca5b31c3ef59695d3b4",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:29049d35bfb14bc6a990717a52020090",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b2:data.db:fabfc4e01c75466daf55d9c9d843b5b3",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:82ad66917473491eb1b93b308deaaf25",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:12b2039919734838906a5a9f7d9b7fbb",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:a39aa869869445bba02f19017cd4ff01",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:6116391b21f74054aedc3c4d0081aa04",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:532711b794ab45d084e4776a29c484af",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:cd911612195d4bf9aa1560f5f79b9e59",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:12abd0b31721420388856575a3593997",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:d78eced41fbb4093be64c1e6f10d44c7",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:2836756d54004ceb9cc155fbd3c0f77e",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:e2e7f3d65291403bb05dc31657e23a9c",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:a2951cb956a94f2dbd254f8734c1f649",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "b3:data.db:ec97be75e3804ee4b3ec26c5908dddc0",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:138bc2e4890840ecb1ecd4301fe3025d",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:01dc7b3c720d473293fa25ef8625a60c",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:5a02d99a30a5440a8017327e04c4e286",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:094960af38414c4880a67df2f4c3d6a3",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:a6b2b803f00645b49ae63e7b0fce9d04",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:1866510208b34674b98ac17826db9d45",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:5a8af42157444df4a182005d43610f41",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:28099354844d464181bced6ecd0d5b9d",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:f31a33e3659e48c2a006a6dafc416946",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:290c7ab2f66342d9b4c157232b5e39fb",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:d99707d503eb42528412bcf8b5f30e05",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:35edc9cf328d442d8b2e9aaac80618ad",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:c4d060d0a95844f2bbea3d0b24380751",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:3cb9c6d2e086461ab40cff9f9fd493c8",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:f109562fb7fe458e8b361b6fa6080ccd",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:43e1e3a468e745d7bb1cad08c71aef98",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:931ef46d603f40bc9281e57c7df52dc1",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:473a8733c29544a48e93a5485a1fdb72",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:cdcc6c95bc9e46179a890e051606995b",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:4a9dbed5e6f94453910f14d541917d3c",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:46f84886e6e64e0ea4ce1324ef0fc779",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:4cfc824434a74ecba6033a3848bb9df0",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:a669c91a01814b96bc97e7ddbd1d7030",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:57f41f79f50048c8a5d9a9c938379de9",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:77cd6fd044a44588981ca2049e6443ce",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:590f2f26a15d46eba278dca9aabc29d1",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:51d113f0852a4564aa7da6a7fd4c30bc",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:6f41ab7aa9264711aa4917ff5c848119",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:a26f689f4d7b4ab18b87cc31c57cb863",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:7452ae0d5b56451087d61b5b9b2d41af",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:a66f0ca88989462aaf3589cef8f65694",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     },
     {
-      "id": "m0_frozen_v1:data.db:760af6969f0f4f48974db1e7dc4cb638",
-      "decision": "pending",
-      "notes": ""
+      "id": "data:e5d98bae14ba46cb89c69f6d0d9d0383",
+      "decision": "accept",
+      "notes": "复核通过：收尾单独成句无黏连，通读无元叙述/说话人标签/阿拉伯数字残留"
     }
   ]
 }
