@@ -174,12 +174,20 @@ def local_session(monkeypatch: pytest.MonkeyPatch, tmp_path):
 
     class _FakeProc:
         returncode = None
+        pid = 4242
 
         def poll(self) -> None:
             return None
 
         def terminate(self) -> None:
             return None
+
+        def kill(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            """替身收到 terminate 即视为已退出：真 Popen 语义，收尸不该等满 grace。"""
+            return 0
 
     def fake_popen(cmd: list[str], **_kwargs: object) -> _FakeProc:
         spawned.append(list(cmd))
@@ -228,6 +236,54 @@ def test_describe_episode_boots_llama_server_before_asking(
     assert spawned[0][spawned[0].index("--port") + 1] == "45123"
     assert "http://127.0.0.1:45123/v1/chat/completions" in asked
     assert [f["shot"] for f in frames] == ["特写", "特写"]
+
+
+def test_session_binds_child_to_job_and_close_reaps(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """生死归属：拉起即挂 kill-on-close 的 Job，close 走统一收尸。
+
+    2026-12-09：三个跨天孤儿 llama-server 占掉 5.85GB 显存，本地克隆 TTS 全败。
+    这条钉住「拉起必绑、关闭必等」——只发 terminate 不算收尸。
+    """
+    bound: list[object] = []
+    stopped: list[object] = []
+
+    class _Proc:
+        returncode = None
+        pid = 77
+
+        def poll(self) -> None:
+            return None
+
+        def terminate(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    def fake_bind(proc: object) -> bool:
+        bound.append(proc)
+        return True
+
+    def fake_stop(proc: object, **_kwargs: object) -> None:
+        stopped.append(proc)
+
+    monkeypatch.setattr(runtime.subprocess, "Popen", lambda *_a, **_k: _Proc())  # type: ignore[attr-defined]
+    monkeypatch.setattr(runtime, "_free_port", lambda: 45001)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_k: _FakeResp())
+    monkeypatch.setattr(runtime.llama_device, "list_cuda_devices", lambda *_a, **_k: [])
+    monkeypatch.setattr(runtime.process_guard, "bind_to_parent", fake_bind)
+    monkeypatch.setattr(runtime.process_guard, "stop", fake_stop)
+
+    session = _session(tmp_path, requested="cpu")
+    session._ensure()
+    assert len(bound) == 1
+    session.close()
+    assert stopped == bound
 
 
 def test_describe_episode_reuses_the_live_server(

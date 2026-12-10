@@ -76,12 +76,14 @@ def test_bad_script_flags_exact_rules() -> None:
     failed = {f.rule_id for f in rep.hard_fails}
     # 预埋缺陷必须被精确点名
     assert "STRUCT_EPISODE_REQUIRED" in failed   # 缺 episode
-    assert "STRUCT_TIME_BOUNDS" in failed         # end=60 超 ep1 上界 38
+    # 业主 2026-12-09 裁决允许一段跨集：start=13 仍在 ep1 内、end=60 越过 38 → 跨集记账
+    assert "STRUCT_TIME_BOUNDS" not in failed
     assert "STRUCT_HOOK_FACT" not in failed       # D3：钩子形态是 soft，不硬拒
     assert "STRUCT_CTA_FORBIDDEN" in failed       # 点赞/关注
     assert "FUND_NO_METANARRATIVE" in failed      # 镜头
     soft = {f.rule_id for f in rep.soft_flags}
     assert "STRUCT_HOOK_FACT" in soft
+    assert "STRUCT_SEGMENT_CROSSES_EPISODE" in soft
 
 
 def test_finding_anchors_prompt_quote() -> None:
@@ -233,7 +235,11 @@ def test_metanarrative_catches_chinese_numeral_form() -> None:
 
 
 def test_time_bounds_prefers_episode_durations_over_transcript_tail() -> None:
-    """整集时长注入后，摘录尾之外的合法尾场不再硬判超界（与清洗层同一真相源）。"""
+    """整集时长注入后，摘录尾之外的合法尾场不再硬判超界（与清洗层同一真相源）。
+
+    业主 2026-12-09 裁决后，越界拆成两档：起点仍在集内 → 跨集记账（soft）；
+    起点整段漂出集外（超过集尾 5s）才硬拒。两种口径的差异现在体现在跨集项上。
+    """
     script = {
         "hook": "她背着一口锅",
         "segments": [{"episode": 1, "start": 110.0, "end": 118.0, "text": "尾场打斗，她赢了。"}],
@@ -244,8 +250,51 @@ def test_time_bounds_prefers_episode_durations_over_transcript_tail() -> None:
     new_scope = A.review_script(script, transcript, episode_durations={1: 120.0})
     by_old = {f.rule_id: f for f in old_scope.findings}
     by_new = {f.rule_id: f for f in new_scope.findings}
-    assert by_old["STRUCT_TIME_BOUNDS"].passed is False, "旧口径（摘录尾 105s）确实会误判"
-    assert by_new["STRUCT_TIME_BOUNDS"].passed is True, "整集时长口径放行合法尾场"
+    assert by_old["STRUCT_TIME_BOUNDS"].passed is True, "起点 110s 仍在集内，不硬拒"
+    assert by_new["STRUCT_TIME_BOUNDS"].passed is True
+    assert by_old["STRUCT_SEGMENT_CROSSES_EPISODE"].passed is False, "旧口径 118s 越过 105s"
+    assert by_new["STRUCT_SEGMENT_CROSSES_EPISODE"].passed is True, "整集 120s 口径内"
+
+
+def test_start_far_beyond_episode_is_hard_and_names_the_numbers() -> None:
+    """起点整段漂到集外是明显错填：硬拒，且反馈必须带段号/集号/实际值与上界。
+
+    2026-12-09 事故：反馈只给「超界片段下标：[4]」，模型三轮都不知道该改到多少。
+    """
+    script = {
+        "hook": "她背着一口锅",
+        "segments": [
+            {"episode": 1, "start": 0.0, "end": 10.0, "text": "开场她背着锅进城。"},
+            {"episode": 1, "start": 300.0, "end": 310.0, "text": "她在城门口停下。"},
+        ],
+        "cta": "",
+    }
+    rep = A.review_script(script, [], episode_durations={1: 120.0})
+    finding = next(f for f in rep.findings if f.rule_id == "STRUCT_TIME_BOUNDS")
+    assert finding.passed is False
+    assert "第 2 段" in finding.message
+    assert "300.00s" in finding.message
+    assert "120.00s" in finding.message
+    assert "120.00s" in finding.fix_hint
+
+
+def test_rounding_to_two_decimals_does_not_trip_time_bounds() -> None:
+    """时间码保留两位小数：116.936 的集尾落成 116.94，4 毫秒不得判越界。
+
+    事故现场：铺轴把 end 钳在集尾再 round(2) 上取整，判定却用 1e-6 容差 →
+    每一稿都带 STRUCT_TIME_BOUNDS，三轮全废（业主贴的「病妻」尾态）。
+    """
+    script = {
+        "hook": "她背着一口锅",
+        "segments": [
+            {"episode": 1, "start": 107.83, "end": 116.94, "text": "她抱着孩子在集尾回头。"},
+        ],
+        "cta": "",
+    }
+    rep = A.review_script(script, [], episode_durations={1: 116.936})
+    assert not rep.hard_fails, [f.message for f in rep.hard_fails]
+    finding = next(f for f in rep.findings if f.rule_id == "STRUCT_TIME_BOUNDS")
+    assert finding.passed is True
 
 
 def test_phrase_monotony_flags_three_same_head_or_tail() -> None:

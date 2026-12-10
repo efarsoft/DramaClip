@@ -10,7 +10,12 @@ from dramaclip.engines.narration import synthesis
 from dramaclip.engines.tts import cache_identity
 
 
-def test_default_local_auto_keeps_legacy_keys() -> None:
+def test_default_local_auto_keeps_legacy_preview_keys_but_narration_carries_format_rev() -> None:
+    """试听/长文工具键逐字节兼容；旁白键带落盘格式版本。
+
+    2026-12-10 换了配音落盘编码（32kbps mp3 / PCM 冒充 .mp3 → 统一 96kbps mp3）：
+    同一个句子在旧键下永远是旧音质，必须换代。试听与工具链不产成片，保持历史键。
+    """
     assert cache_identity.service_identity() == ""
     assert cache_identity.preview_key("edge", "v", "t", "auto", "") == (
         "preview-edge-" + hashlib.sha1(b"edge|v|t|auto|||").hexdigest()[:12]
@@ -19,7 +24,9 @@ def test_default_local_auto_keeps_legacy_keys() -> None:
         "tools-tts-edge-" + hashlib.sha1(b"edge|v|t|auto|||").hexdigest()[:12]
     )
     assert cache_identity.narration_cache_key("t", "edge", "v", "1.1", "") == (
-        hashlib.sha256(b"t|edge|v|1.1").hexdigest()
+        hashlib.sha256(
+            f"t|edge|v|1.1|fmt={cache_identity._AUDIO_FORMAT_REV}".encode()
+        ).hexdigest()
     )
 
 

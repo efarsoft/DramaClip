@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from dramaclip.engines.narration.models import (
     PlanData,
     TimelineSegment,
 )
+from dramaclip.engines.tts import emotion
 from tests.tts_stub import write_audio
 
 _DURATION_S = 1.25
@@ -189,3 +191,62 @@ def test_empty_plan_is_a_noop(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     )
     assert (warmed, total) == (0, 0)
     assert built == [], "空方案不该构造引擎"
+
+
+class _EmoTts:
+    """声明支持情绪的替身：记下每次收到的 text 与 emo。"""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def capabilities(self) -> Any:
+        return SimpleNamespace(supports_emotion=True)
+
+    def synthesize(self, text: str, voice: Any, out_path: Path, *, emo: str = "") -> Path:
+        self.calls.append((text, emo))
+        write_audio(out_path, text.encode("utf-8"))
+        return out_path
+
+
+def test_slot_emotion_prefers_explicit_label_over_role_guess() -> None:
+    """显式档位优先；没有就按 role 推；两者都没有就返回空串（不猜）。"""
+    explicit = NarrationText(id="a", text="x", emo="sad", role="开场钩子")
+    assert emotion.for_item(explicit) == "sad"
+    assert emotion.for_item(NarrationText(id="b", text="x", role="第2集导语")) == "urgent"
+    assert emotion.for_item(NarrationText(id="c", text="x", role="推进")) == ""
+
+
+def test_emotion_reaches_engine_only_when_declared(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """声明支持的引擎收到 emo；不声明的引擎三参调用、不因为情绪失败。"""
+    engine = _EmoTts()
+    _stub(monkeypatch, engine)
+    plan = _plan("开场一句话")
+    plan.narration_texts[0].emo = "angry"
+
+    warmed, total = pipeline.presynthesize_plan_audio(
+        plan, {"tts.engine": "edge"}, tmp_path / "tts"
+    )
+    assert (warmed, total) == (1, 1)
+    assert engine.calls == [("开场一句话", "angry")]
+
+
+def test_emotion_is_part_of_the_cache_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """同文同音色换情绪档必须换缓存条目：否则「改情绪」会被旧干音静默吞掉。"""
+    engine = _EmoTts()
+    _stub(monkeypatch, engine)
+    tts_dir = tmp_path / "tts"
+
+    plain = _plan("同一句话")
+    pipeline.presynthesize_plan_audio(plain, {"tts.engine": "edge"}, tts_dir)
+    angry = _plan("同一句话")
+    angry.narration_texts[0].emo = "angry"
+    pipeline.presynthesize_plan_audio(angry, {"tts.engine": "edge"}, tts_dir)
+
+    assert [c[1] for c in engine.calls] == ["", "angry"], "换档位要真合成一条新的"
+    # 再预热一次同情绪：命中缓存，引擎不再被调
+    pipeline.presynthesize_plan_audio(angry, {"tts.engine": "edge"}, tts_dir)
+    assert len(engine.calls) == 2

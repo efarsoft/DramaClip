@@ -38,16 +38,19 @@ def _plan(source_start: float = 1.0, source_end: float = 3.0) -> PlanData:
 def _zones_seen(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, dialogue_zones: dict[str, list[SpeechZone]]
 ) -> list[tuple[float, float]]:
-    """跑一遍 export_plan 的 Phase A 建令阶段，记录真正喂给 safe_times 的保护区。"""
+    """跑一遍 export_plan 的 Phase A 建令阶段，记录真正喂给裁点安全化的保护区。"""
     seen: list[tuple[float, float]] = []
 
-    def _capture(
-        start: float, end: float, zones: list[SpeechZone], **_kw: Any
-    ) -> tuple[float, float]:
-        seen.extend((zone.start, zone.end) for zone in zones)
-        return start, end
+    def _capture(_t: float, zones: list[SpeechZone], **_kw: Any) -> float:
+        for zone in zones:
+            pair = (zone.start, zone.end)
+            if pair not in seen:
+                seen.append(pair)
+        return 0.0
 
-    monkeypatch.setattr(encoder.jitter, "safe_times", _capture)
+    # 入点（safe_start）与出点（safe_end）现在各管一件事，两处都得打桩才看得全
+    monkeypatch.setattr(encoder.jitter, "safe_start", _capture)
+    monkeypatch.setattr(encoder.jitter, "safe_end", _capture)
     # Phase B 按 jobs 清单逐段验盘（_concat_manifest），假切割也必须落产物
     monkeypatch.setattr(
         encoder, "_run_cut", lambda args, *_a, **_k: Path(args[-1]).write_bytes(b"seg")

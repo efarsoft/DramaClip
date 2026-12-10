@@ -147,17 +147,38 @@ def script_dialogue_plan(
             settings=settings,
             past_copies=past_copies,
         )
+        episode_map = {
+            int(ep["number"]): (
+                str(ep["episode_id"]),
+                [AsrSegment.model_validate(seg) for seg in ep["segments"]],
+            )
+            for ep in episode_inputs
+        }
+        durations = {
+            int(ep["number"]): float(ep.get("duration") or 0.0) for ep in episode_inputs
+        }
+        # 镜头切点必须随 episodes 一起进编排：`build_from_script_episodes` 的剪口
+        # 精度是两级吸附（先台词边界、再外扩镜头切点），只给台词等于自断一级——
+        # 剪口落在换镜头处才读作转场，落在画面中间就是撕裂（2026-12-09 立案）。
+        scene_cuts = {
+            int(ep["number"]): [float(c) for c in ep.get("scene_cuts") or []]
+            for ep in episode_inputs
+        }
         plan = narration_pipeline.build_from_script_episodes(
-            {
-                int(ep["number"]): (
-                    str(ep["episode_id"]),
-                    [AsrSegment.model_validate(seg) for seg in ep["segments"]],
+            episode_map, durations, script, strategy, scene_cuts=scene_cuts
+        )
+        # 与剧本链对齐：原声窗（若有）仍要过台词句界吸附，窗沿不切句。
+        # 该函数只处理 audio=="original" 的段，旁白占位窗原样通过。
+        plan = plan.model_copy(
+            update={
+                "timeline": narration_modes.snap_windows_to_dialogue(
+                    plan.timeline,
+                    {
+                        episode_id: casting.EpisodeMaterial(number=number, asr=segments)
+                        for number, (episode_id, segments) in episode_map.items()
+                    },
                 )
-                for ep in episode_inputs
-            },
-            {int(ep["number"]): float(ep.get("duration") or 0.0) for ep in episode_inputs},
-            script,
-            strategy,
+            }
         )
         return _attach_defects(plan, script, episode_inputs, settings), sorted({
             str(int(ep["number"])) for ep in episode_inputs

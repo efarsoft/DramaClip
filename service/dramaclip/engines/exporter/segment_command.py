@@ -239,6 +239,8 @@ def cut_segment_args(
     fps: float = _FALLBACK_FPS,
     jitter_enabled: bool = False,
     bed_volume: str | None = None,
+    tail: tuple[str, float, float] | None = None,
+    tail_erase_windows: list[tuple[float, float]] | None = None,
 ) -> list[str]:
     """构建单段切割命令（Phase A）。
 
@@ -268,6 +270,15 @@ def cut_segment_args(
     dedup = (
         dedup_params.generate(rng) if jitter_enabled else dedup_params.neutral()
     )
+    # 跨集尾接（S5）：本段画面在本集只够 `main_end`，剩下的从尾集 `tail_start` 起取。
+    # 一段仍编成一段、旁白只有一条，声音不在集界处断——这是不拆两段共享
+    # narration_id 的全部理由（拆开会在拼缝各挂一次淡入淡出）。
+    tail_source = tail_start = tail_end = 0.0
+    main_end = end
+    if tail is not None:
+        tail_source, tail_start, tail_end = tail
+        tail_span = max(tail_end - tail_start, 0.0)
+        main_end = max(end - tail_span, start + 0.05)
     speed = dedup.speed_factor
     scaled_w = int(out_w * dedup.scale_factor) // 2 * 2
     scaled_h = int(out_h * dedup.scale_factor) // 2 * 2
@@ -279,39 +290,59 @@ def cut_segment_args(
     # 音频收尾链：成对 afade + 限幅器（限幅器必须是进 AAC 前的最后一级，见混音分支注释）
     audio_tail = ",".join([*_xfade_filters("afade", out_dur, ain, aout), _peak_ceiling_filter()])
 
-    enable_suffix, has_subtitle = _erase_enable_suffix(erase_windows, start, end)
-    band_filter: list[str] = []
-    for rect_top, rect_bottom in (erase_rects or []) if has_subtitle else []:
-        top = min(max(float(rect_top), 0.0), 1.0)
-        bottom = min(max(float(rect_bottom), 0.0), 1.0)
-        if not _usable_erase_rect((rect_top, rect_bottom)):
-            # 形状闸与调用端回退共用同一把尺（_usable_erase_rect）；剔空兜底
-            # 在调用端（_usable_erase_rects 剔完返回 None → 回退整带）。
-            continue
-        content_x = max(1, round((out_w - scaled_w) / 2))
-        content_y = max(1, round((out_h - scaled_h) / 2))
-        delogo_y = min(max(1, content_y + round(top * scaled_h)), out_h - 2)
-        delogo_h = min(max(2, round((bottom - top) * scaled_h)), out_h - delogo_y - 1)
-        delogo_w = max(2, scaled_w - 2 * content_x)
-        band_filter.append(
-            f"delogo=x={content_x}:y={delogo_y}:w={delogo_w}:h={delogo_h}{enable_suffix}"
-        )
+    enable_suffix, has_subtitle = _erase_enable_suffix(erase_windows, start, main_end)
 
-    filters = [
+    def _band(suffix: str, has: bool) -> list[str]:
+        """本段（或尾段）的擦除矩形：同一套几何，只有 `enable=` 时间窗按各自起点折。"""
+        out: list[str] = []
+        for rect_top, rect_bottom in (erase_rects or []) if has else []:
+            top = min(max(float(rect_top), 0.0), 1.0)
+            bottom = min(max(float(rect_bottom), 0.0), 1.0)
+            if not _usable_erase_rect((rect_top, rect_bottom)):
+                # 形状闸与调用端回退共用同一把尺（_usable_erase_rect）；剔空兜底
+                # 在调用端（_usable_erase_rects 剔完返回 None → 回退整带）。
+                continue
+            content_x = max(1, round((out_w - scaled_w) / 2))
+            content_y = max(1, round((out_h - scaled_h) / 2))
+            delogo_y = min(max(1, content_y + round(top * scaled_h)), out_h - 2)
+            delogo_h = min(max(2, round((bottom - top) * scaled_h)), out_h - delogo_y - 1)
+            delogo_w = max(2, scaled_w - 2 * content_x)
+            out.append(
+                f"delogo=x={content_x}:y={delogo_y}:w={delogo_w}:h={delogo_h}{suffix}"
+            )
+        return out
+
+    band_filter = _band(enable_suffix, has_subtitle)
+
+    # 像素比必须在这里钉平：`scale` 保留输入 SAR，非方形源的段会带着它编进成片
+    # ——存储尺寸对、显示比例错，播放器横向拉伸，烧进去的 ASS（PlayRes 出画尺寸）
+    # 跟着变形。且它逐段漂移（末级 scale 目标跟着微缩放取整变），Phase B 又是
+    # `-c copy`，一条片子里换几何完全静默。实测与量法见 test_pixel_geometry。
+    #
+    # 跨集尾接时几何链要在**两段各自**跑一遍（两个源各自缩放/pad/擦除），
+    # 拼完再统一上淡入淡出、字幕、标注——顺序被打散就有一半画面没擦字幕。
+    geometry = [
         f"scale={scaled_w}:{scaled_h}:force_original_aspect_ratio=decrease",
         f"pad={out_w}:{out_h}:(ow-iw)/2:(oh-ih)/2:color=black",
         # delogo 紧贴 pad：矩形在「缩放后内容 + 居中 pad」的画布坐标系里折算，
         # 计入微缩放的居中偏移（见 band_filter 注释）
-        *band_filter,
         f"eq=contrast={dedup.contrast}:brightness={dedup.brightness}",
-        # 像素比必须在这里钉平：`scale` 保留输入 SAR，非方形源的段会带着它编进成片
-        # ——存储尺寸对、显示比例错，播放器横向拉伸，烧进去的 ASS（PlayRes 出画尺寸）
-        # 跟着变形。且它逐段漂移（末级 scale 目标跟着微缩放取整变），Phase B 又是
-        # `-c copy`，一条片子里换几何完全静默。实测与量法见 test_pixel_geometry。
         "setsar=1",
         f"setpts=PTS/{speed}",
-        *_xfade_filters("fade", out_dur, vin, vout),
     ]
+    filters = [*geometry[:2], *band_filter, *geometry[2:]]
+    if tail is not None:
+        tail_enable, tail_has = _erase_enable_suffix(
+            tail_erase_windows, tail_start, tail_end
+        )
+        tail_filters = [
+            *geometry[:2],
+            *_band(tail_enable, tail_has),
+            *geometry[2:],
+        ]
+    else:
+        tail_filters = []
+    filters.extend(_xfade_filters("fade", out_dur, vin, vout))
     if ass_path:
         filters.append(
             f"ass={_escape_filter_path(ass_path)}"
@@ -333,10 +364,24 @@ def cut_segment_args(
         "-ss",
         f"{start:.3f}",
         "-to",
-        f"{end:.3f}",
+        f"{main_end:.3f}",
         "-i",
         source,
     ]
+    if tail is not None:
+        # 第二个输入：尾集的那一小段画面（尾接的起止由编排层按真实集长算好）。
+        args += ["-ss", f"{tail_start:.3f}", "-to", f"{tail_end:.3f}", "-i", tail_source]
+    tts_idx = 2 if tail is not None else 1
+    if tail is None:
+        vgraph = f"[0:v]{','.join(filters)}[v];"
+    else:
+        # 两段各自缩放/补边/擦字幕，再拼成一条连续画面；淡入淡出、字幕、标注
+        # 挂在拼完之后（挂在拼之前会只作用于前一半）。
+        vgraph = (
+            f"[0:v]{','.join(filters)}[v0];"
+            f"[1:v]{','.join(tail_filters)}[v1];"
+            "[v0][v1]concat=n=2:v=1:a=0[v];"
+        )
     if audio in ("narration", "ducked") and tts_audio:
         # 旁白/压底段：TTS 主音 + 原声压低。档位由调用方按段判好传进（`bed_level`：旁白 10%、
         # 衬底无台词 8% / 有台词 25%），没传就按角色旧口径。
@@ -350,23 +395,35 @@ def cut_segment_args(
         # 字面量的话，改了这里只有成片听得出差别，那是业主立案④「解说与原声同音量」的形状。
         bg_volume = bed_volume or _legacy_bed_volume(audio)
         args += ["-i", tts_audio]
+        bed_graph = (
+            f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg];"
+            if tail is None
+            else (
+                # 尾接：压底的原声来自两个源，先各自压低变速、再拼成一条床。
+                # 两段用同一档压底（`bed_volume` 由调用方按本段判好）——集界处换档
+                # 会在拼缝听到一次音量跳变，比「尾集该 8% 却给了 10%」明显得多。
+                f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg0];"
+                f"[1:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg1];"
+                "[bg0][bg1]concat=n=2:v=0:a=1[bg];"
+            )
+        )
         args += [
             "-filter_complex",
-            f"[0:v]{','.join(filters)}[v];"
+            vgraph
             # 两路输入都先过 `_audio_format_filter()`：amix 的格式协商在"一路 mono 一路
             # stereo"时会选 mono，把原声**下混**掉（实测数字与该选 stereo 的理由见常量注释）。
             # 两路都钉成 stereo 之后 amix 无需协商，求和保持 stereo。
-            f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg];"
+            + bed_graph
             # 侧链这一路必须**补齐到段长**再进 sidechaincompress：它按侧链结束时刻收尾，
             # 旁白比画面短时（真机 8 段实测短 0.15～0.74s）会把压底后的原声一起截断，
             # 于是整段音频比画面短、成片尾巴没声音（2026-12-09：160.3s 的片子音轨只到
             # 157.76s，累积 2.54s 空画面）。`apad` 补的是静音，侧链静音不触发压缩，
             # 听觉上等于「旁白说完后床恢复原样」——那正是想要的行为。
-            f"[1:a]{_audio_format_filter()},atempo={speed},asplit=2[tts][sc0];"
-            f"[sc0]apad=whole_dur={out_dur:.3f}[sc];"
-            f"[bg][sc]{_SIDECHAIN_COMPRESS}[bed];"
-            f"[bed][tts]amix=inputs=2:duration=first:normalize=0,"
-            f"{audio_tail}[a]",
+            + f"[{tts_idx}:a]{_audio_format_filter()},atempo={speed},asplit=2[tts][sc0];"
+            + f"[sc0]apad=whole_dur={out_dur:.3f}[sc];"
+            + f"[bg][sc]{_SIDECHAIN_COMPRESS}[bed];"
+            + "[bed][tts]amix=inputs=2:duration=first:normalize=0,"
+            + f"{audio_tail}[a]",
             "-map",
             "[v]",
             "-map",
@@ -384,20 +441,34 @@ def cut_segment_args(
         # **只挂限幅器**逐档同值（-0.87 / +0.37 / -2.31 vs -0.87 / +0.37 / -2.32），
         # 说明前置的微变速不扰动天花板。混音分支同理（amix → 限幅器 → 编码器）。
         # 顺序被 test_mix 与 test_encoder 双向钉住，翻转即红。
-        args += [
-            "-vf",
-            ",".join(filters),
-            # 格式统一挂头、限幅器收尾：`_audio_format_filter()` 放在 atempo 之前，
-            # 保证 alimiter 仍是"进 AAC 前的最后一级"（挂尾实测把段真峰从 -0.3 抬到
-            # +0.1 dBTP，见常量注释）。这一级也让 **mono 源集**的直通段落到 stereo，
-            # 布局统一不再取决于素材。
-            "-af",
-            f"{_audio_format_filter()},atempo={speed},{audio_tail}",
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
-        ]
+        if tail is None:
+            args += [
+                "-vf",
+                ",".join(filters),
+                # 格式统一挂头、限幅器收尾：`_audio_format_filter()` 放在 atempo 之前，
+                # 保证 alimiter 仍是"进 AAC 前的最后一级"（挂尾实测把段真峰从 -0.3 抬到
+                # +0.1 dBTP，见常量注释）。这一级也让 **mono 源集**的直通段落到 stereo，
+                # 布局统一不再取决于素材。
+                "-af",
+                f"{_audio_format_filter()},atempo={speed},{audio_tail}",
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+            ]
+        else:
+            # 尾接的原声段：两个源的画面与声音都各自过链，再各拼一条，最后统一限幅。
+            args += [
+                "-filter_complex",
+                vgraph
+                + f"[0:a]{_audio_format_filter()},atempo={speed}[a0];"
+                + f"[1:a]{_audio_format_filter()},atempo={speed}[a1];"
+                + f"[a0][a1]concat=n=2:v=0:a=1,{audio_tail}[a]",
+                "-map",
+                "[v]",
+                "-map",
+                "[a]",
+            ]
     args += [
         "-c:v",
         video_codec,

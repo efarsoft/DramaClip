@@ -22,7 +22,7 @@ from dramaclip.engines.narration import (
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
 from dramaclip.engines.narration.conversion import structural_defects
 from dramaclip.engines.narration.eta import EtaTracker, with_eta
-from dramaclip.engines.narration.layout import _assert_within_source
+from dramaclip.engines.narration.layout import _assert_within_source, fit_tail_windows
 from dramaclip.engines.narration.models import (
     PAUSE_BREATH_MIN_GAP_S,
     PAUSE_BREATH_S,
@@ -49,6 +49,7 @@ from dramaclip.engines.narration.transitions import apply as apply_transitions
 from dramaclip.engines.narration.tts_scheduler import SlotRunner
 from dramaclip.engines.semantic.models import HighlightSegment
 from dramaclip.engines.tts import base as tts_base
+from dramaclip.engines.tts import emotion
 from dramaclip.infra import compute_budget
 
 MODE_LABELS = {
@@ -96,9 +97,24 @@ def build_plan(
         # 原声窗台词句边界吸附全模式收口（业主 2026-10-27 策略：对话必须自然说完
         # 再转场）：装得下收进整句、撞邻窗退到句前/句后。raw_clip 系在各自 build
         # 内已吸过（幂等）；旁白占位窗由函数内跳过。
+        # 集尾避让在吸附之前：先把越出集尾的旁白占位窗前移/截尾，再谈句界——顺序反了
+        # 会让吸附把窗沿又推回集外。（S3，判据：跨集旁白窗数=0）
+        tail_report: dict[str, int] = {}
+        timeline = plan.timeline
+        if source_durations:
+            timeline, tail_report = fit_tail_windows(
+                timeline, source_durations, allow_crossing=False
+            )
+            if tail_report.get("dropped"):
+                _emit(
+                    None,
+                    f"{plan.mode} 集尾避让丢了 {tail_report['dropped']} 段旁白"
+                    "（集尾连 1s 都让不出来）",
+                    "warn",
+                )
         plan = plan.model_copy(
             update={
-                "timeline": modes.snap_windows_to_dialogue(plan.timeline, material),
+                "timeline": modes.snap_windows_to_dialogue(timeline, material),
                 "spine": spine,
                 "style_seed": style_seed.label_of(settings),
             }
@@ -145,6 +161,47 @@ _SHOT_TOL_S = 0.7
 _SHOT_JOINT_EPS_S = 0.2
 
 
+def _apply_tail_links(
+    timeline: list[TimelineSegment],
+    episode_map: dict[int, tuple[str, list[AsrSegment]]],
+    durations: dict[int, float],
+) -> None:
+    """跨集窗接上尾集：本集画面只到集尾，多出来的那段从下一集开头取（S5）。
+
+    为什么不把 end 压回集尾：压回去就是把话没说完的那半句剪掉——实测库里 80 段
+    旁白有 8 段挂到集外，全是结尾 CTA（如集长 103.3s 配 103.267→105.267），压回去
+    这 2s 的收尾话就没了。改成尾接之后，一段仍是一段：旁白一条、音频不断、画面从
+    下一集开头续上，正是短剧成片里「话不停、画面换了」的正常观感。
+    """
+    numbers = sorted(durations)
+    next_of = {n: numbers[i + 1] for i, n in enumerate(numbers[:-1])}
+    number_of = {episode_id: number for number, (episode_id, _asr) in episode_map.items()}
+    clamped = 0
+    for segment in timeline:
+        number = number_of.get(segment.episode_id)
+        duration = durations.get(number or 0, 0.0)
+        if not number or duration <= 0 or segment.end <= duration + 0.02:
+            continue
+        nxt = next_of.get(number)
+        if nxt is None or nxt not in episode_map:
+            # 最后一集（或下一集没素材）没有画面可接：压回集尾。这不是「剪掉话」的
+            # 最优解，但没有尾集时它比留一段 ended 越界、成片尾巴空画更诚实——
+            # 越界的音频会在混音里被画面长度截断，听起来是突然掐断，不是自然收尾。
+            segment.end = round(duration, 2)
+            clamped += 1
+            continue
+        segment.tail_episode_id = episode_map[nxt][0]
+        segment.tail_start = 0.0
+        segment.tail_end = round(min(segment.end - duration, durations.get(nxt, 0.0)), 3)
+    if clamped:
+        _emit(
+            None,
+            f"剧情解说有 {clamped} 段旁白挂到最后两集的集外，已压回集尾"
+            "（没有下一集画面可接）",
+            "warn",
+        )
+
+
 def build_from_script_episodes(
     episode_map: dict[int, tuple[str, list[AsrSegment]]],
     durations: dict[int, float],
@@ -185,10 +242,20 @@ def build_from_script_episodes(
     def on_shot_cut(number: int, value: float) -> bool:
         return any(abs(c - value) <= _SHOT_JOINT_EPS_S for c in cuts_by_ep.get(number, []))
 
+    def limit_of(number: int, *, tail_slack_s: float = 0.0) -> float:
+        """该集可用画面长度的硬上限；源长未知（0）时不拦截（留给回填后的守卫判）。
+
+        `tail_slack_s`：正文窗的「源长 + 5s」老口径（剧本链允许一句话跨集）。
+        """
+        duration = durations.get(number, 0.0)
+        return duration + tail_slack_s if duration > 0 else float("inf")
+
     def narration_span(
         number: int, text: str, start: float, *, narration_id: str
     ) -> TimelineSegment:
-        limit = durations.get(number, 0.0) + 5
+        # 钩子/CTA 这类追加槽的段尾夹到集尾：它们没有「本集讲到一半」的语义，
+        # 越界就是给成片排一段没有画面的旁白（S3）。
+        limit = limit_of(number)
         return TimelineSegment(
             episode_id=episode_map[number][0],
             start=round(start, 2),
@@ -214,9 +281,20 @@ def build_from_script_episodes(
     )
     cursors[first.episode] = hook_start + estimate_duration(script.hook)
 
+    # 集尾为收尾 CTA 预留（S3 的「改锚」前置）：正文段撑到集尾，CTA 就只能挂在
+    # 集外（真机库里 8/80 条越界旁白全是这种 cta-1）。预留按字数估算，不预留实测
+    # 时长——规划期没有音频，估算偏小由回填期的收口兜。
+    cta_reserve = estimate_duration(script.cta) if script.cta else 0.0
+    last_ep = script.segments[-1].episode
+
     for order, segment in enumerate(script.segments, start=1):
         ep = segment.episode
-        limit = durations.get(ep, 0.0) + 5
+        # 正文窗保留「源长 + 5s」的老口径：剧本链允许一句话跨集（0.2.7 真机裁决：
+        # 素材讲到集尾而话没说完，压回集尾会把后面几句压成零长度、成片凭空少一段）。
+        # 跨集窗由渲染层按尾段接续（S5），这里只用预留把 CTA 的位置空出来。
+        limit = limit_of(ep, tail_slack_s=5.0)
+        if cta_reserve and ep == last_ep:
+            limit = max(limit - cta_reserve, cursors.get(ep, 0.0) + 0.5)
         cursor = cursors.get(ep, 0.0)
         start_candidate = snap_to_shot(ep, snap(ep, segment.start), forward=False)
         # 近邻衔接：与上一段结尾间隔 <1s 时贴合，消除微跳跃观感（≥1s 的
@@ -249,7 +327,18 @@ def build_from_script_episodes(
             and on_shot_cut(ep, start)
         ):
             shot_aligned.add(len(timeline) - 1)
-        texts.append(NarrationText(id=body_id, text=segment.text))
+        # 情绪两路来源（emotion.for_item：显式 emo 优先，其次 role/brief）：
+        # ①模型写稿时可选标的语气档（不确定就留空）；②结构兜底——强拍段给「强拍」
+        # 角色。整篇线此前只给 text，配音时 12 段里 11 段推不出情绪、全部平读
+        # （2026-12-09 真机实测）。
+        texts.append(
+            NarrationText(
+                id=body_id,
+                text=segment.text,
+                emo=segment.emo,
+                role="强拍" if segment.highlight else "",
+            )
+        )
         if segment.highlight:
             breath_end = min(end + _HIGHLIGHT_BREATH_S, durations.get(ep, 0.0))
             if breath_end - end >= _HIGHLIGHT_BREATH_MIN_S:
@@ -266,14 +355,32 @@ def build_from_script_episodes(
         cursors[ep] = end
 
     if script.cta != "":
-        last_ep = script.segments[-1].episode
         cta_id = f"n{len(script.segments) + 1}"
         timeline.append(
             narration_span(
                 last_ep, script.cta, cursors.get(last_ep, 0.0), narration_id=cta_id
             )
         )
-        texts.append(NarrationText(id=cta_id, text=script.cta))
+        texts.append(NarrationText(id=cta_id, text=script.cta, role="收尾引导"))
+
+    # 最后一道集尾避让：只收「追加槽挂到集外」这类没有画面可压的窗；正文窗跨集
+    # 按老口径放行（allow_crossing=True），由渲染层拆两段接。
+    known_durations = {
+        episode_map[number][0]: duration
+        for number, duration in durations.items()
+        if duration > 0
+    }
+    timeline, tail_report = fit_tail_windows(
+        timeline, known_durations, allow_crossing=True
+    )
+    if tail_report.get("dropped"):
+        _emit(
+            None,
+            f"剧情解说集尾避让丢了 {tail_report['dropped']} 段旁白"
+            "（最后几秒连 1s 都让不出来）",
+            "warn",
+        )
+    _apply_tail_links(timeline, episode_map, durations)
 
     return apply_transitions(
         PlanData(
@@ -351,11 +458,21 @@ def _rewrite_and_resynth(
             _emit(log, f"旁白 {slot} 收短稿含元叙述字眼，弃用重写结果", "warn")
             continue
         item = items.get(slot)
-        voice = (item.voice if item is not None else "") or pool.voice_for(settings)
-        if item is not None and item.voice and not pool.accepts_voice(item.voice):
-            voice = pool.voice_for(settings)
+        voice = (
+            pool.voice_for_item(item, settings)
+            if item is not None
+            else pool.voice_for(settings)
+        )
         try:
-            audio_path = pool.synthesize_item(slot, new_text, voice, speed, work_dir, cache_dir)
+            audio_path = pool.synthesize_item(
+                slot,
+                new_text,
+                voice,
+                speed,
+                work_dir,
+                cache_dir,
+                emo=emotion.for_item(item),
+            )
             new_dur = tts_base.audio_duration_s(audio_path)
         except Exception as exc:  # noqa: BLE001 - 重合成失败不致命：该段回退弃段路径
             stats["resynth_fail"] += 1
@@ -428,11 +545,17 @@ def presynthesize_plan_audio(
             break
         if pause_when is not None and pause_when():
             break
-        voice = item.voice or pool.voice_for(settings)
-        if item.voice and not pool.accepts_voice(item.voice):
-            voice = pool.voice_for(settings)
+        voice = pool.voice_for_item(item, settings)
         try:
-            pool.synthesize_item(item.id, item.text, voice, speed, work_dir, cache_dir)
+            pool.synthesize_item(
+                item.id,
+                item.text,
+                voice,
+                speed,
+                work_dir,
+                cache_dir,
+                emo=emotion.for_item(item),
+            )
         except Exception as exc:  # noqa: BLE001 - 预热失败只留痕：导出时会真合成并按原语义上报
             _emit(
                 log,
@@ -496,12 +619,16 @@ def _synth_one_item(
     双人/独白槽位硬编码的是 Edge 音色名，引擎切到克隆系后名字不再是文件，
     必须回退引擎默认音色（voice_for），否则克隆引擎拿名字当路径报错。
     """
-    voice = item.voice or slot_pool.voice_for(settings)
-    if item.voice and not slot_pool.accepts_voice(item.voice):
-        voice = slot_pool.voice_for(settings)
+    voice = slot_pool.voice_for_item(item, settings)
     try:
         audio_path = slot_pool.synthesize_item(
-            item.id, item.text, voice, speed, work_dir, cache_dir
+            item.id,
+            item.text,
+            voice,
+            speed,
+            work_dir,
+            cache_dir,
+            emo=emotion.for_item(item),
         )
         duration = tts_base.audio_duration_s(audio_path)
     except Exception as exc:  # noqa: BLE001 - 任何配音失败都是方案失败，原因要原样带出
@@ -661,6 +788,14 @@ def synthesize_narration_texts(
     # 音色按引擎独立成键；兼容升级前仅存全局 tts.voice 的旧库。
     # auto 链下每段可能落在不同引擎上，段级 voice 缺省时逐引擎取键。
     speed = str(settings.get("tts.speed", "") or "")
+    if pool.voice_pairs_unconfigured(plan.narration_texts, settings):
+        # 一个人配两个角色听着就是自己跟自己对话：不拦片，但必须让人看得见
+        _emit(
+            log,
+            "双人对谈的两个角色还没分别配参考音（tts.voice.indextts2.a / .b），"
+            "这一稿两人同色；在引擎页各传一段参考音频就能分开",
+            "warn",
+        )
     cache_dir = work_dir / "cache"
     voiced, compute_reports = _voice_all_items(
         plan,

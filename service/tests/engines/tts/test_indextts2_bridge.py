@@ -56,6 +56,73 @@ class _FakeProc:
     def terminate(self) -> None:
         self.terminated = True
 
+    def kill(self) -> None:
+        self.terminated = True
+
+
+class _CrashOnceProc(_FakeProc):
+    """首请求后进程退出：write 成功，但 readline 立刻 EOF。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dead = False
+
+    def handle(self, job: dict[str, Any]) -> None:
+        self.jobs.append(job)
+        self.dead = True
+
+    def readline(self) -> str:
+        if self.dead:
+            return ""
+        return super().readline()
+
+    def poll(self) -> int | None:
+        return 1 if self.dead or self.terminated else None
+
+
+class _BlockingCrashProc(_FakeProc):
+    """首个合成应答阻塞，测试放行后模拟进程崩溃 EOF。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.dead = False
+
+    def handle(self, job: dict[str, Any]) -> None:
+        self.jobs.append(job)
+
+    def readline(self) -> str:
+        if self.dead:
+            return ""
+        if self.jobs and not self.entered.is_set():
+            self.entered.set()
+            self.release.wait(timeout=5)
+            self.dead = True
+            return ""
+        return super().readline()
+
+    def poll(self) -> int | None:
+        return 1 if self.dead or self.terminated else None
+
+
+class _BrokenStdin(io.TextIOBase):
+    def write(self, _line: str) -> int:
+        raise BrokenPipeError("worker pipe closed")
+
+    def flush(self) -> None: ...
+
+
+class _BrokenPipeProc(_FakeProc):
+    """进程已死但句柄还在：当前实现会在 stdin.write 抛裸 BrokenPipeError。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stdin = _BrokenStdin()
+
+    def poll(self) -> int | None:
+        return None
+
 
 @pytest.fixture
 def bridge(monkeypatch: pytest.MonkeyPatch) -> _FakeProc:
@@ -112,6 +179,83 @@ def test_failure_reply_raises_with_worker_error(
 
     with pytest.raises(RuntimeError, match="boom"):
         IndexTts2Engine(tmp_path)._synth_one("x", "r.wav", tmp_path / "x.wav")
+
+
+def test_crashed_worker_is_rebuilt_and_request_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crashed = _CrashOnceProc()
+    fresh = _FakeProc()
+    procs = iter([crashed, fresh])
+    monkeypatch.setattr(mod, "runtime_ready", lambda: True)
+    monkeypatch.setattr(mod, "_ensure_slot_worker", lambda *args, **kwargs: next(procs))
+    monkeypatch.setattr(mod._BRIDGE, "_proc", crashed)
+    monkeypatch.setattr(mod._BRIDGE, "_hello", {crashed: {"ready": True, "device": "cpu"}})
+
+    IndexTts2Engine(tmp_path)._synth_one("x", "r.wav", tmp_path / "x.wav")
+
+    assert len(crashed.jobs) == 1
+    assert len(fresh.jobs) == 1, "进程崩溃后当前请求应重建 worker 重试，而不是只留给下一段"
+
+
+def test_broken_pipe_is_rebuilt_and_request_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = _BrokenPipeProc()
+    fresh = _FakeProc()
+    procs = iter([broken, fresh])
+    monkeypatch.setattr(mod, "runtime_ready", lambda: True)
+    monkeypatch.setattr(mod, "_ensure_slot_worker", lambda *args, **kwargs: next(procs))
+    monkeypatch.setattr(mod._BRIDGE, "_proc", broken)
+    monkeypatch.setattr(mod._BRIDGE, "_hello", {broken: {"ready": True, "device": "cpu"}})
+
+    IndexTts2Engine(tmp_path)._synth_one("x", "r.wav", tmp_path / "x.wav")
+
+    assert len(fresh.jobs) == 1, "broken pipe 应转为 worker 传输故障并重建重试"
+
+
+def test_concurrent_waiters_rebuild_after_peer_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crashed = _BlockingCrashProc()
+    fresh = _FakeProc()
+    lock = threading.Lock()
+    calls = 0
+    second_ensure = threading.Event()
+
+    def ensure(*args: Any, **kwargs: Any) -> _FakeProc:
+        nonlocal calls
+        with lock:
+            calls += 1
+            current = calls
+        if current == 2:
+            second_ensure.set()
+        return crashed if current <= 2 else fresh
+
+    monkeypatch.setattr(mod, "runtime_ready", lambda: True)
+    monkeypatch.setattr(mod, "_ensure_slot_worker", ensure)
+    monkeypatch.setattr(mod._BRIDGE, "_proc", crashed)
+    monkeypatch.setattr(mod._BRIDGE, "_hello", {crashed: {"ready": True, "device": "cpu"}})
+    errors: list[BaseException] = []
+
+    def run(index: int) -> None:
+        try:
+            IndexTts2Engine(tmp_path)._synth_one(f"t{index}", "r.wav", tmp_path / f"o{index}.wav")
+        except BaseException as exc:  # noqa: BLE001 - 线程内异常统一断言
+            errors.append(exc)
+
+    first = threading.Thread(target=run, args=(0,))
+    second = threading.Thread(target=run, args=(1,))
+    first.start()
+    assert crashed.entered.wait(timeout=2), "首个请求未进入合成应答"
+    second.start()
+    assert second_ensure.wait(timeout=2), "第二个导出未拿到旧 worker 句柄"
+    crashed.release.set()
+    first.join(timeout=10)
+    second.join(timeout=10)
+
+    assert errors == []
+    assert len(fresh.jobs) == 2, "旧 worker 崩溃后两个当前请求都应重建重试，不该级联失败"
 
 
 def test_shutdown_worker_terminates_and_is_idempotent(

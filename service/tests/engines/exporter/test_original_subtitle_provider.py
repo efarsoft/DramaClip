@@ -30,9 +30,13 @@ def _run(
     *,
     tts: dict[int, str] | None = None,
     burner: Any = None,
+    jitter_enabled: bool = False,
 ) -> list[tuple[int, list[str]]]:
     """跑 Phase A 建令 + 假切割，返回 [(段序, ffmpeg args)]。"""
-    monkeypatch.setattr(encoder.jitter, "safe_times", lambda s, e, _z, **_k: (s + 0.5, e - 0.25))
+    # 裁点安全化拆成两件事（2026-12-10）：入点 safe_start 只在开关打开时动，
+    # 出点 safe_end 对原声段恒动——测试桩两处都打，靠 jitter_enabled 决定谁真被问。
+    monkeypatch.setattr(encoder.jitter, "safe_start", lambda t, _z, **_k: t + 0.5)
+    monkeypatch.setattr(encoder.jitter, "safe_end", lambda t, _z, **_k: t - 0.25)
     monkeypatch.setattr(
         encoder, "_concat", lambda _files, target, **_kw: Path(target).write_bytes(b"film")
     )
@@ -56,6 +60,7 @@ def _run(
         subtitle_burner=burner,
         original_subtitle_provider=provider,
         tts_audio_by_segment=tts,
+        jitter_enabled=jitter_enabled,
     )
     return sorted(calls, key=lambda item: item[0])
 
@@ -63,7 +68,7 @@ def _run(
 def test_provider_receives_the_jittered_cut_window(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """provider 拿到的是 safe_times 之后的真实窗口，不是时间轴声明值。
+    """provider 拿到的是 safe_start/safe_end 之后的真实窗口，不是时间轴声明值。
 
     词级裁剪按窗口重定基：拿声明值的话，抖动挪过切点的段字幕会整体错位。
     """
@@ -77,7 +82,7 @@ def test_provider_receives_the_jittered_cut_window(
         seen.append((index, win_start, win_end))
         return None
 
-    _run(monkeypatch, tmp_path, plan, provider)
+    _run(monkeypatch, tmp_path, plan, provider, jitter_enabled=True)
     assert seen == [(0, pytest.approx(1.5), pytest.approx(2.75))]
 
 

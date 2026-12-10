@@ -26,6 +26,11 @@ _BRIDGE_ID_RE = re.compile(r"^cross-\d+$")
 # 剪口落在换镜头处=画面不撕裂。只吸附起点（终点本来就锚在场景边界或集尾）。
 _SCENE_SNAP_TOL_S = 0.5
 
+# 集尾避让（S3）：旁白占位窗不许越出集尾。越出时先**整体前移**（改锚，画面换几秒
+# 但话还是这句），前移不得压到同集上一条旁白（两条旁白叠着念=两轨抢耳）；
+# 挪不出这么多空间才截尾。1.0s 是「还听得清半句」的下限，更短不如不给。
+_TAIL_MIN_KEEP_S = 1.0
+
 
 def _snap_start(
     start: float,
@@ -561,3 +566,97 @@ def _assert_within_source(
             f"{end:.2f}s，源集时长只有 {limit:.2f}s（超出 {end - limit:.2f}s）"
             f" —— {stuck}，这条方案判失败而不是把旁白截掉"
         )
+
+
+def fit_tail_windows(
+    timeline: list[Any],
+    source_durations: dict[str, float],
+    *,
+    min_keep_s: float = _TAIL_MIN_KEEP_S,
+    allow_crossing: bool = True,
+) -> tuple[list[Any], dict[str, int]]:
+    """旁白占位窗不越集尾：先整体前移（改锚），让不出空间才截尾（S3）。
+
+    **为什么在编排期就要收**：回填期的收口只服务「已经配了音」的段，而方案一生成
+    就带着越界的占位窗——真机库里 80 条旁白段有 8 条越集尾，全是落在集尾之后的
+    `cta-1`（集 103.3s，CTA 窗 103.267→105.267）。这段在成片里没有画面可压，出片
+    要么卡帧要么直接判死；等到回填才发现，前面已经白跑一轮 TTS。
+
+    **为什么先挪不先截**：截尾等于少念半句话（信息损失），挪窗只是换几秒画面。
+    旁白压在别的画面上本来就是常态，所以前移的边界不是「上一条原声窗的尾巴」，
+    而是**上一条旁白窗的尾巴**——两条旁白叠着念是两轨抢耳，原声上压旁白是正常混音。
+
+    只动 `audio in ("narration", "ducked")` 的段：原声窗的窗口就是它要说的那句台词，
+    挪了就对不上口型；它们越界是素材问题，交给回填后的守卫如实判死。
+
+    `allow_crossing`（默认 True＝不改既有行为）：**起点还在集内、且还剩 ≥`min_keep_s`
+    画面**的越界窗照旧放行——0.2.7 已经允一段跨集（画面停尾帧、配音说完），那条
+    修的是「话没说完就被压成零长度」的真机 bug，不能为了整齐把它退回去。规则类
+    模式传 False：它们的占位窗是「场景窗 + 追加槽」，越界没有任何生产语义。
+
+    返回 `(timeline, report)`，`report` 里 `shifted`/`clamped`/`dropped` 供上报；
+    丢弃的段不进时间轴（否则成片会按占位窗渲染一段没有配音的画面）。
+    """
+    report = {"shifted": 0, "clamped": 0, "dropped": 0}
+    by_episode: dict[str, list[int]] = {}
+    for index, segment in enumerate(timeline):
+        by_episode.setdefault(str(segment.episode_id), []).append(index)
+
+    dropped: set[int] = set()
+    for episode_id, indexes in by_episode.items():
+        limit = source_durations.get(episode_id, 0.0)
+        if limit <= 0:
+            continue  # 没有源长＝无从谈集尾，留给回填后的守卫判
+        floor = 0.0
+        prev_narration: Any | None = None  # 同集「上一条旁白窗」：集尾让位时由它出空间
+        for index in sorted(indexes, key=lambda i: float(timeline[i].start)):
+            segment = timeline[index]
+            span = float(segment.end) - float(segment.start)
+            narration = segment.audio in ("narration", "ducked")
+            if float(segment.end) <= limit + _SOURCE_FIT_TOL_S:
+                if narration:
+                    floor = max(floor, float(segment.end))
+                    prev_narration = segment
+                continue
+            if not narration:
+                continue
+            if allow_crossing and limit - float(segment.start) >= min_keep_s:
+                # 起点在集内、画面还剩得住：跨集由渲染层（S5）拆两段接，别在这里压回集尾
+                floor = max(floor, float(segment.end))
+                prev_narration = segment
+                continue
+            room = limit - floor  # 从 floor（上一条旁白尾）到集尾还剩多少
+            if room < min_keep_s:
+                # 集尾让位：上一条旁白把自己的尾巴收回来（默认 intro 末场景撑到集尾，
+                # CTA 就没地方挂）。收的是「窗口」不是「话」——它的文案随后按窗口写；
+                # 收完还得留得住 min_keep，留不住才认输。
+                if (
+                    prev_narration is not None
+                    and float(prev_narration.end) > limit - span
+                    and limit - span - float(prev_narration.start) >= min_keep_s
+                ):
+                    prev_narration.end = round(limit - span, 2)
+                    floor = prev_narration.end
+                    segment.start = round(limit - span, 2)
+                    segment.end = round(limit, 2)
+                    prev_narration = segment
+                    report["shifted"] += 1
+                    continue
+                dropped.add(index)
+                report["dropped"] += 1
+                continue
+            if room >= span:
+                segment.start = round(limit - span, 2)
+                segment.end = round(limit, 2)
+                report["shifted"] += 1
+            else:
+                # 完整窗放不下：用尽 floor→集尾这截，让上层定向收短文案
+                segment.start = round(floor, 2)
+                segment.end = round(limit, 2)
+                report["clamped"] += 1
+            floor = segment.end
+            prev_narration = segment
+
+    if not dropped:
+        return timeline, report
+    return [seg for i, seg in enumerate(timeline) if i not in dropped], report

@@ -417,7 +417,7 @@ def _promo_tasks_of(params: dict[str, Any]) -> list[str]:
     if invalid:
         raise RpcDomainError(
             _ERR_TASK_UNSUPPORTED,
-            f"叙事任务暂未支持: {', '.join(invalid)}"
+            f"交付物形态暂未支持: {', '.join(invalid)}"
             f"（只支持 {'/'.join(promo_task_rules.TASK_IDS)}）",
         )
     # 去重但保留用户点击顺序：方案列表按目标顺序排，页面不用再排一次

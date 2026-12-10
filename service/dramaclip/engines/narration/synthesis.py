@@ -15,6 +15,7 @@ import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from dramaclip.engines.narration import modes
 from dramaclip.engines.narration.models import PlanData
@@ -73,9 +74,10 @@ def _content_addressed_audio(
     engine: str,
     speed: str = "",
     identity: str = "",
+    emo: str = "",
 ) -> Path:
-    """音频文件名内容寻址：影响成品的输入 (text, voice, engine, speed, 身份) 全部进哈希。"""
-    digest = narration_audio_digest(text, voice, engine, speed, identity)
+    """音频文件名内容寻址：影响成品的输入 (text, voice, engine, speed, 身份, 情绪) 全部进哈希。"""
+    digest = narration_audio_digest(text, voice, engine, speed, identity, emo)
     return work_dir / f"{slot_id}-{digest}.mp3"
 
 
@@ -95,22 +97,35 @@ def _cues_sidecar(audio_path: Path) -> Path:
     return audio_path.with_name(audio_path.stem + ".cues.json")
 
 
-def _cache_key(text: str, engine_name: str, voice: str, speed: str, identity: str = "") -> str:
+def _cache_key(
+    text: str,
+    engine_name: str,
+    voice: str,
+    speed: str,
+    identity: str = "",
+    emo: str = "",
+) -> str:
     """key = sha256(text|engine|voice|speed[|identity])。
 
     identity 是统一 TTS 缓存身份模块生成的不可逆摘要：换账号/轮换密钥/换模型/
     换兼容端点/换显式设备都会进入新命名空间。默认本地 auto 为空，键与历史逐字节
     一致；敏感配置只进哈希前驱，不进文件名或日志。
     """
-    return narration_cache_key(text, engine_name, voice, speed, identity)
+    return narration_cache_key(text, engine_name, voice, speed, identity, emo)
 
 
 def _cache_entry_for(
-    cache_dir: Path, text: str, engine_name: str, voice: str, speed: str, identity: str = ""
+    cache_dir: Path,
+    text: str,
+    engine_name: str,
+    voice: str,
+    speed: str,
+    identity: str = "",
+    emo: str = "",
 ) -> Path | None:
     """命中返回缓存文件路径，未命中返回 None。任何探测异常都当未命中。"""
     try:
-        key = _cache_key(text, engine_name, voice, speed, identity)
+        key = _cache_key(text, engine_name, voice, speed, identity, emo)
         for candidate in cache_dir.glob(f"{key}.*"):
             # <key>.cues.json 也落在这个通配里：它是词界边车不是音频，命中它会把
             # JSON 当配音拷走（Windows 目录按字母序，.cues.json 还排在 .mp3 前面）
@@ -175,6 +190,7 @@ def _refresh_cues(
     final_path: Path,
     cache_dir: Path,
     identity: str = "",
+    emo: str = "",
 ) -> bool:
     """旧配音补词界：同文同音色重合成一次，只取它的 .cues.json，音频原件不动。
 
@@ -187,7 +203,7 @@ def _refresh_cues(
     global _cue_refresh_after
     staging = final_path.with_name(f"{final_path.stem}.{uuid.uuid4().hex}{final_path.suffix}")
     try:
-        produced = engine.synthesize(text, voice, staging)
+        produced = _engine_synthesize(engine, text, voice, staging, emo)
     except Exception as exc:  # noqa: BLE001 - 补词界是增益，失败不挡出片
         _cue_refresh_after = time.monotonic() + _CUE_REFRESH_COOLDOWN_S
         logger.warning("旧配音补词界失败，保留原音频（字幕按字数比例计时）: %s", exc)
@@ -196,7 +212,7 @@ def _refresh_cues(
     try:
         try:
             _adopt_cues(cues, produced, final_path)
-            key = _cache_key(text, engine_name, voice, speed, identity)
+            key = _cache_key(text, engine_name, voice, speed, identity, emo)
             if _usable(cache_dir / f"{key}{final_path.suffix}"):
                 shutil.copyfile(_cues_sidecar(final_path), cache_dir / f"{key}.cues.json")
         except OSError as exc:
@@ -212,13 +228,19 @@ def _refresh_cues(
 
 
 def _store_in_cache(
-    source: Path, cache_dir: Path, text: str, engine_name: str, voice: str, speed: str,
+    source: Path,
+    cache_dir: Path,
+    text: str,
+    engine_name: str,
+    voice: str,
+    speed: str,
     identity: str = "",
+    emo: str = "",
 ) -> None:
     """合成成功后写入缓存条目；失败静默放弃（缓存是加速层，不是正确性层）。"""
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
-        key = _cache_key(text, engine_name, voice, speed, identity)
+        key = _cache_key(text, engine_name, voice, speed, identity, emo)
         shutil.copyfile(source, cache_dir / f"{key}{source.suffix}")
         cues = _cues_sidecar(source)
         if cues.is_file():
@@ -253,6 +275,14 @@ def _evict_cache(cache_dir: Path, max_bytes: int) -> None:
 # ---- B1 引擎解析：显式不回退，auto 才回退且留痕 ---------------------------
 # auto 链首是 edge：与历史默认 settings.get("tts.engine", "edge") 行为一致。
 _AUTO_CHAIN = ("edge", "kokoro", "indextts2")
+
+# 双人槽位（modes_p2 的 A/B）硬编码的 Edge 音色名 → 角色档。克隆引擎下按角色档
+# 读 `tts.voice.<引擎>.a` / `.b` 的第二条参考音：一个人的音色配两个角色，观众听到
+# 的是「自己跟自己对话」，那是模式设计上就废掉了，不是音质问题。
+_DUAL_SLOT_BY_EDGE_VOICE = {
+    "zh-CN-YunxiNeural": "a",
+    "zh-CN-XiaoyiNeural": "b",
+}
 
 LogFn = Callable[[str, str], None]
 
@@ -291,6 +321,20 @@ def _warn_stage_directions(item_id: str, text: str, log: LogFn | None) -> None:
         _emit(log, f"旁白 {item_id} 疑似舞台指令 {hits}——TTS 可能照念，建议改写为叙述", "warn")
 
 
+def _engine_synthesize(
+    engine: tts_base.TtsEngine, text: str, voice: str, out_path: Path, emo: str
+) -> Path:
+    """带情绪的引擎调用：只有引擎自己声明 supports_emotion 才传 `emo`。
+
+    不声明的引擎照原样调——给它塞未知关键字是 TypeError，而「情绪传不进去」
+    不该让整段配音失败（情绪是增强，不是义务）。
+    """
+    if emo:
+        report = engine.capabilities() if hasattr(engine, "capabilities") else None
+        if report is not None and getattr(report, "supports_emotion", False):
+            return engine.synthesize(text, voice, out_path, emo=emo)
+    return engine.synthesize(text, voice, out_path)
+
 def _synthesize_into(
     engine: tts_base.TtsEngine,
     engine_name: str,
@@ -300,6 +344,7 @@ def _synthesize_into(
     final_path: Path,
     cache_dir: Path,
     identity: str = "",
+    emo: str = "",
 ) -> bool:
     """缓存优先 + 暂存落位：命中即复用，未命中先写临时名、成功后原子搬进最终路径。
 
@@ -319,14 +364,14 @@ def _synthesize_into(
         return _needs_cues(engine_name, final_path) and _refresh_cues(
             engine, engine_name, text, voice, speed, final_path, cache_dir, identity
         )
-    cache_entry = _cache_entry_for(cache_dir, text, engine_name, voice, speed, identity)
+    cache_entry = _cache_entry_for(cache_dir, text, engine_name, voice, speed, identity, emo)
     if cache_entry is not None:
         tmp = final_path.with_name(f"{final_path.stem}.{uuid.uuid4().hex}{final_path.suffix}")
         try:
             shutil.copyfile(cache_entry, tmp)
             os.replace(tmp, final_path)
-            cache_cues = (
-                cache_dir / f"{_cache_key(text, engine_name, voice, speed, identity)}.cues.json"
+            cache_cues = cache_dir / (
+                f"{_cache_key(text, engine_name, voice, speed, identity, emo)}.cues.json"
             )
             if cache_cues.is_file():
                 shutil.copyfile(cache_cues, _cues_sidecar(final_path))
@@ -343,8 +388,10 @@ def _synthesize_into(
         # 以引擎返回的路径为准：云端引擎按 out_path 的扩展名决定落盘格式，
         # 要 .mp3 它就在旁边写一个 .wav 并返回那条——只认 staging 会让每段
         # 配音都在缓存/落位那一步扑空（出片必败）。
-        produced = engine.synthesize(text, voice, staging)
-        _store_in_cache(produced, cache_dir, text, engine_name, voice, speed, identity)
+        produced = _engine_synthesize(engine, text, voice, staging, emo)
+        _store_in_cache(
+            produced, cache_dir, text, engine_name, voice, speed, identity, emo
+        )
         os.replace(produced, final_path)
         produced_cues = _cues_sidecar(produced)
         if produced_cues.is_file():
@@ -562,6 +609,51 @@ class _EnginePool:
         """音色按引擎独立成键；兼容升级前仅存全局 tts.voice 的旧库。"""
         return settings.get(f"tts.voice.{self._setting}") or settings.get("tts.voice") or ""
 
+    def voice_for_item(self, item: Any, settings: dict[str, str]) -> str:
+        """一段该用哪个音色：段级优先，克隆系再按「角色档」找第二条参考音。
+
+        S6 最小集：双人对谈/内心独白的 A、B 两个角色在克隆引擎下各自读
+        `tts.voice.<引擎>.a` / `.b`（真存在的参考音频）。没配就静默回落到主参考音
+        ——**同一个人配两个人**听感上是错，但比整段合成失败好；这条回落会在
+        `voice_pairs_unconfigured()` 里记一次，出片日志能看见。
+        """
+        voice = str(getattr(item, "voice", "") or "")
+        if self._requested == "indextts2":
+            slot = _DUAL_SLOT_BY_EDGE_VOICE.get(voice)
+            if slot:
+                configured = (settings.get(f"tts.voice.{self._setting}.{slot}") or "").strip()
+                if configured and Path(configured).is_file():
+                    return configured
+                return self.voice_for(settings)
+            if voice and Path(voice).is_file():
+                return voice
+            return self.voice_for(settings)
+        if voice and self.accepts_voice(voice):
+            return voice
+        return self.voice_for(settings)
+
+    def voice_pairs_unconfigured(
+        self, items: list[Any], settings: dict[str, str]
+    ) -> bool:
+        """双人槽位要用两个音色、但克隆引擎只配了一个参考音时返回 True（供留痕）。"""
+        if self._requested != "indextts2":
+            return False
+        used = {
+            _DUAL_SLOT_BY_EDGE_VOICE.get(str(getattr(item, "voice", "") or ""))
+            for item in items
+        }
+        used.discard(None)
+        if len(used) < 2:
+            return False
+        configured = {
+            slot
+            for slot in used
+            if Path(
+                (settings.get(f"tts.voice.{self._setting}.{slot}") or "").strip()
+            ).is_file()
+        }
+        return len(configured) < 2
+
     def accepts_voice(self, voice: str) -> bool:
         """段级音色对请求引擎是否有意义；克隆系引擎要求真实存在的音频文件。
 
@@ -584,6 +676,7 @@ class _EnginePool:
         cache_dir: Path,
         *,
         normalize_level: bool = True,
+        emo: str = "",
     ) -> Path:
         """合成一段，返回落位后的音频路径；全链失败抛 RuntimeError（逐因带出）。
 
@@ -613,11 +706,19 @@ class _EnginePool:
                 engine = self._bind_slot(engine)
                 self._instances[name] = engine
             target = _content_addressed_audio(
-                work_dir, item_id, speech_text, voice, name, speed, self._identity
+                work_dir, item_id, speech_text, voice, name, speed, self._identity, emo
             )
             try:
                 synthesized = _synthesize_into(
-                    engine, name, speech_text, voice, speed, target, cache_dir, self._identity
+                    engine,
+                    name,
+                    speech_text,
+                    voice,
+                    speed,
+                    target,
+                    cache_dir,
+                    self._identity,
+                    emo,
                 )
             except Exception as exc:
                 if self._explicit:

@@ -111,6 +111,15 @@ def _declared_inputs(
     )
     if bed != legacy_bed:
         inputs["bed_volume"] = bed
+    # 尾接的源与窗口进签名：换了尾集或挪了尾窗，旧段必须重渲（画面从那一段取）。
+    if segment.tail_episode_id and segment.tail_end is not None:
+        tail_source = config.episode_paths.get(segment.tail_episode_id)
+        inputs["tail"] = {
+            "episode_id": segment.tail_episode_id,
+            "source": _file_identity(tail_source) if tail_source else None,
+            "start": segment.tail_start,
+            "end": segment.tail_end,
+        }
     return inputs
 
 
@@ -168,7 +177,32 @@ def _fresh_job(
     bed: str,
 ) -> SegmentJob:
     vin, vout, ain, aout = fades
-    safe_start, safe_end = jitter.safe_times(segment.start, segment.end, zones, rng=rng)
+    # 跨集尾接（S5）：本段画面在本集只够到这个点，剩下从尾集取。尾集路径同样要先验
+    # 存在，缺文件就在建令阶段报出来，别等 ffmpeg 跑到一半才发现接不上。
+    tail_window: tuple[str, float, float] | None = None
+    if segment.tail_episode_id and segment.tail_end is not None:
+        tail_source = config.episode_paths.get(segment.tail_episode_id)
+        if tail_source is None or not Path(tail_source).is_file():
+            raise EpisodeSourceMissing(
+                f"第 {segment.tail_episode_id} 集源文件缺失（跨集尾接）"
+            )
+        tail_window = (tail_source, segment.tail_start, segment.tail_end)
+    # 裁点安全化分两件事，不能捆在一起判（2026-12-10 真机对账）：
+    #   入点：`safe_start` 会把入点**前移**（静音间隙里随机抖 0.08–0.30s，或命中保护区
+    #     时整段退到保护区起点、最多 1.0s）。它只为「同一素材别在同一帧入画」服务，
+    #     所以严格受 `export.dedup_jitter` 管——开关关着却照抖，S0 十九段逐段多 0.25s、
+    #     成片比时间轴长 4.68s（2.9%），每段头还重复上一段结尾的画面。
+    #   出点：`safe_end` 只在**原声段**保留（出点落进台词保护区就顺延到字尾之后；
+    #     不吞字尾是听感问题，与查重无关）。旁白/压混段的窗长由 TTS 音频长度定，
+    #     出点一动，旁白与画面就错位、尾巴还要补静音，一律按计划出点切。
+    #   尾接段两个都不动：尾接要把「本集取到哪儿」从 end 里减出来——被扰动过的 end
+    #     会让集界落在台词中间，画面接缝处缺半句。
+    safe_start, safe_end = segment.start, segment.end
+    if tail_window is None:
+        if config.jitter_enabled:
+            safe_start = jitter.safe_start(segment.start, zones, rng=rng)
+        if segment.audio == "original":
+            safe_end = jitter.safe_end(segment.end, zones, rng=rng)
     if segment.audio in ("narration", "ducked") and not tts_audio:
         raise ValueError(f"第 {index + 1} 段旁白音频缺失，不能用原声顶替")
     burner_duration = max(safe_end - safe_start, 0.1)
@@ -212,6 +246,12 @@ def _fresh_job(
         erase_windows=(config.subtitle_erase_windows or {}).get(segment.episode_id),
         ai_label_vf=None if config.label_spec is None else config.label_spec.vf,
         drama_name_vf=None if config.drama_spec is None else config.drama_spec.vf,
+        tail=tail_window,
+        tail_erase_windows=(
+            None
+            if tail_window is None
+            else (config.subtitle_erase_windows or {}).get(tail_window[0])
+        ),
     )
     return SegmentJob(
         index=index,

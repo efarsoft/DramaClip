@@ -24,7 +24,7 @@ from pathlib import Path
 
 from dramaclip.engines.tts import reference_qc
 from dramaclip.engines.tts.base import EngineCaps
-from dramaclip.engines.tts.local_bridge import WorkerBridge, concat_wav
+from dramaclip.engines.tts.local_bridge import WorkerBridge, concat_wav, finalize_audio
 from dramaclip.engines.tts.text_split import split_long_text
 from dramaclip.infra import compute, runtime_copy
 from dramaclip.infra.paths import resolve_data_dir
@@ -208,23 +208,30 @@ class CosyVoiceEngine:
                 "；".join(quality.reasons),
             )
         chunks, dropped = split_long_text(text, max_chars=_CLONE_MAX_CHARS)
-        if len(chunks) <= 1:
-            self._synth_one(text, str(Path(voice).resolve()), out_path)
-            return out_path
-        parts_dir = out_path.parent / f".{out_path.stem}.parts"
-        parts_dir.mkdir(parents=True, exist_ok=True)
+        # 与 indextts2 同一条收口：生成落 WAV，交付格式由 `finalize_audio` 定
+        # （分块拼接直接写 `.mp3` 名的是 PCM，扩展名骗人且与短句不同码率）。
+        render = out_path.with_name(f".{out_path.stem}.render.wav")
         try:
-            ref = str(Path(voice).resolve())
-            parts: list[Path] = []
-            for index, chunk in enumerate(chunks):
-                part = parts_dir / f"part-{index:04d}.wav"
-                self._synth_one(chunk, ref, part)
-                parts.append(part)
-            concat_wav(parts, out_path)
+            if len(chunks) <= 1:
+                self._synth_one(text, str(Path(voice).resolve()), render)
+            else:
+                parts_dir = out_path.parent / f".{out_path.stem}.parts"
+                parts_dir.mkdir(parents=True, exist_ok=True)
+                try:
+                    ref = str(Path(voice).resolve())
+                    parts: list[Path] = []
+                    for index, chunk in enumerate(chunks):
+                        part = parts_dir / f"part-{index:04d}.wav"
+                        self._synth_one(chunk, ref, part)
+                        parts.append(part)
+                    concat_wav(parts, render)
+                finally:
+                    for part in parts_dir.glob("*"):
+                        part.unlink(missing_ok=True)
+                    parts_dir.rmdir()
+            finalize_audio(render, out_path)
         finally:
-            for part in parts_dir.glob("*"):
-                part.unlink(missing_ok=True)
-            parts_dir.rmdir()
+            render.unlink(missing_ok=True)
         if dropped:
             logging.getLogger(__name__).info(
                 "cosyvoice 长文本切分丢弃 %d 个空块（%d 块合成）", dropped, len(chunks)

@@ -115,3 +115,50 @@ def test_invalid_pause_tag_fails_before_synthesis(tmp_path: Path) -> None:
 
 def test_factory_returns_transparent_pause_wrapper() -> None:
     assert isinstance(factory.create("edge"), PauseTagEngine)
+
+
+class _EmoEngine(_WavEngine):
+    """声明支持情绪的内层引擎：收 emo / duration_factor 并记下来。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.extra: list[dict[str, object]] = []
+
+    def synthesize(
+        self,
+        text: str,
+        voice: str,
+        out_path: Path,
+        *,
+        emo: str = "",
+        duration_factor: float | None = None,
+    ) -> Path:
+        self.extra.append({"emo": emo, "duration_factor": duration_factor})
+        return super().synthesize(text, voice, out_path)
+
+
+def test_emotion_and_duration_are_forwarded_to_the_inner_engine(tmp_path: Path) -> None:
+    """代理站在工厂出口：它吞掉 emo，上层声明的「带情绪念」就永远不生效。"""
+    inner = _EmoEngine()
+    out = tmp_path / "emo.wav"
+    PauseTagEngine(inner).synthesize(
+        "她推开门", "voice", out, emo="angry", duration_factor=0.9
+    )
+    assert inner.extra == [{"emo": "angry", "duration_factor": 0.9}]
+
+
+def test_unknown_extra_is_dropped_not_raised(tmp_path: Path) -> None:
+    """内层不收这些参数时按原三参调用——给它塞未知关键字就是一场 TypeError。"""
+    inner = _WavEngine()
+    out = tmp_path / "plain.wav"
+    PauseTagEngine(inner).synthesize("普通文案", "voice", out, emo="angry")
+    assert out.is_file()
+    assert inner.calls == ["普通文案"]
+
+
+def test_extra_survives_pause_splitting(tmp_path: Path) -> None:
+    """带停顿标签时情绪要跟着每个分块走：情绪边界是句子，不是停顿。"""
+    inner = _EmoEngine()
+    out = tmp_path / "paused-emo.wav"
+    PauseTagEngine(inner).synthesize("甲[pause: 0.2s]乙", "voice", out, emo="sad")
+    assert [row["emo"] for row in inner.extra] == ["sad", "sad"]

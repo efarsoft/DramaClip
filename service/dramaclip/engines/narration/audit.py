@@ -296,26 +296,63 @@ def _episode_jump_finding(segs: list[dict[str, Any]]) -> Finding:
 def _script_time_findings(
     segs: list[dict[str, Any]], ep_bounds: dict[int, float]
 ) -> list[Finding]:
-    """结构组二：时间上界 + 同集递增互不重叠。"""
-    bound_viol, overlap_viol = [], []
+    """结构组二：起点必须落在本集内；end 越过集尾＝跨集，记账不拦。
+
+    业主 2026-12-09 裁决「允许一段跨集」。此前 start/end 都按集上界硬判，而铺轴
+    已把 end 钳在集尾、再 ``round(2)`` 上取整（116.936 → 116.94），4 毫秒的显示
+    误差让每一稿都被判「超界」，三轮全废在同一处。现在：
+
+    - start 越过集上界才是硬伤：连起点都不在集内，画面无从对齐；
+    - end 越过集尾按跨集记账（soft），渲染期按集裁窗；
+    - 时间码保留两位小数，容差取两个百分位，吃掉 round 误差。
+    """
+    _eps = 0.02
+    _cross_tol = 5.0  # 与渲染铺轴同口径（pipeline 的 limit = 集长 + 5s）
+    start_viol: list[tuple[int, int, float, float]] = []
+    crosses: list[tuple[int, int, float, float]] = []
+    overlap_viol = []
     last_end_per_ep: dict[int, float] = {}
     for i, s in enumerate(segs):
         ep = int(s.get("episode", 1))
         start, end = float(s.get("start", 0)), float(s.get("end", 0))
         ub = ep_bounds.get(ep)
-        if ub is not None and end > ub + 1e-6:
-            bound_viol.append(i)
+        crossing = ub is not None and end > ub + _eps
+        if ub is not None and start > ub + _cross_tol:
+            # 起点整段漂到集外是明显错填；集尾 5 秒内的溢出算跨集，不硬拒
+            start_viol.append((i, ep, start, ub))
+        elif crossing:
+            crosses.append((i, ep, end, ub))
         prev = last_end_per_ep.get(ep)
-        if prev is not None and start < prev - 1e-6:
+        if not crossing and prev is not None and start < prev - 1e-6:
+            # 跨集溢出段的起点被钉在集尾、彼此会重叠，那是素材耗尽后的排列，
+            # 渲染期由 pipeline 的 cursor 重排，不算「时间轴倒序」缺陷
             overlap_viol.append(i)
         last_end_per_ep[ep] = max(prev if prev is not None else 0.0, end)
     return [
         Finding(
             "STRUCT_TIME_BOUNDS", "structure", "hard",
-            not bound_viol,
-            "start/end 均未超过所在集上界" if not bound_viol else f"超界片段下标：{bound_viol}",
-            location="segments" if bound_viol else "",
+            not start_viol,
+            "每段起点都落在所在集内" if not start_viol else "；".join(
+                f"第 {i + 1} 段 start={st:.2f}s 超出第 {ep} 集整集时长 {ub:.2f}s"
+                for i, ep, st, ub in start_viol
+            ),
+            location=",".join(f"segments[{i}]" for i, *_ in start_viol),
             prompt_quote=_RULES["time_within_transcript"],
+            fix_hint="" if not start_viol else "；".join(
+                f"第 {i + 1} 段把 start 压到 {ub:.2f}s 以内，或改写成不落在第 {ep} 集的画面"
+                for i, ep, _st, ub in start_viol
+            ),
+        ),
+        Finding(
+            "STRUCT_SEGMENT_CROSSES_EPISODE", "structure", "soft",
+            not crosses,
+            "没有跨集段" if not crosses else "；".join(
+                f"第 {i + 1} 段 end={en:.2f}s 越过第 {ep} 集 {ub:.2f}s"
+                for i, ep, en, ub in crosses
+            ),
+            location=",".join(f"segments[{i}]" for i, *_ in crosses),
+            prompt_quote=_RULES["time_within_transcript"],
+            needs_human=bool(crosses),
         ),
         Finding(
             "STRUCT_NON_OVERLAP", "structure", "hard",

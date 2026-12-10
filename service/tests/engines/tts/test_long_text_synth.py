@@ -200,9 +200,12 @@ def test_indextts2_long_text_uses_clone_budget_and_returns_one_wav(
 ) -> None:
     ref = tmp_path / "ref.wav"
     ref.write_bytes(b"riff")
-    text = "克隆解说词。" * 100  # 600 字符 → 克隆预算 120 → 5 块
-    chunks, _ = split_long_text(text, max_chars=_CLONE_MAX)
-    assert len(chunks) == 5 and all(len(c) <= _CLONE_MAX for c in chunks)
+    text = "克隆解说词。" * 100  # 600 字符，必须按克隆预算切多块（具体块数随预算变）
+    chunks, _ = split_long_text(
+        text, max_chars=_CLONE_MAX, target_chars=indextts2_mod._CLONE_TARGET_CHARS
+    )
+    assert len(chunks) > 1 and all(len(c) <= _CLONE_MAX for c in chunks)
+    assert "".join(chunks) == text
     out = tmp_path / "n0.wav"
 
     result = IndexTts2Engine(tmp_path).synthesize(text, str(ref), out)
@@ -215,9 +218,29 @@ def test_indextts2_long_text_uses_clone_budget_and_returns_one_wav(
         assert wav.getnframes() == sum(len(c) * 10 for c in chunks), "帧拼接无丢块"
 
 
+def test_indextts2_90_char_failure_text_is_split_below_watchdog_budget(
+    tmp_path: Path, fake_worker: _FakeProc
+) -> None:
+    ref = tmp_path / "ref.wav"
+    ref.write_bytes(b"riff")
+    text = (
+        "我仰着头看你，眼泪顺着眼角往耳朵里淌，后背贴着的地板凉得发麻。"
+        "这些年我辞了工作带宝贝，一顿饭、一夜觉，全归我一个人扛。"
+        "忍到这天我才算懂，我一直在替一个不打算接手的人，把日子硬撑圆。"
+    )
+    out = tmp_path / "mono-3.wav"
+
+    IndexTts2Engine(tmp_path).synthesize(text, str(ref), out)
+
+    assert len(fake_worker.jobs) >= 2, "90 字不能一块送（单块时长远超预算）"
+    assert all(len(job["text"]) <= _CLONE_MAX for job in fake_worker.jobs)
+    assert out.is_file()
+
+
 def test_indextts2_short_text_single_job_to_out_path(
     tmp_path: Path, fake_worker: _FakeProc
 ) -> None:
+
     ref = tmp_path / "ref.wav"
     ref.write_bytes(b"riff")
     out = tmp_path / "n0.wav"
@@ -225,7 +248,8 @@ def test_indextts2_short_text_single_job_to_out_path(
     IndexTts2Engine(tmp_path).synthesize("短句。", str(ref), out)
 
     assert len(fake_worker.jobs) == 1
-    assert fake_worker.jobs[0]["out"] == str(out), "单块直接写目标路径（旧路径）"
+    # 单块也不再直接写目标路径：生成固定落临时 WAV，交付格式由 finalize_audio 收口
+    assert fake_worker.jobs[0]["out"] == str(tmp_path / ".n0.render.wav")
     assert out.is_file()
 
 
@@ -313,3 +337,40 @@ def test_edge_writes_cue_sidecar_with_word_times(
     cues = json.loads(_cues_path(out).read_text(encoding="utf-8"))
     assert [c["text"] for c in cues] == ["你", "好", "再", "见"]
     assert cues[0]["start"] == 0.0 and cues[1]["start"] == 0.5
+
+
+# ------------------------------------------------ 情绪与定长：桥必须原样转发
+
+def test_emotion_vector_and_duration_are_forwarded(
+    tmp_path: Path, fake_worker: _FakeProc
+) -> None:
+    """语义情绪进 job：angry 落在八维第二维，强度 0.8；定长原样带过去。
+
+    这是「接进来了才算数」的判据——引擎声明的 supports_emotion=True 必须能在
+    线上 job 里看见对应键，否则又是一张空头能力卡。
+    """
+    ref = tmp_path / "ref.wav"
+    ref.write_bytes(b"riff")
+    out = tmp_path / "n0.wav"
+
+    IndexTts2Engine(tmp_path).synthesize(
+        "她推开门，屋里没人。", str(ref), out, emo="angry", duration_factor=0.9
+    )
+
+    job = fake_worker.jobs[0]
+    assert job["emo_vector"] == [0.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert job["emo_alpha"] == 1.0, "强度已在向量里算过，不能再被 alpha 二次缩放"
+    assert job["duration_factor"] == 0.9
+
+
+def test_no_emotion_keeps_job_shape_of_the_old_protocol(
+    tmp_path: Path, fake_worker: _FakeProc
+) -> None:
+    """不传情绪/定长时 job 只有四个老键：老协议行为不变，不凭空塞默认值。"""
+    ref = tmp_path / "ref.wav"
+    ref.write_bytes(b"riff")
+    out = tmp_path / "n0.wav"
+
+    IndexTts2Engine(tmp_path).synthesize("短句。", str(ref), out)
+
+    assert set(fake_worker.jobs[0]) == {"id", "text", "voice", "out"}

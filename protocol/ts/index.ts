@@ -431,7 +431,8 @@ export interface TimelineSegment {
   readonly subtitle_text?: string | null;
 }
 
-/** 一剧三版的叙事任务：拉新 / 追更 / 留存；不携带秒数目标。 */
+/** 一剧三版的交付物形态：投流切片 / 结尾钩子片 / 二创回顾；不携带秒数目标。
+ *  id 是存量数据键（pull_new/follow_next/retain），语义以 promo_task.LABELS 为准。 */
 export type PromoTask = 'pull_new' | 'follow_next' | 'retain';
 
 /** 人物关系边：谁和谁、什么关系、谁欠谁（选题期定，文案层只读）。 */
@@ -480,7 +481,7 @@ export interface PlanData {
   readonly style_seed?: string;
   /** 选题期定型的叙事脊柱；旧库行/零文案模式可能缺省。 */
   readonly spine?: PlanStorySpine | null;
-  /** 一剧三版的叙事任务；空串/缺省 = 旧库行/未指定。 */
+  /** 一剧三版的交付物形态；空串/缺省 = 旧库行/未指定。 */
   readonly promo_task?: PromoTask | '';
   /** 本次方案配音各引擎的算力回执（只记真实推理过的引擎）。 */
   readonly compute?: readonly ComputeReport[];

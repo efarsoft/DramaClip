@@ -13,22 +13,34 @@ import subprocess
 import threading
 from pathlib import Path
 
-from dramaclip.engines.tts import reference_qc
+from dramaclip.engines.tts import emotion, reference_qc
 from dramaclip.engines.tts.base import EngineCaps
-from dramaclip.engines.tts.local_bridge import WorkerBridge, concat_wav
+from dramaclip.engines.tts.local_bridge import (
+    WorkerBridge,
+    WorkerTransportError,
+    concat_wav,
+    finalize_audio,
+)
 from dramaclip.engines.tts.text_split import split_long_text
 from dramaclip.infra import compute, compute_budget, runtime_copy
+from dramaclip.infra.model_manager import worker_bridge
 from dramaclip.infra.paths import resolve_data_dir
 
 _WORKER_SRC = Path(__file__).parents[1] / "workers" / "indextts_worker.py"
 _LAUNCH_TIMEOUT_S = 600.0  # 首次加载全模型：CPU 实测 ~25s，留足余量
-_SYNTH_TIMEOUT_S = 900.0  # CPU 档单段可达 2~3 分钟（RTF≈14.5）
+_SYNTH_TIMEOUT_S = 1200.0  # 单块上限跟 48 字块走：48 字 ≈ 12s 音频，低显存 RTF 60.8 实测 ≈ 730s
+_WORKER_RETRY_ATTEMPTS = 2  # EOF/broken pipe/看门狗后重建当前请求一次，不无限重试
 
-#: 克隆场景的单块字符预算。worker 协议只透传 {id,text,voice,out,lang}，传不了预算
-#: （隔离 venv 实测 infer 签名有 max_text_tokens_per_segment=120，但桥不转发），
-#: 只能在 split 层收紧：参考音频越长 + 文本越长，flow-matching/s2mel 的显存占用
-#: 越大，超长单段在 4GB 卡上会崩——120 字符对齐 worker 上游自己的默认分段预算。
-_CLONE_MAX_CHARS = 120
+#: 克隆场景的单块字符预算。worker 协议只透传 {id,text,voice,out,lang}，传不了预算，
+#: 只能在 split 层收紧。2026-12-09 用现存文案对账：101 段旁白的中位段长 62 字，
+#: 32 字预算会把 85% 的段切成两块以上；预算上调后多数段能少切几刀，拼接点与
+#: 重试粒度同步减少。上限受单块推理时长约束——48 字 ≈ 12s 音频，低显存 RTF 60.8
+#: 实测下 ≈ 730s，所以 _SYNTH_TIMEOUT_S 取 1200s 留出余量（业主 2026-12-09 定 48）。
+_CLONE_MAX_CHARS = 48
+#: 装箱软目标：文案纪律是「一句 15–25 字」，装箱到 24 左右就断，不为少一块把
+#: 两三个子句粘成一大块（业主 2026-12-09 给的正解：引导语 / 引语 / 动作 /
+#: 条件 各自成块）。硬上限仍是 _CLONE_MAX_CHARS。
+_CLONE_TARGET_CHARS = 24
 
 #: worker 落盘采样率（量自隔离 venv 内 infer_v2_5.py：sampling_rate = 22050）。
 _SAMPLE_RATE = 22050
@@ -308,11 +320,10 @@ class IndexTts2Engine:
         return EngineCaps(
             sample_rate=_SAMPLE_RATE,
             supports_cloning=True,  # 零样本克隆：voice=参考音频路径，桥已接通
-            # 库本身支持情绪（infer 签名 emo_text/emo_vector，实测），但 worker 桥
-            # 协议不转发情绪参数——按「接进来了才算数」的口径声明 False，不冒充。
-            supports_emotion=False,
-            # 同理：infer 有 duration_factor，但桥不转发 → 当前接入形态无变速控制。
-            speed_control="none",
+            # 情绪与定长都已接通：桥的 `extra` 进 job，worker 按「键存在即生效」
+            # 转给 2.5 的 infer（emo_vector / duration_factor）。
+            supports_emotion=True,
+            speed_control="native",
             available=available,
             reason=reason,
         )
@@ -370,7 +381,22 @@ class IndexTts2Engine:
             reason=str(hello.get("reason") or ""),
         )
 
-    def synthesize(self, text: str, voice: str, out_path: Path) -> Path:
+    def synthesize(
+        self,
+        text: str,
+        voice: str,
+        out_path: Path,
+        *,
+        emo: str = "",
+        duration_factor: float | None = None,
+    ) -> Path:
+        """合成到 out_path。
+
+        `emo` 是语义档（见 `engines/tts/emotion.py`），不是模型参数；翻成八维向量
+        在 `_synth_one` 里做一次，长文本分块时每块都带同一份情绪——切块的边界是
+        句子，不是情绪的边界。
+        `duration_factor` 只给「按窗口合成」用：>1 放慢、<1 加快，2.5 的 infer 直收。
+        """
         # 只有「venv 根本不存在」是硬失败。导入探针失败不算：它跑在独立进程里，
         # 会被 worker 的模型加载抢 CPU/IO（17:54 六并发全超时，六个模式一起判死，
         # 环境是好的）。真正要跑的是 worker，探针无权否决它——失败由 worker
@@ -407,40 +433,86 @@ class IndexTts2Engine:
                 "；".join(quality.reasons),
             )
         # B7 长文本：克隆预算收紧切块（见 _CLONE_MAX_CHARS 注释），逐块送 worker，
-        # wav 帧拼接落 out_path 单文件——对调用方透明（契约见 base.TtsEngine）。
-        # 拼接后实测时长由下游 audio_duration_s 读最终 wav 天然取得；批次二 hook
+        # wav 帧拼接落单文件——对调用方透明（契约见 base.TtsEngine）。
+        # 拼接后实测时长由下游 audio_duration_s 读最终音频天然取得；批次二 hook
         # 槽位的 atempo 决策用的就是那个实测值，无需在这里做任何补偿。
         # 中文数字归一化不在这一层做：worker 上游 infer(text_normalization=True)
         # 自己归一化（实测默认值），这里再转一遍就是双重转换。
-        chunks, dropped = split_long_text(text, max_chars=_CLONE_MAX_CHARS)
-        if len(chunks) <= 1:
-            self._synth_one(text, str(Path(voice).resolve()), out_path)
-            return out_path
-        parts_dir = out_path.parent / f".{out_path.stem}.parts"
-        parts_dir.mkdir(parents=True, exist_ok=True)
+        chunks, dropped = split_long_text(
+            text, max_chars=_CLONE_MAX_CHARS, target_chars=_CLONE_TARGET_CHARS
+        )
+        # 生成一律落到 WAV，交付格式由 `finalize_audio` 一次收口：worker 的 `infer`
+        # 见 `.mp3` 就自己编 32kbps，分块拼接那条又会把 PCM 直接写进 `.mp3`
+        # （扩展名骗人 + 同片两种音质），两路都必须绕开它的既定行为。
+        render = out_path.with_name(f".{out_path.stem}.render.wav")
         try:
-            ref = str(Path(voice).resolve())
-            parts: list[Path] = []
-            for index, chunk in enumerate(chunks):
-                part = parts_dir / f"part-{index:04d}.wav"
-                self._synth_one(chunk, ref, part)
-                parts.append(part)
-            concat_wav(parts, out_path)
+            if len(chunks) <= 1:
+                self._synth_one(text, str(Path(voice).resolve()), render, emo=emo,
+                                duration_factor=duration_factor)
+            else:
+                parts_dir = out_path.parent / f".{out_path.stem}.parts"
+                parts_dir.mkdir(parents=True, exist_ok=True)
+                try:
+                    ref = str(Path(voice).resolve())
+                    parts: list[Path] = []
+                    for index, chunk in enumerate(chunks):
+                        part = parts_dir / f"part-{index:04d}.wav"
+                        self._synth_one(chunk, ref, part, emo=emo,
+                                        duration_factor=duration_factor)
+                        parts.append(part)
+                    concat_wav(parts, render)
+                finally:
+                    for part in parts_dir.glob("*"):
+                        part.unlink(missing_ok=True)
+                    parts_dir.rmdir()
+            finalize_audio(render, out_path)
         finally:
-            for part in parts_dir.glob("*"):
-                part.unlink(missing_ok=True)
-            parts_dir.rmdir()
+            render.unlink(missing_ok=True)
         if dropped:
             logging.getLogger(__name__).info(
                 "indextts2 长文本切分丢弃 %d 个空块（%d 块合成）", dropped, len(chunks)
             )
         return out_path
 
-    def _synth_one(self, text: str, ref: str, out_path: Path) -> None:
+    def _synth_one(
+        self,
+        text: str,
+        ref: str,
+        out_path: Path,
+        *,
+        emo: str = "",
+        duration_factor: float | None = None,
+    ) -> None:
         """送一个 job 给 worker 并等应答（协议见文件头注释）。
 
         IO 锁/看门狗/握手记账在 local_bridge 单源—— cosyvoice 同引，一次挂死
         不再能把任一引擎的合成链锁死。
         """
-        proc = _ensure_slot_worker(self._model_dir, self._device, self._slot)
-        _bridge_for(self._slot).synth_one(proc, text, ref, out_path)
+        bridge = _bridge_for(self._slot)
+        extra: dict[str, object] = {}
+        vector = emotion.to_vector(emo)
+        if any(vector):
+            extra["emo_vector"] = vector
+            extra["emo_alpha"] = 1.0  # 向量已按强度算好，不要再被 alpha 二次缩放
+        if duration_factor is not None:
+            extra["duration_factor"] = round(max(0.5, min(2.0, float(duration_factor))), 4)
+        errors: list[RuntimeError] = []
+        for attempt in range(_WORKER_RETRY_ATTEMPTS):
+            proc = _ensure_slot_worker(self._model_dir, self._device, self._slot)
+            try:
+                bridge.synth_one(proc, text, ref, out_path, extra=extra or None)
+                return
+            except (worker_bridge.WorkerWatchdogTimeout, WorkerTransportError) as exc:
+                errors.append(exc)
+                bridge.discard(proc)
+                if attempt + 1 < _WORKER_RETRY_ATTEMPTS:
+                    logging.getLogger(__name__).warning(
+                        "IndexTTS worker 传输故障，重建重试 %d/%d：%s",
+                        attempt + 1,
+                        _WORKER_RETRY_ATTEMPTS,
+                        exc,
+                    )
+        detail = "；".join(str(error) for error in errors)
+        raise RuntimeError(
+            f"IndexTTS worker 重建重试后仍失败（{_WORKER_RETRY_ATTEMPTS} 次）：{detail}"
+        ) from errors[-1]

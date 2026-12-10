@@ -1571,7 +1571,7 @@ def test_plan_variants_rejects_unknown_promo_task(
 ) -> None:
     project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
-    with pytest.raises(AssertionError, match="叙事任务暂未支持"):
+    with pytest.raises(AssertionError, match="交付物形态暂未支持"):
         harness.rpc(
             "narration.plan_variants",
             {
@@ -1615,7 +1615,7 @@ def test_plan_variants_persists_promo_task_without_duration(
     assert data.get("promo_task") == "retain"
 
     users = [user for _system, user in calls]
-    assert any("【本片叙事任务·留存】" in user for user in users), "任务未进选题/成稿 prompt"
+    assert any("【本片形态·二创回顾】" in user for user in users), "形态未进选题/成稿 prompt"
     assert all("60 秒" not in user and "3–5 分钟" not in user for user in users), (
         "叙事任务不得夹带时长档：时长让位故事"
     )
@@ -1627,7 +1627,7 @@ def test_plan_variants_multi_task_yields_one_batch_per_task(
     sample_video: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """目标多选：拉新+留存 各出 1 条，同批落库，每条方案只带自己的目标。"""
+    """形态多选：投流切片+二创回顾 各出 1 条，同批落库，每条方案只带自己的形态。"""
     project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
     harness.context.settings.update(_LLM_SETTINGS)
@@ -1655,8 +1655,8 @@ def test_plan_variants_multi_task_yields_one_batch_per_task(
     assert tasks == ["pull_new", "retain"], f"每个目标各出一条且按点击顺序：{tasks}"
 
     users = [user for _system, user in calls]
-    assert any("【本片叙事任务·拉新】" in user for user in users)
-    assert any("【本片叙事任务·留存】" in user for user in users)
+    assert any("【本片形态·投流切片】" in user for user in users)
+    assert any("【本片形态·二创回顾】" in user for user in users)
 
 
 def test_plan_variants_rejects_unknown_task_in_list(
@@ -1666,7 +1666,7 @@ def test_plan_variants_rejects_unknown_task_in_list(
 ) -> None:
     project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
-    with pytest.raises(AssertionError, match="叙事任务暂未支持"):
+    with pytest.raises(AssertionError, match="交付物形态暂未支持"):
         harness.rpc(
             "narration.plan_variants",
             {

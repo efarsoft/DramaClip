@@ -24,7 +24,17 @@ from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis.runtime import AnalysisRuntime
 from dramaclip.engines.tts.engines import indextts2
 from dramaclip.flows import resume as resume_flow
-from dramaclip.infra import config, device_profile, gpu, jobs, metrics, paths, secrets
+from dramaclip.infra import (
+    config,
+    device_profile,
+    gpu,
+    jobs,
+    llama_device,
+    metrics,
+    paths,
+    process_guard,
+    secrets,
+)
 from dramaclip.infra import logging as logging_setup
 from dramaclip.infra.model_manager import cuda_runtime, registry
 from dramaclip.infra.single_flight import SingleFlight
@@ -296,6 +306,11 @@ class _Bootstrap:
 def _bootstrap_runtime(data_dir: Path, conn: sqlite3.Connection) -> _Bootstrap:
     """启动恢复与运行时装配；顺序与日志保持原 run() 语义。"""
     cuda_runtime.inject_dll_dirs(data_dir)
+    # 上次会话的视觉轨子进程若还活着，先收走再干活：孤儿会一直占着显存，等视觉轨
+    # 或本地克隆 TTS 真要用卡时才暴露，代价是一条渲染白跑十几分钟（2026-12-09）。
+    reaped = process_guard.reap_orphans(llama_device.server_exe(data_dir))
+    if reaped:
+        print(f"[startup] 清扫上次会话残留的视觉轨进程：{reaped} 个")
     settings = config.load(conn)
     # 启用中云端配置重镜像到 settings，避免引擎中心与出片读取两本账。
     from dramaclip.api.engine_configs import remirror_enabled

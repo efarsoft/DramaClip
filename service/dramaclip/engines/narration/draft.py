@@ -39,6 +39,7 @@ from typing import Any
 from dramaclip.engines.narration import synthesis
 from dramaclip.engines.narration.models import NarrationText, PlanData
 from dramaclip.engines.tts import base as tts_base
+from dramaclip.engines.tts import emotion
 
 LogFn = Callable[[str, str], None]
 BuildPool = Callable[[str], Any]
@@ -98,6 +99,7 @@ def _synth_one(
             work_dir,
             cache_dir,
             normalize_level=False,
+            emo=emotion.for_item(item),
         )
         duration = tts_base.audio_duration_s(audio_path)
     except Exception as exc:  # noqa: BLE001 - 单段失败不拦整条草稿

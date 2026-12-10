@@ -134,7 +134,14 @@ def main() -> int:
             continue
         try:
             job = json.loads(line)
-            tts.infer(job["voice"], job["text"], job["out"], lang=job.get("lang", "zh"))
+            # 可选参数按「键存在即生效」转发：情绪向量 / 情绪强度 / 定长因子。
+            # 不传就不进 kwargs——2.5 的 infer 默认 emo_vector=None、
+            # duration_factor=1.0，缺省行为与老协议完全一致。
+            kwargs: dict[str, object] = {"lang": job.get("lang", "zh")}
+            for key in ("emo_vector", "emo_alpha", "emo_text", "duration_factor"):
+                if key in job:
+                    kwargs[key] = job[key]
+            tts.infer(job["voice"], job["text"], job["out"], **kwargs)  # type: ignore[arg-type]
             reply = {"id": job["id"], "ok": True}
         except Exception as exc:  # noqa: BLE001 - 逐段失败只回错误，进程不死（后续段继续）
             reply = {"id": job.get("id", "?"), "ok": False, "error": f"{type(exc).__name__}: {exc}"}

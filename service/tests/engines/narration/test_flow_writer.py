@@ -504,6 +504,34 @@ def test_highlight_flag_carried_into_script(tmp_path: Path) -> None:
     assert [seg.highlight for seg in script.segments] == [True, False, True, False]
 
 
+def test_emo_flag_carried_into_script_and_garbage_dropped(tmp_path: Path) -> None:
+    """语气档透传：合法档进 ScriptSegment.emo，不认识的词静默丢弃（等于平读）。
+    2026-12-09 实测：整篇线 12 段里 11 段推不出情绪、全部平读——标语气是正文
+    唯一的情绪来源，但「拿不准就不写」必须是真话，不能让一个野词改音色。"""
+    payload = json.dumps(
+        {
+            "hook": {"quote": "", "text": "开场。"},
+            "segments": [
+                {"quote": "她把丈夫的药倒进了老鼠洞", "text": "一。", "emo": "afraid"},
+                {"quote": "", "text": "二。", "emo": "勃然大怒"},
+                {"quote": "那人终于登门", "text": "三。", "emo": "紧张"},
+                {"quote": "", "text": "收尾。"},
+            ],
+            "cta": {"quote": "", "text": "引导。"},
+        },
+        ensure_ascii=False,
+    )
+    llm = _AlwaysOkLlm(payload)
+    script = flow_writer.write_flow_script(
+        llm,
+        _episode_inputs(),
+        project_name="测试剧",
+        angle_block="",
+        trace_path=tmp_path / "trace.json",
+    )
+    assert [seg.emo for seg in script.segments] == ["afraid", "", "urgent", ""]
+
+
 def test_highlight_clamped_to_cap(tmp_path: Path) -> None:
     """W8 钳制：LLM 全标 true 时按句序保留前 4 个，裁剪数进 trace
     （prompt 遵从率不稳是已知问题，代码兜底防退化成拍拍都停）。"""
@@ -572,3 +600,191 @@ def test_past_copies_injected_and_dice_gate_rejects(
     trace = json.loads((tmp_path / "trace.json").read_text(encoding="utf-8"))
     assert trace["attempts"][0]["rejected_by"] == "diversity"
     assert "近期成稿文案" in llm.prompts[0]  # 注入侧：基准进生成题目
+
+
+def test_tail_overflow_falls_forward_to_next_episode() -> None:
+    """集尾装不下整句：顺延到下一集开头，绝不留零长度段。
+
+    业主 2026-12-09 裁决「允许一段跨集」。此前 end 被钳在集尾，连续几句无锚续写
+    会把 start 顶到集尾、end 也等于集尾（实测 5 句塌成 80.55–80.55）——渲染期
+    ``end <= start`` 直接丢弃，文案在时间轴上整段消失。
+    """
+    episodes = [
+        {
+            "number": 1,
+            "duration": 10.0,
+            "segments": [{"start": 8.5, "end": 10.0, "text": "她把门反锁了"}],
+        },
+        {
+            "number": 2,
+            "duration": 30.0,
+            "segments": [{"start": 0.0, "end": 3.0, "text": "楼下有人敲门"}],
+        },
+        {
+            "number": 3,
+            "duration": 30.0,
+            "segments": [{"start": 0.0, "end": 3.0, "text": "他没等到回应"}],
+        },
+    ]
+    raw = {
+        "hook": {"quote": "", "text": "她把门反锁了"},
+        "segments": [
+            {"quote": "她把门反锁了", "text": "她把门反锁，谁敲都不开。"},
+            {"quote": "", "text": "楼下的脚步停了又走。"},
+            {"quote": "", "text": "她靠在门上一直没动。"},
+            {"quote": "他没等到回应", "text": "他最后连门都没再敲。"},
+        ],
+        "cta": {"quote": "", "text": ""},
+    }
+    script, *_rest = flow_writer._parse_and_layout(raw, episodes)
+    assert all(seg.end > seg.start for seg in script.segments), [
+        (seg.episode, seg.start, seg.end) for seg in script.segments
+    ]
+    assert script.segments[1].episode == 2, "集尾装不下应顺延到下一集开头"
+    assert script.segments[1].start == 0.0
+    assert script.segments[2].episode == 2
+
+
+def _candidate_table() -> list[Any]:
+    """两段真实候选（第 1 集）：4.00-9.00（含台词）与 10.00-14.00。"""
+    return [
+        flow_writer.Candidate(
+            number=1,
+            episode_id="ep1",
+            episode_number=1,
+            start=4.0,
+            end=9.0,
+            score=88.0,
+            scene_count=2,
+            quote="丈夫的病总不见好，是药里有人动了手脚",
+        ),
+        flow_writer.Candidate(
+            number=2,
+            episode_id="ep1",
+            episode_number=1,
+            start=10.0,
+            end=14.0,
+            score=72.0,
+            scene_count=1,
+            quote="她照常烧水做饭",
+        ),
+    ]
+
+
+def test_candidate_block_only_when_table_is_given() -> None:
+    """S4：给了候选表才进提示词，没表就是旧链路（不额外塞块）。"""
+    _system, plain = flow_writer.build_flow_request(
+        _episode_inputs(), project_name="测试剧", angle_block=""
+    )
+    assert "选段表" not in plain
+    _system, with_table = flow_writer.build_flow_request(
+        _episode_inputs(),
+        project_name="测试剧",
+        angle_block="",
+        candidates=_candidate_table(),
+    )
+    assert "选段表·本轮按号选段" in with_table
+    assert "1. 第1集 4.00-9.00s" in with_table
+    assert "冲突 88" in with_table
+    assert '"no": 选段号' in with_table
+    assert "不必填满" in with_table
+
+
+def test_candidate_no_places_on_the_true_span() -> None:
+    """按号落位用的是候选真实起止：不按估算外推、不吸附引文。"""
+    raw = {
+        "hook": {"quote": "", "text": "一碗药，毒死的不只是老鼠。"},
+        "segments": [
+            {"no": 1, "text": "药的来历，她早就清楚了。"},
+            {"no": 2, "text": "收网的时辰到了。"},
+            {"no": None, "text": "她不动声色地等着。"},
+            {"no": None, "text": "屋里安静得只剩水壶在响。"},
+        ],
+        "cta": {"quote": "", "text": "点左下角看全集。"},
+    }
+    script, overs, _deduped, _clamped, invalid = flow_writer._parse_and_layout(
+        raw, _episode_inputs(), _candidate_table()
+    )
+    assert invalid == []
+    first, second, third, _fourth = script.segments
+    assert (first.episode, first.start, first.end) == (1, 4.0, 9.0)
+    assert (second.episode, second.start, second.end) == (1, 10.0, 14.0)
+    assert third.start >= second.end, "无号续写跟随光标，不倒序"
+    assert overs == []
+
+
+def test_candidate_no_text_longer_than_window_goes_to_overs() -> None:
+    """文案超窗进 overs（带号），不把窗口拉长去够字数——这是 S4 与旧链路的分水岭。"""
+    raw = {
+        "hook": {"quote": "", "text": "一碗药，毒死的不只是老鼠。"},
+        "segments": [
+            {"no": 1, "text": "她早就知道药里有人动了手脚，只是一直在等那人自己露馅的那一刻。"},
+            {"no": 2, "text": "收网的时辰到了。"},
+            {"no": None, "text": "她不动声色地等着。"},
+            {"no": None, "text": "屋里安静得只剩水壶在响。"},
+        ],
+        "cta": {"quote": "", "text": "点左下角看全集。"},
+    }
+    script, overs, _d, _c, _i = flow_writer._parse_and_layout(
+        raw, _episode_inputs(), _candidate_table()
+    )
+    assert script.segments[0].end == 9.0, "窗口仍是候选真实起止"
+    assert overs and overs[0]["no"] == 1
+    assert overs[0]["avail_s"] == 5.0
+
+
+def test_unknown_candidate_no_is_reported_not_silently_moved() -> None:
+    """号写错：记账 + 退回重写，这句降级走引文而不是落到随机位置。"""
+    raw = {
+        "hook": {"quote": "", "text": "一碗药，毒死的不只是老鼠。"},
+        "segments": [
+            {"no": 99, "quote": "是药里有人动了手脚", "text": "她很快想明白了药的来历。"},
+            {"no": 2, "text": "收网的时辰到了。"},
+            {"quote": "", "text": "她不动声色地等着。"},
+            {"quote": "", "text": "屋里安静得只剩水壶在响。"},
+        ],
+        "cta": {"quote": "", "text": "点左下角看全集。"},
+    }
+    script, _overs, _d, _c, invalid = flow_writer._parse_and_layout(
+        raw, _episode_inputs(), _candidate_table()
+    )
+    assert invalid == [99]
+    assert script.segments[0].episode == 1
+
+
+def test_same_candidate_twice_deduped_to_continuation() -> None:
+    """一段被两句引用＝紧挨复读：第二句降级无锚续写（W8 纪律在新链路上照旧）。"""
+    raw = {
+        "hook": {"quote": "", "text": "一碗药，毒死的不只是老鼠。"},
+        "segments": [
+            {"no": 1, "text": "药的来历，她早就清楚了。"},
+            {"no": 1, "text": "她甚至算准了那人来的日子。"},
+            {"no": 2, "text": "收网的时辰到了。"},
+            {"no": None, "text": "屋里安静得只剩水壶在响。"},
+        ],
+        "cta": {"quote": "", "text": "点左下角看全集。"},
+    }
+    script, _o, deduped, _c, _i = flow_writer._parse_and_layout(
+        raw, _episode_inputs(), _candidate_table()
+    )
+    assert deduped == 1
+    assert script.segments[0].start == 4.0
+    assert script.segments[1].start >= script.segments[0].end
+
+def test_candidate_out_of_order_is_reported_and_never_zero_length() -> None:
+    """跳序选号：不把已铺过的位置倒回去压盖，也不留 end<start 的零长度段。"""
+    raw = {
+        "hook": {"quote": "", "text": "一碗药，毒死的不只是老鼠。"},
+        "segments": [
+            {"no": 2, "text": "收网的时辰到了。"},
+            {"no": 1, "text": "药的来历，她早就清楚了。"},
+            {"no": None, "text": "她不动声色地等着。"},
+            {"no": None, "text": "屋里安静得只剩水壶在响。"},
+        ],
+        "cta": {"quote": "", "text": "点左下角看全集。"},
+    }
+    script, _o, _d, _c, invalid = flow_writer._parse_and_layout(
+        raw, _episode_inputs(), _candidate_table()
+    )
+    assert invalid == [1]
+    assert all(seg.end > seg.start for seg in script.segments)

@@ -25,6 +25,25 @@ class TimelineSegment(BaseModel):
     # TTS 回填时刷新、回退原声时清空。编剧据此读画面区间、导出侧据此取音，
     # 两处都禁止再靠位置索引推断。
     narration_id: str | None = None
+    # 跨集尾接（S5）：`end` 越过本集时长时，超出的那段画面来自下一集的 `tail_start`
+    # 起（`tail_end` 为空＝取到 `end - 本集时长`）。一段仍是一段——旁白只有一条、
+    # 音频不断开，渲染层把两个源文件的片段拼起来当这一段的画面。
+    # 不拆两条段共享 narration_id：拆开会在拼缝处各挂一次淡入淡出，声音被切一刀。
+    tail_episode_id: str | None = None
+    tail_start: float = 0.0
+    tail_end: float | None = None
+
+    def tail_window(self, episode_duration: float) -> tuple[str, float, float] | None:
+        """(尾集 id, 尾起, 尾止)：没配尾接或本集源足够长就返回 None。"""
+        if not self.tail_episode_id or self.tail_episode_id == self.episode_id:
+            return None
+        if episode_duration <= 0 or self.end <= episode_duration + 0.02:
+            return None
+        tail_start = max(self.tail_start, 0.0)
+        tail_end = self.end - episode_duration if self.tail_end is None else self.tail_end
+        if tail_end - tail_start <= 0.02:
+            return None
+        return self.tail_episode_id, tail_start, tail_end
 
 
 class NarrationText(BaseModel):
@@ -44,6 +63,13 @@ class NarrationText(BaseModel):
     # 本槽必须承担的那一条故事事实（从 StorySpine 落到具体槽）：与全局脊柱分开，
     # 让「谁要什么、谁挡、交易、反转、悬念」各有归属，不再由模型自己挑。
     fact: str = ""
+    # 语义情绪档（见 `engines/tts/emotion.py`）：空串=不干预，按引擎原样发声。
+    # 两路来源（`emotion.for_item`：显式 `emo` 优先，其次 `role`/`brief` 兜底）：
+    # ①整篇线写稿时编剧可选标的语气（拿不准就不写，写了野词会被解析层丢掉）；
+    # ②编排器按结构位置写的 role/brief（强拍、收尾引导……）。
+    # 硬约束只有一条：**情绪不许当硬要求写进台词**——那会给模型心理上限，它会删
+    # 事实、拆句、写成电报体（2026-12-08 裁决，2026-12-09 收窄为「可选标注」）。
+    emo: str = ""
 
 
 # 解说段间呼吸（v0.2.6 W2 停顿协议）：收短目标统一扣 0.3s——解说段音频

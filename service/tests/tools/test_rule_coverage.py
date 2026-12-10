@@ -20,9 +20,14 @@ from __future__ import annotations
 from tools import rule_coverage
 
 #: 2026-12-08 实测：33 条 / hard 11 / soft 21 / 唯一硬规则 10。
-_MAX_CHECKS = 33
+#: 2026-12-09 上调到 34 条 / soft 23：`audit._script_time_findings` 新增两条结构检查
+#: （STRUCT_TIME_BOUNDS 段越集上界、STRUCT_SEGMENT_CROSSES_EPISODE 跨集段未声明），
+#: 查的是「时间落在素材之外」与「跨了集却没标集号」两种此前没有任何检查覆盖的失败
+#: 模式，不是既有 time_within_transcript 的重复——两条都引同一句 prompt 原文，是因为
+#: 那条规则本身就分别约束「不许出界」和「跨集要交代」两件事。hard 未涨。
+_MAX_CHECKS = 34
 _MAX_HARD = 11
-_MAX_SOFT = 21
+_MAX_SOFT = 23
 _MAX_HARD_RULES = 10
 
 

@@ -124,8 +124,30 @@ def test_build_clamps_to_episode_duration() -> None:
     )
     episode_map = {2: ("ep-b", _asr([(80.0, 120.0)]))}
     plan = build_from_script_episodes(episode_map, {2: 90.0}, script, StrategySpec())
+    # 正文窗仍按「源长 + 5s」的老口径封顶：剧本链允许一句话跨集（S5 由渲染层拆两段接），
+    # 但绝不许可真的甩出集外一整段——越界部分由 `_assert_within_source` 在回填后兜。
     for segment in plan.timeline:
-        assert segment.end <= 95.0  # 集时长 90s + 5s 容差内
+        assert segment.end <= 95.0 + 1e-6
+
+
+def test_cta_window_stays_inside_the_last_episode() -> None:
+    """收尾 CTA 不许挂到集外：正文撑到集尾时也要给它留出画面（S3）。"""
+    script = scriptwriter.Script(
+        hook="钩子",
+        segments=[
+            scriptwriter.ScriptSegment(episode=1, start=60.0, end=85.0, text="先给一个交代"),
+            scriptwriter.ScriptSegment(episode=1, start=85.0, end=88.0, text="直到最后一刻才明白"),
+        ],
+        cta="想看结局就点下面，全集已经放出来了",
+    )
+    episode_map = {1: ("ep-a", _asr([(0.0, 89.0)]))}
+    plan = build_from_script_episodes(episode_map, {1: 90.0}, script, StrategySpec())
+
+    cta = [seg for seg in plan.timeline if seg.narration_id == "n2"]
+    assert cta, "CTA 段被集尾避让吃掉了"
+    assert cta[0].end <= 90.0 + 1e-6, "CTA 窗越过集尾＝成片这一段没有画面"
+    body_end = max(seg.end for seg in plan.timeline if seg.narration_id == "n1")
+    assert cta[0].start >= body_end - 1e-6, "两条旁白不许叠着念（两轨抢耳）"
 
 
 def test_prompt_keeps_raw_segments_by_episode() -> None:
@@ -391,3 +413,31 @@ def test_highlight_segment_breathes_original_sound() -> None:
     # 下一句不倒退：呼吸窗之后的旁白段起点不早于呼吸尾
     after = [seg for seg in narr if seg.start >= breath.end - 0.01]
     assert after, "呼吸窗后仍有旁白段"
+
+def test_crossing_window_is_linked_to_the_next_episode() -> None:
+    """越过集尾的旁白窗接上尾集：一段仍是一段，画面从下一集开头续（S5）。
+
+    压回集尾的旧做法会把话没说完的半句剪掉；库内 80 段旁白有 8 段挂到集外，
+    全是结尾 CTA——那几秒正是收尾话，不能丢。
+    """
+    script = scriptwriter.Script(
+        hook="钩子",
+        segments=[
+            scriptwriter.ScriptSegment(episode=1, start=100.0, end=105.0, text="她把门推开"),
+            scriptwriter.ScriptSegment(episode=2, start=0.5, end=4.0, text="屋里只剩那封信"),
+        ],
+        cta="",
+    )
+    episode_map = {
+        1: ("ep-a", _asr([(0.0, 103.3)])),
+        2: ("ep-b", _asr([(0.0, 120.0)])),
+    }
+    plan = build_from_script_episodes(episode_map, {1: 103.3, 2: 120.0}, script, StrategySpec())
+
+    linked = [seg for seg in plan.timeline if seg.tail_episode_id]
+    assert linked, "这段本来就跨集（100→105 对集长 103.3），必须挂上尾集"
+    for segment in linked:
+        assert segment.episode_id == "ep-a"
+        assert segment.tail_episode_id == "ep-b", "越集尾的段必须挂尾集"
+        assert segment.tail_start == 0.0
+        assert segment.tail_end == round(segment.end - 103.3, 3)

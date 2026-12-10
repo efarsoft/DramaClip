@@ -26,7 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from dramaclip.infra import llama_device
+from dramaclip.infra import llama_device, process_guard
 from dramaclip.infra.compute import (
     ComputeReport,
     ComputeUnavailableError,
@@ -459,6 +459,9 @@ class VisionSession:
             text=True,
             env=llama_device.runtime_env(self._data_dir),
         )
+        # 生死归属：挂 kill-on-close 的 Job，服务端无论怎么退都不留孤儿
+        # （2026-12-09：三个跨天孤儿占 5.85GB 显存，把本地克隆 TTS 挤死）。
+        process_guard.bind_to_parent(self._proc)
         deadline = time.monotonic() + _LOAD_TIMEOUT_S
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
@@ -475,8 +478,7 @@ class VisionSession:
     def _discard_proc(self) -> None:
         """GPU 尝试失败的善后：掐掉进程、恢复未拉起态，CPU 重启才能走通。"""
         proc, self._proc = self._proc, None
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
+        process_guard.stop(proc)
 
     def describe_episode(
         self,
@@ -514,6 +516,10 @@ class VisionSession:
         return str(body["choices"][0]["message"]["content"])
 
     def close(self) -> None:
-        if self._proc is not None and self._proc.poll() is None:
-            self._proc.terminate()
-        self._proc = None
+        """关会话：terminate → 等真退 → 不退再 kill；返回时子进程已不在。
+
+        只发 terminate 不等（旧实现）会在 CUDA 上下文未及时释放时留下占显存的
+        「已关」进程，下一次拉起抢不到显存——收尸必须确认。
+        """
+        proc, self._proc = self._proc, None
+        process_guard.stop(proc)

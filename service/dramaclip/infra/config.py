@@ -130,6 +130,12 @@ DEFAULTS: dict[str, str] = {
     "narration.flow_retell": "1",
     # 整篇线六维语义评审（W7/W8）：≥8 干净 / 7~8 批注 / <7 拒稿走语义预算；"0"=关闭
     "narration.flow_judge": "1",
+    # 整篇线「按号选段」：'1'=先把候选表（真实段落+编号）喂给模型，回来按号落位；
+    # '0'=旧引文链（模型自己报时间戳，落位常漂出集尾）。候选阈值见 candidates.py
+    "narration.flow_candidates": "1",
+    # 双人对谈两个角色的第二音色（克隆引擎专用）：空=两人同色，出片时留痕提示
+    "tts.voice.indextts2.a": "",
+    "tts.voice.indextts2.b": "",
     "download.hf_mirror": "https://hf-mirror.com",
     "download.ms_base": "https://modelscope.cn",
     # 成片响度目标（EBU R128）：Phase C 整片两遍 loudnorm 收口，见 engines/exporter/loudness.py

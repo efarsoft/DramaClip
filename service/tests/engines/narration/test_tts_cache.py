@@ -7,7 +7,6 @@ copy 落位、不再调引擎（VoiceStudio/autoclip 纪律：改一句只重合
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +19,7 @@ from dramaclip.engines.narration.models import (
     PlanData,
     TimelineSegment,
 )
+from dramaclip.engines.tts import cache_identity
 from tests.tts_stub import CUES_SUFFIX, write_audio
 
 _DURATION_S = 1.25
@@ -166,7 +166,7 @@ def test_cache_key_is_sha256_of_all_params(
         tts_dir,
         {"tts.engine": "edge", "tts.voice": "甲", "tts.speed": "1.1"},
     )
-    expected = hashlib.sha256("文案|edge|甲|1.1".encode()).hexdigest()
+    expected = cache_identity.narration_cache_key("文案", "edge", "甲", "1.1")
     names = [p.name for p in _cache_files(tts_dir)]
     assert names == [f"{expected}{CUES_SUFFIX}", f"{expected}.mp3"], (
         f"缓存文件名必须是全参数 sha256（词界边车同名加后缀），实得 {names}"
@@ -174,16 +174,17 @@ def test_cache_key_is_sha256_of_all_params(
 
 
 def test_cache_key_local_identity_is_byte_stable() -> None:
-    """P2-6 不变量①：本地引擎（无 api_key/model）缓存键与历史逐字节一致。
+    """P2-6 不变量①：本地引擎（无 api_key/model）缓存键与身份字段无关。
 
-    身份字段缺省为空时前驱不加尾段，旧缓存零失效——这是「本地行为完全不变」
-    的可执行定义。"""
+    身份字段缺省为空时前驱不加尾段。**落盘格式版本是另一回事**：2026-12-10 把配音
+    统一成 96kbps mp3（此前 32kbps / PCM 冒充 .mp3），旧键下永远是旧音质，所以
+    `fmt=` 段恒定存在——这条钉的是「身份不改键」，不是「键千年不动」。"""
     assert synthesis._cache_key("文案", "edge", "甲", "1.1") == synthesis._cache_key(
         "文案", "edge", "甲", "1.1", ""
     )
     assert (
         synthesis._cache_key("文案", "edge", "甲", "1.1")
-        == hashlib.sha256("文案|edge|甲|1.1".encode()).hexdigest()
+        == cache_identity.narration_cache_key("文案", "edge", "甲", "1.1")
     )
 
 
@@ -308,7 +309,7 @@ def test_eviction_shrinks_cache_to_limit(
     files = _cache_files(tts_dir)
     total = sum(p.stat().st_size for p in files)
     assert total <= 150, f"淘汰后缓存总大小 {total} 仍超上限"
-    newest = hashlib.sha256(f"{texts[-1]}|edge||".encode()).hexdigest()
+    newest = cache_identity.narration_cache_key(texts[-1], "edge", "", "")
     assert any(p.stem == newest for p in files), "最新写入的缓存条目必须保留"
 
 

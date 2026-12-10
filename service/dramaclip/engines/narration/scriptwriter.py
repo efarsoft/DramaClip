@@ -21,7 +21,12 @@ from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable
 
 logger = logging.getLogger(__name__)
 
-_CHARS_PER_SECOND = 4.2  # 中文 TTS 语速估算（约 250 字/分钟）
+# 语速常数：不是行业口径，是量出来的（探针 scratch/_speed_probe.py，IndexTTS-2.5；
+# 参考音 data/voices 默认自动参考音，14/36/63 字三档默认定速分别为
+# 3.34 / 3.78 / 3.30 字/秒，合起来 3.45）。旧值 4.2 取自「约 250 字/分钟」的常识，
+# 实际比它慢 ~20%——按窗口写字时这一笔就是把旁白写长，念到一半被止损改写或弃段。
+# 取 3.4 而不是 3.45：宁可少写一句，也不要念不完。
+_CHARS_PER_SECOND = 3.4
 _MIN_SEGMENTS = 2  # Pydantic schema 层解析下限，仅拦空稿
 # 正文段数下限：只作「防退化」兜底——拦住 1~2 段把整条故事一笔带过的空洞稿，
 # 而非按时长凑段。业主优先级为「成品质量/完整度 > 时长」，故不设随集数膨胀的硬门
@@ -232,13 +237,18 @@ class ScriptSegment(BaseModel):
 
     ``highlight`` 标记强拍句（v0.2.6 W8）：铺轴时它的窗尾追加一段原声呼吸窗
     （留白透原声——留白是标点不是空格，只在强拍停弱拍不停）。默认 False：
-    剧本链与旧数据零影响。"""
+    剧本链与旧数据零影响。
+
+    ``emo`` 是模型**可选**标的语气档（2026-12-09 收编进 0.2.7）：写稿时它就在讲
+    这句话，语气是它自己的判断，不是后置工序硬贴的。空串＝平实叙述，是合法答案，
+    所以全片不会退化成同一种腔调。非法档位在解析层丢弃，不进 plan。"""
 
     episode: int = 1
     start: float
     end: float
     text: str
     highlight: bool = False
+    emo: str = ""
 
 
 class Script(BaseModel):

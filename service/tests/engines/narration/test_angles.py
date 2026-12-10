@@ -350,14 +350,14 @@ def test_prompt_carries_a_promo_task_without_duration(llm: Any) -> None:
     llm.queue = [_payload()]
     _select(promo_task="follow_next")
     prompt = FakeLlm.calls[0]
-    assert "【本片叙事任务·追更】" in prompt
+    assert "【本片形态·结尾钩子片】" in prompt
     assert "一条片只讲一个证据或一次身份升级" in prompt
     assert "不锁秒数" in prompt
     assert "60 秒" not in prompt and "3–5 分钟" not in prompt
 
 
 def test_promo_task_rejects_unknown_id() -> None:
-    with pytest.raises(ValueError, match="未知叙事任务"):
+    with pytest.raises(ValueError, match="未知交付形态"):
         promo_task.block("sixty_seconds")
 
 

@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from dramaclip.engines.narration import script_driver
+from dramaclip.engines.narration import script_driver, scriptwriter
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
 from tests.llm_stub import patch_client_for
 
@@ -222,3 +222,30 @@ def test_script_plan_carries_what_the_sanitizer_ate(driver: Any) -> None:
     )
 
     assert plan.dropped_segments == 1
+
+
+def test_flow_branch_hands_scene_cuts_to_the_builder(
+    driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """整篇线（flow_style=1）必须把镜头切点交给编排，与剧本链一致。
+
+    2026-12-09 立案：`build_from_script_episodes` 的剪口精度是两级吸附（先台词
+    边界、再外扩镜头切点）。剧本链分支两样都给，整篇线分支此前两样都缺——剪口
+    落回画面中间，读作撕裂而不是转场。这里用「钩子起点吸到镜头切点」把它钉住：
+    切点缺失时起点会停在台词边界 1.0，不会被挪到 0.9。
+    """
+    episodes = [dict(episode) for episode in _EPISODES]
+    episodes[0]["scene_cuts"] = [0.9, 30.0]
+    script = scriptwriter.Script.model_validate(_SCRIPT_PAYLOAD)
+    monkeypatch.setattr(
+        script_driver.flow_writer, "write_flow_script", lambda *_a, **_k: script
+    )
+    settings = dict(_SETTINGS)
+    settings["narration.flow_style"] = "1"
+
+    plan, _used = script_driver.script_dialogue_plan(episodes, settings, angle_block="")
+
+    assert plan.timeline, "整篇线没产出时间轴"
+    assert plan.timeline[0].start == 0.9, (
+        f"钩子起点没吸到镜头切点 0.9，实际 {plan.timeline[0].start}"
+    )

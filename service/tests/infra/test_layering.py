@@ -14,11 +14,9 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parents[2] / "dramaclip"
 
 #: 现存欠账：文件 → 允许的**函数内**延迟导入条数。清一笔就改一个数，不许往里加。
-_LAZY_DEBT = {
-    "infra/ffmpeg/cover.py": 1,
-    "infra/model_manager/registry.py": 2,
-    "infra/model_manager/tts_runtime.py": 2,
-}
+#: 2026-12-09 对账：cover.py / registry.py / tts_runtime.py 的延迟导入已在
+#: 095b742a 前后的重构里清空（infra 下已无任何 dramaclip.engines 引用），台账随之清零。
+_LAZY_DEBT: dict[str, int] = {}
 
 
 def _engine_imports(tree: ast.Module, module: str) -> list[tuple[int, str, bool]]:

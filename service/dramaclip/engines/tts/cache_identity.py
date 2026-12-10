@@ -9,6 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 
+#: 落盘格式版本：进了缓存键与工作文件名，换代即让旧产物失效。
+#: 2026-12-10 起配音统一经 `local_bridge.finalize_audio` 编成 96kbps mp3
+#: （此前短句是 worker 原生 32kbps、长文本是 PCM 冒 `.mp3`）——音质与容器都变了，
+#: 旧缓存必须重合成，否则改了编码也只对新句子生效，片子里的音色照样是两档。
+_AUDIO_FORMAT_REV = "mp3-96k-v1"
+
 
 def service_identity(
     api_key: str = "",
@@ -74,16 +80,38 @@ def tools_key(
 
 
 def narration_cache_key(
-    text: str, engine_name: str, voice: str, speed: str, identity: str = ""
+    text: str,
+    engine_name: str,
+    voice: str,
+    speed: str,
+    identity: str = "",
+    emo: str = "",
 ) -> str:
+    """缓存键：`text|engine|voice|speed`，情绪非空时追加 `|emo=<档>`。
+
+    emo 只在非空时进键——历史缓存的键逐字节不变（存量音频不白重合成），
+    换了情绪才进新命名空间（同一句不同情绪必须是两份音频）。
+    """
     base = f"{text}|{engine_name}|{voice}|{speed}"
+    if emo:
+        base = f"{base}|emo={emo}"
+    base = f"{base}|fmt={_AUDIO_FORMAT_REV}"
     preimage = f"{base}|{identity}" if identity else base
     return hashlib.sha256(preimage.encode("utf-8")).hexdigest()
 
 
 def narration_audio_digest(
-    text: str, voice: str, engine: str, speed: str, identity: str = ""
+    text: str,
+    voice: str,
+    engine: str,
+    speed: str,
+    identity: str = "",
+    emo: str = "",
 ) -> str:
+    """工作目录文件名摘要：与缓存键同一口径（情绪非空才进哈希）。"""
     base = f"{text}|{voice}|{engine}|{speed}"
+    if emo:
+        base = f"{base}|emo={emo}"
+    base = f"{base}|fmt={_AUDIO_FORMAT_REV}"
     preimage = f"{base}|{identity}" if identity else base
     return hashlib.sha1(preimage.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]

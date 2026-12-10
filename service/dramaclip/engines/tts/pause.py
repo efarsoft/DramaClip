@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.tts.base import EngineCaps, TtsEngine, audio_duration_s
+from dramaclip.engines.tts.local_bridge import MP3_BITRATE_KBPS
 from dramaclip.infra import compute
 from dramaclip.infra.ffmpeg import runner
 
@@ -106,9 +108,27 @@ def _concat_audio(parts: list[Path], out_path: Path, sample_rate: int) -> None:
         + f"concat=n={len(parts)}:v=0:a=1[out]"
     )
     args.extend(["-filter_complex", ";".join(filters), "-map", "[out]"])
-    args.extend(["-c:a", "pcm_s16le" if out_path.suffix.lower() == ".wav" else "libmp3lame"])
+    # `.mp3` 目标必须钉码率：libmp3lame 对 22.05k 单声道的默认是 32kbps，这条拼接
+    # 是带 `[pause]` 的段唯一的落盘出口（2026-12-10 与 finalize_audio 同源同值）
+    if out_path.suffix.lower() == ".wav":
+        args.extend(["-c:a", "pcm_s16le"])
+    else:
+        args.extend(["-c:a", "libmp3lame", "-b:a", f"{MP3_BITRATE_KBPS}k", "-ac", "1"])
     args.append(str(out_path))
     runner.run(args, timeout_s=120.0)
+
+
+def _forwarded(inner: TtsEngine, **candidates: Any) -> dict[str, Any]:
+    """只把内层 `synthesize` 真收的关键字转发过去（其余丢弃，不制造 TypeError）。"""
+    params = inspect.signature(inner.synthesize).parameters
+    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    out: dict[str, Any] = {}
+    for name, value in candidates.items():
+        if value is None or value == "":
+            continue
+        if accepts_var_kw or name in params:
+            out[name] = value
+    return out
 
 
 class PauseTagEngine:
@@ -133,10 +153,26 @@ class PauseTagEngine:
     def compute(self) -> compute.ComputeReport | None:
         return self._inner.compute()
 
-    def synthesize(self, text: str, voice: str, out_path: Path) -> Path:
+    def synthesize(
+        self,
+        text: str,
+        voice: str,
+        out_path: Path,
+        *,
+        emo: str = "",
+        duration_factor: float | None = None,
+    ) -> Path:
+        """透传 emo / duration_factor 给内层引擎。
+
+        这个代理站在工厂出口、挡在所有调用前面：它只认 `(text, voice, out_path)` 时，
+        上层声明的「情绪念」与「按窗口定长」会在这里炸成 TypeError（对上层完全
+        不可见），或者更坏——被 `_engine_synthesize` 当成「引擎不支持」直接吃掉，
+        情绪静默失效。所以按内层签名转发：内层不收的参数就不传。
+        """
+        extra = _forwarded(self._inner, emo=emo, duration_factor=duration_factor)
         segments = parse_pause_text(text)
         if not any(kind == "pause" for kind, _value in segments):
-            return self._inner.synthesize(text, voice, out_path)
+            return self._inner.synthesize(text, voice, out_path, **extra)
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
         sample_rate = self._inner.capabilities().sample_rate or 24000
@@ -153,7 +189,7 @@ class PauseTagEngine:
                     offset += float(value)
                     continue
                 part = work_dir / f"part-{index:04d}{out_path.suffix or '.wav'}"
-                produced = Path(self._inner.synthesize(str(value), voice, part))
+                produced = Path(self._inner.synthesize(str(value), voice, part, **extra))
                 duration = audio_duration_s(produced)
                 cues = _read_cues(produced)
                 if not _cues_cover_text(cues, str(value)):

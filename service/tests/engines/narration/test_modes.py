@@ -376,6 +376,40 @@ def test_build_plan_refuses_dialogue_rule_arrangement() -> None:
         )
 
 
+def test_build_plan_clamps_narration_windows_at_the_episode_tail() -> None:
+    """规则模式的旁白占位窗也不许越集尾（S3）：末场景贴到集尾时 CTA 槽改锚收回。"""
+    from dramaclip.engines.analysis.models import AsrSegment
+    from dramaclip.engines.narration import casting
+
+    scenes = stamp(
+        [(1, "ep1", [ConflictScore(scene_index=0, start=30.0, end=40.0, score=95)])]
+    )
+    material = {
+        "ep1": casting.EpisodeMaterial(
+            number=1, asr=[AsrSegment(start=30.0, end=40.0, text="最后一句台词")]
+        )
+    }
+    plan = pipeline.build_plan(
+        "intro_narration",
+        scenes,
+        [],
+        material,
+        {},
+        source_durations={"ep1": 40.0},
+    )
+
+    narration = [seg for seg in plan.timeline if seg.audio == "narration"]
+    assert narration, "集尾避让不许把整条方案清空"
+    for segment in narration:
+        assert segment.end <= 40.0 + 1e-6, (
+            f"{segment.narration_id} 越出集尾：{segment.start}→{segment.end} / 集 40.0"
+        )
+    # 集尾让位而不是丢段：末场景撑到集尾时，上一条旁白窗收回自己尾巴给 CTA 腾位置
+    slots = [seg.narration_id for seg in plan.timeline]
+    assert "cta-1" in slots, "CTA 被集尾避让吃掉了——收尾卡是留人最后一步"
+    assert narration[-1].start >= narration[0].end - 1e-6, "两条旁白不许叠着念"
+
+
 def test_raw_clip_merges_adjacent_high_scores_into_one_block() -> None:
     """邻接合并：间隙 ≤1.5s 的相邻高分场景成连续块播放，块内不再跳场。
 

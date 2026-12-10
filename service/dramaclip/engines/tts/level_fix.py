@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dramaclip.engines.exporter import loudness
+from dramaclip.engines.tts.local_bridge import MP3_BITRATE_KBPS
 from dramaclip.infra.ffmpeg.binaries import resolve_ffmpeg
 
 _LOGGER = logging.getLogger(__name__)
@@ -120,7 +121,16 @@ def apply_gain_args(source: str, out_path: str, gain_db: float) -> list[str]:
     """纯增益一遍：容器与采样参数由扩展名/输入决定，这里只碰音量。
 
     `volume=` 带 `dB` 后缀——裸数字是线性倍率，与滤镜串里压底用的倍率语义不同。
+
+    `.mp3` 目标的码率必须在这里显式钉住：ffmpeg 对 22.05kHz 单声道的 libmp3lame
+    默认是 32kbps，而这一遍是**每一段配音都要过**的最后一关——不钉住的话，上游
+    刚编好的 96kbps 干音在这里被压回 32kbps（2026-12-10 真机实测：n0 走了增益
+    →32kbps，n1 未改写→仍是 PCM，同一部片子两种音质就是这么来的）。
     """
+    if Path(out_path).suffix.lower() == ".mp3":
+        codec = ["-c:a", "libmp3lame", "-b:a", f"{MP3_BITRATE_KBPS}k", "-ac", "1"]
+    else:
+        codec = []
     return [
         "-hide_banner",
         "-loglevel",
@@ -131,6 +141,7 @@ def apply_gain_args(source: str, out_path: str, gain_db: float) -> list[str]:
         "-af",
         f"volume={gain_db:.4f}dB",
         "-vn",
+        *codec,
         str(out_path),
     ]
 
