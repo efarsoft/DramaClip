@@ -399,3 +399,95 @@ def test_probe_failure_does_not_block_the_worker(
 
     with pytest.raises(ValueError, match="参考音频"):
         IndexTts2Engine(tmp_path).synthesize("x", "", tmp_path / "x.wav")
+
+
+class _FakeAuxProc:
+    """辅助模型补齐子进程替身：给几行输出 + 退出码，wait 立即返回。"""
+
+    def __init__(self, lines: list[str], code: int) -> None:
+        self.stdout = iter([f"{line}\n" for line in lines])
+        self._code = code
+        self.killed = False
+
+    def wait(self, timeout: float | None = None) -> int:
+        return self._code
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def _fake_venv(tmp_path: Path) -> Path:
+    py = tmp_path / "tts-venv" / "Scripts" / "python.exe"
+    py.parent.mkdir(parents=True, exist_ok=True)
+    py.write_bytes(b"")
+    return py
+
+
+def test_aux_probe_fixes_half_w2v_and_respects_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """w2v-bert 半截目录要被按权重判出来并续传（只判目录非空 = 永远补不上）；
+    子进程要拿到国内镜像兜底，否则判直连的机器 4.4GB 拉不完——先超时、再永久不可用。"""
+    seen: dict[str, Any] = {}
+
+    def fake_popen(cmd: list[str], **kwargs: Any) -> _FakeAuxProc:
+        seen["cmd"] = cmd
+        seen["env"] = kwargs.get("env")
+        return _FakeAuxProc([">> 辅助模型就绪"], 0)
+
+    monkeypatch.setattr(mod, "_AUX_READY", False)
+    monkeypatch.setattr(mod, "_venv_python", lambda: _fake_venv(tmp_path))
+    monkeypatch.setattr(mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("HF_ENDPOINT", "")
+
+    mod._ensure_aux_models(tmp_path / "models")
+
+    probe = seen["cmd"][2]
+    assert "model.safetensors" in probe and "pytorch_model.bin" in probe
+    assert "os.path.isdir(w2v) and os.listdir(w2v)" in probe, "半截目录必须按权重判"
+    assert seen["env"]["HF_ENDPOINT"] == mod._HF_MIRROR
+    assert mod._AUX_READY is True
+
+
+def test_aux_probe_failure_keeps_the_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """补齐失败要把子进程最后几行原文抛出来：网络/证书/源站问题各不相同。"""
+    monkeypatch.setattr(mod, "_AUX_READY", False)
+    monkeypatch.setattr(mod, "_venv_python", lambda: _fake_venv(tmp_path))
+    monkeypatch.setattr(
+        mod.subprocess,
+        "Popen",
+        lambda *a, **k: _FakeAuxProc(["SSLError: CERTIFICATE_VERIFY_FAILED"], 2),
+    )
+
+    with pytest.raises(RuntimeError, match="CERTIFICATE_VERIFY_FAILED"):
+        mod._ensure_aux_models(tmp_path / "models")
+    assert mod._AUX_READY is False, "失败不能置就绪，否则这一进程再也不补"
+
+
+def test_aux_probe_runs_once_per_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """并行槽位/多槽自检会同时进这里：锁 + 缓存只允许跑一次，不许并发拉两份 4.4GB。"""
+    calls: list[int] = []
+
+    def fake_popen(*_a: Any, **_k: Any) -> _FakeAuxProc:
+        calls.append(1)
+        threading.Event().wait(0.05)
+        return _FakeAuxProc([], 0)
+
+    monkeypatch.setattr(mod, "_AUX_READY", False)
+    monkeypatch.setattr(mod, "_venv_python", lambda: _fake_venv(tmp_path))
+    monkeypatch.setattr(mod.subprocess, "Popen", fake_popen)
+
+    threads = [
+        threading.Thread(target=mod._ensure_aux_models, args=(tmp_path / "models",))
+        for _ in range(3)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(calls) == 1

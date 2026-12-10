@@ -9,8 +9,10 @@ worker 进程常驻（一次加载模型），按行 JSON 协议逐段合成；v
 from __future__ import annotations
 
 import logging
+import os
 import subprocess
 import threading
+from collections import deque
 from pathlib import Path
 
 from dramaclip.engines.tts import emotion, reference_qc
@@ -47,6 +49,24 @@ _SAMPLE_RATE = 22050
 
 #: 模型加载判据文件（与 registry._REQUIREMENTS["indextts2"] 同口径的轻探测副本）。
 _REQUIRED_FILES = ("config.yaml", "gpt.pth", "s2mel.pth")
+
+#: w2v-bert-2.0 的权重文件名（HF repo 里二者其一；实测一线机为 model.safetensors
+#: 2214MB + conformer_shaw.pt 2221MB）。上游 ``ensure_models_available`` 只按
+#: 「目录存在且非空」判齐——下载被 300s 自检超时打断后，目录里只剩 config.json
+#: 也算非空，于是永远跳过补齐，加载时 transformers 报
+#: 「Error no file named pytorch_model.bin, model.safetensors ... found in directory」。
+#: 2026-12-10 新机自检实锤（先 RPC 超时、再永久不可用，就是这条链）。
+_W2V_WEIGHT_FILES = ("model.safetensors", "pytorch_model.bin")
+#: 权重下限 1MB：真权重都在 GB 级，防 0 字节/半截文件被当齐。
+_W2V_MIN_BYTES = 1 << 20
+
+#: HF 官方源在国内常见「TCP 能握手、拉 4.4GB 拉不动」：上游 ``need_proxy()``
+#: 一旦判直连就只走 HF 官方，下不完即上面那条半截目录。未显式指定
+#: ``HF_ENDPOINT`` 时兜国内可达镜像（与 config 的 download.hf_mirror 默认值同址，
+#: 用户自己设了环境变量则尊重用户的）。
+_HF_MIRROR = "https://hf-mirror.com"
+_AUX_TIMEOUT_S = 3600.0
+_AUX_LOCK = threading.Lock()
 
 _RUNTIME_OK: bool | None = None
 
@@ -241,41 +261,112 @@ def _ensure_slot_worker(
 
 _AUX_READY = False
 
+#: 补齐脚本：先按权重文件修 w2v-bert 的半截目录，再走上游的全量补齐。
+#: 判据写在隔离解释器里跑（模型目录只有它读得到），主进程不碰磁盘布局。
+_AUX_PROBE = """
+import os, sys
+sys.path.insert(0, r"{src}")
+from indextts.utils import model_download as md
+mdir = r"{model_dir}"
+w2v = os.path.join(mdir, "hf_cache", "w2v-bert-2.0")
+weights = {weights!r}
+
+def _ok(name):
+    try:
+        return os.path.getsize(os.path.join(w2v, name)) >= {min_bytes}
+    except OSError:
+        return False
+
+if os.path.isdir(w2v) and os.listdir(w2v) and not any(_ok(n) for n in weights):
+    print(">> w2v-bert-2.0 目录非空但缺权重（上次下载被中断），续传补齐...", flush=True)
+    md.snapshot_download("facebook/w2v-bert-2.0", local_dir=w2v)
+md.ensure_models_available(mdir)
+print(">> 辅助模型就绪", flush=True)
+"""
+
+
+def _aux_env() -> dict[str, str]:
+    env = dict(os.environ)
+    # 「判直连」的机器拉 HF 官方源往往下不完，兜一层国内镜像；用户显式设了就不动
+    # （空串按没设算——Windows 上留空变量比删掉更常见）。
+    if not env.get("HF_ENDPOINT"):
+        env["HF_ENDPOINT"] = _HF_MIRROR
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    return env
+
 
 def _ensure_aux_models(models_dir: Path | None) -> None:
     """worker 拉起前补齐上游辅助模型（bigvgan/w2v-bert/semantic_codec/campplus）。
 
-    上游 ensure_models_available 的重试门有缺口：只看 w2v 目录在不在，bigvgan
-    下载中断过一次（半截被清）就永远缺、加载必炸（2026-11-19 自检实锤
-    FileNotFoundError: bigvgan_generator.pt）。引擎层在 spawn 前显式补齐：
-    文件齐时是毫秒级空转，缺时走上游双源（modelscope/HF）真下载，失败原文抛。
+    上游 ensure_models_available 有两处缺口（2026-11-19 与 2026-12-10 两次自检
+    实锤）：① bigvgan 只按文件判，下载中断过一次（半截被清）就永远缺；
+    ② w2v-bert 只看「目录在不在、非不非空」，下载被自检 300s 超时打断后剩下
+    config.json 也算齐，加载必炸 OSError「no file named pytorch_model.bin...」。
+    引擎层在 spawn 前显式补齐：文件齐时是毫秒级空转，缺时走上游真下载（可续传），
+    失败原文抛；下载输出逐行进服务日志，免得客户端超时后无从判断卡在哪。
     """
     global _AUX_READY
     if _AUX_READY:
         return
-    venv_py = _venv_python()
-    if not venv_py.is_file():
-        return  # 无运行环境：spawn 自会如实报错，预检不是这条错误链的负责段
-    model_dir = (
-        Path(models_dir) if models_dir is not None
-        else resolve_data_dir() / "models" / "tts" / "indextts2"
-    )
-    probe = (
-        f"import sys; sys.path.insert(0, r'{_src_dir()}'); "
-        f"from indextts.utils.model_download import ensure_models_available; "
-        f"ensure_models_available(r'{model_dir}')"
-    )
-    result = subprocess.run(  # noqa: S603 - 固定解释器受控参数
-        [str(_venv_python()), "-c", probe],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=3600, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    if result.returncode != 0:
-        tail = (result.stderr or result.stdout or "").strip()[-300:]
-        raise RuntimeError(
-            f"IndexTTS 辅助模型补齐失败（bigvgan/w2v-bert 等，网络重试可解）：{tail or '未知原因'}"
+    with _AUX_LOCK:
+        if _AUX_READY:  # 等锁期间别的线程已经补完
+            return
+        venv_py = _venv_python()
+        if not venv_py.is_file():
+            return  # 无运行环境：spawn 自会如实报错，预检不是这条错误链的负责段
+        model_dir = (
+            Path(models_dir) if models_dir is not None
+            else resolve_data_dir() / "models" / "tts" / "indextts2"
         )
-    _AUX_READY = True
+        probe = _AUX_PROBE.format(
+            src=_src_dir(),
+            model_dir=model_dir,
+            weights=_W2V_WEIGHT_FILES,
+            min_bytes=_W2V_MIN_BYTES,
+        )
+        log = logging.getLogger(__name__)
+        log.info("IndexTTS 辅助模型预检：%s（缺件时在此下载，可重复执行续传）", model_dir)
+        proc = subprocess.Popen(  # noqa: S603 - 固定解释器受控参数
+            [str(venv_py), "-c", probe],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            env=_aux_env(),
+        )
+        tail: deque[str] = deque(maxlen=40)
+
+        def _pump() -> None:
+            if proc.stdout is None:
+                return
+            for raw in proc.stdout:
+                line = raw.rstrip()
+                if line:
+                    tail.append(line)
+                    log.info("[IndexTTS 辅助模型] %s", line)
+
+        reader = threading.Thread(target=_pump, name="indextts-aux-log", daemon=True)
+        reader.start()
+        try:
+            code = proc.wait(timeout=_AUX_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=30)
+            raise RuntimeError(
+                f"IndexTTS 辅助模型补齐超时（>{int(_AUX_TIMEOUT_S)}s）："
+                "网络不通或权重过大，重试会从断点续传"
+            ) from None
+        finally:
+            reader.join(timeout=10)
+        if code != 0:
+            detail = "\n".join(list(tail)[-6:])[-300:]
+            raise RuntimeError(
+                f"IndexTTS 辅助模型补齐失败（bigvgan/w2v-bert 等，网络重试可解）："
+                f"{detail or '未知原因'}"
+            )
+        _AUX_READY = True
 
 
 class IndexTts2Engine:
