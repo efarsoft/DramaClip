@@ -42,6 +42,12 @@ def test_release_requires_the_same_complete_ci_before_packaging() -> None:
     assert release_job.index("tools/quality_eval.py --check") < release_job.index(
         "npm run dist:service"
     )
+    # pip 会把 faster-whisper 的 CPU 轮与 ml 声明的 GPU 轮同名混装，build-service 的单变体
+    # 断言对此拒绝构建——建 venv 之后、打包之前必须归一，否则 Release 作业必红在 dist:service
+    # （2026-12-10 按同款命令建 venv 实测：两份都在，构建 3 秒退出）。
+    normalize = release_job.index("pip.exe uninstall -y onnxruntime")
+    assert release_job.index("service[ml]") < normalize < release_job.index("npm run dist:service")
+    assert "onnxruntime-directml" in release_job[normalize:], "归一步骤要把三个变体名一起卸净"
 
 
 def test_scripts_answer_hello_with_the_protocol_version() -> None:

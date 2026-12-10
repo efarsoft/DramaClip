@@ -71,6 +71,18 @@ jobs:
           .venv/Scripts/python.exe -m pip install --upgrade pip
           .venv/Scripts/pip.exe install -e 'service[ml]' 'pyinstaller==6.22.2'
 
+      # pip 不认 pyproject 里给 uv 的 override：faster-whisper 传递进来的 CPU 轮与 ml 声明的
+      # GPU 轮是同名模块，上一步必然装进两份，build-service 的单变体断言会拒绝构建
+      # （2026-12-10 按 Release 同款命令建 venv 实测）。归一成 ml 声明的那一份——与 uv
+      # 开发环境、与此前发版包实际生效的那一份一致；版本只从 pyproject 读，不在这里抄。
+      - name: onnxruntime 单变体归一（只留 ml 声明的 GPU 轮）
+        shell: bash
+        run: |
+          ORT_GPU=$(python -c "import tomllib; d = tomllib.load(open('service/pyproject.toml', 'rb')); print(next(x for x in d['project']['optional-dependencies']['ml'] if x.startswith('onnxruntime-gpu')))")
+          echo "目标变体：$ORT_GPU"
+          .venv/Scripts/pip.exe uninstall -y onnxruntime onnxruntime-gpu onnxruntime-directml
+          .venv/Scripts/pip.exe install --no-deps --force-reinstall "$ORT_GPU"
+
       - name: R5-5 严格质量门（CER/词界/选段绝对阈值，未达标阻断发版）
         working-directory: service
         run: ../.venv/Scripts/python.exe tools/quality_eval.py --check
