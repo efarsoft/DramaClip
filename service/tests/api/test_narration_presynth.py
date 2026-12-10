@@ -1,8 +1,11 @@
 """C1 后台预合成的接线面：规划收官 → narration_presynth 入队 → 导出零真合成。
 
 管线层契约见 tests/engines/narration/test_presynthesize.py；这里钉的是
-plan_runner 的入队纪律（干净收官才入队、渲染类作业在跑不抢资源）和
-「预热键=导出键」这条端到端等式。
+plan_runner 的入队纪律（干净收官才入队、**默认不自动入队**、渲染类作业在跑不抢
+资源）和「预热键=导出键」这条端到端等式。
+
+2026-12-10 业主裁决：自动预合成默认关（`narration.presynth_auto=0`）——方案还没经
+用户确认就跑配音不合适。开关开着时行为与从前一致，所以下面几条仍然钉得住。
 """
 
 from __future__ import annotations
@@ -87,10 +90,11 @@ def _presynth_rows(context: Any) -> list[dict[str, Any]]:
 def test_clean_completion_prewarms_and_export_skips_the_engine(
     memory_db: Any, tmp_path: Any, sample_video: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """规划干净收官 → 入队预合成 → 出片全链不再调真引擎。"""
+    """开关开着 + 规划干净收官 → 入队预合成 → 出片全链不再调真引擎。"""
     project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
     harness.context.settings.update(_LLM_SETTINGS)
+    harness.context.settings["narration.presynth_auto"] = "1"
     engine = _CountingTextTts()
     _stub_language_and_tts(monkeypatch, [])  # 语言链打桩 + audio_duration_s 桩
     monkeypatch.setattr(synthesis, "create_tts", lambda *a, **k: engine)
@@ -133,6 +137,32 @@ def test_clean_completion_prewarms_and_export_skips_the_engine(
     _wait_presynth_settled(harness.context)
 
 
+def test_default_does_not_presynth_before_user_confirms(
+    memory_db: Any, tmp_path: Any, sample_video: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """默认关：规划干净收官也**不**入队预合成——方案还没经用户确认。
+
+    2026-12-10 业主裁决。预热的是本批全部方案，用户多半只挑一条、还可能改稿/重掷/
+    精修（缓存键随文案变），大半白烧且占着 GPU。出片照常真合成，不受影响。
+    """
+    project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    harness.context.settings.update(_LLM_SETTINGS)
+    harness.context.settings.pop("narration.presynth_auto", None)
+    engine = _CountingTextTts()
+    _stub_language_and_tts(monkeypatch, [])
+    monkeypatch.setattr(synthesis, "create_tts", lambda *a, **k: engine)
+
+    result = harness.rpc(
+        "narration.plan_variants",
+        {"project_id": project_id, "modes": ["full_narration"], "k": 1},
+    )
+    status = _wait_terminal(harness, str(result["job_id"]))
+    assert status["status"] == "completed", status.get("error")
+    assert _presynth_rows(harness.context) == [], "默认不得自动预合成"
+    assert engine.calls == [], "方案未确认前不该有真合成"
+
+
 def test_export_in_flight_suppresses_presynth(
     memory_db: Any, tmp_path: Any, sample_video: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -140,6 +170,7 @@ def test_export_in_flight_suppresses_presynth(
     project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
     harness.context.settings.update(_LLM_SETTINGS)
+    harness.context.settings["narration.presynth_auto"] = "1"
     _stub_language_and_tts(monkeypatch, [])
 
     busy = harness.context.job_store.create("export", ref_id=project_id)

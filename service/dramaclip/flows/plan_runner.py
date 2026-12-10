@@ -80,6 +80,16 @@ def _front_busy(context: AppContext) -> bool:
     return bool(types & _FRONT_BUSY_TYPES)
 
 
+def _presynth_auto(settings: dict[str, str]) -> bool:
+    """规划收官后是否自动预合成配音（`narration.presynth_auto`，默认关）。
+
+    默认关（2026-12-10 业主裁决「方案还没确认就自动跑配音不合适」）：预热的是本批
+    全部方案，用户多半只挑一条、还可能改稿/重掷/精修（缓存键随文案变），大半白烧，
+    且占着 GPU。开关只挡**自动**入队；出片照常真合成，预热能力本身没动。
+    """
+    return str(settings.get("narration.presynth_auto", "0")).strip() == "1"
+
+
 def _presynth_eligible(context: AppContext) -> bool:
     """预合成入队守卫：没有渲染类前台作业在跑、也没有同类预合成在跑。"""
     types = {row.get("type") for row in context.job_store.list_recent(active_only=True)}
@@ -144,10 +154,11 @@ def _settle_plan_batch(
 
     B10：评分在 job 落终态**之后**跑——job 的成败与时长只由方案生成决定，评分
     慢/炸都不影响已定的终态（业主红线：评分失败不挡方案生成）；取消的作业不评分。
-    C1：规划干净收官（无失败、无取消）且批内有落库方案时，入队 narration_presynth
-    把配音缓存先热好——出片的 TTS 是耗时大头，规划→选稿→出片之间的人工间隔足以
-    备齐缓存，出片阶段直接命中。守卫：渲染类作业在跑不抢资源；已有预合成在跑不
-    重复入队；纯台词批（无旁白）进作业体后静默空转；预热失败不反咬规划。
+    C1：规划干净收官（无失败、无取消）且批内有落库方案、且 `narration.presynth_auto`
+    开着时，入队 narration_presynth 把配音缓存先热好——出片的 TTS 是耗时大头。**默认
+    关**（2026-12-10 业主裁决）：方案还没经用户确认就开跑配音不合适，预热的是本批
+    全部方案且改稿即失效。守卫：渲染类作业在跑不抢资源；已有预合成在跑不重复入队；
+    纯台词批（无旁白）进作业体后静默空转；预热失败不反咬规划。
     """
     if cancel_event.is_set():
         context.job_store.mark_cancelled(job_id)
@@ -160,7 +171,12 @@ def _settle_plan_batch(
         context.job_store.mark_completed(job_id)
     if not cancel_event.is_set():
         _score_batch(context, job_id, project_id, settings)
-        if not failures and presynth_candidates and _presynth_eligible(context):
+        if (
+            not failures
+            and presynth_candidates
+            and _presynth_auto(settings)
+            and _presynth_eligible(context)
+        ):
             launch_threaded_job(
                 context,
                 job_type="narration_presynth",
