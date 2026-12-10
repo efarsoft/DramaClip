@@ -21,12 +21,8 @@ from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable
 
 logger = logging.getLogger(__name__)
 
-# 语速常数：不是行业口径，是量出来的（探针 scratch/_speed_probe.py，IndexTTS-2.5；
-# 参考音 data/voices 默认自动参考音，14/36/63 字三档默认定速分别为
-# 3.34 / 3.78 / 3.30 字/秒，合起来 3.45）。旧值 4.2 取自「约 250 字/分钟」的常识，
-# 实际比它慢 ~20%——按窗口写字时这一笔就是把旁白写长，念到一半被止损改写或弃段。
-# 取 3.4 而不是 3.45：宁可少写一句，也不要念不完。
-_CHARS_PER_SECOND = 3.4
+# 语速与时长换算已收进 pace.py（单一真相源：提示词教的、选段表给的、门禁算的同源），
+# 调用方改从那里引，本模块不再转出口。
 _MIN_SEGMENTS = 2  # Pydantic schema 层解析下限，仅拦空稿
 # 正文段数下限：只作「防退化」兜底——拦住 1~2 段把整条故事一笔带过的空洞稿，
 # 而非按时长凑段。业主优先级为「成品质量/完整度 > 时长」，故不设随集数膨胀的硬门
@@ -276,11 +272,6 @@ class Script(BaseModel):
     # 清洗层吃掉的段数（未知集号/越界/重叠/空文案）：随剧本一路带到方案卡，
     # 界面据此说"剧本丢弃 N 段"，不再让方案看起来天生就这么长。
     dropped_segments: int = 0
-
-
-def estimate_duration(text: str) -> float:
-    """按文案字数估算 TTS 时长（合成后以实际音频时长回填）。"""
-    return max(1.0, round(len(text) / _CHARS_PER_SECOND, 2))
 
 
 def _require_explicit_episode(raw: Any, durations: dict[int, float]) -> None:

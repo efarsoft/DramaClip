@@ -397,6 +397,72 @@ def test_cta_soft_rule_accepts_natural_emotion_bound_variants() -> None:
     assert finding.severity == "soft"
 
 
+def test_cta_soft_rule_accepts_diankai() -> None:
+    """「点开」是最自然的导看说法，原先漏在 _CLICK_RE 外——模型照规则写反被判不合格。"""
+    script = {
+        "hook": "她替嫁进了将军府",
+        "segments": [_seg_text("她转身离府，再没回头。")],
+        "cta": "她手里那两万还剩多少，点开全集看。",
+    }
+    report = A.review_script(script, [])
+    finding = next(f for f in report.findings if f.rule_id == "STRUCT_CTA_THREE_PART")
+    assert finding.passed is True
+
+
+def test_person_consistency_ignores_quoted_lines() -> None:
+    """引号内是台词直给，不算旁白人称：提示词鼓励引台词，规则不能反过来罚它。
+
+    实测稿里引一句「你至于吗」就被判「一/二人称同时出现」。
+    """
+    script = {
+        "hook": "她烧到三十九度，他甩下一句「我又不是你保姆」。",
+        "segments": [
+            _seg_text("她求丈夫煮碗粥，他头也不回。"),
+            _seg_text("她只回了一句「你至于吗」，转身把家搬空了。"),
+        ],
+        "cta": "点开全集看。",
+    }
+    by_id = {f.rule_id: f for f in A.review_script(script, []).findings}
+    assert by_id["FUND_PERSON_CONSISTENT"].passed is True
+
+    mixed = {
+        "hook": "她烧到三十九度。",
+        "segments": [
+            _seg_text("我求他煮碗粥，你猜他怎么回。"),
+            _seg_text("她转身把家搬空了。"),
+        ],
+        "cta": "点开全集看。",
+    }
+    by_id = {f.rule_id: f for f in A.review_script(mixed, []).findings}
+    assert by_id["FUND_PERSON_CONSISTENT"].passed is False, "旁白自己混用人称仍要报"
+
+
+def test_invented_anchor_only_flags_what_transcript_lacks() -> None:
+    """编造锚点规则要核对转写：转写里真有的数字不该被报成疑似编造。
+
+    实测稿里「二十三岁」是第 3 集原话，却因「有数量词形状」被报——喂回模型
+    就等于让它删掉真实数字。「一个」这类两字量词同样不该算硬锚点。
+    """
+    transcript = [
+        {"episode": 1, "start": 0.0, "end": 4.0, "text": "三十三的人跟二十三的小姑娘吃日料。"},
+    ]
+    script = {
+        "hook": "他陪二十三岁的吃日料。",
+        "segments": [_seg_text("他一个都答不上。"), _seg_text("她把家搬空了。")],
+        "cta": "点开全集看。",
+    }
+    by_id = {f.rule_id: f for f in A.review_script(script, transcript).findings}
+    assert by_id["FUND_NO_INVENTED_ANCHOR"].passed is True
+
+    invented = {
+        "hook": "他欠下八千两。",
+        "segments": [_seg_text("她把家搬空了。"), _seg_text("他连夜跑了。")],
+        "cta": "点开全集看。",
+    }
+    by_id = {f.rule_id: f for f in A.review_script(invented, transcript).findings}
+    assert by_id["FUND_NO_INVENTED_ANCHOR"].passed is False, "转写里没有的硬锚点仍要报"
+
+
 def test_hook_payoff_flags_unfulfilled_anchor() -> None:
     """钩子抛出「玉佩」正文全部未再现＝标题党悬空（软标记需人工）。"""
     script = {

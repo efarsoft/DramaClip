@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from dramaclip.engines.narration import angles, copywriter, flow_writer, scriptwriter
+from dramaclip.engines.narration import angles, copywriter, flow_prompt, scriptwriter
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
 
 _ADJUDICATED = ("如数家珍", "接下来呢", "先把约束放一边", "不占创意注意力")
@@ -31,7 +31,7 @@ def test_copy_prompt_has_hard_soft_and_self_check() -> None:
 
 
 def test_flow_prompt_has_self_check() -> None:
-    assert "【交稿前自检】" in flow_writer.FLOW_SYSTEM
+    assert "【交稿前自检】" in flow_prompt.FLOW_SYSTEM
 
 
 def test_angles_prompt_separates_parse_rules_from_quality() -> None:
@@ -43,7 +43,7 @@ def test_adjudicated_wording_is_gone_from_generation_prompts() -> None:
     texts = (
         scriptwriter.system_prompt(),
         copywriter.system_prompt({}, "full_narration"),
-        flow_writer.FLOW_SYSTEM,
+        flow_prompt.FLOW_SYSTEM,
         angles._SYSTEM_PROMPT,
     )
     for token in _ADJUDICATED:
@@ -54,3 +54,5 @@ def test_question_cap_and_ending_variety_are_not_duplicated() -> None:
     """同一句「相邻段禁止同款收尾」曾同时挂在两条规则上：配额归配额，收尾归收尾。"""
     assert "相邻段禁止同款收尾" not in RULE_TEXTS["question_ending_cap"]
     assert "相邻段禁止同款收尾" in RULE_TEXTS["no_same_ending_adjacent"]
+
+

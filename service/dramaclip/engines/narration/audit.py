@@ -55,14 +55,28 @@ _SURNAME = (
     "严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳"
 )
 _FABRIC_RE = re.compile(r"^([" + _SURNAME + r"])[爷娘姐妹哥弟子女君主公婆夫郎妃后王帝翁侄]$")
-_CLICK_RE = re.compile(r"点击|点进|点进去|继续看|接着看|主页|链接|左下角|右下角")
+_CLICK_RE = re.compile(r"点击|点开|点进|点进去|继续看|接着看|主页|链接|左下角|右下角")
 _WATCH_ALL_RE = re.compile(r"免费|立即观看|看全集|看全剧|全集|全剧|后续|下文|结局")
+# 引号内是台词直给，不算旁白人称：提示词鼓励「关键台词可加引号直给」，
+# 人称规则不能反过来罚它（实测一稿里引一句「你至于吗」就被判人称混用）。
+_QUOTED_LINE_RE = re.compile(r"“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|\"[^\"]*\"")
 # 可疑数量/专名锚点：无转写时也要标软风险（arabic 数 + 中文数量/称谓式专名）
 _QUANTITY_RE = re.compile(
     r"\d{2,}|[零〇一二三四五六七八九十百千万亿]+\s*(两|金银|斤|块|岁|人|个|贯|锭|两银)"
 )
 # 转写外身份/称号类（如「九千岁/王爷/公主」）——出现即高疑似编造，需对照转写
 _TITLE_CLAIM_RE = re.compile(r"九千岁|王爷|公主|皇子|娘娘|陛下|皇帝|宰相|丞相|将军|圣上")
+# 数量锚点的「数字核」：文案写「二十三岁」而转写说「二十三的小姑娘」是同一件事，
+# 按整串比对会把它判成编造——比对数字核才对。
+_NUM_CORE_RE = re.compile(r"\d{2,}|[零〇一二三四五六七八九十百千万亿]+")
+
+
+def _anchor_in_transcript(hit_text: str, transcript_text: str) -> bool:
+    """锚点是否出自转写：整串命中，或数字核命中（量词说法不同不算编造）。"""
+    if hit_text in transcript_text:
+        return True
+    core = _NUM_CORE_RE.match(hit_text)
+    return bool(core and core.group(0) in transcript_text)
 
 
 def _count(text: str, needles: Iterable[str]) -> int:
@@ -546,7 +560,7 @@ def _numerals_and_person_findings(
         needs_human=True,
         fix_hint="把这些片段里的阿拉伯数字逐个改写成中文数词（2000→两千，47→四十七）",
     ))
-    joined = hook + cta + " ".join(s.get("text", "") for s in segs)
+    joined = _QUOTED_LINE_RE.sub("", hook + cta + " ".join(s.get("text", "") for s in segs))
     fp = _count(joined, _PERSON_FIRST)
     sp = _count(joined, _PERSON_SECOND)
     findings.append(Finding(
@@ -584,15 +598,39 @@ def _fabrication_findings(
     ]
 
 
-def _invented_anchor_findings(segs: list[dict[str, Any]]) -> list[Finding]:
-    """基本功组四：可疑数量/称号锚点（软+需人工）：转写外「八千两/九千岁」式硬锚点。"""
-    invent_hits = []
-    for i, s in enumerate(segs):
-        t = s.get("text", "") or ""
-        q = _QUANTITY_RE.search(t)
-        title = _TITLE_CLAIM_RE.search(t)
-        if q or title:
-            invent_hits.append((i, (q.group(0) if q else "") or (title.group(0) if title else "")))
+def _invented_anchor_findings(
+    segs: list[dict[str, Any]],
+    transcript: list[dict[str, Any]] | None = None,
+    hook: str = "",
+    cta: str = "",
+) -> list[Finding]:
+    """基本功组四：可疑数量/称号锚点（软+需人工）：只报转写里查不到的那些。
+
+    原实现只看「有没有数量词形状」，从不核对转写——「二十三岁」这类转写原话
+    也会被报成疑似编造，喂回模型等于让它删掉真实数字；「一个」这种量词更纯属
+    噪声。现在与 _fabrication_findings 同口径：命中且转写里没有才算疑似；
+    无转写（网关/样本复核）时保守照报，不吞风险。
+
+    同时把 hook/cta 纳入扫描：钩子恰恰是最容易为凑锚点编数字的地方（实测稿的
+    「两万」「朝南的房子」都在钩子与 CTA 里），只看正文等于漏掉一半。
+    """
+    transcript_text = "".join(seg.get("text", "") for seg in (transcript or []))
+    targets: list[tuple[str, str]] = [("hook", hook or ""), ("cta", cta or "")]
+    targets += [
+        (f"segment[{i}]", str(s.get("text") or "")) for i, s in enumerate(segs)
+    ]
+    invent_hits: list[tuple[str, str]] = []
+    for where, t in targets:
+        for hit in (_QUANTITY_RE.search(t), _TITLE_CLAIM_RE.search(t)):
+            # 「一个/两人」这类两字量词不是硬锚点，直接放过
+            if not hit or len(hit.group(0)) < 3:
+                continue
+            if transcript is not None and _anchor_in_transcript(
+                hit.group(0), transcript_text
+            ):
+                continue
+            invent_hits.append((where, hit.group(0)))
+            break
     return [
         Finding(
             "FUND_NO_INVENTED_ANCHOR", "fund_base", "soft",
@@ -600,7 +638,7 @@ def _invented_anchor_findings(segs: list[dict[str, Any]]) -> list[Finding]:
             "未检出可疑转写外数量/称号锚点"
             if not invent_hits
             else f"疑似转写外硬锚点：{invent_hits[:3]}（须原样出自转写，禁止为凑锚点发明）",
-            location=";".join(f"segment[{i}]" for i, _ in invent_hits) if invent_hits else "",
+            location=";".join(where for where, _ in invent_hits) if invent_hits else "",
             prompt_quote=_RULES["anchor_from_transcript"],
             needs_human=True,
         )
@@ -777,7 +815,7 @@ def review_script(
     findings.extend(_numerals_and_person_findings(segs, hook, cta))
     if transcript:
         findings.extend(_fabrication_findings(segs, transcript))
-    findings.extend(_invented_anchor_findings(segs))
+    findings.extend(_invented_anchor_findings(segs, transcript, hook, cta))
     findings.extend(_narrative_texture_findings(segs))
     duplicate = _duplicate_line_finding(segs)
     if duplicate is not None:

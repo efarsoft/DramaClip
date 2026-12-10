@@ -96,7 +96,7 @@ SPECS: list[PromptSpec] = [
         "prompt.flow_system",
         "整篇解说·结构指令",
         "整篇线（narration.flow_style）写稿时用，管结构与引用纪律；改坏会让引用失守——出现转写里没有的情节。",
-        _default("dramaclip.engines.narration.flow_writer", "FLOW_SYSTEM"),
+        _default("dramaclip.engines.narration.flow_prompt", "FLOW_SYSTEM"),
     ),
     PromptSpec(
         "prompt.titles_system",
@@ -130,3 +130,4 @@ def system_override(settings: dict[str, str], key: str) -> str | None:
     """settings 里的非空覆盖优先，否则返回 None（引擎用内置默认）。"""
     value = settings.get(key, "")
     return value if value else None
+

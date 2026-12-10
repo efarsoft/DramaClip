@@ -26,6 +26,7 @@ from dramaclip.engines.narration.casting import (
     scene_visual_score,
 )
 from dramaclip.engines.narration.modes import _RAW_CLIP_VISUAL_W
+from dramaclip.engines.narration.pace import char_budget
 
 DEFAULT_MIN_SCORE = 60.0
 DEFAULT_MAX_GAP_S = 1.5  # 同集邻接合并：间隙 ≤1.5s 视为连续剧情（与 raw_clip 同口径）
@@ -55,6 +56,15 @@ class Candidate:
     @property
     def duration_s(self) -> float:
         return round(self.end - self.start, 3)
+
+    @property
+    def max_chars(self) -> int:
+        """这段画面装得下的口播字数上限（含标点），与门禁 estimate_duration 同源。
+
+        0.2.7 实测稿里表只给时长不给字数，模型自己做除法——4.4s 的窗写了 28 字。
+        把除法在这里做完，提示词和门禁就不会各算各的。
+        """
+        return char_budget(self.duration_s)
 
 
 def min_score_from_settings(settings: dict[str, str] | None) -> float:

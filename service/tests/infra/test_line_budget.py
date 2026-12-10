@@ -26,19 +26,16 @@ _FILE_RATCHET: dict[str, int] = {
     # 时间码按两位小数比），外加 NARR_EMOTION_BEAT / STRUCT_EPISODE_JUMP 两条
     # 结构检查。结构检查与判定规则同源，拆出会多一处真相源，故记账不拆；
     # 下一轮整理 audit 规则注册表时随拆清。
-    "dramaclip/engines/narration/audit.py": 877,
-    # +51（2026-12-09 剧情解说成片质量批 S4）：选段表先排片、写稿按号落位——
-    # FlowLine.no 解析、候选块渲染、按号取真实起止/同段重用降级/跳序与超窗分类。
-    # 这几段与 write_flow_script 共用同一套落位语义，下一步把「落位」提炼成
-    # flow_place.py 一并降回 800 以下。
-    "dramaclip/engines/narration/flow_writer.py": 851,
+    # +38（2026-12-10 门禁精简批）：三条规则去误伤——人称统计剔除引号内台词、
+    # 编造锚点改为核对转写（含数字核与 hook/cta）、CTA 认「点开」。都是「规则判错」
+    # 的修正而非新规则，拆出去会多一处真相源；随规则注册表整理一并清。
+    "dramaclip/engines/narration/audit.py": 915,
     # +124（2026-12-09 剧情解说成片质量批 S1/S2/S3/S5/S6）：跨集尾接落段
     # （_apply_tail_links）、旁白槽位的角色兜底与情绪档传递、双角色音色选择、
     # 越集尾四出口。都是同一条编排链上的阶段，拆出去会变成「编排被切成两半」，
     # 下一步随尾接/音色两块各自成模块时一起降。
-    "dramaclip/engines/narration/pipeline.py": 924,
-    # +8（2026-12-09）：写稿提示词加【语气纪律】段与 emo 字段读取。
-    "dramaclip/engines/narration/scriptwriter.py": 808,
+    # +1（2026-12-10）：estimate_duration 改从 pace.py 单一真相源引入。
+    "dramaclip/engines/narration/pipeline.py": 925,
     # +3：episode_detail 暴露 characters（人物表随详情按集补拉，坏列降级空表守卫，
     # 294ddc15）。api 层拆分启动时随 episode_detail 一并下沉，此账随拆清
     # +69（2026-12-09 并行主题，未提交在工作树）：转写精修/分析预检相关入参校验与
@@ -76,11 +73,9 @@ _FUNC_RATCHET: dict[str, int] = {
     # +3：P1-11 取消贯穿（cancel 参数与两处透传行，2026-11-30）
     "dramaclip/engines/exporter/loudness.py::normalize_in_place": 123,
     # +3（2026-12-09）：每句可带语气档（emo 字段透传进 FlowLine），与角色兜底同源。
-    "dramaclip/engines/narration/flow_writer.py::write_flow_script": 151,
-    # +29（2026-12-09 S4）：按号落位分支（号不存在/跳序→invalid_nos、同段重用→
-    # 降级无锚续写、文案超窗→overs 而不拉长窗口）。与 write_flow_script 同批落位，
-    # 一起往 flow_place.py 提炼后降回。
-    "dramaclip/engines/narration/flow_writer.py::_flow_to_script": 149,
+    # +11（2026-12-10 门禁精简批）：accepted 改为全链通过后写、soft 白名单回喂、
+    # 落位三笔账抽成 _record_layout_notes——净增 11 行，仍在 120 帽内（现 151）。
+    "dramaclip/engines/narration/flow_writer.py::write_flow_script": 152,
     # +50（2026-12-09 S1/S2/S5）：整篇线补场景切点与窗对齐、越集尾窗口让尾、
     # 旁白槽位带情绪档。同属「按集铺轴」这一件事，拆开会让铺轴语义散在两处。
     "dramaclip/engines/narration/pipeline.py::build_from_script_episodes": 190,

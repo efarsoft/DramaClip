@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from dramaclip.engines.analysis.models import AsrSegment
-from dramaclip.engines.narration import copywriter, flow_writer, scriptwriter
+from dramaclip.engines.narration import copywriter, flow_prompt, scriptwriter
 from dramaclip.engines.narration.casting import EpisodeMaterial
 from dramaclip.engines.narration.models import NarrationText, PlanData, TimelineSegment
 from dramaclip.engines.narration.pipeline import MODE_LABELS
@@ -110,7 +110,7 @@ def _copy(mode: str, genre: str, directives: str = "") -> tuple[str, str]:
 def _flow(
     genre: str, directives: str = "", prompts: dict[str, str] | None = None
 ) -> tuple[str, str]:
-    return flow_writer.build_flow_request(
+    return flow_prompt.build_flow_request(
         _EPISODES,
         project_name=_PROJECT,
         angle_block=_ANGLE,
@@ -169,3 +169,5 @@ def test_rendered_prompt_matches_fixture(
         return
     assert system == system_path.read_text(encoding="utf-8"), f"system 变了：{name}"
     assert user == user_path.read_text(encoding="utf-8"), f"user 变了：{name}"
+
+

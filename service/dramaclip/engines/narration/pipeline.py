@@ -32,8 +32,9 @@ from dramaclip.engines.narration.models import (
     StrategySpec,
     TimelineSegment,
 )
+from dramaclip.engines.narration.pace import estimate_duration
 from dramaclip.engines.narration.scene_selection import layout_after_tts
-from dramaclip.engines.narration.scriptwriter import Script, estimate_duration
+from dramaclip.engines.narration.scriptwriter import Script
 from dramaclip.engines.narration.story_contract import bind_contract
 from dramaclip.engines.narration.synthesis import (
     _CACHE_MAX_BYTES,

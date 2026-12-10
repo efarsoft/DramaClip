@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from dramaclip.engines.narration import flow_writer
+from dramaclip.engines.narration import flow_prompt, flow_writer
+from dramaclip.engines.narration.scriptwriter import Script, ScriptSegment
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
 from tests.llm_stub import FakeLlm
 
@@ -81,20 +82,24 @@ class _AlwaysOkLlm:
 
 
 def test_flow_prompt_carries_hook_forms_and_rhythm_hint() -> None:
-    """W7-1：system 带钩子四形态库、user 带每秒约四字的节奏参考（正向指导）。"""
-    system, user = flow_writer.build_flow_request(
+    """W7-1：system 带钩子四形态库、user 带语速节奏参考（正向指导）。
+
+    语速口径只有一个数（pace.CHAR_PER_SECOND=3.4）：旧提示词写「每秒约四个字」，
+    门禁按 3.4 判超窗，模型照着教的话写、每一句都被自己的门禁判超窗。
+    """
+    system, user = flow_prompt.build_flow_request(
         _episode_inputs(),
         project_name="测试剧",
         angle_block="",
     )
     assert "结局前置" in system and "反常识断言" in system
     assert "绝境点名" in system and "诡异疑问" in system
-    assert "每秒约四个字" in user
+    assert "每秒约 3.4 个字" in user
     assert "参考不是硬性上限" in user
 
 
 def test_flow_prompt_carries_scene_emotion_self_check() -> None:
-    system, _user = flow_writer.build_flow_request(
+    system, _user = flow_prompt.build_flow_request(
         _episode_inputs(),
         project_name="测试剧",
         angle_block="",
@@ -370,6 +375,48 @@ def test_budget_overs_rejected_then_fixed(tmp_path: Path, monkeypatch: pytest.Mo
     assert trace["attempts"][0]["rejected_by"] == "budget"
 
 
+def test_by_number_overs_no_longer_reject_but_leave_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B：按号链的超窗句不再拒稿——落位已兜底，只把位置意见搭便车进反馈。
+
+    实测稿里预算闸最后一轮不拦（semantic_left=False），2 条超窗句直接进成片；
+    而前两轮它又白吃掉语义预算，让复述与评审再无否决权。现在预算只管记账。
+    """
+    payload = json.dumps(
+        {
+            "hook": {"text": "一碗药，毒死的不只是老鼠。"},
+            "segments": [
+                {"no": 1, "text": "她早就知道药里有人动了手脚，只是一直在等那人自己露馅的那一刻。"},
+                {"no": 2, "text": "收网的时辰到了。"},
+                {"no": None, "text": "她不动声色地等着。"},
+                {"no": None, "text": "屋里安静得只剩水壶在响。"},
+            ],
+            "cta": {"text": "点左下角看全集。"},
+        },
+        ensure_ascii=False,
+    )
+    llm = _AlwaysOkLlm(payload)
+    monkeypatch.setattr(flow_writer.variant_scoring, "score_one", lambda *_a, **_k: None)
+    script = flow_writer.write_flow_script(
+        llm,
+        _episode_inputs(),
+        project_name="测试剧",
+        angle_block="",
+        trace_path=tmp_path / "trace.json",
+        settings={"llm.model": "stub", "narration.flow_retell": "0"},
+        candidates=_candidate_table(),
+    )
+    assert len(llm.prompts) == 1, "一轮就交付：超窗不再触发重掷"
+    trace = json.loads((tmp_path / "trace.json").read_text(encoding="utf-8"))
+    attempt = trace["attempts"][0]
+    assert "rejected_by" not in attempt
+    assert attempt["accepted"] is True, "accepted 只在全链通过后写"
+    assert attempt["budget_overs"], "位置兜底仍要记账"
+    assert "挪到上一段之后" in "\n".join(attempt.get("rewrite_feedback", []))
+    assert len(script.segments) == 4, "降级不删句"
+
+
 def test_retell_gate_rejects_with_typed_fixes_then_adopts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -569,7 +616,7 @@ def test_past_copies_injected_and_dice_gate_rejects(
 ) -> None:
     """W9 跨片避重：历史基准随 <past_copy> 注入 prompt；3-gram 过似的稿被
     语义拒稿一次、第二轮放行——批内三件套同款判据（diversity.too_similar）。"""
-    system, user = flow_writer.build_flow_request(
+    system, user = flow_prompt.build_flow_request(
         _episode_inputs(),
         project_name="测试剧",
         angle_block="",
@@ -673,11 +720,11 @@ def _candidate_table() -> list[Any]:
 
 def test_candidate_block_only_when_table_is_given() -> None:
     """S4：给了候选表才进提示词，没表就是旧链路（不额外塞块）。"""
-    _system, plain = flow_writer.build_flow_request(
+    _system, plain = flow_prompt.build_flow_request(
         _episode_inputs(), project_name="测试剧", angle_block=""
     )
     assert "选段表" not in plain
-    _system, with_table = flow_writer.build_flow_request(
+    _system, with_table = flow_prompt.build_flow_request(
         _episode_inputs(),
         project_name="测试剧",
         angle_block="",
@@ -688,6 +735,65 @@ def test_candidate_block_only_when_table_is_given() -> None:
     assert "冲突 88" in with_table
     assert '"no": 选段号' in with_table
     assert "不必填满" in with_table
+
+
+def test_by_number_system_drops_time_and_count_self_check() -> None:
+    """按号链不教「查时间起止 / 段数达下限」——那两件都不是模型能管的事。
+
+    时间由候选段真实起止 + 落位决定，模型不写时间码；「段数达到要求下限」还与选段表
+    的「不必填满」正面冲突。引文链（无候选表）照旧保留这句。
+    """
+    by_number, _user = flow_prompt.build_flow_request(
+        _episode_inputs(),
+        project_name="测试剧",
+        angle_block="",
+        candidates=_candidate_table(),
+    )
+    assert "段数达到要求下限" not in by_number
+    assert "时间起止真实递增" not in by_number
+    assert "句子数跟着故事走" in by_number
+    quote_chain, _user = flow_prompt.build_flow_request(
+        _episode_inputs(), project_name="测试剧", angle_block=""
+    )
+    assert "段数达到要求下限" in quote_chain, "引文链仍由模型给时间，这句不能删"
+
+
+def test_placement_owned_hard_rules_recorded_not_rejected() -> None:
+    """按号链上时间/重叠违例只记账不拒稿：模型改不动时间码，拒稿只白烧一轮。"""
+    script = Script(
+        hook="一碗药，毒死的不只是老鼠。",
+        segments=[
+            ScriptSegment(
+                episode=1, start=90.0, end=95.0, text="她把这句话咽回肚子里。"
+            ),
+            ScriptSegment(
+                episode=1, start=95.0, end=99.0, text="她照常烧水做饭，等那人露马脚。"
+            ),
+        ],
+        cta="点开全集看结局。",
+    )
+    attempts: list[dict[str, Any]] = [{"parsed": True}]
+    hard, _soft = flow_writer._audit_hard(
+        attempts,
+        script,
+        transcript=[{"episode": 1, "start": 0.0, "end": 10.0, "text": "台词"}],
+        durations={1: 20.0},
+        prior_texts=None,
+        by_number=True,
+    )
+    assert hard == [], "落位-owned 的时间/重叠违例不该进拒稿清单"
+    assert attempts[-1]["audit"]["placement"], "必须记账，漏账就查不到落位 bug"
+    assert "STRUCT_TIME_BOUNDS" in attempts[-1]["audit"]["placement"]
+    # 引文链照旧拒稿
+    attempts2: list[dict[str, Any]] = [{"parsed": True}]
+    hard2, _soft2 = flow_writer._audit_hard(
+        attempts2,
+        script,
+        transcript=[{"episode": 1, "start": 0.0, "end": 10.0, "text": "台词"}],
+        durations={1: 20.0},
+        prior_texts=None,
+    )
+    assert [f.rule_id for f in hard2] == ["STRUCT_TIME_BOUNDS"]
 
 
 def test_candidate_no_places_on_the_true_span() -> None:
@@ -713,8 +819,12 @@ def test_candidate_no_places_on_the_true_span() -> None:
     assert overs == []
 
 
-def test_candidate_no_text_longer_than_window_goes_to_overs() -> None:
-    """文案超窗进 overs（带号），不把窗口拉长去够字数——这是 S4 与旧链路的分水岭。"""
+def test_candidate_no_text_longer_than_window_borrows_then_degrades() -> None:
+    """B（业主 2026-12-10 裁决）：超窗句不删句，先借空隙，借不到降级无锚续写。
+
+    旧行为是「超窗进 overs → 拒稿让模型收短」，实测三处失灵：模型不会算字数、
+    最后一轮照样带批注进成片、收短会删事实。现在位置问题由落位兜底，只记账。
+    """
     raw = {
         "hook": {"quote": "", "text": "一碗药，毒死的不只是老鼠。"},
         "segments": [
@@ -728,9 +838,37 @@ def test_candidate_no_text_longer_than_window_goes_to_overs() -> None:
     script, overs, _d, _c, _i = flow_writer._parse_and_layout(
         raw, _episode_inputs(), _candidate_table()
     )
-    assert script.segments[0].end == 9.0, "窗口仍是候选真实起止"
+    # 第 1 段窗 4.0-9.0（5s），这句估算 ~9.7s；下一段被用到的候选从 10.0 起，
+    # 只借到 6.0s → 借不到，降级为无锚续写（首句从本集开头起）。
     assert overs and overs[0]["no"] == 1
+    assert overs[0]["kind"] == "degraded"
     assert overs[0]["avail_s"] == 5.0
+    assert len(script.segments) == 4, "降级不删句：四句都还在"
+    assert script.segments[0].text.startswith("她早就知道药里有人动了手脚")
+
+
+def test_candidate_no_borrows_gap_when_next_used_segment_is_far() -> None:
+    """借空隙：超窗句顺延到装得下，不越集尾、不压下一段**被用到**的候选。"""
+    raw = {
+        "hook": {"quote": "", "text": "一碗药，毒死的不只是老鼠。"},
+        "segments": [
+            {"no": 1, "text": "她早就知道药里有人动了手脚，只是一直在等。"},
+            {"no": 2, "text": "收网的时辰到了。"},
+            {"no": None, "text": "她不动声色地等着。"},
+            {"no": None, "text": "屋里安静得只剩水壶在响。"},
+        ],
+        "cta": {"quote": "", "text": "点左下角看全集。"},
+    }
+    script, overs, _d, _c, _i = flow_writer._parse_and_layout(
+        raw, _episode_inputs(), _candidate_table()
+    )
+    # 第 1 段窗 4.0-9.0（5s），这句估算 ~6.2s；下一段被用到的候选从 10.0 起，
+    # 空隙 6.0s 装得下 → 借空隙，窗口顺延到 10.0，不压第 2 段。
+    assert overs and overs[0]["kind"] == "borrowed"
+    first, second = script.segments[0], script.segments[1]
+    assert first.start == 4.0, "起点仍是候选真实起点"
+    assert first.end == pytest.approx(10.0), "顺延到装得下，且不越过下一段起点"
+    assert (second.episode, second.start, second.end) == (1, 10.0, 14.0)
 
 
 def test_unknown_candidate_no_is_reported_not_silently_moved() -> None:
@@ -788,3 +926,5 @@ def test_candidate_out_of_order_is_reported_and_never_zero_length() -> None:
     )
     assert invalid == [1]
     assert all(seg.end > seg.start for seg in script.segments)
+
+

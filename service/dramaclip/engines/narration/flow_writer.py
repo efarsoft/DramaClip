@@ -17,7 +17,6 @@ A/B：settings ``narration.flow_style=1`` 时 dialogue_narration 走本线，与
 
 from __future__ import annotations
 
-import difflib
 import logging
 import time
 from dataclasses import dataclass
@@ -26,7 +25,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
-from dramaclip.engines.genre_taxonomy import genre_emphasis_block
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key
 from dramaclip.engines.narration import audit as narration_audit
 from dramaclip.engines.narration import diversity, variant_scoring
@@ -36,17 +34,10 @@ from dramaclip.engines.narration.candidates import (
     min_score_from_settings,
 )
 from dramaclip.engines.narration.findings import Finding
-from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
+from dramaclip.engines.narration.flow_place import place_flow
+from dramaclip.engines.narration.flow_prompt import build_flow_request
 from dramaclip.engines.narration.retell import retell_check
-from dramaclip.engines.narration.scriptwriter import (
-    FUNDAMENTALS,
-    Script,
-    ScriptSegment,
-    estimate_duration,
-    format_mute_canvas,
-    format_transcript_episodes,
-    format_visual_tracks,
-)
+from dramaclip.engines.narration.scriptwriter import Script
 from dramaclip.engines.narration.text_repair import repair_narration
 from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable
 from dramaclip.engines.tts.emotion import normalize_emotion
@@ -56,14 +47,27 @@ logger = logging.getLogger(__name__)
 SCRIPT_LLM_TIMEOUT_S = 600.0
 _MAX_ATTEMPTS = 3
 _RETRY_BACKOFF_S = (15.0, 30.0)
-_FUZZY_ANCHOR_RATIO = 0.55
 _MIN_BODY_LINES = 4  # 正文句数下限（防退化，同剧本链段数下限纪律）
-_BUDGET_TOL_S = 0.5  # 锚窗预算判定容差：小超不退稿（渲染期收短兜底够用）
-_HOOK_MIN_CHARS = 6  # 首选钩子低于此字数视为无效，备选候选接管
 _JUDGE_REJECT_BELOW = 7.0  # 六维评审总分低于此值触发重掷；7.0~8.0 只记批注不拒
 _JUDGE_NOTE_BELOW = 8.0  # 批注线：≥8.0 干净采纳
-_MAX_SEMANTIC_REJECTS = 2  # 语义类拒稿（预算/复述/评审）共享预算；audit 硬闸独立
+_MAX_SEMANTIC_REJECTS = 2  # 语义类拒稿（避重/复述/评审）共享预算；audit 硬闸独立
 _MAX_HIGHLIGHTS = 4  # 强拍标注确定性上限：全标 true 就退化成「拍拍都停」
+#: 回喂给模型的软规则白名单——只挑「改一句能修、且不与选段表冲突」的。
+#: 其余 20 条 soft 只留账：密度/配额类改一句修不了，人工清单类（跨集桥接）不是违规。
+#: 故意**不含** FUND_NO_INVENTED_ANCHOR / FUND_PERSON_CONSISTENT：这两条刚修过误报
+#: （转写里真有的数字、引号内的台词），先跑一轮看误报是否真的没了，再决定回喂。
+_SOFT_FEEDBACK_RULES = frozenset(
+    {
+        "STRUCT_EPISODE_JUMP",  # 跳集：表里有相邻集可补，改一句就能修
+        "NARR_EMOTION_BEAT",  # 连续 6 段无体感落点：补一处体感/心理瞬间
+        "STRUCT_CTA_THREE_PART",  # CTA 导看不全：补行动或悬念
+    }
+)
+#: 按号链上**不拒稿**的两条 hard：时间上界与同集不重叠。这两条的结果由落位
+#: （`flow_place`，我们自己的代码）决定，模型只给号和字——它重写一百遍也改不动
+#: 一个时间码。拒稿只会白烧一轮；真正的信号是「落位有 bug」，所以记账 + 报错，
+#: 让它进日志与 trace，而不是进模型的下一轮意见。引文链时间由模型给，照旧拒稿。
+_PLACEMENT_OWNED_HARD = frozenset({"STRUCT_TIME_BOUNDS", "STRUCT_NON_OVERLAP"})
 _RETELL_FIX_BY_ISSUE = {
     # 复述缺口 → 修订指令（缺口分类处置：先删和拆，不是补——重写纪律）
     "unclear": "这句没讲明白：把指代和因果写直白",
@@ -106,342 +110,6 @@ class FlowScript(BaseModel):
     def all_lines(self) -> list[FlowLine]:
         extra = [self.hook.alt] if self.hook.alt is not None else []
         return [self.hook, *extra, *self.segments, self.cta]
-
-
-def _flow_system() -> str:
-    return (
-        "【身份与边界】\n"
-        "你是这部剧的解说编剧。你看到的只有下面给出的台词转写节选（可能是每集跨头尾的抽样，不是全集逐字）；集外的故事一概不知，也不要补。"
-        "你要交付的是导看全集的推广片：讲完，观众要连夜去刷原剧。\n"
-        "【任务】\n"
-        "本轮交付形态：**一篇连贯的解说文章**，不是时间轴——不需要你算任何时间戳、"
-        "不需要管画面窗口，画面落点由后置工序按你的台词引用自动对齐。只管把故事"
-        "讲得抓人。\n"
-        + FUNDAMENTALS
-        + "\n【CTA】" + RULE_TEXTS["cta_three_part"] + "\n"
-        + "\n【开场：四种形态里挑最贴这部题材的一种】\n"
-        "无论选哪种，第一句都必须落在具体事实或具体处境上（身份/生死/数字/当众打脸），"
-        "禁「他竟然…」式空钩。\n"
-        "①结局前置：第一句就抛最震撼的结果或瞬间，不做任何铺垫（复仇/犯罪/反转题材顺手）；\n"
-        "②反常识断言：一句颠覆常识的判断或反问，逼观众想反驳（人性/现实题材顺手）；\n"
-        "③绝境点名：把窒息级的困境和具体处境叠进一句（灾难/求生/家庭题材顺手）；\n"
-        "④诡异疑问：呈现一个说不通的场景，让人必须问为什么（悬疑/奇幻题材顺手）。\n"
-        "首句控制在口播三秒念得完的长度。\n"
-        "【输出】\n"
-        "只输出 JSON，不要多余文字："
-        '{"hook": {"quote": "开场句依据的原文台词，一字不差摘录，无则空串", '
-        '"text": "开场钩子句", "alt": {"quote": "…", "text": "备选钩子，换一个切角；'
-        "没有把握就省略\"}, "
-        '"segments": [{"quote": "该句依据的原文台词，无则空串", "text": "解说句", '
-        '"highlight": true 可选, "emo": "语气档，可选" }…], '
-        '"cta": {"quote": "…", "text": "结尾引导句"}}。\n'
-        "【引用纪律】\n"
-        "每个句子的 quote 从下方转写台词行里**一字不差**摘录（可以是该句"
-        "台词的开头片段），后置工序按它把这句对齐到画面窗口；多数句子应当有锚，"
-        "纯转场/情绪句可给空串；**同一句台词最多被一个句子引用**——两处引用同一段"
-        "画面就是紧挨着复读。text 是写给观众听的解说，不要照抄 quote 的台词原文"
-        "——被引用的台词由画面原声呈现，你写的是承接与推进。\n"
-        "【highlight 纪律】\n"
-        "全文挑 2~4 个最强拍标 true（枪响/死亡/重大反转/"
-        "开场炸点这一级的事件）——只有这些句的解说结束后画面会留一小段原声呼吸"
-        "（旁白停、剧情声透出来收尾）；留白是标点不是空格，句句都停等于没停。\n"
-        "【语气纪律】\n"
-        "每句可以标一个语气档（可选，拿不准就不写）：urgent 紧迫 / angry 压着怒气 / "
-        "sad 低沉悲伤 / afraid 发虚恐惧 / surprised 突然拔高 / suspense 压低留白 / "
-        "calm 平实交代。\n"
-        "**只标这句话本来就带的语气**：不许为了凑语气改事实、加词、换说法、拆句，"
-        "也不许为了凑语气**删掉交代**（谁在做什么、谁对谁、为什么）——语气是标在已经"
-        "写好的句子上的，不是改句子的理由。标了不加分，不标不扣分。同一档连用三句以上"
-        "就换一档或留空——全片一个腔调，比没有腔调更糟。\n"
-        "【交稿前自检】\n"
-        "- 每句 quote 都能在转写里一字不差找到（或为空串）；\n"
-        "- 同一句台词没有被两个句子引用；\n"
-        "- 通读一遍：有没有一句是只为凑长度写的，删掉它。"
-    )
-
-
-#: 可编辑 UI 缺省：模块常量在导入期固定，登记表按名字取（见 llm_prompts.SPECS）。
-FLOW_SYSTEM = _flow_system()
-
-
-def build_flow_request(
-    episode_inputs: list[dict[str, Any]],
-    *,
-    project_name: str,
-    angle_block: str,
-    style_directives: str = "",
-    genre: str = "",
-    prompts: dict[str, str] | None = None,
-    past_copies: list[str] | None = None,
-    candidates: list[Candidate] | None = None,
-) -> tuple[str, str]:
-    """纯函数：组装整篇线的 (system, user)，不调用 LLM（审计/回放工具复用）。
-
-    `candidates` 非空时用户消息里多一张**选段表**，回读契约从「引文对齐」换成
-    「按号选段」（S4）：模型只选号 + 写字，时间码一律由候选段的真实起止决定。
-    """
-    transcript_block = format_transcript_episodes(episode_inputs)
-    if not transcript_block:
-        raise ValueError("编剧无米下锅：所有集都没有台词转写")
-    anchor_block = (
-        "转写按集分组（每组以「【第N集】」单独一行开头），其后每行一条台词，"
-        "格式为「开始-结束 台词」，时间为该集内的相对时间。"
-        "受上下文预算限制，每组是该集跨头尾的均匀摘录（集首与集尾台词必定保留），"
-        "不是全量逐字。你的 quote 必须从这些台词行里摘录。\n"
-        "句子长度参考节奏：每句解说锚定的台词片段时长，按每秒约四个字的口播速度"
-        "折算，就是它顺口的长度——关键冲突可以多给两句戏份，转场过渡一句带过即可；"
-        "这是参考不是硬性上限，讲得自然优先。"
-    )
-    candidates_block = format_candidate_block(candidates or [])
-    style_block = f"\n解说风格要求：{style_directives}" if style_directives != "" else ""
-    visual_suffix = format_visual_tracks(episode_inputs)
-    visual_suffix = f"\n\n{visual_suffix}" if visual_suffix else ""
-    mute_block = format_mute_canvas(episode_inputs)
-    mute_suffix = f"\n\n{mute_block}" if mute_block else ""
-    user_prompt = (
-        f"项目：{project_name}\n"
-        f"句子数随剧情需要而定：把关键冲突讲透、反转给足戏份；故事短就少写几句。\n"
-        f"{anchor_block}\n"
-        f"{angle_block}\n"
-        + (f"{candidates_block}\n" if candidates_block else "")
-        + "台词转写：\n" + transcript_block
-        + visual_suffix
-        + mute_suffix
-        + genre_emphasis_block(genre)
-        + f"{style_block}"
-    )
-    override = (prompts or {}).get("prompt.flow_system")
-    system = override if override else FLOW_SYSTEM
-    avoid_block = diversity.past_copy_block(past_copies or [])
-    if avoid_block:
-        user_prompt = f"{avoid_block}\n{user_prompt}"
-    return system, user_prompt
-
-
-def format_candidate_block(candidates: list[Candidate]) -> str:
-    """选段表（喂 LLM）：一行一段，号/集/起止/长度/冲突分/台词引子。
-
-    为什么不给整篇时间轴：给时间码模型就会算时间码，而它算不准（旧链路「估算
-    差半句」是同一件事的另一种表现）。给它一张**真实存在的段表**，它只需要做
-    一件它擅长的事——决定讲哪几段、每段说什么。
-    """
-    if not candidates:
-        return ""
-    rows = [
-        f"{item.number}. 第{item.episode_number}集 {item.start:.2f}-{item.end:.2f}s"
-        f"（{item.duration_s:.1f}s，冲突 {item.score:.0f}）"
-        + (f"「{item.quote}」" if item.quote else "（本段无台词，动作戏）")
-        for item in candidates
-    ]
-    return (
-        "【选段表·本轮按号选段】\n"
-        "下面是编排层从素材里算出的**真实可铺段**，编号是唯一凭据。你只管选号、写字：\n"
-        "不要算时间码，也不要再靠 quote 对齐画面。\n"
-        + "\n".join(rows)
-        + "\n填法：segments 每行写 {\"no\": 选段号, \"text\": \"解说句\", "
-        "\"highlight\": true 可选}；纯转场/情绪句写 {\"no\": null, \"text\": …}。\n"
-        "- no 必须来自上表，不许自己编号；号错了这句会被退回重写；\n"
-        "- 一段最多用一次（同一段被两句引用＝紧挨着复读）；\n"
-        "- **不必填满**：故事需要几句就用几段，宁可少而准，不要为凑长度硬塞；\n"
-        "- 顺序跟着上表走（集号、时间递增），别跳来跳去。"
-    )
-
-
-def _transcript_index(
-    episode_inputs: list[dict[str, Any]],
-) -> list[tuple[int, float, float, str]]:
-    return [
-        (
-            int(ep["number"]),
-            float(seg["start"]),
-            float(seg["end"]),
-            str(seg.get("text") or "").strip(),
-        )
-        for ep in episode_inputs
-        for seg in (ep.get("segments") or [])
-        if str(seg.get("text") or "").strip()
-    ]
-
-
-def _next_episode(number: int, durations: dict[int, float]) -> int | None:
-    """紧邻且有时长的下一集：缺时长的集铺不了轴，跳过。没有则 None。"""
-    for ep in sorted(durations):
-        if ep > number and durations[ep] > 0:
-            return ep
-    return None
-
-
-def _anchor_of_quote(
-    quote: str,
-    transcripts: list[tuple[int, float, float, str]],
-) -> tuple[int, float, float] | None:
-    """quote → 依据的转写段 (集号, start, end)：精确子串优先，失配走 difflib 模糊。"""
-    q = quote.strip()
-    if not q:
-        return None
-    for number, start, end, text in transcripts:
-        if q in text or text in q:
-            return number, start, end
-    best: tuple[float, int, float, float] | None = None
-    for number, start, end, text in transcripts:
-        ratio = difflib.SequenceMatcher(None, q, text).ratio()
-        if ratio >= _FUZZY_ANCHOR_RATIO and (best is None or ratio > best[0]):
-            best = (ratio, number, start, end)
-    if best is None:
-        return None
-    _ratio, number, start, end = best
-    return number, start, end
-
-
-def _flow_to_script(
-    flow: FlowScript,
-    episode_inputs: list[dict[str, Any]],
-    candidates: list[Candidate] | None = None,
-) -> tuple[Script, list[dict[str, Any]], int, list[int]]:
-    """铺轴：**优先按候选号落位**，没有号才回落到引文对齐（S4）。
-
-    按号落位的意义不只是「少一层模糊匹配」：窗口用的是候选段**真实起止**，不再
-    `end = start + 估算时长` 外推，所以「窗口 0.5s 装 37 字」这类段不会凭空出现——
-    文案超窗会进 `overs` 退回模型收短，而不是悄悄把窗口拉长去够字数。
-
-    返回 (script, 超预算明细, 同锚去重数, 无效段号列表)：
-    - 同锚去重（W8）：同一段被第二个句子引用时，第二句降级为无锚续写——
-      剪辑纪律「重复使用须写明意图」，模型没写意图时紧挨复读比跟随叙事更伤；
-    - 无效段号（S4）：给了号但表里没有（编号/编错集），该句降级走引文，退回重写。
-    """
-    durations = {
-        int(ep["number"]): float(ep.get("duration") or 0.0) for ep in episode_inputs
-    }
-    transcripts = _transcript_index(episode_inputs)
-    by_no = {item.number: item for item in (candidates or [])}
-    placed: list[ScriptSegment] = []
-    cursor_by_ep: dict[int, float] = {}
-    seen_anchors: set[tuple[int, float]] = set()
-    used_nos: set[int] = set()
-    deduped = 0
-    invalid_nos: list[int] = []
-    overs: list[dict[str, Any]] = []
-    # 只铺 body 句：Script.hook/cta 是独立字段（build 链路专窗呈现 hook 首窗与
-    # cta 尾窗），把 hook/cta 行也铺进 segments 会造成双份旁白+锚窗重叠。
-    for line in flow.segments:
-        text = line.text.strip()
-        if not text:
-            continue
-        est = estimate_duration(text)
-        span = None
-        if line.no is not None:
-            candidate = by_no.get(line.no)
-            if candidate is None:
-                invalid_nos.append(line.no)
-            elif candidate.number in used_nos:
-                deduped += 1  # 同段重用＝复读，降级为无锚续写
-            else:
-                used_nos.add(candidate.number)
-                # 号是对的但位置已经过去了（模型偶发跳序）：不能倒回去压盖已铺的段，
-                # 也不能把 end 留成小于 start 的零长度段（渲染期直接丢，文案凭空消失）。
-                # 按无锚续写跟随光标，并记账退回重写。
-                if candidate.start < cursor_by_ep.get(candidate.episode_number, 0.0):
-                    invalid_nos.append(line.no)
-                else:
-                    span = (candidate.episode_number, candidate.start, candidate.end)
-        if span is not None:
-            number, start, end = span
-            window = max(end - start, 0.0)
-            if est > window + _BUDGET_TOL_S:
-                # 文案比这段画面长：不拉窗，交给收短（S4 的「不必填满」另一半）
-                overs.append(
-                    {
-                        "text": text[:40],
-                        "est_s": round(est, 1),
-                        "avail_s": round(window, 1),
-                        "target_chars": max(8, int(window / (est / max(len(text), 1)))),
-                        "no": line.no,
-                    }
-                )
-        else:
-            anchor = _anchor_of_quote(line.quote, transcripts)
-            if anchor is not None:
-                number, a_start, a_end = anchor
-                if (number, a_start) in seen_anchors:
-                    anchor = None  # 同锚降级：第二句按无锚续写
-                    deduped += 1
-                else:
-                    seen_anchors.add((number, a_start))
-            if anchor is not None:
-                limit_by_ep = durations.get(number, 0.0)
-                prev_end = cursor_by_ep.get(number)
-                # 无锚句可能已把锚窗吃到过半：锚句 start 顺延到前尾之后（不倒序），
-                # end 不早于 start+估算（文案短时保住锚窗剩余，长时按实测延展）
-                start = max(a_start, prev_end) if prev_end is not None else a_start
-                # 允许一段跨集（业主 2026-12-09 裁决）：可用窗口＝本集剩余 + 下一集整集。
-                # 最后一集没有下一集，装不下就进 overs 让模型收短——不再把 end 钳在集尾
-                # 压成零长度（零长度段渲染期直接被丢，文案在时间轴上整段消失）。
-                nxt = _next_episode(number, durations)
-                avail = limit_by_ep - start + (durations.get(nxt, 0.0) if nxt else 0.0)
-                # 起点钉在本集内：本集铺满后 start 不再往后累加，否则会一路漂到集外
-                # （实测 5 句连着漂到 127.91s，判「起点超界」三轮全废）。
-                if limit_by_ep:
-                    start = min(start, limit_by_ep)
-                end = max(a_end, start + est)
-                if est > avail + _BUDGET_TOL_S:
-                    overs.append(
-                        {
-                            "text": text[:40],
-                            "est_s": round(est, 1),
-                            "avail_s": round(avail, 1),
-                            "target_chars": max(
-                                8, int(avail / (est / max(len(text), 1)))
-                            ),
-                        }
-                    )
-            elif placed:
-                last = placed[-1]
-                number, start = last.episode, last.end
-                limit_by_ep = durations.get(number, 0.0)
-                est = estimate_duration(text)
-                if limit_by_ep:
-                    start = min(start, limit_by_ep)  # 起点不漂出本集
-                # 集尾剩余装不下整句：顺延到下一集开头（业主 2026-12-09 裁决允许一段
-                # 跨集）。绝不压成零长度——end==start 的段在渲染期被 end<=start 直接
-                # 丢弃，文案在时间轴上整段消失（现存文案实测 5 句塌成 80.55–80.55）。
-                # 已是最后一集（无下一集）则保留 end 越过集尾：验收层记跨集 soft，
-                # 渲染期按集裁窗。
-                tail_overflow = False
-                if limit_by_ep and start + est > limit_by_ep:
-                    nxt = _next_episode(number, durations)
-                    if nxt is not None:
-                        number, start = nxt, 0.0
-                        limit_by_ep = durations.get(nxt, 0.0)
-                    else:
-                        tail_overflow = True  # 最后一集：保留越过集尾
-                end = start + est
-                if limit_by_ep and not tail_overflow:
-                    end = min(end, limit_by_ep)
-            else:
-                number = transcripts[0][0] if transcripts else 1
-                start, end = 0.0, min(
-                    estimate_duration(text), durations.get(number, 0.0)
-                )
-        placed.append(
-            ScriptSegment(
-                episode=number,
-                start=round(start, 2),
-                end=round(end, 2),
-                text=text,
-                highlight=line.highlight,
-                emo=line.emo,
-            )
-        )
-        cursor_by_ep[number] = max(cursor_by_ep.get(number, 0.0), end)
-    hook_line = flow.hook
-    hook = hook_line.text.strip()
-    if len(hook) < _HOOK_MIN_CHARS and hook_line.alt is not None:
-        alt = hook_line.alt.text.strip()
-        if len(alt) >= len(hook):
-            hook = alt  # 多候选挑优：首选无效（空/过短）备选接管
-    hook = hook or (placed[0].text if placed else "")
-    cta = flow.cta.text.strip()
-    return Script(hook=hook, segments=placed, cta=cta), overs, deduped, invalid_nos
 
 
 def _script_as_plan_like(script: Script) -> dict[str, Any]:
@@ -496,8 +164,68 @@ def _parse_and_layout(
     for line in flow.all_lines():
         line.text = repair_narration(line.text.strip())
     clamped = _clamp_highlights(flow)
-    script, overs, deduped, invalid_nos = _flow_to_script(flow, episode_inputs, candidates)
+    script, overs, deduped, invalid_nos = place_flow(flow, episode_inputs, candidates)
     return script, overs, deduped, clamped, invalid_nos
+
+
+def _add_feedback(attempts: list[dict[str, Any]], items: list[str]) -> None:
+    """反馈**追加**不覆盖。
+
+    实测稿里段号反馈（invalid_nos）先写进去，随后任何一道闸拒稿都是
+    ``attempts[-1]["rewrite_feedback"] = [...]`` 整段赋值——段号反馈被覆盖，
+    等于没告诉过模型。改成追加去重，多条意见才能同时到达下一轮。
+    """
+    bucket: list[str] = attempts[-1].setdefault("rewrite_feedback", [])
+    for item in items:
+        if item not in bucket:
+            bucket.append(item)
+
+
+def _jump_feedback(script: Script, candidates: list[Candidate] | None) -> str | None:
+    """跳集意见：只有选段表里**真有中间集**时才给。
+
+    实测稿（flow_1210_095551）里模型从第 1 集直接跳到第 3 集——但那一轮的选段表
+    根本没有第 2 集的段，它选不到相邻集；这是编排层没给，喂回去只会让它在做不到
+    的事上反复重写。表里有中间集才提「优先取相邻集」。
+    """
+    episodes = [int(seg.episode) for seg in script.segments]
+    available = {c.episode_number for c in (candidates or [])}
+    for a, b in zip(episodes, episodes[1:], strict=False):
+        if abs(b - a) <= 1:
+            continue
+        lo, hi = min(a, b), max(a, b)
+        between = sorted(ep for ep in available if lo < ep < hi)
+        if between:
+            names = "、".join(f"第{ep}" for ep in between)
+            return (
+                f"- 段从第{a}集直接跳到第{b}集：选段表里{names}集有可用段，优先取相邻集；"
+                "确要跳集，前一段尾必须把跨集因果说破"
+            )
+    return None
+
+
+def _soft_notes(
+    soft_fails: list[Finding], script: Script, candidates: list[Candidate] | None
+) -> list[str]:
+    """软规则回喂：只挑「改一句能修、且不与选段表冲突」的那几条。
+
+    实测稿里 6 条 soft 违规三轮一字不变地重复——规则都教过、每条都自带
+    ``prompt_quote``，但从不进反馈，模型没有第二次机会知道自己在犯。
+    """
+    notes: list[str] = []
+    for finding in soft_fails:
+        if finding.rule_id not in _SOFT_FEEDBACK_RULES:
+            continue
+        if finding.rule_id == "STRUCT_EPISODE_JUMP":
+            note = _jump_feedback(script, candidates)
+            if note:
+                notes.append(note)
+            continue
+        notes.append(
+            f"- 规则 {finding.rule_id}：{finding.message}"
+            f"（{finding.prompt_quote or '按规则修正'}）"
+        )
+    return notes
 
 
 def _audit_hard(
@@ -506,30 +234,106 @@ def _audit_hard(
     transcript: list[dict[str, Any]],
     durations: dict[int, float],
     prior_texts: list[str] | None,
-) -> list[Finding]:
-    """硬规则审查：结论写进 attempts，返回 hard 违例（空=干净）。"""
+    *,
+    by_number: bool = False,
+) -> tuple[list[Finding], list[Finding]]:
+    """规则审查：结论写进 attempts，返回 (要拒稿的 hard 违例, soft 违例)。
+
+    按号链上时间/重叠两条由落位决定（见 `_PLACEMENT_OWNED_HARD`），只记账不拒稿。
+    """
     report = narration_audit.audit_script(
         script, transcript, episode_durations=durations, prior_texts=prior_texts
     )
-    hard_fails = [f for f in report.findings if f.severity == "hard" and not f.passed]
+    hard_all = [f for f in report.findings if f.severity == "hard" and not f.passed]
+    placement = (
+        [f for f in hard_all if f.rule_id in _PLACEMENT_OWNED_HARD] if by_number else []
+    )
+    hard_fails = [f for f in hard_all if f not in placement]
+    soft_fails = [f for f in report.findings if f.severity == "soft" and not f.passed]
     attempts[-1]["audit"] = {
         "hard": [f.rule_id for f in hard_fails],
-        "soft": [f.rule_id for f in report.findings if f.severity == "soft" and not f.passed],
+        "soft": [f.rule_id for f in soft_fails],
     }
+    if placement:
+        attempts[-1]["audit"]["placement"] = [f.rule_id for f in placement]
+        logger.error(
+            "落位产出违反时间/重叠硬规则（模型改不了，查 flow_place）：%s",
+            "；".join(f"{f.rule_id}: {f.message}" for f in placement),
+        )
     if hard_fails:
         attempts[-1]["audit_quotes"] = [f.prompt_quote or "" for f in hard_fails]
         attempts[-1]["audit_details"] = [
             f"{f.message}（{f.fix_hint or '按规则修正'}）" for f in hard_fails
         ]
-        attempts[-1]["rewrite_feedback"] = [
-            f"- 规则 {rule}：{detail}"
-            for rule, detail in zip(
-                attempts[-1]["audit_quotes"],
-                attempts[-1]["audit_details"],
-                strict=True,
+        _add_feedback(
+            attempts,
+            [
+                f"- 规则 {rule}：{detail}"
+                for rule, detail in zip(
+                    attempts[-1]["audit_quotes"],
+                    attempts[-1]["audit_details"],
+                    strict=True,
+                )
+            ],
+        )
+    return hard_fails, soft_fails
+
+
+def _position_notes(overs: list[dict[str, Any]]) -> list[str]:
+    """位置兜底的意见（B）：告诉模型哪句被挪了/丢了，下一轮别再犯。
+
+    只说**已经发生的事**——不要求它「必须收短」，因为收短会删事实；
+    给它两条出路：收短，或者换一个更长的段。
+    """
+    notes: list[str] = []
+    for item in overs:
+        kind = item.get("kind", "over")
+        if kind == "dropped":
+            notes.append(
+                f"- 「{item['text']}…」哪里都放不下（最后一集已到集尾），这句被丢掉了："
+                "把它并进相邻一句，或整句删掉，别再单独写一句"
             )
-        ]
-    return hard_fails
+        elif kind == "degraded":
+            notes.append(
+                f"- 「{item['text']}…」比第 {item['no']} 段画面长（估算 {item['est_s']}s / "
+                f"窗 {item['avail_s']}s），已挪到上一段之后、位置对不上画面：收短到 "
+                f"{item['target_chars']} 字左右，或换一个更长的段"
+            )
+    return notes
+
+
+def _position_gate(
+    attempts: list[dict[str, Any]],
+    overs: list[dict[str, Any]],
+    *,
+    semantic_left: bool,
+    by_number: bool,
+) -> _GateOutcome | None:
+    """位置兜底闸（B，业主 2026-12-10 裁决）：按号链不再拒稿，只记账+搭便车反馈。
+
+    旧预算闸「超窗 → 拒稿让模型收短」实测三处失灵：模型不会算字数（4.4s 的窗写
+    28 字）、最后一轮 ``semantic_left`` 为假时超窗句照样带批注进成片（实测稿那
+    2 条就是这么进去的）、收短会删事实。按号链的句子在落位时已经借空隙/降级/
+    弃段，这里只把位置意见写进反馈——只要后面任何一道闸拒稿，下一轮就能看到。
+    引文链没有候选表、无从借空隙，保留拒稿。
+    """
+    attempts[-1]["budget_overs"] = overs
+    if not overs or not semantic_left:
+        return None
+    if by_number:
+        _add_feedback(attempts, _position_notes(overs))
+        return None
+    attempts[-1]["rejected_by"] = "budget"
+    _add_feedback(
+        attempts,
+        [
+            f"- 「{item['text']}…」估算 {item['est_s']}s，画面窗只有 "
+            f"{item['avail_s']}s（约 {item['target_chars']} 字）——收短到 "
+            f"{item['target_chars']} 字左右，删修饰不删事实"
+            for item in overs
+        ],
+    )
+    return _GateOutcome(rejected=True, rejected_by="budget")
 
 
 def _run_semantic_gates(
@@ -544,12 +348,14 @@ def _run_semantic_gates(
     trace_path: Path | None,
     llm: LlmClient,
     semantic_left: bool,
+    by_number: bool = False,
 ) -> _GateOutcome:
-    """语义闸链（顺序：跨片避重 → 预算 → 复述 → 六维评审）。
+    """语义闸链（顺序：跨片避重 → 位置兜底 → 复述 → 六维评审）。
 
     各闸的批注/记录**无条件写进 attempts**（观测面不缺账），拒稿只在
     ``semantic_left`` 时发生（最后一轮强制采纳带批注——软信号不挡片）。
-    返回裁决；rejected=True 时主循环消耗一次语义预算。"""
+    返回裁决；rejected=True 时主循环消耗一次语义预算。
+    """
     # 跨片避重闸（W9）：与近期成稿 3-gram 过似 → 换表达重写（prompt 已注入
     # <past_copy> 基准，闸是验收兜底——两层缺一不可）。
     if past_copies:
@@ -558,22 +364,17 @@ def _run_semantic_gates(
             attempts[-1]["diversity_overlapped"] = True
             if semantic_left:
                 attempts[-1]["rejected_by"] = "diversity"
-                attempts[-1]["rewrite_feedback"] = [
-                    "- 与近期成稿表达过似：换开头方式与组织结构重写，"
-                    "事实与取材不变（基准已附在题目上方，先读再写）"
-                ]
+                _add_feedback(
+                    attempts,
+                    [
+                        "- 与近期成稿表达过似：换开头方式与组织结构重写，"
+                        "事实与取材不变（基准已附在题目上方，先读再写）"
+                    ],
+                )
                 return _GateOutcome(rejected=True, rejected_by="diversity")
-    # 预算闸（先排片后成稿）：画面装不下的句子生成期退回收短
-    if overs and semantic_left:
-        attempts[-1]["rejected_by"] = "budget"
-        attempts[-1]["rewrite_feedback"] = [
-            f"- 「{item['text']}…」估算 {item['est_s']}s，画面窗只有 "
-            f"{item['avail_s']}s（约 {item['target_chars']} 字）——收短到 "
-            f"{item['target_chars']} 字左右，删修饰不删事实"
-            for item in overs
-        ]
-        return _GateOutcome(rejected=True, rejected_by="budget")
-    attempts[-1]["budget_overs"] = overs
+    position = _position_gate(attempts, overs, semantic_left=semantic_left, by_number=by_number)
+    if position is not None:
+        return position
     # 复述闸（听懂了没，比评分狠）：无上下文观众闭卷复述 + 感受流缺口分类处置。
     # 文字稿=钩子+正文+引导（观众听到的全文）——钩子直接影响「主角目标明确」判定
     if retell_on:
@@ -618,7 +419,7 @@ def _run_semantic_gates(
                 if blind and blind != "没记住":
                     items.append(f"- 观众闭卷复述（错位处以此为准）：{blind[:400]}")
                 attempts[-1]["rejected_by"] = "retell"
-                attempts[-1]["rewrite_feedback"] = items
+                _add_feedback(attempts, items)
                 return _GateOutcome(rejected=True, rejected_by="retell")
     # 六维语义评审（软批注）：≥8 干净 / 7~8 批注 / <7 拒稿走语义预算
     if judge_on and settings is not None:
@@ -642,8 +443,8 @@ def _run_semantic_gates(
             if total < _JUDGE_REJECT_BELOW and semantic_left:
                 suggestion = str(verdict.get("suggestion") or "").strip()
                 attempts[-1]["rejected_by"] = "judge"
-                attempts[-1]["rewrite_feedback"] = (
-                    [f"- 评审建议：{suggestion}"] if suggestion else []
+                _add_feedback(
+                    attempts, [f"- 评审建议：{suggestion}"] if suggestion else []
                 )
                 return _GateOutcome(rejected=True, rejected_by="judge")
     return _GateOutcome(rejected=False, rejected_by="")
@@ -665,6 +466,36 @@ def _candidates_of(
     except (KeyError, TypeError, ValueError):
         logger.warning("候选表算不出来，本轮回落引文对齐", exc_info=True)
         return []
+
+
+def _record_layout_notes(
+    attempts: list[dict[str, Any]],
+    *,
+    deduped: int,
+    clamped: int,
+    invalid_nos: list[int],
+    candidates: list[Candidate] | None,
+) -> None:
+    """落位侧三笔账：同锚去重、强拍裁剪、段号用不上（都记账，后者进反馈）。
+
+    号写错不是「差不多能过」：不退回重写，这句会静默变成无锚续写，落到它不该
+    落的位置（旧链路最难查的一类漂移）——所以既记账也写反馈。
+    """
+    if deduped:
+        attempts[-1]["anchor_deduped"] = deduped
+    if clamped:
+        attempts[-1]["highlights_clamped"] = clamped
+    if invalid_nos:
+        bad = "、".join(str(no) for no in dict.fromkeys(invalid_nos))
+        upper = candidates[-1].number if candidates else 0
+        attempts[-1]["candidate_no_invalid"] = invalid_nos
+        _add_feedback(
+            attempts,
+            [
+                f"- 段号 {bad} 用不上（不在 1–{upper} 的选段表里，或位置已经过去了）："
+                f"改成表里靠后的号，或整句并入相邻段的解说"
+            ],
+        )
 
 
 def write_flow_script(
@@ -774,30 +605,26 @@ def write_flow_script(
             )
             script = None
             continue
-        attempts.append(
-            {"raw": raw, "accepted": True, "segments_kept": len(script.segments)}
+        attempts.append({"raw": raw, "parsed": True, "segments_kept": len(script.segments)})
+        _record_layout_notes(
+            attempts,
+            deduped=deduped,
+            clamped=clamped,
+            invalid_nos=invalid_nos,
+            candidates=candidates,
         )
-        if deduped:
-            attempts[-1]["anchor_deduped"] = deduped
-        if clamped:
-            attempts[-1]["highlights_clamped"] = clamped
-        if invalid_nos:
-            # 号写错不是「差不多能过」：不退回重写，这句会静默变成无锚续写，
-            # 落到它不该落的位置（旧链路最难查的一类漂移）。这里既记账也写反馈。
-            bad = "、".join(str(no) for no in dict.fromkeys(invalid_nos))
-            upper = candidates[-1].number if candidates else 0
-            attempts[-1]["candidate_no_invalid"] = invalid_nos
-            attempts[-1]["rewrite_feedback"] = [
-                f"- 段号 {bad} 用不上（不在 1–{upper} 的选段表里，或位置已经过去了）："
-                f"改成表里靠后的号，或整句并入相邻段的解说"
-            ]
-        if _audit_hard(attempts, script, transcript, durations, prior_texts):
-            script = None
-            continue
         semantic_left = (
             semantic_rejections < _MAX_SEMANTIC_REJECTS
             and attempt < _MAX_ATTEMPTS - 1
         )
+        hard_fails, soft_fails = _audit_hard(
+            attempts, script, transcript, durations, prior_texts, by_number=bool(candidates)
+        )
+        if hard_fails:
+            script = None
+            continue
+        if semantic_left:
+            _add_feedback(attempts, _soft_notes(soft_fails, script, candidates))
         gate = _run_semantic_gates(
             attempts,
             script,
@@ -809,11 +636,16 @@ def write_flow_script(
             trace_path=trace_path,
             llm=llm,
             semantic_left=semantic_left,
+            by_number=bool(candidates),
         )
         if gate.rejected:
             semantic_rejections += 1
             script = None
             continue
+        # accepted 只在**全链通过后**写：旧实现解析成功就写 True，之后才跑 audit 与
+        # 语义闸，trace 里出现 `accepted: True` + `rejected_by: budget` 并存，失败信息
+        # 还会把这个 True 一起打出来——读 trace 的人得先反着理解一遍。
+        attempts[-1]["accepted"] = True
         dump_trace(trace_path, {"attempts": attempts, "script": script.model_dump()})
         return script
     tail = attempts[-1] if attempts else {}
