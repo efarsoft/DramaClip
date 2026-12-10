@@ -91,7 +91,7 @@ function musicModel(over: Partial<ModelInfo>): ModelInfo {
     status: 'not_installed',
     engine_ready: true,
     ...over,
-  } as unknown as ModelInfo;
+  };
 }
 
 const REQUIRED_THREE = [
