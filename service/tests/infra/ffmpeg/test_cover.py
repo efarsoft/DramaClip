@@ -138,7 +138,10 @@ def test_title_none_command_identical_to_legacy_shape(
 def test_blank_title_equals_none(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls, _ = _record_runs(monkeypatch)
     out = tmp_path / "cover.jpg"
-    assert cover_engine.extract_cover(tmp_path / "film.mp4", out, title="   ", font_face=_face()) is True
+    assert (
+        cover_engine.extract_cover(tmp_path / "film.mp4", out, title="   ", font_face=_face())
+        is True
+    )
     assert all("drawtext" not in _vf(args) for args in calls)
     assert not list(tmp_path.glob(".cover-title-*"))
 
@@ -149,7 +152,10 @@ def test_title_burns_drawtext_with_bundled_font_and_textfile(
     """给了 title：drawtext + 随包字体 fontfile + textfile（内容即标题），临时文件用完即删。"""
     calls, contents = _record_runs(monkeypatch)
     out = tmp_path / "cover.jpg"
-    assert cover_engine.extract_cover(tmp_path / "film.mp4", out, title="她的反击", font_face=_face()) is True
+    assert (
+        cover_engine.extract_cover(tmp_path / "film.mp4", out, title="她的反击", font_face=_face())
+        is True
+    )
     assert len(calls) == 1
     opts = _drawtext_options(_vf(calls[0]))
     assert _unfilter_path(opts["fontfile"]) == bundled_font.as_posix()
@@ -173,7 +179,10 @@ def test_long_title_splits_two_lines(
     title = "重生之都市修仙归来逆袭打脸全场震撼"  # 17 字，无标点 → 中点硬拆
     assert len(title) == 17
     out = tmp_path / "cover.jpg"
-    assert cover_engine.extract_cover(tmp_path / "film.mp4", out, title=title, font_face=_face()) is True
+    assert (
+        cover_engine.extract_cover(tmp_path / "film.mp4", out, title=title, font_face=_face())
+        is True
+    )
     assert contents == [f"{title[:9]}\n{title[9:]}"]
 
 
@@ -184,7 +193,10 @@ def test_long_title_prefers_punctuation_split(
     _, contents = _record_runs(monkeypatch)
     title = "重生之都市修仙，归来逆袭全场震撼"  # 16 字，标点恰在中点
     out = tmp_path / "cover.jpg"
-    assert cover_engine.extract_cover(tmp_path / "film.mp4", out, title=title, font_face=_face()) is True
+    assert (
+        cover_engine.extract_cover(tmp_path / "film.mp4", out, title=title, font_face=_face())
+        is True
+    )
     assert contents == ["重生之都市修仙，\n归来逆袭全场震撼"]
 
 
@@ -196,7 +208,10 @@ def test_overlong_title_truncated_with_ellipsis(
     title = "赘婿逆袭之都市修仙归来打脸全场震撼所有人都看傻了这也太狠了吧真的"  # >28 字
     assert len(title) > 28
     out = tmp_path / "cover.jpg"
-    assert cover_engine.extract_cover(tmp_path / "film.mp4", out, title=title, font_face=_face()) is True
+    assert (
+        cover_engine.extract_cover(tmp_path / "film.mp4", out, title=title, font_face=_face())
+        is True
+    )
     text = contents[0]
     assert text.replace("\n", "") == f"{title[:28]}…"
 
@@ -212,7 +227,12 @@ def test_drawtext_failure_falls_back_to_plain_frame(
     calls, _ = _record_runs(monkeypatch, fail_drawtext=True)
     out = tmp_path / "cover.jpg"
     with caplog.at_level(logging.WARNING, logger="dramaclip.infra.ffmpeg.cover"):
-        assert cover_engine.extract_cover(tmp_path / "film.mp4", out, title="她的反击", font_face=_face()) is True
+        assert (
+            cover_engine.extract_cover(
+                tmp_path / "film.mp4", out, title="她的反击", font_face=_face()
+            )
+            is True
+        )
     assert any("drawtext" in _vf(args) for args in calls)
     assert _vf(calls[-1]) == cover_engine._COVER_THUMB_VF  # noqa: SLF001
     assert "标题" in caplog.text
@@ -233,7 +253,12 @@ def test_font_missing_falls_back_to_plain_frame(
     calls, _ = _record_runs(monkeypatch)
     out = tmp_path / "cover.jpg"
     with caplog.at_level(logging.WARNING, logger="dramaclip.infra.ffmpeg.cover"):
-        assert cover_engine.extract_cover(tmp_path / "film.mp4", out, title="她的反击", font_face=_face()) is True
+        assert (
+            cover_engine.extract_cover(
+                tmp_path / "film.mp4", out, title="她的反击", font_face=_face()
+            )
+            is True
+        )
     assert all("drawtext" not in _vf(args) for args in calls)
     assert "标题" in caplog.text
 
@@ -246,7 +271,10 @@ def test_all_attempts_fail_returns_false_never_raises(
     del bundled_font
     calls, _ = _record_runs(monkeypatch, always_fail=True)
     out = tmp_path / "cover.jpg"
-    assert cover_engine.extract_cover(tmp_path / "film.mp4", out, title="她的反击", font_face=_face()) is False
+    assert (
+        cover_engine.extract_cover(tmp_path / "film.mp4", out, title="她的反击", font_face=_face())
+        is False
+    )
     # 带字层三段 seek + 无字层三段 seek
     assert len(calls) == 6
     assert not list(tmp_path.glob(".cover-title-*"))
