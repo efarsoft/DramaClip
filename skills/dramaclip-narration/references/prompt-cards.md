@@ -7,16 +7,16 @@
 
 ## 可编辑提示词注册表（settings 键）
 
-- `prompt.genre_system`　题材分类：分析层：判断短剧主导题材（失败自动降级关键词）
-- `prompt.conflict_system`　冲突打分：分析层：逐场景冲突强度评分，驱动选料排序
-- `prompt.angles_system`　选题角度：为一模式选出 K 条卖点互异的取材角度
-- `prompt.scriptwriter_system`　剧情解说·结构指令：剧本 JSON 格式与段数/时间轴等结构要求；手艺底线在下面那张卡
-- `prompt.scriptwriter_fundamentals`　解说基本功（编剧与填词共用）：说书人视角/半句钩/导看全集/片长服从故事等常驻手艺底线，两条成稿链路都拼上这一段
-- `prompt.copywriter_system`　逐槽填词·结构指令：六槽位模式（片头/交叉/超短/全片/双人/独白）共用的槽位契约与硬性要求
-- `prompt.flow_system`　整篇解说·结构指令：整篇线（narration.flow_style）的结构与引用纪律；此前可读不可存，保存报 -32001
-- `prompt.titles_system`　候选标题：发布包装：8 条候选标题 + 发布文案 + 话题标签，让人点进去看全集
-- `prompt.retell_system`　复述测试：文案质检：无上下文观众闭卷复述 + 感受流卡点，度量「听懂了没」
-- `prompt.variant_scoring_system`　方案评分：六维行为锚点评分 + 一句具体改进建议（软信号：只排序，不参与门禁）
+- `prompt.genre_system`　题材分类：每集分析都跑一次，判定该集主导题材（判不出自动降级关键词）；改坏会把剧分错类，选题重点和模式推荐全跟着偏。
+- `prompt.conflict_system`　冲突打分：每集分析都跑一次，逐场景打 0–100 冲突分，决定选料排序；改坏会让高光段落排到后面，成片开头变平。
+- `prompt.angles_system`　选题角度：生成方案时每个模式跑一次，选 K 条卖点互异的取材角度；改坏会让 K 条方案撞点，等于同一段素材放几遍。
+- `prompt.scriptwriter_system`　剧情解说·结构指令：剧本链每次写稿都拼在开头，规定 JSON 格式与段数、时间轴（手艺底线在下面那张卡）；改坏会让稿件结构不合规，解析失败或时长失控。
+- `prompt.scriptwriter_fundamentals`　解说基本功（编剧与填词共用）：每条解说稿都拼上，管说书人视角、半句钩、导看全集等底线；改坏不是某条片子差，是所有片子一起掉味。
+- `prompt.copywriter_system`　逐槽填词·结构指令：六种逐槽模式（片头/交叉/超短/全片/双人/独白）共用槽位契约；改坏会让槽位缺内容或串位，拼不成一条完整片。
+- `prompt.flow_system`　整篇解说·结构指令：整篇线（narration.flow_style）写稿时用，管结构与引用纪律；改坏会让引用失守——出现转写里没有的情节。
+- `prompt.titles_system`　候选标题：发布前生成 8 条标题、文案与话题时用；改坏要么标题党到被平台限流，要么平淡到没人点。
+- `prompt.retell_system`　复述测试：文案质检时用，让模型闭卷复述并找感受流卡点；改坏会让质检失灵——听不懂的稿子也能全绿。
+- `prompt.variant_scoring_system`　方案评分：方案排序时用，六维打分只影响顺序、不参与门禁；改坏会让好方案排在后面，但不会挡你出片。
 
 ## 基本功·通用底座（剧本与填词共用）
 
