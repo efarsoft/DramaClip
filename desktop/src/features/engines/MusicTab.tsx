@@ -649,7 +649,7 @@ function SetupChecklist({
       <div style={{ fontWeight: tokens.text.body.weightActive, color: tokens.textPrimary }}>
         本地 BGM 还差 {String(missing.length + (envMissing ? 1 : 0))} 项，补齐即可生成
       </div>
-      <div style={{ fontSize: tokens.text.meta.size, lineHeight: 1.8, color: tokens.textSecondary }}>
+      <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textSecondary }}>
         <div>
           ① 运行环境：
           {envMissing ? '未安装（首次约 3–6GB，装的是音乐推理依赖）' : '已就绪'}
