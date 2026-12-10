@@ -169,6 +169,9 @@ def script_dialogue_plan(
         )
         # 与剧本链对齐：原声窗（若有）仍要过台词句界吸附，窗沿不切句。
         # 该函数只处理 audio=="original" 的段，旁白占位窗原样通过。
+        # fence_all=True：这条链的旁白窗是候选表落位出的真实起止（不是渲染期重铺的
+        # 占位），必须当让位栅栏——否则强拍呼吸窗「收进整句」会压到下一句旁白起点上，
+        # 方案被判「内段区间重叠」→ draft 出不了片（2026-12-10 业主报的真机案例）。
         plan = plan.model_copy(
             update={
                 "timeline": narration_modes.snap_windows_to_dialogue(
@@ -177,6 +180,7 @@ def script_dialogue_plan(
                         episode_id: casting.EpisodeMaterial(number=number, asr=segments)
                         for number, (episode_id, segments) in episode_map.items()
                     },
+                    fence_all=True,
                 )
             }
         )
@@ -225,6 +229,7 @@ def script_dialogue_plan(
     )
     # 对话完整转场全模式收口（业主 2026-10-27 策略）：剧本驱动的原声窗同样过
     # 台词句边界吸附——LLM 选段的 start/end 允许近似句界，收口保证窗沿不切句。
+    # fence_all=True：同 flow 链，旁白窗是落位出的真实起止，必须当让位栅栏。
     plan = plan.model_copy(
         update={
             "timeline": narration_modes.snap_windows_to_dialogue(
@@ -233,6 +238,7 @@ def script_dialogue_plan(
                     episode_id: casting.EpisodeMaterial(number=number, asr=segments)
                     for number, (episode_id, segments) in episode_map.items()
                 },
+                fence_all=True,
             )
         }
     )

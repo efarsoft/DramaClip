@@ -145,6 +145,8 @@ _DIALOGUE_SNAP_MIN_KEEP_S = 2.0  # 让位吸附后窗口至少保住的时长（
 def _snap_windows_to_dialogue(
     timeline: list[TimelineSegment],
     material: MaterialByEpisode | None,
+    *,
+    fence_all: bool = False,
 ) -> list[TimelineSegment]:
     """原声窗边界吸附台词句边界：剪口不落在句子中间（业主 2026-10-27 实测立案）。
 
@@ -153,13 +155,22 @@ def _snap_windows_to_dialogue(
     止点切在句中：优先收进整句（延到句尾），会撞下一窗起点就退到句前；起点切在
     句中：优先退到句首，会撞上一窗止点就进到句后。两侧都让不动时保持原值——
     吸附是增强不是义务；无原料（material 缺该集）原样通过。
+
+    ``fence_all=True``：把**旁白窗也当让位栅栏**（默认只认原声窗）。默认只认原声窗
+    是为 cross/intro 这类「旁白占位窗渲染期整体重铺」的模式——占位不是真窗，当栅栏
+    会假挡住「收进整句」（真机对拍抓回）。但剧情解说这条链的旁白窗是**候选表/剧本
+    落位出的真实起止**，不是占位：呼吸窗「收进整句」会直接压到下一句旁白的起点上，
+    方案被判「内段区间重叠」→ draft 不能出片（2026-12-10 业主报的真机案例：呼吸窗
+    20.5-22.0 收进整句延到 22.5，下一句旁白 22.0 起）。
     """
     if material is None or not timeline:
         return timeline
-    # 邻窗索引只收**原声窗**：旁白占位窗渲染期整体重铺，不构成原声窗的让位边界
-    # （cross 桥段占位在空隙里，会假栅栏挡住「收进整句」——真机对拍抓回）
+    # 邻窗索引只收**原声窗**（要吸附的就是它们）；栅栏索引按 fence_all 决定收不收旁白窗
     by_episode: dict[str, list[int]] = {}
+    fences_by_episode: dict[str, list[int]] = {}
     for index, segment in enumerate(timeline):
+        if fence_all:
+            fences_by_episode.setdefault(segment.episode_id, []).append(index)
         if (
             segment.audio == "original"
             and str(segment.narration_id or "") != "cta-1"
@@ -178,7 +189,7 @@ def _snap_windows_to_dialogue(
         return boundary
 
     for indices in by_episode.values():
-        for position, index in enumerate(indices):
+        for index in indices:
             segment = updated[index]
             if segment.audio != "original" or str(segment.narration_id or "") == "cta-1":
                 continue  # 旁白占位窗（渲染期实测重排）与 CTA 重播卡（设计性重叠）不吸
@@ -190,13 +201,12 @@ def _snap_windows_to_dialogue(
             spans = sorted(
                 ((seg.start, seg.end) for seg in entry.asr), key=lambda pair: pair[0]
             )
-            prev_end = (
-                updated[indices[position - 1]].end if position > 0 else None
-            )
+            # 栅栏取邻窗：默认只看别的原声窗；fence_all 时旁白窗也算（见 docstring）
+            fences = fences_by_episode.get(segment.episode_id, indices) if fence_all else indices
+            fence_pos = fences.index(index)
+            prev_end = updated[fences[fence_pos - 1]].end if fence_pos > 0 else None
             next_start = (
-                updated[indices[position + 1]].start
-                if position + 1 < len(indices)
-                else None
+                updated[fences[fence_pos + 1]].start if fence_pos + 1 < len(fences) else None
             )
             start, end = segment.start, segment.end
             for s0, s1 in spans:
