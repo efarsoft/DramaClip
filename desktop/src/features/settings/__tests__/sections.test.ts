@@ -15,6 +15,7 @@ const KNOWN_KEYS = new Set([
   'narration.style_id',
   'narration.style_seed',
   'narration.angle_shift',
+  'narration.presynth_auto',
   'subtitle.default_preset',
   'subtitle.smart_match',
   'subtitle.burn',
@@ -61,6 +62,7 @@ describe('两分区补入', () => {
       'narration.style_id',
       'narration.style_seed',
       'narration.angle_shift',
+      'narration.presynth_auto',
     ]);
     expect(section('production').title).toBe('生产线默认值');
   });
@@ -99,6 +101,21 @@ describe('AI 生成标注开关（业主裁决 2026-10-15：用户可决、默�
     const field = section('export').fields.find((f) => f.key === 'export.ai_label');
     expect(field?.type).toBe('switch');
     expect(field?.label).toBe('AI 生成标注');
+  });
+});
+
+describe('自动预合成配音开关（业主裁决 2026-12-10：默认关、用户可开）', () => {
+  it('「生产线默认值」含 narration.presynth_auto 开关（有真消费端：plan_runner 入队门）', () => {
+    const field = section('production').fields.find((f) => f.key === 'narration.presynth_auto');
+    expect(field?.type).toBe('switch');
+    expect(field?.label).toBe('规划后自动预合成配音');
+  });
+
+  it('帮助文案说清「默认关」与「关掉不影响出片」，不承诺一定更快', () => {
+    const field = section('production').fields.find((f) => f.key === 'narration.presynth_auto');
+    expect(field?.help).toContain('默认关闭');
+    expect(field?.help).toContain('出片');
+    expect(field?.help).not.toContain('更快');
   });
 });
 

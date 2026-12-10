@@ -51,6 +51,7 @@ from dramaclip.flows.narration import (
     _worst_overlap,
 )
 from dramaclip.flows.narration_inputs import speaker_mapping_of as _speaker_mapping_of
+from dramaclip.infra import config
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 
@@ -86,8 +87,11 @@ def _presynth_auto(settings: dict[str, str]) -> bool:
     默认关（2026-12-10 业主裁决「方案还没确认就自动跑配音不合适」）：预热的是本批
     全部方案，用户多半只挑一条、还可能改稿/重掷/精修（缓存键随文案变），大半白烧，
     且占着 GPU。开关只挡**自动**入队；出片照常真合成，预热能力本身没动。
+
+    真值集走 `config.get_bool`（{"1","true","on","yes"}）：设置页开关写的是
+    "true"/"false"，只认 "1" 会让界面上打开的开关实际不生效。
     """
-    return str(settings.get("narration.presynth_auto", "0")).strip() == "1"
+    return config.get_bool(settings, "narration.presynth_auto")
 
 
 def _presynth_eligible(context: AppContext) -> bool:

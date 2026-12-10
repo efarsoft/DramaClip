@@ -24,7 +24,7 @@ from dramaclip.engines.narration.models import (
     PlanData,
     TimelineSegment,
 )
-from dramaclip.flows.plan_runner import _presynth_work
+from dramaclip.flows.plan_runner import _presynth_auto, _presynth_work
 from dramaclip.infra import jobs as jobs_mod
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
@@ -161,6 +161,18 @@ def test_default_does_not_presynth_before_user_confirms(
     assert status["status"] == "completed", status.get("error")
     assert _presynth_rows(harness.context) == [], "默认不得自动预合成"
     assert engine.calls == [], "方案未确认前不该有真合成"
+
+
+def test_presynth_auto_reads_the_settings_page_truthy_set() -> None:
+    """设置页开关写的是 "true"/"false"：真值集必须与 config.get_bool 一致。
+
+    只认 "1" 的话，界面上打开的开关实际不生效（2026-12-10 补设置页开关时抓到的口径差）。
+    """
+    assert _presynth_auto({}) is False, "缺省回退 DEFAULTS 的 0"
+    assert _presynth_auto({"narration.presynth_auto": "0"}) is False
+    assert _presynth_auto({"narration.presynth_auto": "false"}) is False
+    assert _presynth_auto({"narration.presynth_auto": "1"}) is True
+    assert _presynth_auto({"narration.presynth_auto": "true"}) is True
 
 
 def test_export_in_flight_suppresses_presynth(
