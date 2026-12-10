@@ -232,7 +232,11 @@ def _recognize_frames(
                     chars_used += frame_chars
                     results_by_index[index] = boxes
                     processed += 1
-                    if not budget_hit and processed < max_frames:
+                    # 预算正好用尽也是用尽：再补交就是白跑一帧（真跑 ocr 时白烧一次推理，
+                    # 预算越小越显眼——4 字预算下多提交的第 5 帧）。用「已用 + 下一帧最小
+                    # 可能贡献」不成立（下一帧内容未知），只按「已用 >= 预算」判：宁可少跑
+                    # 一帧，也不在预算尽头再开一次工。
+                    if processed < max_frames and chars_used < max_chars:
                         submit_one()
                 if budget_hit or processed >= max_frames:
                     for future in pending:

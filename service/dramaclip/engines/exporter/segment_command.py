@@ -504,17 +504,29 @@ def cut_segment_args(
 
 
 def _escape_filter_path(path: str) -> str:
-    """ass 滤镜路径处理：优先相对路径（规避盘符冒号的转义地狱），绝对路径双转义保底。"""
+    """ass 滤镜路径处理：优先相对路径（规避盘符冒号的转义地狱），绝对路径双转义保底。
+
+    盘符判断**看路径本身，不靠 OS 抛错**：POSIX 上 ``os.path.relpath("C:/data/x.ass")``
+    不抛 ValueError，而是原样把这个字符串当相对路径返回——冒号于是没被转义，交出去的
+    ``C:/data/x.ass`` 会被 ffmpeg 在冒号处切开当选项值。此前只在 Windows 上跑过，这个
+    分支的差异没露过面（2026-12-10 Linux runner 用命令快照实锤：同一份代码算出另一个
+    哈希）。所以先按「是不是 Windows 盘符路径」判死，再决定要不要算相对路径。
+    """
 
     normalized = path.replace("\\", "/")
     if ":" not in normalized:
         return normalized.replace("'", r"\'")
-    try:
-        relative = os.path.relpath(normalized).replace("\\", "/")
-    except ValueError:
-        # 跨盘符（数据目录与工作目录不同盘）根本没有相对路径可算：必须落到下面
-        # 转义盘符那一支，交出去的 `C:/…` 会被 ffmpeg 在冒号处切开当选项值。
-        relative = ""
-    if relative and not relative.startswith(".."):
+    relative = ""
+    drive, _rest = os.path.splitdrive(normalized)
+    # 相对路径只在「Windows 盘符路径 + 与当前工作目录同盘」时成立：跨盘 relpath 抛
+    # ValueError，POSIX 上则根本不认盘符（原样把 `C:/…` 当相对路径返回）。
+    if drive and os.name == "nt":
+        try:
+            candidate = os.path.relpath(normalized).replace("\\", "/")
+        except ValueError:
+            candidate = ""
+        if candidate and not candidate.startswith(".."):
+            relative = candidate
+    if relative:
         return relative.replace("'", r"\'")
     return normalized.replace(":", r"\\:").replace("'", r"\'")

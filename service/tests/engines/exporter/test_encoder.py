@@ -476,3 +476,24 @@ def test_ass_path_beyond_relativizing_escapes_the_drive_colon(
     assert encoder._escape_filter_path("C:/data/export/seg_000.ass") == (
         r"C\\:/data/export/seg_000.ass"
     )
+
+
+def test_ass_path_on_posix_escapes_the_windows_drive_colon_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POSIX 上 `C:/…` 不是相对路径：必须照样转义冒号，而不是原样交出去。
+
+    2026-12-10 Linux runner 的命令快照实锤：POSIX 的 ``os.path.relpath("C:/data/x.ass")``
+    不抛 ValueError，原样返回这串字符，于是冒号没被转义、命令哈希与 Windows 不同。
+    生产上不会有 POSIX 机器拿 Windows 盘符路径来出片，但「同一份代码算出两种命令」
+    本身就是这个函数的口径漏洞——按路径形态判，不按 OS 是否抛错判。
+    """
+    import os
+
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(
+        os.path, "splitdrive", lambda path: ("", path), raising=False
+    )
+    assert encoder._escape_filter_path("C:/data/export/seg_000.ass") == (
+        r"C\\:/data/export/seg_000.ass"
+    )

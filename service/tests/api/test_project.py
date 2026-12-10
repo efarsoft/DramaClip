@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
 from pathlib import Path
@@ -50,7 +51,13 @@ def test_create_rejects_duplicate_source_path(
     router.dispatch(
         _request(1, "project.create", {"name": "绝境守护家人", "source_path": str(tmp_path)})
     )
-    for variant in (str(tmp_path), str(tmp_path) + "\\", str(tmp_path).replace("\\", "/")):
+    # 分隔符变体按平台取：反斜杠只在 Windows 是目录分隔符，POSIX 上它是合法文件名字符
+    # （`/tmp/x\` 就是一个不存在的目录，被正确地判成「目录不存在」才对）。2026-12-10
+    # Linux runner 实测：一条用例里塞两种平台的分隔符，等于在两个平台上测两件事。
+    variants = [str(tmp_path), str(tmp_path) + os.sep, str(tmp_path) + os.sep + os.sep]
+    if os.name == "nt":
+        variants += [str(tmp_path) + "\\", str(tmp_path).replace("\\", "/")]
+    for variant in variants:
         response = router.dispatch(
             _request(2, "project.create", {"name": "重试", "source_path": variant})
         )

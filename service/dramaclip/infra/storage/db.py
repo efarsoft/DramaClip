@@ -128,6 +128,14 @@ class SerializedConnection(sqlite3.Connection):
     def _begin_own(self) -> None:
         owner = threading.get_ident()
         depth = self._tx_depth.get(owner, 0)
+        if depth and self._tx_owner_thread is not threading.current_thread():
+            # 线程 id 会被复用：死线程留下的深度表项被新线程按同一个 id 读到，就会误以为
+            # 「本线程已持有归属」直接跳过接管——半截事务没被回滚，反被它的 commit 一起
+            # 提交（2026-12-10 Linux runner 实测：死线程那条 INSERT 跟着活了下来）。
+            # 归属线程对象才是真凭据：不是当前线程就说明这是上一个线程的残留，先清掉
+            # 再去走接管（接管会先回滚）。
+            self._tx_depth.pop(owner, None)
+            depth = 0
         if depth == 0:
             self._acquire_ownership(owner)
         self._tx_depth[owner] = depth + 1

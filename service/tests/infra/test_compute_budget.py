@@ -13,6 +13,16 @@ def _patch_specs(monkeypatch, *, total: float, free: float) -> None:
     )
 
 
+def _patch_cpus(monkeypatch, *, count: int) -> None:
+    """把核数钉住：自动档是「核数、内存两道闸取小」，不钉核数时断言随构建机变形。
+
+    GitHub 的 Linux runner 是 4 核 → ``by_cpu = 4 // 4 = 1``，同一条断言在 16 核开发机
+    上是 3（2026-12-10 CI 实测）。内存一侧的档位由用例自己的 total/free 决定，核数
+    必须同样由用例决定，否则测的就不是函数逻辑而是机器规格。
+    """
+    monkeypatch.setattr(compute_budget, "cpu_count", lambda: count)
+
+
 def test_explicit_setting_wins_and_clamps(monkeypatch) -> None:
     _patch_specs(monkeypatch, total=64.0, free=40.0)
     assert compute_budget.tts_workers("2", "indextts2") == 2
@@ -33,8 +43,20 @@ def test_small_ram_forces_single_local_worker(monkeypatch) -> None:
 
 def test_auto_is_bounded_by_free_ram(monkeypatch) -> None:
     _patch_specs(monkeypatch, total=64.0, free=48.0)
-    # 48GB 可用 - 16GB 系统预留 = 32GB，每槽 10.5GB → 3 槽（CPU 16//4=4，取小）
+    _patch_cpus(monkeypatch, count=64)  # 核数一侧放宽，量的就是内存闸
+    # 48GB 可用 - 16GB 系统预留 = 32GB，每槽 10.5GB → 3 槽
     assert compute_budget.tts_workers("0", "indextts2") == 3
+
+
+def test_auto_is_bounded_by_cpu_count(monkeypatch) -> None:
+    """内存给得再足，核数不够也不能多开：4 核 / 每槽 4 线程 = 1 槽。
+
+    2026-12-10 CI（4 核 runner）暴露的形状：上一条在 4 核机器上得 1，与本条同值。
+    两条各自只钉一道闸，才能证明两道闸都在生效。
+    """
+    _patch_specs(monkeypatch, total=64.0, free=48.0)
+    _patch_cpus(monkeypatch, count=4)
+    assert compute_budget.tts_workers("0", "indextts2") == 1
 
 
 def test_auto_reserves_memory_for_other_apps(monkeypatch) -> None:
