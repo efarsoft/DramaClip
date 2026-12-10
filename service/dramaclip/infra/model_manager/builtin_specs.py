@@ -321,6 +321,10 @@ _SPECS: tuple[ModelSpec, ...] = (
         ms_repo="ACE-Step/acestep-v15-sft",
         placement="music/acestep-v15-sft",
         name="ACE-Step v1.5 DiT（BGM 生成主模型）",
+        # 必需：本地生成缺它直接起不来。这个标记是「引擎中心 · 配乐 BGM」把
+        # 四件套分成「必需 3 件 / 可选 1 件」的唯一依据——用户不知道自己该下
+        # 哪几个，界面就不能只按清单顺序平铺。
+        required=True,
         notes="约 4.8GB；MIT；纯器乐 BGM 生成主干，需配合 VAE/文本编码器与 music 运行环境",
         size_label="~4.8GB",
         tier="accurate",
@@ -346,6 +350,7 @@ _SPECS: tuple[ModelSpec, ...] = (
         ms_repo="ACE-Step/Ace-Step1.5",
         placement="music/acestep-vae",
         name="ACE-Step v1.5 VAE（音频解码器）",
+        required=True,
         notes="约 337MB；MIT；diffusers Oobleck 格式（潜变量→48kHz 波形），BGM 生成必需；"
         "取自主仓 vae/ 子目录（stable-audio 训练格式仓喂不进 AutoencoderOobleck）",
         size_label="~337MB",
@@ -364,6 +369,7 @@ _SPECS: tuple[ModelSpec, ...] = (
         ms_repo="ACE-Step/Ace-Step1.5",
         placement="music/acestep-text-encoder",
         name="ACE-Step 文本编码器（Qwen3-Embedding 0.6B）",
+        required=True,
         notes="约 1.2GB；MIT；caption 编码必需"
         "（上游按 <checkpoints>/Qwen3-Embedding-0.6B 硬编码查找）",
         size_label="~1.2GB",

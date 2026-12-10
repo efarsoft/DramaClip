@@ -21,7 +21,7 @@ import type {
   ModelInfo,
 } from '@dramaclip/protocol';
 import { PageSection } from '../../components/layout/PageKit';
-import { bgmApi, mediaUrl, musicRuntimeApi } from '../../services/client';
+import { bgmApi, mediaUrl, modelsApi, musicRuntimeApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
 import { CloudConfigsPane, useDomainTabState } from './CloudDomainUI';
 import { DownloadSourceButton } from './ModelDownloadPopover';
@@ -96,6 +96,8 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
   const musicModels = domain.models.filter(
     (model) => model.kind === 'music' && model.cloud !== true,
   );
+  const requiredModels = musicModels.filter((model) => model.required);
+  const optionalModels = musicModels.filter((model) => !model.required);
   const [notice, setNotice] = useState('');
   const { cloud, pane, setPane, activeCloud, segment } = useDomainTabState(
     'music_cloud',
@@ -168,15 +170,29 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
             onUseLocal={useLocal}
           />
           <PageSection title="模型资产">
-            <div style={{ display: 'grid', gap: tokens.spaceSm }}>
-              {musicModels.map((model) => (
-                <AssetRow
-                  key={model.model_id}
-                  model={model}
+            <div style={{ display: 'grid', gap: tokens.spaceMd }}>
+              <SetupChecklist
+                models={musicModels}
+                runtime={runtime}
+                setNotice={setNotice}
+                onChanged={domain.onChanged}
+              />
+              <AssetGroup
+                title={`必需（${String(requiredModels.length)} 件）`}
+                hint="缺任何一件都生成不了"
+                models={requiredModels}
+                reports={domain.reports}
+                onChanged={domain.onChanged}
+              />
+              {optionalModels.length > 0 && (
+                <AssetGroup
+                  title="可选增强"
+                  hint="不装也能出曲，装了结构/和声更稳"
+                  models={optionalModels}
                   reports={domain.reports}
                   onChanged={domain.onChanged}
                 />
-              ))}
+              )}
               {musicModels.length === 0 && (
                 <span style={{ color: tokens.textTertiary }}>清单为空</span>
               )}
@@ -507,6 +523,164 @@ function PlayButton({
     >
       {active ? '停止' : '试听'}
     </Button>
+  );
+}
+
+/** 一块资产分组：小标题 + 若干 AssetRow。配乐的四件套必须分「必需/可选」——
+ * 用户进这一页的第一个问题就是「我该下哪几个」，平铺四行等于没回答。 */
+function AssetGroup({
+  title,
+  hint,
+  models,
+  reports,
+  onChanged,
+}: {
+  title: string;
+  hint?: string;
+  models: readonly ModelInfo[];
+  reports: DomainTabProps['reports'];
+  onChanged: () => void;
+}): ReactElement | null {
+  if (models.length === 0) return null;
+  return (
+    <div style={{ display: 'grid', gap: tokens.spaceSm }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: tokens.text.meta.size, fontWeight: 600, color: tokens.textSecondary }}>
+          {title}
+        </span>
+        {hint !== undefined && (
+          <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>{hint}</span>
+        )}
+      </div>
+      {models.map((model) => (
+        <AssetRow
+          key={model.model_id}
+          model={model}
+          reports={reports}
+          onChanged={onChanged}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** ``size_label``（"~4.8GB" / "~337MB"）→ 字节估算。解析不了给 0，不猜数字。 */
+function parseSizeLabel(label?: string): number {
+  const match = /([\d.]+)\s*(GB|MB)/i.exec(label ?? '');
+  if (match === null) return 0;
+  const value = Number(match[1] ?? 0);
+  return (match[2] ?? '').toUpperCase() === 'GB' ? value * 1024 ** 3 : value * 1024 ** 2;
+}
+
+/** 粗估体积：不足 1GB 说 MB，够 1GB 说一位小数——清单里的数字都是「约」。 */
+function roughSize(bytes: number): string {
+  if (bytes <= 0) return '体积未知';
+  const gb = bytes / 1024 ** 3;
+  return gb < 1 ? `约 ${String(Math.round(bytes / 1024 ** 2))}MB` : `约 ${gb.toFixed(1)}GB`;
+}
+
+/**
+ * 本地 BGM 就位清单：只在真缺东西时出现。
+ *
+ * 用户的困惑不是「模型太多」，而是「不知道要下哪几个、下完还差不差东西」：
+ * 运行环境在生成面板里、四件模型在下面平铺，两处各说一半。这里把它们合成
+ * 一条带顺序的动作 —— 先运行环境、再必需模型，装完横幅自己消失。
+ * 可选件（LM 0.6B）只报状态，不进按钮。
+ */
+function SetupChecklist({
+  models,
+  runtime,
+  setNotice,
+  onChanged,
+}: {
+  models: readonly ModelInfo[];
+  runtime: BgmRuntimeStatus | null;
+  setNotice: (text: string) => void;
+  onChanged: () => void;
+}): ReactElement | null {
+  const [busy, setBusy] = useState(false);
+  const required = models.filter((model) => model.required);
+  const optional = models.filter((model) => !model.required);
+  const missing = required.filter((model) => model.status !== 'installed');
+  // runtime === null 是「状态未知」，不能当成缺——否则每进一次页面就催一遍安装
+  const envMissing = runtime !== null && !runtime.installed;
+  if (missing.length === 0 && !envMissing) return null;
+
+  const missingBytes = missing.reduce((sum, model) => sum + parseSizeLabel(model.size_label), 0);
+  const installedRequired = required.length - missing.length;
+  const optionalInstalled = optional.filter((model) => model.status === 'installed').length;
+
+  const run = async (): Promise<void> => {
+    setBusy(true);
+    const done: string[] = [];
+    try {
+      if (envMissing) {
+        await musicRuntimeApi.install();
+        done.push('运行环境');
+      }
+      for (const model of missing) {
+        await modelsApi.download(model.model_id);
+        done.push(model.name);
+      }
+      setNotice(
+        `已提交 ${String(done.length)} 个安装任务：${done.join('、')}——`
+        + '进度看日志面板，装完刷新本页',
+      );
+      onChanged();
+    } catch (exc) {
+      setNotice(
+        `提交失败${done.length > 0 ? `（已提交 ${String(done.length)} 项）` : ''}：${errText(exc)}`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gap: tokens.spaceSm,
+        padding: tokens.spaceMd,
+        border: `1px solid ${tokens.colorWarning}`,
+        borderRadius: tokens.radiusControl,
+      }}
+    >
+      <div style={{ fontWeight: tokens.text.body.weightActive, color: tokens.textPrimary }}>
+        本地 BGM 还差 {String(missing.length + (envMissing ? 1 : 0))} 项，补齐即可生成
+      </div>
+      <div style={{ fontSize: tokens.text.meta.size, lineHeight: 1.8, color: tokens.textSecondary }}>
+        <div>
+          ① 运行环境：
+          {envMissing ? '未安装（首次约 3–6GB，装的是音乐推理依赖）' : '已就绪'}
+        </div>
+        <div>
+          ② 必需模型：{String(installedRequired)}/{String(required.length)} 件已装
+          {missing.length > 0
+            ? `，缺 ${missing.map((model) => model.name).join('、')}（${roughSize(missingBytes)}）`
+            : ''}
+        </div>
+        {optional.length > 0 && (
+          <div>
+            ③ 可选增强：{String(optionalInstalled)}/{String(optional.length)} 件（不装也能生成）
+          </div>
+        )}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd, flexWrap: 'wrap' }}>
+        <Button
+          type="primary"
+          loading={busy}
+          onClick={() => {
+            void run();
+          }}
+        >
+          {envMissing ? '安装环境并下载缺的模型' : '下载缺的模型'}
+        </Button>
+        <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>
+          装完不用选「生效」，直接到上方生成 BGM
+        </span>
+      </div>
+    </div>
   );
 }
 
