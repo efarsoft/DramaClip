@@ -110,7 +110,17 @@ _SPECS: tuple[ModelSpec, ...] = (
         kind="tts",
         engine="kokoro",
         repo_id="hexgrad/Kokoro-82M-v1.1-zh",
-        placement="tts/kokoro",
+        # 魔搭镜像（ai-modelscope 搬运，2025-02 提交）：config.json / 权重 / voices
+        # 与 HF 逐字节一致——2026-12-10 对账 pth 327247856B sha256 b1d8410f…、
+        # voices 103 个共 53903301B、zf/zm 分布 55/45 全同。没有它只能走 hf-mirror
+        # 逐个拉 107 个文件，国内实测 10 分钟都没下完。
+        ms_repo="AI-ModelScope/Kokoro-82M-v1.1-zh",
+        # 带一层子目录：引擎（engines/tts/factory.py::_local_dir）与体检/导入
+        # （registry._REQUIREMENTS["kokoro"]）都以 tts/kokoro/Kokoro-82M-v1.1-zh
+        # 为模型根。从前写成 tts/kokoro，下载器把 config.json 与权重平铺在上层，
+        # 下完引擎照样报「缺模型」（2026-12-10 新装实测）；存量机器本来就是带
+        # 子目录的旧布局，改回来零迁移。
+        placement="tts/kokoro/Kokoro-82M-v1.1-zh",
         name="Kokoro 82M 中文（本地 TTS）",
         notes="约 350MB；需安装 kokoro 依赖组（含 espeak-ng）",
         size_label="~350MB",

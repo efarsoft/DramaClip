@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from dramaclip.infra.model_manager import registry
+from dramaclip.infra.model_manager import downloader, registry
 from dramaclip.infra.model_manager.registry import ModelSpec, builtin_specs
 
 _WHISPER_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
@@ -461,8 +461,23 @@ def test_verify_missing_model_reports_a_single_clear_failure(tmp_path: Path) -> 
 
 
 def test_kokoro_placement_and_factory_path_agree(tmp_path: Path) -> None:
+    """下载落盘 / 体检 / 引擎加载必须同一个目录，国内源排最前。
+
+    这条断言原先写成 ``placement / "Kokoro-82M-v1.1-zh"``——把「placement 是父级」
+    这个错误假设固化了 4 个月：下载器按 placement 平铺落 config.json 与权重，引擎
+    却往 placement/子目录 里找，2026-12-10 新装实测「下完报缺模型」。placement 现在
+    自带模型根那一层，与 factory._MODEL_DIRS 逐字相同。
+    """
     from dramaclip.engines.tts.factory import model_dir
 
-    assert model_dir(tmp_path / "models", engine="kokoro") == (
-        tmp_path / "models" / _spec("kokoro-82m").placement / "Kokoro-82M-v1.1-zh"
+    spec = _spec("kokoro-82m")
+    models = tmp_path / "models"
+    engine_root = model_dir(models, engine="kokoro")
+
+    assert models / spec.placement == engine_root
+    # 下载器落点也在同一个根下（voices 是 Kokoro 的百来个小文件之一）
+    assert downloader._dest(models, spec, "voices/zf_001.pt", "main") == (
+        engine_root / "voices" / "zf_001.pt"
     )
+    # 有国内源就不能先走 hf-mirror：107 个文件逐个拉，国内实测十分钟都下不完
+    assert spec.sources()[0] == ("modelscope", "AI-ModelScope/Kokoro-82M-v1.1-zh")

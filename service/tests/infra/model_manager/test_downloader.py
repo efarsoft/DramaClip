@@ -61,13 +61,20 @@ def test_whisper_ms_mirror_repos_are_registered() -> None:
 
 
 def test_source_chain_selected_first_then_domestic() -> None:
+    """所选源排第一，其余按国内优先回退；模型没有的源被请求时也不掺进来。
+
+    2026-12-10 起 kokoro 也有 ModelScope 源（AI-ModelScope 搬运镜像，权重/voices
+    逐字节对账），原先「唯一没有国内源」的举例失效，改用它验三源齐全时的排序。
+    """
     spec = _spec("kokoro-82m")
-    assert downloader.source_chain("auto", spec)[0][0] == "hf_mirror"
+    assert [kind for kind, _ in downloader.source_chain("auto", spec)] == [
+        "modelscope", "hf_mirror", "huggingface",
+    ]
     chain = downloader.source_chain("huggingface", spec)
-    assert [kind for kind, _ in chain] == ["huggingface", "hf_mirror"]
-    # 不支持的源请求不影响回退序
-    chain = downloader.source_chain("modelscope", _spec("kokoro-82m"))
-    assert [kind for kind, _ in chain] == ["hf_mirror", "huggingface"]
+    assert [kind for kind, _ in chain] == ["huggingface", "modelscope", "hf_mirror"]
+    # 不支持的源请求不影响回退序（iic 系只上架了 MS 源）
+    chain = downloader.source_chain("hf_mirror", _spec("sensevoice-small"))
+    assert [kind for kind, _ in chain] == ["modelscope"]
 
 
 def test_iic_models_are_modelscope_only() -> None:
@@ -148,7 +155,11 @@ def test_dest_layout_keeps_hf_cache(tmp_path: Path) -> None:
     # 解析不到提交号的退化形态：字面 main（体检报 warn「无从对账」，不冒充提交号）
     assert downloader._dest(tmp_path, spec, "model.bin", "main").parent.name == "main"
     other = _spec("kokoro-82m")
-    assert downloader._dest(tmp_path, other, "a/b.pth", "main") == tmp_path / "tts/kokoro/a/b.pth"
+    # 非 whisper 系按 placement 直接平铺；placement 已含模型根那一层
+    # （tts/kokoro/Kokoro-82M-v1.1-zh），与引擎 _local_dir 同址。
+    assert downloader._dest(tmp_path, other, "a/b.pth", "main") == (
+        tmp_path / other.placement / "a/b.pth"
+    )
 
 
 def test_dest_rejects_upstream_paths_that_escape(tmp_path: Path) -> None:
