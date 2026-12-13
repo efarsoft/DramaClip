@@ -8,6 +8,7 @@ import { Button, Tooltip } from 'antd';
 import { useState, type ReactElement } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
 import { useUiStore } from '../../stores/ui';
+import { SkeletonLines } from '../../components/SkeletonLines';
 import { tokens } from '../../styles/theme';
 import { VoiceCard } from './VoiceCard';
 import type { VoiceLibrary } from './useVoiceLibrary';
@@ -102,7 +103,13 @@ function Body({
     );
   }
   if (library.items === null) {
-    return <span style={note}>读取中…</span>;
+    // 首载走骨架：整块 Spin 会在有卡/无卡之间闪一下，看起来像「刚才有、现在没了」
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm }}>
+        <SkeletonLines rows={2} />
+        <span style={note}>读取中…</span>
+      </div>
+    );
   }
   if (library.items.length === 0) {
     return (

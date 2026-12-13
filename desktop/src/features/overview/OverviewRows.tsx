@@ -6,6 +6,7 @@ import { ArrowRightOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import type { ReactElement, ReactNode } from 'react';
 import type { ProjectOverview, StoryCharacter } from '@dramaclip/protocol';
+import { SkeletonLines } from '../../components/SkeletonLines';
 import { StatusChip } from '../../components/StatusChip';
 import { tokens } from '../../styles/theme';
 import { castMeta, gapItems, genreView, narrativeView, progressLine } from './overviewView';
@@ -223,7 +224,8 @@ export function NextStepRow({
   );
 }
 
-/** 读取中 / 读失败：说得清是哪一步坏了，并给一个重试（不弹窗）。 */
+/** 读取中 / 读失败：说得清是哪一步坏了，并给一个重试（不弹窗）。
+ *  读取中走骨架（三行灰块 + 一句说明），失败才出红字与重试——别让「还没读到」看起来像坏。 */
 export function OverviewPlaceholder({
   error,
   onRetry,
@@ -231,16 +233,20 @@ export function OverviewPlaceholder({
   error: string | null;
   onRetry: () => void;
 }): ReactElement {
+  if (error === null) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm }}>
+        <SkeletonLines rows={3} />
+        <div style={LABEL}>读取中…</div>
+      </div>
+    );
+  }
   return (
     <div>
-      <div style={{ ...LABEL, color: error === null ? tokens.textTertiary : tokens.colorError }}>
-        {error === null ? '读取中…' : `概览没读出来：${error}`}
-      </div>
-      {error !== null && (
-        <Button size="small" style={{ marginTop: tokens.spaceSm }} onClick={onRetry}>
-          重试
-        </Button>
-      )}
+      <div style={{ ...LABEL, color: tokens.colorError }}>{`概览没读出来：${error}`}</div>
+      <Button size="small" style={{ marginTop: tokens.spaceSm }} onClick={onRetry}>
+        重试
+      </Button>
     </div>
   );
 }
