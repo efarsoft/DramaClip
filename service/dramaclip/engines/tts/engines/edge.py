@@ -39,6 +39,18 @@ def _cues_path(audio_path: Path) -> Path:
     return audio_path.with_name(audio_path.stem + ".cues.json")
 
 
+def _assert_edge_voice(voice: str) -> str:
+    """非 Edge 音色名（如旧库残留的 Kokoro 名）**报错不换声**：静默改用
+    DEFAULT_VOICE 就是「挑了一张卡、听的是另一把嗓子」，查起来比失败难十倍。
+    旧残留值应由音色库回填成一张卡再选。"""
+    if voice.startswith("zh-"):
+        return voice
+    raise ValueError(
+        f"Edge 没有音色「{voice or '未指定'}」——不静默改用 {DEFAULT_VOICE}，"
+        "请换一个 zh- 开头的音色，或在音色库里选一张卡"
+    )
+
+
 def _write_cues(audio_path: Path, cues: list[dict[str, Any]]) -> None:
     """词界边车落盘。它是增强产物：写失败不影响音频，只留一条调试日志。"""
     try:
@@ -135,8 +147,7 @@ class EdgeTtsEngine:
             _write_cues(path, cues)
 
         async def _run() -> None:
-            # 非 Edge 音色名（如升级前全局键残留的 Kokoro 名）回退默认，避免云端报错
-            safe_voice = voice if voice.startswith("zh-") else DEFAULT_VOICE
+            safe_voice = _assert_edge_voice(voice)
             chunks, dropped = split_long_text(text)
             if len(chunks) <= 1:
                 # 单块（含 dropped=1 的全空白文本）：整段一次请求，走词界流路径

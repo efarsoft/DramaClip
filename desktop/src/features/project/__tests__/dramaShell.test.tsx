@@ -57,6 +57,7 @@ function renderDrama(focus?: string): void {
           path="/drama/:projectId"
           element={
             <DramaShell
+              overview={<div>概览占位</div>}
               analysis={<div>分析域占位</div>}
               produce={<div>出片域占位</div>}
             />
@@ -115,6 +116,7 @@ function renderAnchoredDrama(): void {
           path="/drama/:projectId"
           element={
             <DramaShell
+              overview={<div>概览占位</div>}
               analysis={
                 <>
                   <div id="drama-section-intake">素材头</div>

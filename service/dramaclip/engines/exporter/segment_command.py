@@ -18,6 +18,7 @@ from dramaclip.engines.exporter.bed_level import (  # noqa: F401 - 转出口，�
 )
 from dramaclip.engines.exporter.film_assembly import _COLOR_ARGS, _SEGMENT_SAMPLE_RATE
 from dramaclip.engines.exporter.hw_encoders import _video_codec_params
+from dramaclip.engines.exporter.voice_chain import chain_filter as _voice_chain_filter
 from dramaclip.engines.subtitle import caption_font
 from dramaclip.infra import config
 
@@ -215,6 +216,79 @@ def _erase_enable_suffix(
     return f":enable='{terms}'", True
 
 
+def _mix_audio_args(
+    *,
+    audio: str,
+    bed_volume: str | None,
+    voice_chain: bool,
+    speed: float,
+    tail_active: bool,
+    tts_audio: str,
+    tts_idx: int,
+    out_dur: float,
+    audio_tail: str,
+    vgraph: str,
+) -> list[str]:
+    """旁白/压底段的音频半边：TTS 主音 + 原声压底 + 侧链 + 求和。
+
+    从 `cut_segment_args` 提出来的（0.2.8 E3 加人声链后主函数越过 286 行棘轮）：
+    这一支只回答「声音怎么混」，画面那半边与编码参数留在原地。
+    """
+    # 档位由调用方按段判好传进（`bed_level`：旁白 10%、衬底无台词 8% / 有台词 25%），
+    # 没传就按角色旧口径。
+    # normalize=0 必须显式给：ffmpeg 的 amix 默认把每路除以输入数（此处各砍 6dB），
+    # 那样上面的 bg_volume 声明值与实际听感差一倍，响度无人负责。最终响度由 Phase C 统一收口。
+    #
+    # 求和之后必须挂限幅器：normalize=0 也把 amix 那 6 dB 的意外余量一起去掉了，
+    # 旁白 + 原声可以直接冲过 0 dBFS。滤镜选型与 `level=disabled` / `latency=true`
+    # 为什么不可省，见 `_peak_ceiling_filter`；实测数字见 test_mix。
+    # 音量真机门禁逐段核对滤镜里真的写了 volume= 并按它算"这段应当有多响"去量实测：写成
+    # 字面量的话，改了这里只有成片听得出差别，那是业主立案④「解说与原声同音量」的形状。
+    bg_volume = bed_volume or _legacy_bed_volume(audio)
+    # 人声链（E3）与 asplit 之间的逗号由这里一次给全：关链时不留空档、也不多一个逗号
+    tts_chain = f"{_voice_chain_filter()}," if voice_chain else ""
+    bed_graph = (
+        f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg];"
+        if not tail_active
+        else (
+            # 尾接：压底的原声来自两个源，先各自压低变速、再拼成一条床。
+            # 两段用同一档压底（`bed_volume` 由调用方按本段判好）——集界处换档
+            # 会在拼缝听到一次音量跳变，比「尾集该 8% 却给了 10%」明显得多。
+            f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg0];"
+            f"[1:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg1];"
+            "[bg0][bg1]concat=n=2:v=0:a=1[bg];"
+        )
+    )
+    return [
+        "-i",
+        tts_audio,
+        "-filter_complex",
+        vgraph
+        # 两路输入都先过 `_audio_format_filter()`：amix 的格式协商在"一路 mono 一路
+        # stereo"时会选 mono，把原声**下混**掉（实测数字与该选 stereo 的理由见常量注释）。
+        # 两路都钉成 stereo 之后 amix 无需协商，求和保持 stereo。
+        + bed_graph
+        # 侧链这一路必须**补齐到段长**再进 sidechaincompress：它按侧链结束时刻收尾，
+        # 旁白比画面短时（真机 8 段实测短 0.15～0.74s）会把压底后的原声一起截断，
+        # 于是整段音频比画面短、成片尾巴没声音（2026-12-09：160.3s 的片子音轨只到
+        # 157.76s，累积 2.54s 空画面）。`apad` 补的是静音，侧链静音不触发压缩，
+        # 听觉上等于「旁白说完后床恢复原样」——那正是想要的行为。
+        #
+        # 人声链（E3）挂在 atempo **之后**：压缩的 attack/release 是真实时间常数，
+        # 挂在变速前会让 1.04 倍的段实际包络变慢；而且 asplit 之后两路（进 amix 的
+        # 旁白与当侧链的副本）必须听到同一处理，否则躲床深度的判据与实际听感分家。
+        + f"[{tts_idx}:a]{_audio_format_filter()},atempo={speed},{tts_chain}asplit=2[tts][sc0];"
+        + f"[sc0]apad=whole_dur={out_dur:.3f}[sc];"
+        + f"[bg][sc]{_SIDECHAIN_COMPRESS}[bed];"
+        + "[bed][tts]amix=inputs=2:duration=first:normalize=0,"
+        + f"{audio_tail}[a]",
+        "-map",
+        "[v]",
+        "-map",
+        "[a]",
+    ]
+
+
 def cut_segment_args(
     source: str,
     out_path: str,
@@ -239,6 +313,7 @@ def cut_segment_args(
     fps: float = _FALLBACK_FPS,
     jitter_enabled: bool = False,
     bed_volume: str | None = None,
+    voice_chain: bool = True,
     tail: tuple[str, float, float] | None = None,
     tail_erase_windows: list[tuple[float, float]] | None = None,
 ) -> list[str]:
@@ -383,52 +458,19 @@ def cut_segment_args(
             "[v0][v1]concat=n=2:v=1:a=0[v];"
         )
     if audio in ("narration", "ducked") and tts_audio:
-        # 旁白/压底段：TTS 主音 + 原声压低。档位由调用方按段判好传进（`bed_level`：旁白 10%、
-        # 衬底无台词 8% / 有台词 25%），没传就按角色旧口径。
-        # normalize=0 必须显式给：ffmpeg 的 amix 默认把每路除以输入数（此处各砍 6dB），
-        # 那样上面的 bg_volume 声明值与实际听感差一倍，响度无人负责。最终响度由 Phase C 统一收口。
-        #
-        # 求和之后必须挂限幅器：normalize=0 也把 amix 那 6 dB 的意外余量一起去掉了，
-        # 旁白 + 原声可以直接冲过 0 dBFS。滤镜选型与 `level=disabled` / `latency=true`
-        # 为什么不可省，见 `_peak_ceiling_filter`；实测数字见 test_mix。
-        # 音量真机门禁逐段核对滤镜里真的写了 volume= 并按它算"这段应当有多响"去量实测：写成
-        # 字面量的话，改了这里只有成片听得出差别，那是业主立案④「解说与原声同音量」的形状。
-        bg_volume = bed_volume or _legacy_bed_volume(audio)
-        args += ["-i", tts_audio]
-        bed_graph = (
-            f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg];"
-            if tail is None
-            else (
-                # 尾接：压底的原声来自两个源，先各自压低变速、再拼成一条床。
-                # 两段用同一档压底（`bed_volume` 由调用方按本段判好）——集界处换档
-                # 会在拼缝听到一次音量跳变，比「尾集该 8% 却给了 10%」明显得多。
-                f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg0];"
-                f"[1:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg1];"
-                "[bg0][bg1]concat=n=2:v=0:a=1[bg];"
-            )
+        # 混音半边在 `_mix_audio_args`（档位口径与限幅理由都在那边）
+        args += _mix_audio_args(
+            audio=audio,
+            bed_volume=bed_volume,
+            voice_chain=voice_chain,
+            speed=speed,
+            tail_active=tail is not None,
+            tts_audio=tts_audio,
+            tts_idx=tts_idx,
+            out_dur=out_dur,
+            audio_tail=audio_tail,
+            vgraph=vgraph,
         )
-        args += [
-            "-filter_complex",
-            vgraph
-            # 两路输入都先过 `_audio_format_filter()`：amix 的格式协商在"一路 mono 一路
-            # stereo"时会选 mono，把原声**下混**掉（实测数字与该选 stereo 的理由见常量注释）。
-            # 两路都钉成 stereo 之后 amix 无需协商，求和保持 stereo。
-            + bed_graph
-            # 侧链这一路必须**补齐到段长**再进 sidechaincompress：它按侧链结束时刻收尾，
-            # 旁白比画面短时（真机 8 段实测短 0.15～0.74s）会把压底后的原声一起截断，
-            # 于是整段音频比画面短、成片尾巴没声音（2026-12-09：160.3s 的片子音轨只到
-            # 157.76s，累积 2.54s 空画面）。`apad` 补的是静音，侧链静音不触发压缩，
-            # 听觉上等于「旁白说完后床恢复原样」——那正是想要的行为。
-            + f"[{tts_idx}:a]{_audio_format_filter()},atempo={speed},asplit=2[tts][sc0];"
-            + f"[sc0]apad=whole_dur={out_dur:.3f}[sc];"
-            + f"[bg][sc]{_SIDECHAIN_COMPRESS}[bed];"
-            + "[bed][tts]amix=inputs=2:duration=first:normalize=0,"
-            + f"{audio_tail}[a]",
-            "-map",
-            "[v]",
-            "-map",
-            "[a]",
-        ]
     else:
         # 原声直通段：以前这里只有 atempo，源素材自己的热度原样进成片（真机实测
         # `intro_narration_c3eb30` 整片 +3.38 dBTP / `ultra_short_hook_2c9b87` +1.88 dBTP，

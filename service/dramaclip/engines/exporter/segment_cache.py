@@ -51,6 +51,8 @@ class BuildSegmentsInput:
     subtitle_erase_windows: dict[str, list[tuple[float, float]]] | None
     label_spec: Any
     drama_spec: Any
+    # 人声统一链（E3，默认开）：它改的是段内音频本身，所以进退两向都要进签名
+    voice_chain: bool = True
 
 
 def _subtitle_source(
@@ -98,6 +100,10 @@ def _declared_inputs(
             else {"path": str(tts_audio), "sha256": _sha256_file(tts_audio)}
         ),
         "zones_sha256": _zones_fingerprint(zones),
+        # 人声链开关进签名：它改的是段内音频，不记就会把旧链渲的段当新链复用。
+        # 与 `bed_volume` 的「只有非默认才记」不同——那边默认档的旧段音频本来就是对的，
+        # 这边新增的默认链会改变每一段的声音，旧段必须重渲一次。
+        "voice_chain": config.voice_chain,
     }
     if config.label_spec is not None:
         inputs["ai_label"] = config.label_spec.fingerprint
@@ -226,6 +232,7 @@ def _fresh_job(
         transition=segment.transition,
         ass_path=ass_path,
         bed_volume=bed,
+        voice_chain=config.voice_chain,
         out_size=config.out_size,
         video_codec=config.video_codec,
         fps=config.output_fps,

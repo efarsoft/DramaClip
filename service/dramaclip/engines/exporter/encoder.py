@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.analysis.models import SpeechZone
+from dramaclip.engines.bgm.bed import build_bed_cached as _build_bed_cached
+from dramaclip.engines.bgm.cues import BedCue
 from dramaclip.engines.dedup import jitter  # noqa: F401 - 测试桩经 encoder.jitter 打桩
 from dramaclip.engines.exporter import ai_label, aigc_metadata, drama_name_layer, loudness
 
@@ -203,39 +205,52 @@ def export_plan(
     encoder_requested: str = "",
     segment_offsets_sink: Callable[[Sequence[dict[str, float | int | str]]], None] | None = None,
     bgm_track: Path | None = None,
+    bgm_cues: Sequence[BedCue] | None = None,
+    bgm_cache_dir: Path | None = None,
     aigc_stamp: tuple[str, str] | None = None,
     burn_drama_name: str | None = None,
     jitter_enabled: bool = False,
+    voice_chain: bool = True,
+    sfx_enabled: bool = False,
 ) -> Path:
     """执行两阶段导出；硬编段级回退时整片统一 libx264 重跑一次。"""
     state: dict[str, Any] = {"fallback": False, "reason": "", "fallback_count": 0}
+    # 两轮（首轮 + 统一回退重跑）只差三个参数，其余原样透传：写成一份公共 kwargs，
+    # 免得每加一个管线开关都要在两处同步改（漏一处就是「重跑那轮少了个开关」）。
+    common: dict[str, Any] = {
+        "tts_audio_by_segment": tts_audio_by_segment,
+        "cancel": cancel,
+        "on_progress": on_progress,
+        "subtitle_burner": subtitle_burner,
+        "original_subtitle_provider": original_subtitle_provider,
+        "parallel": parallel,
+        "jitter_enabled": jitter_enabled,
+        "dialogue_zones": dialogue_zones,
+        "out_size": out_size,
+        "loudness_target": loudness_target,
+        "subtitle_bands": subtitle_bands,
+        "subtitle_erase_rects": subtitle_erase_rects,
+        "subtitle_erase_windows": subtitle_erase_windows,
+        "burn_ai_label": burn_ai_label,
+        "segment_offsets_sink": segment_offsets_sink,
+        "bgm_track": bgm_track,
+        "bgm_cues": bgm_cues,
+        "bgm_cache_dir": bgm_cache_dir,
+        "aigc_stamp": aigc_stamp,
+        "burn_drama_name": burn_drama_name,
+        "voice_chain": voice_chain,
+        "sfx_enabled": sfx_enabled,
+    }
     try:
         path = _export_plan_once(
             plan,
             episode_paths,
             out_path,
             work_dir,
-            tts_audio_by_segment=tts_audio_by_segment,
-            cancel=cancel,
-            on_progress=on_progress,
-            subtitle_burner=subtitle_burner,
-            original_subtitle_provider=original_subtitle_provider,
-            parallel=parallel,
-            jitter_enabled=jitter_enabled,
-            dialogue_zones=dialogue_zones,
-            out_size=out_size,
-            loudness_target=loudness_target,
             video_codec=video_codec,
-            subtitle_bands=subtitle_bands,
-            subtitle_erase_rects=subtitle_erase_rects,
-            subtitle_erase_windows=subtitle_erase_windows,
-            burn_ai_label=burn_ai_label,
-            segment_offsets_sink=segment_offsets_sink,
-            bgm_track=bgm_track,
-            aigc_stamp=aigc_stamp,
-            burn_drama_name=burn_drama_name,
             _allow_uniform_retry=True,
             _report_state=state,
+            **common,
         )
         actual = video_codec
     except _UniformCodecRetry:
@@ -253,27 +268,10 @@ def export_plan(
             episode_paths,
             out_path,
             work_dir,
-            tts_audio_by_segment=tts_audio_by_segment,
-            cancel=cancel,
-            on_progress=on_progress,
-            subtitle_burner=subtitle_burner,
-            original_subtitle_provider=original_subtitle_provider,
-            parallel=parallel,
-            jitter_enabled=jitter_enabled,
-            dialogue_zones=dialogue_zones,
-            out_size=out_size,
-            loudness_target=loudness_target,
             video_codec=_FALLBACK_CODEC,
-            subtitle_bands=subtitle_bands,
-            subtitle_erase_rects=subtitle_erase_rects,
-            subtitle_erase_windows=subtitle_erase_windows,
-            burn_ai_label=burn_ai_label,
-            segment_offsets_sink=segment_offsets_sink,
-            bgm_track=bgm_track,
-            aigc_stamp=aigc_stamp,
-            burn_drama_name=burn_drama_name,
             _allow_uniform_retry=False,
             _report_state=state,
+            **common,
         )
         actual = _FALLBACK_CODEC
     if compute_sink is not None:
@@ -312,9 +310,13 @@ def _export_plan_once(
     burn_ai_label: bool = False,
     segment_offsets_sink: Callable[[Sequence[dict[str, float | int | str]]], None] | None = None,
     bgm_track: Path | None = None,
+    bgm_cues: Sequence[BedCue] | None = None,
+    bgm_cache_dir: Path | None = None,
     aigc_stamp: tuple[str, str] | None = None,
     burn_drama_name: str | None = None,
     jitter_enabled: bool = False,
+    voice_chain: bool = True,
+    sfx_enabled: bool = False,
     _allow_uniform_retry: bool = True,
     _report_state: dict[str, Any] | None = None,
 ) -> Path:
@@ -350,6 +352,7 @@ def _export_plan_once(
             subtitle_erase_windows=subtitle_erase_windows,
             label_spec=label_spec,
             drama_spec=drama_spec,
+            voice_chain=voice_chain,
         )
     )
     execute_segments(
@@ -371,11 +374,15 @@ def _export_plan_once(
         work_dir,
         cancel=cancel,
         bgm_track=bgm_track,
+        bgm_cues=bgm_cues,
+        bgm_cache_dir=bgm_cache_dir,
+        sfx_enabled=sfx_enabled,
         loudness_target=loudness_target,
         aigc_stamp=aigc_stamp,
         segment_offsets_sink=segment_offsets_sink,
         on_progress=on_progress,
         mix_bgm_fn=_mix_bgm_bed,
+        bed_build_fn=_build_bed_cached,
         normalize_fn=loudness.normalize_in_place,
         stamp_fn=aigc_metadata.stamp,
         segment_offsets_fn=_segment_offsets,

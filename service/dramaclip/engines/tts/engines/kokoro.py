@@ -157,10 +157,18 @@ class KokoroEngine:
         return self._worker
 
     def _resolve_voice(self, voice: str) -> Path:
+        """音色 → voices/<name>.pt。**找不到就报错，不换 zf_001**。
+
+        静默回退等于「选了一件、听到另一件」：出片后才发现人设声音变了，
+        而界面上的记录还写着用户挑的那一把。旧库残留值靠音色库回填成卡来收口。
+        """
         voice_name = voice or "zf_001"
         voice_pt = self._model_dir / "voices" / f"{voice_name}.pt"
         if not voice_pt.is_file():
-            voice_pt = self._model_dir / "voices" / "zf_001.pt"
+            raise ValueError(
+                f"Kokoro 没有音色「{voice_name}」（{voice_pt.name} 不在模型的 voices/ 里）"
+                "——不静默改用 zf_001，请换一个音色或在音色库里选一张卡"
+            )
         return voice_pt
 
     def _ensure_pipeline(self) -> Any:

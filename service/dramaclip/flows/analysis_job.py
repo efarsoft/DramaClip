@@ -236,6 +236,9 @@ def _run_job(
         projects_repo.set_status(context.conn, project_id, "analyzing")
         vision = _open_job(context, job_id, project_id)
         language = runtime.language(context.settings)
+        split_vocals = runtime.separate_vocals(
+            context.settings, projects_repo.get_settings(context.conn, project_id)
+        )
         if context.settings.get(
             "analysis.ocr_enabled", "1"
         ) == "1" and not analysis_signatures._ocr_channel_available(context):
@@ -289,6 +292,7 @@ def _run_job(
                 ocr_band=bands_by_episode.get(episode_id),
                 hotwords=hotwords,
                 resume_strict=resume_strict,
+                separate_vocals=split_vocals,
             ):
                 failures += 1
         if failures == total:

@@ -54,11 +54,13 @@ _HASHES = {
     # 2026-12-09 侧链补静音（`[sc0]apad=whole_dur=…`）：旁白比画面短时 sidechaincompress
     # 按侧链收尾，会把压底后的原声一起截断，成片尾巴没声音（真机 160.3s 片子音轨只到
     # 157.76s）。三条带 TTS 的案例哈希随之更新，另三条（original/erase/ass_label）不变。
-    "narration": "70b37f7e6f365fae52cd907a978401907f73fd393c58450587210373cfed1616",
-    "ducked_fade": "4a3572547e1090c3f93625b79c331eed4523c0ea9cece6a1d3f333afa604a7a0",
+    # 2026-12-13 人声统一链（0.2.8 E3）：链挂 atempo 与 asplit 之间的 tts 分支，
+    # 同样只动这三条——另外三条（原生/擦除/标注）逐字节未变，正说明链没漏到原声路。
+    "narration": "2db478c0cdbb7fd8a6615f84c659ec1a8ee14984572d6b84cb464b5c268efc1f",
+    "ducked_fade": "e5c3e775ff4a46336acdef7f4b8cb65a217f19e3a2afb46da00dd423eb050271",
     "erase": "19dc8041bff3b4ef3246f32017ca9b4b1699b29d492e7db8434f510431042016",
     "ass_label": "7803977835dfefea632b31e6ed61e3eac05e2ee33ffdd558f5b19a8b6e8c5a40",
-    "hw_jitter": "db0a1ad23abf5de03c240965311b1149b01df54ab95ec54806f442fb8aeef9d4",
+    "hw_jitter": "0afcc4e7a29a0cd5f5ae3c945cda989c7370edfb26b22816a98d55ad3bf65196",
 }
 
 

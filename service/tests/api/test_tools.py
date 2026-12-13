@@ -189,7 +189,7 @@ def test_tts_writes_into_tools_dir(
         synthesized["data_dir"] = str(data_dir)
         return out, None
 
-    monkeypatch.setattr(tools_api, "_resolve_voice", lambda c, e, p, m: "zf_001")
+    monkeypatch.setattr(tools_api, "_resolve_choice", lambda c, e, p, m: ("zf_001", e))
     monkeypatch.setattr(tools_api, "_synthesize", _fake_synthesize)
 
     context.settings["tts.model"] = "cosyvoice-v3-flash"

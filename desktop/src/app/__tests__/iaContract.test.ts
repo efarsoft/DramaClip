@@ -71,7 +71,7 @@ describe('信息架构一致性', () => {
 
   it('单剧入口与出片页都指向已登记的详情路由（剧空间合一单路由）', () => {
     const sample = dramaEntryPath('abc123');
-    expect(sample).toBe('/drama/abc123?focus=analysis');
+    expect(sample).toBe('/drama/abc123?focus=overview');
     expect(dramaProducePath('abc123')).toBe('/drama/abc123?focus=planning');
     expect(DETAIL_ROUTES).toContain('/drama/:projectId');
   });

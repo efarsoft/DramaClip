@@ -122,6 +122,80 @@ def test_source_signature_stable_and_sensitive(tmp_path: Path) -> None:
     ), "OCR 通道可用性参与签名：降级产物在依赖就绪后强制重算"
 
 
+def test_separated_vocals_feed_asr_but_not_scene_or_features(
+    sample_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """开关打开且分离成功：ASR 吃干声，场景/特征仍吃原音轨。"""
+    seen: dict[str, Path] = {}
+
+    def _fake_asr_input(wav: Path, **_kwargs: object) -> object:
+        cleaned = wav.with_name(wav.stem + ".cleaned.wav")
+        cleaned.write_bytes(wav.read_bytes())
+        return pipeline.sep.SepResult(path=cleaned)
+
+    class _Recorder(FakeTranscriber):
+        def transcribe(
+            self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
+        ) -> list[AsrSegment]:
+            seen["asr"] = wav_path
+            return super().transcribe(wav_path, language, hotwords=hotwords)
+
+    monkeypatch.setattr(pipeline.sep, "asr_input", _fake_asr_input)
+    monkeypatch.setattr(
+        pipeline.audio_analyzer,
+        "analyze_audio",
+        lambda wav: (seen.__setitem__("audio", wav), AudioFeatures(silence_ratio=0.4))[1],
+    )
+    result = pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=_Recorder(),
+        language="zh",
+        separate_vocals=True,
+    )
+    assert seen["asr"].name.endswith(".cleaned.wav")
+    assert seen["audio"].name.endswith(".wav") and not seen["audio"].name.endswith(
+        ".cleaned.wav"
+    ), "音频特征要的是整条声轨，不是干声"
+    assert result.warnings == [], "成功路径不该留回退痕"
+    assert not seen["asr"].exists(), "干声用完即删"
+
+
+def test_separation_fallback_is_reported_not_raised(
+    sample_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """分离失败：照常转写原音轨，但 warnings 里必须能看见原因。"""
+    monkeypatch.setattr(
+        pipeline.sep,
+        "asr_input",
+        lambda wav, **_kwargs: pipeline.sep.SepResult(path=wav, note="tts-venv 未安装"),
+    )
+    result = pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=FakeTranscriber(),
+        language="zh",
+        separate_vocals=True,
+    )
+    assert [seg.text for seg in result.asr_segments] == ["你好世界"]
+    assert any("人声分离已回退" in w and "tts-venv" in w for w in result.warnings)
+
+
+def test_switched_off_by_default_does_not_touch_separation(
+    sample_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _boom(*_a: object, **_k: object) -> object:
+        raise AssertionError("默认关着，不该碰分离")
+
+    monkeypatch.setattr(pipeline.sep, "asr_input", _boom)
+    pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=FakeTranscriber(),
+        language="zh",
+    )
+
+
 def test_extract_audio_wav_is_16k_mono(sample_video: Path, tmp_path: Path) -> None:
     import wave
 

@@ -138,3 +138,28 @@ def test_bgm_bed_raises_on_broken_track(tmp_path: Path) -> None:
     broken.write_text("这不是音频", encoding="utf-8")
     with pytest.raises(Exception):  # noqa: B017 - ffmpeg 对坏输入的异常类型不承诺
         encoder._mix_bgm_bed(film, broken, tmp_path / "work")
+
+
+def test_bed_ready_skips_first_beat_and_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bed_ready=True（E1 拼好的整条床）：不算首拍、不做循环副本，直接接。
+
+    这两件事已经在拼床那步按 cue 各自做完；这里再算一次等于把整片一个偏移
+    套回分段床上——那正是「切换点切在半拍上」的来源。
+    """
+    film = _as_film(_write_tone_wav(tmp_path / "film.wav", 2.0, 100), tmp_path / "film.mp4",
+                    seconds=2.0)
+    bed = _write_tone_wav(tmp_path / "bed_ready.wav", 2.0, 16000)
+
+    def _explode(*_args: object, **_kwargs: object) -> float:
+        raise AssertionError("bed_ready=True 时不该再测首拍 / 拼循环副本 / 重量曲目增益")
+
+    monkeypatch.setattr(bgm_bed, "_bed_first_beat_s", _explode)
+    monkeypatch.setattr(bgm_bed, "_bed_loop_inputs", _explode)
+    monkeypatch.setattr(bgm_bed, "_bed_gain_db", _explode)
+
+    mixed = encoder._mix_bgm_bed(film, bed, tmp_path / "work", bed_ready=True)
+
+    assert probe_mod.probe(mixed).duration_s == pytest.approx(2.0, abs=0.3)
+    assert _mean_volume(mixed) > _mean_volume(film) + 3.0, "床必须真的混进去了"

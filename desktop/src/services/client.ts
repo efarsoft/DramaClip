@@ -12,6 +12,10 @@ import type {
   ToolsTtsResult, ToolsUsageResult,
   TtsCleanReferenceResult, TtsPreviewResult, VerifyReport, WorkItem as WorksItem,
   PublishData, PublishReport, SetCtaResult, StorageInfo, MigrationResult,
+  OverviewNarrative, ProjectOverview,
+  SpeakerAliasTableResult, SpeakerRenameApplied, SpeakerRenamePreview,
+  VoiceBindResult, VoicePresetKind, VoiceProfileView, VoiceSource,
+  ProjectVoiceState,
   StoryBibleResult } from '@dramaclip/protocol';
 
 function bridge(): DramaClipBridge {
@@ -144,6 +148,49 @@ export const projectApi = {
       settings,
     }),
   dashboardSummary: (): Promise<DashboardSummary> => rpc<DashboardSummary>('project.dashboard_summary'),
+  /** 剧空间首屏聚合：只读、不调 LLM（端点挂了也照开）。 */
+  overview: (projectId: string): Promise<ProjectOverview> =>
+    rpc<ProjectOverview>('project.overview', { project_id: projectId }),
+  /** 生成/重试剧集梗概：全案唯一会调 LLM 的一条，`force` 对应页面「重新生成」。 */
+  overviewNarrative: (projectId: string, force = false): Promise<OverviewNarrative> =>
+    rpc<OverviewNarrative>('project.overview_narrative', { project_id: projectId, force }),
+  /** 绑定/解绑项目音色：null=解绑回旧三级回退（已导出的片子不会自动重跑）。 */
+  setVoice: (projectId: string, profileId: string | null): Promise<VoiceBindResult> =>
+    rpc<VoiceBindResult>('project.set_voice', {
+      project_id: projectId,
+      voice_profile_id: profileId,
+    }),
+} as const;
+
+export const voiceApi = {
+  /** 音色库列表：usable / referenced_by 由服务端算，前端不再自己判「能不能用」。 */
+  list: (includeArchived = false): Promise<VoiceProfileView[]> =>
+    rpc<VoiceProfileView[]>('voice.list', { include_archived: includeArchived }),
+  /** 建卡：path=参考音文件；payload=预设音色名（kind 必须给 preset.local/preset.cloud）。 */
+  create: (params: {
+    name: string;
+    engine: string;
+    path?: string;
+    payload?: string;
+    kind?: VoicePresetKind;
+    lang?: string;
+    source?: VoiceSource;
+  }): Promise<VoiceProfileView> => rpc<VoiceProfileView>('voice.create', { ...params }),
+  /** 改名 / 改语种。换声音必须新建 id——这里明确不接音频参数。 */
+  update: (profileId: string, patch: { name?: string; lang?: string }): Promise<VoiceProfileView> =>
+    rpc<VoiceProfileView>('voice.update', { profile_id: profileId, ...patch }),
+  /** 归档（软删除）：被项目引用时回执里 referenced_by 会告诉你还有几个项目绑着。 */
+  archive: (profileId: string): Promise<VoiceProfileView> =>
+    rpc<VoiceProfileView>('voice.archive', { profile_id: profileId }),
+  /** 从本剧提取：只建卡、不绑定。挑不到台词段会原话报原因，前端照抄即可。 */
+  extractFromProject: (
+    projectId: string,
+    params: { name?: string; engine?: string } = {},
+  ): Promise<VoiceProfileView> =>
+    rpc<VoiceProfileView>('voice.extract_from_project', { project_id: projectId, ...params }),
+  /** 项目旁白现状（绑了哪张 / 没绑时实际生效的声音）。 */
+  projectState: (projectId: string): Promise<ProjectVoiceState> =>
+    rpc<ProjectVoiceState>('voice.project_state', { project_id: projectId }),
 } as const;
 
 export const analysisApi = {
@@ -194,6 +241,34 @@ export const analysisApi = {
     rpc<{ job_id: string }>('analysis.refine_episode', {
       project_id: projectId,
       episode_id: episodeId,
+    }),
+  /** 角色术语表（F 线）：无 aliases=读表 + 全剧标签清单；带=**只存表、不动映射**
+   *  （先勾名字存草稿，看清影响再 apply）。 */
+  speakerAliasTable: (
+    projectId: string,
+    aliases?: Record<string, string>,
+  ): Promise<SpeakerAliasTableResult> =>
+    rpc<SpeakerAliasTableResult>(
+      'analysis.speaker_alias_table',
+      aliases === undefined ? { project_id: projectId } : { project_id: projectId, aliases },
+    ),
+  /** 改名影响预览（不落库）：哪几集、多少句、会覆盖谁、会不会把两个人并成一个。 */
+  speakerRenamePreview: (
+    projectId: string,
+    aliases: Record<string, string>,
+  ): Promise<SpeakerRenamePreview> =>
+    rpc<SpeakerRenamePreview>('analysis.speaker_rename_preview', {
+      project_id: projectId,
+      aliases,
+    }),
+  /** 一次应用（原子）：只写称呼键，ASR 原文零改动；档案不重算，过期由哈希现算。 */
+  speakerRenameApply: (
+    projectId: string,
+    aliases: Record<string, string>,
+  ): Promise<SpeakerRenameApplied> =>
+    rpc<SpeakerRenameApplied>('analysis.speaker_rename_apply', {
+      project_id: projectId,
+      aliases,
     }),
   results: (projectId: string): Promise<AnalysisResults> =>
     rpc<AnalysisResults>('analysis.results', { project_id: projectId }),
@@ -486,8 +561,13 @@ export const modelsApi = {
 
 /** 配音试听：服务端合成一句短句并回本机路径，播放走 mediaUrl。 */
 export const ttsApi = {
-  preview: (engine: string, voice: string): Promise<TtsPreviewResult> =>
-    rpc<TtsPreviewResult>('tts.preview', { engine, voice }),
+  /** profileId：按音色卡试听——听到的正是出片会用的那把嗓子（服务端同一个解析函数）。 */
+  preview: (engine: string, voice: string, profileId = ''): Promise<TtsPreviewResult> =>
+    rpc<TtsPreviewResult>('tts.preview', {
+      engine,
+      voice,
+      ...(profileId === '' ? {} : { profile_id: profileId }),
+    }),
   cleanReference: (path: string, mode: 'separate' | 'fast' = 'separate'): Promise<TtsCleanReferenceResult> =>
     rpc<TtsCleanReferenceResult>('tts.clean_reference', { path, mode }),
   /** 从剧集自动提取主角参考音色并设为 IndexTTS 参考（无需手动找 wav）。 */

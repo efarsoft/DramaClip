@@ -1,0 +1,235 @@
+/** 概览五块的行件：每块一个组件，容器只管取数与动作（分件是为了每块都能单独读）。
+ *
+ * 口径都在 `overviewView`：这里只负责把它们摆出来，句子不在这里长。
+ */
+import { ArrowRightOutlined } from '@ant-design/icons';
+import { Button } from 'antd';
+import type { ReactElement, ReactNode } from 'react';
+import type { ProjectOverview, StoryCharacter } from '@dramaclip/protocol';
+import { tokens } from '../../styles/theme';
+import { castMeta, gapLines, genreView, narrativeView, progressLine } from './overviewView';
+
+const LABEL = {
+  fontSize: tokens.text.meta.size,
+  lineHeight: tokens.text.meta.leading,
+  color: tokens.textTertiary,
+} as const;
+
+const META = {
+  fontSize: tokens.text.badge.size,
+  lineHeight: tokens.text.badge.leading,
+  color: tokens.textTertiary,
+} as const;
+
+const BODY = {
+  fontSize: tokens.text.body.size,
+  lineHeight: tokens.text.body.leading,
+} as const;
+
+/** 一行一块：左标签 72px，右内容自适应（窄窗口也不挤，标签不许换行）。 */
+export function Row({ label, children }: { label: string; children: ReactNode }): ReactElement {
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr)', gap: tokens.spaceMd }}>
+      <span style={{ ...LABEL, whiteSpace: 'nowrap' }}>{label}</span>
+      <div style={{ minWidth: 0 }}>{children}</div>
+    </div>
+  );
+}
+
+export function LoglineRow({
+  data,
+  generating,
+  onGenerate,
+}: {
+  data: ProjectOverview;
+  generating: boolean;
+  onGenerate: () => void;
+}): ReactElement {
+  const view = narrativeView(data.narrative);
+  const empty = view.text === '';
+  return (
+    <Row label="一句话">
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spaceSm }}>
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: tokens.text.cardTitle.size,
+            lineHeight: tokens.text.cardTitle.leading,
+            fontWeight: generating ? tokens.text.body.weight : tokens.text.cardTitle.weight,
+            color: empty ? tokens.textTertiary : tokens.textPrimary,
+            display: '-webkit-box',
+            WebkitLineClamp: 3,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+          }}
+        >
+          {generating ? '正在写…' : empty ? '还没有梗概' : view.text}
+        </div>
+        {view.actionLabel !== null && !generating && (
+          <Button size="small" onClick={onGenerate}>
+            {view.actionLabel}
+          </Button>
+        )}
+      </div>
+      {view.basis !== '' && <div style={{ ...META, marginTop: tokens.spaceXs }}>{view.basis}</div>}
+    </Row>
+  );
+}
+
+export function CastRow({ cast }: { cast: readonly StoryCharacter[] }): ReactElement {
+  return (
+    <Row label="关键人物">
+      {cast.length === 0 ? (
+        <div style={META}>还没有人物：先分析几集，人物表随分析长出来</div>
+      ) : (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: tokens.spaceMd,
+          }}
+        >
+          {cast.map((character) => (
+            <CastCell key={character.canonical} character={character} />
+          ))}
+        </div>
+      )}
+    </Row>
+  );
+}
+
+/** 人物格：32 圆头像位（首字）+ 名字 + 集数角标；代称走次要色、不加粗——别让人以为已经认全。 */
+function CastCell({ character }: { character: StoryCharacter }): ReactElement {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, minWidth: 0 }}>
+      <span
+        aria-hidden
+        style={{
+          width: 32,
+          height: 32,
+          flexShrink: 0,
+          borderRadius: tokens.radiusChip,
+          background: tokens.accentSoft,
+          color: tokens.colorPrimary,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: tokens.text.meta.size,
+        }}
+      >
+        {character.canonical.slice(0, 1)}
+      </span>
+      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <span
+          data-testid="overview-cast-name"
+          data-named={character.named ? 'true' : 'false'}
+          style={{
+            ...BODY,
+            fontWeight: character.named ? tokens.text.body.weightActive : tokens.text.body.weight,
+            color: character.named ? tokens.textPrimary : tokens.textSecondary,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {character.canonical}
+        </span>
+        <span style={META}>{castMeta(character)}</span>
+      </div>
+    </div>
+  );
+}
+
+export function GenreRow({ data }: { data: ProjectOverview }): ReactElement {
+  const genre = genreView(data);
+  return (
+    <Row label="题材">
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
+        <span style={{ ...BODY, color: data.genre === null ? tokens.textTertiary : tokens.textPrimary }}>
+          {genre.text}
+        </span>
+        <span style={META}>{genre.hint}</span>
+      </div>
+    </Row>
+  );
+}
+
+export function ProgressRow({ data }: { data: ProjectOverview }): ReactElement {
+  const gaps = gapLines(data);
+  const total = data.project.episode_count;
+  const done = data.project.analyzed_count ?? data.analyzed_numbers.length;
+  const pct = total <= 0 ? 0 : Math.min(100, Math.round((done / total) * 100));
+  return (
+    <Row label="进度与缺口">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
+        <span style={{ ...BODY, color: tokens.textPrimary }}>{progressLine(data)}</span>
+        {/* 进度条是「一眼看到还差多少」，不承载精确数字——数字在上面那行。 */}
+        <div
+          aria-hidden
+          style={{
+            height: 6,
+            borderRadius: tokens.radiusChip,
+            background: tokens.accentSoft,
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{ width: `${String(pct)}%`, height: '100%', background: tokens.colorPrimary }}
+          />
+        </div>
+        {gaps.length === 0 ? (
+          <span style={META}>没有欠账：集数齐、档案新</span>
+        ) : (
+          gaps.map((gap) => (
+            <span key={gap} style={{ ...META, color: tokens.textSecondary }}>
+              {gap}
+            </span>
+          ))
+        )}
+      </div>
+    </Row>
+  );
+}
+
+export function NextStepRow({
+  data,
+  onNext,
+}: {
+  data: ProjectOverview;
+  onNext: () => void;
+}): ReactElement {
+  return (
+    <Row label="下一步">
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd }}>
+        <Button type="primary" onClick={onNext}>
+          {data.next_step.label}
+          <ArrowRightOutlined style={{ fontSize: tokens.glyph.icon }} />
+        </Button>
+        <span style={META}>{data.next_step.reason}</span>
+      </div>
+    </Row>
+  );
+}
+
+/** 读取中 / 读失败：说得清是哪一步坏了，并给一个重试（不弹窗）。 */
+export function OverviewPlaceholder({
+  error,
+  onRetry,
+}: {
+  error: string | null;
+  onRetry: () => void;
+}): ReactElement {
+  return (
+    <div>
+      <div style={{ ...LABEL, color: error === null ? tokens.textTertiary : tokens.colorError }}>
+        {error === null ? '读取中…' : `概览没读出来：${error}`}
+      </div>
+      {error !== null && (
+        <Button size="small" style={{ marginTop: tokens.spaceSm }} onClick={onRetry}>
+          重试
+        </Button>
+      )}
+    </div>
+  );
+}

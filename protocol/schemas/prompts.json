@@ -47,6 +47,17 @@
                 },
                 "overridden": {
                   "type": "boolean"
+                },
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "analysis",
+                    "angles",
+                    "writing",
+                    "publish",
+                    "review"
+                  ],
+                  "description": "链路阶段，提示词页左栏据此分组；缺省（老服务不返回）时前端落「其他」"
                 }
               }
             }

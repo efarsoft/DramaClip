@@ -26,6 +26,8 @@ def register(router: Router, context: AppContext) -> None:
                 "default": spec.default,
                 "current": stored.get(spec.key) or spec.default,
                 "overridden": bool(stored.get(spec.key)),
+                # 左栏分组读它：分组是提示词属性，前端不得按 key 硬编码
+                "stage": spec.stage,
             }
             for spec in llm_prompts.SPECS
         ]

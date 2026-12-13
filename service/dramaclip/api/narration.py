@@ -509,6 +509,7 @@ def _voice(
     on_progress: Callable[[int, int], None] | None = None,
     on_eta: Callable[[float | None], None] | None = None,
     cancel: threading.Event | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> PlanData:
     """出片前配音出口：规划阶段不调用。负责给出 tts 目录与 models 目录。
 
@@ -518,6 +519,8 @@ def _voice(
     这里不兜底：拿不到源长就等于无法证明这条片子不会被截断。
     `on_progress`（已完成段数, 总段数）透传给合成循环——TTS 是导出耗时大头，
     恒 0% 会被当成卡死（业主实测反馈）。
+    `profile` 是项目绑定的音色卡（None=未绑，走旧三级回退）：试听与出片都从这里
+    取同一把嗓子，界面上「听到的就是会用的」才有依据。
     """
     return narration_pipeline.synthesize_narration_texts(
         plan,
@@ -533,6 +536,7 @@ def _voice(
         scene_cuts=_scene_cuts_for(context, plan),
         dialogue_spans=_dialogue_spans_for(context, plan),
         cancel=cancel,
+        profile=profile,
     )
 
 

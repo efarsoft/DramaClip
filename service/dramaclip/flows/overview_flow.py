@@ -1,0 +1,237 @@
+"""剧空间第一屏（0.2.8 B 线）：一条只读聚合 + 一条独立的梗概生成。
+
+为什么必须是两条 RPC（方案 §13.4）：首屏要「打开就能看懂」，读四本账（项目/集/分析/档案）
+一次算完，200ms 内返回；LLM 未配置、端点挂了、模型慢，都不许挡住这一步。所以梗概
+单独一条，会调模型、会失败、会过期。合在一起就做不到「不调 LLM 也秒开」。
+
+四本账的口径：
+- 集与聚合字段 → `projects.get`（`episode_count` / `analyzed_count` / `plan_count`）
+- 未分析集号 → 逐集读分析行；`analysis` 行在但台词空 = 没分析完，宁可算缺
+- 题材 → **第 1 集**（`flows/narration.py` 注入 `_genre` 同款口位），第 1 集没分析就
+  报「未判定」，不拿第 2 集顶替（否则概览说逆袭、选题按复仇写，同屏两个真相）
+- 人物/集摘要 → `story_bibles.payload`（`034` 已有表，不新建）
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from dramaclip.context import AppContext
+from dramaclip.engines.llm_prompts import system_override
+from dramaclip.engines.narration import bible_narrative
+from dramaclip.engines.narration import story_bible as bible_engine
+from dramaclip.engines.semantic import llm_client
+from dramaclip.flows import story_bible_flow
+from dramaclip.infra.storage.repos import analysis as analysis_repo
+from dramaclip.infra.storage.repos import episodes as episodes_repo
+from dramaclip.infra.storage.repos import projects as projects_repo
+from dramaclip.infra.storage.repos import story_bible as story_bible_repo
+
+_PROMPT_KEY = "prompt.overview_narrative"
+_FAILED_RETRY_S = 24 * 3600
+"""失败 24 小时内不自动重试：端点刚挂时连点五次只是把同一句报错刷五遍。"""
+
+
+def _settings_of(context: AppContext, project_id: str) -> dict[str, str]:
+    """全局 + 项目级覆盖（项目说了算），与档案快照同一合并顺序。"""
+    merged: dict[str, str] = dict(context.settings)
+    for key, value in projects_repo.get_settings(context.conn, project_id).items():
+        if value is not None:
+            merged[str(key)] = str(value)
+    return merged
+
+
+def _analyses(context: AppContext, episodes: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """集号 → 分析行（只收真分析过的：行在、台词非空）。"""
+    out: dict[int, dict[str, Any]] = {}
+    for episode in episodes:
+        record = analysis_repo.get(context.conn, str(episode["id"]))
+        if record is None or not record.get("asr_segments"):
+            continue
+        out[int(episode.get("episode_number") or 0)] = record
+    return out
+
+
+def _narrative_view(
+    narrative: dict[str, Any] | None, *, digest: str | None, configured: bool
+) -> dict[str, Any]:
+    """梗概的对外形状：state 只有四态，页面按 state 说话，不猜字段缺省。"""
+    if not configured:
+        return {"state": "unavailable", "logline": None, "throughline": None,
+                "basis_episodes": [], "stale": None, "failure": None, "at": None}
+    if narrative is None:
+        return {"state": "empty", "logline": None, "throughline": None,
+                "basis_episodes": [], "stale": None, "failure": None, "at": None}
+    stale = bool(digest) and narrative.get("digest") != digest
+    state = str(narrative.get("state") or "ready")
+    return {
+        "state": "failed" if state == "failed" else "ready",
+        "logline": narrative.get("logline"),
+        "throughline": narrative.get("throughline"),
+        "basis_episodes": list(narrative.get("basis_episodes") or []),
+        "stale": stale if state != "failed" else None,
+        "failure": narrative.get("failure"),
+        "at": narrative.get("at"),
+    }
+
+
+def _next_step(project: dict[str, Any], pending: list[int]) -> dict[str, str]:
+    """下一步状态机：只给一个动作，顺序即优先级（方案 §13.3）。"""
+    total = int(project.get("episode_count") or 0)
+    analyzed = int(project.get("analyzed_count") or 0)
+    plans = int(project.get("plan_count") or 0)
+    if total == 0:
+        return {"kind": "intake", "label": "去加素材", "reason": "这部剧还没有放进素材"}
+    if analyzed == 0:
+        return {
+            "kind": "analysis",
+            "label": "开始分析",
+            "reason": f"共 {total} 集，还没有一集转写过",
+        }
+    if pending:
+        return {
+            "kind": "analysis",
+            "label": f"继续分析第 {pending[0]} 集",
+            "reason": f"还有 {len(pending)} 集没分析（已分析 {analyzed}/{total}）",
+        }
+    if plans == 0:
+        return {"kind": "planning", "label": "去规划", "reason": "转写齐了，还没有出片方案"}
+    return {"kind": "export", "label": "去出片", "reason": f"已有 {plans} 个方案，可以直接出片"}
+
+
+def build(context: AppContext, project_id: str) -> dict[str, Any]:
+    """只读聚合：**不碰 LLM**，也不写库。"""
+    project = projects_repo.get(context.conn, project_id)
+    if project is None:
+        raise ValueError(f"项目不存在：{project_id}")
+    episodes = episodes_repo.list_by_project(context.conn, project_id)
+    analyses = _analyses(context, episodes)
+    analyzed = sorted(analyses)
+    pending = sorted(
+        int(episode.get("episode_number") or 0)
+        for episode in episodes
+        if int(episode.get("episode_number") or 0) not in analyses
+    )
+    first = min((int(ep.get("episode_number") or 0) for ep in episodes), default=0)
+    first_record = analyses.get(first) or {}
+    genre = str(first_record["genre"]) if first_record.get("genre") else None
+    state = story_bible_flow.status(context, project_id)
+    payload = state.get("payload") or None
+    settings = _settings_of(context, project_id)
+    configured = llm_client.is_configured(settings)
+    digest = None
+    if payload is not None and state.get("source_hash"):
+        digest = bible_narrative.digest(
+            str(state["source_hash"]), analyzed, str(settings.get("llm.model") or "")
+        )
+    return {
+        "project": project,
+        "analyzed_numbers": analyzed,
+        "pending_episodes": pending,
+        "genre": genre,
+        "bible": story_bible_flow.render_for_api(state),
+        "narrative": _narrative_view(payload.get("narrative") if payload else None,
+                                     digest=digest, configured=configured),
+        "next_step": _next_step(project, pending),
+    }
+
+
+def generate_narrative(
+    context: AppContext, project_id: str, *, force: bool = False
+) -> dict[str, Any]:
+    """生成/重试梗概，写回 `story_bibles.payload.narrative`。
+
+    `force=False` 且缓存新鲜 → 一次模型都不调（页面「重生成」才传 `force=True`）。
+    """
+    state = story_bible_flow.status(context, project_id)
+    record = story_bible_repo.get(context.conn, project_id)
+    if not state.get("present") or record is None:
+        raise ValueError("先有分析再建档案：这部剧还没有可引用的分析快照")
+    payload = dict(record["payload"])
+    analyzed = bible_narrative.analyzed_numbers(payload)
+    settings = _settings_of(context, project_id)
+    if not llm_client.is_configured(settings):
+        return _narrative_view(None, digest=None, configured=False)
+    model = str(settings.get("llm.model") or "")
+    digest = bible_narrative.digest(str(record["source_hash"]), analyzed, model)
+    cached = payload.get("narrative")
+    if not force and cached is not None and cached.get("digest") == digest:
+        return _narrative_view(cached, digest=digest, configured=True)
+
+    samples = _samples(context, project_id, payload)
+    try:
+        client = llm_client.client_for(settings, site="剧集梗概")
+        raw = client.chat_json(
+            system_override(settings, _PROMPT_KEY) or bible_narrative.SYSTEM_PROMPT,
+            bible_narrative.build_user_prompt(payload, samples),
+        )
+    except llm_client.LlmUnavailable:
+        return _narrative_view(None, digest=None, configured=False)
+    except Exception as error:  # noqa: BLE001 —— 端点超时/限流/坏 JSON 都算「这次没写成」
+        return _save(context, payload, project_id, record, _failed(error), digest=digest)
+    parsed = bible_narrative.parse(raw, analyzed=set(analyzed))
+    if parsed is None:
+        reason = "模型给的集号不在已分析范围内（或没写内容），整份丢弃"
+        return _save(context, payload, project_id, record, _failed(reason), digest=digest)
+    saved = {
+        **parsed,
+        "model": model,
+        "at": int(time.time() * 1000),
+        "digest": digest,
+        "state": "ready",
+    }
+    return _save(context, payload, project_id, record, saved, digest=digest)
+
+
+def _samples(
+    context: AppContext, project_id: str, payload: dict[str, Any]
+) -> dict[int, list[str]]:
+    """集号 → 开头三句真台词（从分析快照取，不拿 `summary` 标签充数）。"""
+    by_number = {
+        int(episode.get("episode_number") or 0): str(episode["id"])
+        for episode in episodes_repo.list_by_project(context.conn, project_id)
+    }
+    out: dict[int, list[str]] = {}
+    for entry in payload.get("episodes") or []:
+        number = int(entry.get("no") or 0)
+        episode_id = by_number.get(number)
+        if episode_id is None:
+            continue
+        out[number] = bible_engine.opening_quotes(
+            analysis_repo.get(context.conn, episode_id)
+        )
+    return out
+
+
+def _failed(reason: object) -> dict[str, Any]:
+    text = " ".join(str(reason).split())[:160]
+    return {
+        "state": "failed",
+        "failure": text,
+        "at": int(time.time() * 1000),
+        "logline": None,
+        "throughline": None,
+        "basis_episodes": [],
+    }
+
+
+def _save(
+    context: AppContext,
+    payload: dict[str, Any],
+    project_id: str,
+    record: dict[str, Any],
+    narrative: dict[str, Any],
+    *,
+    digest: str,
+) -> dict[str, Any]:
+    """写回 payload.narrative：档案骨架不动，只换一个键（不新增列）。"""
+    payload["narrative"] = narrative
+    story_bible_repo.save(
+        context.conn,
+        project_id,
+        payload=payload,
+        source_hash=str(record["source_hash"]),
+        model=record.get("model"),
+    )
+    return _narrative_view(narrative, digest=digest, configured=True)

@@ -43,6 +43,7 @@ def _preview_digest(
     model: str,
     api_key: str,
     base_url: str,
+    profile: str = "",
 ) -> str:
     identity = service_identity(api_key, model, base_url, device)
     if identity:
@@ -50,6 +51,9 @@ def _preview_digest(
     else:
         # 历史键兼容：默认本地 auto 仍走原来的完整字段顺序。
         preimage = f"{engine}|{voice}|{text}|{device}|{model}|{api_key}|{base_url}"
+    # 音色卡身份：只在绑了卡时追加——没绑卡的历史缓存逐字节不变（不白重合成）。
+    if profile:
+        preimage = f"{preimage}|profile={profile}"
     return hashlib.sha1(preimage.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
 
 
@@ -61,8 +65,9 @@ def preview_key(
     model: str,
     api_key: str = "",
     base_url: str = "",
+    profile: str = "",
 ) -> str:
-    digest = _preview_digest(engine, voice, text, device, model, api_key, base_url)
+    digest = _preview_digest(engine, voice, text, device, model, api_key, base_url, profile)
     return f"preview-{engine}-{digest}"
 
 
@@ -74,9 +79,15 @@ def tools_key(
     model: str,
     api_key: str = "",
     base_url: str = "",
+    profile: str = "",
 ) -> str:
-    digest = _preview_digest(engine, voice, text, device, model, api_key, base_url)
+    digest = _preview_digest(engine, voice, text, device, model, api_key, base_url, profile)
     return f"tools-tts-{engine}-{digest}"
+
+
+def _with_profile(base: str, profile: str) -> str:
+    """把音色卡身份插在 `fmt` 之前：同一段声音、同一格式，换卡才是新键。"""
+    return f"{base}|profile={profile}" if profile else base
 
 
 def narration_cache_key(
@@ -86,15 +97,18 @@ def narration_cache_key(
     speed: str,
     identity: str = "",
     emo: str = "",
+    profile: str = "",
 ) -> str:
-    """缓存键：`text|engine|voice|speed`，情绪非空时追加 `|emo=<档>`。
+    """缓存键：`text|engine|voice|speed[|emo=..][|profile=id8@fp8]|fmt=..`。
 
     emo 只在非空时进键——历史缓存的键逐字节不变（存量音频不白重合成），
-    换了情绪才进新命名空间（同一句不同情绪必须是两份音频）。
+    换了情绪才进新命名空间（同一句不同情绪必须是两份音频）。profile 同理：
+    没绑音色卡时键一字不变，绑了才是新命名空间（换卡必须重合成）。
     """
     base = f"{text}|{engine_name}|{voice}|{speed}"
     if emo:
         base = f"{base}|emo={emo}"
+    base = _with_profile(base, profile)
     base = f"{base}|fmt={_AUDIO_FORMAT_REV}"
     preimage = f"{base}|{identity}" if identity else base
     return hashlib.sha256(preimage.encode("utf-8")).hexdigest()
@@ -107,11 +121,13 @@ def narration_audio_digest(
     speed: str,
     identity: str = "",
     emo: str = "",
+    profile: str = "",
 ) -> str:
-    """工作目录文件名摘要：与缓存键同一口径（情绪非空才进哈希）。"""
+    """工作目录文件名摘要：与缓存键同一口径（情绪与音色卡身份非空才进哈希）。"""
     base = f"{text}|{voice}|{engine}|{speed}"
     if emo:
         base = f"{base}|emo={emo}"
+    base = _with_profile(base, profile)
     base = f"{base}|fmt={_AUDIO_FORMAT_REV}"
     preimage = f"{base}|{identity}" if identity else base
     return hashlib.sha1(preimage.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]

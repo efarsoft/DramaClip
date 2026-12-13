@@ -132,7 +132,7 @@ def _bed_loop_inputs(
 
 def _mix_bgm_bed(
     film: Path, track: Path, work_dir: Path, *, lossless_intermediate: bool = False,
-    cancel: threading.Event | None = None,
+    bed_ready: bool = False, cancel: threading.Event | None = None,
 ) -> Path:
     """整片铺 BGM 床，返回混好的文件路径（替换/续加工由调用方决定）。
 
@@ -143,6 +143,11 @@ def _mix_bgm_bed(
       原声对白开口床自动退让——与原声衬底避让同一模式、更慢的包络防泵动。
     - lossless_intermediate=True 时音频落 PCM（.mov 容器），供响度归一同链
       续编——开 BGM 成片少一代 AAC 有损。
+    - **bed_ready=True（0.2.8 E1）**：`track` 已经是按 cue 表拼好的整条床
+      （`engines/bgm/bed.py`），首拍对齐、循环补齐、逐段响度归一都在拼床那步
+      做完——这里跳过首拍测量与循环副本，直接 `[1:a]anull[bedsrc]`，躲床与
+      尾淡出原样复用。**不能只在拼床侧做**：`amix`/`sidechaincompress` 与画轨
+      `-c:v copy` 仍要这一层。
     其余纪律不变：normalize=0 必须显式关（amix 默认每路乘 1/n 会把人声减半）；
     尾部淡出让收尾不停在硬切的音乐上；混音失败向上抛由调用方降级留痕——
     临时文件里混，原成片不会半途损毁。
@@ -151,19 +156,25 @@ def _mix_bgm_bed(
     suffix = ".mov" if lossless_intermediate else film.suffix
     mixed = work_dir / f"bgm-mixed{suffix}"
     duration = ffprobe_mod.probe(film).duration_s
-    # 曲目是纯音频（probe 要求视频轨会拒收）——用曲库同款 audio_duration_s
-    from dramaclip.engines.tts.base import audio_duration_s  # noqa: PLC0415
-
-    track_dur = audio_duration_s(track)
-    if track_dur <= 0:
-        raise RuntimeError(f"BGM 曲目时长非正（{track_dur:g}s），疑似坏文件")
     fade_start = max(duration - _BGM_TAIL_FADE_S, 0.0)
-    start_offset = _bed_first_beat_s(track)
-    loop_inputs, bed_prefix = _bed_loop_inputs(track, duration, track_dur, start_offset)
-    gain_db = _bed_gain_db(track)
-    gain_filter = (
-        f"volume={gain_db:+.2f}dB" if gain_db is not None else f"volume={_BGM_BED_VOLUME}"
-    )
+    if bed_ready:
+        # 床已经是对齐好的整条音频：只用一条输入，不再算首拍/算增益
+        loop_inputs: list[str] = ["-i", str(track)]
+        bed_prefix = "[1:a]anull[bedsrc];"
+        gain_filter = "anull"
+    else:
+        # 曲目是纯音频（probe 要求视频轨会拒收）——用曲库同款 audio_duration_s
+        from dramaclip.engines.tts.base import audio_duration_s  # noqa: PLC0415
+
+        track_dur = audio_duration_s(track)
+        if track_dur <= 0:
+            raise RuntimeError(f"BGM 曲目时长非正（{track_dur:g}s），疑似坏文件")
+        start_offset = _bed_first_beat_s(track)
+        loop_inputs, bed_prefix = _bed_loop_inputs(track, duration, track_dur, start_offset)
+        gain_db = _bed_gain_db(track)
+        gain_filter = (
+            f"volume={gain_db:+.2f}dB" if gain_db is not None else f"volume={_BGM_BED_VOLUME}"
+        )
     filter_complex = (
         f"{bed_prefix}"
         f"[bedsrc]{gain_filter}[bedg];"

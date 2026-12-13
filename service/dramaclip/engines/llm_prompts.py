@@ -15,6 +15,10 @@ from collections.abc import Callable
 # 提示词原样进每一次 LLM 往返：不设上限等于让人一键撑爆上下文预算
 MAX_PROMPT_CHARS = 20_000
 
+# 链路阶段：提示词页左栏按它分组，组序即本元组顺序，「其他」永远在末尾。
+# 是提示词的属性，不是展示偏好——前端硬编码 key→组就是第二处真相，加到第 12 条必分叉。
+STAGES = ("analysis", "angles", "writing", "publish", "review")
+
 
 class PromptSpec:
     def __init__(
@@ -23,11 +27,14 @@ class PromptSpec:
         title: str,
         description: str,
         default_getter: Callable[[], str],
+        *,
+        stage: str | None = None,
     ) -> None:
         self.key = key
         self.title = title
         self.description = description
         self.default_getter = default_getter
+        self.stage = stage
 
     @property
     def default(self) -> str:
@@ -52,6 +59,7 @@ SPECS: list[PromptSpec] = [
         "题材分类",
         "每集分析都跑一次，判定该集主导题材（判不出自动降级关键词）；改坏会把剧分错类，选题重点和模式推荐全跟着偏。",
         _default("dramaclip.engines.semantic.genre", "_SYSTEM_PROMPT"),
+        stage="analysis",
     ),
     PromptSpec(
         "prompt.conflict_system",
@@ -61,6 +69,7 @@ SPECS: list[PromptSpec] = [
             "改坏会让高光段落排到后面，成片开头变平。"
         ),
         _default("dramaclip.engines.semantic.conflict", "_SYSTEM_PROMPT"),
+        stage="analysis",
     ),
     PromptSpec(
         "prompt.angles_system",
@@ -70,6 +79,7 @@ SPECS: list[PromptSpec] = [
             "改坏会让 K 条方案撞点，等于同一段素材放几遍。"
         ),
         _default("dramaclip.engines.narration.angles", "_SYSTEM_PROMPT"),
+        stage="angles",
     ),
     PromptSpec(
         "prompt.scriptwriter_system",
@@ -79,42 +89,59 @@ SPECS: list[PromptSpec] = [
             "改坏会让稿件结构不合规，解析失败或时长失控。"
         ),
         _default("dramaclip.engines.narration.scriptwriter", "_STRUCTURE_PROMPT"),
+        stage="writing",
     ),
     PromptSpec(
         "prompt.scriptwriter_fundamentals",
         "解说基本功（编剧与填词共用）",
         "每条解说稿都拼上，管说书人视角、半句钩、导看全集等底线；改坏不是某条片子差，是所有片子一起掉味。",
         _default("dramaclip.engines.narration.scriptwriter", "FUNDAMENTALS"),
+        stage="writing",
     ),
     PromptSpec(
         "prompt.copywriter_system",
         "逐槽填词·结构指令",
         "六种逐槽模式（片头/交叉/超短/全片/双人/独白）共用槽位契约；改坏会让槽位缺内容或串位，拼不成一条完整片。",
         _default("dramaclip.engines.narration.copywriter", "_COPY_STRUCTURE_DEFAULT"),
+        stage="writing",
     ),
     PromptSpec(
         "prompt.flow_system",
         "整篇解说·结构指令",
         "整篇线（narration.flow_style）写稿时用，管结构与引用纪律；改坏会让引用失守——出现转写里没有的情节。",
         _default("dramaclip.engines.narration.flow_prompt", "FLOW_SYSTEM"),
+        stage="writing",
     ),
     PromptSpec(
         "prompt.titles_system",
         "候选标题",
         "发布前生成 8 条标题、文案与话题时用；改坏要么标题党到被平台限流，要么平淡到没人点。",
         _default("dramaclip.engines.narration.titles", "_SYSTEM_PROMPT"),
+        stage="publish",
     ),
     PromptSpec(
         "prompt.retell_system",
         "复述测试",
         "文案质检时用，让模型闭卷复述并找感受流卡点；改坏会让质检失灵——听不懂的稿子也能全绿。",
         _default("dramaclip.engines.narration.retell", "_SYSTEM_PROMPT"),
+        stage="review",
     ),
     PromptSpec(
         "prompt.variant_scoring_system",
         "方案评分",
         "方案排序时用，六维打分只影响顺序、不参与门禁；改坏会让好方案排在后面，但不会挡你出片。",
         _default("dramaclip.engines.narration.variant_scoring", "_SYSTEM_PROMPT"),
+        stage="review",
+    ),
+    PromptSpec(
+        "prompt.overview_narrative",
+        "剧集梗概",
+        (
+            "剧空间首屏的「一句话梗概 + 主线」用它，每部剧生成一次、分析变了才重算；"
+            "改坏最容易让模型给没名字的角色起名或补因果——那些编造会直接摆在第一屏。"
+        ),
+        _default("dramaclip.engines.narration.bible_narrative", "SYSTEM_PROMPT"),
+        stage="analysis",
     ),
 ]
 

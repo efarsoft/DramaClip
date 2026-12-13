@@ -20,6 +20,10 @@ from collections.abc import Iterable, Sequence
 from dramaclip.engines.bgm.library import BgmTrack
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.subtitle.emotion_matcher import match_emotion
+from dramaclip.infra import config
+
+#: BGM 床形态（0.2.8 E1）：`cue` 按段情绪分段、`single` 整片一床。
+BGM_MODE_KEY = "audio.bgm_mode"
 
 # 平局 severity 序：钩子/悬念主导是转化线口径（信息流前 3 秒靠 suspense 拉停留，
 # 短剧爽点靠 anger/triumph），default 垫底——平局时宁可要情绪也不铺「没情绪」。
@@ -45,6 +49,12 @@ _BGM_OFF_MODES = frozenset({"raw_clip", "dialogue_narration", "long_story"})
 def should_add_bgm(mode: str) -> bool:
     """该模式的成片要不要铺 BGM 床（v1 产品口径，settings 全局开关是接线层的事）。"""
     return mode not in _BGM_OFF_MODES
+
+
+def bed_mode(settings: dict[str, str]) -> str:
+    """床形态：`cue`（默认，按情绪分段）/ `single`（整片一床，旧行为，回退用）。"""
+    value = str(settings.get(BGM_MODE_KEY, config.DEFAULTS[BGM_MODE_KEY])).strip().lower()
+    return "single" if value == "single" else "cue"
 
 
 def target_bpm(emotion: str) -> float:

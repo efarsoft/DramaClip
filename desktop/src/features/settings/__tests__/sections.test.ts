@@ -32,6 +32,9 @@ const KNOWN_KEYS = new Set([
   'agent_gateway.port',
   'agent_gateway.token',
   'export.dedup_jitter',
+  'audio.voice_chain',
+  'audio.bgm_mode',
+  'audio.sfx.enabled',
   'download.hf_mirror',
   'download.ms_base',
   'hardware.max_parallel_jobs',
@@ -116,6 +119,46 @@ describe('自动预合成配音开关（业主裁决 2026-12-10：默认关、�
     expect(field?.help).toContain('默认关闭');
     expect(field?.help).toContain('出片');
     expect(field?.help).not.toContain('更快');
+  });
+});
+
+describe('旁白人声统一处理开关（0.2.8 E3：默认开、用户可关）', () => {
+  it('「出片」分区含 audio.voice_chain 开关（有真消费端：export 渲染的段级混音）', () => {
+    const field = section('export').fields.find((f) => f.key === 'audio.voice_chain');
+    expect(field?.type).toBe('switch');
+    expect(field?.label).toBe('旁白人声统一处理');
+  });
+
+  it('帮助文案说清只动旁白、不动原声', () => {
+    const field = section('export').fields.find((f) => f.key === 'audio.voice_chain');
+    expect(field?.help).toContain('旁白');
+    expect(field?.help).toContain('原片原声');
+  });
+});
+
+describe('BGM 铺法（0.2.8 E1：默认按情绪分段，单曲留作回退）', () => {
+  it('「出片」分区含 audio.bgm_mode 选择器（有真消费端：出片选床）', () => {
+    const field = section('export').fields.find((f) => f.key === 'audio.bgm_mode');
+    expect(field?.type).toBe('select');
+    expect(field?.options?.({})).toEqual([
+      { label: '按情绪分段（推荐）', value: 'cue' },
+      { label: '整片一床', value: 'single' },
+    ]);
+  });
+});
+
+describe('转场音效（0.2.8 E2：默认关，只一个开关没有音量）', () => {
+  it('「出片」分区含 audio.sfx.enabled 开关（有真消费端：export 渲染的音效铺底）', () => {
+    const field = section('export').fields.find((f) => f.key === 'audio.sfx.enabled');
+    expect(field?.type).toBe('switch');
+    expect(field?.label).toBe('转场音效');
+  });
+
+  it('帮助文案写清三个位置与默认关，且不含音量滑杆的字眼', () => {
+    const field = section('export').fields.find((f) => f.key === 'audio.sfx.enabled');
+    expect(field?.help).toContain('三个位置');
+    expect(field?.help).toContain('默认关闭');
+    expect(field?.help).not.toContain('音量调节');
   });
 });
 

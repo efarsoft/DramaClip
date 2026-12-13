@@ -20,8 +20,21 @@ from dramaclip.engines.narration.models import PlanData
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
+from dramaclip.infra.storage.repos import voice_profiles as voice_profiles_repo
 
 _VOICE_NEEDED_ENGINES = frozenset({"indextts2", "cosyvoice", "cosyvoice3"})
+
+
+def _bound_profile(context: AppContext, project_id: str) -> dict[str, Any] | None:
+    """项目绑定的音色卡（没绑= None，走旧三级回退）。
+
+    卡被归档也要在这里读出来交下去：解析链会报「已归档」而不是静默换声——
+    悄悄换成另一把嗓子，用户听完成片才发现，比当场失败糟得多。
+    """
+    profile_id = voice_profiles_repo.project_voice_id(context.conn, project_id)
+    if not profile_id:
+        return None
+    return voice_profiles_repo.get(context.conn, profile_id)
 
 
 def _voice_label(done: int, total: int, eta_s: float | None) -> str:
@@ -68,6 +81,7 @@ def _ensure_voiced(
     }
     from dramaclip.flows.plan_runner import _effective_settings
     settings = _effective_settings(context, project_id)
+    bound_profile = _bound_profile(context, project_id)
     _ensure_clone_voice(
         context, plan_row, project_id, episodes_repo, settings, voice_reports
     )
@@ -88,6 +102,7 @@ def _ensure_voiced(
     voiced = narration_api._voice(
         context, plan_data, settings, durations,
         on_progress=tts_progress, on_eta=tts_eta, cancel=cancel,
+        profile=bound_profile,
     )
     plans_repo.update_plan_data(context.conn, str(plan_row["id"]), voiced.model_dump())
     if _needs_voice(voiced):
@@ -122,6 +137,10 @@ def _ensure_clone_voice(
     voice_key = f"tts.voice.{engine}"
     if str(settings.get(voice_key) or "").strip():
         return  # 已有参考音色
+    if _bound_profile(context, project_id) is not None:
+        # 项目已经明确绑了音色卡：自动提取会把全局键改写成另一段声音，
+        # 出片用的却是卡——两条链各说一套，用户永远听不出是谁在唱反调。
+        return
     with auto_voice.extract_lock():
         fresh = str(settings_repo.get_all(context.conn).get(voice_key) or "").strip()
         if fresh:

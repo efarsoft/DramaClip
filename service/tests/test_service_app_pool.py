@@ -32,6 +32,10 @@ WRITE_OR_HEAVY = frozenset(
         "project.scan_episodes",
         "project.ensure_covers",
         "project.reorder_episodes",
+        # 首屏概览：逐集读分析行并算档案哈希，几十集是工作池的量级；梗概还要真调 LLM。
+        # 两条同族一起留在工作池，别让只读小池的 3 个工人被首屏占住。
+        "project.overview",
+        "project.overview_narrative",
         "analysis.prescreen",
         "analysis.update_asr",
         "analysis.speaker_mapping",
@@ -43,6 +47,20 @@ WRITE_OR_HEAVY = frozenset(
         "analysis.resync_semantic",
         # 精修：抽音频（ffmpeg 子进程）+ 跑第二通道模型，几十秒级，工作池。
         "analysis.refine_episode",
+        # 角色名归一（0.2.8 F 线）：三条都要遍历全剧每集 asr_segments 数字数，
+        # alias_table 带 aliases / rename_apply 还要写 project settings（一次原子双键）。
+        "analysis.speaker_alias_table",
+        "analysis.speaker_rename_preview",
+        "analysis.speaker_rename_apply",
+        # 音色库（0.2.8 A 线）：create 要复制 seed 并递归算 sha256、跑参考音质检；
+        # archive 会写行 + 发一条「还有 N 个项目绑着」的通知。
+        "voice.list",
+        "voice.create",
+        "voice.update",
+        "voice.archive",
+    "voice.extract_from_project",
+    "voice.project_state",
+        "project.set_voice",
         "analysis.start",
         "analysis.cancel",
         "analysis.episodes",

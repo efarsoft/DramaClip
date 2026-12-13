@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+/** 引擎页音色库分区：空态/错误态/卡片三种形态，动作真的发到 RPC 上。 */
+import { App as AntdApp } from 'antd';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  ProjectVoiceState,
+  TtsPreviewResult,
+  VoiceBindResult,
+  VoiceProfileView,
+} from '@dramaclip/protocol';
+import { useUiStore } from '../../../stores/ui';
+import { VoiceLibrarySection } from '../VoiceLibrarySection';
+import type { VoiceLibrary } from '../useVoiceLibrary';
+
+const api = vi.hoisted(() => ({
+  list: vi.fn<() => Promise<VoiceProfileView[]>>(),
+  create: vi.fn<(params: unknown) => Promise<VoiceProfileView>>(),
+  update: vi.fn<(id: string, patch: unknown) => Promise<VoiceProfileView>>(),
+  archive: vi.fn<(id: string) => Promise<VoiceProfileView>>(),
+  extract: vi.fn<(id: string) => Promise<VoiceProfileView>>(),
+  state: vi.fn<(id: string) => Promise<ProjectVoiceState>>(),
+  setVoice: vi.fn<(id: string, profileId: string | null) => Promise<VoiceBindResult>>(),
+  preview: vi.fn<(engine: string, voice: string, profileId: string) => Promise<TtsPreviewResult>>(),
+}));
+
+vi.mock('../../../services/client', () => ({
+  voiceApi: {
+    list: () => api.list(),
+    create: (params: unknown) => api.create(params),
+    update: (id: string, patch: unknown) => api.update(id, patch),
+    archive: (id: string) => api.archive(id),
+    extractFromProject: (id: string) => api.extract(id),
+    projectState: (id: string) => api.state(id),
+  },
+  projectApi: { setVoice: (id: string, profileId: string | null) => api.setVoice(id, profileId) },
+  ttsApi: { preview: (engine: string, voice: string, profileId: string) => api.preview(engine, voice, profileId) },
+  mediaUrl: (path: string): string => `dramaclip://local/${path}`,
+}));
+
+function card(extra: Partial<VoiceProfileView> = {}): VoiceProfileView {
+  return {
+    id: 'vp_1',
+    name: '林晚',
+    engine: 'indextts2',
+    kind: 'reference',
+    payload: 'voices/vp_1/seed.wav',
+    fingerprint: 'a'.repeat(64),
+    lang: 'zh',
+    source: 'auto',
+    qc: { duration_s: 12.4, grade: 'good', usable: true, reason: '' },
+    sample_path: '',
+    volatile: false,
+    created_at: 10,
+    archived_at: null,
+    usable: true,
+    referenced_by: 0,
+    is_builtin: false,
+    ...extra,
+  };
+}
+
+/** 直接给一份「读完了」的 library：分区只负责渲染与派发，不该重复测 hook 的读取。 */
+function library(extra: Partial<VoiceLibrary> = {}): VoiceLibrary {
+  return {
+    items: [],
+    error: '',
+    failed: '',
+    busy: '',
+    reload: vi.fn(() => Promise.resolve()),
+    extract: vi.fn(() => Promise.resolve(null)),
+    importReference: vi.fn(() => Promise.resolve()),
+    rename: vi.fn(() => Promise.resolve()),
+    archive: vi.fn(() => Promise.resolve()),
+    bind: vi.fn(() => Promise.resolve()),
+    preview: vi.fn(() => Promise.resolve()),
+    ...extra,
+  };
+}
+
+function show(overrides: { engine?: string; lib?: VoiceLibrary } = {}): VoiceLibrary {
+  const lib = overrides.lib ?? library();
+  render(
+    <AntdApp>
+      <VoiceLibrarySection library={lib} engine={overrides.engine ?? 'indextts2'} />
+    </AntdApp>,
+  );
+  return lib;
+}
+
+beforeEach(() => {
+  useUiStore.setState({ currentProjectId: 'p1' });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+/** 分区头上那枚「从本剧提取」：空态里还有一枚「从本剧提取一个」，按文案精确取。 */
+function headerExtract(): HTMLElement {
+  const found = screen
+    .getAllByRole('button', { name: /从\s*本剧提取/ })
+    .find((element) => element.textContent.replace(/\s/g, '') === '从本剧提取');
+  if (found === undefined) throw new Error('没找到分区头上的「从本剧提取」');
+  return found;
+}
+
+describe('VoiceLibrarySection · 三种形态', () => {
+  it('一张卡都没有时给空态与一句「从本剧提取」的 primary，不留空白区', () => {
+    show();
+    expect(screen.getByText('还没有音色')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /从本剧提取一个/ })).toBeTruthy();
+  });
+
+  it('读不出来时报原因并给重试，不把错误画成空列表', () => {
+    show({ lib: library({ error: '[-32000] 命令执行失败' }) });
+    expect(screen.getByText(/音色库读不出来/)).toBeTruthy();
+    expect(screen.getByText(/重\s*试/)).toBeTruthy();
+  });
+
+  it('还没读到时报「读取中」，不提前宣布没有音色', () => {
+    show({ lib: library({ items: null }) });
+    expect(screen.getByText('读取中…')).toBeTruthy();
+  });
+
+  it('卡上写清来源·引擎·时长与徽章', () => {
+    show({ lib: library({ items: [card()] }) });
+    expect(screen.getByText('本剧提取 · IndexTTS2 · 12.4s')).toBeTruthy();
+    expect(screen.getByText('可用')).toBeTruthy();
+    expect(screen.getByTestId('voice-card-vp_1')).toBeTruthy();
+  });
+
+  it('引擎对不上时把原因常驻在卡上，而不是只做悬停提示', () => {
+    show({ engine: 'edge', lib: library({ items: [card()] }) });
+    expect(screen.getByText(/这张卡属于 IndexTTS2/)).toBeTruthy();
+  });
+});
+
+describe('VoiceLibrarySection · 动作派发', () => {
+  it('「设为旁白」绑到当前项目', async () => {
+    const lib = show({ lib: library({ items: [card()] }) });
+    fireEvent.click(screen.getByRole('button', { name: '设为旁白' }));
+    await waitFor(() => {
+      expect(lib.bind).toHaveBeenCalledWith('p1', 'vp_1');
+    });
+  });
+
+  it('没打开项目时「从本剧提取」不可点，也不发请求', () => {
+    useUiStore.setState({ currentProjectId: null });
+    const lib = show();
+    const extract = headerExtract();
+    expect(extract.hasAttribute('disabled')).toBe(true);
+    fireEvent.click(extract);
+    expect(lib.extract).not.toHaveBeenCalled();
+  });
+
+  it('「从本剧提取」点了带当前项目 id 去提取', async () => {
+    const lib = show();
+    fireEvent.click(headerExtract());
+    await waitFor(() => {
+      expect(lib.extract).toHaveBeenCalledWith('p1');
+    });
+  });
+
+  it('改名提交后带新名字调用（不传音频参数）', async () => {
+    const lib = show({ lib: library({ items: [card()] }) });
+    fireEvent.click(screen.getByRole('button', { name: '改名' }));
+    const input = await screen.findByRole('textbox');
+    fireEvent.change(input, { target: { value: '林晚·温柔' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    await waitFor(() => {
+      expect(lib.rename).toHaveBeenCalledWith('vp_1', '林晚·温柔');
+    });
+  });
+});

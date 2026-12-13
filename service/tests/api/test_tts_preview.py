@@ -405,5 +405,6 @@ def test_preview_params_declared_in_schema(repo_root: Path) -> None:
     method = next(m for m in schema["x-methods"] if m["name"] == "tts.preview")
 
     assert sorted(method["result"]["required"]) == ["duration_s", "engine", "path", "text", "voice"]
-    assert set(method["params"]["properties"]) == {"engine", "voice", "text"}
+    # profile_id 是 0.2.8 音色库加的第四个别名：按卡试听（试听与出片同一把嗓子）
+    assert set(method["params"]["properties"]) == {"engine", "voice", "text", "profile_id"}
     assert method["params"]["properties"]["text"]["maxLength"] == tts_api.MAX_PREVIEW_CHARS

@@ -14,6 +14,7 @@ _needs_voice / _ensure_voiced / _ensure_titles / _cleanup_export_segments。渲�
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -49,6 +50,7 @@ from dramaclip.api.voice_prep import (
 from dramaclip.api.voice_prep import (
     _needs_voice as _needs_voice,
 )
+from dramaclip.engines.bgm import cues as cue_mod
 from dramaclip.engines.bgm import library as bgm_library
 from dramaclip.engines.bgm import selector as bgm_selector
 from dramaclip.engines.exporter import (
@@ -57,9 +59,11 @@ from dramaclip.engines.exporter import (
     drama_name_layer,
     encoder,
     loudness,
+    voice_chain,
 )
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic import llm_budget
+from dramaclip.engines.sfx import assets as sfx_assets
 from dramaclip.engines.subtitle.srt import SrtCue, format_srt
 from dramaclip.infra import compute, config
 from dramaclip.infra.ffmpeg import probe
@@ -69,6 +73,8 @@ from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import exports as exports_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.transport.rpc import RpcDomainError
+
+_LOGGER = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # 常量与工具
@@ -122,21 +128,20 @@ def _vl_dominant_mood(context: AppContext, plan_data: PlanData) -> str | None:
     return Counter(mapped).most_common(1)[0][0]
 
 
-def _pick_bgm_track(context: AppContext, plan_data: PlanData) -> Path | None:
-    """BGM 床选曲（C 项接线层唯一入口）：设置/曲库两层门禁（模式门禁在 selector 内）。
-
-    返回 None 的所有情形都是合法态＝现状出片：设置关、表读不了、库空、该模式
-    不该铺（raw_clip/dialogue_narration 源片自带 BGM）、情绪无曲且 default 也无、
-    曲目文件已不在盘上。「无曲可用＝逐字节一致」是 selector 的硬验收，这里不猜。
-    """
-    if not config.get_bool(context.settings, "export.bgm"):
-        return None
+def _library_tracks(context: AppContext) -> list[bgm_library.BgmTrack] | None:
+    """曲库 → 曲目清单；读不了返回 None（留痕降级，不挡导出）。"""
     try:
         rows = bgm_repo.list_all(context.conn)
     except Exception as exc:  # noqa: BLE001 - 曲库读不了不挡导出
         _note_degraded(context, "BGM 曲库读取", "本条成片不铺 BGM 床", exc)
         return None
-    tracks = [bgm_library.track_from_row(row) for row in rows]
+    return [bgm_library.track_from_row(row) for row in rows]
+
+
+def _select_single(
+    context: AppContext, plan_data: PlanData, tracks: list[bgm_library.BgmTrack]
+) -> Path | None:
+    """整片一床（旧行为）：主导情绪 → 选曲 → 文件在盘检查 → 留痕。"""
     # BGM 情绪校准（T2 VL 主线）：VL 画面轨 mood 众数覆盖台词情绪——观众看到
     # 什么就配什么。无画面数据回退台词情绪。
     vl_mood_emotion = _vl_dominant_mood(context, plan_data)
@@ -153,6 +158,109 @@ def _pick_bgm_track(context: AppContext, plan_data: PlanData) -> Path | None:
         context, "info", f"BGM 床：{track.file.name}（{track.emotion}，{bpm}，音量 15%）"
     )
     return track.file
+
+
+def _pick_bgm_track(context: AppContext, plan_data: PlanData) -> Path | None:
+    """BGM 床选曲（C 项接线层唯一入口）：设置/曲库两层门禁（模式门禁在 selector 内）。
+
+    返回 None 的所有情形都是合法态＝现状出片：设置关、表读不了、库空、该模式
+    不该铺（raw_clip/dialogue_narration 源片自带 BGM）、情绪无曲且 default 也无、
+    曲目文件已不在盘上。「无曲可用＝逐字节一致」是 selector 的硬验收，这里不猜。
+    """
+    if not config.get_bool(context.settings, "export.bgm"):
+        return None
+    tracks = _library_tracks(context)
+    if not tracks:
+        return None
+    return _select_single(context, plan_data, tracks)
+
+
+def _bed_cues(
+    context: AppContext, plan_data: PlanData, tracks: list[bgm_library.BgmTrack]
+) -> list[cue_mod.BedCue] | None:
+    """按段情绪切床（E1）：返回 None＝仍按单曲出（只有一个 cue 时就是这样）。
+
+    单一情绪的计划不走 cue 路径：那一条 cue 等于旧「一片一床」，走 single 能
+    保证 0.2.7 的成片逐字节不变，也省一次拼床。
+    """
+    bed_cues = cue_mod.build_cues(plan_data)
+    if len(bed_cues) <= 1:
+        return None
+    bed_cues = cue_mod.attach_tracks(bed_cues, tracks)
+    # 登记在库、文件却不在盘上：该 cue 按「无曲」处理（留空），不拿坏路径去拼床
+    missing = [cue for cue in bed_cues if cue.track is not None and not cue.track.is_file()]
+    if missing:
+        _note_degraded(
+            context,
+            "BGM 曲目文件缺失",
+            f"{len(missing)} 段改用留空（请重扫素材库）",
+            None,
+        )
+        bed_cues = [
+            cue_mod.BedCue(
+                start=cue.start, end=cue.end, emotion=cue.emotion,
+                first=cue.first, last=cue.last, track=None,
+            )
+            if cue.track is not None and not cue.track.is_file()
+            else cue
+            for cue in bed_cues
+        ]
+    playable = [cue for cue in bed_cues if cue.track is not None]
+    if not playable:
+        _note_degraded(
+            context, "BGM 情绪无曲目", "本条成片不铺 BGM 床（该情绪与 default 都无曲）", None
+        )
+        return None
+    silent = len(bed_cues) - len(playable)
+    shape = "、".join(
+        f"{cue.emotion}{'' if cue.track is not None else '（静音）'}" for cue in bed_cues
+    )
+    _emit_note(
+        context,
+        "info",
+        f"BGM 床：按情绪分 {len(bed_cues)} 段（{shape}）"
+        + (f"，{silent} 段无曲留空" if silent else ""),
+    )
+    return bed_cues
+
+
+def _plan_bgm(
+    context: AppContext, plan_data: PlanData
+) -> tuple[Path | None, list[cue_mod.BedCue] | None]:
+    """选床：(单曲, None) 或 (None, cue 表)；两者都 None ＝本条不铺 BGM。"""
+    if not config.get_bool(context.settings, "export.bgm"):
+        return None, None
+    if not bgm_selector.should_add_bgm(plan_data.mode):
+        return None, None
+    tracks = _library_tracks(context)
+    if not tracks:
+        return None, None
+    if bgm_selector.bed_mode(context.settings) != "single":
+        bed_cues = _bed_cues(context, plan_data, tracks)
+        if bed_cues is not None:
+            return None, bed_cues
+    return _select_single(context, plan_data, tracks), None
+
+
+def _plan_sfx(context: AppContext) -> bool:
+    """转场音效开关（E2）：设置关 / 素材缺 → False，且缺素材时明说缺什么。
+
+    素材是随包自带的（`resources/sfx/`，`tools/make_sfx.py` 合成）；用户把它删了
+    就是缺，这里**绝不拿别的文件顶替**——整条不配音效，并在回执里点明。
+    """
+    if not config.get_bool(context.settings, "audio.sfx.enabled"):
+        return False
+    missing = sfx_assets.missing_kinds()
+    if missing:
+        _note_degraded(
+            context,
+            "转场音效素材缺失",
+            f"缺 {'、'.join(missing)} 类素材：本条不加音效（重跑 tools/make_sfx.py 可补）",
+            None,
+        )
+        return False
+    _emit_note(context, "info", "转场音效：开场、金句/CTA、情绪切换点各一声")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +322,15 @@ def render_export(
     reports: list[compute.ComputeReport] = []
     # 拼接清单上的实测偏移（成片逐句时间轴的刻度来源）；成功轮只会到一份，取最后一条
     offsets_emitted: list[Sequence[dict[str, float | int | str]]] = []
+    # 人声统一链（E3）：默认开、可在设置页关；账落在日志一行——回执表是算力回执，
+    # 塞一个音频开关进去会让前端「本次实际：CPU」那一栏说谎。
+    chain_on = voice_chain.enabled(context.settings)
+    _LOGGER.info("%s", voice_chain.describe(context.settings))
+    # BGM 床：单曲与「按情绪分段」二选一（E1）；两者都空＝本条不铺床
+    bgm_track, bgm_cues = _plan_bgm(context, plan_data)
+    # 转场音效（E2）：默认关；三条门禁（设置/素材/成片位置）都在 _plan_sfx 与
+    # finalize 内，这里只传一个布尔
+    sfx_on = _plan_sfx(context)
     # 渲染核心全本地 ffmpeg：预算冻结计时（只计等云端响应的时间）
     with llm_budget.paused():
         encoder.export_plan(
@@ -223,6 +340,7 @@ def render_export(
             context.work_dir / "export" / export_id,
             video_codec=video_codec,
             jitter_enabled=config.get_bool(context.settings, "export.dedup_jitter"),
+            voice_chain=chain_on,
             tts_audio_by_segment=tts_segments or None,
             cancel=cancel_event,
             on_progress=report,
@@ -251,7 +369,10 @@ def render_export(
             segment_offsets_sink=offsets_emitted.append,
             # BGM 床（C 项接线）：设置/模式/曲库三层门禁在 _pick_bgm 内，任一层不过
             # 返回 None＝现状出片。混音失败在 encoder 层向上抛，这里降级留痕不挡导出。
-            bgm_track=_pick_bgm_track(context, plan_data),
+            bgm_track=bgm_track,
+            bgm_cues=bgm_cues,
+            bgm_cache_dir=context.data_dir / "bgm_bed",
+            sfx_enabled=sfx_on,
             # AIGC 隐式标识（业主裁决 2026-11-09：默认关、用户可开）：内容编号用 export_id，
             # 与回流账同一标识符；编码非空由本函数入口的渲染遍守卫保证（retry/排队竞态同拒）。
             aigc_stamp=(

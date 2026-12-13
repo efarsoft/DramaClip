@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from dramaclip.api import analysis_speakers
 from dramaclip.api.analysis_refine_job import run_refine as _run_refine
 from dramaclip.api.context import AppContext
 from dramaclip.api.job_runner import launch_threaded_job
@@ -76,12 +77,8 @@ def register(router: Router, context: AppContext) -> None:
     router.register("analysis.cancel", lambda params: cancel(context, params))
     router.register("analysis.results", lambda params: results(context, params))
     router.register("analysis.episodes", lambda params: episodes(context, params))
-    router.register(
-        "analysis.episode_detail", lambda params: episode_detail(context, params)
-    )
-    router.register(
-        "analysis.export_transcripts", lambda params: export_transcripts(context, params)
-    )
+    router.register("analysis.episode_detail", lambda p: episode_detail(context, p))
+    router.register("analysis.export_transcripts", lambda p: export_transcripts(context, p))
     router.register(
         "analysis.rebuild_speakers", lambda params: rebuild_speakers(context, params)
     )
@@ -90,6 +87,8 @@ def register(router: Router, context: AppContext) -> None:
         "analysis.rebuild_story_bible", lambda params: rebuild_story_bible(context, params)
     )
     router.register("analysis.refine_episode", lambda params: refine_episode(context, params))
+    analysis_speakers.register(router, context)
+
 
 
 def autostart_after_scan(

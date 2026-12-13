@@ -63,6 +63,126 @@
         }
       }
     },
+    "ProjectOverview": {
+      "type": "object",
+      "required": [
+        "project",
+        "analyzed_numbers",
+        "pending_episodes",
+        "genre",
+        "bible",
+        "narrative",
+        "next_step"
+      ],
+      "properties": {
+        "project": {
+          "$ref": "#/x-models/Project"
+        },
+        "analyzed_numbers": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "真分析过的集号（升序）：分析行在但台词为空不算"
+        },
+        "pending_episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "还没分析完的集号（升序）；空数组=齐了"
+        },
+        "genre": {
+          "type": ["string", "null"],
+          "description": "第 1 集的判定题材；第 1 集没分析即 null（不拿别的集顶替，否则与选题注入的 _genre 两个真相）"
+        },
+        "bible": {
+          "type": ["object", "null"],
+          "description": "剧集档案：与 analysis.story_bible 同一形状（present/stale/model/created_at/payload）；null=还没建过档案"
+        },
+        "narrative": {
+          "$ref": "#/x-models/OverviewNarrative"
+        },
+        "next_step": {
+          "$ref": "#/x-models/OverviewNextStep"
+        }
+      }
+    },
+    "OverviewNarrative": {
+      "type": "object",
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["unavailable", "empty", "ready", "failed"],
+          "description": "unavailable=LLM 未配置（不显示可点按钮）；empty=配置了但还没生成；ready=有梗概（stale 另判）；failed=上次没写成，failure 给原因"
+        },
+        "logline": {
+          "type": ["string", "null"],
+          "description": "一句话梗概，≤40 字；null=没有"
+        },
+        "throughline": {
+          "type": ["string", "null"],
+          "description": "主线，≤120 字；null=没有"
+        },
+        "basis_episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "梗概依据的集号（模型给的必须是已分析集的子集，否则整份丢弃）"
+        },
+        "stale": {
+          "type": ["boolean", "null"],
+          "description": "true=分析变过，梗概可能对不上现在的片子（照常显示 + 重生成按钮）；null=没有梗概可判"
+        },
+        "failure": {
+          "type": ["string", "null"],
+          "description": "最近一次失败原因（已截断成一行）；24 小时内不自动重试"
+        },
+        "at": {
+          "type": ["integer", "null"],
+          "description": "生成/失败时间（服务毫秒）"
+        }
+      }
+    },
+    "OverviewNextStep": {
+      "type": "object",
+      "required": ["kind", "label", "reason"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["intake", "analysis", "planning", "export"],
+          "description": "动作落在哪一段（与阶段条同一套词：进素材/分析/规划/出片）"
+        },
+        "label": {
+          "type": "string",
+          "description": "按钮文案（一个动作，不给选择）"
+        },
+        "reason": {
+          "type": "string",
+          "description": "为什么是这一步（一行）"
+        }
+      }
+    },
+    "VoiceBindResult": {
+      "type": "object",
+      "description": "项目音色绑定结果。voice_profile_id 为空串=已解绑，回到旧的三级回退。",
+      "required": ["project_id", "voice_profile_id", "name"],
+      "properties": {
+        "project_id": {
+          "type": "string"
+        },
+        "voice_profile_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
     "Episode": {
       "type": "object",
       "required": [
@@ -410,6 +530,72 @@
             "type": "boolean"
           }
         }
+      }
+    },
+    {
+      "name": "project.overview",
+      "summary": "剧空间首屏聚合（一句话/关键人物/题材/进度与缺口/下一步）：一次读完四本账、不调 LLM，200ms 内返回；梗概只报它现在的状态，生成走 project.overview_narrative",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/x-models/ProjectOverview"
+      }
+    },
+    {
+      "name": "project.overview_narrative",
+      "summary": "生成/重试剧集梗概（全案唯一会调 LLM 的一条）：force=false 且缓存新鲜时不发调用；LLM 未配置返回 state=unavailable 而不是报错",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "force": {
+            "type": "boolean",
+            "default": false,
+            "description": "页面「重新生成」传 true；false 只在缓存为空或过期时才真调模型"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/x-models/OverviewNarrative"
+      }
+    },
+    {
+      "name": "project.set_voice",
+      "summary": "绑定/解绑项目音色：传 null 或空串=解绑回旧三级回退；已归档或质检未过的卡不许绑",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "voice_profile_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "音色 id；null/空串=解绑（之后的出片用全局音色）"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/x-models/VoiceBindResult"
       }
     }
   ]

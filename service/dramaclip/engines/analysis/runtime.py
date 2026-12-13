@@ -202,6 +202,18 @@ def language(settings: config.Settings) -> str:
     return settings.get("asr.language", "zh")
 
 
+def separate_vocals(
+    settings: config.Settings, project: dict[str, str] | None = None
+) -> bool:
+    """转写前是否先剥人声（0.2.8 S 线）。
+
+    默认关；**项目级覆盖全局**——同一台机器上，一部 BGM 压得重的剧开、一部对白干
+    净的剧关，是常态（热词同款裁决，2026-11-12）。空值视为「没意见」，回落全局。
+    """
+    override = (project or {}).get("asr.separate_vocals") or ""
+    return str(override or settings.get("asr.separate_vocals", "0")) == "1"
+
+
 #: 云端引擎没有本地权重：预检放行，缺 Key/网络由调用期按既有分档报错。
 _CLOUD_ENGINES = frozenset({"dashscope_cloud", "openai_compat_asr"})
 

@@ -17,13 +17,28 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext
-from dramaclip.engines.tts import factory, reference_clean, reference_qc, vocal_separation
+from dramaclip.engines.tts import (
+    factory,
+    reference_clean,
+    reference_qc,
+    vocal_separation,
+    voice_chain,
+)
 from dramaclip.engines.tts.base import DEFAULT_VOICE, audio_container, audio_duration_s
 from dramaclip.engines.tts.cache_identity import preview_key
 from dramaclip.engines.tts.factory import create as create_tts
 from dramaclip.infra import run_ledger
 from dramaclip.infra.compute import ComputeReport
+from dramaclip.infra.storage.repos import voice_profiles as profiles_repo
 from dramaclip.transport.rpc import Router, RpcDomainError
+
+_ERR_TTS_PARAM = -32320
+_ERR_TTS_SYNTH = -32321
+_ERR_TTS_CLEAN = -32322
+#: 音色卡不可用（形态/引擎/语种不符，已归档，designed 还没落种子）。
+_ERR_VOICE_UNAVAILABLE = voice_chain.ERR_VOICE_UNAVAILABLE
+#: 卡不存在：前端据此提示「这张卡没了」而不是内部错误。
+_ERR_VOICE_NOT_FOUND = -32325
 
 _ERR_TTS_PARAM = -32320
 _ERR_TTS_SYNTH = -32321
@@ -164,11 +179,15 @@ def preview(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
             f"试听文案限 {MAX_PREVIEW_CHARS} 字以内（当前 {len(text)} 字）——长文请走出片流程",
         )
     models_dir = context.data_dir / "models"
-    voice = _resolve_voice(context, engine, params, models_dir)
+    profile = _profile_param(context, params)
+    voice, engine = _resolve_choice(context, engine, params, models_dir, profile=profile)
+    profile_tag = voice_chain.tag_of(profile)
     # 试听是「这件资产真的出声了」的最便宜证据（几秒 vs 出一次片半小时）：
     # 成败都记账，界面上的「就绪」才有东西可指。
     try:
-        path, report = _preview_audio(context, engine, voice, text, models_dir)
+        path, report = _preview_audio(
+            context, engine, voice, text, models_dir, profile_tag=profile_tag
+        )
         duration = audio_duration_s(path)
         if duration <= 0:
             raise RpcDomainError(
@@ -187,6 +206,8 @@ def preview(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         "voice": voice,
         "text": text,
         "compute": report.to_dict() if report is not None else None,
+        # 回执要说清「这次到底是不是按卡出的声」：前端据此显示卡名而不是引擎默认名
+        "voice_profile_id": str((profile or {}).get("id") or ""),
     }
     quality = _reference_quality(engine, voice)
     if quality is not None:
@@ -218,16 +239,56 @@ def _reference_quality(engine: str, voice: str) -> dict[str, Any] | None:
 def _resolve_voice(
     context: AppContext, engine: str, params: dict[str, Any], models_dir: Path
 ) -> str:
-    """音色取用顺序与出片一致：显式参数 → 该引擎的音色键 → 升级前的全局键。"""
-    voice = str(
-        params.get("voice")
-        or context.settings.get(f"tts.voice.{engine}")
-        or context.settings.get("tts.voice")
-        or ""
-    ).strip()
-    _assert_model_present(engine, models_dir)
-    _assert_voice_honest(engine, voice, models_dir)
+    """音色取用顺序与出片一致：显式参数 → 该引擎的音色键 → 升级前的全局键。
+
+    有 `profile_id` 时改走 `voice_chain.resolve`（显式 → 卡 → 引擎键 → 旧全局键），
+    卡与引擎/语种不符直接报错——试听听到的必须是「用这张卡出片会听到的那把嗓子」。
+    """
+    profile = _profile_param(context, params)
+    voice, _engine = _resolve_choice(context, engine, params, models_dir, profile=profile)
     return voice
+
+
+def _profile_param(context: AppContext, params: dict[str, Any]) -> dict[str, Any] | None:
+    """`profile_id` → 音色卡行。空串/缺省 = 不指定（旧三级回退）。"""
+    profile_id = str(params.get("profile_id") or "").strip()
+    if not profile_id:
+        return None
+    profile = profiles_repo.get(context.conn, profile_id)
+    if profile is None:
+        raise RpcDomainError(_ERR_VOICE_NOT_FOUND, f"没有这张音色: {profile_id}")
+    return profile
+
+
+def _resolve_choice(
+    context: AppContext,
+    engine: str,
+    params: dict[str, Any],
+    models_dir: Path,
+    *,
+    profile: dict[str, Any] | None = None,
+) -> tuple[str, str]:
+    """返回 (voice, 实际引擎)。卡自带引擎时以卡为准（试听不替用户换嗓子）。
+
+    `profile` 不传时按 `params.profile_id` 自己取——调用方（试听/长文工具/单测）
+    都只给参数 dict，不必各自再翻译一遍「卡不存在」。
+    """
+    if profile is None:
+        profile = _profile_param(context, params)
+    try:
+        choice = voice_chain.resolve(
+            engine=engine,
+            settings=context.settings,
+            profile=profile,
+            explicit=str(params.get("voice") or "").strip(),
+            allow_engine_override=profile is not None,
+        )
+    except voice_chain.VoiceUnavailable as exc:
+        raise RpcDomainError(_ERR_VOICE_UNAVAILABLE, str(exc)) from exc
+    used = choice.engine or engine
+    _assert_model_present(used, models_dir)
+    _assert_voice_honest(used, choice.voice, models_dir)
+    return choice.voice, used
 
 
 def _assert_model_present(engine: str, models_dir: Path) -> None:
@@ -260,9 +321,15 @@ def _assert_voice_honest(engine: str, voice: str, models_dir: Path) -> None:
 
 
 def _preview_audio(
-    context: AppContext, engine: str, voice: str, text: str, models_dir: Path
+    context: AppContext,
+    engine: str,
+    voice: str,
+    text: str,
+    models_dir: Path,
+    *,
+    profile_tag: str = "",
 ) -> tuple[Path, ComputeReport | None]:
-    """内容寻址：engine/voice/text/device/model 全进哈希，参数各异不互相冒充缓存。"""
+    """内容寻址：engine/voice/text/device/model/音色卡 全进哈希，参数各异不互相冒充缓存。"""
     root = context.work_dir / _PREVIEW_DIR
     root.mkdir(parents=True, exist_ok=True)
     device = str(context.settings.get("tts.device") or "auto")
@@ -275,7 +342,16 @@ def _preview_audio(
     api_key = str(context.settings.get("tts.api_key", ""))
     # 兼容端点 TTS 的服务地址：同一 Key 指向不同端点 = 不同服务，键与构造都要带上
     base_url = str(context.settings.get("tts.base_url", ""))
-    key = _content_key(engine, voice, text, device, model, api_key=api_key, base_url=base_url)
+    key = _content_key(
+        engine,
+        voice,
+        text,
+        device,
+        model,
+        api_key=api_key,
+        base_url=base_url,
+        profile=profile_tag,
+    )
     cached = _find_cached(root, key)
     if cached is not None:
         return cached, _cached_compute(cached)
@@ -302,9 +378,10 @@ def _content_key(
     model: str,
     api_key: str = "",
     base_url: str = "",
+    profile: str = "",
 ) -> str:
     """试听缓存键：与长文工具/导出共用同一套不可逆服务身份。"""
-    return preview_key(engine, voice, text, device, model, api_key, base_url)
+    return preview_key(engine, voice, text, device, model, api_key, base_url, profile)
 
 
 _AUDIO_SUFFIXES = frozenset({".wav", ".mp3", ".flac", ".ogg", ".m4a"})

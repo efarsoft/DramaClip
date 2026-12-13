@@ -82,3 +82,78 @@ def test_pick_none_and_degraded_when_file_missing(
     _seed_track(memory_db, tmp_path, present=False)
     assert export_api._pick_bgm_track(context, _plan()) is None
     assert any("BGM 曲目文件缺失" in str(m["params"]["message"]) for m in context.sent)
+
+
+# ---- E1 按情绪分段（`_plan_bgm`）：cue 与单曲二选一 ---------------------------------
+
+
+def _two_emotion_plan() -> PlanData:
+    return PlanData(
+        mode="full_narration",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=12.0, audio="narration",
+                subtitle_text="她攥紧了指节", emotion_label="suspense",  # type: ignore[arg-type]
+            ),
+            TimelineSegment(
+                episode_id="ep1", start=12.0, end=24.0, audio="narration",
+                subtitle_text="雨停了", emotion_label="sadness",  # type: ignore[arg-type]
+            ),
+        ],
+    )
+
+
+def _seed_two_emotions(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
+    for emotion in ("suspense", "sadness"):
+        track = tmp_path / "bgm" / f"{emotion}_a.mp3"
+        track.parent.mkdir(parents=True, exist_ok=True)
+        track.write_bytes(b"fake-audio")
+        bgm_repo.upsert_track(
+            memory_db, file_path=str(track), emotion=emotion, duration_s=120.0, bpm=110.0
+        )
+
+
+def test_cue_mode_splits_by_emotion(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
+    """默认 cue：两种情绪 → 两条 cue，各带自己的曲子；单曲槽位留空。"""
+    context = _context(memory_db, tmp_path)
+    _seed_two_emotions(memory_db, tmp_path)
+    track, cues = export_api._plan_bgm(context, _two_emotion_plan())
+    assert track is None and cues is not None
+    assert [cue.emotion for cue in cues] == ["suspense", "sadness"]
+    assert all(cue.track is not None for cue in cues)
+    assert any("按情绪分 2 段" in str(m["params"]["message"]) for m in context.sent)
+
+
+def test_single_mode_keeps_one_bed(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
+    """audio.bgm_mode=single：整片一床（旧行为，A/B 与回退都用它）。"""
+    context = _context(memory_db, tmp_path, **{"audio.bgm_mode": "single"})
+    _seed_two_emotions(memory_db, tmp_path)
+    track, cues = export_api._plan_bgm(context, _two_emotion_plan())
+    assert track is not None and cues is None
+
+
+def test_one_emotion_plan_stays_single(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
+    """单一情绪的计划不走 cue：那一条 cue 等于旧「一片一床」，走单曲可保证逐字节不变。"""
+    context = _context(memory_db, tmp_path)
+    _seed_two_emotions(memory_db, tmp_path)
+    track, cues = export_api._plan_bgm(context, _plan())
+    assert track is not None and cues is None
+
+
+def test_cue_mode_without_any_track_stays_silent(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """一条可播的曲都没有：整条床都是静音——那就干脆不铺，成片逐字节不变。"""
+    context = _context(memory_db, tmp_path)
+    for emotion in ("suspense", "sadness"):
+        track = tmp_path / "bgm" / f"{emotion}.mp3"
+        track.parent.mkdir(parents=True, exist_ok=True)
+        track.write_bytes(b"fake-audio")
+        bgm_repo.upsert_track(
+            memory_db, file_path=str(track), emotion=emotion, duration_s=120.0, bpm=110.0
+        )
+    # 曲目登记在盘但文件删掉 → 选曲拿到 track、拼床时才缺；这里直接清盘
+    for path in (tmp_path / "bgm").iterdir():
+        path.unlink()
+    track, cues = export_api._plan_bgm(context, _two_emotion_plan())
+    assert cues is None, "全静音的床不许铺（会白多一代转码）"

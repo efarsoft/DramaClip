@@ -287,12 +287,18 @@ def worst_case(
 
 
 def _render_tp(
-    repo_root: Path, bed: Path, tts: Path, out: Path, *, strip_limiter: bool
+    repo_root: Path, bed: Path, tts: Path, out: Path, *, strip_limiter: bool,
+    voice_chain: bool = False,
 ) -> float:
-    """跑真 `cut_segment_args`（不是抄一份滤镜串），量产出段的 input_tp。"""
+    """跑真 `cut_segment_args`（不是抄一份滤镜串），量产出段的 input_tp。
+
+    `voice_chain` 默认关：这条链的压缩器会把下面那张「最坏情况」素材压掉 ~8 dB，
+    对照组就不再削顶了（0.2.8 加链后真机实测 +5.44 → -7.86 dBTP）。限幅器的标定
+    与本用例无关被链干扰，所以标定这一组固定关链；链开着的天花板另有专项用例。
+    """
     args = encoder.cut_segment_args(
         str(bed), str(out), start=1.0, end=6.0, audio="narration",
-        tts_audio=str(tts), rng=random.Random(7),
+        tts_audio=str(tts), rng=random.Random(7), voice_chain=voice_chain,
     )
     if strip_limiter:
         index = args.index("-filter_complex")
@@ -329,6 +335,24 @@ def test_mix_ceiling_holds_acoustically(
         f"{encoder._SEGMENT_PEAK_CEILING_DBFS} dBFS + AAC 预算 {_SEGMENT_AAC_TP_BUDGET_DB} dB"
     )
     assert limited < 0.0, "交付路径上任何一环过 0 dBTP 都是听得见的失真"
+
+
+def test_mix_ceiling_holds_with_voice_chain_on(
+    repo_root: Path, worst_case: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """默认交付路径带人声链（0.2.8 E3 起默认开）：这一段仍必须落在天花板内。
+
+    链压低了人声，但"压低了"不等于"不削顶"——限幅器仍是最后一道。这条不设
+    「剥掉限幅必须超标」的对照组（见上一条的 `voice_chain=False` 说明）。
+    """
+    bed, tts = worst_case
+    limited = _render_tp(repo_root, bed, tts, tmp_path / "chained.mp4",
+                         strip_limiter=False, voice_chain=True)
+    assert limited <= encoder._SEGMENT_PEAK_CEILING_DBFS + _SEGMENT_AAC_TP_BUDGET_DB, (
+        f"带链出片段真峰 {limited:.2f} dBTP，超出天花板 "
+        f"{encoder._SEGMENT_PEAK_CEILING_DBFS} dBFS + AAC 预算 {_SEGMENT_AAC_TP_BUDGET_DB} dB"
+    )
+    assert limited < 0.0, "带链也一样不许过 0 dBTP"
 
 
 # ---- 原声直通段的天花板：源素材自己就在削顶，`else` 分支以前一道限幅都没有 ----

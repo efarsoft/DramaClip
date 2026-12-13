@@ -36,6 +36,8 @@ import { RefCleanButton } from './RefCleanButton';
 import { RefVoiceSelect } from './RefVoiceSelect';
 import { SettingSelect } from './SettingSelect';
 import { TtsPreviewButton } from './TtsPreviewButton';
+import { VoiceLibrarySection } from '../voices/VoiceLibrarySection';
+import { useVoiceLibrary } from '../voices/useVoiceLibrary';
 import { previewNotice } from './ttsPreview';
 import { useDownloadState } from './useDownloadProgress';
 import { CloudNudgeCard } from './CloudNudgeCard';
@@ -86,6 +88,7 @@ export function TtsTab({
     machine.caps?.indextts2_gpu?.ready === true,
   );
   const engine = settings['tts.engine'] ?? '';
+  const library = useVoiceLibrary();
   const domainModels = localDomainModels(models, 'tts');
   const active = isModelFreeEngine(engine) ? undefined : activeAsset(models, 'tts', settings);
   const pickCloud = (config: EngineConfig): void => {
@@ -134,6 +137,7 @@ export function TtsTab({
           2~6GB 的独立 Python + torch 不悄悄装——「选为生效」不代装，给显式一键引导，
           试听/自检/导出的失败文案指的就是这扇门（曾经只有文案没有门）。 */}
       <LocalRuntimeSlot scope="tts" />
+      <VoiceLibrarySection library={library} engine={engine} />
       <DomainPaneSection
         pane={pane}
         segment={segment}

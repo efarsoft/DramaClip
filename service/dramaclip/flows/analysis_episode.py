@@ -304,6 +304,9 @@ def _record_episode_metrics(
     metrics.record(context.data_dir, event, **fields)
 
 
+# 两段写入的取舍：第一层（转写/场景/音频/OCR）跑完立即落库、语义列显式清空，
+# 语义层完成**才**标 done——最贵的转写不被最易挂的 LLM 连坐。重入判据见
+# `_resumable_raw`：隐式全量路径源没变就沿用第一层；点名重析一律重转写。
 def _analyze_one(
     context: AppContext,
     job_id: str,
@@ -320,13 +323,9 @@ def _analyze_one(
     ocr_lines: list[tuple[float, float]] | None = None,
     hotwords: str = "",
     resume_strict: bool = False,
+    separate_vocals: bool = False,
 ) -> bool:
-    """分析单集；返回是否成功（失败标记后继续其余集）。
-
-    两段写入：第一层（转写/场景/音频/OCR）跑完立即落库、语义列显式清空，语义层完成
-    **才**标 done——最贵的转写不被最易挂的 LLM 连坐。重入判据见 `_resumable_raw`：
-    隐式全量路径源没变就沿用第一层；点名重析（resume_strict）一律重转写。
-    """
+    """分析单集；返回是否成功（失败标记后继续其余集）。取舍见上方注释。"""
     episode_id = str(episode["id"])
     label = f"第{episode['episode_number']}集"
     clock = StageClock()
@@ -365,6 +364,7 @@ def _analyze_one(
                     cancel=cancel_event,
                     report=report,
                     hotwords=hotwords,
+                    separate_vocals=separate_vocals,
                 )
             # 算力账落任务行：通知流会滚走，任务详情才是可复核的真相源。
             compute_report = getattr(transcriber, "compute", lambda: None)()

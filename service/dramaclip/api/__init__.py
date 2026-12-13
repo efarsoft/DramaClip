@@ -27,6 +27,7 @@ def build_router(context: AppContext, shutdown: Callable[[], None]) -> Router:
         system,
         tools,
         tts,
+        voice,
     )
 
     router = Router()
@@ -46,6 +47,7 @@ def build_router(context: AppContext, shutdown: Callable[[], None]) -> Router:
     engine_configs.register(router, context)
     subtitle.register(router)
     tts.register(router, context)
+    voice.register(router, context)
     tools.register(router, context)
     models.register(router, context)
     engines.register(router, context)

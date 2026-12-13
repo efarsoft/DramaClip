@@ -1,0 +1,148 @@
+/** 概览五块的文案派生：一条断言一个口径，别让句子散回组件里。 */
+import { describe, expect, it } from 'vitest';
+import type { OverviewNarrative, ProjectOverview, StoryCharacter } from '@dramaclip/protocol';
+import {
+  CAST_LIMIT,
+  castMeta,
+  gapLines,
+  genreView,
+  narrativeView,
+  progressLine,
+  stepIsOnPage,
+  stepPath,
+  topCast,
+} from '../overviewView';
+
+function character(extra: Partial<StoryCharacter>): StoryCharacter {
+  return {
+    canonical: '角色A',
+    named: false,
+    labels: [],
+    episodes: [1],
+    seconds: 1,
+    first_seen: null,
+    evidence: [],
+    ...extra,
+  };
+}
+
+function narrative(extra: Partial<OverviewNarrative>): OverviewNarrative {
+  return {
+    state: 'ready',
+    logline: null,
+    throughline: null,
+    basis_episodes: [],
+    stale: null,
+    failure: null,
+    at: null,
+    ...extra,
+  };
+}
+
+function overview(extra: Partial<ProjectOverview> = {}): ProjectOverview {
+  return {
+    project: {
+      id: 'p1',
+      name: '测试剧',
+      source_path: 'D:/x',
+      status: 'created',
+      created_at: 0,
+      episode_count: 10,
+      analyzed_count: 6,
+    },
+    analyzed_numbers: [1, 2, 3, 4, 5, 6],
+    pending_episodes: [7, 8, 9, 10],
+    genre: '逆袭',
+    bible: null,
+    narrative: narrative({}),
+    next_step: { kind: 'analysis', label: '继续分析第 7 集', reason: '还有 4 集没分析' },
+    ...extra,
+  };
+}
+
+describe('关键人物', () => {
+  it('按开口时长取前 5，不按集数', () => {
+    const cast = topCast([
+      character({ canonical: '少', seconds: 2, episodes: [1, 2, 3, 4, 5, 6] }),
+      character({ canonical: '多', seconds: 99, episodes: [1] }),
+    ]);
+    expect(cast.map((c) => c.canonical)).toEqual(['多', '少']);
+    expect(topCast(Array.from({ length: 9 }, (_, i) => character({ seconds: i })))).toHaveLength(
+      CAST_LIMIT,
+    );
+  });
+
+  it('代称直说「未命名」，认得的给集数', () => {
+    expect(castMeta(character({ canonical: '角色A', named: false, episodes: [1, 3] }))).toBe(
+      '未命名 · 2 集',
+    );
+    expect(castMeta(character({ canonical: '石头', named: true, episodes: [1, 2] }))).toBe('2 集有戏');
+  });
+});
+
+describe('进度与缺口', () => {
+  it('进度用聚合字段，不数数组长度', () => {
+    expect(progressLine(overview())).toBe('已分析 6/10 集');
+  });
+
+  it('缺口最多 3 条，第一条说的是没分析的集', () => {
+    const gaps = gapLines(
+      overview({
+        bible: { present: true, stale: true },
+        narrative: narrative({ state: 'failed', failure: '集号不在范围内' }),
+      }),
+    );
+    expect(gaps).toHaveLength(3);
+    expect(gaps[0]).toContain('还有 4 集没分析');
+    expect(gaps[1]).toContain('档案已过期');
+    expect(gaps[2]).toContain('梗概没生成');
+  });
+
+  it('齐了就不编缺口', () => {
+    expect(
+      gapLines(
+        overview({
+          pending_episodes: [],
+          bible: { present: true, stale: false },
+          narrative: narrative({ state: 'ready', logline: '一句话' }),
+        }),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('梗概三态与过期', () => {
+  it('未配置就说先去配置，不给假按钮', () => {
+    const view = narrativeView(narrative({ state: 'unavailable' }));
+    expect(view.text).toContain('配好文本模型');
+    expect(view.actionLabel).toBeNull();
+  });
+
+  it('为空时给「生成梗概」，失败时给原因与「重试」', () => {
+    expect(narrativeView(narrative({ state: 'empty' })).actionLabel).toBe('生成梗概');
+    const failed = narrativeView(narrative({ state: 'failed', failure: '端点超时' }));
+    expect(failed.text).toBe('端点超时');
+    expect(failed.actionLabel).toBe('重试');
+  });
+
+  it('有梗概时带「依据第 N 集」，过期由状态位另说', () => {
+    const view = narrativeView(
+      narrative({ logline: '被退婚的姑娘把摊子支到对家门口', basis_episodes: [1, 2], stale: true }),
+    );
+    expect(view.text).toContain('摊子');
+    expect(view.basis).toBe('依据：已分析第 1、2 集');
+  });
+});
+
+describe('题材与下一步', () => {
+  it('第 1 集没判定就说未判定，不拿别的集顶替', () => {
+    expect(genreView(overview({ genre: null })).text).toBe('未判定');
+    expect(genreView(overview({ genre: '逆袭' })).hint).toContain('选题');
+  });
+
+  it('下一步只落到四段之一，加素材留在本页', () => {
+    expect(stepPath('p1', { kind: 'analysis', label: '', reason: '' })).toBe('/drama/p1?focus=analysis');
+    expect(stepPath('p1', { kind: 'export', label: '', reason: '' })).toBe('/drama/p1?focus=export');
+    expect(stepIsOnPage({ kind: 'intake', label: '去加素材', reason: '' })).toBe(true);
+  });
+});

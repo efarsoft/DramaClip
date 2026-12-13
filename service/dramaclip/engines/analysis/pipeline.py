@@ -15,7 +15,7 @@ import wave
 from collections.abc import Callable
 from pathlib import Path
 
-from dramaclip.engines.analysis import audio_analyzer, scene_detector
+from dramaclip.engines.analysis import audio_analyzer, scene_detector, sep
 from dramaclip.engines.analysis.models import AsrSegment, EpisodeRawAnalysis
 from dramaclip.engines.analysis.transcriber import AsrEngine
 from dramaclip.infra.ffmpeg import runner
@@ -39,6 +39,16 @@ def _wav_duration_s(wav_path: Path) -> float:
             return wf.getnframes() / wf.getframerate()
     except (OSError, wave.Error):
         return 0.0
+
+
+def _duration_shift_ok(cleaned: Path, source: Path) -> bool:
+    """干声与原始音轨时长是否对得上。
+
+    对不上就判不可用：时间轴会整体偏移，字幕、台词保护区、台词无字幕检测全部
+    跟着错位——宁可这一集不剥人声。
+    """
+    a, b = _wav_duration_s(cleaned), _wav_duration_s(source)
+    return a > 0 and b > 0 and abs(a - b) <= sep.MAX_SHIFT_S
 
 
 def collapse_warning(segments: list[AsrSegment], duration_s: float) -> str | None:
@@ -97,8 +107,13 @@ def analyze_episode(
     cancel: threading.Event | None = None,
     report: ProgressReporter | None = None,
     hotwords: str = "",
+    separate_vocals: bool = False,
 ) -> EpisodeRawAnalysis:
-    """执行单集第一层分析。cancel 置位在步骤间隙生效。"""
+    """执行单集第一层分析。cancel 置位在步骤间隙生效。
+
+    `separate_vocals` 打开时，先剥出人声轨再送 ASR（短剧全程压 BGM，剥了更准）；
+    失败、时长对不上、或运行时缺失都回退原音轨并留痕，不影响本集继续跑。
+    """
     work_dir.mkdir(parents=True, exist_ok=True)
     wav_path = work_dir / f"{video_path.stem}.wav"
 
@@ -113,6 +128,17 @@ def analyze_episode(
     extract_audio(video_path, wav_path, cancel)
     if _cancelled():
         raise runner.FfmpegError("已取消", cancelled=True)
+    warnings: list[str] = []
+    # 转写输入：开关关着就是原音轨（零成本）；开着但失败/时长对不上也回退原音轨。
+    # 场景切割与音频特征永远吃原音轨——它们要的是整条声轨，不是干声。
+    asr_wav = wav_path
+    if separate_vocals:
+        _emit(0.08, "人声分离")
+        picked = sep.asr_input(wav_path, enabled=True)
+        if picked.note is not None:
+            warnings.append(f"人声分离已回退：{picked.note}")
+        elif _duration_shift_ok(picked.path, wav_path):
+            asr_wav = picked.path
     _emit(0.2, f"ASR 转写（{transcriber.name}）")
     # 引擎吃不下热词就不传：热词是剧级输入（字幕挖掘 + 人工点名），正常每轮都有
     # 产出，而 SenseVoice 这类没有热词槽的引擎收到即拒绝——照传等于选了它就没法
@@ -123,11 +149,10 @@ def analyze_episode(
         _LOGGER.warning("%s 不支持热词，热词表未用于本次转写", transcriber.name)
         engine_hotwords = ""
     asr_segments = transcriber.transcribe(
-        wav_path, language=language, hotwords=engine_hotwords
+        asr_wav, language=language, hotwords=engine_hotwords
     )
     if _cancelled():
         raise runner.FfmpegError("已取消", cancelled=True)
-    warnings: list[str] = []
     collapse = collapse_warning(asr_segments, _wav_duration_s(wav_path))
     if collapse is not None:
         warnings.append(collapse)
@@ -146,6 +171,10 @@ def analyze_episode(
     # 此处已全部消费完，产物在 DB 里，盘上这份没有复用价值（重跑会重抽）。
     with contextlib.suppress(OSError):
         wav_path.unlink(missing_ok=True)
+    # 干声是派生物：原音轨删了它就没有失效锚点，留着只会白占几十 MB/集。
+    if asr_wav != wav_path:
+        with contextlib.suppress(OSError):
+            asr_wav.unlink(missing_ok=True)
     return EpisodeRawAnalysis(
         asr_segments=asr_segments, scenes=scenes, audio=audio, warnings=warnings
     )

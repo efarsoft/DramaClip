@@ -22,13 +22,14 @@ export const LEGACY_PARAM_REDIRECTS: readonly { from: string; to: string }[] = [
 ];
 
 /** 剧空间合一后的详情路径唯一写法：`focus` 是区块锚点，取值见 DramaShell。
- *  各处「跳去那一页」都必须经这里拼，别处再写一遍 `/drama/…?focus=…` 就是第二处真相。 */
+ *  各处「跳去那一页」都必须经这里拼，别处再写一遍 `/drama/…?focus=…` 就是第二处真相。
+ *  入口默认落在概览（0.2.8 B 线）：打开一部剧先看懂在做什么，再往下滚到素材与分析。 */
 export function dramaFocusPath(projectId: string, focus: string): string {
   return `/drama/${projectId}?focus=${focus}`;
 }
 
 export function dramaEntryPath(projectId: string): string {
-  return dramaFocusPath(projectId, 'analysis');
+  return dramaFocusPath(projectId, 'overview');
 }
 
 export function dramaProducePath(projectId: string): string {

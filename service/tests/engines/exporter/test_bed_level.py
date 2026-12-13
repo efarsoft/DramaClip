@@ -92,6 +92,7 @@ def _declared(segment: TimelineSegment, tmp_path: Path) -> dict[str, object]:
         out_size=(1080, 1920),
         label_spec=None,
         drama_spec=None,
+        voice_chain=True,
     )
     return segment_cache._declared_inputs(
         config, segment, str(source), [], "tts.mp3", "none", (0.0, 0.0, 0.0, 0.0), "0.25"
@@ -109,7 +110,8 @@ def test_legacy_level_keeps_old_signature_shape(tmp_path: Path) -> None:
     source = tmp_path / "ep1.mp4"
     source.write_bytes(b"x")
     config = SimpleNamespace(
-        jitter_enabled=False, out_size=(1080, 1920), label_spec=None, drama_spec=None
+        jitter_enabled=False, out_size=(1080, 1920), label_spec=None, drama_spec=None,
+        voice_chain=True,
     )
     inputs = segment_cache._declared_inputs(
         config, segment, str(source), [], "tts.mp3", "none", (0.0, 0.0, 0.0, 0.0), "0.08"

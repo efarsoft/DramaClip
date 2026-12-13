@@ -409,6 +409,105 @@ export interface EpisodeDetailResult {
   readonly characters?: EpisodeCastMember[];
 }
 
+/** ---- 角色名归一（0.2.8 F 线）---- */
+
+/** 全剧出现过的角色标签（术语表从这份清单里挑，不靠手打）。 */
+export interface SpeakerAliasEntry {
+  readonly label: string;
+  readonly episodes: number[];
+  readonly sentences: number;
+  /** 这些集里现在叫的名字；空=还没人给过名字。 */
+  readonly current_names: string[];
+}
+
+/** 一条术语的影响：哪几集、多少句、会不会覆盖现有名字。 */
+export interface SpeakerRenameRow {
+  readonly alias: string;
+  readonly name: string;
+  readonly episodes: number[];
+  readonly sentences: number;
+  /** 会被这次改名覆盖掉的既有集数（0=全新命名）。 */
+  readonly overrides: number;
+}
+
+/** analysis.speaker_rename_preview：应用前必须先看的东西，看完再点应用。 */
+export interface SpeakerRenamePreview {
+  readonly rows: SpeakerRenameRow[];
+  readonly total_sentences: number;
+  /** 标签没出现、会改掉旧名字、同一集把两个人并成一个——都要让人看见。 */
+  readonly warnings: string[];
+  readonly inventory: SpeakerAliasEntry[];
+}
+
+/** analysis.speaker_rename_apply：一次原子落键（术语表 + 「集号|标签」称呼键）。 */
+export interface SpeakerRenameApplied {
+  readonly ok: boolean;
+  /** 写入的「集号|标签」键数（一个标签跨 3 集就是 3 个）。 */
+  readonly keys: number;
+  readonly episodes: number[];
+  readonly names: Record<string, string>;
+}
+
+/** analysis.speaker_alias_table：读表 + 全剧标签清单。 */
+export interface SpeakerAliasTableResult {
+  readonly aliases: Record<string, string>;
+  readonly inventory: SpeakerAliasEntry[];
+}
+
+/** ---- voice 命名空间（0.2.8 A 线：音色库）---- */
+
+export type VoiceKind = 'reference' | 'preset.local' | 'preset.cloud' | 'designed' | 'cloud_live';
+/** 建卡时可以「指向现成音色名」的两种形态（其余形态必须给参考音频）。 */
+export type VoicePresetKind = 'preset.local' | 'preset.cloud';
+export type VoiceSource = 'builtin' | 'auto' | 'upload' | 'cloud_seed' | 'designed';
+
+/** 一张音色卡。kind=reference 时 payload 是 seed.wav 的相对路径（真源，内容摘要不变）；
+ * preset.* 时 payload 是音色名。usable=false 的卡可以改名、可以试听，但「用这个」不可点。 */
+export interface VoiceProfileView {
+  readonly id: string;
+  readonly name: string;
+  readonly engine: string;
+  readonly kind: VoiceKind;
+  readonly payload: string;
+  /** sha256(seed.wav)；preset 为空串。不可变，进缓存键。 */
+  readonly fingerprint: string;
+  /** 表演指令：本版只建列不启用（合成不读、UI 不出现）。 */
+  readonly instruct: string;
+  readonly lang: string;
+  readonly derived_from: string | null;
+  readonly source: VoiceSource;
+  readonly qc: Record<string, unknown>;
+  readonly sample_path: string;
+  /** true=依赖平台可用性（云端预设），换机器或供应商下线会变声。 */
+  readonly volatile: boolean;
+  readonly created_at: number;
+  readonly archived_at: number | null;
+  readonly usable: boolean;
+  /** 被几个项目绑定；归档时不硬删，靠这个数说清后果。 */
+  readonly referenced_by: number;
+  readonly is_builtin: boolean;
+}
+
+/** project.set_voice：空串=已解绑，回到旧的三级回退。 */
+export interface VoiceBindResult {
+  readonly project_id: string;
+  readonly voice_profile_id: string;
+  readonly name: string;
+}
+
+/** 项目旁白现状：没绑卡时 effective_voice 是「跟随全局」实际生效的那把嗓子。 */
+export interface ProjectVoiceState {
+  readonly project_id: string;
+  readonly voice_profile_id: string;
+  readonly name: string;
+  readonly engine: string;
+  readonly inherited: boolean;
+  readonly usable: boolean;
+  readonly effective_voice: string;
+  /** 解析链当场拒绝的原因（卡已归档 / 语种不符 / 引擎缺模型），界面原样显示。 */
+  readonly problem: string;
+}
+
 /** ---- narration / export 命名空间（W4）---- */
 
 export type NarrationMode =
@@ -881,6 +980,44 @@ export interface StoryBibleResult {
   readonly payload?: StoryBible | null;
 }
 
+/** 剧空间首屏聚合（project.overview）：一次读完四本账，不调 LLM。 */
+export interface ProjectOverview {
+  readonly project: Project;
+  /** 真分析过的集号（分析行在但台词为空不算）。 */
+  readonly analyzed_numbers: readonly number[];
+  /** 还没分析完的集号；空数组 = 齐了。 */
+  readonly pending_episodes: readonly number[];
+  /** 第 1 集的判定题材；第 1 集没分析即 null，不拿别的集顶替。 */
+  readonly genre: string | null;
+  readonly bible: StoryBibleResult | null;
+  readonly narrative: OverviewNarrative;
+  readonly next_step: OverviewNextStep;
+}
+
+export type NarrativeState = 'unavailable' | 'empty' | 'ready' | 'failed';
+
+/** 梗概（含「还没生成 / 生成失败」两态）：只有 ready 才有正文。 */
+export interface OverviewNarrative {
+  readonly state: NarrativeState;
+  readonly logline: string | null;
+  readonly throughline: string | null;
+  /** 依据集号：模型给的必须是已分析集的子集，否则整份丢弃。 */
+  readonly basis_episodes: readonly number[];
+  /** true=分析变过，梗概可能对不上现在的片子（照常显示 + 重生成）。 */
+  readonly stale: boolean | null;
+  readonly failure: string | null;
+  readonly at: number | null;
+}
+
+export type OverviewStepKind = 'intake' | 'analysis' | 'planning' | 'export';
+
+/** 下一步：一个动作 + 一句原因（与阶段条同一套词，不给选择）。 */
+export interface OverviewNextStep {
+  readonly kind: OverviewStepKind;
+  readonly label: string;
+  readonly reason: string;
+}
+
 export interface ModelInfo {
   /** 内置清单里的身份；清单外的目录只在 import_records 里出现，不占这一列。 */
   readonly model_id: string;
@@ -1305,6 +1442,9 @@ export const METHOD_NAMES = [
   'project.dashboard_summary',
   'project.ensure_covers',
   'project.reorder_episodes',
+  'project.overview',
+  'project.overview_narrative',
+  'project.set_voice',
   'analysis.prescreen',
   'analysis.update_asr',
   'analysis.speaker_mapping',
@@ -1313,6 +1453,9 @@ export const METHOD_NAMES = [
   'analysis.rebuild_story_bible',
   'analysis.resync_semantic',
   'analysis.refine_episode',
+  'analysis.speaker_alias_table',
+  'analysis.speaker_rename_preview',
+  'analysis.speaker_rename_apply',
   'analysis.start',
   'analysis.status',
   'analysis.cancel',
@@ -1391,6 +1534,12 @@ export const METHOD_NAMES = [
   'tts.preview',
   'tts.clean_reference',
   'tts.auto_voice',
+  'voice.list',
+  'voice.create',
+  'voice.update',
+  'voice.archive',
+  'voice.extract_from_project',
+  'voice.project_state',
   'prompts.list',
   'prompts.save',
   'prompts.reset',
@@ -1425,7 +1574,12 @@ export interface PromptInfo {
   /** 当前生效值（覆盖或默认） */
   readonly current: string;
   readonly overridden: boolean;
+  /** 链路阶段（左栏分组依据）；老服务不返回时缺省，前端落「其他」 */
+  readonly stage?: PromptStage;
 }
+
+/** 提示词链路阶段：与 `llm_prompts.STAGES` 同序，组序由服务端顺序给出。 */
+export type PromptStage = 'analysis' | 'angles' | 'writing' | 'publish' | 'review';
 
 export interface PromptsListResult {
   readonly prompts: PromptInfo[];

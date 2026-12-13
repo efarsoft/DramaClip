@@ -50,10 +50,17 @@ def _snapshot(context: AppContext, project_id: str) -> tuple[dict[str, Any], str
 
 
 def rebuild(context: AppContext, project_id: str) -> dict[str, Any]:
-    """重算并落库，返回带 `stale=False` 的记录。"""
+    """重算并落库，返回带 `stale=False` 的记录。
+
+    梗概（`payload.narrative`）是**另一层产物**，重算骨架时原样带回来：它有自己的
+    `digest`，过期由读方判——这里顺手清掉的话，用户重算一次档案就得再烧一次模型。
+    """
     payload, digest = _snapshot(context, project_id)
     if not payload["analyzed_episodes"]:
         raise ValueError("这个项目还没有分析过任何一集，档案无从谈起")
+    previous = story_bible_repo.get(context.conn, project_id)
+    if previous is not None and previous["payload"].get("narrative") is not None:
+        payload["narrative"] = previous["payload"]["narrative"]
     story_bible_repo.save(
         context.conn,
         project_id,

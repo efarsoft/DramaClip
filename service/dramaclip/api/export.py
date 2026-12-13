@@ -44,6 +44,8 @@ from dramaclip.api.export_render import (
     _ensure_voiced,
     _needs_voice,
     _pick_bgm_track,  # noqa: F401 - 测试经 export_api 直呼
+    _plan_bgm,  # noqa: F401 - 测试经 export_api 直呼
+    _plan_sfx,  # noqa: F401 - 测试经 export_api 直呼
     render_export,
 )
 from dramaclip.api.export_selfcheck import selfcheck_batch

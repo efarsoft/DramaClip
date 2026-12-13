@@ -167,6 +167,155 @@
           }
         }
       }
+    },
+    "SpeakerAliasEntry": {
+      "type": "object",
+      "description": "全剧出现过的角色标签（术语表从这份清单里挑，不靠手打）",
+      "required": [
+        "label",
+        "episodes",
+        "sentences",
+        "current_names"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "sentences": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "current_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "这些集里现在叫的名字（没有=还没人给过名字）"
+        }
+      }
+    },
+    "SpeakerRenameRow": {
+      "type": "object",
+      "description": "一条术语的影响：哪几集、多少句、会不会覆盖现有名字",
+      "required": [
+        "alias",
+        "name",
+        "episodes",
+        "sentences",
+        "overrides"
+      ],
+      "properties": {
+        "alias": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "sentences": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "overrides": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "会被这次改名覆盖掉的既有集数（0=全新命名）"
+        }
+      }
+    },
+    "SpeakerRenamePreview": {
+      "type": "object",
+      "required": [
+        "rows",
+        "total_sentences",
+        "warnings",
+        "inventory"
+      ],
+      "properties": {
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/x-models/SpeakerRenameRow"
+          }
+        },
+        "total_sentences": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "必须让人看见的事：标签没出现、会改掉旧名字、同一集把两个人并成一个"
+        },
+        "inventory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/x-models/SpeakerAliasEntry"
+          }
+        }
+      }
+    },
+    "SpeakerRenameApplied": {
+      "type": "object",
+      "required": [
+        "ok",
+        "keys",
+        "episodes",
+        "names"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "keys": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "写入的「集号|标签」键数（一个标签跨 3 集就是 3 个）"
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "names": {
+          "type": "object"
+        }
+      }
+    },
+    "SpeakerAliasTable": {
+      "type": "object",
+      "required": [
+        "aliases",
+        "inventory"
+      ],
+      "properties": {
+        "aliases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "inventory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/x-models/SpeakerAliasEntry"
+          }
+        }
+      }
     }
   },
   "x-methods": [
@@ -907,6 +1056,81 @@
             ]
           }
         }
+      }
+    },
+    {
+      "name": "analysis.speaker_alias_table",
+      "summary": "角色术语表读写：无 aliases=读表+全剧标签清单；带=只存表不动映射（先勾名字，看清影响再应用）",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "object",
+            "description": "角色标签 → 真名；缺省=用已存的术语表",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/x-models/SpeakerAliasTable"
+      }
+    },
+    {
+      "name": "analysis.speaker_rename_preview",
+      "summary": "角色改名影响预览（不落库）：哪几集、多少句、会覆盖谁、会不会把同一集两个人并成一个",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "object",
+            "description": "角色标签 → 真名；缺省=用已存的术语表",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/x-models/SpeakerRenamePreview"
+      }
+    },
+    {
+      "name": "analysis.speaker_rename_apply",
+      "summary": "一次应用（原子）：写术语表 + 「集号|标签」称呼键；只动称呼，ASR 原文零改动，档案过期由哈希现算、不自动重算",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "object",
+            "description": "角色标签 → 真名；缺省=用已存的术语表",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/x-models/SpeakerRenameApplied"
       }
     }
   ]

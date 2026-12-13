@@ -54,6 +54,27 @@ def test_three_entrypoints_delegate_to_the_same_identity_rules() -> None:
     )
 
 
+def test_profile_tag_sits_before_format_and_empty_keeps_legacy_key() -> None:
+    """音色卡身份插在 fmt 之前；没绑卡时键逐字节不变（存量音频不白重合成）。
+
+    绑定后必须换新命名空间：同一句、同一个 voice 值，换了一张卡就是另一把嗓子。
+    """
+    legacy = cache_identity.narration_cache_key("t", "edge", "v", "1.1")
+    assert cache_identity.narration_cache_key("t", "edge", "v", "1.1", profile="") == legacy
+    bound = cache_identity.narration_cache_key("t", "edge", "v", "1.1", profile="vp_1@ab")
+    assert bound == hashlib.sha256(
+        f"t|edge|v|1.1|profile=vp_1@ab|fmt={cache_identity._AUDIO_FORMAT_REV}".encode()
+    ).hexdigest()
+    assert bound != legacy
+    # 试听键同一口径：绑卡前逐字节兼容，绑卡后换命名空间
+    assert cache_identity.preview_key("edge", "v", "t", "auto", "") == (
+        "preview-edge-" + hashlib.sha1(b"edge|v|t|auto|||").hexdigest()[:12]
+    )
+    assert cache_identity.preview_key("edge", "v", "t", "auto", "", profile="vp_1@ab") == (
+        "preview-edge-" + hashlib.sha1(b"edge|v|t|auto||||profile=vp_1@ab").hexdigest()[:12]
+    )
+
+
 def test_sensitive_values_never_appear_in_cache_filenames() -> None:
     secret = "sk-super-secret"
     identity = cache_identity.service_identity(secret, "model", "https://endpoint", "cpu")

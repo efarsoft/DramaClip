@@ -1,6 +1,9 @@
 /** 剧空间壳（W3·档3 结构手术 §3.2-1）：单路由 /drama/:id，两块内容上下堆叠。
  *
- * 阶段条是纯锚点：?focus= 由 StageBar/入口路径携带（analysis/intake → 分析区块，
+ * 0.2.8 B 线：滚动容器最顶部多一块「概览」（`overview`），**不是第五盏阶段灯**
+ * （加灯会污染矩阵的四阶段比较）。它是只读聚合，与两段内容互不依赖。
+ *
+ * 阶段条是纯锚点：?focus= 由 StageBar/入口路径携带（overview/analysis/intake → 分析区块，
  * planning/export → 出片区块内部锚由 useFocusScroll 接管），滚动监听把「当前段」
  * 归到真实滚动位置——①④ 可达性问题由构造消失（旧双路由把 ①②③④ 切歪）。
  * 剧找不到时横幅压顶但区块照渲染：壳是加法，不替域页做「渲染与否」的决定。
@@ -22,9 +25,11 @@ const STAGE_ANCHORS: readonly (readonly [StageKey, string])[] = [
 ];
 
 export function DramaShell({
+  overview,
   analysis,
   produce,
 }: {
+  overview: ReactNode;
   analysis: ReactNode;
   produce: ReactNode;
 }): ReactElement {
@@ -39,12 +44,16 @@ export function DramaShell({
     focus === 'analysis' ? 'analysis' : focus === 'planning' || focus === 'export' ? 'planning' : 'intake',
   );
 
-  // focus 锚点：① intake / ② analysis 滚到各自子区块；③④ 由出片页内部的
+  // focus 锚点：overview / intake / analysis 滚到各自子区块；③④ 由出片页内部的
   // useFocusScroll 接管（它读同一 query），这里只负责滚到区块骨架。
   useEffect(() => {
-    if (focus !== 'analysis' && focus !== 'intake') return;
-    const id = focus === 'intake' ? 'drama-section-intake' : 'drama-section-analysis';
-    document.getElementById(id)?.scrollIntoView({ block: 'start' });
+    if (focus !== 'analysis' && focus !== 'intake' && focus !== 'overview') return;
+    const anchors: Readonly<Record<string, string>> = {
+      overview: 'drama-section-overview',
+      intake: 'drama-section-intake',
+      analysis: 'drama-section-analysis',
+    };
+    document.getElementById(anchors[focus])?.scrollIntoView({ block: 'start' });
   }, [focus]);
 
   // 滚动监听 → current（§3.2-1：current 由实际滚动子区块决定，不由路由后缀）。
@@ -104,6 +113,9 @@ export function DramaShell({
         onScroll={onScroll}
         style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: tokens.space2xl }}
       >
+        <section id="drama-section-overview-block" style={{ display: 'flex', flexDirection: 'column' }}>
+          {overview}
+        </section>
         <section id="drama-section-analysis-block" style={{ display: 'flex', flexDirection: 'column' }}>
           {analysis}
         </section>

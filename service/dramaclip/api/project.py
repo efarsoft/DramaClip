@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext
+from dramaclip.flows import overview_flow
 from dramaclip.infra.ffmpeg import cover as cover_engine
 from dramaclip.infra.ffmpeg import probe
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -22,6 +23,9 @@ _ERR_SOURCE_DUPLICATE = -32105
 """源目录已建过项目。projects.source_path 是 UNIQUE：第二次建同目录必撞约束，
 以前落成「内部错误（详见服务端日志 xxxx）」，用户完全看不出原因——这条把它变成
 可操作的一句话（打开已有项目 / 换个目录 / 先删旧项目）。"""
+_ERR_NO_BIBLE = -32203
+"""还没有可引用的分析档案（梗概层的前提）：与 `analysis.rebuild_story_bible` 同一个码，
+同一件事在两处报两串数字，用户没法把它当成一件事。"""
 
 _VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".wmv", ".webm", ".flv"}
 
@@ -40,6 +44,14 @@ def register(router: Router, context: AppContext) -> None:
     router.register("project.dashboard_summary", lambda _params: dashboard_summary(context))
     router.register("project.ensure_covers", lambda params: ensure_covers(context, params))
     router.register("project.reorder_episodes", lambda params: reorder_episodes(context, params))
+    router.register("project.overview", lambda params: overview(context, params))
+    router.register(
+        "project.overview_narrative", lambda params: overview_narrative(context, params)
+    )
+    # 音色绑定挂在 project 命名空间（它是项目级状态），业务在 api/voice.py。
+    from dramaclip.api import voice as voice_api
+
+    router.register("project.set_voice", lambda params: voice_api.bind_project(context, params))
 
 
 def create(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
@@ -211,6 +223,29 @@ def reorder_episodes(context: AppContext, params: dict[str, Any]) -> dict[str, A
     if not ok:
         raise RpcDomainError(_ERR_NO_EPISODES, "episode_ids 与项目剧集不一致")
     return {"ok": True}
+
+
+def overview(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """剧空间首屏的只读聚合（0.2.8 B 线）：一次读完四本账，**不碰 LLM**。
+
+    与 `overview_narrative` 拆开是硬要求：端点挂了、模型慢，都不许挡住「这剧在做什么」。
+    """
+    project_id = str(params.get("project_id", ""))
+    try:
+        return overview_flow.build(context, project_id)
+    except ValueError as exc:
+        raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, str(exc)) from exc
+
+
+def overview_narrative(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """生成/重试梗概；`force` 对应页面上那个「重新生成」。"""
+    project_id = str(params.get("project_id", ""))
+    try:
+        return overview_flow.generate_narrative(
+            context, project_id, force=bool(params.get("force", False))
+        )
+    except ValueError as exc:
+        raise RpcDomainError(_ERR_NO_BIBLE, str(exc)) from exc
 
 
 def _episode_out(row: dict[str, Any]) -> dict[str, Any]:

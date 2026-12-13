@@ -69,6 +69,11 @@ def _lines_of(record: dict[str, Any] | None) -> list[dict[str, Any]]:
     return out
 
 
+def opening_quotes(record: dict[str, Any] | None, limit: int = 3) -> list[str]:
+    """一集的开头几句**真台词**：梗概层要原句，`summary` 只是「N 句台词…』」的摘录标签。"""
+    return [str(line["text"]) for line in _lines_of(record)[:limit]]
+
+
 def _named(speaker: str, episode_number: int, mapping: dict[str, str]) -> str | None:
     """人工映射：先查带集号键，再回落裸标签（与其他消费点同一口径）。"""
     return speaker_name_of(mapping, episode_number, speaker)

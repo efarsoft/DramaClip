@@ -97,6 +97,41 @@ def test_flow_system_is_editable(memory_db) -> None:
     assert harness.row("prompt.flow_system")["overridden"] is False
 
 
+def test_every_listed_prompt_declares_a_known_stage(memory_db) -> None:
+    """分组靠协议字段：漏填一条就落进「其他」，界面上等于少一类上下文。"""
+    rows = Harness(memory_db).rpc("prompts.list")["prompts"]
+    unknown = [row["key"] for row in rows if row["stage"] not in llm_prompts.STAGES]
+    assert unknown == []
+
+
+def test_stage_first_appearance_order_is_the_group_order(memory_db) -> None:
+    """前端组序直接取首现顺序：登记表把阶段顺序写乱，左栏就跟着乱。"""
+    rows = Harness(memory_db).rpc("prompts.list")["prompts"]
+    seen: list[str] = []
+    for row in rows:
+        stage = str(row["stage"])
+        if stage not in seen:
+            seen.append(stage)
+    assert tuple(seen) == llm_prompts.STAGES
+
+
+def test_each_stage_group_holds_the_prompts_it_should(memory_db) -> None:
+    """组内成员也钉住：挪错一组时用户会以为「写稿」阶段多了一条分析指令。"""
+    rows = Harness(memory_db).rpc("prompts.list")["prompts"]
+    groups: dict[str, list[str]] = {}
+    for row in rows:
+        groups.setdefault(str(row["stage"]), []).append(row["key"])
+    assert groups["analysis"] == [
+        "prompt.genre_system",
+        "prompt.conflict_system",
+        "prompt.overview_narrative",
+    ]
+    assert groups["angles"] == ["prompt.angles_system"]
+    assert groups["publish"] == ["prompt.titles_system"]
+    assert groups["review"] == ["prompt.retell_system", "prompt.variant_scoring_system"]
+    assert len(groups["writing"]) == 4
+
+
 def test_save_rejects_unknown_key_and_empty_text(memory_db) -> None:
     harness = Harness(memory_db)
     bad = {"key": "nope", "text": "x"}

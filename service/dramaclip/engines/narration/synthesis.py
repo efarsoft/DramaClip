@@ -20,7 +20,7 @@ from typing import Any, Protocol, cast
 from dramaclip.engines.narration import modes
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.tts import base as tts_base
-from dramaclip.engines.tts import level_fix
+from dramaclip.engines.tts import level_fix, voice_chain
 from dramaclip.engines.tts.cache_identity import (
     narration_audio_digest,
     narration_cache_key,
@@ -75,9 +75,10 @@ def _content_addressed_audio(
     speed: str = "",
     identity: str = "",
     emo: str = "",
+    profile: str = "",
 ) -> Path:
-    """音频文件名内容寻址：影响成品的输入 (text, voice, engine, speed, 身份, 情绪) 全部进哈希。"""
-    digest = narration_audio_digest(text, voice, engine, speed, identity, emo)
+    """音频文件名内容寻址：文本/音色/引擎/语速/身份/情绪/音色卡全部进哈希。"""
+    digest = narration_audio_digest(text, voice, engine, speed, identity, emo, profile)
     return work_dir / f"{slot_id}-{digest}.mp3"
 
 
@@ -104,14 +105,16 @@ def _cache_key(
     speed: str,
     identity: str = "",
     emo: str = "",
+    profile: str = "",
 ) -> str:
-    """key = sha256(text|engine|voice|speed[|identity])。
+    """key = sha256(text|engine|voice|speed[|emo][|profile]|fmt[|identity])。
 
     identity 是统一 TTS 缓存身份模块生成的不可逆摘要：换账号/轮换密钥/换模型/
     换兼容端点/换显式设备都会进入新命名空间。默认本地 auto 为空，键与历史逐字节
-    一致；敏感配置只进哈希前驱，不进文件名或日志。
+    一致；敏感配置只进哈希前驱，不进文件名或日志。profile 是音色卡身份（id8@fp8），
+    只在项目绑了卡时非空——换卡必须重合成，没绑卡的历史音频照旧命中。
     """
-    return narration_cache_key(text, engine_name, voice, speed, identity, emo)
+    return narration_cache_key(text, engine_name, voice, speed, identity, emo, profile)
 
 
 def _cache_entry_for(
@@ -122,10 +125,11 @@ def _cache_entry_for(
     speed: str,
     identity: str = "",
     emo: str = "",
+    profile: str = "",
 ) -> Path | None:
     """命中返回缓存文件路径，未命中返回 None。任何探测异常都当未命中。"""
     try:
-        key = _cache_key(text, engine_name, voice, speed, identity, emo)
+        key = _cache_key(text, engine_name, voice, speed, identity, emo, profile)
         for candidate in cache_dir.glob(f"{key}.*"):
             # <key>.cues.json 也落在这个通配里：它是词界边车不是音频，命中它会把
             # JSON 当配音拷走（Windows 目录按字母序，.cues.json 还排在 .mp3 前面）
@@ -191,6 +195,7 @@ def _refresh_cues(
     cache_dir: Path,
     identity: str = "",
     emo: str = "",
+    profile: str = "",
 ) -> bool:
     """旧配音补词界：同文同音色重合成一次，只取它的 .cues.json，音频原件不动。
 
@@ -212,7 +217,7 @@ def _refresh_cues(
     try:
         try:
             _adopt_cues(cues, produced, final_path)
-            key = _cache_key(text, engine_name, voice, speed, identity, emo)
+            key = _cache_key(text, engine_name, voice, speed, identity, emo, profile)
             if _usable(cache_dir / f"{key}{final_path.suffix}"):
                 shutil.copyfile(_cues_sidecar(final_path), cache_dir / f"{key}.cues.json")
         except OSError as exc:
@@ -236,11 +241,12 @@ def _store_in_cache(
     speed: str,
     identity: str = "",
     emo: str = "",
+    profile: str = "",
 ) -> None:
     """合成成功后写入缓存条目；失败静默放弃（缓存是加速层，不是正确性层）。"""
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
-        key = _cache_key(text, engine_name, voice, speed, identity, emo)
+        key = _cache_key(text, engine_name, voice, speed, identity, emo, profile)
         shutil.copyfile(source, cache_dir / f"{key}{source.suffix}")
         cues = _cues_sidecar(source)
         if cues.is_file():
@@ -351,6 +357,7 @@ def _synthesize_into(
     cache_dir: Path,
     identity: str = "",
     emo: str = "",
+    profile: str = "",
 ) -> bool:
     """缓存优先 + 暂存落位：命中即复用，未命中先写临时名、成功后原子搬进最终路径。
 
@@ -368,23 +375,25 @@ def _synthesize_into(
     if _usable(final_path):
         # 已有的配音缺词界（那之前合成还没要词界）：补一次，音频原件不动
         return _needs_cues(engine_name, final_path) and _refresh_cues(
-            engine, engine_name, text, voice, speed, final_path, cache_dir, identity
+            engine, engine_name, text, voice, speed, final_path, cache_dir, identity, emo, profile
         )
-    cache_entry = _cache_entry_for(cache_dir, text, engine_name, voice, speed, identity, emo)
+    cache_entry = _cache_entry_for(
+        cache_dir, text, engine_name, voice, speed, identity, emo, profile
+    )
     if cache_entry is not None:
         tmp = final_path.with_name(f"{final_path.stem}.{uuid.uuid4().hex}{final_path.suffix}")
         try:
             shutil.copyfile(cache_entry, tmp)
             os.replace(tmp, final_path)
             cache_cues = cache_dir / (
-                f"{_cache_key(text, engine_name, voice, speed, identity, emo)}.cues.json"
+                f"{_cache_key(text, engine_name, voice, speed, identity, emo, profile)}.cues.json"
             )
             if cache_cues.is_file():
                 shutil.copyfile(cache_cues, _cues_sidecar(final_path))
         finally:
             tmp.unlink(missing_ok=True)
         return _needs_cues(engine_name, final_path) and _refresh_cues(
-            engine, engine_name, text, voice, speed, final_path, cache_dir, identity
+            engine, engine_name, text, voice, speed, final_path, cache_dir, identity, emo, profile
         )
     # uuid 插进主干、保留最终扩展名：soundfile/edge 都靠扩展名推断音频格式，
     # 以 .part 结尾会让 sf.write 直接抛 TypeError。
@@ -396,7 +405,7 @@ def _synthesize_into(
         # 配音都在缓存/落位那一步扑空（出片必败）。
         produced = _engine_synthesize(engine, text, voice, staging, emo)
         _store_in_cache(
-            produced, cache_dir, text, engine_name, voice, speed, identity, emo
+            produced, cache_dir, text, engine_name, voice, speed, identity, emo, profile
         )
         os.replace(produced, final_path)
         produced_cues = _cues_sidecar(produced)
@@ -524,6 +533,7 @@ class _EnginePool:
         device: str = "auto",
         data_dir: Path | None = None,
         worker_slot: int = 0,
+        profile: dict[str, Any] | None = None,
     ) -> None:
         self._setting = setting
         self._worker_slot = max(0, int(worker_slot))
@@ -546,6 +556,11 @@ class _EnginePool:
         self._reports: dict[str, ComputeReport] = {}
         # 统一 TTS 身份进内容寻址缓存键；默认本地 auto 为空，保持历史键不变。
         self._identity = _engine_identity(api_key, model, base_url=base_url, device=device)
+        # 项目绑定的音色卡：解析顺序里排在「角色档之后、引擎默认之前」，身份进缓存键。
+        self._profile = profile
+        self._profile_tag = (
+            voice_chain.tag_of(profile) if profile is not None else ""
+        )
         if self._explicit:
             # 显式引擎构造失败必须当场炸（未知引擎名 = 配置错误，不许当 auto 兜走）
             self._instances[self._requested] = self._bind_slot(
@@ -612,7 +627,19 @@ class _EnginePool:
         return self._requested
 
     def voice_for(self, settings: dict[str, str]) -> str:
-        """音色按引擎独立成键；兼容升级前仅存全局 tts.voice 的旧库。"""
+        """引擎默认音色：项目绑卡就用卡，否则按引擎独立成键（兼容旧全局键）。
+
+        项目绑定的卡插在「角色档之后、引擎默认之前」，所以这里是它的位置：
+        角色档（`.a/.b`）在 `voice_for_item` 里先判，这里只兜「没有角色档」的情形。
+        卡与引擎不匹配时 `voice_chain` 直接报错，不静默凑合（-32323）。
+        """
+        if self._profile is not None:
+            choice = voice_chain.resolve(
+                engine=self._setting.strip() or "auto",
+                settings=settings,
+                profile=self._profile,
+            )
+            return choice.voice
         return settings.get(f"tts.voice.{self._setting}") or settings.get("tts.voice") or ""
 
     def voice_for_item(self, item: Any, settings: dict[str, str]) -> str:
@@ -712,7 +739,15 @@ class _EnginePool:
                 engine = self._bind_slot(engine)
                 self._instances[name] = engine
             target = _content_addressed_audio(
-                work_dir, item_id, speech_text, voice, name, speed, self._identity, emo
+                work_dir,
+                item_id,
+                speech_text,
+                voice,
+                name,
+                speed,
+                self._identity,
+                emo,
+                self._profile_tag,
             )
             try:
                 synthesized = _synthesize_into(
@@ -725,6 +760,7 @@ class _EnginePool:
                     cache_dir,
                     self._identity,
                     emo,
+                    self._profile_tag,
                 )
             except Exception as exc:
                 if self._explicit:

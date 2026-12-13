@@ -4,10 +4,11 @@
  * 所以本集这一行只改本集的键；人工建的裸标签键是跨集覆盖，仍保留在下面单独一行。
  */
 import { App as AntdApp, Button, Card, Input } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { analysisApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
+import { SpeakerRenameModal } from './SpeakerRenameModal';
 import { parseSpeakerKey, speakerKeyOf, speakerNameOf } from './speakerKeys';
 import { StoryBibleBlock } from './StoryBibleBlock';
 import { useRebuildSpeakers } from './useRebuildSpeakers';
@@ -89,8 +90,86 @@ function SpeakerLabelRow({
   );
 }
 
-export function SpeakerMappingCard({
-  projectId,
+/** 卡片底部的三行说明：跨集人工键、全剧人物、重建人物结果。 */
+function MappingFootnotes({
+  persons,
+  manualKeys,
+  mapping,
+  rebuildMessage,
+}: {
+  persons: readonly { name: string; episodes: number[] }[];
+  manualKeys: readonly string[];
+  mapping: Record<string, string>;
+  rebuildMessage: string;
+}): ReactElement {
+  return (
+    <>
+      {manualKeys.length > 0 && (
+        <span style={{ ...META, color: tokens.textTertiary }}>
+          跨集人工指定：{manualKeys.map((key) => `${key}→${mapping[key] ?? ''}`).join('，')}
+        </span>
+      )}
+      {persons.length > 0 && (
+        <span style={{ ...META, color: tokens.textTertiary }}>
+          全剧人物：
+          {persons
+            .map((person) => `${person.name}（${String(person.episodes.length)} 集）`)
+            .join('｜')}
+          ——名字填错直接在这行改，只影响本集
+        </span>
+      )}
+      {rebuildMessage && (
+        <span style={{ ...META, color: tokens.textSecondary }}>{rebuildMessage}</span>
+      )}
+    </>
+  );
+}
+
+/** 本集逐角色一行（标签、输入框、来源说明）。 */
+function LabelList({
+  labels,
+  episodeNumber,
+  drafts,
+  mapping,
+  effectiveOf,
+  onDraft,
+  onSave,
+}: {
+  labels: readonly string[];
+  episodeNumber: number;
+  drafts: Record<string, string>;
+  mapping: Record<string, string>;
+  effectiveOf: (label: string) => string;
+  onDraft: (label: string, value: string) => void;
+  onSave: (label: string, raw: string) => void;
+}): ReactElement {
+  return (
+    <>
+      {labels.map((label) => {
+        const name = effectiveOf(label);
+        const auto = mapping[speakerKeyOf(episodeNumber, label)] !== undefined;
+        return (
+          <SpeakerLabelRow
+            key={label}
+            label={label}
+            name={name}
+            auto={auto}
+            episodeNumber={episodeNumber}
+            value={drafts[label] ?? name}
+            onChange={(value) => {
+              onDraft(label, value);
+            }}
+            onSave={() => {
+              onSave(label, drafts[label] ?? name);
+            }}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+export function SpeakerMappingCard({  projectId,
   episodeNumber,
   labels,
   mapping,
@@ -110,22 +189,22 @@ export function SpeakerMappingCard({
 }): ReactElement {
   const { message } = AntdApp.useApp();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [renameOpen, setRenameOpen] = useState(false);
   const rebuild = useRebuildSpeakers(projectId, onSaved);
 
-  useEffect(() => {
-    let alive = true;
-    analysisApi
-      .speakerMapping(projectId)
-      .then((res) => {
-        if (alive) onMapping(res.mapping);
-      })
-      .catch(() => {
-        /* 读不到=无映射可编辑，静默（增强项不挡分析页） */
-      });
-    return () => {
-      alive = false;
-    };
+  /** 读一次映射（挂载时 + 批量改名应用后 + 重建人物后，映射都可能变）。 */
+  const refreshMapping = useCallback(async (): Promise<void> => {
+    try {
+      const res = await analysisApi.speakerMapping(projectId);
+      onMapping(res.mapping);
+    } catch {
+      /* 读不到=无映射可编辑，静默（增强项不挡分析页） */
+    }
   }, [projectId, onMapping]);
+
+  useEffect(() => {
+    void refreshMapping();
+  }, [refreshMapping]);
 
   const persons = useMemo(() => personsOf(mapping), [mapping]);
   const manualKeys = useMemo(
@@ -175,51 +254,54 @@ export function SpeakerMappingCard({
       size="small"
       title={title}
       extra={
-        <Button size="small" loading={rebuild.running} onClick={() => void rebuild.run()}>
-          重新识别人物
-        </Button>
+        <div style={{ display: 'flex', gap: tokens.spaceSm }}>
+          <Button
+            size="small"
+            onClick={() => {
+              setRenameOpen(true);
+            }}
+          >
+            批量改名
+          </Button>
+          <Button size="small" loading={rebuild.running} onClick={() => void rebuild.run()}>
+            重新识别人物
+          </Button>
+        </div>
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm }}>
-        {labels.map((label) => {
-          const name = effectiveOf(label);
-          const auto = mapping[speakerKeyOf(episodeNumber, label)] !== undefined;
-          return (
-            <SpeakerLabelRow
-              key={label}
-              label={label}
-              name={name}
-              auto={auto}
-              episodeNumber={episodeNumber}
-              value={drafts[label] ?? name}
-              onChange={(value) => {
-                setDrafts((prev) => ({ ...prev, [label]: value }));
-              }}
-              onSave={() => {
-                void save(label, drafts[label] ?? name);
-              }}
-            />
-          );
-        })}
-        {manualKeys.length > 0 && (
-          <span style={{ ...META, color: tokens.textTertiary }}>
-            跨集人工指定：{manualKeys.map((key) => `${key}→${mapping[key] ?? ''}`).join('，')}
-          </span>
-        )}
-        {persons.length > 0 && (
-          <span style={{ ...META, color: tokens.textTertiary }}>
-            全剧人物：
-            {persons
-              .map((person) => `${person.name}（${String(person.episodes.length)} 集）`)
-              .join('｜')}
-            ——名字填错直接在这行改，只影响本集
-          </span>
-        )}
-        {rebuild.message && (
-          <span style={{ ...META, color: tokens.textSecondary }}>{rebuild.message}</span>
-        )}
+        <LabelList
+          labels={labels}
+          episodeNumber={episodeNumber}
+          drafts={drafts}
+          mapping={mapping}
+          effectiveOf={effectiveOf}
+          onDraft={(label, value) => {
+            setDrafts((prev) => ({ ...prev, [label]: value }));
+          }}
+          onSave={(label, raw) => {
+            void save(label, raw);
+          }}
+        />
+        <MappingFootnotes
+          persons={persons}
+          manualKeys={manualKeys}
+          mapping={mapping}
+          rebuildMessage={rebuild.message}
+        />
         <StoryBibleBlock projectId={projectId} />
       </div>
+      <SpeakerRenameModal
+        open={renameOpen}
+        projectId={projectId}
+        onClose={() => {
+          setRenameOpen(false);
+        }}
+        onApplied={() => {
+          void refreshMapping();
+          onSaved();
+        }}
+      />
     </Card>
   );
 }

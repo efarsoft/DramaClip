@@ -33,6 +33,10 @@ from dramaclip.engines.narration.models import (
     TimelineSegment,
 )
 from dramaclip.engines.narration.pace import estimate_duration
+
+# 预合成实现已拆到 prewarm（0.2.8 W6，pipeline 顶到行棘轮）；此处重新导出，
+# 调用方与测试仍按 `pipeline.presynthesize_plan_audio` 取用。
+from dramaclip.engines.narration.prewarm import presynthesize_plan_audio as presynthesize_plan_audio
 from dramaclip.engines.narration.scene_selection import layout_after_tts
 from dramaclip.engines.narration.scriptwriter import Script
 from dramaclip.engines.narration.story_contract import bind_contract
@@ -493,84 +497,6 @@ def _rewrite_and_resynth(
     return stats
 
 
-def presynthesize_plan_audio(
-    plan: PlanData,
-    settings: dict[str, str],
-    work_dir: Path,
-    models_dir: Path | None = None,
-    *,
-    data_dir: Path | None = None,
-    log: LogFn | None = None,
-    cancel: threading.Event | None = None,
-    pause_when: Callable[[], bool] | None = None,
-) -> tuple[int, int]:
-    """后台预热一条方案的配音缓存（C1 预合成）——返回 (已备段数, 总段数)。
-
-    合成参数与导出走完全同一路径：同一 `_EnginePool`、同一 `work_dir`（调用方传
-    `context.work_dir / "tts"`，与 `_voice()` 一致）、同一段 id/文本/音色/语速——
-    `synthesize_item` 的产物路径是内容寻址的，导出时要么直接命中产物文件，要么
-    命中 `tts/cache`，真引擎一次都不调。settings 必须与导出时同源（项目覆盖 +
-    全局默认）；缓存键含统一 TTS 身份（云端 key/model/base_url 与显式 device），
-    配置漂移会进入新命名空间，不会串用旧音频。
-
-    与 `synthesize_narration_texts` 的纪律差异：
-    - 失败**只记日志不抛**——预合成的定位是「抢跑可省的时间」，任何失败都不许
-      把一个成功的规划作业反咬成失败；导出时该段照常真合成并走原有的失败上报。
-    - 取消**静默返回**不抛——作业层按返回值落「部分完成」话术，不制造 cancelled
-      噪声；方案仍可正常出片。
-    - `pause_when` 逐段让位检查（导出开跑即停）：入队时的「不与渲染抢资源」只
-      挡得住入队瞬间，导出可能在预热中途发起——本地克隆系引擎是单 worker 进程，
-      预热继续占着就会把导出关键路径逐段往后顶（CPU 档单段 2~3 分钟）。返回值
-      不区分停因，调用方按现场判「让位/取消/部分失败」。
-    - 不做时长回填与越界判定——那是导出语义（需要 source_durations），预热只
-      负责把音频备好。
-    """
-    if not plan.narration_texts:
-        return (0, 0)
-    pool = _EnginePool(
-        settings.get("tts.engine", ""),
-        models_dir,
-        log,
-        api_key=settings.get("tts.api_key", ""),
-        model=settings.get("tts.model", ""),
-        base_url=settings.get("tts.base_url", ""),
-        device=str(settings.get("tts.device") or "auto"),
-        data_dir=data_dir,
-    )
-    speed = str(settings.get("tts.speed", "") or "")
-    cache_dir = work_dir / "cache"
-    total = len(plan.narration_texts)
-    warmed = 0
-    for item in plan.narration_texts:
-        if cancel is not None and cancel.is_set():
-            break
-        if pause_when is not None and pause_when():
-            break
-        voice = pool.voice_for_item(item, settings)
-        try:
-            pool.synthesize_item(
-                item.id,
-                item.text,
-                voice,
-                speed,
-                work_dir,
-                cache_dir,
-                emo=emotion.for_item(item),
-            )
-        except Exception as exc:  # noqa: BLE001 - 预热失败只留痕：导出时会真合成并按原语义上报
-            _emit(
-                log,
-                f"预合成 {item.id} 失败（engine={pool.label}）: "
-                f"{type(exc).__name__}: {exc}——出片时将照常真合成",
-                "warn",
-            )
-            continue
-        warmed += 1
-        _emit(log, f"预合成 {item.id} 就绪 ({warmed}/{total})")
-    _evict_cache(cache_dir, _CACHE_MAX_BYTES)
-    return (warmed, total)
-
-
 def _build_tts_pools(
     base_pool: _EnginePool,
     slots: int,
@@ -580,6 +506,7 @@ def _build_tts_pools(
     log: LogFn | None,
     settings: dict[str, str],
     data_dir: Path | None,
+    profile: dict[str, Any] | None = None,
 ) -> list[_EnginePool]:
     """按槽位预建引擎池：槽位 0 复用调用方那台，其余各造一台并绑自己的 worker 槽位。
 
@@ -599,6 +526,7 @@ def _build_tts_pools(
                 device=str(settings.get("tts.device") or "auto"),
                 data_dir=data_dir,
                 worker_slot=slot,
+                profile=profile,
             )
         )
     return pools
@@ -660,6 +588,7 @@ def _voice_all_items(
     on_progress: Callable[[int, int], None] | None = None,
     on_eta: Callable[[float | None], None] | None = None,
     cancel: threading.Event | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> tuple[dict[str, tuple[str, str, float]], dict[str, Any]]:
     """把整条方案的旁白逐段合成完（按算力预算决定串行还是并行）。
 
@@ -688,6 +617,7 @@ def _voice_all_items(
         log=log,
         settings=settings,
         data_dir=data_dir,
+        profile=profile,
     )
     # 槽位总数要在首次合成**之前**告知引擎：worker 的线程预算按它平分，spawn 之后
     # 再改就晚了（torch 线程数只在进程启动阶段可设）。
@@ -742,8 +672,13 @@ def synthesize_narration_texts(
     scene_cuts: dict[str, list[float]] | None = None,
     dialogue_spans: dict[str, list[tuple[float, float]]] | None = None,
     cancel: threading.Event | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> PlanData:
     """逐段合成旁白并按 narration_id 回填时长与解说字幕。
+
+    `profile`：项目绑定的音色卡（`voice_profiles` 行）。传了它就插在「角色档之后、
+    引擎默认之前」参与取音色，并且 `id8@fp8` 进缓存键——换卡必须重合成，没绑卡
+    （None/空）时缓存键逐字节不变，历史配音照旧命中。
 
     `cancel`（稳定收尾批）：段循环头逐段检查——IndexTTS CPU 档单段 2~3 分钟，
     此前取消只在导出入口查一次、配音循环内无效，取消一个几十段的配音导出
@@ -785,6 +720,7 @@ def synthesize_narration_texts(
         base_url=settings.get("tts.base_url", ""),
         device=str(settings.get("tts.device") or "auto"),
         data_dir=data_dir,
+        profile=profile,
     )
     # 音色按引擎独立成键；兼容升级前仅存全局 tts.voice 的旧库。
     # auto 链下每段可能落在不同引擎上，段级 voice 缺省时逐引擎取键。
@@ -812,6 +748,7 @@ def synthesize_narration_texts(
         on_progress=on_progress,
         on_eta=on_eta,
         cancel=cancel,
+        profile=profile,
     )
     _evict_cache(cache_dir, _CACHE_MAX_BYTES)
 

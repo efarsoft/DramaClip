@@ -111,10 +111,19 @@ def _kokoro_with_fake(
     # 钉进程内分支：CI 无 kokoro 包时 synthesize 会分流到 venv worker 桥（那里没有
     # tts-venv 必挂「未装运行环境」）——本组测试验的是切分/拼接，不是分流
     monkeypatch.setattr(kokoro_mod, "_kokoro_importable", lambda: True)
+    _touch_voice(tmp_path, "zf_001")
     engine = KokoroEngine(tmp_path)
     engine._pipeline = pipeline
     engine._loaded = True
     return engine
+
+
+def _touch_voice(model_dir: Path, name: str) -> Path:
+    """占一个 voices/<name>.pt：0.2.8 起「找不到音色」是错不是回退，造数得真给文件。"""
+    pt = model_dir / "voices" / f"{name}.pt"
+    pt.parent.mkdir(parents=True, exist_ok=True)
+    pt.write_bytes(b"pt")
+    return pt
 
 
 def test_kokoro_long_text_is_split_and_written_as_one_wav(
@@ -281,6 +290,7 @@ def test_kokoro_worker_branch_synthesizes_via_venv(
     monkeypatch.setattr(kokoro_mod, "_kokoro_importable", lambda: False)
 
     model_dir = tmp_path / "model"
+    _touch_voice(model_dir, "zf_001")
     engine = kokoro_mod.KokoroEngine(model_dir)
     out = tmp_path / "out.wav"
     engine.synthesize("第一块。第二块足够长触发切分。" * 8, "zf_001", out)

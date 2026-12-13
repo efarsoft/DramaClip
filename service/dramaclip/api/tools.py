@@ -263,7 +263,7 @@ def tts(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if engine not in factory.supported():
         raise RpcDomainError(_ERR_BAD_PARAM, f"配音引擎「{engine or '未指定'}」未接入合成工厂")
     models_dir = context.data_dir / "models"
-    voice = _resolve_voice(context, engine, params, models_dir)
+    voice, engine = _resolve_choice(context, engine, params, models_dir)
     out_root = context.data_dir / _TOOL_ROOT / "tts"
     out_root.mkdir(parents=True, exist_ok=True)
     api_key = str(context.settings.get("tts.api_key", ""))
@@ -296,6 +296,15 @@ def _resolve_voice(
     from dramaclip.api import tts as tts_api
 
     return tts_api._resolve_voice(context, engine, params, models_dir)
+
+
+def _resolve_choice(
+    context: AppContext, engine: str, params: dict[str, Any], models_dir: Path
+) -> tuple[str, str]:
+    """(voice, 实际引擎)：与试听共用一条解析链，卡自带引擎时以卡为准。"""
+    from dramaclip.api import tts as tts_api
+
+    return tts_api._resolve_choice(context, engine, params, models_dir)
 
 
 def _synthesize(

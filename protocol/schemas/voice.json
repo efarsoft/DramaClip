@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dramaclip.dev/protocol/voice.json",
+  "title": "voice 命名空间（0.2.8 A 线：音色库）",
+  "namespace": "voice",
+  "x-models": {
+    "VoiceProfileView": {
+      "type": "object",
+      "description": "一张音色卡。kind=reference 时 payload 是 seed.wav 的相对路径（真源，内容摘要不变）；preset.* 时 payload 是音色名。usable=false 的卡可以改名、可以试听，但「用这个」不可点。",
+      "required": [
+        "id",
+        "name",
+        "engine",
+        "kind",
+        "payload",
+        "fingerprint",
+        "lang",
+        "source",
+        "qc",
+        "volatile",
+        "created_at",
+        "archived_at",
+        "usable",
+        "referenced_by",
+        "is_builtin"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "engine": { "type": "string" },
+        "kind": {
+          "type": "string",
+          "enum": ["reference", "preset.local", "preset.cloud", "designed", "cloud_live"]
+        },
+        "payload": { "type": "string" },
+        "fingerprint": {
+          "type": "string",
+          "description": "sha256(seed.wav)；preset 为空串。不可变，进缓存键"
+        },
+        "instruct": {
+          "type": "string",
+          "description": "表演指令：本版只建列不启用（合成不读、UI 不出现）"
+        },
+        "lang": { "type": "string" },
+        "derived_from": { "type": ["string", "null"] },
+        "source": {
+          "type": "string",
+          "enum": ["builtin", "auto", "upload", "cloud_seed", "designed"]
+        },
+        "qc": {
+          "type": "object",
+          "description": "质检：时长/削波/信噪/电平/分档 + usable 与 reason；single_speaker 本版为 null（没测就说没测）"
+        },
+        "sample_path": { "type": "string" },
+        "volatile": {
+          "type": "boolean",
+          "description": "true=依赖平台可用性（云端预设），换机器或供应商下线会变声"
+        },
+        "created_at": { "type": "integer" },
+        "archived_at": { "type": ["integer", "null"] },
+        "usable": { "type": "boolean" },
+        "referenced_by": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "被几个项目绑定；归档时不硬删，靠这个数说清后果"
+        },
+        "is_builtin": { "type": "boolean" }
+      }
+    },
+    "VoiceBindResult": {
+      "type": "object",
+      "description": "项目音色绑定结果。voice_profile_id 为空串=已解绑，回到旧的三级回退。",
+      "required": ["project_id", "voice_profile_id", "name"],
+      "properties": {
+        "project_id": { "type": "string" },
+        "voice_profile_id": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    },
+    "ProjectVoiceState": {
+      "type": "object",
+      "description": "项目旁白现状。inherited=true 表示没绑卡、走旧三级回退，此时 effective_voice 是实际生效的声音（不是空白）。problem 非空=解析链当场拒绝的原因，界面照抄。",
+      "required": [
+        "project_id",
+        "voice_profile_id",
+        "name",
+        "engine",
+        "inherited",
+        "usable",
+        "effective_voice",
+        "problem"
+      ],
+      "properties": {
+        "project_id": { "type": "string" },
+        "voice_profile_id": { "type": "string", "description": "空串=未绑定" },
+        "name": { "type": "string" },
+        "engine": { "type": "string" },
+        "inherited": { "type": "boolean" },
+        "usable": { "type": "boolean" },
+        "effective_voice": { "type": "string", "description": "实际会用的声音：卡名或音色名/文件路径" },
+        "problem": { "type": "string" }
+      }
+    }
+  },
+  "x-methods": [
+    {
+      "name": "voice.list",
+      "summary": "音色库列表：带能不能用、被几个项目引用、是不是内置；默认不含已归档",
+      "params": {
+        "type": "object",
+        "properties": {
+          "include_archived": { "type": "boolean", "default": false }
+        }
+      },
+      "result": {
+        "type": "array",
+        "items": { "$ref": "#/x-models/VoiceProfileView" }
+      }
+    },
+    {
+      "name": "voice.create",
+      "summary": "建音色卡：path=参考音文件（复制成 seed.wav 并算内容摘要）；payload=预设音色名（kind 必须是 preset.local / preset.cloud）",
+      "params": {
+        "type": "object",
+        "required": ["name", "engine"],
+        "properties": {
+          "name": { "type": "string" },
+          "engine": { "type": "string" },
+          "path": { "type": "string", "description": "参考音文件；与 payload 二选一" },
+          "payload": { "type": "string", "description": "预设音色名；与 path 二选一" },
+          "kind": {
+            "type": "string",
+            "enum": ["preset.local", "preset.cloud"],
+            "description": "仅 payload 形态需要"
+          },
+          "lang": { "type": "string", "default": "zh" },
+          "source": {
+            "type": "string",
+            "enum": ["builtin", "auto", "upload", "cloud_seed", "designed"]
+          }
+        }
+      },
+      "result": { "$ref": "#/x-models/VoiceProfileView" }
+    },
+    {
+      "name": "voice.update",
+      "summary": "改名 / 改语种。不许换音频——换声音必须新建 id，老项目引用的那一条不能变",
+      "params": {
+        "type": "object",
+        "required": ["profile_id"],
+        "properties": {
+          "profile_id": { "type": "string" },
+          "name": { "type": "string" },
+          "lang": { "type": "string" }
+        }
+      },
+      "result": { "$ref": "#/x-models/VoiceProfileView" }
+    },
+    {
+      "name": "voice.archive",
+      "summary": "归档（软删除）：seed/sample 保留；被项目引用时回执说清还有几个项目绑着它",
+      "params": {
+        "type": "object",
+        "required": ["profile_id"],
+        "properties": {
+          "profile_id": { "type": "string" }
+        }
+      },
+      "result": { "$ref": "#/x-models/VoiceProfileView" }
+    },
+    {
+      "name": "voice.extract_from_project",
+      "summary": "从本剧已分析的集里挑一段主角台词，洗出参考音并建一张 reference 卡（只建卡，不绑定、不改全局设置）",
+      "params": {
+        "type": "object",
+        "required": ["project_id"],
+        "properties": {
+          "project_id": { "type": "string" },
+          "name": { "type": "string", "description": "卡名；留空=「剧名 · 说话人」" },
+          "engine": { "type": "string", "description": "记到哪条引擎名下；留空=当前生效引擎" }
+        }
+      },
+      "result": { "$ref": "#/x-models/VoiceProfileView" }
+    },
+    {
+      "name": "voice.project_state",
+      "summary": "项目旁白现状：绑了哪张卡；没绑时报出「跟随全局」实际生效的声音，以及解析链拒绝的原因",
+      "params": {
+        "type": "object",
+        "required": ["project_id"],
+        "properties": {
+          "project_id": { "type": "string" }
+        }
+      },
+      "result": { "$ref": "#/x-models/ProjectVoiceState" }
+    }
+  ]
+}

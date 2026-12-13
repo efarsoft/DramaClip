@@ -150,6 +150,8 @@ export const layout = {
   overlay: { width: 720 },
   /** 区块级阅读宽度（§2.5 已更正做法）：只管承载完整句子的文本块，页级仍铺满。 */
   readable: { width: 880 },
+  /** 主从两栏的左栏（提示词页）：只放标题、状态点与字数，再宽就是白扔右栏。 */
+  masterList: { width: 272, gutter: 28 },
   fullbleed: { paddingBlock: tokens.spaceXl, gap: tokens.spaceXl },
   /** 中密度对冲：字号升档后卡内留白从 16 收到 12，气靠行高给。 */
   card: { padding: tokens.spaceMd },

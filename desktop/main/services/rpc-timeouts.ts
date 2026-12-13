@@ -20,6 +20,10 @@ const METHOD_TIMEOUT_MS: Readonly<Record<string, number>> = {
   // 扫集：逐集 ffprobe（实测 10 集空闲 4.6s，满负载出片时数倍）+ 限预算封面
   'project.scan_episodes': LONG,
   'project.get': 60_000,
+  // 首屏聚合读四本账（逐集读分析行）：10 集以内毫秒级，几十集要给余量
+  'project.overview': 60_000,
+  // 梗概要真调一次 LLM（同叙事链路的往返预算）
+  'project.overview_narrative': LONG,
   'project.duplicate': 60_000,
   // 补封面：服务端自带 8s 预算，但整库轮次与排队仍可能超 30s
   'project.ensure_covers': 60_000,
@@ -29,6 +33,19 @@ const METHOD_TIMEOUT_MS: Readonly<Record<string, number>> = {
   'analysis.episodes': 60_000,
   'analysis.episode_detail': 60_000,
   'analysis.export_transcripts': LONG,
+  // 角色名归一：三条都要扫全剧 asr_segments（句数级遍历），不是单条查询
+  'analysis.speaker_alias_table': 60_000,
+  'analysis.speaker_rename_preview': 60_000,
+  'analysis.speaker_rename_apply': 60_000,
+  // 音色库：建卡要复制 seed 并跑一遍参考音质检（解码 + 分帧），不是纯写一行
+  'voice.list': 30_000,
+  'voice.create': 120_000,
+  'voice.update': 30_000,
+  'voice.archive': 30_000,
+  // 提取要跑一遍 MDX 人声分离（长剧 3~8 分钟），超时给足；失败由服务端原话带回。
+  'voice.extract_from_project': 900_000,
+  'voice.project_state': 30_000,
+  'project.set_voice': 30_000,
   'analysis.start': 60_000,
   // 规划/推荐/标题/发布包：一次要跑多条 LLM 往返
   'narration.plan_variants': 300_000,

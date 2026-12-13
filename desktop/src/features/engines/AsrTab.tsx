@@ -54,6 +54,14 @@ const PARAMS: readonly { key: string; label: string; options: DefaultOptionType[
       { label: '关闭', value: 'false' },
     ],
   },
+  {
+    key: 'asr.separate_vocals',
+    label: '人声分离后再转写',
+    options: [
+      { label: '关闭（默认）', value: '0' },
+      { label: '开启（BGM 重的剧）', value: '1' },
+    ],
+  },
 ];
 
 const CLOUD_NOTE =
@@ -127,7 +135,7 @@ export function AsrTab({
           }
           actions={<CloudTestButton config={activeCloud} domain="asr_cloud" />}
           props={[
-            ...paramProps(settings, onSave, ['asr.language', 'asr.diarization'], null),
+            ...paramProps(settings, onSave, ['asr.language', 'asr.diarization', 'asr.separate_vocals'], null),
             { label: '接口地址', value: activeCloud.base_url === '' ? '服务商标准端点' : activeCloud.base_url },
             { label: '密钥', value: activeCloud.api_key_masked },
             { label: '生效时机', value: '保存后下次分析' },
@@ -242,13 +250,14 @@ function ActiveCard({
       ...paramProps(
         settings,
         onSave,
-        ['asr.device', 'asr.language', 'asr.diarization'],
+        ['asr.device', 'asr.language', 'asr.diarization', 'asr.separate_vocals'],
         deviceSelectProps({ engine: active?.engine ?? '', saved: settings['asr.device'] ?? 'auto', machine }),
       ),
       { label: '磁盘实占', value: active === undefined ? '—' : active.size_bytes === undefined || active.size_bytes === null ? '统计中…' : formatBytes(active.size_bytes) },
       { label: '生效时机', value: '保存后下次分析' },
     ],
-    footnote: '「自动」＝能力与运行时都通过才用 GPU，失败会回退并在任务回执里写明原因；「CUDA」是承诺，失败即报错不静默换 CPU。',
+    footnote: '「自动」＝能力与运行时都通过才用 GPU，失败会回退并在任务回执里写明原因；「CUDA」是承诺，失败即报错不静默换 CPU。'
+      + '「人声分离后再转写」会先剥掉 BGM 再识别，BGM 压得重的剧错字更少；代价是每集多花一道分离时间（CPU 约为音频时长的 2 倍，GPU 快得多），失败会自动回退原音轨并在回执里写明原因。',
   };
   return <ActiveEngineCard {...card} />;
 }

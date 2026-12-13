@@ -8,6 +8,7 @@ crop_dialogue_lines 是纯函数（单元钉裁剪/归属/降级规则，和「�
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from pathlib import Path
@@ -32,6 +33,16 @@ from dramaclip.transport.notify import Notifier
 from tests.tts_stub import write_audio
 
 # --- crop_dialogue_lines 纯函数规则 -------------------------------------------
+
+
+# 字幕滤镜是滤镜串里以 `,ass=` 开头的一段。裸子串 `"ass="` 会假绿：旁白人声链的
+# `highpass=f=70` 里就含这四个字符（0.2.8 E3 加链后这条断言红过一次）。
+_ASS_FILTER = re.compile(r"(?:^|[,;\[])ass=")
+
+
+def _burns_ass(command: str) -> bool:
+    """这条切割命令是否真的挂上了 ASS 字幕滤镜（不认 `highpass=` 里的巧合字符）。"""
+    return _ASS_FILTER.search(command) is not None
 
 
 def _word(start: float, end: float, text: str) -> dict[str, Any]:
@@ -312,7 +323,7 @@ def test_render_burns_asr_dialogue_with_relative_timeline(
     context, export_id, plan_row, plan_data = _seed(memory_db, tmp_path, items)
     calls = _render(monkeypatch, context, export_id, plan_row, plan_data)
     joined = " ".join(calls[0])
-    assert "ass=" in joined, f"原声段切割命令没带字幕滤镜：{joined}"
+    assert _burns_ass(joined), f"原声段切割命令没带字幕滤镜：{joined}"
     ass = _ass_file(context, export_id).read_text(encoding="utf-8")
     assert "Dialogue: 0,0:00:02.00,0:00:04.00" in ass, f"时间轴不是段内相对：{ass}"
     assert "今天天气不错" in ass
@@ -325,7 +336,7 @@ def test_render_skips_dialogue_when_window_is_silent(
     items = [{"start": 0.0, "end": 5.0, "text": "窗口外", "words": [_word(0.0, 5.0, "窗口外")]}]
     context, export_id, plan_row, plan_data = _seed(memory_db, tmp_path, items)
     calls = _render(monkeypatch, context, export_id, plan_row, plan_data)
-    assert "ass=" not in " ".join(calls[0])
+    assert not _burns_ass(" ".join(calls[0]))
     assert not _ass_file(context, export_id).exists()
 
 
@@ -352,7 +363,7 @@ def test_render_survives_missing_or_empty_asr(
     """无分析记录 / 空 asr_segments：不 raise，原声段照旧无字幕。"""
     context, export_id, plan_row, plan_data = _seed(memory_db, tmp_path, asr_items)
     calls = _render(monkeypatch, context, export_id, plan_row, plan_data)
-    assert "ass=" not in " ".join(calls[0])
+    assert not _burns_ass(" ".join(calls[0]))
     row = exports_repo.get(memory_db, export_id)
     assert row is not None and row["status"] == exports_repo.STATUS_COMPLETED
 
@@ -373,7 +384,7 @@ def test_raw_clip_mode_gets_no_dialogue_subtitles(
         memory_db, tmp_path, items, mode="raw_clip"
     )
     calls = _render(monkeypatch, context, export_id, plan_row, plan_data)
-    assert "ass=" not in " ".join(calls[0])
+    assert not _burns_ass(" ".join(calls[0]))
 
 
 def test_render_logs_dialogue_clock_audit(
@@ -464,12 +475,12 @@ def test_burn_switch_off_skips_narration_but_keeps_provider(
 
     # 默认开：旁白段带 ass=（烧录生成的台词）
     on_calls = _run("1")
-    assert any("ass=" in call for call in on_calls), "默认必须烧字幕（现状零变化）"
+    assert any(_burns_ass(call) for call in on_calls), "默认必须烧字幕（现状零变化）"
     # 关：旁白段不带 ass=；原声段的 provider 字幕照常烧（ass= 仍在）
     off_calls = _run("0")
     assert len(off_calls) == 2, f"双段两刀：{len(off_calls)}"
     narration_call = off_calls[0]
     provider_call = off_calls[1]
-    assert "ass=" not in narration_call, "烧录关：旁白段不得带字幕"
+    assert not _burns_ass(narration_call), "烧录关：旁白段不得带字幕"
     assert "原声窗台词" not in narration_call
-    assert "ass=" in provider_call, "原声窗的原片台词字幕不归开关管，照常烧"
+    assert _burns_ass(provider_call), "原声窗的原片台词字幕不归开关管，照常烧"

@@ -22,6 +22,10 @@
             "type": "string",
             "maxLength": 60,
             "description": "缺省为服务端固定试听短句（PREVIEW_TEXT）；上限 60 字——长文是出片不是试听"
+          },
+          "profile_id": {
+            "type": "string",
+            "description": "音色卡 id（0.2.8 音色库）：给了就按这张卡出声，卡自带引擎时以卡为准；卡与引擎/语种不符直接报错（-32323/-32324），卡不存在 -32325"
           }
         }
       },
@@ -40,6 +44,10 @@
           "engine": { "type": "string" },
           "voice": { "type": "string" },
           "text": { "type": "string" },
+          "voice_profile_id": {
+            "type": "string",
+            "description": "实际生效的音色卡 id；空串=这次没按卡出声（旧回退链）"
+          },
           "compute": {
             "type": ["object", "null"],
             "description": "本次合成实际使用的算力（缓存命中带「缓存命中」原因）；null = 未记录",
