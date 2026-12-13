@@ -53,13 +53,15 @@ WRITE_OR_HEAVY = frozenset(
         "analysis.speaker_rename_preview",
         "analysis.speaker_rename_apply",
         # 音色库（0.2.8 A 线）：create 要复制 seed 并递归算 sha256、跑参考音质检；
+        # import 还要多走一遍查重与说话人数探测（ASR 一次几秒），比 create 更重；
         # archive 会写行 + 发一条「还有 N 个项目绑着」的通知。
         "voice.list",
         "voice.create",
+        "voice.import",
         "voice.update",
         "voice.archive",
-    "voice.extract_from_project",
-    "voice.project_state",
+        "voice.extract_from_project",
+        "voice.project_state",
         "project.set_voice",
         "analysis.start",
         "analysis.cancel",

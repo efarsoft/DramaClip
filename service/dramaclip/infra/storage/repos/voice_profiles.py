@@ -106,6 +106,23 @@ def get(conn: sqlite3.Connection, profile_id: str) -> dict[str, Any] | None:
     return None if row is None else _decoded(dict(zip(_COLUMNS, row, strict=True)))
 
 
+def find_by_fingerprint(conn: sqlite3.Connection, fingerprint: str) -> dict[str, Any] | None:
+    """按内容摘要找已有卡（导入查重用）。空摘要不参与——空摘要=「没算成」，
+    拿它当键会把所有读不动的文件判成「同一段声音」。
+
+    已归档的不算：用户归档过的那张卡不该因为重新导入一段同样的音就「自己回来了」；
+    归档行留着 seed，重新导入会建新卡（内容摘要相同也没关系，两张卡能各自被引用）。
+    """
+    if not fingerprint:
+        return None
+    row = conn.execute(
+        f"SELECT {', '.join(_COLUMNS)} FROM voice_profiles"
+        " WHERE fingerprint = ? AND archived_at IS NULL ORDER BY created_at DESC LIMIT 1",
+        (fingerprint,),
+    ).fetchone()
+    return None if row is None else _decoded(dict(zip(_COLUMNS, row, strict=True)))
+
+
 def list_all(
     conn: sqlite3.Connection, *, include_archived: bool = False
 ) -> list[dict[str, Any]]:

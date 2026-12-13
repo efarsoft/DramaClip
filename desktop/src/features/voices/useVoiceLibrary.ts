@@ -100,8 +100,14 @@ export function useVoiceLibrary(): VoiceLibrary {
       const path = await pickAudioFile();
       if (path === '') return; // 用户取消，不当作失败
       await mutate('import', async () => {
-        await voiceApi.create({ name: nameFromPath(path), engine, path });
-        return '参考音导进来了，试听一下再设旁白';
+        // 走 voice.import 而不是 voice.create：同内容复用、同名加后缀、超限当场拒，
+        // 这三件都只有服务端知道（它才有库和内容摘要）。回执原话照抄，不在这里另编一句。
+        const result = await voiceApi.importReference({
+          path,
+          engine,
+          name: nameFromPath(path),
+        });
+        return result.message;
       });
     },
     [mutate],

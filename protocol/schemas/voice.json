@@ -49,7 +49,7 @@
         },
         "qc": {
           "type": "object",
-          "description": "质检：时长/削波/信噪/电平/分档 + usable 与 reason；single_speaker 本版为 null（没测就说没测）"
+          "description": "质检：时长/削波/信噪/电平/分档 + usable 与 reason；single_speaker 是「这段里有几个人」的判定，量不到（云端 ASR / 未装分离模型）时为 null——没测就说没测"
         },
         "sample_path": { "type": "string" },
         "volatile": {
@@ -65,6 +65,22 @@
           "description": "被几个项目绑定；归档时不硬删，靠这个数说清后果"
         },
         "is_builtin": { "type": "boolean" }
+      }
+    },
+    "VoiceImportResult": {
+      "type": "object",
+      "description": "导入结果。reused=true 表示库里已有同一段声音（内容摘要相同），此时 profile 是那条老卡、没有新建；message 是给用户看的一句话，前端照抄。",
+      "required": ["profile", "reused", "message"],
+      "properties": {
+        "profile": { "$ref": "#/x-models/VoiceProfileView" },
+        "reused": {
+          "type": "boolean",
+          "description": "true=同内容摘要复用老卡（导入没有产生新卡）"
+        },
+        "message": {
+          "type": "string",
+          "description": "一句话回执：已导入 / 已在库里 / 质检没过及原因"
+        }
       }
     },
     "VoiceBindResult": {
@@ -141,6 +157,21 @@
         }
       },
       "result": { "$ref": "#/x-models/VoiceProfileView" }
+    },
+    {
+      "name": "voice.import",
+      "summary": "导入一段现成人声：同内容复用老卡（reused=true）；同名不同内容加「（导入）」后缀新建；超 8MB 或读不出音频直接拒绝；质检不过也建卡但 usable=false",
+      "params": {
+        "type": "object",
+        "required": ["path", "engine"],
+        "properties": {
+          "path": { "type": "string", "description": "参考音文件（wav/mp3/flac 等 ffmpeg 读得动的）" },
+          "engine": { "type": "string", "description": "记到哪条引擎名下" },
+          "name": { "type": "string", "description": "卡名；留空取文件名" },
+          "lang": { "type": "string", "default": "zh" }
+        }
+      },
+      "result": { "$ref": "#/x-models/VoiceImportResult" }
     },
     {
       "name": "voice.update",

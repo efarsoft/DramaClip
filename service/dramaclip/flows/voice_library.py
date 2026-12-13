@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -44,6 +45,12 @@ _QC_MAX_CLIP = 0.005
 _QC_MIN_SNR = 12.0
 _QC_MIN_RMS = -45.0
 
+#: 导入上限（方案 §4.3）：单文件 ≤ 8MB，超了直接报错不截断——截断一段人声
+#: 等于把「参考音」剪掉一截还不知道，克隆出来的声音会跟用户听到的不一样。
+MAX_IMPORT_BYTES = 8 * 1024 * 1024
+#: 同名但内容不同的导入卡后缀（方案 §4.3）：绝不覆盖本地音色，只标来路。
+IMPORT_SUFFIX = "（导入）"
+
 
 def voices_dir(data_dir: Path) -> Path:
     return Path(data_dir) / VOICES_SUBDIR
@@ -69,11 +76,12 @@ def fingerprint_of(path: Path) -> str:
     return digest.hexdigest()
 
 
-def qc_of(path: Path) -> dict[str, Any]:
+def qc_of(path: Path, *, speakers: int | None = None) -> dict[str, Any]:
     """参考音质检结论（沿用 `reference_qc` 的指标口径，不发明第二套）。
 
-    `single_speaker` 本版不起 CAM++：写 `null` 而不是写 `true`——没测就说没测，
-    等导入 QC 那一步接上说话人数检测再填。`usable` 只按已量到的项判。
+    `speakers` 是「这段里有几个人在说话」，由 `measure_speakers` 量：量到多人
+    就判不过（克隆会得到一把混着两个人的嗓子），量不到就写 `None`——没测就说
+    没测，不许写 `True` 冒充单人。`usable` 只按已量到的项判。
     """
     quality = reference_qc.inspect_reference(Path(path))
     metrics = dict(quality.metrics)
@@ -92,6 +100,8 @@ def qc_of(path: Path) -> dict[str, Any]:
         reasons.append("底噪太大，可以先点「清洗参考音」")
     if rms <= _QC_MIN_RMS:
         reasons.append("这段几乎是静音")
+    if speakers is not None and speakers > 1:
+        reasons.append(f"像是有 {speakers} 个人在说话，请剪出一个人")
     if quality.grade == "poor" and not reasons:
         reasons.extend(quality.reasons[:2] or ["参考音质量差"])
     return {
@@ -100,10 +110,38 @@ def qc_of(path: Path) -> dict[str, Any]:
         "rms_dbfs": round(rms, 1),
         "clip_ratio": round(clip, 4),
         "grade": quality.grade,
-        "single_speaker": None,
+        "single_speaker": None if speakers is None else speakers == 1,
         "usable": not reasons,
         "reason": "；".join(reasons),
     }
+
+
+def measure_speakers(context: AppContext, path: Path) -> int | None:
+    """这段参考音里有几个人在说话；量不到返回 `None`（没测就说没测）。
+
+    用分析链路**同一个** ASR 引擎的说话人标签（Paraformer 那条 CAM++ 通道），
+    不再单独引一个声纹模型：同一段音频被两套模型各判一次，吵起来没人说得清谁对，
+    而且多一份权重就多一份「用户没下载就判不了」的失败面。
+
+    云端 ASR、没装分离模型、音频读不出、转写抛错：一律 `None`。这不是失败——
+    导入照常建卡，只是 QC 里写「未测」，界面据此不显示单人/多人结论。
+    """
+    runtime = getattr(context, "analysis_runtime", None)
+    if runtime is None:
+        return None
+    try:
+        transcriber = runtime.transcriber()
+        segments = transcriber.transcribe(Path(path), "zh")
+    except Exception as exc:  # noqa: BLE001 - 量不出说话人数不该让导入失败
+        context.notifier.log(
+            "info",
+            f"说话人数未测（{type(exc).__name__}: {str(exc)[:120]}）："
+            "这张卡只按时长/削波/信噪/电平判质检",
+        )
+        return None
+    labels = {str(getattr(segment, "speaker", "") or "") for segment in segments}
+    labels.discard("")
+    return len(labels) if labels else None
 
 
 def create_reference(
@@ -115,6 +153,7 @@ def create_reference(
     source: str = "upload",
     lang: str = "zh",
     profile_id: str | None = None,
+    speakers: int | None = None,
 ) -> dict[str, Any]:
     """从一份音频建 `reference` 卡：复制成 seed.wav → 算内容摘要 → 质检 → 建行。
 
@@ -129,7 +168,7 @@ def create_reference(
     target = seed_path(context.data_dir, pid)
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, target)
-    qc = qc_of(target)
+    qc = qc_of(target, speakers=speakers)
     row = profiles_repo.create(
         context.conn,
         name=name.strip() or src.stem,
@@ -145,6 +184,90 @@ def create_reference(
     verdict = "质检通过" if qc["usable"] else f"质检没过：{qc['reason']}"
     context.notifier.log("info", f"已建音色「{row['name']}」（{qc['duration_s']}s，{verdict}）")
     return row
+
+
+def _unique_name(context: AppContext, name: str) -> str:
+    """同名卡已存在时加「（导入）」后缀；后缀也撞了就递增编号。
+
+    只在**内容不同**时走到这里（同内容在上一步已经复用老卡了）——所以后缀表达的
+    是「这是另一段声音，只是名字撞了」，而不是「这是第二份一模一样的」。
+    """
+    taken = {str(row["name"]) for row in profiles_repo.list_all(context.conn)}
+    if name not in taken:
+        return name
+    candidate = f"{name}{IMPORT_SUFFIX}"
+    suffix = 2
+    while candidate in taken:
+        candidate = f"{name}{IMPORT_SUFFIX}{suffix}"
+        suffix += 1
+    return candidate
+
+
+def import_reference(
+    context: AppContext,
+    *,
+    name: str,
+    source_file: Path,
+    engine: str,
+    lang: str = "zh",
+    speaker_probe: Callable[[Path], int | None] | None = None,
+) -> dict[str, Any]:
+    """导入一段现成人声（A-M3）：查重 → 建卡 → 质检（含说话人数）。
+
+    三条口径照方案 §4.3，一条都不许省：
+
+    1. **同内容复用**：内容摘要相同的卡已在库里 → 返回那一条，`reused=true`，
+       不建第二张。同一个人把同一段录音导两次，库里不该出现两张卡各自被项目引用。
+    2. **同名不覆盖**：内容不同但名字撞了 → 新 id + 「（导入）」后缀。老卡可能
+       正被某个项目引用着，覆盖它等于让那部剧悄悄换了嗓子。
+    3. **硬限与软限分开**：>8MB 或读不出音频 → 直接报错（RPC 翻 -32326）；
+       时长/削波/信噪/静音/多人不过 → **卡照建**，但 `usable=false` 并写明原因
+       ——用户要能看到「这段为什么不能用」，而不是被一句「导入失败」挡在门外。
+    """
+    src = Path(source_file)
+    if not src.is_file():
+        raise ValueError(f"找不到参考音频: {src}")
+    size = src.stat().st_size
+    if size > MAX_IMPORT_BYTES:
+        raise ValueError(
+            f"文件 {size / 1024 / 1024:.1f}MB 超过 8MB 上限：剪出 3–20 秒的一段再导入"
+        )
+    digest = fingerprint_of(src)
+    existing = profiles_repo.find_by_fingerprint(context.conn, digest)
+    if existing is not None:
+        context.notifier.log("info", f"这段声音已在库里（「{existing['name']}」），没有重复建卡")
+        return {
+            "profile": describe(context, existing),
+            "reused": True,
+            "message": f"这段声音已经在库里（「{existing['name']}」），没有重复建卡",
+        }
+    probe = speaker_probe or (lambda path: measure_speakers(context, path))
+    try:
+        speakers = probe(src)
+    except Exception as exc:  # noqa: BLE001 - 探针坏了按「未测」处理，不挡导入
+        context.notifier.log("info", f"说话人数未测（{type(exc).__name__}）：按时长/削波/信噪判")
+        speakers = None
+    final_name = _unique_name(context, name.strip() or src.stem)
+    row = create_reference(
+        context,
+        name=final_name,
+        source_file=src,
+        engine=engine,
+        source="upload",
+        lang=lang,
+        speakers=speakers,
+    )
+    qc = dict(row["qc"])
+    verdict = (
+        "质检通过"
+        if qc["usable"]
+        else f"质检没过：{qc['reason']}（可以改名或重传，但这条不能设为旁白）"
+    )
+    return {
+        "profile": describe(context, row),
+        "reused": False,
+        "message": f"已导入「{final_name}」（{qc['duration_s']}s，{verdict}）",
+    }
 
 
 def describe(context: AppContext, profile: dict[str, Any]) -> dict[str, Any]:

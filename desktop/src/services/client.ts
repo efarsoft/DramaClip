@@ -14,7 +14,7 @@ import type {
   PublishData, PublishReport, SetCtaResult, StorageInfo, MigrationResult,
   OverviewNarrative, ProjectOverview,
   SpeakerAliasTableResult, SpeakerRenameApplied, SpeakerRenamePreview,
-  VoiceBindResult, VoicePresetKind, VoiceProfileView, VoiceSource,
+  VoiceBindResult, VoiceImportResult, VoiceProfileView,
   ProjectVoiceState,
   StoryBibleResult } from '@dramaclip/protocol';
 
@@ -166,16 +166,18 @@ export const voiceApi = {
   /** 音色库列表：usable / referenced_by 由服务端算，前端不再自己判「能不能用」。 */
   list: (includeArchived = false): Promise<VoiceProfileView[]> =>
     rpc<VoiceProfileView[]>('voice.list', { include_archived: includeArchived }),
-  /** 建卡：path=参考音文件；payload=预设音色名（kind 必须给 preset.local/preset.cloud）。 */
-  create: (params: {
-    name: string;
+  /** 导入参考音：同内容复用老卡（reused=true）、同名不同内容加「（导入）」后缀、超 8MB 当场拒。
+   *
+   *  **这是界面唯一的「加嗓子」入口**：`voice.create` 没有内容摘要查重、也没有 8MB
+   *  上限，直接调它会让同一段录音在库里长出两张卡（H2 门禁 1 的账：写动作必须有真
+   *  调用方，反之没有调用方的写动作不该留在客户端）。预设卡的建卡留给 A-M4 内置卡再接。
+   */
+  importReference: (params: {
+    path: string;
     engine: string;
-    path?: string;
-    payload?: string;
-    kind?: VoicePresetKind;
+    name?: string;
     lang?: string;
-    source?: VoiceSource;
-  }): Promise<VoiceProfileView> => rpc<VoiceProfileView>('voice.create', { ...params }),
+  }): Promise<VoiceImportResult> => rpc<VoiceImportResult>('voice.import', { ...params }),
   /** 改名 / 改语种。换声音必须新建 id——这里明确不接音频参数。 */
   update: (profileId: string, patch: { name?: string; lang?: string }): Promise<VoiceProfileView> =>
     rpc<VoiceProfileView>('voice.update', { profile_id: profileId, ...patch }),

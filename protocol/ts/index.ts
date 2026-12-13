@@ -488,6 +488,13 @@ export interface VoiceProfileView {
   readonly is_builtin: boolean;
 }
 
+/** voice.import：reused=true 表示库里已有同一段声音（内容摘要相同），profile 是那条老卡。 */
+export interface VoiceImportResult {
+  readonly profile: VoiceProfileView;
+  readonly reused: boolean;
+  readonly message: string;
+}
+
 /** project.set_voice：空串=已解绑，回到旧的三级回退。 */
 export interface VoiceBindResult {
   readonly project_id: string;
@@ -1536,6 +1543,7 @@ export const METHOD_NAMES = [
   'tts.auto_voice',
   'voice.list',
   'voice.create',
+  'voice.import',
   'voice.update',
   'voice.archive',
   'voice.extract_from_project',

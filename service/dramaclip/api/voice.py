@@ -36,6 +36,7 @@ def register(router: Router, context: AppContext) -> None:
         ),
     )
     router.register("voice.create", lambda params: create(context, params))
+    router.register("voice.import", lambda params: import_reference(context, params))
     router.register("voice.update", lambda params: update(context, params))
     router.register("voice.archive", lambda params: archive(context, params))
     router.register(
@@ -98,6 +99,32 @@ def create(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     except ValueError as exc:
         raise RpcDomainError(_ERR_VOICE_INVALID, str(exc)) from exc
     return voice_library.describe(context, row)
+
+
+def import_reference(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """`voice.import`：导入一段现成人声 → 查重 → 建卡 → 质检（A-M3）。
+
+    与 `voice.create` 的分工：create 是「我就要建一张卡」（重名也照建，返回卡）；
+    import 是「把这把嗓子加进库」（同内容复用、同名加后缀、>8MB 直接拒）。
+    合并成一条会让「新建」和「导入」两种意图互相污染判据。
+    """
+    name = str(params.get("name") or "").strip()
+    engine = str(params.get("engine") or "").strip()
+    path = str(params.get("path") or "").strip()
+    if not engine:
+        raise RpcDomainError(_ERR_VOICE_INVALID, "engine 必填：音色卡要记在一条引擎名下")
+    if not path:
+        raise RpcDomainError(_ERR_VOICE_INVALID, "path 必填：要导入哪个音频文件")
+    try:
+        return voice_library.import_reference(
+            context,
+            name=name,
+            source_file=Path(path),
+            engine=engine,
+            lang=str(params.get("lang") or "zh").strip() or "zh",
+        )
+    except ValueError as exc:
+        raise RpcDomainError(_ERR_VOICE_INVALID, str(exc)) from exc
 
 
 def update(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:

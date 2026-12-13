@@ -40,6 +40,8 @@ const METHOD_TIMEOUT_MS: Readonly<Record<string, number>> = {
   // 音色库：建卡要复制 seed 并跑一遍参考音质检（解码 + 分帧），不是纯写一行
   'voice.list': 30_000,
   'voice.create': 120_000,
+  // 导入除了解码质检，还要跑一遍 ASR 数说话人数（Paraformer + CAM++ 首次要加载模型）
+  'voice.import': 300_000,
   'voice.update': 30_000,
   'voice.archive': 30_000,
   // 提取要跑一遍 MDX 人声分离（长剧 3~8 分钟），超时给足；失败由服务端原话带回。
