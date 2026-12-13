@@ -7,23 +7,10 @@ import { DeleteOutlined, EditOutlined, SoundOutlined } from '@ant-design/icons';
 import { Button, Popconfirm, Tooltip } from 'antd';
 import type { ReactElement } from 'react';
 import type { VoiceProfileView } from '@dramaclip/protocol';
+import { StatusChip } from '../../components/StatusChip';
 import { tokens } from '../../styles/theme';
 import { badgeOf, metaLine, setVoiceBlocked } from './voiceLibrary';
 import { RenameModal } from './RenameModal';
-
-const TONE_COLOR: Record<string, string> = {
-  success: tokens.colorSuccess,
-  info: tokens.colorInfo,
-  warning: tokens.colorWarning,
-  error: tokens.colorError,
-};
-
-const TONE_SOFT: Record<string, string> = {
-  success: tokens.successSoft,
-  info: tokens.accentSoft,
-  warning: tokens.warningSoft,
-  error: tokens.errorSoft,
-};
 
 const NOTE = { fontSize: tokens.text.badge.size, color: tokens.textTertiary } as const;
 
@@ -87,19 +74,9 @@ export function VoiceCard({
         </Tooltip>
       )}
       <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
-        <Tooltip title={badge.why}>
-          <span
-            style={{
-              fontSize: tokens.text.badge.size,
-              color: TONE_COLOR[badge.tone],
-              background: TONE_SOFT[badge.tone],
-              padding: `${tokens.spaceXs} ${tokens.spaceSm}`,
-              borderRadius: tokens.radiusChip,
-            }}
-          >
-            {badge.label}
-          </span>
-        </Tooltip>
+        <StatusChip tone={badge.tone} hint={badge.why}>
+          {badge.label}
+        </StatusChip>
         <span style={{ flex: 1 }} />
         <Button
           size="small"

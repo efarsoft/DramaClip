@@ -9,6 +9,7 @@ import { PlayCircleOutlined } from '@ant-design/icons';
 import type { WorkItem } from '@dramaclip/protocol';
 import { modeLabel } from '../../components/modeMeta';
 import { CardActionButton } from '../../components/CardActionButton';
+import { StatusChip } from '../../components/StatusChip';
 import { mediaUrl } from '../../services/client';
 import { layout, tokens } from '../../styles/theme';
 import {
@@ -235,32 +236,28 @@ function posterChipBase(): CSSProperties {
   };
 }
 
-/** 单项自检徽章：三态三种视觉，tooltip 里是度量原文（不截断）。 */
+/** 单项自检徽章：三态三种视觉，tooltip 里是度量原文（不截断）。
+ *  视觉一律走 `StatusChip`（G2）：绿勾实底 / 越界软底红 / 未测空心灰，别在这里再写一套色。 */
 export function SelfCheckChip({ badge }: { badge: SelfCheckBadge }): ReactElement {
+  if (badge.tone === 'ok') {
+    return (
+      <StatusChip tone="success" variant="solid" hint={badge.detail}>
+        {badge.text}
+      </StatusChip>
+    );
+  }
+  if (badge.tone === 'fail') {
+    return (
+      <StatusChip tone="error" hint={badge.detail}>
+        {badge.text}
+      </StatusChip>
+    );
+  }
   return (
-    <Tooltip title={badge.detail}>
-      <span style={chipStyle(badge.tone)}>{badge.text}</span>
-    </Tooltip>
+    <StatusChip tone="none" variant="outline" hint={badge.detail}>
+      {badge.text}
+    </StatusChip>
   );
-}
-
-function chipStyle(tone: SelfCheckBadge['tone']): CSSProperties {
-  const base: CSSProperties = {
-    fontSize: tokens.text.badge.size,
-    lineHeight: tokens.text.badge.leading,
-    padding: `${String(layout.posterChip.paddingBlock)}px ${String(layout.posterChip.paddingInline)}px`,
-    borderRadius: tokens.radiusChip,
-    display: 'inline-flex',
-    alignItems: 'center',
-  };
-  if (tone === 'ok') {
-    return { ...base, background: tokens.colorSuccess, color: tokens.bgSidebar };
-  }
-  if (tone === 'fail') {
-    return { ...base, background: tokens.errorSoft, color: tokens.colorError, border: `1px solid ${tokens.colorError}` };
-  }
-  // — 灰描边空心：与实底绿勾明确区分（意见08）
-  return { ...base, background: 'transparent', color: tokens.textTertiary, border: `1px solid ${tokens.borderSecondary}` };
 }
 
 function CardActionRow({ work, actions }: { work: WorkItem; actions: WorkCardActions }): ReactElement {
