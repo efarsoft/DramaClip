@@ -5,6 +5,7 @@ import type { VoiceProfileView } from '@dramaclip/protocol';
 import {
   badgeOf,
   engineLabel,
+  kindLabel,
   metaLine,
   setVoiceBlocked,
   sortCards,
@@ -29,6 +30,7 @@ function card(extra: Partial<VoiceProfileView> = {}): VoiceProfileView {
     usable: true,
     referenced_by: 0,
     is_builtin: false,
+    origin_note: '',
     ...extra,
   };
 }
@@ -65,12 +67,21 @@ describe('badgeOf · 四档状态', () => {
 });
 
 describe('metaLine · 来源行', () => {
-  it('来源·引擎·时长三件事，时长一位小数', () => {
-    expect(metaLine(card())).toBe('本剧提取 · IndexTTS2 · 12.4s');
+  it('来源·形态·引擎·时长四件事，时长一位小数', () => {
+    expect(metaLine(card())).toBe('本剧提取 · 克隆 · IndexTTS2 · 12.4s');
   });
 
   it('拿不到时长就省掉这一段，不写 0.0s', () => {
-    expect(metaLine(card({ qc: {} }))).toBe('本剧提取 · IndexTTS2');
+    expect(metaLine(card({ qc: {} }))).toBe('本剧提取 · 克隆 · IndexTTS2');
+  });
+
+  it('内置直用卡：来源与形态一起说清「这是模型自带的声音」', () => {
+    const builtin = card({ source: 'builtin', kind: 'preset.local', engine: 'kokoro' });
+    expect(metaLine(builtin)).toBe('内置 · 直用 · Kokoro · 12.4s');
+  });
+
+  it('云端预设的形态自己就带着代价：直用·云端', () => {
+    expect(kindLabel('preset.cloud')).toBe('直用·云端');
   });
 
   it('没登记过的引擎照原名显示，不猜也不留空', () => {

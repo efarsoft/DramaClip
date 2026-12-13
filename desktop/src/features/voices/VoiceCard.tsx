@@ -79,6 +79,13 @@ export function VoiceCard({
         onOpenRename={onOpenRename}
       />
       <span style={NOTE}>{metaLine(profile)}</span>
+      {profile.origin_note !== '' && (
+        <Tooltip title="来源与许可是内置卡的凭据：这张卡的声音来自模型自带音色，换机器不会变">
+          <span style={NOTE} data-testid={`voice-origin-${profile.id}`}>
+            {profile.origin_note}
+          </span>
+        </Tooltip>
+      )}
       <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
         <Tooltip title={badge.why}>
           <span

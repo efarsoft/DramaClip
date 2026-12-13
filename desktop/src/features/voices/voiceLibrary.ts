@@ -22,6 +22,15 @@ const SOURCE_LABEL: Record<string, string> = {
   designed: '设计音色',
 };
 
+/** 形态：直用=引擎自带音色（不出模型）、克隆=用参考音复刻、云端=供应商音色名。 */
+const KIND_LABEL: Record<string, string> = {
+  reference: '克隆',
+  'preset.local': '直用',
+  'preset.cloud': '直用·云端',
+  designed: '设计',
+  cloud_live: '云端',
+};
+
 const ENGINE_LABEL: Record<string, string> = {
   indextts2: 'IndexTTS2',
   kokoro: 'Kokoro',
@@ -57,10 +66,15 @@ export function engineLabel(engine: string): string {
   return ENGINE_LABEL[engine] ?? (engine === '' ? '未选引擎' : engine);
 }
 
-/** 「本剧提取 · IndexTTS2 · 12.4s」；时长取不到就报 12.4 这档都省掉，不写 0.0s。 */
+/** 「直用」/「克隆」：一句话说清这张卡会不会随模型走、会不会变声。 */
+export function kindLabel(kind: string): string {
+  return KIND_LABEL[kind] ?? kind;
+}
+
+/** 「内置 · 直用 · Kokoro · 5.0s」；时长取不到就省掉它，不写 0.0s。 */
 export function metaLine(profile: VoiceProfileView): string {
   const seconds = durationOf(profile);
-  const parts = [sourceLabel(profile), engineLabel(profile.engine)];
+  const parts = [sourceLabel(profile), kindLabel(profile.kind), engineLabel(profile.engine)];
   if (seconds !== null) parts.push(`${seconds.toFixed(1)}s`);
   return parts.join(' · ');
 }

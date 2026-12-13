@@ -155,6 +155,21 @@ def _open_read_context(
     return dataclasses.replace(context, conn=conn), conn
 
 
+def _bootstrap_voices(context: AppContext) -> None:
+    """音色库启动账：旧设置回填 + 内置卡上架（0.2.8 A-M1/A-M4）。
+
+    单独成函数而不是在 `run()` 里内联两行：这是**唯一**的启动副作用，将来加
+    「内置卡补卡」「旧卡迁移」都从这里进，主流程不因为音色线越改越长。
+    """
+    from dramaclip.flows import voice_presets
+
+    counts = voice_presets.bootstrap(context)
+    if counts["builtin"] or counts["migrated"]:
+        logging.getLogger(__name__).info(
+            "[voice] 启动账：内置卡 %s 张、旧设置回填 %s 张", counts["builtin"], counts["migrated"]
+        )
+
+
 def _start_thread_watchdog() -> None:
     """线程看门狗（T1 诊断）：每 60s 把全线程调用栈写入 stderr。
 
@@ -420,6 +435,9 @@ class ServiceApp:
             work_dir=work_dir,
             data_dir=data_dir,
         )
+        # 音色库两件启动活（0.2.8 A-M1/A-M4）：把旧设置回填成卡、上架内置卡。
+        # 放在建 router 之前：列表接口一开就该看见内置卡；失败只留 warn，不挡启动。
+        _bootstrap_voices(context)
         router = build_router(context, self._shutdown)
         # 读写分离：轻量查询走独立只读连接，避开写进度时的连接锁。
         read_context, read_conn = _open_read_context(context, data_dir)

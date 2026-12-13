@@ -271,11 +271,17 @@ def import_reference(
 
 
 def describe(context: AppContext, profile: dict[str, Any]) -> dict[str, Any]:
-    """给一张卡补上「能不能用」「被几个项目引用」「是不是内置」。"""
+    """给一张卡补上「能不能用」「被几个项目引用」「是不是内置」「来路与许可」。"""
+    from dramaclip.flows import voice_presets
+
     item = dict(profile)
     item["usable"] = voice_chain.usable(profile)
     item["referenced_by"] = profiles_repo.referenced_count(context.conn, str(profile["id"]))
     item["is_builtin"] = profile["source"] == "builtin"
+    # 只有内置卡有清单可查：来路与许可是「出厂即稳定」这句话的凭据，非内置卡留空。
+    item["origin_note"] = (
+        voice_presets.origin_note(str(profile["id"])) if item["is_builtin"] else ""
+    )
     return item
 
 

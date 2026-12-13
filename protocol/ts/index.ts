@@ -486,6 +486,8 @@ export interface VoiceProfileView {
   /** 被几个项目绑定；归档时不硬删，靠这个数说清后果。 */
   readonly referenced_by: number;
   readonly is_builtin: boolean;
+  /** 来路与许可一行话（内置卡取清单，如「Kokoro-82M-v1.1-zh · Apache-2.0 · 直用」）。 */
+  readonly origin_note: string;
 }
 
 /** voice.import：reused=true 表示库里已有同一段声音（内容摘要相同），profile 是那条老卡。 */

@@ -22,7 +22,8 @@
         "archived_at",
         "usable",
         "referenced_by",
-        "is_builtin"
+        "is_builtin",
+        "origin_note"
       ],
       "properties": {
         "id": { "type": "string" },
@@ -64,7 +65,11 @@
           "minimum": 0,
           "description": "被几个项目绑定；归档时不硬删，靠这个数说清后果"
         },
-        "is_builtin": { "type": "boolean" }
+        "is_builtin": { "type": "boolean" },
+        "origin_note": {
+          "type": "string",
+          "description": "来路与许可一行话（内置卡取 resources/voice-seeds/manifest.json，如「Kokoro-82M-v1.1-zh · Apache-2.0 · 直用」）；非内置卡为空串"
+        }
       }
     },
     "VoiceImportResult": {

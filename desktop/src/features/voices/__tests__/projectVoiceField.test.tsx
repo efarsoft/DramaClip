@@ -50,6 +50,7 @@ function card(extra: Partial<VoiceProfileView> = {}): VoiceProfileView {
     usable: true,
     referenced_by: 1,
     is_builtin: false,
+    origin_note: '',
     ...extra,
   };
 }
