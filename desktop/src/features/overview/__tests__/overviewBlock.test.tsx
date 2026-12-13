@@ -131,6 +131,16 @@ describe('概览块', () => {
     expect(unnamed.dataset.named).toBe('false');
   });
 
+  it('代称的「未命名」是状态芯片，不是灰字说明', async () => {
+    overviewApi.mockResolvedValue(overview());
+    mount();
+    const chip = await screen.findByText('未命名');
+    // 警告软底：字色与底同族，软底不是透明（灰字说明的底会是 none）
+    expect(chip.style.background).not.toBe('');
+    expect(chip.style.borderRadius).toBe('999px');
+    expect(screen.queryByText('未命名 · 2 集')).toBeNull();
+  });
+
   it('LLM 未配置：直说要先配置，不给「生成梗概」', async () => {
     overviewApi.mockResolvedValue(overview({ narrative: narrative({ state: 'unavailable' }) }));
     mount();

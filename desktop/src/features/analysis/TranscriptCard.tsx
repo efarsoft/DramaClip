@@ -2,6 +2,7 @@
 import { Button, Card, Space } from 'antd';
 import { useState } from 'react';
 import type { AsrSegment } from '@dramaclip/protocol';
+import { StatusChip } from '../../components/StatusChip';
 import { layout, tokens } from '../../styles/theme';
 import { castTermsOf } from './castTerms';
 import { speakerNameOf } from './speakerKeys';
@@ -207,15 +208,30 @@ function SeekButton({
   );
 }
 
+/** 字幕来源三档走状态芯片的空心态：它们说明「这句字幕是怎么来的」，不是强调，
+ *  所以只用描边不用底色（有底色会跟说话人标签抢眼）。说话人标签仍是散列色，
+ *  那是身份不是状态，继续用本地 Chip。 */
 function SourceBadge({ source }: { source: string | undefined }): React.ReactElement | null {
   if (source === 'ocr_fixed') {
-    return <Chip text="字幕补字" color={tokens.colorSuccess} />;
+    return (
+      <StatusChip tone="success" variant="outline">
+        字幕补字
+      </StatusChip>
+    );
   }
   if (source === 'llm_refined') {
-    return <Chip text="AI 校对" color={tokens.colorPrimary} />;
+    return (
+      <StatusChip tone="info" variant="outline">
+        AI 校对
+      </StatusChip>
+    );
   }
   if (source === 'review') {
-    return <Chip text="待复核" color={tokens.colorWarning} />;
+    return (
+      <StatusChip tone="warning" variant="outline">
+        待复核
+      </StatusChip>
+    );
   }
   return null;
 }

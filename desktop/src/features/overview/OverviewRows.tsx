@@ -103,7 +103,10 @@ export function CastRow({ cast }: { cast: readonly StoryCharacter[] }): ReactEle
   );
 }
 
-/** 人物格：32 圆头像位（首字）+ 名字 + 集数角标；代称走次要色、不加粗——别让人以为已经认全。 */
+/** 人物格：32 圆头像位（首字）+ 名字 + 集数角标；代称走次要色、不加粗——别让人以为已经认全。
+ *
+ *  代称的「未命名」是状态而不是说明文字（G2 五处之一）：换成 warning 芯片，同一套状态语法，
+ *  扫一眼就能看出这条还没认人名；集数仍是普通副位文字。 */
 function CastCell({ character }: { character: StoryCharacter }): ReactElement {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, minWidth: 0 }}>
@@ -139,7 +142,14 @@ function CastCell({ character }: { character: StoryCharacter }): ReactElement {
         >
           {character.canonical}
         </span>
-        <span style={META}>{castMeta(character)}</span>
+        {character.named ? (
+          <span style={META}>{castMeta(character)}</span>
+        ) : (
+          <span style={{ ...META, display: 'inline-flex', alignItems: 'center', gap: tokens.spaceXs }}>
+            <StatusChip tone="warning">未命名</StatusChip>
+            {`${String(character.episodes.length)} 集`}
+          </span>
+        )}
       </div>
     </div>
   );
