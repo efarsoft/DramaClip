@@ -99,7 +99,8 @@ body {
     border-color 0.15s ease-out;
 }
 .ant-card-hoverable:hover {
-  transform: translateY(-2px);
+  /* G2：hover 只提浮起阴影，不做位移/缩放——卡在列表里，一 hover 就挪位会连带旁边的行
+     一起抖；scale 只属于海报网格（04 §3.2）。 */
   box-shadow: var(--dc-shadow-hover);
 }
 
@@ -142,7 +143,7 @@ body {
   filter: brightness(1.08);
 }
 
-/* ── 页面挂载淡入 ── */
+/* ── 页面挂载淡入（只在允许动效时挂：reduced-motion 下连首帧位移都不要）── */
 @keyframes dss-fade-in {
   from {
     opacity: 0;
@@ -153,8 +154,10 @@ body {
     transform: none;
   }
 }
-main > * {
-  animation: dss-fade-in 0.22s ease-out;
+@media (prefers-reduced-motion: no-preference) {
+  main > * {
+    animation: dss-fade-in 0.22s ease-out;
+  }
 }
 
 /* ── 项目封面悬浮微放大 ── */
