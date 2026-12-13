@@ -6,8 +6,9 @@ import { ArrowRightOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import type { ReactElement, ReactNode } from 'react';
 import type { ProjectOverview, StoryCharacter } from '@dramaclip/protocol';
+import { StatusChip } from '../../components/StatusChip';
 import { tokens } from '../../styles/theme';
-import { castMeta, gapLines, genreView, narrativeView, progressLine } from './overviewView';
+import { castMeta, gapItems, genreView, narrativeView, progressLine } from './overviewView';
 
 const LABEL = {
   fontSize: tokens.text.meta.size,
@@ -29,7 +30,9 @@ const BODY = {
 /** 一行一块：左标签 72px，右内容自适应（窄窗口也不挤，标签不许换行）。 */
 export function Row({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr)', gap: tokens.spaceMd }}>
+    <div
+      style={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr)', gap: tokens.spaceMd }}
+    >
       <span style={{ ...LABEL, whiteSpace: 'nowrap' }}>{label}</span>
       <div style={{ minWidth: 0 }}>{children}</div>
     </div>
@@ -145,8 +148,12 @@ export function GenreRow({ data }: { data: ProjectOverview }): ReactElement {
   const genre = genreView(data);
   return (
     <Row label="题材">
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-        <span style={{ ...BODY, color: data.genre === null ? tokens.textTertiary : tokens.textPrimary }}>
+      <div
+        style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spaceSm, flexWrap: 'wrap' }}
+      >
+        <span
+          style={{ ...BODY, color: data.genre === null ? tokens.textTertiary : tokens.textPrimary }}
+        >
           {genre.text}
         </span>
         <span style={META}>{genre.hint}</span>
@@ -156,7 +163,7 @@ export function GenreRow({ data }: { data: ProjectOverview }): ReactElement {
 }
 
 export function ProgressRow({ data }: { data: ProjectOverview }): ReactElement {
-  const gaps = gapLines(data);
+  const gaps = gapItems(data);
   const total = data.project.episode_count;
   const done = data.project.analyzed_count ?? data.analyzed_numbers.length;
   const pct = total <= 0 ? 0 : Math.min(100, Math.round((done / total) * 100));
@@ -182,8 +189,12 @@ export function ProgressRow({ data }: { data: ProjectOverview }): ReactElement {
           <span style={META}>没有欠账：集数齐、档案新</span>
         ) : (
           gaps.map((gap) => (
-            <span key={gap} style={{ ...META, color: tokens.textSecondary }}>
-              {gap}
+            <span
+              key={gap.text}
+              style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spaceXs }}
+            >
+              <StatusChip tone={gap.tone}>{gap.tone === 'error' ? '坏了' : '欠账'}</StatusChip>
+              <span style={{ ...META, color: tokens.textSecondary }}>{gap.text}</span>
             </span>
           ))
         )}

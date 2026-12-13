@@ -4,6 +4,7 @@ import type { OverviewNarrative, ProjectOverview, StoryCharacter } from '@dramac
 import {
   CAST_LIMIT,
   castMeta,
+  gapItems,
   gapLines,
   genreView,
   narrativeView,
@@ -76,7 +77,9 @@ describe('关键人物', () => {
     expect(castMeta(character({ canonical: '角色A', named: false, episodes: [1, 3] }))).toBe(
       '未命名 · 2 集',
     );
-    expect(castMeta(character({ canonical: '石头', named: true, episodes: [1, 2] }))).toBe('2 集有戏');
+    expect(castMeta(character({ canonical: '石头', named: true, episodes: [1, 2] }))).toBe(
+      '2 集有戏',
+    );
   });
 });
 
@@ -96,6 +99,25 @@ describe('进度与缺口', () => {
     expect(gaps[0]).toContain('还有 4 集没分析');
     expect(gaps[1]).toContain('档案已过期');
     expect(gaps[2]).toContain('梗概没生成');
+  });
+
+  it('缺口带状态档：坏的标 error，旧的标 warning（不再全是同一种灰字）', () => {
+    const gaps = gapItems(
+      overview({
+        bible: { present: true, stale: true },
+        narrative: narrative({ state: 'failed', failure: '集号不在范围内' }),
+      }),
+    );
+    expect(gaps.map((gap) => gap.tone)).toEqual(['warning', 'warning', 'error']);
+    // 文字与老出口一致：tone 只是加了判决，没改句子
+    expect(gaps.map((gap) => gap.text)).toEqual(
+      gapLines(
+        overview({
+          bible: { present: true, stale: true },
+          narrative: narrative({ state: 'failed', failure: '集号不在范围内' }),
+        }),
+      ),
+    );
   });
 
   it('齐了就不编缺口', () => {
@@ -141,8 +163,12 @@ describe('题材与下一步', () => {
   });
 
   it('下一步只落到四段之一，加素材留在本页', () => {
-    expect(stepPath('p1', { kind: 'analysis', label: '', reason: '' })).toBe('/drama/p1?focus=analysis');
-    expect(stepPath('p1', { kind: 'export', label: '', reason: '' })).toBe('/drama/p1?focus=export');
+    expect(stepPath('p1', { kind: 'analysis', label: '', reason: '' })).toBe(
+      '/drama/p1?focus=analysis',
+    );
+    expect(stepPath('p1', { kind: 'export', label: '', reason: '' })).toBe(
+      '/drama/p1?focus=export',
+    );
     expect(stepIsOnPage({ kind: 'intake', label: '去加素材', reason: '' })).toBe(true);
   });
 });

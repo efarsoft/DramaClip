@@ -7,6 +7,7 @@ import { DownOutlined, EditOutlined, UndoOutlined, UpOutlined } from '@ant-desig
 import { Button } from 'antd';
 import { useState, type ReactElement } from 'react';
 import type { PromptInfo } from '@dramaclip/protocol';
+import { StatusChip } from '../../components/StatusChip';
 import { mixins } from '../../styles/mixins';
 import { layout, tokens } from '../../styles/theme';
 import { diffLines, diffStats, foldDiff, type DiffLine, type FoldRow } from './promptDiff';
@@ -25,7 +26,15 @@ export function PromptDetail({
   onReset: (info: PromptInfo) => void;
 }): ReactElement {
   return (
-    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
+    <div
+      style={{
+        flex: 1,
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: tokens.spaceLg,
+      }}
+    >
       <Head info={info} onEdit={onEdit} onReset={onReset} />
       {info.overridden && <DiffBlock info={info} />}
       <TextBlock info={info} />
@@ -56,6 +65,7 @@ function Head({
           {info.title}
         </span>
         <span style={mixins.chip()}>{stageLabel(info.stage)}</span>
+        {info.overridden && <StatusChip tone="info">已改</StatusChip>}
         <span style={{ marginLeft: 'auto', display: 'flex', gap: tokens.spaceSm }}>
           {info.overridden && (
             <Button

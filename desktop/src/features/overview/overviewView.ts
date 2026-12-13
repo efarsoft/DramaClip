@@ -18,7 +18,9 @@ export const CAST_LIMIT = 5;
 export const GAP_LIMIT = 3;
 
 /** 开口时长前 5 人（`seconds` 是骨架层统计的说话秒数，不是集数）。 */
-export function topCast(characters: readonly StoryCharacter[] | undefined | null): StoryCharacter[] {
+export function topCast(
+  characters: readonly StoryCharacter[] | undefined | null,
+): StoryCharacter[] {
   return [...(characters ?? [])].sort((a, b) => b.seconds - a.seconds).slice(0, CAST_LIMIT);
 }
 
@@ -32,24 +34,42 @@ export function progressLine(overview: ProjectOverview): string {
   return `已分析 ${String(overview.project.analyzed_count ?? overview.analyzed_numbers.length)}/${String(overview.project.episode_count)} 集`;
 }
 
-/** 缺口行（至多 3 条）：只写「拦着下一步」的事，过期与失败各占一行。 */
-export function gapLines(overview: ProjectOverview): string[] {
-  const gaps: string[] = [];
+/** 缺口的一条：文字 + 状态档（G2 起由 `StatusChip` 上色，判断仍只在这里一处）。 */
+export interface GapItem {
+  readonly text: string;
+  readonly tone: 'warning' | 'error';
+}
+
+/** 缺口行（至多 3 条）：只写「拦着下一步」的事，过期与失败各占一行。
+ *
+ *  tone 只有两档：失败/没生成 = error（这步坏了），欠账/过期 = warning（东西旧了但还能用）。
+ *  不上 success：缺口列表里出现绿勾只会让人以为「这条修好了」。
+ */
+export function gapItems(overview: ProjectOverview): GapItem[] {
+  const gaps: GapItem[] = [];
   const pending = overview.pending_episodes;
   if (pending.length > 0) {
     const head = pending.slice(0, 4).map(String).join('、');
-    gaps.push(`还有 ${String(pending.length)} 集没分析：第 ${head} 集${pending.length > 4 ? ' 等' : ''}`);
+    gaps.push({
+      text: `还有 ${String(pending.length)} 集没分析：第 ${head} 集${pending.length > 4 ? ' 等' : ''}`,
+      tone: 'warning',
+    });
   }
   if (overview.bible?.stale === true) {
-    gaps.push('剧集档案已过期：分析变过，人物与爆点可能对不上');
+    gaps.push({ text: '剧集档案已过期：分析变过，人物与爆点可能对不上', tone: 'warning' });
   }
   const narrative = overview.narrative;
   if (narrative.state === 'failed') {
-    gaps.push(`梗概没生成：${narrative.failure ?? '原因没留下'}`);
+    gaps.push({ text: `梗概没生成：${narrative.failure ?? '原因没留下'}`, tone: 'error' });
   } else if (narrative.stale === true) {
-    gaps.push('梗概依据的是旧分析，重新生成才追得上');
+    gaps.push({ text: '梗概依据的是旧分析，重新生成才追得上', tone: 'warning' });
   }
   return gaps.slice(0, GAP_LIMIT);
+}
+
+/** 只要文字的老出口（表格式排版、测试断言用它；tone 由 `gapItems` 单点决定）。 */
+export function gapLines(overview: ProjectOverview): string[] {
+  return gapItems(overview).map((gap) => gap.text);
 }
 
 /** 梗概块的三态文案：ready 才有正文，其余三态各说下一步。 */
@@ -83,7 +103,10 @@ export function narrativeView(narrative: OverviewNarrative): {
 }
 
 /** 题材：**第 1 集**的口径（与选题注入的 `_genre` 同一口位），没判定就直说。 */
-export function genreView(overview: ProjectOverview): { readonly text: string; readonly hint: string } {
+export function genreView(overview: ProjectOverview): {
+  readonly text: string;
+  readonly hint: string;
+} {
   if (overview.genre === null || overview.genre === '') {
     return { text: '未判定', hint: '第 1 集分析后才有题材，不拿别的集顶替' };
   }
