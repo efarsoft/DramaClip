@@ -87,6 +87,18 @@
         "dispersion_ms": {
           "type": "number",
           "description": "音画同步（avsync）专用：偏移的离散度＝最大−最小（毫秒）"
+        },
+        "threshold_db": {
+          "type": "number",
+          "description": "静音（silence）专用：均值音量判定线（dB）。随回执下发，CLI/界面不重写阈值"
+        },
+        "threshold_s": {
+          "type": "number",
+          "description": "冻结帧（freeze）专用：最长静止判定线（秒）。随回执下发"
+        },
+        "floor": {
+          "type": "number",
+          "description": "旁白（narration）专用：音量下限（dB）。计划段数缺失只剩一条音轨时仍下发，用于说明「为什么只判有没有声」"
         }
       }
     },
@@ -172,6 +184,14 @@
           "enum": [
             "measured"
           ]
+        },
+        "pass": {
+          "type": ["boolean", "null"],
+          "description": "|deviation_lu| ≤ limit_lu 为真（v5 起给；早期成绩单没有这个键）。**不进四项汇总态**——它是交付判定读的一项，不是徽章"
+        },
+        "limit_lu": {
+          "type": "number",
+          "description": "响度偏差的判定线（LU），随读数一起给出：阈值只在服务端定义一处，调用方不另抄"
         },
         "measured_i": {
           "type": "number",
@@ -272,6 +292,10 @@
         "dedup_jitter": {
           "type": "boolean",
           "description": "v4：逐片段微扰动开关状态（export.dedup_jitter）——处理链如实记录，成片可自证"
+        },
+        "contact_sheet": {
+          "type": "string",
+          "description": "v5：成片 16 格拼图的绝对路径（data/contact_sheets/<export_id>.png，自检时顺带生成，文件已在则跳过）；空串=没生成出来，成片页不显示「一眼看」"
         }
       }
     },

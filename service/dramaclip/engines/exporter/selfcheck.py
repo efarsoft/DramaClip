@@ -182,34 +182,51 @@ def check_narration(has_audio: bool, mode: str, planned_segments: int | None) ->
     expected = EXPECT_NARRATION.get(mode, "many")
     if expected == "none":
         return {"pass": has_audio, "has_audio": has_audio, "expected": expected}
+    floor = _NARRATION_FLOOR.get(expected, 2)
     if planned_segments is None:
         # 解说类却查不到方案（被删/校验失败）：底线项量得出、判据项量不出，归 null
-        return {"pass": None, "has_audio": has_audio, "expected": expected}
-    floor = _NARRATION_FLOOR.get(expected, 2)
+        return {"pass": None, "has_audio": has_audio, "expected": expected, "floor": floor}
     return {
         "pass": has_audio and planned_segments >= floor,
         "has_audio": has_audio,
         "expected": expected,
         "planned_segments": planned_segments,
+        "floor": floor,
     }
 
 
 def check_silence(
     mean_volume_db: float | None, has_audio: bool, *, reason: str | None = None
 ) -> dict[str, Any]:
-    """无静音段：整片 mean_volume ≥ -70dB。无音轨 = 整片皆静音，直接红（这不是缺测）。"""
+    """无静音段：整片 mean_volume ≥ -70dB。无音轨 = 整片皆静音，直接红（这不是缺测）。
+
+    `threshold_db` 随读数一起进回执：判据只在服务端定义一处（verify_gate 要打印
+    「越界项与阈值」，阈值不能由调用方另抄一份）。
+    """
     if not has_audio:
-        return {"pass": False, "reason": "无音轨"}
+        return {"pass": False, "reason": "无音轨", "threshold_db": MIN_MEAN_VOLUME_DB}
     if mean_volume_db is None:
-        return {"pass": None, "reason": reason or "响度量不到"}
-    return {"pass": mean_volume_db >= MIN_MEAN_VOLUME_DB, "mean_volume_db": mean_volume_db}
+        return {
+            "pass": None,
+            "reason": reason or "响度量不到",
+            "threshold_db": MIN_MEAN_VOLUME_DB,
+        }
+    return {
+        "pass": mean_volume_db >= MIN_MEAN_VOLUME_DB,
+        "mean_volume_db": mean_volume_db,
+        "threshold_db": MIN_MEAN_VOLUME_DB,
+    }
 
 
 def check_freeze(max_freeze_s: float | None, *, reason: str | None = None) -> dict[str, Any]:
     """无长冻结帧：最长静止段 < 2.0s（verify_modes 用 >= 判红，此处取其反面）。"""
     if max_freeze_s is None:
-        return {"pass": None, "reason": reason or "画面量不到"}
-    return {"pass": max_freeze_s < MAX_FREEZE_S, "max_freeze_s": max_freeze_s}
+        return {"pass": None, "reason": reason or "画面量不到", "threshold_s": MAX_FREEZE_S}
+    return {
+        "pass": max_freeze_s < MAX_FREEZE_S,
+        "max_freeze_s": max_freeze_s,
+        "threshold_s": MAX_FREEZE_S,
+    }
 
 
 #: 音轨比画面短的容差：视频轨自带 ≤1 帧的 mux 零头（实测 +0.008…+0.058s/段），
@@ -686,13 +703,13 @@ def check_opening(mean_db: float | None, mode: str) -> dict[str, Any] | None:
     }
 
 
-def check_loudness(video: Path, target: tuple[float, float] | None) -> dict[str, Any] | None:
-    """响度实测读数（v3 影子项）：导出链 loudness.py 的复核门禁已经硬失败守门——
-    能进自检的成片必然过门，所以这里只记归一后的复核实测做历史账（偏差可见），
-    不设徽章（对已守门项设徽章是双保险，没有信息量）。量不到写 None（诚实纪律）。
+#: 响度复核实测的判定线（LU）：`loudness.py` 已硬失败守门，这里只事后复算「贴没贴目标」。
+LOUDNESS_DEVIATION_MAX_LU = 0.5
 
-    成本：ebur128 门禁量法独立一遍整片解码——自检本就 job 化（同步 RPC 会卡
-    界面），付得起；不复用 mean_volume 那一遍（滤镜链合并会把两个量法耦死）。
+
+def check_loudness(video: Path, target: tuple[float, float] | None) -> dict[str, Any] | None:
+    """响度实测读数（v3 影子项，**不进 `_ITEMS`**）。v5 补 `pass`（`|deviation_lu| ≤ 0.5`）：
+    agent/CLI 只读一个布尔就能判「能不能交」，阈值不在 skill 里重写。量不到写 None。
     """
     if target is None:
         return None
@@ -700,14 +717,17 @@ def check_loudness(video: Path, target: tuple[float, float] | None) -> dict[str,
         m = loudness.measure_integrated_lufs(video)
     except loudness.LoudnessError:
         return None
+    deviation = round(abs(m.integrated_lufs - target[0]), 2)
     return {
         "status": "measured",
+        "pass": deviation <= LOUDNESS_DEVIATION_MAX_LU,
+        "limit_lu": LOUDNESS_DEVIATION_MAX_LU,
         "measured_i": round(m.integrated_lufs, 2),
         "measured_tp": round(m.true_peak_dbtp, 2),
         "lra": round(m.lra, 2),
         "target_i": target[0],
         "target_tp": target[1],
-        "deviation_lu": round(abs(m.integrated_lufs - target[0]), 2),
+        "deviation_lu": deviation,
     }
 
 
@@ -731,15 +751,15 @@ def run(
 ) -> dict[str, Any]:
     """四项全测 + 画面侧落位实测，返回落库形状的成绩单（json.dumps 后进 export_jobs.selfcheck）。
 
-    measured_s/has_audio 来自调用方已有的 probe 结果（零额外成本）；解码测量
-    只有 mean_volume 与冻结帧两项，合并一遍。
-
+    measured_s/has_audio 来自调用方已有的 probe 结果（零额外成本）；解码测量只有
+    mean_volume 与冻结帧两项，合并一遍。
     `caption_band` 是调用端按 `coverage_promised` 过滤后的**覆盖承诺**（源台词带）：
     只有真承诺了才付成片 OCR 的账（10 探针帧），没承诺/没 work_dir 直接灰，不猜。
     v2 增 `caption_residue` 影子项（带内第二簇文字=原字残留候选）：只攒数据不改
     徽章，判红阈值等跨片数据到位再定（avsync 影子→门禁同一纪律）。
     v4 增 `dedup_jitter` 如实记录（2026-11-18 业主裁决）：逐片段微扰动默认关、
     显式开关——成片做过没做过扰动，发布清单里可自证。
+    v5 增 `contact_sheet`：默认空串（=没生成），由 api 层拼图成功后回填，键恒在。
     """
     measured = measure_audio_video(video)
     mean_volume_db, max_freeze_s = measured
@@ -754,13 +774,17 @@ def run(
             picked = subtitle_ocr._pick_band([boxes for _t, boxes in probe_rows])
             # detect_band 的同款出口形状：_Band → (float, float) 元组
             measured_caption = None if picked is None else (float(picked.top), float(picked.bottom))
+    offsets = (
+        measure_avsync_offsets(video, avsync_samples or [], episode_paths or {})
+        if avsync_samples and episode_paths
+        else None
+    )
     payload = {
-        "version": 4,
+        "version": 5,
         "dedup_jitter": bool(dedup_jitter),
         "checked_at": now_ms(),
-        "duration": check_duration(
-            measured_s, budget_s, segment_count=segment_count
-        ),
+        "contact_sheet": "",  # 拼图由 api 层生成后回填（空串=没生成）；键恒在，schema 三方才对得上
+        "duration": check_duration(measured_s, budget_s, segment_count=segment_count),
         "narration": check_narration(has_audio, mode, planned_segments),
         "silence": check_silence(mean_volume_db, has_audio, reason=measurement_reason),
         "freeze": check_freeze(max_freeze_s, reason=measurement_reason),
@@ -770,10 +794,6 @@ def run(
         "ending": check_ending(ending_end_s, ending_lines),
         "loudness": check_loudness(video, loudness_target),
         "opening": check_opening(opening_mean_db, mode),
-        "avsync": check_avsync(
-            measure_avsync_offsets(video, avsync_samples or [], episode_paths or {})
-            if avsync_samples and episode_paths
-            else None
-        ),
+        "avsync": check_avsync(offsets),
     }
     return payload

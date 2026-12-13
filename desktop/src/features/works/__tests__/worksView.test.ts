@@ -110,6 +110,8 @@ describe('自检读数行（四项徽章之外）', () => {
       ...selfcheck(),
       loudness: {
         status: 'measured',
+        pass: false,
+        limit_lu: 0.5,
         measured_i: -14.6,
         measured_tp: -1.2,
         lra: 8.4,
@@ -119,9 +121,25 @@ describe('自检读数行（四项徽章之外）', () => {
       },
     });
     expect(row).toMatchObject({ key: 'loudness', tone: 'none', text: '响度读数' });
-    expect(row?.detail).toContain('综合响度 -14.6 LUFS（目标 -14.0，偏 0.6 LU）');
+    expect(row?.detail).toContain('综合响度 -14.6 LUFS（目标 -14.0，偏 0.6 LU，超出 ±0.5 LU）');
     expect(row?.detail).toContain('真峰值 -1.2 dBTP（上限 -1.5）');
     expect(row?.detail).toContain('响度范围 8.4 LU');
+  });
+
+  it('响度判定跟着回执走：老成绩单没有 pass 就写未判定，不猜成通过', () => {
+    const [row] = selfCheckReadings({
+      ...selfcheck(),
+      loudness: {
+        status: 'measured',
+        measured_i: -14.2,
+        measured_tp: -1.4,
+        lra: 7.0,
+        target_i: -14,
+        target_tp: -1.5,
+        deviation_lu: 0.2,
+      },
+    });
+    expect(row?.detail).toContain('未判定');
   });
 
   it('开场质检三态；原声模式（null）不出行', () => {

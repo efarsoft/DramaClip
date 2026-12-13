@@ -725,6 +725,10 @@ export interface SelfCheckItem {
   /** 收尾（ending）专用：成片最后一刀的时间点（秒），与被拦腰那句台词的开头（≤20 字）。 */
   readonly end_s?: number;
   readonly line?: string;
+  /** 阈值随回执下发（V 线）：静音 dB、冻结秒、旁白音量下限——CLI 与界面都不重写数。 */
+  readonly threshold_db?: number;
+  readonly threshold_s?: number;
+  readonly floor?: number;
   /** 画面侧落位（caption_placement）专用：四个边界与两个长度都是**画面高占比**，不是秒。 */
   readonly measured_top?: number;
   readonly measured_bottom?: number;
@@ -764,6 +768,10 @@ export interface SelfCheckCaptionResidue extends SelfCheckItem {
 /** 响度实测读数：导出链的复核门禁已经硬失败守门，这里不设徽章，只记归一后的复核实测做历史账。 */
 export interface SelfCheckLoudnessReading {
   readonly status: 'measured';
+  /** v5：|deviation_lu| ≤ limit_lu 为真；不进四项汇总态，交付判定读它。 */
+  readonly pass?: boolean | null;
+  /** 响度偏差的判定线（LU）：阈值只在服务端定义一处。 */
+  readonly limit_lu?: number;
   /** 成片综合响度实测（LUFS）。 */
   readonly measured_i: number;
   /** 真峰值实测（dBTP）。 */
@@ -801,6 +809,8 @@ export interface SelfCheck {
   readonly loudness?: SelfCheckLoudnessReading | null;
   /** v4：逐片段微扰动开关状态（export.dedup_jitter）——处理链如实记录，成片可自证。 */
   readonly dedup_jitter?: boolean;
+  /** v5：成片 16 格拼图绝对路径；空串=没生成出来，不显示「一眼看」。 */
+  readonly contact_sheet?: string;
 }
 
 /** 自检汇总态：passed 四项全绿 / failed 任一红 / partial 有灰无红；null = 从未自检。 */

@@ -266,6 +266,8 @@ describe('自检分区', () => {
         opening: { pass: true, window_s: 3, mean_volume_db: -18.2, reason: '开场 3s 有可闻声（mean -18.2 dB）' },
         loudness: {
           status: 'measured',
+          pass: false,
+          limit_lu: 0.5,
           measured_i: -14.6,
           measured_tp: -1.2,
           lra: 8.4,
@@ -273,12 +275,52 @@ describe('自检分区', () => {
           target_tp: -1.5,
           deviation_lu: 0.6,
         },
+        contact_sheet: 'D:/data/contact_sheets/j1.png',
       },
     });
     page();
-    expect(await screen.findByText(/综合响度 -14\.6 LUFS（目标 -14\.0，偏 0\.6 LU）/)).toBeTruthy();
+    expect(await screen.findByText(/综合响度 -14\.6 LUFS（目标 -14\.0，偏 0\.6 LU，超出 ±0\.5 LU）/)).toBeTruthy();
     expect(screen.getByText('✓ 开场有可闻声')).toBeTruthy();
     expect(screen.getByText('开场 3s 有可闻声（mean -18.2 dB）')).toBeTruthy();
+  });
+
+  it('成绩单带拼图：出「一眼看」，点开是 16 格成片拼图', async () => {
+    api.get.mockResolvedValue({
+      ...JOB,
+      selfcheck_state: 'passed',
+      selfcheck: {
+        checked_at: 1758600000000,
+        duration: { pass: true, measured_s: 134, budget_s: 134, tolerance_s: 10.7 },
+        narration: { pass: true, has_audio: true, expected: 'many', planned_segments: 8 },
+        silence: { pass: true, mean_volume_db: -23.4 },
+        freeze: { pass: true, max_freeze_s: 0 },
+        contact_sheet: 'D:/data/contact_sheets/j1.png',
+      },
+    });
+    page();
+    const button = await screen.findByRole('button', { name: /一眼看/ });
+    expect(screen.queryByAltText('成片 16 格拼图')).toBeNull();
+    fireEvent.click(button);
+    const img = await screen.findByAltText('成片 16 格拼图');
+    expect(img.getAttribute('src')).toBe('dramaclip://local/D:/data/contact_sheets/j1.png');
+    expect(screen.getByText(/按成片时长均匀抽 16 帧/)).toBeTruthy();
+  });
+
+  it('成绩单没有拼图（老账/生成失败）：不给「一眼看」，不留点开是空的按钮', async () => {
+    api.get.mockResolvedValue({
+      ...JOB,
+      selfcheck_state: 'passed',
+      selfcheck: {
+        checked_at: 1758600000000,
+        duration: { pass: true, measured_s: 134, budget_s: 134, tolerance_s: 10.7 },
+        narration: { pass: true, has_audio: true, expected: 'many', planned_segments: 8 },
+        silence: { pass: true, mean_volume_db: -23.4 },
+        freeze: { pass: true, max_freeze_s: 0 },
+      },
+    });
+    page();
+    await screen.findByRole('button', { name: /重测此片/ });
+    expect(screen.queryByRole('button', { name: /一眼看/ })).toBeNull();
   });
 });
 

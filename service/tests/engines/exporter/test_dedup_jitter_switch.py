@@ -68,5 +68,5 @@ def test_selfcheck_v4_records_dedup_flag(
         planned_segments=1,
         dedup_jitter=True,
     )
-    assert payload["version"] == 4
+    assert payload["version"] == 5
     assert payload["dedup_jitter"] is True

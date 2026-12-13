@@ -110,8 +110,16 @@ def test_run_marks_silence_and_freeze_grey_with_reason(
         tmp_path / "film.mp4", measured_s=3.0, has_audio=True, mode="raw_clip",
         budget_s=3.0, planned_segments=None,
     )
-    assert payload["silence"] == {"pass": None, "reason": "ffmpeg 退出码 1"}
-    assert payload["freeze"] == {"pass": None, "reason": "ffmpeg 退出码 1"}
+    assert payload["silence"] == {
+        "pass": None,
+        "reason": "ffmpeg 退出码 1",
+        "threshold_db": selfcheck.MIN_MEAN_VOLUME_DB,
+    }
+    assert payload["freeze"] == {
+        "pass": None,
+        "reason": "ffmpeg 退出码 1",
+        "threshold_s": selfcheck.MAX_FREEZE_S,
+    }
     assert selfcheck.overall_state(payload) == "partial"
 
 
@@ -194,7 +202,7 @@ def test_run_payload_shape(sample_video: Path, monkeypatch: pytest.MonkeyPatch) 
         sample_video, measured_s=3.0, has_audio=True, mode="raw_clip",
         budget_s=3.0, planned_segments=None,
     )
-    assert payload["version"] == 4 and payload["checked_at"] > 0
+    assert payload["version"] == 5 and payload["checked_at"] > 0
     assert payload["dedup_jitter"] is False  # 默认关：成绩单如实记录
     assert selfcheck.overall_state(payload) == "passed"
     assert json.loads(json.dumps(payload))["freeze"]["max_freeze_s"] == 0.5
@@ -616,7 +624,11 @@ def test_completion_hook_marks_silence_grey_and_writes_degraded_note(
     assert row is not None and row["status"] == exports_repo.STATUS_COMPLETED
     assert row["selfcheck_state"] == "partial"
     payload = json.loads(str(row["selfcheck"]))
-    assert payload["silence"] == {"pass": None, "reason": "ffmpeg 退出码 1"}
+    assert payload["silence"] == {
+        "pass": None,
+        "reason": "ffmpeg 退出码 1",
+        "threshold_db": selfcheck.MIN_MEAN_VOLUME_DB,
+    }
     assert any(
         note["subject"] == "成片静音自检"
         for note in (row["degraded_notes"] or [])

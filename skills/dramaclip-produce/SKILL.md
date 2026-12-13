@@ -53,6 +53,35 @@ metadata:
 返回：exports[]（export_id + job_id）——出片完成后作品进「作品库」
 ```
 
+## 出片后自检（必做，不许跳）
+
+出片完成不等于能交。每条片子**先读成绩单，再判能不能交**——判据在服务端，本 skill 不重写阈值：
+
+```text
+工具：export.get（或 export.list）
+入参：export_id
+看：selfcheck 里的 duration / narration / silence / freeze / loudness / safe_zone 六个键
+判：六项都 pass=true → 可交；任一项 pass=false → 不能交；有 pass=null → 未测，先补测再判
+```
+
+要看完整判据（含「未测不算通过」与实测 vs 阈值原文），跑脚本：
+
+```text
+python scripts/verify_export.py --db <data.db> --export-id <id>
+python scripts/verify_export.py --receipt <成绩单.json>   # 无库时直接喂整条记录或 selfcheck 本体
+退出码：0=全绿无未测 / 1=有越界或从未自检 / 2=无越界但有未测（判不了）
+```
+
+- 有 `selfcheck.contact_sheet` 时打开它（16 格拼图）：画面整体错没错，一眼能看出来，别拖时间轴逐段找
+- 退出码非 0 时，把「没过：X——实测 vs 阈值」原文贴给用户，不要改成「大致可以」
+
+## 不可违反
+
+- 不覆盖源素材；中间件只落 `data/` 下派生目录
+- 不在本 skill 里重写阈值（dB / 秒 / LU 一律读回执，改阈值只改服务端）
+- 不静默换引擎或音色：换就是一次显式选择，并在回报里写明换了什么
+- 自检修不过不得宣称成功；同一片重跑最多 3 次，仍不过交人处置
+
 ## 失败处置
 
 - 失败原因看 job.error 原文，不要凭错误类型猜

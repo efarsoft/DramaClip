@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from dramaclip.api import export_sheet
 from dramaclip.api.context import AppContext
 from dramaclip.api.export_audit import (
     _audit_duration,  # noqa: F401 - 测试经 export_api 直呼
@@ -486,6 +487,12 @@ def _selfcheck_one(context: AppContext, export_id: str) -> bool:
             "成片静音自检",
             f"响度量不到，静音项灰：{payload['silence'].get('reason') or '未知原因'}",
         )
+    # contact sheet（V 线）：顺带一张 16 格拼图，成片页「一眼看」直接打开它。
+    # 生成不了只留空串——拼图是增强，不该让一次成功的自检因为它变 NULL。
+    sheet = export_sheet.ensure_sheet(
+        context.data_dir, export_id, out_path, duration_s=media.duration_s
+    )
+    payload["contact_sheet"] = "" if sheet is None else str(sheet)
     exports_repo.set_selfcheck(
         context.conn,
         export_id,

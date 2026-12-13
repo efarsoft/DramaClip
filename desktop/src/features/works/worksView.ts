@@ -107,7 +107,10 @@ function latestOf(group: WorkGroup): number {
 }
 
 /** 卡面取材行：有集数映射给区间（EP04–EP11），没有就只报条数——拿不到的不编。 */
-export function episodeLabel(episodeIds: readonly string[] | null | undefined, episodes?: readonly Episode[]): string {
+export function episodeLabel(
+  episodeIds: readonly string[] | null | undefined,
+  episodes?: readonly Episode[],
+): string {
   if (episodeIds === null || episodeIds === undefined || episodeIds.length === 0) return '';
   if (episodes !== undefined) {
     const numbers = episodeIds
@@ -219,7 +222,8 @@ function freezeBadge(sc: SelfCheck): SelfCheckBadge {
   return {
     key: 'freeze',
     tone: tone(item.pass),
-    text: item.pass === true ? '✓ 无长冻结帧' : item.pass === false ? '✕ 有长冻结帧' : '— 冻结帧未检',
+    text:
+      item.pass === true ? '✓ 无长冻结帧' : item.pass === false ? '✕ 有长冻结帧' : '— 冻结帧未检',
     detail,
   };
 }
@@ -229,7 +233,8 @@ function freezeBadge(sc: SelfCheck): SelfCheckBadge {
  *  响度读数 / 画面落位 / 残字影子），此前协议类型里没有、界面一行都没显示过
  *  （2026-11-24 审查实锤）。 */
 export interface SelfCheckReading {
-  readonly key: 'opening' | 'ending' | 'avsync' | 'caption_placement' | 'loudness' | 'caption_residue';
+  readonly key:
+    'opening' | 'ending' | 'avsync' | 'caption_placement' | 'loudness' | 'caption_residue';
   readonly tone: SelfCheckBadge['tone'];
   readonly text: string;
   readonly detail: string;
@@ -245,7 +250,12 @@ export function selfCheckReadings(sc: SelfCheck | null | undefined): SelfCheckRe
     rows.push({
       key: 'opening',
       tone: tone(opening.pass),
-      text: opening.pass === true ? '✓ 开场有可闻声' : opening.pass === false ? '✕ 开场静默' : '— 开场未检',
+      text:
+        opening.pass === true
+          ? '✓ 开场有可闻声'
+          : opening.pass === false
+            ? '✕ 开场静默'
+            : '— 开场未检',
       detail:
         opening.reason ??
         (opening.window_s !== undefined && opening.mean_volume_db !== undefined
@@ -259,7 +269,12 @@ export function selfCheckReadings(sc: SelfCheck | null | undefined): SelfCheckRe
     rows.push({
       key: 'ending',
       tone: tone(ending.pass),
-      text: ending.pass === true ? '✓ 收尾切在句末' : ending.pass === false ? '✕ 收尾把话切断' : '— 收尾未检',
+      text:
+        ending.pass === true
+          ? '✓ 收尾切在句末'
+          : ending.pass === false
+            ? '✕ 收尾把话切断'
+            : '— 收尾未检',
       detail:
         ending.reason === 'mid_line'
           ? `${cut}，落在台词「${ending.line ?? ''}」中间——话被拦腰`
@@ -276,7 +291,12 @@ export function selfCheckReadings(sc: SelfCheck | null | undefined): SelfCheckRe
     rows.push({
       key: 'avsync',
       tone: tone(avsync.pass),
-      text: avsync.pass === true ? '✓ 音画同步' : avsync.pass === false ? '✕ 音画偏移' : '— 音画同步未检',
+      text:
+        avsync.pass === true
+          ? '✓ 音画同步'
+          : avsync.pass === false
+            ? '✕ 音画偏移'
+            : '— 音画同步未检',
       detail: measured
         ? `各采样点偏移中位 ${avsync.median_ms.toFixed(1)} ms · 离散 ${avsync.dispersion_ms.toFixed(
             1,
@@ -307,16 +327,23 @@ export function selfCheckReadings(sc: SelfCheck | null | undefined): SelfCheckRe
   }
   const loudness = sc.loudness;
   if (loudness !== undefined && loudness !== null) {
-    // 读数不设徽章：导出链的复核门禁已经硬失败守门，这里只是归一后的复核实测（历史账）
+    // 读数不设徽章：导出链的复核门禁已经硬失败守门，这里只是归一后的复核实测（历史账）。
+    // v5 起带 pass（阈值随回执来，前端不重算）：判定写进同一行文字，不新增颜色档。
+    const judged =
+      loudness.pass === true
+        ? `在 ±${(loudness.limit_lu ?? 0.5).toFixed(1)} LU 内`
+        : loudness.pass === false
+          ? `超出 ±${(loudness.limit_lu ?? 0.5).toFixed(1)} LU`
+          : '未判定';
     rows.push({
       key: 'loudness',
       tone: 'none',
       text: '响度读数',
       detail: `综合响度 ${loudness.measured_i.toFixed(1)} LUFS（目标 ${loudness.target_i.toFixed(
-            1,
-          )}，偏 ${loudness.deviation_lu.toFixed(1)} LU）· 真峰值 ${loudness.measured_tp.toFixed(
-            1,
-          )} dBTP（上限 ${loudness.target_tp.toFixed(1)}）· 响度范围 ${loudness.lra.toFixed(1)} LU`,
+        1,
+      )}，偏 ${loudness.deviation_lu.toFixed(1)} LU，${judged}）· 真峰值 ${loudness.measured_tp.toFixed(
+        1,
+      )} dBTP（上限 ${loudness.target_tp.toFixed(1)}）· 响度范围 ${loudness.lra.toFixed(1)} LU`,
     });
   }
   const residue = sc.caption_residue;
@@ -327,8 +354,8 @@ export function selfCheckReadings(sc: SelfCheck | null | undefined): SelfCheckRe
       tone: 'none',
       text: '残字候选',
       detail: `字幕带内多出一簇文字的帧 ${String(residue.residue_frames ?? 0)}/${String(
-            residue.band_frames ?? 0,
-          )}（攒数据用，不作判定）`,
+        residue.band_frames ?? 0,
+      )}（攒数据用，不作判定）`,
     });
   }
   return rows;
