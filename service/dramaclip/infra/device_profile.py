@@ -383,7 +383,7 @@ def _visual_caps(
                 v_ready = True
                 v_reason = "视觉运行时为 Vulkan 档"
             elif visual_backend:
-                v_hint = "视觉运行时是 CUDA 档：A 卡/I 卡请卸载重装换 Vulkan 档"
+                v_hint = f"视觉运行时是 {visual_backend} 档：A 卡/I 卡请卸载重装换 Vulkan 档"
                 v_reason = "视觉运行时后端不匹配"
             else:
                 v_hint = "安装视觉运行时（Vulkan 档约 37MB）后画面理解可走本卡"
