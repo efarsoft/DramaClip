@@ -7,7 +7,7 @@
 AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面剪口对齐镜头、响度混到发布标准——
 媒体切分、渲染与字幕烧录在本机完成；语音识别、配音、画面理解、文案与配乐可按需选择本地或云端服务，启用云端时相应内容会发送至所选服务商。
 
-![version](https://img.shields.io/badge/version-0.2.7-7C9CFF)
+![version](https://img.shields.io/badge/version-0.3.0-7C9CFF)
 ![platform](https://img.shields.io/badge/platform-Windows-4A5568)
 ![python](https://img.shields.io/badge/Python-3.12%2B-3776AB)
 ![node](https://img.shields.io/badge/Node.js-24%2B-339933)
