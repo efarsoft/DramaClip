@@ -9,7 +9,6 @@ _pair/_group_by_gap、_punc_false_alarm_silenced）与 funasr（worker 桥）
 from __future__ import annotations
 
 import shutil
-import wave
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +31,21 @@ from dramaclip.engines.analysis.asr.funasr import (
     _FunasrWorker,
     _inproc_funasr,
     _spawn_funasr_worker,
+)
+from dramaclip.engines.analysis.asr.paraformer_diarize import (
+    _RESEGMENT_MAX_SPAN_S,
+    _RESEGMENT_MIN_CHARS_PER_SEGMENT,
+    _RESEGMENT_MIN_GAIN,
+    _diarize_windows,
+    _label_resegmented,
+    _purity_of,
+    _resegment_by_bounds,
+    _resolve_spectral,
+    _sentence_embeddings,
+    _stack,
+    _vote_sentences,
+    _whisper_bounds,
+    _whisper_snapshot,  # noqa: F401 - 测试经 paraformer 命名空间直读
 )
 from dramaclip.engines.analysis.diarize import (
     _assign_speakers,
@@ -183,6 +197,19 @@ class ParaformerEngine:
             )
         return out or None
 
+    def _label_whole(
+        self,
+        segments: list[AsrSegment],
+        spans: list[tuple[float, float, int]],
+        embeddings: Any | None,
+        model: Any,
+        wav_path: Path,
+    ) -> list[AsrSegment]:
+        """整集说话人归一口：转写两条分支共用，models 根目录只在这里取一次。"""
+        return _label_with_whole_episode(
+            segments, spans, embeddings, model, wav_path, self._models_root()
+        )
+
     def transcribe(
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
     ) -> list[AsrSegment]:
@@ -218,7 +245,7 @@ class ParaformerEngine:
                 whole_segments, whole_spans, whole_embeddings = self._transcribe_one(
                     model, wav_path, language, hotwords
                 )
-                return _label_with_whole_episode(
+                return self._label_whole(
                     whole_segments, whole_spans, whole_embeddings, model, wav_path
                 )
             # 停顿切分：BGM 素材下 funasr 内部 VAD 分不清「人声停了」与「安静」，
@@ -298,7 +325,7 @@ class ParaformerEngine:
             finally:
                 shutil.rmtree(work, ignore_errors=True)
             segments.sort(key=lambda s: s.start)
-            return _label_with_whole_episode(
+            return self._label_whole(
                 segments, spans_all, _stack(embeddings_all), model, wav_path
             )
 
@@ -427,6 +454,13 @@ class ParaformerEngine:
         if isinstance(model, _FunasrWorker):
             model.close()
 
+    def _models_root(self) -> Path | None:
+        """models 根目录（由 models/asr/<engine> 结构反推），用来找同目录的辅助权重。"""
+        if self._model_dir is None:
+            return None
+        root = self._model_dir.parent.parent
+        return root if (root / "asr").is_dir() else None
+
     def _venv_model(self) -> _FunasrWorker:
         """冻结/无 ml 态：本地智能运行环境里的 funasr worker（构造语义 worker 端镜像）。"""
         model_id = str(self._model_dir) if (
@@ -474,109 +508,39 @@ def _spk_embeddings(raw: list) -> Any | None:  # type: ignore[type-arg]
     return None
 
 
-def _read_wav_mono(wav_path: Path) -> tuple[Any, int] | None:
-    """读 16k 单声道 wav → (float32 归一化波形, 采样率)；读不了回 None。"""
-    try:
-        with wave.open(str(wav_path)) as handle:
-            rate = int(handle.getframerate() or 0)
-            frames = handle.readframes(handle.getnframes())
-            width = handle.getsampwidth()
-    except (OSError, wave.Error, EOFError):
+def _resegment_short(
+    segments: list[AsrSegment], wav_path: Path, models_dir: Path | None
+) -> list[AsrSegment] | None:
+    """段太粗时返回按 whisper 边界切细的段落；不划算就 None（原路走）。"""
+    if not segments:
         return None
-    if rate <= 0 or width != 2 or not frames:
+    span_s = max(segment.end for segment in segments) - min(
+        segment.start for segment in segments
+    )
+    if span_s > _RESEGMENT_MAX_SPAN_S:
         return None
-    return np.frombuffer(frames, dtype="int16").astype("float32") / 32768.0, rate
-
-
-def _sentence_embeddings(
-    model: Any, wav_path: Path, spans: list[tuple[float, float, Any]]
-) -> tuple[Any, Any] | None:
-    """按已存句段逐句提 CAM++ 嵌入，连同「属于哪句」一起返回。
-
-    funasr 的返回值里没有嵌入（`spk_embedding` 只在它内部用），但它把 CAM++
-    模型挂在 ``model.spk_model`` 上——自己再送一次即可。真机对比（《莞城》三集，
-    2026-12-05）：1.5s 滑窗的簇内一致性 0.28~0.52，整句送 0.34~0.59，句子越长越
-    稳；且整句一次前向比一句拆六窗快五倍。太短的段（<0.2s）提不出稳定声纹，
-    直接丢——让它参与平均只会把质心拖向「平均人」。
-    """
-    speaker_model = getattr(model, "spk_model", None)
-    if speaker_model is None:
+    chars = sum(len(segment.text) for segment in segments)
+    if chars / len(segments) < _RESEGMENT_MIN_CHARS_PER_SEGMENT:
         return None
-    inference = getattr(speaker_model, "inference", None)
-    if inference is None:
+    bounds = _whisper_bounds(wav_path, models_dir)
+    if bounds is None:
         return None
-    loaded = _read_wav_mono(wav_path)
-    if loaded is None:
+    # 第二道闸看「whisper 能断出多少换人候选」，不看字数：51.5 秒那片平均
+    # 14.3 字/段，whisper 给它断出 26 句 / 15 段（1.73 倍），切点正好落在
+    # 换人处（「看着你给那些男人洗头」/「弟弟一句」/「我也不要用你的脏钱」），
+    # 2 倍增益门槛把这份活儿整个挡在门外。
+    if len(bounds) < len(segments) * _RESEGMENT_MIN_GAIN:
         return None
-    audio, rate = loaded
-    try:
-        device = str(next(speaker_model.parameters()).device)
-    except (AttributeError, StopIteration, TypeError):
+    finer = _resegment_by_bounds(segments, bounds)
+    if len(finer) < len(segments) * _RESEGMENT_MIN_GAIN:
         return None
-    vectors: list[Any] = []
-    owners: list[int] = []
-    minimum = int(rate * 0.2)  # 太短的一句提不出稳定声纹：跳过这句，不污染簇心
-    for index, (start, end, _label) in enumerate(spans):
-        lo = max(0, int(start * rate))
-        hi = min(audio.size, int(end * rate))
-        if hi - lo < minimum:
-            continue
-        try:
-            # CAM++ 的 inference 一次只认一条（传多条只回第一条），且裸 1-D
-            # 数组会取错维：统一包成 batch 形状的单元素 list 送。
-            results, _meta = inference([audio[lo:hi]], fs=rate, device=device)
-            tensor = results[0]["spk_embedding"]
-            vector = tensor.detach().cpu().numpy().reshape(-1)
-        except (AttributeError, IndexError, KeyError, RuntimeError, TypeError):
-            return None
-        vectors.append(vector / max(float(np.linalg.norm(vector)), 1e-8))
-        owners.append(index)
-    if not vectors:
-        return None
-    return np.vstack(vectors).astype("float32"), np.array(owners, dtype="int")
-
-
-def _purity_of(block: Any) -> float:
-    """一簇嵌入的平均两两余弦；单句簇没有「内部一致」可言，记 0。"""
-    count = int(block.shape[0])
-    if count < 2:
-        return 0.0
-    similarity = block @ block.T
-    upper = similarity[np.triu_indices(count, k=1)]
-    return float(upper.mean()) if upper.size else 0.0
-
-
-def _vote_sentences(labels: Any, owners: Any, count: int) -> Any:
-    """窗级标签按句投票成句级标签（平票取先出现的那一簇，结果确定）。"""
-    votes: list[dict[int, int]] = [{} for _ in range(count)]
-    for label, owner in zip(labels.tolist(), owners.tolist(), strict=True):
-        bucket = votes[owner]
-        bucket[label] = bucket.get(label, 0) + 1
-    chosen = []
-    for bucket in votes:
-        if not bucket:
-            chosen.append(0)
-            continue
-        ranked = sorted(bucket.items(), key=lambda item: (-item[1], item[0]))
-        chosen.append(int(ranked[0][0]))
-    return np.array(chosen, dtype="int")
-
-
-def _stack(parts: list[Any]) -> Any | None:
-    """各片嵌入按顺序拼成整集矩阵；一片缺就整体放弃（不做半截聚类）。"""
-    if not parts:
-        return None
-    try:
-        return np.vstack(parts)
-    except ValueError:
-        return None
-
-
-def _spectral_of(model: Any) -> Any | None:
-    """取 funasr 聚类后端的谱聚类入口（我们的包装类持有 inner）。"""
-    backend = getattr(model, "cb_model", None)
-    inner = getattr(backend, "_inner", backend)
-    return getattr(inner, "spectral_cluster", None)
+    _LOGGER.info(
+        "段落过粗（%d 段，whisper 断出 %d 句）→ 重切成 %d 段（文本仍取 paraformer）",
+        len(segments),
+        len(bounds),
+        len(finer),
+    )
+    return finer
 
 
 def _label_with_whole_episode(
@@ -585,6 +549,7 @@ def _label_with_whole_episode(
     embeddings: Any | None,
     model: Any,
     wav_path: Path,
+    models_dir: Path | None = None,
 ) -> list[AsrSegment]:
     """用全片嵌入定说话人，再按时间重叠落回每个句级段。
 
@@ -595,9 +560,35 @@ def _label_with_whole_episode(
     """
     if not spans:
         return segments
-    spectral = _spectral_of(model)
+    spectral = _resolve_spectral(model, len(segments))
     if spectral is None:
         return _assign_speakers(segments, spans)
+    # 段太粗时先重切：一整段里裹着两个人的对白，段级投票没有出路（见 _resegment_short）。
+    finer = _resegment_short(segments, wav_path, models_dir)
+    if finer is not None:
+        relabeled = _label_resegmented(
+            finer, model, spectral, wav_path, embedder=_sentence_embeddings
+        )
+        if relabeled is not None:
+            return relabeled
+    # 声纹窗口优先：段级 spans 里常混着两个人的声音，按段平均出来的是「平均人」。
+    # 28 秒切片实测（2026-12-15）：4 个段全归角色A；切成 2.5 秒窗口后，
+    # 谱聚类 k=3 能分出妈妈/爸爸/旁白三个人，跟人工判断一致。
+    windows = _diarize_windows(segments)
+    if len(windows) >= 2:
+        window_extracted = _sentence_embeddings(model, wav_path, windows)
+        if window_extracted is not None:
+            vectors, owners = window_extracted
+            if int(vectors.shape[0]) >= 2:
+                window_labels = global_labels(vectors, spectral)
+                if window_labels is not None and len(window_labels) == int(vectors.shape[0]):
+                    merged = [
+                        (windows[int(owner)][0], windows[int(owner)][1], int(label))
+                        for owner, label in zip(
+                            owners.tolist(), window_labels.tolist(), strict=True
+                        )
+                    ]
+                    return _assign_speakers(segments, merged)
     extracted: tuple[Any, Any] | None = None
     labels: Any | None = None
     if embeddings is not None and len(spans) == int(embeddings.shape[0]):
