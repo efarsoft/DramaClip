@@ -9,7 +9,8 @@ import ts from 'typescript';
 /**
  * 注释棘轮（docs/04「注释规约」）：注释里的历史标记只许降不许升，新文件必须为零。
  * 分类规则与服务端 tools/comment_audit.py 共用同一份样本做对拍，改一边要同步改另一边。
- * 清理后在 desktop/ 下用 `UPDATE_COMMENT_LEDGER=1 npx vitest run src/__tests__/commentHygiene.test.ts` 重写台账。
+ * 清理后在 desktop/ 下用 `UPDATE_COMMENT_LEDGER=1 npx vitest run src/__tests__/commentHygiene.test.ts` 重写台账；
+ * 设 COMMENT_WORKLIST=<路径片段|all> 时打印工单（行号、类别、原文）。
  */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -74,8 +75,13 @@ function scriptKind(file: string): ts.ScriptKind {
   return ts.ScriptKind.TS;
 }
 
+interface CommentLine {
+  line: number;
+  text: string;
+}
+
 /** 取一个文件的全部注释行；JSX 文本、正则、字符串与模板文本不算注释。 */
-function commentLines(file: string): string[] {
+function commentLines(file: string): CommentLine[] {
   const text = readFileSync(file, 'utf8');
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
   const ranges = new Map<string, ts.CommentRange>();
@@ -107,12 +113,13 @@ function commentLines(file: string): string[] {
   };
   visit(source);
 
-  const out: string[] = [];
+  const out: CommentLine[] = [];
   const comments = [...ranges.values()]
     .filter((range) => !opaqueSpans.some(([start, end]) => range.pos < end && range.end > start))
     .sort((a, b) => a.pos - b.pos);
   for (const range of comments) {
     const comment = text.slice(range.pos, range.end);
+    const baseLine = text.slice(0, range.pos).split('\n').length;
     let skipBlock = false;
     comment.split('\n').forEach((raw, index) => {
       const line = raw
@@ -121,7 +128,7 @@ function commentLines(file: string): string[] {
         .replace(/^[*/\s]+|[*/\s]+$/g, '');
       if (!line) return;
       if (index === 0 && PRAGMA.test(line)) skipBlock = true;
-      if (!skipBlock) out.push(line);
+      if (!skipBlock) out.push({ line: baseLine + index, text: line });
     });
   }
   return out;
@@ -132,14 +139,14 @@ function commentLinesFor(text: string, extension: string): string[] {
   try {
     const file = path.join(dir, `sample${extension}`);
     writeFileSync(file, text);
-    return commentLines(file);
+    return commentLines(file).map(({ text: line }) => line);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 function hardHits(file: string): number {
-  return commentLines(file).filter((line) => HARD.some(([, pattern]) => pattern.test(line))).length;
+  return commentLines(file).filter(({ text }) => HARD.some(([, pattern]) => pattern.test(text))).length;
 }
 
 function scores(): Record<string, number> {
@@ -209,4 +216,23 @@ it('注释里的历史标记只降不升，新文件为零', () => {
   const stale = Object.keys(ledger.files).filter((file) => !(file in current));
   expect(stale, '台账键已还清账（请删掉死键）').toEqual([]);
   expect(problems).toEqual([]);
+});
+
+it('工单：COMMENT_WORKLIST=<路径片段|all> 时列出硬标记与待人工判断的行', () => {
+  const spec = process.env.COMMENT_WORKLIST;
+  if (!spec) return;
+  const needles = spec.split('|');
+  const wanted = (file: string): boolean =>
+    needles.some((needle) => needle === 'all' || file.split(path.sep).join('/').includes(needle));
+  for (const file of SCAN_ROOTS.flatMap((root) => walk(path.join(REPO, root))).filter(wanted)) {
+    const rel = path.relative(REPO, file).split(path.sep).join('/');
+    const rows = commentLines(file)
+      .map(({ line, text }) => ({ line, text, cls: classify(text) }))
+      .filter((row) => row.cls !== null);
+    if (rows.length === 0) continue;
+    const body = rows
+      .map((row) => `  ${String(row.line).padStart(4)} [${String(row.cls)}] ${row.text.trim().slice(0, 160)}`)
+      .join('\n');
+    process.stdout.write(`## ${rel}\n${body}\n`);
+  }
 });
