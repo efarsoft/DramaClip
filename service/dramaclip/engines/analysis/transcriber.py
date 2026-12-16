@@ -12,7 +12,10 @@ from __future__ import annotations
 # ---- pause_split：停顿切分（外部经 transcriber 访问） ----
 from dramaclip.engines.analysis import pause_split as pause_split
 
-# ---- cloud ----
+# ---- audiocpp ----
+from dramaclip.engines.analysis.asr.audiocpp import (
+    AudiocppAsrEngine as AudiocppAsrEngine,
+)
 from dramaclip.engines.analysis.asr.cloud import (
     DashscopeCloudAsrEngine as DashscopeCloudAsrEngine,
 )

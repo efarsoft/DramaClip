@@ -225,6 +225,25 @@ _SPECS: tuple[ModelSpec, ...] = (
         desc="声纹嵌入+聚类，把台词按角色聚类并标注说话人（角色A/B…）",
         required_files=("campplus_cn_common.bin",),
     ),
+    ModelSpec(
+        model_id="audiocpp-moss-asr",
+        kind="asr",
+        engine="audiocpp",
+        repo_id="audio-cpp/audio.cpp-gguf",
+        ms_repo="audio-cpp/audio.cpp-gguf",
+        placement="asr/audiocpp/moss_transcribe_diarize",
+        name="MOSS-Transcribe-Diarize GGUF（audio.cpp 转写+说话人）",
+        required=True,
+        notes="约 1.7GB；单文件 bf16 GGUF；Apache-2.0；联合转写+说话人分离+时间戳；"
+        "需 audio.cpp 运行时（另一个下载口）",
+        size_label="~1.7GB",
+        tier="accurate",
+        speed=3,
+        quality=5,
+        desc="audio.cpp 版 MOSS：50+ 语言，单模型同时输出文本、说话人与时间戳",
+        required_files=("MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf",),
+        download_files=("MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf",),
+    ),
     # AC 形态（2026-12-07 决策）：Nano 不进主转写链路，只在业主手动点「精修本集」时
     # 按需下载并跑一遍，只替换疑似串字符/幻听的段。实测干净段上它会把「到哪儿」抹成
     # 「到哪」（LLM 解码偏书面化），全片替换是负收益；脏段上则明显更好。

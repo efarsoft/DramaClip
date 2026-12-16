@@ -12,6 +12,7 @@ import pytest
 
 from dramaclip.engines.analysis import runtime
 from dramaclip.engines.analysis.transcriber import (
+    AudiocppAsrEngine,
     DashscopeCloudAsrEngine,
     FasterWhisperEngine,
     OpenaiCompatAsrEngine,
@@ -29,6 +30,7 @@ _BUILDS: dict[str, type] = {
     "paraformer": ParaformerEngine,
     "dashscope_cloud": DashscopeCloudAsrEngine,
     "openai_compat_asr": OpenaiCompatAsrEngine,
+    "audiocpp": AudiocppAsrEngine,
 }
 
 
@@ -77,6 +79,11 @@ def test_engine_path_matches_the_registry_placement(tmp_path: Path) -> None:
         spec = next(s for s in builtin_specs() if s.engine == engine)
         engine_obj = cls(models_dir=models_dir)  # type: ignore[call-arg]
         assert engine_obj._model_dir == models_dir / spec.placement  # type: ignore[attr-defined]
+    spec = next(s for s in builtin_specs() if s.engine == "audiocpp" and s.kind == "asr")
+    from dramaclip.engines.analysis.asr import audiocpp as audiocpp_asr
+
+    expected = models_dir / spec.placement / spec.required_files[0]
+    assert audiocpp_asr.model_path(models_dir) == expected
 
 
 def test_compute_type_setting_reaches_the_engine(tmp_path: Path) -> None:

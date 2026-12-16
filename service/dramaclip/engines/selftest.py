@@ -290,6 +290,7 @@ def _build_asr(
 ) -> Any:
     from dramaclip.engines.analysis.runtime import resolve_asr_device
     from dramaclip.engines.analysis.transcriber import (
+        AudiocppAsrEngine,
         FasterWhisperEngine,
         ParaformerEngine,
         SenseVoiceEngine,
@@ -308,6 +309,12 @@ def _build_asr(
         )
     if spec.engine == "sensevoice":
         return SenseVoiceEngine(models_dir=models_dir, device=device)
+    if spec.engine == "audiocpp":
+        return AudiocppAsrEngine(
+            models_dir=models_dir,
+            data_dir=data_dir or models_dir.parent,
+            device=device,
+        )
     if spec.engine == "paraformer":
         # compute_type 是 whisper（ctranslate2）的概念，funasr 栈不认；device 则是
         # funasr/torch 自己的设备语义，自检必须与正式转写同一条路径。

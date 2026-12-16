@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dramaclip.engines.analysis.transcriber import (
     AsrEngine,
+    AudiocppAsrEngine,
     DashscopeCloudAsrEngine,
     FasterWhisperEngine,
     OpenaiCompatAsrEngine,
@@ -87,7 +88,14 @@ class AnalysisRuntime:
 def wired() -> frozenset[str]:
     """代码里已有构建分支的转写引擎名，与当前机器依赖是否安装无关。"""
     return frozenset(
-        {"faster_whisper", "sensevoice", "paraformer", "dashscope_cloud", "openai_compat_asr"}
+        {
+            "faster_whisper",
+            "sensevoice",
+            "paraformer",
+            "dashscope_cloud",
+            "openai_compat_asr",
+            "audiocpp",
+        }
     )
 
 
@@ -162,6 +170,14 @@ def _build_transcriber(
             base_url=settings.get("asr.base_url", ""),
         )
     device = resolve_asr_device(engine, settings.get("asr.device", "auto"), data_dir)
+    if engine == "audiocpp":
+        diarize = _resolve_diarization(settings, engine=engine, supports=True)
+        return AudiocppAsrEngine(
+            models_dir=models_dir,
+            data_dir=data_dir or models_dir.parent,
+            device=device,
+            diarize=diarize,
+        )
     if engine == "paraformer":
         diarize = _resolve_diarization(
             settings, engine=engine, supports=ParaformerEngine.supports_diarization
@@ -223,6 +239,7 @@ _CLOUD_ENGINES = frozenset({"dashscope_cloud", "openai_compat_asr"})
 _LOCAL_ASSETS = {
     "sensevoice": ("sensevoice-small",),
     "paraformer": ("paraformer-large",),
+    "audiocpp": ("audiocpp-moss-asr",),
 }
 
 
@@ -237,6 +254,12 @@ def _funasr_available() -> bool:
 def missing_runtime(settings: config.Settings, data_dir: Path) -> str | None:
     """本地 funasr 引擎的运行环境预检：缺组时在投递前挡住，不逐集刷失败。"""
     engine = settings.get("asr.engine", "faster_whisper")
+    if engine == "audiocpp":
+        from dramaclip.infra.model_manager import audio_assets
+
+        if not audio_assets.installed(data_dir):
+            return "audio.cpp 运行时未安装：先到引擎中心下载语音运行时"
+        return None
     if engine not in _LOCAL_ASSETS or _funasr_available():
         return None
     from dramaclip.infra import runtime_copy

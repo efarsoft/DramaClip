@@ -194,6 +194,19 @@
       "evidence": ["https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF"],
       "notes": "HF 模型元数据 license=apache-2.0；GGUF 转换件继承上游许可。"
     },
+    "audiocpp-moss-asr": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-16",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Diarize"
+      ],
+      "notes": "GGUF 转换件（MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf）随上游 MOSS-Transcribe-Diarize 权重按 Apache-2.0 分发；audio.cpp 引擎 Apache-2.0 不改变权重许可。"
+    },
     "audiocpp-ace-step": {
       "asset_type": "model",
       "license": "MIT",

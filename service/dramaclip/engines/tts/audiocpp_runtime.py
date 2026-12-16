@@ -28,10 +28,17 @@ SEP_FAMILIES: tuple[str, ...] = (
     "bs_roformer",
     "mossformer2",
 )
+ASR_FAMILIES: tuple[str, ...] = (
+    "moss_transcribe_diarize",
+    "qwen3_asr",
+    "fun_asr_nano",
+    "sense_asr",
+)
 TASK_FAMILIES: dict[str, tuple[str, ...]] = {
     "tts": FAMILIES,
     "sep": SEP_FAMILIES,
     "music": ("ace_step", "stable_audio"),
+    "asr": ASR_FAMILIES,
 }
 
 _HEALTH_TIMEOUT_S = 60.0

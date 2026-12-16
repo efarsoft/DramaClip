@@ -6,12 +6,14 @@ funasr/ctranslate2**（懒加载纪律：依赖没装时连分派表都建不起
 paraformer 输出缺时间戳被解析整条丢弃，chars=0 却 ok=true，正是假绿）。
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from dramaclip.engines import selftest
 from dramaclip.engines.analysis.transcriber import (
+    AudiocppAsrEngine,
     FasterWhisperEngine,
     ParaformerEngine,
     SenseVoiceEngine,
@@ -32,6 +34,7 @@ def test_build_asr_dispatches_to_the_right_engine(tmp_path: Path) -> None:
         ("paraformer", ParaformerEngine),
         ("sensevoice", SenseVoiceEngine),
         ("faster_whisper", FasterWhisperEngine),
+        ("audiocpp", AudiocppAsrEngine),
     ]
     for engine, cls in cases:
         built = selftest._build_asr(tmp_path, _spec(engine), "cpu", "auto")
@@ -39,8 +42,9 @@ def test_build_asr_dispatches_to_the_right_engine(tmp_path: Path) -> None:
 
 
 def test_build_asr_unknown_engine_says_so(tmp_path: Path) -> None:
+    unknown = replace(_spec("paraformer"), engine="no_such_engine")
     with pytest.raises(ValueError, match="没有能力层自检实现"):
-        selftest._build_asr(tmp_path, _spec("audiocpp"), "cpu", "auto")
+        selftest._build_asr(tmp_path, unknown, "cpu", "auto")
 
 
 class _MuteAsr:
