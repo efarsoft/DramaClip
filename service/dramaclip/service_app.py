@@ -108,6 +108,7 @@ EXPLICIT_LIGHT_QUERIES = frozenset(
         "jobs.list",
         "models.import_inspect",
         "models.import_records",
+        "models.audiocpp_status",
         "models.llama_status",
         "models.nano_status",
         "models.orphan_list",

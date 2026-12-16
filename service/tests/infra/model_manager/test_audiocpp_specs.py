@@ -26,15 +26,29 @@ def _spec(model_id: str) -> ModelSpec:
     return found[0]
 
 
-def test_three_families_registered_under_audiocpp() -> None:
-    specs = [s for s in builtin_specs() if s.engine == "audiocpp"]
+def test_four_tts_families_registered_under_audiocpp() -> None:
+    specs = [s for s in builtin_specs() if s.engine == "audiocpp" and s.kind == "tts"]
     assert {s.model_id for s in specs} == set(_EXPECTED)
-    assert all(s.kind == "tts" and not s.required for s in specs)
+    assert all(not s.required for s in specs)
     for model_id, (family, rel) in _EXPECTED.items():
         spec = _spec(model_id)
         assert spec.placement == f"tts/audiocpp/{family}"
         assert spec.download_files == (rel,)
         assert spec.required_files == (rel,)
+
+
+def test_ace_step_registered_under_music() -> None:
+    spec = _spec("audiocpp-ace-step")
+    assert spec.kind == "music" and spec.engine == "audiocpp" and spec.required is True
+    rel = "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-bf16.gguf"
+    assert spec.placement == "music/audiocpp/ace_step"
+    assert spec.download_files == (rel,)
+    assert spec.required_files == (rel,)
+    assert spec.sources() == [
+        ("modelscope", "audio-cpp/audio.cpp-gguf"),
+        ("hf_mirror", "audio-cpp/audio.cpp-gguf"),
+        ("huggingface", "audio-cpp/audio.cpp-gguf"),
+    ]
 
 
 def test_dual_source_modelscope_first() -> None:

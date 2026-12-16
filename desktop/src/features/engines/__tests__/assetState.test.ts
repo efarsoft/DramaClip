@@ -232,6 +232,19 @@ describe('activateSettings', () => {
     expect(values).toEqual({ 'tts.engine': 'kokoro' });
     expect(activeAsset([item], 'tts', values)?.model_id).toBe('kokoro-82m');
   });
+
+  it('audio.cpp 按音色选择对应已装家族：预置音色取 Kokoro，参考音频取克隆家族', () => {
+    const models = [
+      model({ model_id: 'audiocpp-indextts2', kind: 'tts', engine: 'audiocpp', name: 'IndexTTS2' }),
+      model({ model_id: 'audiocpp-kokoro', kind: 'tts', engine: 'audiocpp', name: 'Kokoro' }),
+    ];
+    expect(
+      activeAsset(models, 'tts', { 'tts.engine': 'audiocpp', 'tts.voice.audiocpp': 'zf_xiaobei' })?.model_id,
+    ).toBe('audiocpp-kokoro');
+    expect(
+      activeAsset(models, 'tts', { 'tts.engine': 'audiocpp', 'tts.voice.audiocpp': 'C:/ref.wav' })?.model_id,
+    ).toBe('audiocpp-indextts2');
+  });
 });
 
 describe('本地导入的两种货：清单内多一个来源标记，清单外另起一组', () => {

@@ -3,15 +3,20 @@
 import hashlib
 import io
 import json
+import sqlite3
 import threading
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from dramaclip.api import models as models_api
 from dramaclip.infra import gpu
 from dramaclip.infra.model_manager import audio_assets
+from dramaclip.transport.notify import Notifier
+from dramaclip.transport.rpc import Router, RpcRequest
 
 
 def _zip_bytes(top: str = "") -> bytes:
@@ -190,3 +195,73 @@ def test_install_refuses_asset_without_sha_before_download(
 def test_install_rejects_unknown_variant(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="未知变体"):
         audio_assets.install(tmp_path, cancel=threading.Event(), variant="rocm")
+
+
+def _rpc_context(memory_db: sqlite3.Connection, tmp_path: Path) -> SimpleNamespace:
+    from dramaclip.infra import jobs as jobs_mod
+    from dramaclip.infra.storage import db
+
+    db.migrate(memory_db)
+    return SimpleNamespace(
+        conn=memory_db,
+        data_dir=tmp_path,
+        work_dir=tmp_path / "cache",
+        settings={},
+        notifier=Notifier(lambda m: None),
+        cancel_events={},
+        job_store=jobs_mod.JobStore(memory_db),
+    )
+
+
+def test_rpc_audiocpp_status_and_install(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RPC 接线：status 读安装态；install 起作业至 completed、取消事件回收。"""
+    context = _rpc_context(memory_db, tmp_path)
+    router = Router()
+    models_api.register(router, context)
+
+    def rpc(method: str):
+        response = router.dispatch(RpcRequest(id="t", method=method, params={}))
+        assert response.error is None, response.error
+        return response.result
+
+    status = rpc("models.audiocpp_status")
+    assert status["installed"] is False and status["variant"] == ""
+
+    monkeypatch.setattr(
+        audio_assets,
+        "install",
+        lambda data_dir, cancel, on_progress: {
+            "dir": str(data_dir),
+            "variant": "cpu",
+            "tag": audio_assets.AUDIOCPP_TAG,
+            "variant_reason": "未检测到可用显卡：装 CPU 档",
+        },
+    )
+    result = rpc("models.audiocpp_install")
+    job_id = str(result["job_id"])
+    job: dict[str, Any] | None = None
+    for _ in range(200):
+        job = context.job_store.get(job_id)
+        assert job is not None
+        if job["status"] in ("completed", "failed"):
+            break
+        threading.Event().wait(0.05)
+    assert job is not None and job["status"] == "completed", job.get("error")
+    assert context.cancel_events == {}, "终态后取消事件要回收"
+
+
+def test_rpc_audiocpp_install_rejects_when_already_installed(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    context = _rpc_context(memory_db, tmp_path)
+    router = Router()
+    models_api.register(router, context)
+    root = tmp_path / "tools" / "audio.cpp"
+    root.mkdir(parents=True)
+    (root / "audiocpp_server.exe").write_bytes(b"MZ")
+    (root / "audiocpp_cli.exe").write_bytes(b"MZ")
+
+    response = router.dispatch(RpcRequest(id="t", method="models.audiocpp_install", params={}))
+    assert response.error is not None and "已就绪" in response.error.message

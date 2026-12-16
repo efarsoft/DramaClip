@@ -17,8 +17,9 @@ def _spec(model_id: str):
 
 def test_four_acestep_specs_registered_as_music() -> None:
     music = [s for s in builtin_specs() if s.kind == "music"]
-    assert {s.model_id for s in music} == _MUSIC_IDS
-    assert all(s.engine == "acestep" for s in music)
+    legacy = [s for s in music if s.engine == "acestep"]
+    assert {s.model_id for s in legacy} == _MUSIC_IDS
+    assert {s.model_id for s in music if s.engine == "audiocpp"} == {"audiocpp-ace-step"}
 
 
 def test_music_specs_are_dual_source_and_whitelisted() -> None:

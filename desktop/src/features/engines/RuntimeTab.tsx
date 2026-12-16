@@ -5,6 +5,7 @@ import { useUiStore } from '../../stores/ui';
 import { tokens } from '../../styles/theme';
 import type { SettingsMap } from './EnginesPage';
 import { GpuCard } from './GpuCard';
+import { AudiocppRuntimeSlot } from './AudiocppRuntimeSlot';
 import { LlamaRuntimeSlot } from './LlamaRuntimeSlot';
 import { LocalRuntimeSlot } from './LocalRuntimeSlot';
 import { MachinePanel } from './MachinePanel';
@@ -40,6 +41,15 @@ export function RuntimeTab({
         <GpuCard info={info} device={settings['asr.device'] ?? 'auto'} onRefresh={refresh} />
         <MachinePanel models={models} />
       </div>
+      <SectionCard>
+        <div style={{ display: 'grid', gap: tokens.spaceMd }}>
+          <strong style={{ color: tokens.textPrimary }}>语音合成运行时</strong>
+          <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
+            audio.cpp：本地配音 TTS 依赖；CUDA / Vulkan / CPU 变体按显卡自动选择。
+          </span>
+          <AudiocppRuntimeSlot showInstalled />
+        </div>
+      </SectionCard>
       <SectionCard>
         <div style={{ display: 'grid', gap: tokens.spaceMd }}>
           <strong style={{ color: tokens.textPrimary }}>本地智能运行环境</strong>

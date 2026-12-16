@@ -78,7 +78,8 @@ export function MusicRuntimeSlot(): ReactElement {
     );
   }
   if (runtime.installed) {
-    return <Box tone="ok"><span>配乐运行环境已就绪（torch {runtime.torch_variant}）</span></Box>;
+    const backend = runtime.torch_variant === 'audio.cpp' ? 'audio.cpp' : `torch ${runtime.torch_variant}`;
+    return <Box tone="ok"><span>{`配乐运行环境已就绪（${backend}）`}</span></Box>;
   }
   return (
     <Box tone="warning">

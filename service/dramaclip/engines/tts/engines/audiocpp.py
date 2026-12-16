@@ -24,6 +24,7 @@ class AudiocppEngine:
         self._device = compute.normalize_requested(device)
         self._data_dir = data_dir
         self._models = audiocpp_runtime.discover_models(model_dir)
+        self._host: audiocpp_runtime.AudiocppHost | None = None
         self._server: audiocpp_runtime.AudiocppServer | None = None
         self._report: compute.ComputeReport | None = None
 
@@ -63,6 +64,9 @@ class AudiocppEngine:
         return self._report
 
     def release_worker(self) -> None:
+        host, self._host = self._host, None
+        if host is not None:
+            host.release()
         server, self._server = self._server, None
         if server is not None:
             server.close()
@@ -103,6 +107,31 @@ class AudiocppEngine:
             payload["options"] = options
         return payload
 
+    def _shared_host_eligible(self, data: Path) -> bool:
+        expected = (data / "models" / "tts" / "audiocpp").resolve()
+        try:
+            return self._model_dir.resolve() == expected
+        except OSError:
+            return False
+
+    def _ensure_host(self) -> audiocpp_runtime.AudiocppHost:
+        if self._host is not None and self._report is not None:
+            return self._host
+        data = self._data()
+        backend, note = audiocpp_runtime.backend_for(data, self._device)
+        host = audiocpp_runtime.acquire_host(
+            data, backend, requested=self._device, reason=note
+        )
+        self._host = host
+        self._report = compute.ComputeReport(
+            component=_COMPONENT,
+            requested=self._device,
+            resolved=backend,
+            actual=backend,
+            reason=note if backend == "cpu" else "",
+        )
+        return host
+
     def _ensure_server(self) -> audiocpp_runtime.AudiocppServer:
         if self._server is not None and self._report is not None:
             return self._server
@@ -137,8 +166,14 @@ class AudiocppEngine:
         payload = self._build_payload(
             family, text, voice, emo=emo, duration_factor=duration_factor
         )
-        server = self._ensure_server()
-        audio = server.request_speech(payload, timeout=_SYNTHESIS_TIMEOUT_S)
+        if self._shared_host_eligible(self._data()):
+            audio = self._ensure_host().request_speech(
+                payload, timeout=_SYNTHESIS_TIMEOUT_S
+            )
+        else:
+            audio = self._ensure_server().request_speech(
+                payload, timeout=_SYNTHESIS_TIMEOUT_S
+            )
         if not audio:
             raise RuntimeError("audio.cpp 返回了空音频")
         out_path.parent.mkdir(parents=True, exist_ok=True)

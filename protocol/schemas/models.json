@@ -979,6 +979,63 @@
       }
     },
     {
+      "name": "models.audiocpp_status",
+      "summary": "语音推理运行时（audio.cpp）安装态：installed + tag/variant/文件清单（variant = cuda133 / cuda124 / vulkan / cpu）",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "installed",
+          "exe",
+          "tag",
+          "variant",
+          "files"
+        ],
+        "properties": {
+          "installed": {
+            "type": "boolean"
+          },
+          "exe": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "models.audiocpp_install",
+      "summary": "一键下载 audio.cpp 语音推理运行时（变体按显卡自动选：N 卡按驱动 CUDA 上限与算力选 CUDA 13.3 / 12.4 构建，AMD/Intel 等显卡选 Vulkan 构建，无独显选 CPU 构建；作业模式有进度可取消）",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
       "name": "models.nano_status",
       "summary": "Fun-ASR-Nano 精修通道就绪度：模型权重（走 models.download）+ 运行时二进制两段",
       "params": {

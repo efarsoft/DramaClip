@@ -6,9 +6,9 @@
  */
 import type { DefaultOptionType } from 'antd/es/select';
 
-export type TtsEngineName = 'kokoro' | 'edge' | 'indextts2' | 'cosyvoice_cloud' | 'openai_compat';
+export type TtsEngineName = 'audiocpp' | 'kokoro' | 'edge' | 'indextts2' | 'cosyvoice_cloud' | 'openai_compat';
 
-export const TTS_ENGINES: readonly TtsEngineName[] = ['kokoro', 'edge', 'indextts2', 'cosyvoice_cloud', 'openai_compat'];
+export const TTS_ENGINES: readonly TtsEngineName[] = ['audiocpp', 'kokoro', 'edge', 'indextts2', 'cosyvoice_cloud', 'openai_compat'];
 
 /** 不需要本地模型的引擎：Edge 免模型免资产。云端引擎（cosyvoice_cloud/openai_compat）
  *  以资产行为准（跟 cosyvoice_cloud 同口径：就绪卡等自检，不冒充免装）。 */
@@ -16,6 +16,7 @@ export const TTS_MODEL_FREE_ENGINES: readonly TtsEngineName[] = ['edge'];
 
 /** 引擎短名 → 展示名（设置值只有短名，UI 上说短名等于让人猜）。 */
 export const TTS_ENGINE_LABEL: Record<TtsEngineName, string> = {
+  audiocpp: 'audio.cpp',
   kokoro: 'Kokoro 82M',
   edge: 'Edge',
   indextts2: 'IndexTTS-2.5',
@@ -173,7 +174,27 @@ const QWEN_AUDIO_TTS_VOICES = [
   { label: 'longjielidou_v3.6 · 男声（龙杰力豆）', value: 'longjielidou_v3.6' },
 ];
 
+const AUDIOCPP_KOKORO_FEMALE_IDS = [
+  'zf_xiaobei', 'zf_xiaoni', 'zf_xiaoxiao', 'zf_xiaoyi',
+];
+const AUDIOCPP_KOKORO_MALE_IDS = [
+  'zm_yunjian', 'zm_yunxi', 'zm_yunxia', 'zm_yunyang',
+];
+const AUDIOCPP_KOKORO_VOICES: readonly DefaultOptionType[] = [
+  { label: '女声', options: female(AUDIOCPP_KOKORO_FEMALE_IDS) },
+  { label: '男声', options: male(AUDIOCPP_KOKORO_MALE_IDS) },
+];
+const AUDIOCPP_PRESET_VOICES = new Set<string>([
+  ...AUDIOCPP_KOKORO_FEMALE_IDS,
+  ...AUDIOCPP_KOKORO_MALE_IDS,
+]);
+
+export function isAudiocppPresetVoice(voice: string): boolean {
+  return AUDIOCPP_PRESET_VOICES.has(voice);
+}
+
 export const TTS_VOICE_OPTIONS: Record<TtsEngineName, DefaultOptionType[]> = {
+  audiocpp: [...AUDIOCPP_KOKORO_VOICES],
   kokoro: [
     { label: '女声', options: female(KOKORO_FEMALE_IDS) },
     { label: '男声', options: male(KOKORO_MALE_IDS) },

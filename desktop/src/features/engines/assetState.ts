@@ -408,12 +408,41 @@ export function localDomainModels(
   return models.filter((model) => model.kind === kind && model.cloud !== true);
 }
 
+const AUDIOCPP_PRESET_MODEL = 'audiocpp-kokoro';
+const AUDIOCPP_CLONE_MODELS = ['audiocpp-indextts2', 'audiocpp-qwen3-tts', 'audiocpp-cosyvoice3'];
+
+function audiocppActiveAsset(
+  models: readonly ModelInfo[],
+  settings: Readonly<Record<string, string>>,
+): ModelInfo | undefined {
+  const candidates = models.filter((model) => model.kind === 'tts' && model.engine === 'audiocpp');
+  if (candidates.length === 0) return undefined;
+  const voice = (settings['tts.voice.audiocpp'] ?? '').trim();
+  const usingRef = voice !== '' && (/[\\/]/.test(voice) || /\.(wav|mp3|flac|m4a|ogg)$/i.test(voice));
+  const order = usingRef
+    ? [...AUDIOCPP_CLONE_MODELS, AUDIOCPP_PRESET_MODEL]
+    : [AUDIOCPP_PRESET_MODEL, ...AUDIOCPP_CLONE_MODELS];
+  for (const modelId of order) {
+    const hit = candidates.find((model) => model.model_id === modelId && model.status === 'installed');
+    if (hit !== undefined) return hit;
+  }
+  for (const modelId of order) {
+    const hit = candidates.find((model) => model.model_id === modelId);
+    if (hit !== undefined) return hit;
+  }
+  return candidates[0];
+}
+
 export function activeAsset(
   models: readonly ModelInfo[],
   kind: 'asr' | 'tts',
   settings: Readonly<Record<string, string>>,
 ): ModelInfo | undefined {
-  if (kind === 'tts') return findAsset(models, 'tts', settings['tts.engine'] ?? '');
+  if (kind === 'tts') {
+    const engine = settings['tts.engine'] ?? '';
+    if (engine === 'audiocpp') return audiocppActiveAsset(models, settings);
+    return findAsset(models, 'tts', engine);
+  }
   const engine = settings['asr.engine'] ?? '';
   if (engine !== '' && engine !== 'faster_whisper') return findAsset(models, 'asr', engine);
   return findAsset(models, 'asr', settings['asr.model'] ?? '');

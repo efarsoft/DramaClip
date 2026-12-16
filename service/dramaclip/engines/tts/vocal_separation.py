@@ -14,6 +14,7 @@ mode 参数分发。QC 实测对比（scratch/ref-voice-10s.wav，2026-09-28）�
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import threading
@@ -27,6 +28,7 @@ from dramaclip.infra.compute import ComputeReport
 from dramaclip.infra.model_manager.fetch import download_file
 from dramaclip.infra.paths import resolve_data_dir
 
+_LOGGER = logging.getLogger(__name__)
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _MODEL_FILENAME = "UVR_MDXNET_KARA_2.onnx"
 #: 实测精确字节数（2026-09-28 下载量得）：expected_size 是精确匹配校验，防代理截断。
@@ -64,6 +66,19 @@ def clean_reference(
     在 worker 回执里）；承诺兑现由 _collect 组回执后 assert_success 拦——
     请求 gpu 落 cpu 判违约，落 dml/cuda 算兑现。"""
     requested = compute.normalize_requested(device)
+    from dramaclip.engines.tts import audiocpp_separation
+
+    if audiocpp_separation.available(models_dir):
+        try:
+            separated = audiocpp_separation.clean_reference(
+                models_dir, src, device=requested
+            )
+            return SeparationResult(path=separated.path, compute=separated.compute)
+        except Exception as exc:  # noqa: BLE001 - 迁移期旧链路兜底
+            py = _venv_python()
+            if not py.is_file():
+                raise
+            _LOGGER.warning("audio.cpp 分离失败，回退旧链路：%s", exc)
     worker_device = "auto" if requested == "gpu" else requested
     py = _venv_python()
     if not py.is_file():

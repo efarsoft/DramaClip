@@ -17,13 +17,15 @@ export function RefVoiceSelect({
   settings,
   onSave,
   slot,
+  engine = 'indextts2',
 }: {
   settings: DomainTabProps['settings'];
   onSave: DomainTabProps['onSave'];
   slot?: 'a' | 'b';
+  engine?: string;
 }): ReactElement {
   const key =
-    slot === undefined ? voiceSettingKey('indextts2') : voiceSlotKey('indextts2', slot);
+    slot === undefined ? voiceSettingKey(engine) : voiceSlotKey(engine, slot);
   const value = settings[key] ?? '';
   const empty = value === '';
   return (

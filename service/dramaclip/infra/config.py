@@ -98,6 +98,7 @@ DEFAULTS: dict[str, str] = {
     "tts.device": "auto",
     # 音色按引擎独立成键：两引擎音色体系互不相通（Kokoro 音色名 / 微软官方名）
     "tts.voice.kokoro": "zf_001",
+    "tts.voice.audiocpp": "zf_xiaobei",
     "tts.voice.edge": "zh-CN-XiaoxiaoNeural",
     # 语速（"1.1" 这类倍率字符串）：空 = 引擎默认。同 tts.model 的口径——
     # 读它的代码存在，键就必须在这里有名字。

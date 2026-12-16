@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   TTS_ENGINES,
+  isAudiocppPresetVoice,
   isModelFreeEngine,
   ttsEngineLabel,
   voiceOptions,
@@ -16,14 +17,32 @@ import {
 } from '../ttsVoices';
 
 describe('配音引擎下拉与音色表', () => {
-  it('下拉里只有工厂真能创建的引擎：kokoro + indextts2 本地，三云端在册', () => {
+  it('下拉里只有工厂真能创建的引擎：audio.cpp + kokoro + indextts2 本地，三云端在册', () => {
     expect([...TTS_ENGINES]).toEqual([
+      'audiocpp',
       'kokoro',
       'edge',
       'indextts2',
       'cosyvoice_cloud',
       'openai_compat',
     ]);
+  });
+
+  it('audio.cpp 预置音色使用其 Kokoro 音色 ID，旧 zf_001 编号不混入', () => {
+    const options = voiceOptions('audiocpp');
+    const values = new Set<string>();
+    for (const group of options) {
+      const children = (group as { options?: { value?: string }[] }).options ?? [group];
+      for (const item of children) {
+        if (typeof item.value === 'string') values.add(item.value);
+      }
+    }
+    expect(values.has('zf_xiaobei')).toBe(true);
+    expect(values.has('zm_yunxi')).toBe(true);
+    expect(values.has('zf_001')).toBe(false);
+    expect(isAudiocppPresetVoice('zf_xiaobei')).toBe(true);
+    expect(isAudiocppPresetVoice('C:/voice/ref.wav')).toBe(false);
+    expect(ttsEngineLabel('audiocpp')).toBe('audio.cpp');
   });
 
   it('indextts2 音色=参考音频不走下拉，标签如实', () => {

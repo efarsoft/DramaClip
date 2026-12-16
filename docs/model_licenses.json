@@ -194,6 +194,19 @@
       "evidence": ["https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF"],
       "notes": "HF 模型元数据 license=apache-2.0；GGUF 转换件继承上游许可。"
     },
+    "audiocpp-ace-step": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-16",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "https://github.com/ace-step/ACE-Step-1.5"
+      ],
+      "notes": "GGUF 转换件（ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-bf16.gguf）随上游 ACE-Step 1.5 权重按 MIT 分发；audio.cpp 引擎 Apache-2.0 不改变权重许可。"
+    },
     "acestep-v15": {
       "asset_type": "model",
       "license": "MIT",

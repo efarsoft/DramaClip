@@ -1525,6 +1525,8 @@ export const METHOD_NAMES = [
   'models.install_music_runtime',
   'models.llama_status',
   'models.llama_install',
+  'models.audiocpp_status',
+  'models.audiocpp_install',
   'models.nano_status',
   'models.nano_install',
   'bgm.generate',

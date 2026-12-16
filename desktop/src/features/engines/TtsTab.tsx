@@ -7,6 +7,7 @@ import { Alert, Button } from 'antd';
 import type { ReactElement } from 'react';
 import type { EngineConfig, ModelInfo } from '@dramaclip/protocol';
 import { tokens } from '../../styles/theme';
+import { pickAudioFile } from '../../services/client';
 import type { DomainTabProps } from './EnginesPage';
 import type { AssetState, Reports } from './assetState';
 import { localDomainModels,
@@ -38,11 +39,13 @@ import { SettingSelect } from './SettingSelect';
 import { TtsPreviewButton } from './TtsPreviewButton';
 import { previewNotice } from './ttsPreview';
 import { useDownloadState } from './useDownloadProgress';
+import { AudiocppRuntimeSlot } from './AudiocppRuntimeSlot';
 import { CloudNudgeCard } from './CloudNudgeCard';
 import { cloudRecommendation } from './cloudRecommend';
 import { useLocalRuntime } from './useLocalRuntime';
 import {
   TTS_ENGINES,
+  isAudiocppPresetVoice,
   isModelFreeEngine,
   ttsEngineLabel,
   voiceOptions,
@@ -50,6 +53,7 @@ import {
 } from './ttsVoices';
 
 const ENGINE_KIND_LABEL: Record<string, string> = {
+  audiocpp: '本地 · 免费离线（audio.cpp）',
   kokoro: '本地 · 免费离线',
   edge: '云端 · 免费无需 API Key',
   indextts2: '本地 · 音色克隆（N 卡实时 / CPU 预生成）',
@@ -58,6 +62,7 @@ const ENGINE_KIND_LABEL: Record<string, string> = {
 };
 
 const VOICE_HINT: Record<string, string> = {
+  audiocpp: '预置音色走 audio.cpp Kokoro；选择参考音频则用已安装的克隆模型（IndexTTS-2.5 / Qwen3-TTS / CosyVoice3）',
   kokoro: 'Kokoro 提供 100 个中文音色（55 女 + 45 男），下拉可搜索',
   edge: '微软官方中文音色，覆盖普通话 / 东北 / 陕西 / 粤语 / 台湾',
   indextts2: '零样本克隆：选一段 3~10 秒干净人声做音色（如剧集主角台词）；截自剧集的参考带 BGM，先点「人声分离」',
@@ -128,6 +133,7 @@ export function TtsTab({
           onPickCloud={pickCloud}
         />
       )}
+      {engine === 'audiocpp' ? <AudiocppRuntimeSlot /> : null}
       {/* IndexTTS 运行环境安装槽：配音页固定显示（业主裁决 2026-09-24）——入口可见性
           不该押在「先切到 indextts2」上，资产库那行的试听/选为生效随时会撞上它。
           判据是 models.local_runtime_status：装好后槽自己消失，不是常驻横幅。
@@ -416,6 +422,9 @@ function VoiceRow({
   settings: DomainTabProps['settings'];
   onSave: DomainTabProps['onSave'];
 }): ReactElement {
+  if (engine === 'audiocpp') {
+    return <AudiocppVoiceRow voice={voice} state={state} settings={settings} onSave={onSave} />;
+  }
   if (engine === 'indextts2') {
     return (
       <span style={{ display: 'inline-flex', alignItems: 'flex-start', gap: tokens.spaceSm }}>
@@ -441,6 +450,59 @@ function VoiceRow({
     <span style={{ display: 'inline-flex', alignItems: 'flex-start', gap: tokens.spaceSm }}>
       <VoiceSelect engine={engine} settings={settings} onSave={onSave} />
       <TtsPreviewButton engine={engine} voice={voice} blocked={previewNotice({ engine, voice, state })} />
+    </span>
+  );
+}
+
+function AudiocppVoiceRow({
+  voice,
+  state,
+  settings,
+  onSave,
+}: {
+  voice: string;
+  state: AssetState | null;
+  settings: DomainTabProps['settings'];
+  onSave: DomainTabProps['onSave'];
+}): ReactElement {
+  const key = voiceSettingKey('audiocpp');
+  const usingRef = voice !== '' && !isAudiocppPresetVoice(voice);
+  if (usingRef) {
+    return (
+      <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: tokens.spaceSm }}>
+        <RefVoiceSelect engine="audiocpp" settings={settings} onSave={onSave} />
+        <Button
+          size="small"
+          onClick={() => {
+            onSave({ [key]: 'zf_xiaobei' });
+          }}
+        >
+          改用预置音色
+        </Button>
+        <RefCleanButton
+          path={voice}
+          onCleaned={(path) => {
+            onSave({ [key]: path });
+          }}
+        />
+        <TtsPreviewButton engine="audiocpp" voice={voice} blocked={previewNotice({ engine: 'audiocpp', voice, state })} />
+      </span>
+    );
+  }
+  return (
+    <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: tokens.spaceSm }}>
+      <VoiceSelect engine="audiocpp" settings={settings} onSave={onSave} />
+      <Button
+        size="small"
+        onClick={() => {
+          void pickAudioFile().then((path) => {
+            if (path !== null) onSave({ [key]: path });
+          });
+        }}
+      >
+        选择参考音频
+      </Button>
+      <TtsPreviewButton engine="audiocpp" voice={voice} blocked={previewNotice({ engine: 'audiocpp', voice, state })} />
     </span>
   );
 }
@@ -481,7 +543,7 @@ function VoiceSelect({
     <SettingSelect
       value={settings[key] ?? ''}
       options={voiceOptions(engine, model)}
-      searchable={engine === 'kokoro'}
+      searchable={engine === 'kokoro' || engine === 'audiocpp'}
       onChange={(value: string) => {
         onSave({ [key]: value });
       }}

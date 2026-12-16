@@ -46,6 +46,7 @@ _UNMODELLED_FROZEN: frozenset[str] = frozenset(
         "export.publish_report",
         "export.selfcheck",
         "export.set_publish_data",
+        "models.audiocpp_status",
         "models.clean_orphan",
         "models.clean_residue",
         "models.delete",

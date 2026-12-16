@@ -66,6 +66,51 @@ def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any
     return {"job_id": job_id}
 
 
+def audiocpp_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
+    """语音运行时（audio.cpp）安装状态。"""
+    from dramaclip.infra.model_manager import audio_assets
+
+    return {
+        "installed": audio_assets.installed(context.data_dir),
+        "exe": str(audio_assets.server_exe(context.data_dir)),
+        **audio_assets.marker_state(context.data_dir),
+    }
+
+
+def audiocpp_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
+    """一键下载 audio.cpp 语音推理运行时（按显卡选变体，作业模式有进度可取消）。"""
+    from dramaclip.infra.model_manager import audio_assets
+
+    if audio_assets.installed(context.data_dir):
+        raise RpcDomainError(_ERR_MODEL_STATE, "audio.cpp 运行时已就绪")
+    active = first_active_job(context, "audiocpp_runtime")
+    if active is not None:
+        raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
+
+    def _install(job_id: str, cancel_event: threading.Event) -> str:
+        result = audio_assets.install(
+            context.data_dir,
+            cancel=cancel_event,
+            on_progress=lambda percent, stage: context.job_store.set_progress(
+                job_id, float(percent), stage
+            ),
+        )
+        return (
+            f"audio.cpp 语音运行时安装完成（{result['variant']}，{result['tag']}）："
+            f"{result.get('variant_reason', '')}"
+        )
+
+    job_id = launch_threaded_job(
+        context,
+        job_type="audiocpp_runtime",
+        ref_id="audiocpp-runtime",
+        thread_prefix="audiocpp-runtime",
+        work=_install,
+        failure_message=_failure_with_origin,
+    )
+    return {"job_id": job_id}
+
+
 def nano_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
     """Fun-ASR-Nano 精修通道的资产就绪度（模型权重 + 运行时二进制两段）。"""
     from dramaclip.infra.model_manager import nano_assets

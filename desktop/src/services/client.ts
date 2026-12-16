@@ -485,6 +485,19 @@ export const musicRuntimeApi = {
     rpc<{ job_id: string }>('models.install_music_runtime', {}),
 } as const;
 
+/** 语音运行时（audio.cpp）：变体按显卡自动选，安装走作业模式。 */
+export const audiocppRuntimeApi = {
+  status: (): Promise<{
+    installed: boolean;
+    exe: string;
+    tag: string;
+    variant: string;
+    files: string[];
+  }> => rpc('models.audiocpp_status', {}),
+  install: (): Promise<{ job_id: string }> =>
+    rpc<{ job_id: string }>('models.audiocpp_install', {}),
+} as const;
+
 /** 视觉推理运行时（llama.cpp，0.2.5 主题一 1.1）：变体按显卡自动选，安装走作业模式。 */
 export const llamaRuntimeApi = {
   status: (): Promise<{

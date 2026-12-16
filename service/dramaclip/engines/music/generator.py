@@ -52,6 +52,7 @@ class GenerateRequest:
     duration_s: float
     bpm: float | None
     emotion: str  # 落库归类用（生成参数本身不消费它）
+    seed: int | None = None
 
 
 def build_request(
@@ -59,6 +60,7 @@ def build_request(
     duration_s: float,
     caption_override: str | None = None,
     bpm: float | None = None,
+    seed: int | None = None,
 ) -> GenerateRequest:
     """情绪+时长 → 生成请求。caption 覆盖为空串时回退预设（不生成无描述请求）。"""
     caption = (caption_override or "").strip() or EMOTION_CAPTIONS.get(
@@ -70,4 +72,5 @@ def build_request(
         duration_s=float(duration_s),
         bpm=float(bpm) if bpm is not None else target_bpm(emotion),
         emotion=emotion,
+        seed=seed,
     )

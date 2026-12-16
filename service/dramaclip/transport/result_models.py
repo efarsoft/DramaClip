@@ -538,6 +538,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "models.install_local_runtime": JobAcceptedResult,
     "models.install_music_runtime": JobAcceptedResult,
     "models.llama_install": JobAcceptedResult,
+    "models.audiocpp_install": JobAcceptedResult,
     "export.submit": ExportSubmitResult,
     "export.retry": ExportRetryResult,
     "export.list": ExportListResult,
