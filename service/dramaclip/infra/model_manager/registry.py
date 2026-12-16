@@ -432,6 +432,8 @@ _REQUIREMENTS: dict[str, tuple[str, ...]] = {
     # v3 与 300M 的差异：cosyvoice3.yaml + speech_tokenizer_v3.onnx + CosyVoice-BlankEN/
     # 目录（文本前端词表）。清单量自 HF Fun-CosyVoice3-0.5B-2512（本机验证组合的取文件集）。
     "cosyvoice3": ("cosyvoice3.yaml", "llm.pt", "flow.pt", "hift.pt", "speech_tokenizer_v3.onnx"),
+    # audio.cpp：每族一个子目录（目录名=家族），任一份 GGUF 即视为有模型；二进制另由 audio_assets 管。
+    "audiocpp": ("*/*.gguf",),
 }
 _WEIGHT_SUFFIXES = (".bin", ".pth", ".pt", ".onnx", ".safetensors", ".gguf", ".ckpt")
 _HEX = set("0123456789abcdef")

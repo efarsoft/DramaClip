@@ -223,7 +223,7 @@ def _reference_quality(engine: str, voice: str) -> dict[str, Any] | None:
     result 的 schema 无 additionalProperties:false，contract_sync 只钉 required
     集合与方法名单——附加字段属开放集，不动 protocol/*（禁碰）也合法。
     """
-    if engine != "indextts2":
+    if engine not in ("indextts2", "audiocpp"):
         return None  # 固定音色表引擎（edge/kokoro）没有参考音频这一说
     ref = Path(voice)
     if voice == "" or not ref.is_file():

@@ -22,7 +22,7 @@ from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import voice_profiles as voice_profiles_repo
 
-_VOICE_NEEDED_ENGINES = frozenset({"indextts2", "cosyvoice", "cosyvoice3"})
+_VOICE_NEEDED_ENGINES = frozenset({"indextts2", "cosyvoice", "cosyvoice3", "audiocpp"})
 
 
 def _bound_profile(context: AppContext, project_id: str) -> dict[str, Any] | None:

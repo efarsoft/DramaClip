@@ -23,6 +23,7 @@ _MODEL_DIRS: dict[str, Path | None] = {
     "indextts2": Path("tts") / "indextts2",
     "cosyvoice": Path("tts") / "cosyvoice300m",
     "cosyvoice3": Path("tts") / "funcosyvoice3",
+    "audiocpp": Path("tts") / "audiocpp",
 }
 
 
@@ -114,6 +115,10 @@ def _create_engine(
         # 引擎代际传进实例：300M 与 v3 的必需文件名不同（yaml/tokenizer 代际），
         # 判据只认 registry 那一份，实例自己不再猜
         return CosyVoiceEngine(_local_dir(engine, models_dir), engine, device=device)
+    if engine == "audiocpp":
+        from dramaclip.engines.tts.engines.audiocpp import AudiocppEngine
+
+        return AudiocppEngine(_local_dir(engine, models_dir), device=device, data_dir=data_dir)
     available = " / ".join(sorted(supported()))
     raise ValueError(f"未知 TTS 引擎: {engine}（可用: {available}）")
 

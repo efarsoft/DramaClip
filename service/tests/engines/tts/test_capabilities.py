@@ -190,5 +190,6 @@ def test_factory_capabilities_never_touches_supported_set() -> None:
             "cosyvoice3",
             "cosyvoice_cloud",
             "openai_compat",
+            "audiocpp",
         }
     )

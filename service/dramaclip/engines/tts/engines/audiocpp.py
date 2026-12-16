@@ -1,0 +1,143 @@
+"""audio.cpp 本地 TTS 引擎：克隆走参考音频，情绪与定长按家族走 options。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from dramaclip.engines.tts import audiocpp_runtime, emotion
+from dramaclip.engines.tts.base import EngineCaps
+from dramaclip.infra import compute
+from dramaclip.infra.model_manager import audio_assets
+from dramaclip.infra.paths import resolve_data_dir
+
+_CLONE_FAMILIES: tuple[str, ...] = ("index_tts2", "qwen3_tts")
+_SYNTHESIS_TIMEOUT_S = 600.0
+_COMPONENT = "tts.audiocpp"
+
+
+class AudiocppEngine:
+    def __init__(
+        self, model_dir: Path, device: str = "auto", data_dir: Path | None = None
+    ) -> None:
+        self._model_dir = model_dir
+        self._device = compute.normalize_requested(device)
+        self._data_dir = data_dir
+        self._models = audiocpp_runtime.discover_models(model_dir)
+        self._server: audiocpp_runtime.AudiocppServer | None = None
+        self._report: compute.ComputeReport | None = None
+
+    @property
+    def name(self) -> str:
+        return "audiocpp"
+
+    def _data(self) -> Path:
+        return self._data_dir if self._data_dir is not None else resolve_data_dir()
+
+    def is_available(self) -> tuple[bool, str]:
+        data = self._data()
+        if not audio_assets.installed(data):
+            return False, "audio.cpp 运行时未安装（缺 audiocpp_server.exe）"
+        if not self._models:
+            return False, (
+                f"缺模型：{self._model_dir} 下没有 index_tts2 / qwen3_tts / kokoro_tts 的 GGUF"
+            )
+        try:
+            audiocpp_runtime.backend_for(data, self._device)
+        except (RuntimeError, compute.ComputeUnavailableError) as exc:
+            return False, str(exc)
+        return True, "模型就绪"
+
+    def capabilities(self) -> EngineCaps:
+        available, reason = self.is_available()
+        return EngineCaps(
+            supports_cloning=any(family in self._models for family in _CLONE_FAMILIES),
+            supports_emotion="index_tts2" in self._models,
+            speed_control="native",
+            available=available,
+            reason=reason,
+        )
+
+    def compute(self) -> compute.ComputeReport | None:
+        return self._report
+
+    def release_worker(self) -> None:
+        server, self._server = self._server, None
+        if server is not None:
+            server.close()
+
+    def _family_for(self, voice: str) -> str:
+        if voice and Path(voice).is_file():
+            for family in _CLONE_FAMILIES:
+                if family in self._models:
+                    return family
+            raise ValueError("audio.cpp 没有可克隆的模型（需 index_tts2 或 qwen3_tts 的 GGUF）")
+        if "kokoro_tts" in self._models:
+            return "kokoro_tts"
+        raise ValueError(
+            "audio.cpp 预设音色需要 kokoro_tts 的 GGUF；当前 voice 不是存在的音频文件，"
+            "不能当参考音频"
+        )
+
+    def _build_payload(
+        self, family: str, text: str, voice: str, *, emo: str, duration_factor: float | None
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"model": family, "input": text}
+        if voice and Path(voice).is_file():
+            payload["voice_ref"] = str(Path(voice).resolve())
+        elif voice.strip():
+            payload["voice"] = voice.strip()
+        if family != "index_tts2":
+            return payload
+        options: dict[str, Any] = {}
+        vector = emotion.to_vector(emo)
+        if any(vector):
+            options["emotion_vector"] = ",".join(f"{value:g}" for value in vector)
+            options["emotion_alpha"] = 1.0
+        if duration_factor is not None:
+            options["duration_scale"] = round(max(0.5, min(2.0, float(duration_factor))), 4)
+        if options:
+            payload["options"] = options
+        return payload
+
+    def _ensure_server(self) -> audiocpp_runtime.AudiocppServer:
+        if self._server is not None and self._report is not None:
+            return self._server
+        data = self._data()
+        backend, note = audiocpp_runtime.backend_for(data, self._device)
+        server = audiocpp_runtime.AudiocppServer(
+            exe=audio_assets.server_exe(data),
+            data_dir=data,
+            models=self._models,
+            backend=backend,
+        )
+        self._server = server
+        self._report = compute.ComputeReport(
+            component=_COMPONENT,
+            requested=self._device,
+            resolved=backend,
+            actual=backend,
+            reason=note if backend == "cpu" else "",
+        )
+        return server
+
+    def synthesize(
+        self,
+        text: str,
+        voice: str,
+        out_path: Path,
+        *,
+        emo: str = "",
+        duration_factor: float | None = None,
+    ) -> Path:
+        family = self._family_for(voice)
+        payload = self._build_payload(
+            family, text, voice, emo=emo, duration_factor=duration_factor
+        )
+        server = self._ensure_server()
+        audio = server.request_speech(payload, timeout=_SYNTHESIS_TIMEOUT_S)
+        if not audio:
+            raise RuntimeError("audio.cpp 返回了空音频")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(audio)
+        return out_path

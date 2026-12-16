@@ -28,6 +28,7 @@ def test_factory_supports_exactly_the_wired_engines() -> None:
             "cosyvoice3",
             "cosyvoice_cloud",
             "openai_compat",
+            "audiocpp",
         }
     )
 
