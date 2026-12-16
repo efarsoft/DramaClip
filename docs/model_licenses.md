@@ -23,8 +23,8 @@
 |---|---|---|---|
 | faster-whisper-base / small / medium / large-v3 | MIT | approved | [Systran HF 模型卡](https://huggingface.co/Systran/faster-whisper-base) |
 | SenseVoice-Small | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/SenseVoiceSmall) |
-| Kokoro-82M | Apache-2.0 | approved | [HF 模型卡](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) |
-| CosyVoice3-0.5B / CosyVoice-300M | Apache-2.0 | approved | [CosyVoice3 HF](https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512)、[CosyVoice-300M HF](https://huggingface.co/FunAudioLLM/CosyVoice-300M) |
+| audio.cpp GGUF：IndexTTS-2.5 F16 | bilibili-model-license | restricted | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) 转换件，随上游权重许可，与 IndexTTS-2.5 同裁决 |
+| audio.cpp GGUF：Qwen3-TTS 1.7B Base / Kokoro 82M / CosyVoice3 | Apache-2.0 | approved | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) README 逐族标注原模型许可 |
 | Paraformer-large | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch) |
 | Fun-ASR-Nano-GGUF | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/FunAudioLLM/Fun-ASR-Nano-GGUF)、[上游 Fun-ASR](https://github.com/QwenAudio/Fun-ASR) |
 | FSMN-VAD | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_fsmn_vad_zh-cn-16k-common-pytorch) |
@@ -32,9 +32,6 @@
 | Qwen3-VL 2B / 4B / 8B GGUF | Apache-2.0 | approved | [2B ModelScope](https://modelscope.cn/models/Qwen/Qwen3-VL-2B-Instruct-GGUF)、[4B HF](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF)、[8B HF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) |
 | ACE-Step v1.5 DiT / VAE / LM | MIT | approved | [ModelScope](https://modelscope.cn/models/ACE-Step/acestep-v15-sft) |
 | ACE-Step 文本编码器（Qwen3-Embedding-0.6B） | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/qwen/Qwen3-Embedding-0.6B) |
-| IndexTTS-2.5 | bilibili-model-license | restricted | [HF 模型卡](https://huggingface.co/IndexTeam/IndexTTS-2.5)、[上游 LICENSE](https://github.com/index-tts/index-tts) |
-| audio.cpp GGUF：IndexTTS-2.5 F16 | bilibili-model-license | restricted | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) 转换件，随上游权重许可，与 IndexTTS-2.5 同裁决 |
-| audio.cpp GGUF：Qwen3-TTS 1.7B Base / Kokoro 82M / CosyVoice3 | Apache-2.0 | approved | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) README 逐族标注原模型许可 |
 | demucs / HTDemucs | 代码 MIT；权重研究条款 | restricted | [demucs 仓库](https://github.com/facebookresearch/demucs)、[MUSDB18](https://sigsep.github.io/datasets/musdb.html) |
 | UVR_MDXNET_KARA_2.onnx | MIT + 署名 | approved | [UVR 官方 LICENSE 说明](https://github.com/Anjok07/ultimatevocalremovergui#license) |
 
@@ -51,7 +48,7 @@
 
 ## 5. 受限模型裁决与重估触发
 
-### IndexTTS-2.5 / IndexTTS 源码
+### IndexTTS-2.5 GGUF / IndexTTS 源码
 
 - 业主 2026-11-13 裁决：DramaClip 当前定位为免费开源、非商用工具；按自定义许可的非商业定位使用，并保留许可文本。
 - 自定义许可含下游约束、署名/许可保留、衍生说明与高风险场景限制。
@@ -68,4 +65,5 @@
 - 2026-11-13：首核 IndexTTS-2.5 与 demucs，业主按当时非商用定位裁决。
 - 2026-12-05：全量复核现役本地模型与运行时资产，建立 JSON 机器台账与发布门；修正根许可缺失的过时说明。
 - 2026-12-07：补登记 Fun-ASR-Nano-GGUF 精修模型，上游 Fun-ASR 按 Apache-2.0 分发。
-- 2026-12-16：补登记 audio.cpp 运行时（Apache-2.0）与四款 GGUF 模型包（IndexTTS-2.5 受限、Qwen3-TTS / Kokoro / CosyVoice3 为 Apache-2.0）；旧 PyTorch 配音模型仍按原结论在册，退役时同步移出台账。
+- 2026-12-16：补登记 audio.cpp 运行时（Apache-2.0）与四款 GGUF 模型包（IndexTTS-2.5 受限、Qwen3-TTS / Kokoro / CosyVoice3 为 Apache-2.0）。
+- 2026-12-16：旧 PyTorch 配音模型 Kokoro-82M / IndexTTS-2.5 / Fun-CosyVoice3-0.5B / CosyVoice-300M 从清单与台账退役；受限裁决延续到 audiocpp-indextts2 与 indextts-src。

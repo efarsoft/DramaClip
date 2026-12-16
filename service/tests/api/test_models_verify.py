@@ -101,7 +101,7 @@ def test_list_models_exposes_engine_ready(tmp_path: Path) -> None:
     items = models_api.list_models(context)
 
     flags = {item["model_id"]: item["engine_ready"] for item in items}
-    assert flags["kokoro-82m"] is True
+    assert flags["audiocpp-kokoro"] is True
     assert flags["faster-whisper-base"] is True
     assert "sherpa-melo-zh" not in flags, "撤下的引擎还在清单里 = 资产库上一行永远装不上的死资产"
     assert flags["paraformer-large"] is True, "已接入 funasr 同栈（ParaformerEngine）"
@@ -120,14 +120,14 @@ def test_list_models_carries_the_last_real_run(tmp_path: Path) -> None:
     真机 2026-12-08：六条出片全红，配音页仍写「就绪 10.22GB」——加载得过不等于推得出。
     """
     run_ledger.reset_cache()
-    run_ledger.record(tmp_path, "kokoro", ok=True, now_ms=1_000_000)
+    run_ledger.record(tmp_path, "audiocpp", ok=True, now_ms=1_000_000)
     context = _context(tmp_path)
 
     items = models_api.list_models(context)
 
-    kokoro = next(item for item in items if item["model_id"] == "kokoro-82m")
-    assert kokoro["last_run"] == {"ts": 1_000_000, "ok": True, "note": ""}
-    others = [item for item in items if item["model_id"] != "kokoro-82m"]
+    ran = next(item for item in items if item["model_id"] == "audiocpp-kokoro")
+    assert ran["last_run"] == {"ts": 1_000_000, "ok": True, "note": ""}
+    others = [item for item in items if item["engine"] != "audiocpp"]
     assert all("last_run" not in item for item in others), "没跑过的资产不许带一条空账"
 
 

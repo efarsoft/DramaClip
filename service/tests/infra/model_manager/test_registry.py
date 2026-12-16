@@ -44,10 +44,10 @@ def test_detect_status_not_installed(tmp_path: Path) -> None:
 
 
 def test_detect_status_installed_via_weights(tmp_path: Path) -> None:
-    spec = next(s for s in builtin_specs() if s.model_id == "kokoro-82m")
+    spec = next(s for s in builtin_specs() if s.model_id == "audiocpp-kokoro")
     base = tmp_path / "models" / spec.placement
     base.mkdir(parents=True)
-    (base / "model.pth").write_bytes(b"x")
+    (base / "model.gguf").write_bytes(b"x")
     status = registry.detect_status(tmp_path / "models", spec)
     assert status["status"] == "installed"
 

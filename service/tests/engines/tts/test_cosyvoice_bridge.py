@@ -279,10 +279,14 @@ def test_missing_reference_audio_blocks(tmp_path: Path, bridge: _FakeProc) -> No
 
 
 def test_factory_model_dir_matches_registry_placement(tmp_path: Path) -> None:
-    """两代各自对上清单 placement：300M 与 v3 同桥不同目录，互不串模型。"""
+    """旧 PyTorch 配音模型已退役：清单里的本地 TTS 只剩 audio.cpp GGUF 系列。"""
+    legacy = {"kokoro", "indextts2", "cosyvoice", "cosyvoice3"}
+    local_tts = {
+        s.engine for s in builtin_specs() if s.kind == "tts" and s.engine in legacy | {"audiocpp"}
+    }
+    assert local_tts == {"audiocpp"}
     for engine in ("cosyvoice", "cosyvoice3"):
-        spec = next(s for s in builtin_specs() if s.engine == engine)
-        assert tts_factory.model_dir(tmp_path, engine) == tmp_path / spec.placement
+        assert tts_factory.model_dir(tmp_path, engine).parent == tmp_path / "tts"
 
 
 def test_tts_text_prefix_by_generation() -> None:

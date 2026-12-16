@@ -50,12 +50,12 @@ def test_pending_model_blocks_release() -> None:
 
 def test_restricted_model_requires_owner_decision_and_triggers() -> None:
     ledger = _ledger()
-    item = _models(ledger)["indextts2"]
+    item = _models(ledger)["audiocpp-indextts2"]
     item.pop("decision", None)
     item.pop("reevaluate_triggers", None)
     errors = licenses.validate(ledger, _root_license(), _docs())
-    assert any("indextts2" in error and "decision" in error for error in errors)
-    assert any("indextts2" in error and "reevaluate_triggers" in error for error in errors)
+    assert any("audiocpp-indextts2" in error and "decision" in error for error in errors)
+    assert any("audiocpp-indextts2" in error and "reevaluate_triggers" in error for error in errors)
 
 
 def test_root_license_and_model_license_must_stay_distinct() -> None:

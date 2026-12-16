@@ -229,7 +229,7 @@ def test_reserve_asset_cannot_selftest(
     context = _context(memory_db, tmp_path)
     monkeypatch.setattr(registry_mod, "engine_ready", lambda spec: False)
     with pytest.raises(RpcDomainError, match="尚未接入"):
-        engines_api.run(context, {"model_id": "fun-cosyvoice3-0.5b"})
+        engines_api.run(context, {"model_id": "audiocpp-indextts2"})
 
 
 # ---------------------------------------------------------------- TTS
@@ -240,7 +240,7 @@ def test_tts_selftest_synthesizes_and_measures(
 ) -> None:
     from dramaclip.engines.tts import factory
 
-    (tmp_path / "models" / "tts/kokoro/Kokoro-82M-v1.1-zh").mkdir(parents=True)
+    (tmp_path / "models" / "tts" / "audiocpp").mkdir(parents=True)
 
     class _FakeTts:
         def capabilities(self):
@@ -266,18 +266,18 @@ def test_tts_selftest_synthesizes_and_measures(
     )
     context = _context(memory_db, tmp_path)
 
-    result = engines_api.run(context, {"model_id": "kokoro-82m"})
+    result = engines_api.run(context, {"model_id": "audiocpp-kokoro"})
 
     assert result["ok"] is True
     assert result["duration_s"] == 1.0
-    assert result["key"] == "kokoro-82m"
+    assert result["key"] == "audiocpp-kokoro"
 
 
 def test_tts_selftest_reports_missing_weights(
     memory_db: sqlite3.Connection, tmp_path: Path
 ) -> None:
     """模型目录不在：不触合成，直接给「先下载或导入」的诚实结论。"""
-    result = engines_api.run(_context(memory_db, tmp_path), {"model_id": "kokoro-82m"})
+    result = engines_api.run(_context(memory_db, tmp_path), {"model_id": "audiocpp-kokoro"})
     assert result["ok"] is False
     assert "未下载" in str(result["error"])
 
@@ -372,7 +372,7 @@ def _run_tts_with(
 ) -> dict:
     from dramaclip.engines.tts import factory
 
-    (tmp_path / "models" / "tts" / "indextts2").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "models" / "tts" / "audiocpp").mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(
         factory, "create", lambda name, models_dir=None, **_kwargs: engine
     )
@@ -383,9 +383,9 @@ def _indextts_spec():
     from dramaclip.infra.model_manager import registry
 
     for spec in registry.builtin_specs():
-        if spec.engine == "indextts2":
+        if spec.model_id == "audiocpp-indextts2":
             return spec
-    raise AssertionError("indextts2 spec missing")
+    raise AssertionError("audiocpp-indextts2 spec missing")
 
 
 def test_clone_engine_without_voice_falls_back_to_bundled_sample(

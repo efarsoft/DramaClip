@@ -40,7 +40,7 @@ def test_build_asr_dispatches_to_the_right_engine(tmp_path: Path) -> None:
 
 def test_build_asr_unknown_engine_says_so(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="没有能力层自检实现"):
-        selftest._build_asr(tmp_path, _spec("kokoro"), "cpu", "auto")
+        selftest._build_asr(tmp_path, _spec("audiocpp"), "cpu", "auto")
 
 
 class _MuteAsr:

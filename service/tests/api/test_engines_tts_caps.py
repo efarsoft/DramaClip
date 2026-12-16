@@ -55,7 +55,7 @@ def test_tts_selftest_result_carries_caps(
     monkeypatch.setattr(factory, "create", lambda engine, models_dir=None, **_kwargs: _Fake())
     context = _context(memory_db, tmp_path)
 
-    result = engines_api.run(context, {"model_id": "kokoro-82m"})
+    result = engines_api.run(context, {"model_id": "audiocpp-kokoro"})
 
     assert result["ok"] is True
     caps = result["caps"]
@@ -65,7 +65,7 @@ def test_tts_selftest_result_carries_caps(
     assert caps["available"] is True
     assert caps["reason"] == "模型就绪"
     # 落账后账本里同样带着 caps（就绪口径的能力层那一半）
-    assert engines_api.results(context)["kokoro-82m"]["caps"]["sample_rate"] == 24000
+    assert engines_api.results(context)["audiocpp-kokoro"]["caps"]["sample_rate"] == 24000
 
 
 def test_caps_probe_failure_lands_in_reason_not_an_exception(
@@ -78,7 +78,7 @@ def test_caps_probe_failure_lands_in_reason_not_an_exception(
         raise RuntimeError("探测炸了")
 
     monkeypatch.setattr(factory, "create", boom)
-    result = engines_api.run(_context(memory_db, tmp_path), {"model_id": "kokoro-82m"})
+    result = engines_api.run(_context(memory_db, tmp_path), {"model_id": "audiocpp-kokoro"})
 
     assert result["ok"] is True, "自检本体成功不因 caps 探测失败而翻车"
     assert result["caps"]["available"] is False
@@ -100,7 +100,7 @@ def test_caps_reason_masks_sensitive_paths(
             )
 
     monkeypatch.setattr(factory, "create", lambda engine, models_dir=None, **_kwargs: _Fake())
-    result = engines_api.run(_context(memory_db, tmp_path), {"model_id": "kokoro-82m"})
+    result = engines_api.run(_context(memory_db, tmp_path), {"model_id": "audiocpp-kokoro"})
 
     blob = json.dumps(result, ensure_ascii=False)
     assert str(tmp_path) not in blob, "models_dir/data_dir 路径段必须掩码"

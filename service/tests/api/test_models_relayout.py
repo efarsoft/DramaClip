@@ -65,7 +65,7 @@ def test_relayout_says_the_truth_when_revision_unresolvable(
 def test_relayout_rejects_non_whisper_and_unknown_id(tmp_path: Path) -> None:
     context = _context(tmp_path)
     with pytest.raises(RpcDomainError, match="不是 whisper 系"):
-        models_api.relayout(context, {"model_id": "kokoro-82m"})
+        models_api.relayout(context, {"model_id": "audiocpp-kokoro"})
     with pytest.raises(RpcDomainError) as exc:
         models_api.relayout(context, {"model_id": "no-such-model"})
     assert exc.value.code == -32010

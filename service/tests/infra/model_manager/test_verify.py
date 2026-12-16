@@ -74,7 +74,7 @@ def test_detect_status_reports_actual_bytes(tmp_path: Path) -> None:
 
     assert status["size_bytes"] == 3072
     # 未安装：没有目录可统计，报 0 而不是缺字段——前端不得拿 undefined 当 0。
-    other = registry.detect_status(tmp_path / "models", _spec("kokoro-82m"))
+    other = registry.detect_status(tmp_path / "models", _spec("audiocpp-kokoro"))
     assert other["size_bytes"] == 0
 
 
@@ -122,7 +122,7 @@ def test_cached_size_misses_then_fills(tmp_path: Path) -> None:
 def test_cached_size_not_installed_is_zero(tmp_path: Path) -> None:
     """未安装没有目录可统计：cached 档同样报 0，与 full 档同口径。"""
     registry._SIZE_CACHE.clear()
-    status = registry.detect_status(tmp_path / "models", _spec("kokoro-82m"), size="cached")
+    status = registry.detect_status(tmp_path / "models", _spec("audiocpp-kokoro"), size="cached")
     assert status["size_bytes"] == 0
 
 
@@ -184,12 +184,10 @@ def test_prefetch_sizes_skips_while_running(
 def test_engine_ready_is_true_only_for_engines_the_factory_can_build() -> None:
     from dramaclip.engines.tts.factory import supported as tts_supported
 
-    assert registry.engine_ready(_spec("kokoro-82m")) is True
-    assert registry.engine_ready(_spec("indextts2")) is True, (
-        "indextts2 已接进工厂（a88da7b），断言不得停留在接入前"
-    )
-    assert registry.engine_ready(_spec("fun-cosyvoice3-0.5b")) is True, (
-        "cosyvoice3 已接进工厂（与 300M 共用 cosyvoice 桥）"
+    assert registry.engine_ready(_spec("audiocpp-indextts2")) is True
+    assert registry.engine_ready(_spec("audiocpp-kokoro")) is True
+    assert registry.engine_ready(_spec("audiocpp-qwen3-tts")) is True, (
+        "audiocpp 引擎已接进工厂，清单四项都该判 ready"
     )
     # 防漂移：清单里出现过的 TTS 引擎，「已接入」必须等价于「工厂认得」，两边不得各存一份名单。
     listed = {s.engine for s in builtin_specs() if s.kind == "tts"}
@@ -489,24 +487,15 @@ def test_verify_missing_model_reports_a_single_clear_failure(tmp_path: Path) -> 
     assert report["checks"][0]["status"] == "fail"
 
 
-def test_kokoro_placement_and_factory_path_agree(tmp_path: Path) -> None:
-    """下载落盘 / 体检 / 引擎加载必须同一个目录，国内源排最前。
-
-    这条断言原先写成 ``placement / "Kokoro-82M-v1.1-zh"``——把「placement 是父级」
-    这个错误假设固化了 4 个月：下载器按 placement 平铺落 config.json 与权重，引擎
-    却往 placement/子目录 里找，2026-12-10 新装实测「下完报缺模型」。placement 现在
-    自带模型根那一层，与 factory._MODEL_DIRS 逐字相同。
-    """
+def test_audiocpp_placement_and_factory_path_agree(tmp_path: Path) -> None:
+    """下载落盘 / 体检 / 引擎发现必须同一个目录，国内源排最前。"""
     from dramaclip.engines.tts.factory import model_dir
 
-    spec = _spec("kokoro-82m")
+    spec = _spec("audiocpp-kokoro")
     models = tmp_path / "models"
-    engine_root = model_dir(models, engine="kokoro")
+    engine_root = model_dir(models, engine="audiocpp")
 
-    assert models / spec.placement == engine_root
-    # 下载器落点也在同一个根下（voices 是 Kokoro 的百来个小文件之一）
-    assert downloader._dest(models, spec, "voices/zf_001.pt", "main") == (
-        engine_root / "voices" / "zf_001.pt"
-    )
-    # 有国内源就不能先走 hf-mirror：107 个文件逐个拉，国内实测十分钟都下不完
-    assert spec.sources()[0] == ("modelscope", "AI-ModelScope/Kokoro-82M-v1.1-zh")
+    assert models / spec.placement == engine_root / "kokoro_tts"
+    rel = "Kokoro-82M-GGUF/kokoro-82m-bf16.gguf"
+    assert downloader._dest(models, spec, rel, "main") == engine_root / "kokoro_tts" / rel
+    assert spec.sources()[0] == ("modelscope", "audio-cpp/audio.cpp-gguf")

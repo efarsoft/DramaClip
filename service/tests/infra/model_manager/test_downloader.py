@@ -66,7 +66,7 @@ def test_source_chain_selected_first_then_domestic() -> None:
     2026-12-10 起 kokoro 也有 ModelScope 源（AI-ModelScope 搬运镜像，权重/voices
     逐字节对账），原先「唯一没有国内源」的举例失效，改用它验三源齐全时的排序。
     """
-    spec = _spec("kokoro-82m")
+    spec = _spec("audiocpp-kokoro")
     assert [kind for kind, _ in downloader.source_chain("auto", spec)] == [
         "modelscope", "hf_mirror", "huggingface",
     ]
@@ -81,7 +81,7 @@ def test_iic_models_are_modelscope_only() -> None:
     """iic 系五模型的 HF 仓库已私有/下架（匿名 API 401，真机对照实证）：
     死链不入册，来源表只剩 ModelScope；上游恢复公开时登记回 repo_id 即恢复双源。"""
     for model_id in (
-        "sensevoice-small", "paraformer-large", "fsmn-vad", "campplus-sv", "cosyvoice-300m",
+        "sensevoice-small", "paraformer-large", "fsmn-vad", "campplus-sv",
     ):
         spec = _spec(model_id)
         assert spec.repo_id == "", model_id
@@ -154,7 +154,7 @@ def test_dest_layout_keeps_hf_cache(tmp_path: Path) -> None:
     assert dest == snapshot / f"models--Systran--faster-whisper-base/snapshots/{_SHA}/model.bin"
     # 解析不到提交号的退化形态：字面 main（体检报 warn「无从对账」，不冒充提交号）
     assert downloader._dest(tmp_path, spec, "model.bin", "main").parent.name == "main"
-    other = _spec("kokoro-82m")
+    other = _spec("audiocpp-kokoro")
     # 非 whisper 系按 placement 直接平铺；placement 已含模型根那一层
     # （tts/kokoro/Kokoro-82M-v1.1-zh），与引擎 _local_dir 同址。
     assert downloader._dest(tmp_path, other, "a/b.pth", "main") == (
@@ -168,7 +168,7 @@ def test_dest_rejects_upstream_paths_that_escape(tmp_path: Path) -> None:
     报错而不是丢条目——清单里出现逃逸路径只可能是仓库被投毒或接口被劫持，
     静默跳过会落出一份「体检说权重齐、实际缺一件」的模型。
     """
-    spec = _spec("kokoro-82m")
+    spec = _spec("audiocpp-kokoro")
     for bad in ("../../evil.pth", "..\\evil.pth", "/etc/passwd", "C:/Windows/x", ""):
         with pytest.raises(ValueError, match="相对路径|逃逸"):
             downloader._dest(tmp_path, spec, bad, "main")
@@ -372,7 +372,7 @@ def test_relayout_refuses_to_merge_two_revisions(tmp_path: Path, monkeypatch) ->
 
 def test_relayout_rejects_non_whisper_and_missing_cache(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="不是 whisper 系"):
-        downloader.relayout_whisper_cache(_spec("kokoro-82m"), tmp_path, _EPS)
+        downloader.relayout_whisper_cache(_spec("audiocpp-kokoro"), tmp_path, _EPS)
     with pytest.raises(ValueError, match="没有 whisper 缓存目录"):
         downloader.relayout_whisper_cache(_spec("faster-whisper-base"), tmp_path, _EPS)
 

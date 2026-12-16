@@ -53,35 +53,6 @@
       "evidence": ["https://modelscope.cn/models/iic/SenseVoiceSmall"],
       "notes": "ModelScope 官方元数据 license=Apache License 2.0。"
     },
-    "kokoro-82m": {
-      "asset_type": "model",
-      "license": "Apache-2.0",
-      "status": "approved",
-      "commercial": "allowed",
-      "release_allowed": true,
-      "checked_on": "2026-12-05",
-      "evidence": ["https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh"],
-      "notes": "HF 模型卡 license=apache-2.0；保留许可与 NOTICE。"
-    },
-    "indextts2": {
-      "asset_type": "model",
-      "license": "bilibili-model-license",
-      "status": "restricted",
-      "commercial": "conditional",
-      "release_allowed": true,
-      "checked_on": "2026-12-05",
-      "evidence": [
-        "https://github.com/index-tts/index-tts",
-        "https://huggingface.co/IndexTeam/IndexTTS-2.5"
-      ],
-      "decision": "业主 2026-11-13 裁决：DramaClip 当前定位为免费开源、非商用工具；按自定义许可的非商业定位使用并保留许可文本。",
-      "reevaluate_triggers": [
-        "产品商业化（收费、商用分发、代运营服务）",
-        "达到上游许可的单独商业授权门槛",
-        "上游许可变更"
-      ],
-      "notes": "自定义许可含下游约束、署名/许可保留、衍生说明与高风险场景限制；商业化前必须重估或取得书面授权。"
-    },
     "audiocpp-indextts2": {
       "asset_type": "model",
       "license": "bilibili-model-license",
@@ -149,26 +120,6 @@
       "checked_on": "2026-12-16",
       "evidence": ["https://github.com/0xShug0/audio.cpp"],
       "notes": "audio.cpp 运行时源码与官方 Windows 预编译包均按 Apache-2.0 分发；各模型权重按各自上游许可。"
-    },
-    "fun-cosyvoice3-0.5b": {
-      "asset_type": "model",
-      "license": "Apache-2.0",
-      "status": "approved",
-      "commercial": "allowed",
-      "release_allowed": true,
-      "checked_on": "2026-12-05",
-      "evidence": ["https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512"],
-      "notes": "HF 模型元数据 license=apache-2.0；本地源码 LICENSE 亦为 Apache-2.0。"
-    },
-    "cosyvoice-300m": {
-      "asset_type": "model",
-      "license": "Apache-2.0",
-      "status": "approved",
-      "commercial": "allowed",
-      "release_allowed": true,
-      "checked_on": "2026-12-05",
-      "evidence": ["https://huggingface.co/FunAudioLLM/CosyVoice-300M"],
-      "notes": "HF 模型元数据 license=apache-2.0；保留上游许可与 NOTICE。"
     },
     "paraformer-large": {
       "asset_type": "model",
