@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration.beat_align import snap_window_end
 from dramaclip.engines.narration.casting import (
     EpisodeScene,
@@ -23,7 +24,11 @@ from dramaclip.engines.narration.models import (
     StrategySpec,
     TimelineSegment,
 )
-from dramaclip.engines.narration.story_contract import ROLE_BRIEFS, closing_brief, roles_for
+from dramaclip.engines.narration.story_contract import (
+    ROLE_BRIEF_KEYS,
+    closing_brief,
+    roles_for,
+)
 
 _HOOK_TTS_FALLBACK_S = 4.0  # TTS 时长回填前的保守估算
 
@@ -38,20 +43,45 @@ _ULTRA_POOL_SIZE = 6
 _SNAP_MIN_LEN_S = 2.0
 
 
+# 槽位 brief 具名（B 批模式配置化）：登记表按名字取默认值；编排器读值走
+# `llm_prompts.current_text(settings, key)`，不直抄常量。
+CROSS_BRIDGE_BRIEF = "原声片段之间的串联：承接上一幕，可用一句内反差点透两幕落差，给下一幕留半句钩"
+ULTRA_HOOK_BRIEF = (
+    "开场钩子（画面可能从候选池换景，别写只属于某一镜的镜头时序细节）："
+    "把最炸的反差放在第一句且写进同一句里"
+    "（「全城最怂的会计，却是黑帮最怕的杀手」式一句内对撞；"
+    "身份错位/生死局/具体数字冲击，如「花几百万两杀妻」），"
+    "随后每一句都把冲突往前推一层——句句有信息增量，"
+    "禁止背景铺垫、概括性形容与同一句式复读；讲到冲突完全立住为止"
+)
+ULTRA_CTA_BRIEF = closing_brief(
+    "撕开新的缺口（绝不剧透最大反转），缺口可升级为「代价式」——"
+    "暗示现在退出的损失（不看完你都会惦记），禁止编造不存在的情节",
+    ban="禁止空喊关注/点赞/收藏",
+)
+
 _BRIDGE_MIN_GAP_S = 0.5  # 零空隙桥不设位的门槛：空隙不足 0.5s 结构上无旁白容身之处
 _SOURCE_FIT_TOL_S = 0.05  # 与原声窗的容差，与 layout/scene_selection 同口径
 
 
-def _cross_slots(texts: list[NarrationText]) -> list[NarrationText]:
+def _cross_slots(
+    texts: list[NarrationText], settings: dict[str, str] | None = None
+) -> list[NarrationText]:
     """交叉槽也按叙事功能分工：第一屏定人、中段推进、末尾留悬念/CTA。
 
     原声已经承担大量剧情，旁白槽仍是“导看”的节拍，不能只做通用串联。角色只
     给方向，不新增句式；收尾槽沿用既有三段式 brief，不叠一份同义职责。
+    角色档 brief 走提示词登记表（B 批）：用户的覆盖生效。
     """
     roles = roles_for("cross_narration", len(texts))
     slots: list[NarrationText] = []
+    effective = settings or {}
     for text, role in zip(texts, roles, strict=True):
-        brief = text.brief if role == "收尾引导" else f"{ROLE_BRIEFS[role]}；{text.brief}"
+        if role == "收尾引导":
+            brief = text.brief
+        else:
+            role_brief = llm_prompts.current_text(effective, ROLE_BRIEF_KEYS[role])
+            brief = f"{role_brief}；{text.brief}"
         slots.append(text.model_copy(update={"role": role, "brief": brief}))
     return slots
 
@@ -208,6 +238,7 @@ def build_cross(
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
     source_durations: dict[str, float] | None = None,
+    settings: dict[str, str] | None = None,
 ) -> PlanData:
     """交叉解说：场景原声与旁白交替；旁白压住下一场景开头，承担串联与悬念。
 
@@ -265,7 +296,7 @@ def build_cross(
         # 「锚当前场景尾部」，与渲染落位相反，以 _layout_cross 为准）
         narration_seconds = _HOOK_TTS_FALLBACK_S
         slot_id = f"cross-{index + 1}"
-        bridge = "原声片段之间的串联：承接上一幕，可用一句内反差点透两幕落差，给下一幕留半句钩"
+        bridge = llm_prompts.current_text(settings or {}, "brief.cross_bridge")
         emit_slot = True
         if index + 1 < len(picked):
             # 空隙只用来判断「这里有没有地方放旁白」，不进提示词、不换算字数。
@@ -290,7 +321,7 @@ def build_cross(
             # 收尾两句制：文案只有一份（story_contract.closing_brief），这里不抄。
             # 原来三段式挤在一个槽里，模型只能连成「撂话别办，温手珠账怎算看全集」
             # 这种不成句的压缩句（抽检包 CTA 不成句 44/50）。
-            brief = closing_brief()
+            brief = llm_prompts.current_text(settings or {}, "brief.cta_cross")
         if emit_slot:
             texts.append(NarrationText(id=slot_id, brief=brief))
             bridges.append((slot_id, index, index + 1 if index + 1 < len(picked) else None))
@@ -321,7 +352,7 @@ def build_cross(
     originals = [segment for segment in segments if segment.audio == "original"]
     return PlanData(
         mode="cross_narration", timeline=segments,
-        narration_texts=_cross_slots(texts), strategy=strategy,
+        narration_texts=_cross_slots(texts, settings), strategy=strategy,
         scene_pool=_cross_candidates(originals, bridges, source_durations),
     )
 
@@ -331,6 +362,7 @@ def build_ultra_short(
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
     source_durations: dict[str, float] | None = None,
+    settings: dict[str, str] | None = None,
 ) -> PlanData:
     """超短悬念版：钩子旁白 → 最高冲突原声画面 → 收尾引导（时长由内容讲完为止，不设上限）。
 
@@ -395,22 +427,11 @@ def build_ultra_short(
     texts = [
         NarrationText(
             id="hook-1",
-            brief=(
-                "开场钩子（画面可能从候选池换景，别写只属于某一镜的镜头时序细节）："
-                "把最炸的反差放在第一句且写进同一句里"
-                "（「全城最怂的会计，却是黑帮最怕的杀手」式一句内对撞；"
-                "身份错位/生死局/具体数字冲击，如「花几百万两杀妻」），"
-                "随后每一句都把冲突往前推一层——句句有信息增量，"
-                "禁止背景铺垫、概括性形容与同一句式复读；讲到冲突完全立住为止"
-            ),
+            brief=llm_prompts.current_text(settings or {}, "brief.hook_ultra"),
         ),
         NarrationText(
             id="cta-1",
-            brief=closing_brief(
-                "撕开新的缺口（绝不剧透最大反转），缺口可升级为「代价式」——"
-                "暗示现在退出的损失（不看完你都会惦记），禁止编造不存在的情节",
-                ban="禁止空喊关注/点赞/收藏",
-            ),
+            brief=llm_prompts.current_text(settings or {}, "brief.cta_ultra"),
         ),
     ]
     timeline = [

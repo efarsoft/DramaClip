@@ -66,6 +66,47 @@ class SetCtaParams(_WireModel):
     cta_id: str | None
 
 
+class ModesMetaUpdateParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: str
+    label: str | None = Field(default=None, min_length=1, max_length=20)
+    desc: str | None = Field(default=None, max_length=60)
+    hidden: bool | None = None
+    order: int | None = Field(default=None, ge=0)
+
+
+class ModesMetaResetParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: str
+
+
+class ModesVariantCreateParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    base: str
+    label: str = Field(min_length=1, max_length=20)
+    desc: str = Field(default="", max_length=60)
+    briefs: dict[str, str] = Field(min_length=1)
+
+
+class ModesVariantUpdateParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: str
+    label: str | None = Field(default=None, min_length=1, max_length=20)
+    desc: str | None = Field(default=None, max_length=60)
+    briefs: dict[str, str] | None = Field(default=None, min_length=1)
+
+
+class ModesVariantArchiveParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: str
+    archived: bool = True
+
+
 REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "jobs.list": JobsListParams,
     "jobs.get": JobIdParams,
@@ -83,6 +124,12 @@ REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "project.ensure_covers": EmptyOpenParams,
     "project.reorder_episodes": ProjectReorderEpisodesParams,
     "narration.set_cta": SetCtaParams,
+    "modes.meta.list": EmptyOpenParams,
+    "modes.meta.update": ModesMetaUpdateParams,
+    "modes.meta.reset": ModesMetaResetParams,
+    "modes.variant.create": ModesVariantCreateParams,
+    "modes.variant.update": ModesVariantUpdateParams,
+    "modes.variant.archive": ModesVariantArchiveParams,
     "tools.usage": EmptyClosedParams,
     "tools.cleanup": EmptyClosedParams,
 }

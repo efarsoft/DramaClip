@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration import casting
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
 from dramaclip.engines.narration.models import (
@@ -35,6 +36,14 @@ INTRO_S = 5.0
 PEAK_MAX_S = 8.0
 
 _VOICE_INTRO = "zh-CN-YunxiNeural"
+
+# 槽位 brief 具名（B 批模式配置化）：提示词登记表按名字取默认值；编排器读值走
+# `llm_prompts.current_text(settings, key)`，不直抄常量。
+LONG_INTRO_FIRST_BRIEF = (
+    "开场导语：一句话点出这一集最狠的一步（谁对谁做了什么），"
+    "让没看上一集的人也知道现在到哪一步；不点评、不复述台词"
+)
+LONG_INTRO_NEXT_BRIEF = "承接导语：一句话交代上一集之后局面怎么变了，再说这一集最狠的一步"
 
 
 def _episode_groups(
@@ -62,6 +71,7 @@ def build_long_story(
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
     episode_numbers: list[int] | None = None,
+    settings: dict[str, str] | None = None,
 ) -> PlanData:
     """连续多集窗口：每集一句导语 + 该集最强若干个原声峰。"""
     groups = _episode_groups(scenes, episode_numbers)[:MAX_EPISODES_PER_PLAN]
@@ -96,11 +106,9 @@ def build_long_story(
         texts.append(
             NarrationText(
                 id=intro_id,
-                brief=(
-                    "开场导语：一句话点出这一集最狠的一步（谁对谁做了什么），"
-                    "让没看上一集的人也知道现在到哪一步；不点评、不复述台词"
-                    if position == 0
-                    else "承接导语：一句话交代上一集之后局面怎么变了，再说这一集最狠的一步"
+                brief=llm_prompts.current_text(
+                    settings or {},
+                    "brief.long_intro_first" if position == 0 else "brief.long_intro_next",
                 ),
                 role=f"第{number}集导语",
                 voice=_VOICE_INTRO,

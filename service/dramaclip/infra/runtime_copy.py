@@ -24,7 +24,7 @@ from pathlib import Path
 #: ——两边各有一条测试钉住它（Python 侧 test_runtime_copy.py，桌面侧 jobFailure.test.ts）。
 MISSING_RUNTIME_MARK = "本地运行环境不可用"
 
-#: 修法的落点：两个 tab 各自能点到「修复运行环境」。
+#: 临时绕过建议按域区分；修复入口统一去「引擎中心 · 运行环境」。
 WHERE_TTS = "配音"
 WHERE_ASR = "语音识别"
 
@@ -68,7 +68,7 @@ def missing_runtime(
     why = detail or "隔离运行环境缺组件，或那份环境已经坏了"
     tip = fallback or (_FALLBACK_TTS if where == WHERE_TTS else _FALLBACK_ASR)
     step = (
-        f"下一步：到「引擎中心 · {where}」页点「修复运行环境」——按已有依赖重跑一遍，"
+        "下一步：到「引擎中心 · 运行环境」页点「修复运行环境」——按已有依赖重跑一遍，"
         f"已装的轮子不会重下；{tip}。"
     )
     return f"{head}：{why}。{step}"

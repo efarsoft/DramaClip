@@ -354,16 +354,13 @@ def clock(seconds: float) -> str:
 
 
 def transcript_sampling_quota(
-    episode_count: int,
-    *,
-    total_cap: int = _TOTAL_LINE_CAP,
-    episode_cap: int = _EPISODE_LINE_CAP,
+    episode_count: int, *, total_cap: int = _TOTAL_LINE_CAP,
+    episode_cap: int = _EPISODE_LINE_CAP, min_lines_per_episode: int = _MIN_LINES_PER_EPISODE,
 ) -> int:
-    """跨集转写的每集摘录配额。
-    """
+    """跨集转写的每集摘录配额；紧凑模式可把保底线降到 1。"""
     if episode_count <= 0:
         return 0
-    return min(max(total_cap // episode_count, _MIN_LINES_PER_EPISODE), episode_cap)
+    return min(max(total_cap // episode_count, min_lines_per_episode), episode_cap)
 
 
 def _pick_across(segments: list[dict[str, Any]], quota: int) -> list[dict[str, Any]]:
@@ -409,17 +406,21 @@ def _episode_bound_note(segments: list[dict[str, Any]], duration: float) -> str:
 
 
 def format_transcript_episodes(
-    episode_inputs: list[dict[str, Any]],
-    *,
-    total_cap: int = _TOTAL_LINE_CAP,
+    episode_inputs: list[dict[str, Any]], *, total_cap: int = _TOTAL_LINE_CAP,
     episode_cap: int = _EPISODE_LINE_CAP,
+    min_lines_per_episode: int = _MIN_LINES_PER_EPISODE,
 ) -> str:
     """把多集转写拼成带集号与时间戳的输入块：预算内每集都有代表，绝不按集号头部截断。
     """
     usable = [ep for ep in episode_inputs if ep.get("segments")]
     if not usable:
         return ""
-    quota = transcript_sampling_quota(len(usable), total_cap=total_cap, episode_cap=episode_cap)
+    quota = transcript_sampling_quota(
+        len(usable),
+        total_cap=total_cap,
+        episode_cap=episode_cap,
+        min_lines_per_episode=min_lines_per_episode,
+    )
     lines: list[str] = []
     kept = 0
     for episode in usable:

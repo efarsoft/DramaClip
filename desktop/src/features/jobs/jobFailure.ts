@@ -11,17 +11,15 @@
 export const RUNTIME_MARK = '本地运行环境不可用';
 
 export interface FailureRoute {
-  /** 目标 tab：修法落在哪个域，就送去哪个域。 */
-  readonly tab: 'tts' | 'asr';
+  /** 运行环境统一在引擎中心的 runtime 页签修复。 */
+  readonly tab: 'runtime';
   readonly label: string;
 }
 
 /** 失败原文 → 落点；认不出的返回 null（缺席，不是假按钮）。 */
 export function failureRoute(error: string): FailureRoute | null {
   if (!error.includes(RUNTIME_MARK)) return null;
-  // 识别侧的修法在 ASR 页，配音侧在配音页——送错页等于没修。
-  if (error.includes('语音识别')) return { tab: 'asr', label: '去 ASR 页修复' };
-  return { tab: 'tts', label: '去配音页修复' };
+  return { tab: 'runtime', label: '去运行环境修复' };
 }
 
 /** 归并键：失败原文的首句（原文照样完整显示，这里只用来数「是不是同一个原因」）。

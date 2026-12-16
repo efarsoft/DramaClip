@@ -13,6 +13,7 @@ const STATE_TONE: Record<AssetState, string> = {
   incomplete: tokens.colorError,
   missing: tokens.colorWarning,
   reserve: tokens.textTertiary,
+  unsupported: tokens.textTertiary,
   failed: tokens.colorWarning,
 };
 

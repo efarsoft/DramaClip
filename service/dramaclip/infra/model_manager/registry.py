@@ -104,6 +104,7 @@ def detect_status(
             "path": None,
             "size_bytes": 0,
             "engine_ready": engine_ready(spec),
+            "selftest_supported": selftest_supported(spec),
             "cloud": True,
         }
     base = models_dir / spec.placement
@@ -157,6 +158,7 @@ def detect_status(
         # cached 档未命中时是 None（统计中），不是 0——0 是「没占地方」。
         "size_bytes": disk,
         "engine_ready": engine_ready(spec),
+        "selftest_supported": selftest_supported(spec),
         "cloud": False,
     }
 
@@ -374,8 +376,13 @@ def _is_cloud(spec: ModelSpec) -> bool:
     )
 
 
+def selftest_supported(spec: ModelSpec) -> bool:
+    """该资产是否有能力层真推理自检；独立精修通道等只做文件体检。"""
+    return spec.engine != "fun_asr_nano" and spec.kind in ("asr", "tts", "vision")
+
+
 def engine_ready(spec: ModelSpec) -> bool:
-    """该模型归属的合成/识别路径是否真接进了工厂——「可用」与「储备」的唯一判据。
+    """该模型归属的合成/识别路径是否已接进工厂——「可用」与「储备」的唯一判据。
 
     名单只存在于两处：``engines/tts/factory.supported()`` 与
     ``engines/analysis/runtime.supported()``。这里只做查表，不再抄一份；**查表经
@@ -565,8 +572,11 @@ def verify(models_dir: Path, spec: ModelSpec) -> dict[str, Any]:
         if root.is_dir():
             _verify_weights(root, add)
         if cache is not None:
-            _verify_snapshot_revision(cache, snapshot, add)
-            _verify_manifest(cache, snapshot, add)
+            modelscope_cache = bool(spec.ms_repo) and cache.name == (
+                f"models--{spec.ms_repo.replace('/', '--')}"
+            )
+            _verify_snapshot_revision(cache, snapshot, add, modelscope=modelscope_cache)
+            _verify_manifest(cache, snapshot, add, modelscope=modelscope_cache)
     _verify_residue(cache if cache is not None else base, add)
     _verify_unique_path(models_dir, base, cache, add)
     if not engine_ready(spec):
@@ -600,7 +610,9 @@ def _verify_weights(root: Path, add: Any) -> None:
     add("权重非空", "pass", f"{largest.name} {largest.stat().st_size / 1024 / 1024:.1f}MB")
 
 
-def _verify_snapshot_revision(cache: Path, root: Path | None, add: Any) -> None:
+def _verify_snapshot_revision(
+    cache: Path, root: Path | None, add: Any, *, modelscope: bool = False
+) -> None:
     """refs/main 与快照目录名的一致性判据（severity 划分按规格 §10.1）。
 
     - **fail**：refs 与快照不一致（两个权威对「加载哪个修订」意见不同，是真矛盾）；
@@ -622,6 +634,13 @@ def _verify_snapshot_revision(cache: Path, root: Path | None, add: Any) -> None:
     if len(name) == 40 and all(char in _HEX for char in name):
         add("快照提交号", "pass", name[:12])
         return
+    if modelscope and name == "main":
+        add(
+            "快照提交号",
+            "skip",
+            "ModelScope 镜像固定使用 snapshots/main，无 git 提交号；按必需文件与权重校验",
+        )
+        return
     has_trees = (cache / "trees").is_dir() and any((cache / "trees").glob("*.json"))
     if has_trees:
         add(
@@ -638,11 +657,15 @@ def _verify_snapshot_revision(cache: Path, root: Path | None, add: Any) -> None:
     )
 
 
-def _verify_manifest(cache: Path, root: Path | None, add: Any) -> None:
+def _verify_manifest(
+    cache: Path, root: Path | None, add: Any, *, modelscope: bool = False
+) -> None:
     """HF 的 ``trees/<rev>.json`` 是逐文件对账的依据；没有它只能信「文件在」。"""
     rev = root.name if root is not None else ""
     if (cache / "trees" / f"{rev}.json").is_file():
         add("下载清单", "pass", f"trees/{rev[:12]}.json")
+    elif modelscope and rev == "main":
+        add("下载清单", "skip", "ModelScope 镜像不提供 HF trees 清单；按必需文件与权重校验")
     else:
         add("下载清单", "warn", "无 trees 清单，无法逐文件对账（可能是手动放置）")
 

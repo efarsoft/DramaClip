@@ -123,14 +123,27 @@ def _raise_uv_failure(
     )
 
 
-def _create_venv(uv: Path, venv: Path) -> None:
-    """uv venv + 独立 Python 3.11，多源回退：镜像逐个换，末轮剥代理环境。
+def _create_venv(uv: Path, venv: Path, python_exe: Path | None = None) -> None:
+    """uv venv + Python 3.11；安装包内置解释器时禁止联网下载 Python。
 
-    uv 拉独立 CPython 走 UV_PYTHON_INSTALL_MIRROR——单镜像被拒/毒化即全链死
-    （装测 10061 实锤，用户卡死在第一步）。连接被拒失败极快（立即 RST），
-    阶梯逐轮换源代价可忽略；只在**venv 这一步**回退，pip 各批次（torch 已有
-    自身多源循环、PyPI 走 tuna）不在此列——重跑长安装批是浪费。
+    未传内置解释器才走多镜像回退：镜像逐个换，末轮剥代理环境。pip 各批次不在此
+    重跑（torch 已有自身多源循环、PyPI 走 tuna）。
     """
+    if python_exe is not None:
+        if not python_exe.is_file():
+            raise RuntimeError(f"内置 Python 解释器不存在：{python_exe}")
+        _run_uv(
+            uv,
+            venv,
+            "venv",
+            str(venv),
+            "--python",
+            str(python_exe),
+            "--no-python-downloads",
+            "--no-project",
+            env_patch={"UV_PYTHON_DOWNLOADS": "never"},
+        )
+        return
     last: Exception | None = None
     for index, mirror in enumerate(_PYTHON_MIRRORS):
         final = index == len(_PYTHON_MIRRORS) - 1

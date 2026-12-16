@@ -19,6 +19,7 @@ def build_router(context: AppContext, shutdown: Callable[[], None]) -> Router:
         export,
         jobs,
         models,
+        modes,
         narration,
         project,
         prompts,
@@ -40,6 +41,7 @@ def build_router(context: AppContext, shutdown: Callable[[], None]) -> Router:
     )
     project.register(router, context)
     prompts.register(router, context)
+    modes.register(router, context)
     analysis.register(router, context)
     narration.register(router, context)
     export.register(router, context)

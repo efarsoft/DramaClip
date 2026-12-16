@@ -143,6 +143,182 @@ SPECS: list[PromptSpec] = [
         _default("dramaclip.engines.narration.bible_narrative", "SYSTEM_PROMPT"),
         stage="analysis",
     ),
+    # ---- 槽位 brief（B 批模式配置化）：逐槽填词的「每个槽写什么」。默认值仍是
+    # 各编排器模块的具名常量；改坏会让该槽位跑偏——片头钩子改坏最贵（黄金 3 秒），
+    # 收尾改坏会被审查器拦成不成句。每张卡都必须有槽位真的读它（死登记守卫在
+    # tests/engines/narration/test_slot_briefs.py）：剧情解说的文案由编剧提示词
+    # 现写、不逐槽填词，所以这里没有它的卡。
+    PromptSpec(
+        "brief.intro_hook",
+        "片头钩子",
+        (
+            "片头解说开场槽：第一句必须是冲突/反差本体，第二句起可行为指令句式；"
+            "改坏会让黄金 3 秒被氛围铺垫占掉，划走率直接上来。"
+        ),
+        _default("dramaclip.engines.narration.modes", "INTRO_HOOK_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.cta_intro",
+        "片头解说·收尾",
+        "片头解说的收尾槽：一到两句留缺口、不剧透最大反转，导看可选；改坏会被审查器拦成收尾不成句。",
+        _default("dramaclip.engines.narration.modes", "INTRO_CTA_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.cross_bridge",
+        "交叉解说·串联",
+        "交叉解说原声片段之间的串联槽：承接上一幕、点两幕落差、留半句钩；改坏会让原声块之间各说各的。",
+        _default("dramaclip.engines.narration.modes_w5", "CROSS_BRIDGE_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.cta_cross",
+        "交叉解说·收尾",
+        "交叉解说收尾槽（扣反转的缺口）；改坏会被审查器拦成收尾不成句。",
+        _default("dramaclip.engines.narration.story_contract", "CLOSING_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.hook_ultra",
+        "超短悬念·开场",
+        "超短悬念版开场槽：最炸反差写进第一句、句句递进不铺背景；改坏会让整条短片开头没立住冲突。",
+        _default("dramaclip.engines.narration.modes_w5", "ULTRA_HOOK_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.cta_ultra",
+        "超短悬念·收尾",
+        "超短悬念版收尾槽（撕新缺口、可升级代价式）；改坏会被审查器拦成收尾不成句。",
+        _default("dramaclip.engines.narration.modes_w5", "ULTRA_CTA_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.role_identity",
+        "角色档·身份与目标",
+        "交叉解说与全片解说共用的角色档：开篇定人定目标；改坏会让开头铺设定不讲人。",
+        _default("dramaclip.engines.narration.story_contract", "_ROLE_BRIEF_IDENTITY"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.role_pressure",
+        "角色档·压力",
+        "角色档中段：写对手这步新增的压力；改坏会回头补前史、节奏垮掉。",
+        _default("dramaclip.engines.narration.story_contract", "_ROLE_BRIEF_PRESSURE"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.role_deal",
+        "角色档·交易",
+        "角色档中段：写清谁手里的什么到了谁手里；改坏会让交易线变成空泛评价。",
+        _default("dramaclip.engines.narration.story_contract", "_ROLE_BRIEF_DEAL"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.role_twist",
+        "角色档·反转",
+        "角色档反转位：写清谁翻了、翻之前观众以为是什么；改坏会把反转丢成一句结果。",
+        _default("dramaclip.engines.narration.story_contract", "_ROLE_BRIEF_TWIST"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.role_consequence",
+        "角色档·后果",
+        "角色档收束位：写谁失去什么、代价落在谁身上；改坏会让结尾没有分量。",
+        _default("dramaclip.engines.narration.story_contract", "_ROLE_BRIEF_CONSEQUENCE"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.role_advance",
+        "角色档·推进",
+        "角色档补环位：只补没讲透的一环；改坏会开始复述已讲信息。",
+        _default("dramaclip.engines.narration.story_contract", "_ROLE_BRIEF_ADVANCE"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.role_cliffhanger",
+        "角色档·悬念",
+        "角色档悬念位：写此刻还悬着什么；改坏会提前揭答案、段与段之间没了牵引。",
+        _default("dramaclip.engines.narration.story_contract", "_ROLE_BRIEF_CLIFFHANGER"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.cta_full",
+        "全片解说·收尾",
+        "全片解说的收尾槽（默认文本与交叉解说收尾相同，但各改各的）；改坏会被审查器拦成收尾不成句。",
+        _default("dramaclip.engines.narration.story_contract", "CLOSING_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.dual_open",
+        "双人对谈·开场",
+        "对谈 A 的开场槽：以没看过的人的身份抛真问题；改坏会变成解释剧情的播报腔。",
+        _default("dramaclip.engines.narration.modes_p2", "DUAL_OPEN_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.dual_respond",
+        "双人对谈·回应",
+        "对谈 B 的回应槽：先答 A 的问题再收一句情绪；改坏会另起话题、一问一答散架。",
+        _default("dramaclip.engines.narration.modes_p2", "DUAL_RESPOND_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.dual_probe",
+        "双人对谈·追问",
+        "对谈 A 的追问槽：顺着上一句追问、不给答案；改坏会把悬念答死。",
+        _default("dramaclip.engines.narration.modes_p2", "DUAL_PROBE_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.cta_dual",
+        "双人对谈·收尾",
+        "对谈 B 的收尾槽（下定论）；改坏会被审查器拦成收尾不成句。",
+        _default("dramaclip.engines.narration.modes_p2", "DUAL_CTA_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.mono_open",
+        "内心独白·开场",
+        "独白开场槽：「当你…」式代入；改坏会退回第三人称解说腔。",
+        _default("dramaclip.engines.narration.modes_p2", "MONO_OPEN_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.mono_climax",
+        "内心独白·高潮",
+        "独白高潮槽（冲突分≥85）：一句话砸下去；改坏会让高潮段又长又平。",
+        _default("dramaclip.engines.narration.modes_p2", "MONO_CLIMAX_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.mono_push",
+        "内心独白·推进",
+        "独白推进槽：讲忍让如何一点点失效；改坏会跳段、情绪断线。",
+        _default("dramaclip.engines.narration.modes_p2", "MONO_PUSH_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.cta_mono",
+        "内心独白·收尾",
+        "独白收尾槽（态度反转落定、留缺口）；改坏会被审查器拦成收尾不成句。",
+        _default("dramaclip.engines.narration.modes_p2", "MONO_CTA_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.long_intro_first",
+        "长剧情·首集导语",
+        "长剧情首集导语槽：一句话点这一集最狠的一步；改坏会让没看上一集的人跟不上。",
+        _default("dramaclip.engines.narration.modes_p3", "LONG_INTRO_FIRST_BRIEF"),
+        stage="writing",
+    ),
+    PromptSpec(
+        "brief.long_intro_next",
+        "长剧情·承接导语",
+        "长剧情后续集导语槽：交代局面变化再点最狠一步；改坏会变成逐集复述。",
+        _default("dramaclip.engines.narration.modes_p3", "LONG_INTRO_NEXT_BRIEF"),
+        stage="writing",
+    ),
 ]
 
 SPEC_BY_KEY = {spec.key: spec for spec in SPECS}
@@ -157,4 +333,15 @@ def system_override(settings: dict[str, str], key: str) -> str | None:
     """settings 里的非空覆盖优先，否则返回 None（引擎用内置默认）。"""
     value = settings.get(key, "")
     return value if value else None
+
+
+def current_text(settings: dict[str, str], key: str) -> str:
+    """槽位 brief 的取值口（B 批模式配置化）：覆盖非空回覆盖，否则回登记表默认。
+
+    编排器的 brief 全走这一个函数——任何调用点自读 settings 或直抄常量，都是
+    第二条取值路径，会静默绕开用户的覆盖。
+    """
+    spec = SPEC_BY_KEY[key]
+    value = settings.get(key, "")
+    return value if value else spec.default
 

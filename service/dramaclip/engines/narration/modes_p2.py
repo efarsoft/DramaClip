@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration import casting
 from dramaclip.engines.narration.casting import (
     EpisodeScene,
@@ -31,6 +32,35 @@ from dramaclip.engines.narration.models import (
     TimelineSegment,
 )
 from dramaclip.engines.narration.story_contract import closing_brief
+
+# 槽位 brief 具名（B 批模式配置化）：登记表按名字取默认值；编排器读值走
+# `llm_prompts.current_text(settings, key)`，不直抄常量。
+DUAL_OPEN_BRIEF = (
+    "开场：以没看过的人的身份抛一个真问题（这女的图什么 / 她为什么还回去），"
+    "只问不解释剧情，一句话把观众也按进同一个疑问里"
+)
+DUAL_RESPOND_BRIEF = (
+    "回应：先直接回答上一条 A 的那个问题（谁对谁做了什么，只讲事实），"
+    "再用一句情绪反应收尾；不许另起话题，不许复述原声台词"
+)
+DUAL_PROBE_BRIEF = (
+    "追问：以没看过的人的身份顺着刚才那句追问一句（那你怎么办 / 她为什么还忍），"
+    "一句带情绪的问句，不给答案"
+)
+DUAL_CTA_BRIEF = closing_brief(
+    "给这部剧的狠点下定论（一句话，不铺陈）",
+    ban="不点名平台、不喊关注；语气是跟朋友安利，不是播报",
+)
+MONO_OPEN_BRIEF = (
+    "第一人称开场：「当你…」式代入把观众按进主角位置，"
+    "一句话抛出此刻的处境与误判，不许交代前情"
+)
+MONO_CLIMAX_BRIEF = "第一人称高潮：这一刻主角想明白了什么，短促、带情绪，一句话砸下去"
+MONO_PUSH_BRIEF = "第一人称推进：承接上一句的情绪，讲忍让如何一点点失效，不许跳段"
+MONO_CTA_BRIEF = closing_brief(
+    "第一人称收尾，态度反转落定，留一个没说完的缺口",
+    ban="禁止关注/点赞/收藏",
+)
 
 _VOICE_A = "zh-CN-YunxiNeural"  # A：替观众问的人（没看过）
 _VOICE_B = "zh-CN-XiaoyiNeural"  # B：讲剧的人（看过）
@@ -91,7 +121,9 @@ def _beats(
     return out
 
 
-def _talk_slots(count: int) -> list[tuple[str, str, str]]:
+def _talk_slots(
+    count: int, settings: dict[str, str] | None = None
+) -> list[tuple[str, str, str]]:
     """按旁白条数定角色：(voice, role, brief)。首条恒为 A 开场，末条恒为 B 收尾。
 
     角色跟着**功能**走而不是跟着段序走：中间段无论被跳过多少个峰，奇数位是 B
@@ -104,8 +136,7 @@ def _talk_slots(count: int) -> list[tuple[str, str, str]]:
                 (
                     _VOICE_A,
                     ROLE_A,
-                    "开场：以没看过的人的身份抛一个真问题（这女的图什么 / 她为什么还回去），"
-                    "只问不解释剧情，一句话把观众也按进同一个疑问里",
+                    llm_prompts.current_text(settings or {}, "brief.dual_open"),
                 )
             )
         elif index == count - 1:
@@ -113,10 +144,7 @@ def _talk_slots(count: int) -> list[tuple[str, str, str]]:
                 (
                     _VOICE_B,
                     ROLE_B,
-                    closing_brief(
-                        "给这部剧的狠点下定论（一句话，不铺陈）",
-                        ban="不点名平台、不喊关注；语气是跟朋友安利，不是播报",
-                    ),
+                    llm_prompts.current_text(settings or {}, "brief.cta_dual"),
                 )
             )
         elif index % 2 == 1:
@@ -124,8 +152,7 @@ def _talk_slots(count: int) -> list[tuple[str, str, str]]:
                 (
                     _VOICE_B,
                     ROLE_B,
-                    "回应：先直接回答上一条 A 的那个问题（谁对谁做了什么，只讲事实），"
-                    "再用一句情绪反应收尾；不许另起话题，不许复述原声台词",
+                    llm_prompts.current_text(settings or {}, "brief.dual_respond"),
                 )
             )
         else:
@@ -133,8 +160,7 @@ def _talk_slots(count: int) -> list[tuple[str, str, str]]:
                 (
                     _VOICE_A,
                     ROLE_A,
-                    "追问：以没看过的人的身份顺着刚才那句追问一句（那你怎么办 / 她为什么还忍），"
-                    "一句带情绪的问句，不给答案",
+                    llm_prompts.current_text(settings or {}, "brief.dual_probe"),
                 )
             )
     return slots
@@ -144,6 +170,7 @@ def build_dual_host(
     scenes: list[EpisodeScene],
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
+    settings: dict[str, str] | None = None,
 ) -> PlanData:
     """双人聊：A 替观众问、B 讲给 A 听，每个冲突峰先放一句原声作证据。"""
     beats = _beats(scenes, material)
@@ -151,7 +178,7 @@ def build_dual_host(
         return PlanData(mode="dual_host_chat", strategy=strategy)
 
     talk_beats = [beat for beat in beats if beat.talk is not None]
-    slots = _talk_slots(len(talk_beats))
+    slots = _talk_slots(len(talk_beats), settings)
 
     timeline: list[TimelineSegment] = []
     texts: list[NarrationText] = []
@@ -192,6 +219,7 @@ def build_monologue(
     scenes: list[EpisodeScene],
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
+    settings: dict[str, str] | None = None,
 ) -> PlanData:
     """主角视角：第一人称心声贯穿，段长跟场景走，情绪峰给足、过渡段收短。"""
     beats = _beats(scenes, material)
@@ -206,20 +234,14 @@ def build_monologue(
             continue
         slot_id = f"mono-{index + 1}"
         if index == 0:
-            brief = (
-                "第一人称开场：「当你…」式代入把观众按进主角位置，"
-                "一句话抛出此刻的处境与误判，不许交代前情"
-            )
+            brief = llm_prompts.current_text(settings or {}, "brief.mono_open")
         elif index == count - 1:
             # 独白收尾同样走两句制：留缺口 + 导看动作单独成句（文案只有一份）。
-            brief = closing_brief(
-                "第一人称收尾，态度反转落定，留一个没说完的缺口",
-                ban="禁止关注/点赞/收藏",
-            )
+            brief = llm_prompts.current_text(settings or {}, "brief.cta_mono")
         elif beat.scene.score >= 85:
-            brief = "第一人称高潮：这一刻主角想明白了什么，短促、带情绪，一句话砸下去"
+            brief = llm_prompts.current_text(settings or {}, "brief.mono_climax")
         else:
-            brief = "第一人称推进：承接上一句的情绪，讲忍让如何一点点失效，不许跳段"
+            brief = llm_prompts.current_text(settings or {}, "brief.mono_push")
         timeline.append(
             TimelineSegment(
                 episode_id=beat.scene.episode_id,

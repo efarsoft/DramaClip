@@ -146,8 +146,9 @@ export interface Project {
   /** 过期对账：最近一份方案快照的服务毫秒；早于 analyzed_at = 方案比转写旧。 */
   readonly latest_plan_at?: number | null;
   readonly cover_path?: string | null;
-  /** 项目级参数覆盖（方案数 K/转写档位/解说风格/字幕预设等）；空对象=全部使用全局默认。 */
-  readonly settings: Record<string, unknown>;
+  /** 项目级参数覆盖（方案数 K/转写档位/解说风格/字幕预设等）；空对象=全部使用全局默认。
+   *  schema 的 Project required 不含 settings（服务端可缺省），TS 同步为可选。 */
+  readonly settings?: Record<string, unknown>;
 }
 
 export interface Episode {
@@ -471,8 +472,9 @@ export interface VoiceProfileView {
   readonly payload: string;
   /** sha256(seed.wav)；preset 为空串。不可变，进缓存键。 */
   readonly fingerprint: string;
-  /** 表演指令：本版只建列不启用（合成不读、UI 不出现）。 */
-  readonly instruct: string;
+  /** 表演指令：0.2.8 只建列不启用（合成不读、UI 不出现）。schema 不在 required、
+   *  库列默认空串，TS 同步为可选——旧库回读的行没有它也合法。 */
+  readonly instruct?: string;
   readonly lang: string;
   readonly derived_from: string | null;
   readonly source: VoiceSource;
@@ -519,7 +521,8 @@ export interface ProjectVoiceState {
 
 /** ---- narration / export 命名空间（W4）---- */
 
-export type NarrationMode =
+/** 内置九模式（引擎身份）。 */
+export type BuiltinNarrationMode =
   | 'raw_clip'
   | 'intro_narration'
   | 'cross_narration'
@@ -529,6 +532,13 @@ export type NarrationMode =
   | 'dual_host_chat'
   | 'inner_monologue'
   | 'long_story';
+
+/**
+ * 规划请求与方案行里的模式 id：内置九张，或用户造的变体卡（`v_` + 8 位十六进制，
+ * 服务端发号）。变体在引擎里归到它的基础模式（`ModeCardMeta.variant_of`）。
+ * 与 `string` 的交叉保留字面量自动补全，同时放行变体 id。
+ */
+export type NarrationMode = BuiltinNarrationMode | (string & Record<never, never>);
 
 export interface TimelineSegment {
   readonly episode_id: string;
@@ -1058,6 +1068,8 @@ export interface ModelInfo {
   readonly sources?: ReadonlyArray<ModelSource>;
   /** 引擎是否真接进了工厂：false = 储备资产，UI 不得当作可用能力展示。 */
   readonly engine_ready: boolean;
+  /** 是否有能力层真推理自检；false = 只做文件体检，不显示自检失败。 */
+  readonly selftest_supported?: boolean;
   /** 云端引擎（无本地资产，Key 直出）：本地模型资产库不得展示，走云端配置域接入。 */
   readonly cloud?: boolean;
   /** 本地导入的登记项；null = 这份资产不是导入进来的（应用下载或手动放置）。 */
@@ -1118,6 +1130,8 @@ export interface SelftestCaps {
 /** 能力层自检结果（engines.selftest；账本值同形，多一个 at）。 */
 export interface SelftestResult {
   readonly ok: boolean;
+  /** true = 该资产没有能力层自检，不是失败；请用实际任务验证。 */
+  readonly unsupported?: boolean;
   /** 账本键：本地资产 = model_id，云端 = cloud:<domain>。 */
   readonly key?: string;
   /** 实际跑起来的引擎名（如 faster_whisper:small）。 */
@@ -1563,6 +1577,12 @@ export const METHOD_NAMES = [
   'prompts.list',
   'prompts.save',
   'prompts.reset',
+  'modes.meta.list',
+  'modes.meta.update',
+  'modes.meta.reset',
+  'modes.variant.create',
+  'modes.variant.update',
+  'modes.variant.archive',
   'tools.extract_start',
   'tools.get_result',
   'tools.asr_start',
@@ -1603,6 +1623,100 @@ export type PromptStage = 'analysis' | 'angles' | 'writing' | 'publish' | 'revie
 
 export interface PromptsListResult {
   readonly prompts: PromptInfo[];
+}
+
+/** ---- modes 命名空间（模式卡元数据，0.2.9 A/C 批） ---- */
+
+/** 模式卡合并视图：默认值在服务端代码，settings 只存改过的卡。 */
+export interface ModeCardMeta {
+  readonly mode: string;
+  readonly label: string;
+  /** 卡片副标题（它替用户解决什么）；空串=该卡不放副标题。 */
+  readonly desc: string;
+  /** 该模式自动生成的内容：文案/配音（纯剪辑类两者皆无）。 */
+  readonly needs: readonly ('copy' | 'voice')[];
+  /** 交付物形态轴是否生效（长剧情与零文案模式为 false；与服务端同源派生）。 */
+  readonly task_scoped: boolean;
+  /** 软下架：不进选择网格与推荐，历史方案照常渲染出片。 */
+  readonly hidden: boolean;
+  /** 网格排序（默认=内置顺序）；变体卡与基础卡同序、紧跟其后。 */
+  readonly order: number;
+  /** 该卡是否有用户覆盖（「已改」徽章依据）；变体卡恒为 true。 */
+  readonly overridden: boolean;
+  /** 变体卡的基础模式；内置卡为 null。 */
+  readonly variant_of: string | null;
+}
+
+export interface ModesMetaListResult {
+  readonly modes: readonly ModeCardMeta[];
+  /** 全部变体（含已归档）：向导的编辑数据源。 */
+  readonly variants: readonly ModeVariantView[];
+  /** 能带变体的基础模式及其可覆盖的 brief 卡键。 */
+  readonly variant_bases: readonly VariantBaseInfo[];
+}
+
+/** 一条变体的编辑视图：现值 + 该基础模式每张可覆盖卡的出厂文本。 */
+export interface ModeVariantView {
+  /** 变体 id（服务端发号：`v_` + 8 位十六进制）。 */
+  readonly mode: string;
+  /** 基础模式（引擎身份）：变体复用它的编排器。 */
+  readonly base: string;
+  readonly label: string;
+  readonly desc: string;
+  /** 槽位文案覆盖：键=提示词登记表的 `brief.*` 卡，值=用户改后的全文。 */
+  readonly briefs: Readonly<Record<string, string>>;
+  /** 该基础模式每张可覆盖卡与各自的出厂文本（「没改过」显示的就是它）。 */
+  readonly brief_defaults: Readonly<Record<string, string>>;
+  /** 已归档：不可选，历史方案照常按名渲染。 */
+  readonly archived: boolean;
+}
+
+/** 能带变体的基础模式，及其变体可覆盖的 brief 卡（= 这个模式真的会读的那几张）。 */
+export interface VariantBaseInfo {
+  readonly mode: string;
+  readonly brief_keys: readonly string[];
+  /** 每张可覆盖卡的出厂文本。 */
+  readonly brief_defaults: Readonly<Record<string, string>>;
+  /** 每张可覆盖卡的卡名（与提示词两栏里同一张卡同名）。 */
+  readonly brief_titles: Readonly<Record<string, string>>;
+}
+
+/** 造一张变体：基础模式 + 至少一条槽位文案覆盖。 */
+export interface ModesVariantCreateParams {
+  readonly base: string;
+  readonly label: string;
+  readonly desc?: string;
+  readonly briefs: Readonly<Record<string, string>>;
+}
+
+export interface ModesVariantCreatedResult {
+  readonly ok: boolean;
+  /** 服务端发的新卡 id。 */
+  readonly mode: string;
+}
+
+/** 改变体：缺省字段不动；覆盖至少留一条。 */
+export interface ModesVariantUpdateParams {
+  readonly mode: string;
+  readonly label?: string;
+  readonly desc?: string;
+  readonly briefs?: Readonly<Record<string, string>>;
+}
+
+/** 归档/恢复一条变体（软下架）。 */
+export interface ModesVariantArchiveParams {
+  readonly mode: string;
+  /** 缺省 true=归档；false=恢复。 */
+  readonly archived?: boolean;
+}
+
+/** 单卡覆盖写入：缺省字段不动现覆盖，与默认同值的字段由服务端削平。 */
+export interface ModesMetaUpdateParams {
+  readonly mode: string;
+  readonly label?: string;
+  readonly desc?: string;
+  readonly hidden?: boolean;
+  readonly order?: number;
 }
 
 /** 配乐域（bgm）：ACE-Step 本地 BGM 生成 + 曲库。 */

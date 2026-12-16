@@ -27,7 +27,7 @@ import {
   useDomainTabState,
 } from './CloudDomainUI';
 import { deviceSelectProps, visualCapKey } from './deviceOptions';
-import { LlamaRuntimeSlot } from './LlamaRuntimeSlot';
+import { RuntimeNotice } from './RuntimeNotice';
 import { SettingSelect } from './SettingSelect';
 import { useDownloadState } from './useDownloadProgress';
 
@@ -112,7 +112,7 @@ export function VisionTab({
           }}
         />
       )}
-      {pane === 'local' && <LlamaRuntimeSlot />}
+      {pane === 'local' && <RuntimeNotice domain="画面理解 VL" />}
       <DomainPaneSection
         pane={pane}
         segment={segment}

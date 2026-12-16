@@ -60,6 +60,10 @@ class LlmQuotaExceeded(LlmUnavailable):
 class LlmLengthExceeded(LlmUnavailable):
     """输出被 max_tokens 截断（finish_reason=length）：重试并抬高预算才可能完整。"""
 
+
+class LlmContextOverflow(LlmUnavailable):
+    """输入 prompt + 输出预算超过模型上下文：调用方应压缩输入后重试。"""
+
 #: 云厂商内容审核拒绝的典型标识（错误体/消息关键词，小写匹配）
 _CONTENT_BLOCKED_MARKERS = (
     "datainspectionfailed",
@@ -78,6 +82,22 @@ def is_content_blocked(message: str) -> bool:
     """错误文本是否命中内容审核类拒绝——调用方据此走降级而非重试。"""
     lowered = message.lower()
     return any(marker in lowered for marker in _CONTENT_BLOCKED_MARKERS)
+
+
+def is_context_overflow(message: str) -> bool:
+    """错误文本是否表示输入 + 输出预算超过模型上下文。"""
+    lowered = message.lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "longer than the context length",
+            "context_length_exceeded",
+            "maximum context length",
+            "context length exceeded",
+            "上下文超限",
+            "超出上下文",
+        )
+    )
 
 
 #: 429 响应体里的「今日/总额度耗尽」标识——这类重试必然再败，直接停批
@@ -175,8 +195,10 @@ def _retryable_http(code: int, detail: str) -> bool:
 
 
 def _classify_http_error(exc: urllib.error.HTTPError) -> LlmUnavailable:
-    """非 429 HTTP 错误分类：审核拒绝 → LlmContentBlocked，其余 → LlmUnavailable。"""
+    """非 429 HTTP 错误分类：上下文超限、审核拒绝与普通请求失败分开。"""
     detail = redact_sensitive(_http_body(exc))
+    if is_context_overflow(detail):
+        return LlmContextOverflow(f"LLM 上下文超限: {detail}")
     if is_content_blocked(detail):
         return LlmContentBlocked(f"LLM 内容审核拒绝: {detail}")
     return LlmUnavailable(f"LLM 请求失败: {exc.code} {detail}")
@@ -447,10 +469,10 @@ class LlmClient:
             except ValueError:
                 continue  # 坏行跳过：SSE 心跳/注释行不是致命错误
             if isinstance(obj.get("error"), dict):
-                raise LlmUnavailable(
-                    "LLM 流式响应报错: "
-                    + redact_sensitive(str(obj['error'].get('message') or obj['error']))
-                )
+                message = redact_sensitive(str(obj['error'].get('message') or obj['error']))
+                if is_context_overflow(message):
+                    raise LlmContextOverflow(f"LLM 上下文超限: {message}")
+                raise LlmUnavailable(f"LLM 流式响应报错: {message}")
             # 用量帧不在 choices 里（OpenAI 兼容流末块），先收再跳过 delta 解析。
             usage = obj.get("usage")
             if isinstance(usage, dict):

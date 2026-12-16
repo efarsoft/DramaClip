@@ -50,16 +50,6 @@ _SAMPLE_RATE = 22050
 #: 模型加载判据文件（与 registry._REQUIREMENTS["indextts2"] 同口径的轻探测副本）。
 _REQUIRED_FILES = ("config.yaml", "gpt.pth", "s2mel.pth")
 
-#: w2v-bert-2.0 的权重文件名（HF repo 里二者其一；实测一线机为 model.safetensors
-#: 2214MB + conformer_shaw.pt 2221MB）。上游 ``ensure_models_available`` 只按
-#: 「目录存在且非空」判齐——下载被 300s 自检超时打断后，目录里只剩 config.json
-#: 也算非空，于是永远跳过补齐，加载时 transformers 报
-#: 「Error no file named pytorch_model.bin, model.safetensors ... found in directory」。
-#: 2026-12-10 新机自检实锤（先 RPC 超时、再永久不可用，就是这条链）。
-_W2V_WEIGHT_FILES = ("model.safetensors", "pytorch_model.bin")
-#: 权重下限 1MB：真权重都在 GB 级，防 0 字节/半截文件被当齐。
-_W2V_MIN_BYTES = 1 << 20
-
 #: HF 官方源在国内常见「TCP 能握手、拉 4.4GB 拉不动」：上游 ``need_proxy()``
 #: 一旦判直连就只走 HF 官方，下不完即上面那条半截目录。未显式指定
 #: ``HF_ENDPOINT`` 时兜国内可达镜像（与 config 的 download.hf_mirror 默认值同址，
@@ -260,29 +250,7 @@ def _ensure_slot_worker(
 
 
 _AUX_READY = False
-
-#: 补齐脚本：先按权重文件修 w2v-bert 的半截目录，再走上游的全量补齐。
-#: 判据写在隔离解释器里跑（模型目录只有它读得到），主进程不碰磁盘布局。
-_AUX_PROBE = """
-import os, sys
-sys.path.insert(0, r"{src}")
-from indextts.utils import model_download as md
-mdir = r"{model_dir}"
-w2v = os.path.join(mdir, "hf_cache", "w2v-bert-2.0")
-weights = {weights!r}
-
-def _ok(name):
-    try:
-        return os.path.getsize(os.path.join(w2v, name)) >= {min_bytes}
-    except OSError:
-        return False
-
-if os.path.isdir(w2v) and os.listdir(w2v) and not any(_ok(n) for n in weights):
-    print(">> w2v-bert-2.0 目录非空但缺权重（上次下载被中断），续传补齐...", flush=True)
-    md.snapshot_download("facebook/w2v-bert-2.0", local_dir=w2v)
-md.ensure_models_available(mdir)
-print(">> 辅助模型就绪", flush=True)
-"""
+_AUX_SCRIPT = Path(__file__).parents[1] / "workers" / "indextts_aux.py"
 
 
 def _aux_env() -> dict[str, str]:
@@ -318,16 +286,13 @@ def _ensure_aux_models(models_dir: Path | None) -> None:
             Path(models_dir) if models_dir is not None
             else resolve_data_dir() / "models" / "tts" / "indextts2"
         )
-        probe = _AUX_PROBE.format(
-            src=_src_dir(),
-            model_dir=model_dir,
-            weights=_W2V_WEIGHT_FILES,
-            min_bytes=_W2V_MIN_BYTES,
-        )
         log = logging.getLogger(__name__)
         log.info("IndexTTS 辅助模型预检：%s（缺件时在此下载，可重复执行续传）", model_dir)
         proc = subprocess.Popen(  # noqa: S603 - 固定解释器受控参数
-            [str(venv_py), "-c", probe],
+            [
+                str(venv_py), str(_AUX_SCRIPT),
+                "--model-dir", str(model_dir), "--src", str(_src_dir()),
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,

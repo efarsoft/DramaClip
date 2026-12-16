@@ -6,6 +6,7 @@
 import { SoundOutlined } from '@ant-design/icons';
 import { Button, Popconfirm, Select } from 'antd';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useParams } from 'react-router-dom';
 import type { ProjectVoiceState, VoiceProfileView } from '@dramaclip/protocol';
 import { PageSection } from '../../components/layout/PageKit';
 import { voiceApi } from '../../services/client';
@@ -16,19 +17,23 @@ import { useVoiceLibrary } from './useVoiceLibrary';
 const LABEL_WIDTH = 250;
 const CONTROL_WIDTH = 320;
 
-export function ProjectVoiceSection({ projectId }: { projectId: string }): ReactElement {
+/** 路由嵌入的懒加载块（router.tsx 不传 props）：projectId 缺省时自取路由参数，
+ *  与 OverviewBlock 同一模式；直挂时也可显式传。 */
+export function ProjectVoiceSection({ projectId }: { projectId?: string }): ReactElement {
+  const params = useParams();
+  const id = projectId ?? params.projectId ?? '';
   const library = useVoiceLibrary();
   const [state, setState] = useState<ProjectVoiceState | null>(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async (): Promise<void> => {
     try {
-      setState(await voiceApi.projectState(projectId));
+      setState(await voiceApi.projectState(id));
       setError('');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [projectId]);
+  }, [id]);
 
   useEffect(() => {
     void load();
@@ -43,7 +48,7 @@ export function ProjectVoiceSection({ projectId }: { projectId: string }): React
     }));
 
   const choose = (profileId: string | null): void => {
-    void library.bind(projectId, profileId).then(load);
+    void library.bind(id, profileId).then(load);
   };
 
   const bound =

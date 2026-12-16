@@ -3,7 +3,7 @@
  * 状态一律以 models.list 的 engine_ready/status 与 models.verify 的结论为准，前端不写死；
  * 免模型的云端引擎单独走「无需本地模型」说明，不冒充体检结果。
  */
-import { Button } from 'antd';
+import { Alert, Button } from 'antd';
 import type { ReactElement } from 'react';
 import type { EngineConfig, ModelInfo } from '@dramaclip/protocol';
 import { tokens } from '../../styles/theme';
@@ -28,7 +28,7 @@ import {
   useDomainTabState,
 } from './CloudDomainUI';
 import { ttsCloudEngineOf } from './cloudDomains';
-import { LocalRuntimeSlot } from './LocalRuntimeSlot';
+import { RuntimeNotice } from './RuntimeNotice';
 import { deviceSelectProps } from './deviceOptions';
 import type { MachineSpecs } from './machineFit';
 import { AutoVoiceButton } from './AutoVoiceButton';
@@ -36,8 +36,6 @@ import { RefCleanButton } from './RefCleanButton';
 import { RefVoiceSelect } from './RefVoiceSelect';
 import { SettingSelect } from './SettingSelect';
 import { TtsPreviewButton } from './TtsPreviewButton';
-import { VoiceLibrarySection } from '../voices/VoiceLibrarySection';
-import { useVoiceLibrary } from '../voices/useVoiceLibrary';
 import { previewNotice } from './ttsPreview';
 import { useDownloadState } from './useDownloadProgress';
 import { CloudNudgeCard } from './CloudNudgeCard';
@@ -88,7 +86,6 @@ export function TtsTab({
     machine.caps?.indextts2_gpu?.ready === true,
   );
   const engine = settings['tts.engine'] ?? '';
-  const library = useVoiceLibrary();
   const domainModels = localDomainModels(models, 'tts');
   const active = isModelFreeEngine(engine) ? undefined : activeAsset(models, 'tts', settings);
   const pickCloud = (config: EngineConfig): void => {
@@ -136,8 +133,14 @@ export function TtsTab({
           判据是 models.local_runtime_status：装好后槽自己消失，不是常驻横幅。
           2~6GB 的独立 Python + torch 不悄悄装——「选为生效」不代装，给显式一键引导，
           试听/自检/导出的失败文案指的就是这扇门（曾经只有文案没有门）。 */}
-      <LocalRuntimeSlot scope="tts" />
-      <VoiceLibrarySection library={library} engine={engine} />
+      <RuntimeNotice domain="配音 TTS" />
+      <Alert
+        type="info"
+        showIcon
+        title="音色库已移到资源库"
+        description="音色是可复用内容资产；这里只负责配音引擎、模型与运行环境。"
+        action={<a href="#/assets/voices">打开音色库</a>}
+      />
       <DomainPaneSection
         pane={pane}
         segment={segment}

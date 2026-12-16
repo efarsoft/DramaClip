@@ -17,15 +17,39 @@ import pytest
 from dramaclip.api import analysis as analysis_api
 from dramaclip.api import project as project_api
 from dramaclip.engines.analysis import pipeline, subtitle_ocr
+from dramaclip.engines.analysis import runtime as analysis_runtime
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures, OcrSegment
 from dramaclip.flows import analysis_signatures
 from dramaclip.infra import jobs
+from dramaclip.infra.model_manager import tts_runtime
+from dramaclip.infra.model_manager.worker_bridge import WorkerStartupError
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import Router, RpcRequest
 from tests.conftest import register_job_executor
+
+
+def test_asr_blocker_checks_funasr_runtime_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """模型在场但 funasr 依赖组缺失时，分析投递前挡住一次，不刷 20 条失败。"""
+    from types import SimpleNamespace
+
+    model_dir = tmp_path / "models" / "asr" / "paraformer"
+    model_dir.mkdir(parents=True)
+    (model_dir / "model.pt").write_bytes(b"x")
+    context = SimpleNamespace(
+        settings={"asr.engine": "paraformer"},
+        data_dir=tmp_path,
+    )
+    monkeypatch.setattr(analysis_runtime, "_funasr_available", lambda: False)
+    monkeypatch.setattr(tts_runtime, "status", lambda _d: {"groups": {"funasr": False}})
+    blocked = analysis_api._asr_blocker(context)
+    assert blocked is not None
+    assert "本地运行环境不可用" in blocked
+    assert "运行环境" in blocked
 
 
 class FakeTranscriber:
@@ -188,6 +212,25 @@ def test_start_completes_and_persists(
         "转写/场景/音频", "字幕OCR融合", "拼图", "画面理解", "转写精炼", "语义层"
     }
     assert "测试台词" not in metrics_file.read_text(encoding="utf-8")
+
+
+def test_worker_startup_failure_stops_batch_after_first_episode(
+    harness: Harness, memory_db: sqlite3.Connection, tmp_path: Path, sample_video: Path
+) -> None:
+    """worker 依赖坏了是整批致命错误：首集失败即停，剩余集恢复待分析，不刷 20 条红字。"""
+    project_id = _make_project(harness, tmp_path, sample_video, copies=3)
+
+    def broken_worker() -> FakeTranscriber:
+        raise WorkerStartupError("worker 启动失败：No module named 'funasr'")
+
+    harness.context.analysis_runtime.transcriber = broken_worker
+    result = harness.rpc("analysis.start", {"project_id": project_id})
+    status = harness.wait_done(str(result["job_id"]))
+
+    assert status["status"] == "failed"
+    assert "No module named 'funasr'" in str(status["error"])
+    results = harness.rpc("analysis.results", {"project_id": project_id})
+    assert [ep["status"] for ep in results["episodes"]] == ["failed", "pending", "pending"]
 
 
 def test_failed_engine_marks_episode_only(

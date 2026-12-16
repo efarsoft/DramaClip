@@ -73,14 +73,14 @@ def test_no_venv_python_means_no_version_segment_at_all() -> None:
 @pytest.mark.parametrize(
     ("where", "expected_tab", "expected_alternative"),
     [
-        (runtime_copy.WHERE_TTS, "引擎中心 · 配音", "Edge / Kokoro"),
-        (runtime_copy.WHERE_ASR, "引擎中心 · 语音识别", "云端"),
+        (runtime_copy.WHERE_TTS, "引擎中心 · 运行环境", "Edge / Kokoro"),
+        (runtime_copy.WHERE_ASR, "引擎中心 · 运行环境", "云端"),
     ],
 )
-def test_each_domain_gets_its_own_tab_and_fallback(
+def test_each_domain_points_to_unified_runtime_and_keeps_fallback(
     where: str, expected_tab: str, expected_alternative: str
 ) -> None:
-    """修法的落点必须与域一致：识别坏了被送去配音页，等于没修。"""
+    """修复入口统一到运行环境页；临时绕过建议仍按域区分。"""
     text = runtime_copy.missing_runtime("X", where=where)
     assert expected_tab in text
     assert expected_alternative in text

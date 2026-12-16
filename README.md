@@ -171,7 +171,7 @@ AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面�
 - 📄 **同名 `.srt` 优先**：你手工校对过的同名字幕文件会优先于库内转写，用作台词保护区边界——尊重手工金标准，不逼软件重认一遍。
 - 🌐 **跨集编排**：LLM 拿全部已分析集数的转写与冲突峰取材，串出完整故事线——"废柴一杆清台"式的多集反转弧，而不是第一集的铺垫切片。
 - 🎯 **文画咬合双锚定**：台词锚定（取材区间里说了什么，解说第一句就写什么）+ 画面轨锚定（每集 16 帧画面实据随集附给编剧）——文案与画面双重对齐。
-- ✍️ **十一处 LLM 提示词界面可编辑**：题材分类、冲突打分、选题角度、结构指令、解说基本功、逐槽填词、整篇解说、候选标题、复述测试、方案评分、剧集梗概——全在「引擎中心 → 提示词」查看、编辑、一键回默认；覆盖存库、即存即生效，不碰代码。任何 OpenAI 兼容端点即插即用，本地 Ollama / LM Studio 同协议接入。
+- ✍️ **LLM 提示词界面可编辑**：题材分类、冲突打分、选题角度、结构指令、解说基本功、逐槽填词、整篇解说、候选标题、复述测试、方案评分、剧集梗概——全在「文案 → 全局提示词」查看、编辑、一键回默认；覆盖存库、即存即生效，不碰代码。任何 OpenAI 兼容端点即插即用，本地 Ollama / LM Studio 同协议接入。
 - 🎙️ **配音音色按引擎独立**：本地 Kokoro **100 个中文音色**（55 女 + 45 男，全量离线免费）、微软 Edge 14 个官方中文音色（普通话/东北/陕西/粤语/台湾）；**音色克隆**（IndexTTS-2.5 / CosyVoice：拿剧集角色原声克隆解说嗓音，参考音频一键人声分离剥掉 BGM）；引擎卡内置**试听**，选定之前先听到成品音。
 - 🎵 **BGM 本地/云端双路**：本地 ACE-Step v1.5 纯器乐生成（主模型 + VAE + 文本编码器，按情绪与 BPM 入库）；云端可接百炼 Fun-Music（邀测，填 Workspace 专属音乐端点），配乐页一键切换，产物按实际来源标注，不改导出选曲链。
 - 🗣️ **说话人分离（角色聚类）**：paraformer + CAM++ 声纹聚类自动分角色（自动判人数，也支持指定），多 k 选优 + 三道闸，小簇并回最近大簇；分析收尾按每集台词自报/被叫自动命名（没证据的集保持「角色A」，不跨集硬套名字）——解说文案里是「小明/姐姐」而不是「角色A」；剪口两级吸附到台词边界与镜头切点，接缝落在换镜头处，画面不撕裂。
@@ -356,10 +356,16 @@ npm run dev     # 一键完整开发栈：Vite 热更新 + Electron + Python 源
 ### 生产构建
 
 ```bash
-npm run dist:service              # PyInstaller sidecar → resources/dramaclip-service/（含 ML 依赖，约 1GB）
-node scripts/verify_sidecar.mjs   # sidecar 冒烟：握手/资源注入/预设/优雅退出
+npm run dist:service              # 准备内置 uv/Python/源码 + PyInstaller sidecar
+node scripts/verify_sidecar.mjs   # sidecar 冒烟：握手/资源注入/内置运行时/预设/优雅退出
 npm run dist                      # electron-builder → NSIS 安装包 + zip（desktop/release/）
 ```
+
+### 智能运行环境打包
+
+安装包只内置**基础运行环境**（约 165MB）：`uv.exe`、Python 3.11、IndexTTS/CosyVoice/Matcha/ACE-Step 源码归档，统一放在 `resources/runtime-base/`。用户安装运行时不再访问 GitHub；PyPI 走清华镜像，模型走 ModelScope / HF 镜像。
+
+**不内置** torch、CUDA、XPU、AMD/Intel/NVIDIA 驱动或任何 GPU 变体；这些仍按机器型号单独下载。Vulkan 暂不接入：llama.cpp 有 Windows Vulkan 构建，但 PyTorch 在 Windows 没有官方 Vulkan 后端，无法统一承接当前 ASR/TTS 的 CUDA/XPU/CPU 路线。
 
 ### 运行测试
 
@@ -381,10 +387,10 @@ uv run pytest tests/              # Python 门禁三
 DramaClip 采用**三层设置架构**，全部经界面即改即存，无需手改配置文件：
 
 1. **全局偏好（SQLite `settings` 表）**：「偏好设置」页可视化管理——出片参数、转写阈值、下载镜像等；Python 服务独占写入，界面保存立即生效。
-2. **引擎多实例（`engine_configs` 表）**：「引擎中心」按能力域（ASR/TTS/LLM/画面理解/配乐）管理本地模型与云端配置，同域多实例、单启用，切换零重启。
+2. **引擎多实例（`engine_configs` 表）**：「引擎中心」按能力域（ASR/TTS/画面理解/配乐）管理本地模型与云端配置，同域多实例、单启用，切换零重启；运行环境统一在「引擎中心 → 运行环境」检测、安装与修复。
 3. **项目级覆盖（`projects.settings`）**：单部剧可覆盖方案数 K、转写档位、解说风格等，粒度精确到剧。
 
-LLM 凭据在「引擎中心 → 文案 LLM」配置，支持任意 OpenAI 兼容端点（DashScope / Agnes / 本地 Ollama / LM Studio），多配置一键切换；编剧提示词本身在同页的「提示词」tab 里编辑。
+LLM 凭据在「文案 → 模型与端点」配置，支持任意 OpenAI 兼容端点（DashScope / Agnes / 本地 Ollama / LM Studio），多配置一键切换；全局提示词与自定义方案也在同一「文案」页面治理。
 
 ## 📁 项目结构
 

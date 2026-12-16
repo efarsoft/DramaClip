@@ -1,9 +1,12 @@
 /** 成品库纯逻辑（09-10 §4.5 / 卷三图5）：分组、徽章三态文案、绝对时间、体积合计——不发 RPC。 */
 import type { Episode, SelfCheck, WorkItem } from '@dramaclip/protocol';
-import { MODE_INFO } from '../../components/modeMeta';
+import { MODE_INFO, baseModeOf } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
 
-/** 模式色板（§3.4）：六枚全部从 tokens 派生，九种模式按序循环取用——色值只在 theme.ts 有一份。 */
+/** 模式色板（§3.4）：六枚全部从 tokens 派生，九种模式按序循环取用——色值只在 theme.ts 有一份。
+ *  取色按 MODE_INFO 静态默认序而不是合并视图（0.2.9 A 批起排序可配）：模式色是身份
+ *  属性，用户调卡片排序不该让同一模式的成片换颜色。变体卡（C 批）继承基础模式的色：
+ *  它就是那个模式的另一种写法，不该在成品库里另领一色。 */
 const MODE_COLORS = [
   tokens.colorPrimary,
   tokens.colorAccent,
@@ -15,7 +18,7 @@ const MODE_COLORS = [
 
 export function modeColor(mode: string | undefined): string {
   if (mode === undefined) return tokens.textTertiary;
-  const index = MODE_INFO.findIndex((item) => item.mode === mode);
+  const index = MODE_INFO.findIndex((item) => item.mode === baseModeOf(mode));
   return MODE_COLORS[index % MODE_COLORS.length] ?? tokens.colorPrimary;
 }
 

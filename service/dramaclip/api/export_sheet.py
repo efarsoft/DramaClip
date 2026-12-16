@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from dramaclip.engines.analysis import contact_sheet
+from dramaclip.infra.ffmpeg import runner as ffmpeg_runner
 
 SUBDIR = "contact_sheets"
 
@@ -33,5 +34,5 @@ def ensure_sheet(
         return contact_sheet.build_contact_sheet(
             Path(video), out, duration_s=float(duration_s)
         )
-    except (contact_sheet.runner.FfmpegError, OSError, ValueError):
+    except (ffmpeg_runner.FfmpegError, OSError, ValueError):
         return None

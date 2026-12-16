@@ -85,6 +85,10 @@
           "type": "boolean",
           "description": "该引擎是否真接进了工厂：false = 储备资产，不可当可用能力展示"
         },
+        "selftest_supported": {
+          "type": "boolean",
+          "description": "是否有能力层真推理自检；false = 只做文件体检，不显示自检失败"
+        },
         "imported": {
           "oneOf": [
             {

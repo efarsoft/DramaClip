@@ -1,14 +1,14 @@
-/** 本地智能运行环境安装槽（E-2）：按页判缺组，一键引导（uv→venv→torch→依赖组），装完消失。 */
+/** 本地智能运行环境安装槽（E-2）：统一运行环境页按全部依赖组判缺，一键安装/修复。 */
 import type { ReactElement } from 'react';
 import { DownloadOutlined } from '@ant-design/icons';
 import { Button, Progress } from 'antd';
 import { tokens, layout } from '../../styles/theme';
 import { useLocalRuntime } from './useLocalRuntime';
 
-export type RuntimeScope = 'tts' | 'asr';
+export type RuntimeScope = 'tts' | 'asr' | 'all';
 
-const SCOPE_GROUP: Record<RuntimeScope, string> = { tts: 'kokoro', asr: 'funasr' };
-const SCOPE_GROUP_LABEL: Record<RuntimeScope, string> = {
+const SCOPE_GROUP: Record<Exclude<RuntimeScope, 'all'>, string> = { tts: 'kokoro', asr: 'funasr' };
+const SCOPE_GROUP_LABEL: Record<Exclude<RuntimeScope, 'all'>, string> = {
   tts: 'kokoro（本地配音）',
   asr: 'funasr（本地识别）',
 };
@@ -20,9 +20,16 @@ export function LocalRuntimeSlot({ scope }: { scope: RuntimeScope }): ReactEleme
     // 用户看到的是「什么都没装过」，而真相是「这一屏答不上来」（规格 H3 §3.2.1）。
     return state.probeProblem === '' ? null : <UnknownView state={state} />;
   }
-  const groupMissing = !state.groups[SCOPE_GROUP[scope]];
+  const groupMissing =
+    scope === 'all'
+      ? !state.installed
+        || !state.groups.funasr
+        || !state.groups.kokoro
+        || !state.groups.indextts
+        || !state.groups.torch
+      : !state.groups[SCOPE_GROUP[scope]];
   const doubleStackMissing = !state.installed; // 组件外层已拦探测中（null），此处 false=已装
-  const slotDue = scope === 'asr' ? groupMissing : doubleStackMissing || groupMissing;
+  const slotDue = scope === 'all' ? groupMissing : scope === 'asr' ? groupMissing : doubleStackMissing || groupMissing;
   if (slotDue) return <SlotView state={state} scope={scope} />;
   // 装好了也留一扇门：失败文案让人去点「修复运行环境」，而安装槽装完就消失——
   // 只有文案没有门，等于没修（2026-12-08 真机六条出片全红就是撞在这）。
@@ -108,7 +115,9 @@ function SlotView({
   if (state.jobId === '') {
     const upgrading = state.installed === true;
     const copy = upgrading
-      ? `本地智能运行环境待更新：本页依赖组 ${SCOPE_GROUP_LABEL[scope]} 待补装（约数百 MB，与已装内容共存）`
+      ? scope === 'all'
+        ? '本地智能运行环境待更新：本地识别 / 配音 / 人声分离依赖组有待补装项'
+        : `本地智能运行环境待更新：本页依赖组 ${SCOPE_GROUP_LABEL[scope]} 待补装（约数百 MB，与已装内容共存）`
       : '本地智能运行环境未安装（本地识别 / IndexTTS / CosyVoice / Kokoro / 人声分离共用；torch 等约 2~6GB，含独立 Python，与安装包分离按需下载）';
     return (
       <div style={SLOT_BOX}>

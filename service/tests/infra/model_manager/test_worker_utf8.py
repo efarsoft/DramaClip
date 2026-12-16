@@ -46,6 +46,23 @@ def test_venv_worker_decodes_chinese_as_utf8(
         worker.close()
 
 
+def test_venv_worker_surfaces_stderr_when_startup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = tmp_path / "broken_worker.py"
+    stub.write_text(
+        "import sys\n"
+        "print(\"ModuleNotFoundError: No module named 'funasr'\", file=sys.stderr)\n"
+        "raise SystemExit(1)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(tts_runtime, "venv_python", lambda _d: Path(sys.executable))
+
+    worker = worker_bridge.VenvWorker(stub, {})
+    with pytest.raises(RuntimeError, match="No module named 'funasr'"):
+        worker.start()
+
+
 class _FakeProc:
     def poll(self) -> None:
         return None

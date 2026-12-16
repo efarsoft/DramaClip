@@ -16,7 +16,7 @@ export function useTranscribeTier(
   project: Project | null,
   onError: (message: string) => void,
 ): TierState {
-  const persisted = project === null ? undefined : project.settings[TIER_KEY];
+  const persisted = project === null ? undefined : project.settings?.[TIER_KEY];
   const [tier, setTierState] = useState<TranscribeTier>(() => parseTier(persisted));
   const [saving, setSaving] = useState(false);
 

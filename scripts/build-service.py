@@ -116,6 +116,9 @@ def main() -> int:
     rc = _require_dashscope()
     if rc != 0:
         return rc
+    rc = _assert_runtime_base_packaged()
+    if rc != 0:
+        return rc
     # 算力变体必须在打包前钉死：混装时谁生效取决于安装顺序，产物不可复现
     rc = _assert_single_onnxruntime(cuda=args.cuda)
     if rc != 0:
@@ -222,6 +225,38 @@ def _pyinstaller_args(*, cuda: bool) -> list[str]:
         for module in ("nvidia.cublas", "nvidia.cudnn"):
             args += ["--collect-all", module]
     return args
+
+
+def _assert_runtime_base_packaged() -> int:
+    """发布前置：基础运行资源必须由 prepare-runtime-base 准备好。
+
+    这里只认 uv/Python/源码归档与 manifest，明确拒绝 torch/CUDA/XPU 混进基础包。
+    """
+    root = REPO_ROOT / "resources" / "runtime-base"
+    required = [
+        root / "uv.exe",
+        root / "uv-LICENSE-MIT",
+        root / "uv-LICENSE-APACHE",
+        root / "manifest.json",
+        root / "archives" / "indextts-src.zip",
+        root / "archives" / "cosyvoice-src.zip",
+        root / "archives" / "matcha.tar.gz",
+        root / "archives" / "acestep-src.zip",
+    ]
+    python = list((root / "python").glob("*/python.exe")) or list((root / "python").glob("python.exe"))
+    missing = [str(path.relative_to(REPO_ROOT)) for path in required if not path.is_file()]
+    if not python:
+        missing.append("resources/runtime-base/python/**/python.exe")
+    forbidden = [name for name in ("torch", "CUDA", "cuda", "XPU", "xpu") if (root / name).exists()]
+    if missing or forbidden:
+        print(
+            f"[build-service] 拒绝构建：基础运行资源不完整或含 GPU 变体 "
+            f"（缺 {missing}，禁入 {forbidden}）——先运行 scripts/prepare-runtime-base.py",
+            file=sys.stderr,
+        )
+        return 2
+    print("[build-service] 基础运行资源断言通过：uv/Python/源码归档就位，GPU 变体未混入")
+    return 0
 
 
 def _require_dashscope() -> int:

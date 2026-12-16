@@ -14,11 +14,11 @@ from __future__ import annotations
 
 
 def wired_engines(kind: str) -> frozenset[str]:
-    """``kind``（``tts`` / ``asr``）下真能构建出来的引擎名；其它 kind 一律空表。"""
+    """``kind``（``tts`` / ``asr``）下代码已接线的引擎名；其它 kind 一律空表。"""
     if kind == "tts":
         from dramaclip.engines.tts.factory import supported
     elif kind == "asr":
-        from dramaclip.engines.analysis.runtime import supported
+        from dramaclip.engines.analysis.runtime import wired
     else:
         return frozenset()
-    return supported()
+    return supported() if kind == "tts" else wired()

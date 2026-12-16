@@ -98,7 +98,7 @@ export function useVoiceLibrary(): VoiceLibrary {
   const importReference = useCallback(
     async (engine: string): Promise<void> => {
       const path = await pickAudioFile();
-      if (path === '') return; // 用户取消，不当作失败
+      if (path === null || path === '') return; // 用户取消（null）与空路径都不当作失败
       await mutate('import', async () => {
         // 走 voice.import 而不是 voice.create：同内容复用、同名加后缀、超限当场拒，
         // 这三件都只有服务端知道（它才有库和内容摘要）。回执原话照抄，不在这里另编一句。

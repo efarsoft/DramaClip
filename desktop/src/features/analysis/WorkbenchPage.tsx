@@ -21,7 +21,7 @@ import { HOTWORDS_KEY, HotwordsBar } from './HotwordsBar';
 
 /** 本剧热词原文（project.settings 里的 unknown 收成 string；非字符串=未录入）。 */
 function hotwordsOf(project: Project | null): string {
-  const raw = project?.settings[HOTWORDS_KEY];
+  const raw = project?.settings?.[HOTWORDS_KEY];
   return typeof raw === 'string' ? raw : '';
 }
 import { WorkbenchHeader } from './WorkbenchHeader';

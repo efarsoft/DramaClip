@@ -187,17 +187,22 @@
       }
     },
     "PlanMode": {
-      "type": "string",
-      "enum": [
-        "raw_clip",
-        "intro_narration",
-        "cross_narration",
-        "full_narration",
-        "dialogue_narration",
-        "ultra_short_hook",
-        "dual_host_chat",
-        "inner_monologue",
-        "long_story"
+      "description": "规划请求里的模式 id：内置九张，或用户造的变体卡（0.2.9 C 批：v_ + 8 位十六进制，服务端发号）。变体在引擎里归到它的基础模式（modes.meta.list 的 variant_of）",
+      "anyOf": [
+        {
+          "enum": [
+            "raw_clip",
+            "intro_narration",
+            "cross_narration",
+            "full_narration",
+            "dialogue_narration",
+            "ultra_short_hook",
+            "dual_host_chat",
+            "inner_monologue",
+            "long_story"
+          ]
+        },
+        { "type": "string", "pattern": "^v_[0-9a-f]{8}$" }
       ]
     },
     "StyleInfo": {

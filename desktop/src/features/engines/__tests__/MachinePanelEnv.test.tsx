@@ -217,14 +217,14 @@ describe('总览页 · 运行环境状态行', () => {
     expect(screen.queryByRole('button', { name: /下载运行库/ })).toBeNull();
   });
 
-  it('缺 IndexTTS 环境 → 如实报缺 + 「去安装」落到配音 TTS 页', async () => {
+  it('缺本地智能环境 → 如实报缺并指向本页下方统一处理', async () => {
     vi.mocked(localRuntimeApi.status).mockResolvedValue({
       installed: false, dir: '', torch_variant: 'unknown', groups: {},
     });
     renderPanel();
     expect(await screen.findByText(/本地智能运行环境：未装齐/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '去安装' }));
-    expect(await screen.findByText('TTS 页已到')).toBeTruthy();
+    expect(screen.getByText('见下方「本地智能运行环境」')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '去安装' })).toBeNull();
   });
 
   it('有 N 卡但缺 CUDA 运行库 → 行内就是下载按钮，不再指路兄弟卡（规格 §2.3）', async () => {

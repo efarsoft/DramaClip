@@ -33,11 +33,12 @@ export function RepairActions({
   if (model.status !== 'installed') return null;
   const needs = repairNeeds(report);
   const broken = report !== undefined && !report.ok;
-  const selftestFailed = selftest !== undefined && !selftest.ok;
+  const selftestFailed = selftest !== undefined && !selftest.ok && selftest.unsupported !== true;
   // VL 也是本地真推理（llama-server 真拉起 + 单帧描述）：2026-11-19 业主实锤
   // 「文案让点自检、资产行却没有按钮」——三域一视。
   const localInference =
-    model.engine_ready && (model.kind === 'asr' || model.kind === 'tts' || model.kind === 'vision');
+    model.engine_ready && model.selftest_supported !== false
+    && (model.kind === 'asr' || model.kind === 'tts' || model.kind === 'vision');
   // 自检失败不等于权重坏了：音色为空、密钥没配这类是配置缺口，重下只会白花流量。
   const configFailure =
     selftestFailed && /voice|音色|未配置|为空|api[_ ]?key|密钥/i.test(selftest.error ?? '');
@@ -214,7 +215,8 @@ function SelftestButton({
         enginesApi
           .selftest({ modelId: model.model_id })
           .then((result) => {
-            if (result.ok) message.success(selftestSummary(result));
+            if (result.unsupported) message.info(result.error ?? '该资产不支持能力层自检');
+            else if (result.ok) message.success(selftestSummary(result));
             else message.error(`自检未通过：${result.error ?? '未知原因'}`, 8);
             onChanged();
           })
@@ -249,6 +251,7 @@ function selftestTitle(selftest: SelftestResult | undefined): string {
   const intro = '用随包样例真跑一段：ASR 真转写 / TTS 真合成 / VL 真拉起 llama-server 描述测试卡（CPU 上十几秒到几十秒）';
   if (selftest === undefined) return intro;
   const when = selftest.at !== undefined ? new Date(selftest.at).toLocaleString() : '时间未知';
+  if (selftest.unsupported) return `不支持能力层自检：${selftest.error ?? ''}`;
   if (!selftest.ok) return `上次自检（${when}）未通过：${selftest.error ?? ''}`;
   return `上次自检（${when}）通过：${selftestSummary(selftest)}`;
 }

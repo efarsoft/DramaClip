@@ -84,31 +84,33 @@ class AnalysisRuntime:
             _LOGGER.warning("ASR 旧实例退役失败（新实例已生效）", exc_info=True)
 
 
+def wired() -> frozenset[str]:
+    """代码里已有构建分支的转写引擎名，与当前机器依赖是否安装无关。"""
+    return frozenset(
+        {"faster_whisper", "sensevoice", "paraformer", "dashscope_cloud", "openai_compat_asr"}
+    )
+
+
 def supported() -> frozenset[str]:
-    """真能构建出来的转写引擎名——``registry.engine_ready`` 读这里，两边不各存一份。
+    """当前机器真能构建出来的转写引擎名。
 
-    ``firedred`` 曾在清单里登记、2026-09-24 裁决移除：官方无 pip 包（接入需要隔离桥）、
-    AED 无原生时间戳且单次推理上限 60s（整集 wav 必须先过 VAD 分窗）——清单不再挂
-    「永远装不上」的死资产。
-
-    funasr 系（sensevoice/paraformer）E-2 起依赖本地运行环境：主 venv 装了 ml 组
-    （dev/测试态）或本地智能运行环境带了 funasr 组（打包态按需装）二者其一才上清单。
+    ``wired()`` 回答「代码接没接」，本函数回答「这台机器现在能不能跑」；模型库的
+    「引擎已接入」读前者，运行环境与调用期校验读后者。两者混用会把缺依赖的
+    Paraformer 误标成储备资产，即使它已经是用户正在使用的引擎。
     """
-    names = {"faster_whisper", "openai_compat_asr"}
+    names = set(wired())
     # dashscope 上清单前先验包在场（v0.2.2 曾有发布包缺 dashscope 的事故）：
     # 缺包时不挂清单——选了也只会首轮转写裸 ImportError，不如如实「待接入」。
-    if importlib.util.find_spec("dashscope") is not None:
-        names.add("dashscope_cloud")
+    if importlib.util.find_spec("dashscope") is None:
+        names.discard("dashscope_cloud")
     try:
         import funasr  # noqa: F401
-
-        names |= {"sensevoice", "paraformer"}
     except ImportError:
         from dramaclip.infra.model_manager import tts_runtime
         from dramaclip.infra.paths import resolve_data_dir
 
-        if tts_runtime.analysis_ready(resolve_data_dir()):
-            names |= {"sensevoice", "paraformer"}
+        if not tts_runtime.analysis_ready(resolve_data_dir()):
+            names -= {"sensevoice", "paraformer"}
     return frozenset(names)
 
 
@@ -222,6 +224,33 @@ _LOCAL_ASSETS = {
     "sensevoice": ("sensevoice-small",),
     "paraformer": ("paraformer-large",),
 }
+
+
+def _funasr_available() -> bool:
+    """主进程能否直接 import funasr；打包态主包刻意不含它。"""
+    try:
+        return importlib.util.find_spec("funasr") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def missing_runtime(settings: config.Settings, data_dir: Path) -> str | None:
+    """本地 funasr 引擎的运行环境预检：缺组时在投递前挡住，不逐集刷失败。"""
+    engine = settings.get("asr.engine", "faster_whisper")
+    if engine not in _LOCAL_ASSETS or _funasr_available():
+        return None
+    from dramaclip.infra import runtime_copy
+    from dramaclip.infra.model_manager import tts_runtime
+
+    state = tts_runtime.status(data_dir)
+    if (state.get("groups") or {}).get("funasr"):
+        return None
+    return runtime_copy.missing_runtime(
+        "本地转写",
+        where=runtime_copy.WHERE_ASR,
+        detail="本地 ASR 依赖组未安装或导入失败（funasr）",
+        venv_python=tts_runtime.venv_python(data_dir),
+    )
 
 
 def missing_assets(settings: config.Settings, models_dir: Path) -> str | None:

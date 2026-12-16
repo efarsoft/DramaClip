@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from dramaclip.infra.model_manager import music_runtime, tts_runtime
+from dramaclip.infra.model_manager import music_runtime, runtime_assets, tts_runtime
 
 
 def test_install_passes_sha_for_uv_and_acestep(
@@ -16,12 +16,17 @@ def test_install_passes_sha_for_uv_and_acestep(
 ) -> None:
     seen: list[tuple[str, str]] = []
 
-    def fake_fetch(
-        _sources: list[str],
+    def fake_create_venv(_uv: Path, venv: Path, python_exe: Path | None = None) -> None:
+        (venv / "Scripts").mkdir(parents=True)
+        (venv / "Scripts" / "python.exe").write_bytes(b"py")
+
+    def fake_download(
+        _url: str,
         target: Path,
         _size: int,
-        _cancel: threading.Event,
-        expected_sha256: str = "",
+        *,
+        expected_sha256: str,
+        cancel: threading.Event,
     ) -> None:
         seen.append((target.name, expected_sha256))
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -29,11 +34,8 @@ def test_install_passes_sha_for_uv_and_acestep(
         with zipfile.ZipFile(target, "w") as zf:
             zf.writestr(member, b"x")
 
-    def fake_create_venv(_uv: Path, venv: Path) -> None:
-        (venv / "Scripts").mkdir(parents=True)
-        (venv / "Scripts" / "python.exe").write_bytes(b"py")
-
-    monkeypatch.setattr(tts_runtime, "_fetch_first", fake_fetch)
+    monkeypatch.setattr(runtime_assets, "base_dir", lambda: tmp_path / "resources")
+    monkeypatch.setattr(runtime_assets, "download_file", fake_download)
     monkeypatch.setattr(music_runtime, "_uv_create_venv", fake_create_venv)
     monkeypatch.setattr(music_runtime, "_install_torch", lambda *_args: None)
     monkeypatch.setattr(music_runtime, "_uv_run", lambda *_args, **_kwargs: None)

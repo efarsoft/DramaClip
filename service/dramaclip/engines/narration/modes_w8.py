@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration import casting
 from dramaclip.engines.narration.casting import EpisodeScene, episode_order, score_order
 from dramaclip.engines.narration.models import (
@@ -13,7 +14,7 @@ from dramaclip.engines.narration.models import (
     StrategySpec,
     TimelineSegment,
 )
-from dramaclip.engines.narration.story_contract import ROLE_BRIEFS, roles_for
+from dramaclip.engines.narration.story_contract import ROLE_BRIEF_KEYS, roles_for
 
 _MAX_SCENES = 8           # 旁白段数上限（TTS 次数约束）
 _FULL_SCENE_S = 10.0      # 单场景基准时长（TTS 回填前）
@@ -24,6 +25,7 @@ def build_full(
     strategy: StrategySpec,
     spine: StorySpine | None = None,
     source_durations: dict[str, float] | None = None,
+    settings: dict[str, str] | None = None,
 ) -> PlanData:
     """全片解说编排：场景按叙事顺序全程覆盖，全部原声压低（ducked）。
 
@@ -56,7 +58,8 @@ def build_full(
             NarrationText(
                 id=slot_id,
                 role=role,
-                brief=ROLE_BRIEFS[role],
+                # 角色档 brief 走提示词登记表（B 批）：用户的覆盖生效
+                brief=llm_prompts.current_text(settings or {}, ROLE_BRIEF_KEYS[role]),
             )
         )
         bounds: list[tuple[float, float, int]] = [

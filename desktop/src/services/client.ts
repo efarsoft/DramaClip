@@ -6,6 +6,8 @@ import type {
   ImportRecord, JobInfo, JobsListResult, LlmTraceListResult, ModeRecommendation, ModelInfo, NarrationMode,
   NarrationDraftResult, NarrationPlan, OrphanCopy, PingResult, PlanDetail, PlanTraceResult, PlanVariantsResult, PlatformPack, Project,
   ProjectGetResult, PromptsListResult, PromoTask, RevealResult, RelayoutResult, SafeZoneMask, ScannedEpisode, SelftestResult,
+  ModesMetaListResult, ModesMetaUpdateParams,
+  ModesVariantArchiveParams, ModesVariantCreateParams, ModesVariantCreatedResult, ModesVariantUpdateParams,
   RecheckResult,
   SelftestResults, ServiceEvent, StyleInfo, SubtitlePresetInfo, TitleCandidate, TtsAutoVoiceResult,
   ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
@@ -627,6 +629,25 @@ export const promptsApi = {
   save: (key: string, text: string): Promise<{ ok: boolean }> =>
     rpc<{ ok: boolean }>('prompts.save', { key, text }),
   reset: (key: string): Promise<{ ok: boolean }> => rpc<{ ok: boolean }>('prompts.reset', { key }),
+} as const;
+
+/** 模式卡元数据（0.2.9 A 批）：合并视图在服务端，改卡名/副标题/显隐/排序走这里。 */
+export const modesApi = {
+  list: (): Promise<ModesMetaListResult> => rpc<ModesMetaListResult>('modes.meta.list'),
+  update: (patch: ModesMetaUpdateParams): Promise<{ ok: boolean }> =>
+    rpc<{ ok: boolean }>('modes.meta.update', { ...patch }),
+  reset: (mode: string): Promise<{ ok: boolean }> =>
+    rpc<{ ok: boolean }>('modes.meta.reset', { mode }),
+} as const;
+
+/** 模式变体（0.2.9 C 批）：内置模式 + 槽位文案覆盖 = 一张新卡；归档是软下架。 */
+export const modesVariantApi = {
+  create: (params: ModesVariantCreateParams): Promise<ModesVariantCreatedResult> =>
+    rpc<ModesVariantCreatedResult>('modes.variant.create', { ...params }),
+  update: (params: ModesVariantUpdateParams): Promise<{ ok: boolean }> =>
+    rpc<{ ok: boolean }>('modes.variant.update', { ...params }),
+  archive: (params: ModesVariantArchiveParams): Promise<{ ok: boolean }> =>
+    rpc<{ ok: boolean }>('modes.variant.archive', { ...params }),
 } as const;
 
 /** 引擎配置（云端/服务端点多实例，单启用）。 */

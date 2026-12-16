@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dramaclip.dev/protocol/modes.json",
+  "title": "modes 命名空间（0.2.9 A/C 批：模式卡元数据可配置 + 变体）",
+  "namespace": "modes",
+  "x-models": {
+    "ModeVariantView": {
+      "type": "object",
+      "required": ["mode", "base", "label", "desc", "briefs", "brief_defaults", "archived"],
+      "properties": {
+        "mode": { "type": "string", "description": "变体 id（服务端发号，v_ + 8 位十六进制）" },
+        "base": { "type": "string", "description": "基础模式（引擎身份）：变体复用它的编排器" },
+        "label": { "type": "string" },
+        "desc": { "type": "string" },
+        "briefs": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "槽位文案覆盖：键=提示词登记表的 brief.* 卡，值=用户改后的全文"
+        },
+        "brief_defaults": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "该基础模式每张可覆盖卡与各自的出厂文本（向导里「没改过」显示的就是它）"
+        },
+        "archived": { "type": "boolean", "description": "已归档：不可选，历史方案照常按名渲染" }
+      }
+    },
+    "VariantBaseInfo": {
+      "type": "object",
+      "required": ["mode", "brief_keys", "brief_defaults", "brief_titles"],
+      "properties": {
+        "mode": { "type": "string", "description": "能带变体的基础模式" },
+        "brief_keys": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "它的变体可覆盖的 brief 卡键（= 这个模式真的会读的那几张）"
+        },
+        "brief_defaults": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "每张可覆盖卡的出厂文本"
+        },
+        "brief_titles": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "description": "每张可覆盖卡的卡名（与提示词两栏里同一张卡同名）"
+        }
+      }
+    }
+  },
+  "x-methods": [
+    {
+      "name": "modes.meta.list",
+      "summary": "模式卡合并视图（内置九张 + 变体卡）+ 变体编辑视图 + 可带变体的基础模式清单。默认值在代码，settings 的 modes.meta_json / modes.variants_json 只存改过的东西；needs/task_scoped 由模式能力位派生，不开放配置",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": ["modes", "variants", "variant_bases"],
+        "properties": {
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "mode",
+                "label",
+                "desc",
+                "needs",
+                "task_scoped",
+                "hidden",
+                "order",
+                "overridden",
+                "variant_of"
+              ],
+              "properties": {
+                "mode": { "type": "string" },
+                "label": { "type": "string" },
+                "desc": {
+                  "type": "string",
+                  "description": "卡片副标题（它替用户解决什么）；可为空串=该卡不放副标题"
+                },
+                "needs": {
+                  "type": "array",
+                  "items": { "type": "string", "enum": ["copy", "voice"] },
+                  "description": "该模式自动生成的内容；纯剪辑类两者皆无"
+                },
+                "task_scoped": {
+                  "type": "boolean",
+                  "description": "交付物形态轴（投流切片/结尾钩子片/二创回顾）是否生效；与 plan_runner 同源派生"
+                },
+                "hidden": {
+                  "type": "boolean",
+                  "description": "软下架：不进选择网格与推荐，历史方案照常渲染出片"
+                },
+                "order": {
+                  "type": "integer",
+                  "description": "网格排序（默认=内置顺序）；变体卡与基础卡同序、紧跟其后"
+                },
+                "overridden": {
+                  "type": "boolean",
+                  "description": "该卡是否有用户覆盖（「已改」徽章依据）；变体卡恒为 true"
+                },
+                "variant_of": {
+                  "type": ["string", "null"],
+                  "description": "变体卡的基础模式；内置卡为 null"
+                }
+              }
+            }
+          },
+          "variants": {
+            "type": "array",
+            "items": { "$ref": "#/x-models/ModeVariantView" }
+          },
+          "variant_bases": {
+            "type": "array",
+            "items": { "$ref": "#/x-models/VariantBaseInfo" }
+          }
+        }
+      }
+    },
+    {
+      "name": "modes.meta.update",
+      "summary": "写单卡覆盖（缺省字段不动现覆盖；与默认同值的字段削平不落库）。只认内置九卡。模式名空/超长/与别的卡重名报 -33002，未知模式（含变体 id）报 -33001",
+      "params": {
+        "type": "object",
+        "required": ["mode"],
+        "properties": {
+          "mode": { "type": "string" },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "模式卡名（进 prompt 与日志的名字跟着改）；全表唯一"
+          },
+          "desc": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "副标题；空串=不放副标题"
+          },
+          "hidden": { "type": "boolean" },
+          "order": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "modes.meta.reset",
+      "summary": "删除单卡覆盖回代码默认（未覆盖时幂等 ok）",
+      "params": {
+        "type": "object",
+        "required": ["mode"],
+        "properties": {
+          "mode": { "type": "string" }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "modes.variant.create",
+      "summary": "造一张变体卡：基础模式 + 至少一条槽位文案覆盖。基础模式不能带变体（纯原片剪辑/剧情解说）、覆盖键不在该模式白名单、一条覆盖都没有、与别的卡重名，均报 -33002",
+      "params": {
+        "type": "object",
+        "required": ["base", "label", "briefs"],
+        "properties": {
+          "base": { "type": "string", "description": "基础模式 id（内置九卡之一，且会逐槽填词）" },
+          "label": { "type": "string", "minLength": 1, "maxLength": 20 },
+          "desc": { "type": "string", "maxLength": 60 },
+          "briefs": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "string", "minLength": 1 },
+            "description": "键=该基础模式白名单内的 brief.* 卡"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok", "mode"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "mode": { "type": "string", "description": "服务端发的新卡 id" }
+        }
+      }
+    },
+    {
+      "name": "modes.variant.update",
+      "summary": "改变体的名/副标题/槽位覆盖（缺省字段不动）。覆盖至少留一条；与别的卡重名报 -33002，未知变体（含内置 id）报 -33001",
+      "params": {
+        "type": "object",
+        "required": ["mode"],
+        "properties": {
+          "mode": { "type": "string" },
+          "label": { "type": "string", "minLength": 1, "maxLength": 20 },
+          "desc": { "type": "string", "maxLength": 60 },
+          "briefs": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "string", "minLength": 1 }
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "modes.variant.archive",
+      "summary": "归档/恢复一条变体（软下架）：归档后不可选、不出现在受理清单，条目与历史方案都不删。在用变体满额时恢复报 -33002，未知变体报 -33001",
+      "params": {
+        "type": "object",
+        "required": ["mode"],
+        "properties": {
+          "mode": { "type": "string" },
+          "archived": { "type": "boolean", "description": "缺省 true=归档；false=恢复" }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" }
+        }
+      }
+    }
+  ]
+}

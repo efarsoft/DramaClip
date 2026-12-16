@@ -122,6 +122,7 @@ EXPLICIT_LIGHT_QUERIES = frozenset(
         "project.dashboard_summary",
         "project.get",
         "project.list",
+        "modes.meta.list",
         "prompts.list",
         "settings.get",
         "subtitle.list_presets",

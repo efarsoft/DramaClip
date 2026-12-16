@@ -15,6 +15,10 @@ const WorkbenchPage = lazy(() =>
   import('../features/analysis/WorkbenchPage').then((m) => ({ default: m.WorkbenchPage })));
 const ProductionPage = lazy(() =>
   import('../features/narration/ProductionPage').then((m) => ({ default: m.ProductionPage })));
+const AssetsPage = lazy(() =>
+  import('../features/assets/AssetsPage').then((m) => ({ default: m.AssetsPage })));
+const CopyPage = lazy(() =>
+  import('../features/engines/CopyPage').then((m) => ({ default: m.CopyPage })));
 const EnginesPage = lazy(() =>
   import('../features/engines/EnginesPage').then((m) => ({ default: m.EnginesPage })));
 const SettingsPage = lazy(() =>
@@ -55,6 +59,9 @@ export function Router() {
           <Route path="/works" element={<Lazy><WorksPage /></Lazy>} />
           <Route path="/works/:exportId" element={<Lazy><WorksDetailPage /></Lazy>} />
           <Route path="/tools" element={<Lazy><ToolsPage /></Lazy>} />
+          <Route path="/assets" element={<Lazy><AssetsPage /></Lazy>} />
+          <Route path="/assets/:tab" element={<Lazy><AssetsPage /></Lazy>} />
+          <Route path="/copy" element={<Lazy><CopyPage /></Lazy>} />
           <Route path="/engines" element={<Lazy><EnginesPage /></Lazy>} />
           <Route path="/engines/:tab" element={<Lazy><EnginesPage /></Lazy>} />
           <Route path="/settings" element={<Lazy><SettingsPage /></Lazy>} />
@@ -77,7 +84,17 @@ export function Router() {
             }
           />
           {Object.entries(LEGACY_REDIRECTS).map(([from, to]) => (
-            <Route key={from} path={from} element={<Navigate to={to} replace />} />
+            <Route
+              key={from}
+              path={from}
+              element={
+                <Navigate
+                  to={to}
+                  replace
+                  state={from === '/engines/prompts' ? { section: 'prompts' } : undefined}
+                />
+              }
+            />
           ))}
           {LEGACY_PARAM_REDIRECTS.map((entry) => (
             <Route

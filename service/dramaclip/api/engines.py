@@ -59,6 +59,13 @@ def _local(context: AppContext, models_dir: Path, model_id: str) -> dict[str, An
         raise RpcDomainError(
             _ERR_SELFTEST_STATE, f"{spec.name} 的引擎尚未接入工厂，储备资产暂不能自检"
         )
+    if not registry.selftest_supported(spec):
+        return {
+            "ok": False,
+            "unsupported": True,
+            "engine": spec.engine,
+            "error": f"{spec.name} 暂无能力层自检；文件体检通过后请用实际任务验证",
+        }
     if spec.kind == "asr":
         return _asr(context, models_dir, spec)
     if spec.kind == "tts":

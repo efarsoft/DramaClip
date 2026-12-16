@@ -192,7 +192,11 @@ def main() -> int:
 
     logging.getLogger("funasr").addFilter(_PuncFilter())
 
-    from funasr import AutoModel  # noqa: PLC0415 - 本文件只在 venv 内运行
+    try:
+        from funasr import AutoModel  # noqa: PLC0415 - 本文件只在 venv 内运行
+    except Exception as exc:  # noqa: BLE001 - 依赖缺失要回协议，别只留 traceback
+        _emit({"ready": False, "error": f"依赖导入失败：{type(exc).__name__}: {exc}"})
+        return 1
 
     requested = str(cfg.get("device") or "auto")
     device, probe_reason = _probe_device(requested)

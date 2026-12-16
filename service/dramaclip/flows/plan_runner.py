@@ -18,6 +18,8 @@ from dramaclip.engines.narration import (
     copywriter,
     diversity,
     mode_audit,
+    mode_meta,
+    mode_variants,
     overlap,
     script_driver,
     scriptwriter,
@@ -30,7 +32,7 @@ from dramaclip.engines.narration import (
 )
 from dramaclip.engines.narration import styles as styles_lib
 from dramaclip.engines.narration.conversion import grade
-from dramaclip.engines.narration.mode_vocab import _ZERO_COPY_MODES
+from dramaclip.engines.narration.mode_vocab import _ZERO_COPY_MODES, task_scoped
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
 from dramaclip.flows.job_runner import launch_threaded_job
@@ -194,17 +196,19 @@ def _settle_plan_batch(
 
 
 def _task_axis_for(mode: str, tasks: list[str]) -> list[str]:
-    """该模式要吃哪些叙事目标：纯剪辑/字幕流没有旁白，一个目标就够（不重复出片）。
+    """该模式要吃哪些叙事目标：纯剪辑没有旁白，一个目标就够（不重复出片）。
 
     长剧情同办：它的变体轴是「换一段集」而不是「换一个叙事目标」，按目标各出一批
-    只会把同一段集连放 K×目标数 遍——逐帧相同，纯属白烧 TTS。
+    只会把同一段集连放 K×目标数 遍——逐帧相同，纯属白烧 TTS。判据单源在
+    mode_vocab.task_scoped（mode_meta 的卡片标记同源）。入参是**引擎身份**（基础
+    模式）：变体的形态轴跟基础模式走。
     """
-    return [""] if mode in _ZERO_COPY_MODES or mode == "long_story" else tasks
+    return [""] if not task_scoped(mode) else tasks
 
 
 def _traced_angle_variants(
     context: AppContext,
-    mode: str,
+    resolved: mode_variants.ResolvedMode,
     label: str,
     episode_inputs: list[dict[str, Any]],
     settings: dict[str, str],
@@ -214,9 +218,13 @@ def _traced_angle_variants(
     project_id: str,
     promo_task: str = "",
 ) -> list[_Variant]:
-    """一次选题往返包进 plan 业务头：角度 token 归到本批 job/mode，不留无主账。"""
+    """一次选题往返包进 plan 业务头：角度 token 归到本批 job/卡片，不留无主账。
+
+    选题只认引擎身份（``resolved.base``，C 批变体归一到基础模式）；归账用卡片 id。
+    """
+    mode = resolved.base
     with llm_trace.trace_context(
-        stage="plan", job_id=job_id, project_id=project_id, mode=mode,
+        stage="plan", job_id=job_id, project_id=project_id, mode=resolved.mode,
         angle="", variant_index=0,
     ):
         if mode == "long_story":
@@ -262,6 +270,7 @@ def _run_plan_variants(
     try:
         context.job_store.mark_running(job_id)
         settings = _effective_settings(context, project_id)
+        engine = {mode: mode_variants.resolve(mode, settings) for mode in modes}  # 卡片→引擎
         speaker_mapping = _speaker_mapping_of(settings)
         try:
             settings["_prior_texts_json"] = json.dumps(
@@ -269,18 +278,17 @@ def _run_plan_variants(
             )
         except Exception as exc:  # noqa: BLE001 - 既往稿读不了＝跨稿查重退化为同稿内，不挡生成
             context.notifier.log("warning", f"同剧既往稿读取失败，跨稿查重退化为同稿内: {exc}")
+        bases = [engine[mode].base for mode in modes]
         try:
-            episode_inputs = _inject_run_settings(context, settings, episodes, modes)
+            episode_inputs = _inject_run_settings(context, settings, episodes, bases)
         except Exception as exc:  # noqa: BLE001 - 任务级装配失败必须落进 jobs 表，不能留 running
             _settle_failed(context, job_id, str(exc))
             context.notifier.log("error", f"任务上下文装配失败: {exc}")
             return
 
         # 纯剪辑/字幕流没有旁白，「拉新/留存」对它不生效：只出 1 条，不按目标数重复出片
-        axes = {mode: _task_axis_for(mode, task_axis) for mode in modes}
-        total = 0
-        for mode in modes:
-            total += len(axes[mode]) * k
+        axes = {mode: _task_axis_for(engine[mode].base, task_axis) for mode in modes}
+        total = sum(len(axis) * k for axis in axes.values())
         done_count = 0
         failures: list[str] = []
         # 规划熔断（第二梯队②）：连续 3 条方案失败 → 停批（费钱的 LLM 调用
@@ -299,7 +307,7 @@ def _run_plan_variants(
         for pos, (mode, task, index_base) in enumerate(units):
             if cancel_event.is_set():
                 break
-            label = narration_pipeline.MODE_LABELS.get(mode, mode)
+            label = mode_meta.merged_labels(settings).get(mode, mode)
             # 多目标批的标签带目标后缀，用户才分得清这条是拉新还是留存
             head = (
                 label
@@ -315,7 +323,7 @@ def _run_plan_variants(
                 past_copies.extend(_collect_prior_texts(context, project_id))
             try:
                 variants = _traced_angle_variants(
-                    context, mode, label, episode_inputs, settings, k, excluded_angles,
+                    context, engine[mode], label, episode_inputs, settings, k, excluded_angles,
                     job_id, project_id, promo_task=task,
                 )
             except Exception as exc:  # noqa: BLE001 - 取意图失败 = 这个模式的 K 条全没了
@@ -337,7 +345,7 @@ def _run_plan_variants(
                     break
                 tag = f"{head}·{_slot_label(variant, index)}"
                 try:
-                    _reject_same_episode_sibling(mode, variant, accepted)
+                    _reject_same_episode_sibling(engine[mode].base, variant, accepted)
                     # auto+母题配方：清任务级 _style_directives（题材静态映射的
                     # 节拍指令），让母题情绪配方独占文风——两套节拍永不同场；
                     # 人工显式选了风格则保留 directives、配方让位。
@@ -359,7 +367,7 @@ def _run_plan_variants(
                             style_seed=str(settings.get("_style_seed_id") or ""),
                         ):
                             plan, used_ids = _plan_one(
-                                context, mode, episodes, episode_inputs, settings, variant,
+                                context, engine[mode], episodes, episode_inputs, settings, variant,
                                 past_copies=past_copies or None,
                                 speaker_mapping=speaker_mapping,
                                 accepted_plans=accepted,
@@ -455,7 +463,7 @@ def _reject_overlap(plan: PlanData, accepted: list[tuple[_Variant, PlanData]]) -
 
 def _plan_one(
     context: AppContext,
-    mode: str,
+    resolved: mode_variants.ResolvedMode,
     episodes: list[dict[str, Any]],
     episode_inputs: list[dict[str, Any]],
     settings: dict[str, str],
@@ -467,7 +475,10 @@ def _plan_one(
     promo_task: str = "",
 ) -> tuple[PlanData, list[str]]:
     """按取材意图产出一条方案（未配音、未落库）。返回 (方案, **实际用到**的集 id)。
+
+    ``resolved``：编排/自检认基础模式、文案自称用卡片名；变体的 brief 覆盖只在编排时叠上。
     """
+    mode = resolved.base
     trace_dir = llm_trace_dir(context)
     # 叙事任务只锁任务/素材范围/结尾类型，不携带秒数；空串=零文案/试跑未指定。
     angle_block = variant.angle_block + promo_task_rules.block(promo_task)
@@ -512,7 +523,7 @@ def _plan_one(
         scenes,
         highlights,
         material,
-        settings,
+        resolved.layer(settings),
         # 超短钩子的可行性选景要在规划期知道每集有多长（钩子/CTA 预算放不放得下），
         # 不能等 TTS 实测回填才爆——2026-10-06 真机：61 字钩子把 CTA 顶出集尾。
         source_durations={
@@ -531,7 +542,8 @@ def _plan_one(
         # 规则类两个模式走不到这里（它们的编排器不产槽位），故 angle_block 恒为空串
         # 也不会被任何人读到——这不是"悄悄留了个空值"，是两族的会合点本来就用不上它。
         # material 按集分开传：跨集时间轴上每个槽位只能读它自己那一集的台词（Task 4 Step 3b）。
-        mode_label = narration_pipeline.MODE_LABELS.get(mode, mode)
+        # 标签读合并视图：文案提示词里的自称跟卡片名走（改过模式名、变体卡都一样）
+        mode_label = mode_meta.merged_labels(settings).get(resolved.mode, mode)
         plan = copywriter.write_plan_copy(
             plan,
             material,
@@ -574,7 +586,7 @@ def _plan_one(
             plan,
             material,
             settings,
-            mode_label=narration_pipeline.MODE_LABELS.get(mode, mode),
+            mode_label=mode_meta.merged_labels(settings).get(resolved.mode, mode),
             angle_block=angle_block,
             trace_dir=trace_dir,
             angle_name=variant.name,

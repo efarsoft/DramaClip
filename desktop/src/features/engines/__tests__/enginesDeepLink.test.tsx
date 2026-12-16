@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { App as AntdApp } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
 import { EnginesPage } from '../EnginesPage';
+import { useUiStore } from '../../../stores/ui';
 import { model } from './fixtures';
 
 const api = vi.hoisted(() => ({
@@ -56,6 +57,11 @@ vi.mock('../../../services/client', () => ({
     list: vi.fn(() => Promise.resolve({ prompts: [] })),
     save: vi.fn(),
     reset: vi.fn(),
+  },
+  bgmApi: { runtimeStatus: vi.fn(() => Promise.resolve({ installed: true, dir: '', torch_variant: 'cpu' })) },
+  llamaRuntimeApi: {
+    status: vi.fn(() => Promise.resolve({ installed: true, exe: '', tag: '', variant: 'cpu', files: [] })),
+    install: vi.fn(() => Promise.resolve({ job_id: 'j-llama' })),
   },
   ttsApi: { preview: vi.fn() },
   runtimeApi: { status: vi.fn(() => Promise.resolve({ installed: true })), install: vi.fn() },
@@ -122,6 +128,7 @@ function page(entry: string): void {
 }
 
 beforeEach(() => {
+  useUiStore.setState({ serviceState: 'ready' });
   api.list.mockResolvedValue([model({ kind: 'asr', model_id: 'faster-whisper-small', engine: 'faster_whisper' })]);
   api.verify.mockResolvedValue([]);
   api.importRecords.mockResolvedValue({ records: [], error: '' });
@@ -145,10 +152,20 @@ describe('/engines/:tab 深链选 tab', () => {
     expect(screen.getByText('可选 · 本地 ACE-Step 或云端 Fun-Music')).toBeTruthy();
   });
 
-  it('附录 B①：prompts 深链必须解析到提示词 tab，不得回落总览', async () => {
-    page('/engines/prompts');
+  it('引擎中心不再包含文案 tab：文案已抽为一级页面', async () => {
+    page('/engines');
+    await screen.findByText('开工就绪度');
+    expect(screen.queryByRole('button', { name: /edit 文案/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /audio 语音识别 ASR/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /play-circle 配乐 BGM/ })).toBeTruthy();
+  });
 
-    expect(await screen.findByText(/这些指令喂给出片链路里的每一次 LLM 调用/)).toBeTruthy();
+  it('runtime 深链落统一运行环境页，四类运行时同屏治理', async () => {
+    page('/engines/runtime');
+    expect(await screen.findByText('基础运行环境')).toBeTruthy();
+    expect(screen.getAllByText('本地智能运行环境').length).toBeGreaterThan(0);
+    expect(screen.getByText('视觉推理运行时')).toBeTruthy();
+    expect(screen.getByText('配乐运行环境')).toBeTruthy();
     expect(screen.queryByText('开工就绪度')).toBeNull();
   });
 

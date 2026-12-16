@@ -206,6 +206,20 @@ def test_vision_selftest_refuses_when_model_missing(
         engines_api.run(context, {"model_id": "qwen3-vl-8b"})
 
 
+def test_fun_asr_nano_selftest_is_neutral_unsupported(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """独立精修通道没有能力层自检：返回 unsupported，不抛「没有实现」假装合成失败。"""
+    model_dir = tmp_path / "models" / "asr" / "fun-asr-nano"
+    model_dir.mkdir(parents=True)
+    for name in ("funasr-encoder-f16.gguf", "qwen3-0.6b-q4km.gguf", "fsmn-vad.gguf"):
+        (model_dir / name).write_bytes(b"x")
+    result = engines_api.run(_context(memory_db, tmp_path), {"model_id": "fun-asr-nano-gguf"})
+    assert result["ok"] is False
+    assert result["unsupported"] is True
+    assert "暂无能力层自检" in str(result["error"])
+
+
 def test_reserve_asset_cannot_selftest(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

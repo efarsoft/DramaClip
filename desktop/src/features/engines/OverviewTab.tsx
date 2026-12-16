@@ -1,5 +1,5 @@
 /**
- * 引擎中心·总览：开工就绪度（四环节流程 + 待修清单）→ 三域现状 → 本机条件 + 模型资产。
+ * 引擎中心·总览：开工就绪度（四环节流程 + 待修清单）→ 域现状 → 运行环境入口 + 模型资产。
  * 每张卡上的「就绪 / 缺模型 / 不完整」都出自 workReadiness 与 assetState，
  * 也就是 models.list + models.verify + system.health 三份真实数据；
  * 域卡只给结论与落点，修复动作在待修清单行内与域内资产库里发生。
@@ -24,9 +24,6 @@ import type { ReadinessStep } from './workReadiness';
 import { workReadiness } from './workReadiness';
 import { SectionCard } from './AssetKit';
 import { ReadinessCard } from './ReadinessCard';
-import { GpuCard } from './GpuCard';
-import { MachinePanel } from './MachinePanel';
-import { useGpuInfo } from './useGpuInfo';
 
 /** 总览 tab。 */
 export function OverviewTab({
@@ -65,7 +62,7 @@ export function OverviewTab({
         onVerify={onVerify}
       />
       <DomainCards steps={steps} models={models} reports={reports} onGo={go} />
-      <MachineRow models={models} settings={settings} />
+      <RuntimeEntryCard onGo={() => { void navigate('/engines/runtime'); }} />
       <AssetSummaryCard models={models} reports={reports} />
     </div>
   );
@@ -117,27 +114,22 @@ function DomainCards({
   );
 }
 
-/** 本机条件：GPU 加速卡 + 运行条件面板（环境不设独立 tab，归总览）。 */
-function MachineRow({
-  models,
-  settings,
-}: {
-  models: readonly ModelInfo[];
-  settings: SettingsMap;
-}): ReactElement {
-  const { info, refresh } = useGpuInfo();
+/** 总览只留统一入口；具体探测、安装与修复全部收在运行环境页。 */
+function RuntimeEntryCard({ onGo }: { onGo: () => void }): ReactElement {
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'minmax(0,1fr) minmax(0,1.2fr)',
-        gap: tokens.spaceLg,
-        alignItems: 'start',
-      }}
-    >
-      <GpuCard info={info} device={settings['asr.device'] ?? 'auto'} onRefresh={refresh} />
-      <MachinePanel models={models} />
-    </div>
+    <SectionCard onClick={onGo} label="打开运行环境">
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: tokens.text.body.size, fontWeight: 600, color: tokens.textPrimary }}>运行环境</div>
+          <div style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
+            GPU / CUDA、本地智能运行时、视觉 llama.cpp、配乐 ACE-Step 统一检测、安装与修复。
+          </div>
+        </div>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceXs, color: tokens.colorPrimary }}>
+          打开运行环境 <RightOutlined />
+        </span>
+      </div>
+    </SectionCard>
   );
 }
 

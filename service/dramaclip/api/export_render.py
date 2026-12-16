@@ -61,6 +61,7 @@ from dramaclip.engines.exporter import (
     loudness,
     voice_chain,
 )
+from dramaclip.engines.narration import mode_variants
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic import llm_budget
 from dramaclip.engines.sfx import assets as sfx_assets
@@ -86,6 +87,13 @@ def _safe_filename(name: str) -> str:
     forbidden = "\\/:*?\"<>|"
     cleaned = "".join(ch for ch in name.strip() if ch not in forbidden)
     return cleaned.replace(" ", "_")[:40] or "project"
+
+
+def _engine_mode(card_id: str, context: AppContext) -> str:
+    """卡片 id → 引擎身份。方案行/导出行存的是卡片 id（变体是 ``v_`` 号）：凡是查
+    模式表（自检的旁白段期望）或往文件名里拼的场合都要先归到基础模式——变体 id
+    查表会落进默认档，拼进文件名则是一串用户认不出的号。"""
+    return mode_variants.base_of(card_id, context.settings)
 
 
 # 渲染遍 AIGC 守卫（retry/排队竞态同拒）：见 render_export 入口
@@ -292,7 +300,9 @@ def render_export(
     project = projects_repo.get(context.conn, project_id)
     project_name = str(project["name"]) if project else project_id[:8]
     safe_name = _safe_filename(project_name)
-    out_path = output_root / f"{safe_name}_{plan_row['narration_mode']}_{export_id[:6]}.mp4"
+    # 文件名里的模式段写引擎身份（变体 id 是一串无意义的号，用户在输出目录里认不出）
+    mode_tag = _engine_mode(str(plan_row["narration_mode"] or ""), context)
+    out_path = output_root / f"{safe_name}_{mode_tag}_{export_id[:6]}.mp4"
 
     episode_paths = {
         str(ep["id"]): str(ep["source_path"])

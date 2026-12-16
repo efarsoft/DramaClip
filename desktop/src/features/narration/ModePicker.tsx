@@ -1,10 +1,15 @@
-/** 阶段·选模式（规格 §6 的 ③）：选模式、定每个模式出几条，发起规划并显示进度。 */
+/** 阶段·选模式（规格 §6 的 ③）：选模式、定每个模式出几条，发起规划并显示进度。
+ *  0.2.9 A/C 批：卡片清单走服务端合并视图（useModeCards，含用户造的变体卡），右上
+ *  「管理」改卡名/副标题/显隐/排序、新增/编辑/归档变体；软下架（hidden）的卡不进
+ *  网格，历史方案照常渲染。 */
+import { useState } from 'react';
 import { Alert, Button, Card, Select, Tag } from 'antd';
 import { PageSection } from '../../components/layout/PageKit';
 import type { ModeRecommendation, NarrationMode, PromoTask } from '@dramaclip/protocol';
-import { MODE_INFO, SELECTABLE_MODES, modeLabel } from '../../components/modeMeta';
+import { modeLabel, useModeCards } from '../../components/modeMeta';
 import { layout, tokens } from '../../styles/theme';
 import type { PlanBatch } from './usePlanBatch';
+import { ModeManageModal } from './ModeManageModal';
 import { StageProgress } from './StageProgress';
 
 /** 与服务端 `_MAX_VARIANTS` 同口径；默认 3 = config 的 narration.variants_per_mode。 */
@@ -50,8 +55,28 @@ export function ModePicker({
   onKChange: (k: number) => void;
   onTogglePromoTask: (task: PromoTask) => void;
 }) {
+  const [managing, setManaging] = useState(false);
   return (
-    <PageSection title="选模式，出方案">
+    <PageSection
+      title="选模式，出方案"
+      extra={
+        <Button
+          size="small"
+          type="text"
+          onClick={() => {
+            setManaging(true);
+          }}
+        >
+          管理
+        </Button>
+      }
+    >
+      <ModeManageModal
+        open={managing}
+        onClose={() => {
+          setManaging(false);
+        }}
+      />
       {recommendation !== null && recommendation.modes.length > 0 && (
         <RecommendationLine recommendation={recommendation} recLoading={recLoading} onReroll={onReroll} />
       )}
@@ -137,6 +162,8 @@ function PlanToolbar({
   onTogglePromoTask: (task: PromoTask) => void;
   onGenerate: (modes: NarrationMode[], k: number, promoTasks: PromoTask[]) => void;
 }) {
+  const cards = useModeCards();
+  const selectable = cards.filter((card) => !card.hidden);
   const metaStyle = {
     fontSize: tokens.text.meta.size,
     lineHeight: tokens.text.meta.leading,
@@ -144,9 +171,9 @@ function PlanToolbar({
   } as const;
   // 纯剪辑/字幕流没有旁白，形态对它不生效（只出 k 条）：总数与服务端 task_axis_of 同口径
   const total = modes.reduce((sum, mode) => {
-    const item = MODE_INFO.find((entry) => entry.mode === mode);
-    const scoped = item?.taskScoped !== false && item?.needs.includes('copy');
-    return sum + k * (scoped === true ? promoTasks.length : 1);
+    const item = cards.find((entry) => entry.mode === mode);
+    const scoped = item !== undefined && item.task_scoped && item.needs.includes('copy');
+    return sum + (scoped ? promoTasks.length : 1) * k;
   }, 0);
   return (
     <>
@@ -179,7 +206,7 @@ function PlanToolbar({
             </Tag.CheckableTag>          );
         })}
         <span style={{ ...metaStyle, marginLeft: tokens.spaceMd }}>
-          已选 {String(modes.length)} / {String(SELECTABLE_MODES.length)} 个模式
+          已选 {String(modes.length)} / {String(selectable.length)} 个模式
         </span>
         {modes.length === 0 && (
           <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.colorWarning }}>
@@ -190,7 +217,7 @@ function PlanToolbar({
           size="small"
           disabled={
             batch.planning
-            || (modes.length === SELECTABLE_MODES.length && promoTasks.length === PROMO_TASK_OPTIONS.length)
+            || (modes.length === selectable.length && promoTasks.length === PROMO_TASK_OPTIONS.length)
           }
           title="勾上全部模式与三种形态"
           onClick={onSelectAll}
@@ -245,18 +272,20 @@ function ModeGrid({
   onToggleMode: (mode: NarrationMode) => void;
   llmConfigured: boolean | null;
 }) {
+  const selectable = useModeCards().filter((card) => !card.hidden);
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: tokens.spaceMd }}>
-      {SELECTABLE_MODES.map((item) => (
+      {selectable.map((item) => (
         <ModeTile
           key={item.mode}
           label={item.label}
           desc={item.desc}
+          variantOf={item.variant_of}
           needs={item.needs}
           llmConfigured={llmConfigured}
-          checked={modes.includes(item.mode as NarrationMode)}
+          checked={modes.includes(item.mode)}
           onToggle={() => {
-            onToggleMode(item.mode as NarrationMode);
+            onToggleMode(item.mode);
           }}
         />
       ))}
@@ -267,6 +296,7 @@ function ModeGrid({
 function ModeTile({
   label,
   desc,
+  variantOf,
   needs,
   llmConfigured,
   checked,
@@ -274,11 +304,15 @@ function ModeTile({
 }: {
   label: string;
   desc: string;
-  needs: ('copy' | 'voice')[];
+  /** 变体卡的基础模式；内置卡为 null。 */
+  variantOf: string | null;
+  needs: readonly ('copy' | 'voice')[];
   llmConfigured: boolean | null;
   checked: boolean;
   onToggle: () => void;
 }) {
+  // 变体卡的副标题前缀「基于：X」：一眼看出它沿用的是哪个模式，用户起的名不必自带这层信息
+  const subline = variantOf === null ? desc : `基于：${modeLabel(variantOf)}${desc === '' ? '' : ` · ${desc}`}`;
   return (
     <Card
       size="small"
@@ -299,13 +333,18 @@ function ModeTile({
       <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
           <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>{label}</strong>
+          {variantOf !== null && (
+            <Tag color="purple" style={{ marginRight: 0 }} title="变体：沿用基础模式的编排与出片流程，只改它「每个槽写什么」">
+              变体
+            </Tag>
+          )}
           {checked && (
             <Tag color="blue" style={{ marginRight: 0 }}>
               已选
             </Tag>
           )}
         </div>
-        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>{desc}</span>
+        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>{subline}</span>
         <span style={{ display: 'flex', gap: tokens.spaceSm, marginTop: 'auto' }}>
           {needs.includes('copy') ? (
             llmConfigured === false ? (

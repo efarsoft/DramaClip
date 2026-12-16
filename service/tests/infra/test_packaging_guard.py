@@ -58,6 +58,40 @@ def test_worker_clustering_module_is_packaged(repo_root: Path) -> None:
     assert 'f"{clustering_src};dramaclip/engines/tts/workers"' in src
 
 
+def test_runtime_base_is_prepared_before_sidecar_build(repo_root: Path) -> None:
+    package = (repo_root / "package.json").read_text(encoding="utf-8")
+    assert "scripts/prepare-runtime-base.py" in package
+    assert package.index("prepare-runtime-base.py") < package.index("scripts/build-service.py")
+
+
+def test_electron_builder_carries_runtime_base(repo_root: Path) -> None:
+    config = (repo_root / "desktop" / "electron-builder.yml").read_text(encoding="utf-8")
+    assert "../resources/runtime-base" in config
+    assert "app-resources/runtime-base" in config
+
+
+def test_build_refuses_without_runtime_base(
+    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build = _build(repo_root)
+    monkeypatch.setattr(build, "REPO_ROOT", tmp_path)
+    assert build._assert_runtime_base_packaged() == 2
+
+    root = tmp_path / "resources" / "runtime-base"
+    for name in (
+        "uv.exe", "uv-LICENSE-MIT", "uv-LICENSE-APACHE", "manifest.json",
+        "archives/indextts-src.zip", "archives/cosyvoice-src.zip",
+        "archives/matcha.tar.gz", "archives/acestep-src.zip", "python/cpython-3.11/python.exe",
+    ):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+    assert build._assert_runtime_base_packaged() == 0
+
+    (root / "torch").mkdir()
+    assert build._assert_runtime_base_packaged() == 2, "基础包不许混入 torch/CUDA/XPU"
+
+
 def test_existing_data_collections_intact(repo_root: Path) -> None:
     src = _script(repo_root)
     for key in ('"--collect-data", "dramaclip"', '"--collect-data", "jieba"'):

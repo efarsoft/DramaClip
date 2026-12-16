@@ -1,7 +1,6 @@
 /**
- * 引擎中心：按能力域分五个 tab（总览 / ASR / TTS / 文案 / 提示词），数据一次拉齐后各 tab 共用。
- * `/engines/:tab` 深链选 tab；解析必须覆盖 prompts（附录 B① 的纪律不动，落点从段回到屏）。
- * 环境不单独设 tab：GPU 加速卡与本机运行条件都归总览（§10.4 修订版）。
+ * 引擎中心：总览 / 运行环境 / ASR / TTS / 画面理解 / 配乐，数据一次拉齐后各 tab 共用。
+ * `/engines/:tab` 深链选 tab；运行环境统一承载 GPU、CUDA、本地智能运行时、llama.cpp 与 ACE-Step。
  */
 import type { ReactElement } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -11,19 +10,18 @@ import { tokens } from '../../styles/theme';
 import { OverviewTab } from './OverviewTab';
 import { AsrTab } from './AsrTab';
 import { TtsTab } from './TtsTab';
-import { LlmTab } from './LlmTab';
 import { VisionTab } from './VisionTab';
 import { MusicTab } from './MusicTab';
-import { PromptsTab } from './PromptsTab';
+import { RuntimeTab } from './RuntimeTab';
 import { EngineTabNav } from './EngineTabNav';
 import { ImportModelModal } from './ImportModelModal';
-import type { EngineTab, Reports } from './assetState';
+import type { Reports } from './assetState';
 import type { MachineSpecs } from './machineFit';
 import { type EnginesData, useEnginesData } from './useEnginesData';
 import { useModelImport } from './useModelImport';
 
 export type SettingsMap = Record<string, string>;
-export type EngineTabKey = 'overview' | EngineTab | 'prompts';
+export type EngineTabKey = 'overview' | 'runtime' | 'asr' | 'tts' | 'vision' | 'music';
 
 /** ASR / TTS 两域同构：同一份数据、同一批回调（切骨架不切数据流，P3）。 */
 export interface DomainTabProps {
@@ -53,7 +51,7 @@ export function EnginesPage(): ReactElement {
   const hub = useModelImport(data?.models ?? [], load, saveSettings);
   return (
     <PageShell>
-      <PageHeader title="引擎中心" desc="总览看能不能开工，域内管引擎与资产——看到异常，就地修" />
+      <PageHeader title="引擎中心" desc="总览看能不能开工，域内管引擎与运行环境——看到异常，就地修" />
       <div
         style={{
           display: 'grid',
@@ -132,12 +130,13 @@ function TabBody({
     onForget,
     onImport,
   };
+  if (tab === 'runtime') {
+    return <RuntimeTab models={data.models} settings={data.settings} ffmpegVersion={data.ffmpegVersion} />;
+  }
   if (tab === 'asr') return <AsrTab {...domain} />;
   if (tab === 'tts') return <TtsTab {...domain} />;
   if (tab === 'vision') return <VisionTab {...domain} />;
   if (tab === 'music') return <MusicTab domain={domain} />;
-  if (tab === 'llm') return <LlmTab onChanged={domain.onChanged} />;
-  if (tab === 'prompts') return <PromptsTab />;
   return (
     <OverviewTab
       models={data.models}
@@ -153,6 +152,6 @@ function TabBody({
 }
 
 function tabFromPath(pathname: string): EngineTabKey {
-  const match = /\/engines\/(asr|tts|llm|vision|music|prompts)/.exec(pathname);
+  const match = /\/engines\/(runtime|asr|tts|vision|music)/.exec(pathname);
   return (match?.[1] as EngineTabKey | undefined) ?? 'overview';
 }

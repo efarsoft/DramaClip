@@ -8,7 +8,7 @@
  */
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -202,6 +202,36 @@ async function main() {
     .filter((name) => existsSync(path.join(internalDir, name)));
   check('主包零 torch 系（E-2）', torchLeftovers.length === 0,
     torchLeftovers.length ? `仍存在: ${torchLeftovers.join(', ')}` : '_internal 无 torch 系目录');
+
+  const runtimeBase = path.join(repoRoot, 'resources', 'runtime-base');
+  const pythonRoot = path.join(runtimeBase, 'python');
+  const pythonExe = existsSync(path.join(pythonRoot, 'python.exe'))
+    ? path.join(pythonRoot, 'python.exe')
+    : (existsSync(pythonRoot)
+      ? readdirSync(pythonRoot, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => path.join(pythonRoot, entry.name, 'python.exe'))
+        .find((candidate) => existsSync(candidate))
+      : undefined);
+  const runtimeFiles = [
+    path.join(runtimeBase, 'uv.exe'),
+    path.join(runtimeBase, 'uv-LICENSE-MIT'),
+    path.join(runtimeBase, 'uv-LICENSE-APACHE'),
+    path.join(runtimeBase, 'manifest.json'),
+    pythonExe,
+    ...['indextts-src.zip', 'cosyvoice-src.zip', 'matcha.tar.gz', 'acestep-src.zip']
+      .map((name) => path.join(runtimeBase, 'archives', name)),
+  ].filter(Boolean);
+  check('内置基础运行资源齐全', runtimeFiles.length === 9 && runtimeFiles.every(existsSync),
+    `${runtimeFiles.length}/9`);
+  const gpuLeftovers = ['torch', 'CUDA', 'cuda', 'XPU', 'xpu']
+    .filter((name) => existsSync(path.join(runtimeBase, name)));
+  check('基础运行资源不含 GPU 变体', gpuLeftovers.length === 0,
+    gpuLeftovers.length ? `仍存在: ${gpuLeftovers.join(', ')}` : '仅 uv/Python/源码归档');
+  if (pythonExe) {
+    const version = execFileSync(pythonExe, ['-c', 'import sys; print(sys.version_info[:2])'], { encoding: 'utf8' }).trim();
+    check('内置 Python 3.11 可执行', version === '(3, 11)', version);
+  }
 
   // 全自动流水线（扫完即开工）时代：阈值钉 1 + 两段样例 → 集数 2 > 1，scan 内部的
   // autostart 必走预筛分支（预筛只吃 ffmpeg 与引擎导入链，无模型也能完成，正是

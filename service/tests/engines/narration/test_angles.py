@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from dramaclip.engines.narration import angles, promo_task, story_arc
-from dramaclip.engines.semantic.llm_client import LlmUnavailable
+from dramaclip.engines.semantic.llm_client import LlmContextOverflow, LlmUnavailable
 from tests.llm_stub import patch_client_for
 
 # 桩角度轮换合法母题：sanitize 的 arc 校验对每条都生效，不是只查第一条
@@ -53,6 +53,7 @@ class FakeLlm:
 
     calls: list[str] = []
     systems: list[str] = []
+    budgets: list[int | None] = []
     queue: list[Any] = []
 
     def __init__(self, _config: Any, timeout_s: float = 60.0) -> None:
@@ -61,6 +62,7 @@ class FakeLlm:
     def chat_json(self, system: str, user: str, temperature: float = 0.3, **_k: Any) -> Any:
         FakeLlm.calls.append(user)
         FakeLlm.systems.append(system)
+        FakeLlm.budgets.append(_k.get("max_tokens"))
         item = FakeLlm.queue.pop(0) if len(FakeLlm.queue) > 1 else FakeLlm.queue[0]
         if isinstance(item, Exception):
             raise item
@@ -71,6 +73,7 @@ class FakeLlm:
 def llm(monkeypatch: pytest.MonkeyPatch) -> Any:
     FakeLlm.calls = []
     FakeLlm.systems = []
+    FakeLlm.budgets = []
     FakeLlm.queue = []
     patch_client_for(monkeypatch, angles, FakeLlm)
     return FakeLlm
@@ -422,6 +425,52 @@ def test_spine_evidence_must_be_verbatim_transcript(llm: Any) -> None:
     llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
     with pytest.raises(ValueError, match="不在转写原文"):
         _select()
+
+
+def test_spine_evidence_tolerates_minor_asr_variant_and_rebinds_verbatim(llm: Any) -> None:
+    """ASR/模型摘录差一两个字不该吃掉整批角度；回填到转写原句，禁止保留改写证据。"""
+    first = _angle(1, 1)
+    first["spine"]["evidence"] = [
+        "老周把账本拍在桌上，厂长拦住他",
+        "第 1 集台词二",
+    ]
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}]
+    briefs = _select()
+    assert briefs[0].spine is not None
+    assert "老周把账本拍在桌上，厂长拦他" in briefs[0].spine.evidence[0]
+    assert "拦住他" not in briefs[0].spine.evidence[0]
+
+
+def test_context_overflow_compacts_transcript_and_output_budget(llm: Any) -> None:
+    """DeepSeek 上下文超限后不要原样重问：压缩转写并降低输出预算再试一次。"""
+    episodes: list[dict[str, Any]] = []
+    for number in (1, 2, 3):
+        segments = [
+            {
+                "start": 1.0,
+                "end": 4.0,
+                "text": f"第 {number} 集台词一：老周把账本拍在桌上，厂长拦他",
+            },
+            *[
+                {
+                    "start": 5.0 + i,
+                    "end": 6.0 + i,
+                    "text": f"第 {number} 集填充台词 {i}：老周和厂长继续争账本",
+                }
+                for i in range(120)
+            ],
+            {"start": 200.0, "end": 203.0, "text": f"第 {number} 集台词二：老周要抢回账本"},
+        ]
+        episodes.append(
+            {"number": number, "episode_id": f"ep{number}", "duration": 220.0, "segments": segments}
+        )
+    llm.queue = [LlmContextOverflow("the prompt is longer than the context length"), _payload()]
+    briefs = _select(episode_inputs=episodes)
+    assert len(briefs) == 3
+    assert len(FakeLlm.calls) == 2
+    assert len(FakeLlm.calls[1]) < len(FakeLlm.calls[0])
+    assert "受上下文预算限制" in FakeLlm.calls[1]
+    assert FakeLlm.budgets == [angles.ANGLE_MAX_TOKENS, 8192]
 
 
 def test_spine_cast_must_use_transcript_names(llm: Any) -> None:

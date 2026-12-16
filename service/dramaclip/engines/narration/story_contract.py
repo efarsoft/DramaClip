@@ -47,21 +47,52 @@ def closing_brief(crevice: str = _CREVICE_DEFAULT, *, ban: str = "禁止关注/�
 #: 默认形态（全片解说、剧情解说、内心独白、长剧情共用这一条）。
 CLOSING_BRIEF = closing_brief()
 
+# 角色档 brief 逐条具名（B 批模式配置化）：提示词登记表（brief.role_*）按名字取
+# 默认值，下面的 ROLE_BRIEFS 仍是对消费方的唯一键表——字典由常量拼装，不另抄一份。
+_ROLE_BRIEF_IDENTITY = "先说清谁是主角、他要什么、谁在挡他；不解释设定，不铺氛围"
+_ROLE_BRIEF_PRESSURE = (
+    "写对手这步新增的压力：他做了什么、把主角逼到什么处境；只讲这一步，不回头补前史"
+)
+_ROLE_BRIEF_DEAL = (
+    "写清钱/物/证据/人情从谁手里到谁手里、换来了什么；脊柱没写交易，"
+    "就写谁夺走了什么、代价落在谁身上"
+)
+_ROLE_BRIEF_TWIST = "写清谁的身份/立场/筹码翻了，翻之前观众以为是什么；不要把反转只丢成一句结果"
+_ROLE_BRIEF_CONSEQUENCE = (
+    "写这一步之后谁失去什么、谁付出代价；落到具体物件/金额/关系，不写空泛评价"
+)
+_ROLE_BRIEF_ADVANCE = "只补前面还没讲透的那一环（身份、交易或代价），禁止复述已讲信息"
+_ROLE_BRIEF_CLIFFHANGER = "写此刻还悬着什么、观众下一段最想知道什么；不提前揭答案"
+_ROLE_BRIEF_HOOK = "第一句必须是冲突/反差本体；不复述梗概，不铺氛围"
+
 # 槽位角色按叙事顺序排：开篇定人定目标，中段分摊压力/交易/反转/后果，收尾留悬念。
 ROLE_BRIEFS: dict[str, str] = {
-    "身份与目标": "先说清谁是主角、他要什么、谁在挡他；不解释设定，不铺氛围",
-    "压力": "写对手这步新增的压力：他做了什么、把主角逼到什么处境；只讲这一步，不回头补前史",
-    "交易": (
-        "写清钱/物/证据/人情从谁手里到谁手里、换来了什么；脊柱没写交易，"
-        "就写谁夺走了什么、代价落在谁身上"
-    ),
-    "反转": "写清谁的身份/立场/筹码翻了，翻之前观众以为是什么；不要把反转只丢成一句结果",
-    "后果": "写这一步之后谁失去什么、谁付出代价；落到具体物件/金额/关系，不写空泛评价",
-    "推进": "只补前面还没讲透的那一环（身份、交易或代价），禁止复述已讲信息",
-    "悬念": "写此刻还悬着什么、观众下一段最想知道什么；不提前揭答案",
+    "身份与目标": _ROLE_BRIEF_IDENTITY,
+    "压力": _ROLE_BRIEF_PRESSURE,
+    "交易": _ROLE_BRIEF_DEAL,
+    "反转": _ROLE_BRIEF_TWIST,
+    "后果": _ROLE_BRIEF_CONSEQUENCE,
+    "推进": _ROLE_BRIEF_ADVANCE,
+    "悬念": _ROLE_BRIEF_CLIFFHANGER,
     # 收尾两句制：文案只此一份，见上方 CLOSING_BRIEF（原来在四个模式里各写一份）。
     "收尾引导": CLOSING_BRIEF,
-    "开场钩子": "第一句必须是冲突/反差本体；不复述梗概，不铺氛围",
+    "开场钩子": _ROLE_BRIEF_HOOK,
+}
+
+#: 角色 → 提示词登记表键（B 批）：消费方有 settings 在手时走 current_text(settings, key)
+#: 取角色档 brief（用户的覆盖生效）；没有 settings 的旧路径仍读 ROLE_BRIEFS（默认态）。
+#: 只收 `roles_for` 真能产出的角色——「开场钩子」没有任何槽位读它的文案，登记了
+#: 就是一张改了不生效的假卡（test_slot_briefs 钉住两边集合相等）。
+ROLE_BRIEF_KEYS: dict[str, str] = {
+    "身份与目标": "brief.role_identity",
+    "压力": "brief.role_pressure",
+    "交易": "brief.role_deal",
+    "反转": "brief.role_twist",
+    "后果": "brief.role_consequence",
+    "推进": "brief.role_advance",
+    "悬念": "brief.role_cliffhanger",
+    # 与 brief.cta_cross 默认文本相同，但只有全片解说的收尾槽读这张卡（各改各的）。
+    "收尾引导": "brief.cta_full",
 }
 
 # 中段槽位的角色序列：槽少时保留「压力→后果→悬念」的因果骨架，不把悬念挤掉。

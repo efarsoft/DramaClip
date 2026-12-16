@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,18 +17,24 @@ from dramaclip.engines import llm_prompts
 from dramaclip.engines.analysis import hotwords as cast_terms
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key, trace_path
 from dramaclip.engines.narration import (
+    angle_evidence,
+    scriptwriter,
+    story_arc,
+    story_contract,
+)
+from dramaclip.engines.narration import (
     angle_grounding as grounding,
 )
 from dramaclip.engines.narration import (
     promo_task as promo_task_rules,
 )
-from dramaclip.engines.narration import (
-    scriptwriter,
-    story_arc,
-    story_contract,
-)
+from dramaclip.engines.narration.angle_profiles import episode_profiles_block
 from dramaclip.engines.narration.models import StorySpine
-from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
+from dramaclip.engines.semantic.llm_client import (
+    LlmContextOverflow,
+    LlmUnavailable,
+    client_for,
+)
 
 ANGLE_LLM_TIMEOUT_S = 240.0  # 与成稿同量级：要读完整剧摘录再给 K 条角度
 # 单轮角度输出的 token 预算：实测本机网关接受 32K（8K 也接受），官方允许
@@ -37,6 +44,9 @@ ANGLE_MAX_TOKENS = 32768
 # 正文直达；开着 high 时 reasoning 能占 9k+ token，把预算吃光、正文 0 字。
 ANGLE_THINKING_OFF = True
 _ATTEMPTS = 2
+_COMPACT_TOTAL_CAP = 160
+_COMPACT_EPISODE_CAP = 24
+_COMPACT_MAX_TOKENS = 8192
 _MAX_NAME_CHARS = 12
 _MAX_REASON_CHARS = 60
 _MAX_HOOK_CHARS = 40
@@ -91,7 +101,8 @@ _SYSTEM_PROMPT = (
     "每个名字/称呼必须来自三处之一：给定转写里出现过的名字、提示里列出的本剧字幕称呼、"
     "或标准亲属/职业称谓（岳母、婆婆、老板…）以及「X的妈」这类指代（X 须在转写里）；"
     "「寡妇」「那个女人」「角色A」这类没有出处的代称一律不收；evidence 至少 2 句，"
-    "必须能在给定转写里一字不差找到——引文对不上，这条角度直接重掷；\n"
+    "必须能在给定转写里找到——优先逐字摘录，轻微 ASR/同音字差异会被回填到原句，"
+    "换事件或编造仍会直接重掷；\n"
     "- relationships 至少 1 条，source/target 必须是 cast 里的人，relation 不得为空；\n"
     "- evidence_props 至少 1 件，prop_id 在本条角度内唯一，owner/first_seen/status"
     "不得为空；name 优先用转写里出现过的物证名（拍得到的东西），换个说法但确实是"
@@ -279,12 +290,20 @@ def _validate_spine(
         raise ValueError(f"spine.cast 有名字不在转写里：{invented[0]!r}——不许给角色起新名")
     if len(spine.evidence) < 2:
         raise ValueError("spine.evidence 至少 2 句：事实要指回转写")
-    missing = [quote for quote in spine.evidence if _norm(quote) not in transcript_norm]
+    grounded: list[str] = []
+    missing: list[str] = []
+    for quote in spine.evidence:
+        source = angle_evidence.ground_evidence(quote, transcript)
+        if source is None:
+            missing.append(quote)
+        else:
+            grounded.append(source)
     if missing:
         raise ValueError(
             f"spine.evidence 有 {len(missing)} 句不在转写原文里：{missing[0][:40]!r}"
-            "——必须一字不差摘录，不能概括或编造"
+            "——必须来自转写，不能概括或编造"
         )
+    spine.evidence = grounded
 
 
 def _validate_relationships(spine: StorySpine) -> None:
@@ -526,55 +545,6 @@ def _sanitize(
     return briefs
 
 
-def episode_profiles_block(episode_inputs: list[dict[str, Any]]) -> str:
-    """每集档案：冲突高峰与高光（带时间窗、评分、理由），供绑集与定母题。
-
-    档案说的是「这部剧的关键拍都落在哪些集」——转写摘录给的是台词的滋味，
-    档案给的是密度地图，两者互补。没有分析数据的集（旧库/桩环境）不占行；
-    全部缺席时返回空串，prompt 里整块不出现。
-    """
-    blocks: list[str] = []
-    for episode in episode_inputs:
-        conflicts = _top_windows(episode.get("conflict_scores"), 5)
-        highlights = _top_windows(episode.get("highlights"), 5)
-        if not conflicts and not highlights:
-            continue
-        number = episode.get("number")
-        duration = float(episode.get("duration") or 0.0)
-        segments = episode.get("segments")
-        line_count = len(segments) if isinstance(segments, list) else 0
-        parts = [f"第 {number} 集（时长 {duration:.0f}s，台词 {line_count} 段）"]
-        if conflicts:
-            parts.append(
-                "  冲突高峰："
-                + "；".join(
-                    f"{window['start']:.0f}-{window['end']:.0f}s"
-                    f"（{window['score']:.0f} 分）{window['reason']}"
-                    for window in conflicts
-                )
-            )
-        if highlights:
-            parts.append(
-                "  高光片段："
-                + "；".join(
-                    f"{window['start']:.0f}-{window['end']:.0f}s"
-                    f"（{window['score']:.0f} 分）{window['reason']}"
-                    for window in highlights
-                )
-            )
-        blocks.append("\n".join(parts))
-    return "\n".join(blocks)
-
-
-def _top_windows(raw: Any, limit: int) -> list[dict[str, Any]]:
-    """按评分取前 limit 个窗口；形状不对/缺失回空表（档案缺席不报错）。"""
-    items = raw if isinstance(raw, list) else []
-    windows = [item for item in items if isinstance(item, dict) and "start" in item]
-    return sorted(windows, key=lambda w: float(w.get("score") or 0.0), reverse=True)[
-        :limit
-    ]
-
-
 def _shift_block(settings: dict[str, str]) -> str:
     """选段偏移（narration.angle_shift="1"，默认关）：全剧最著名的桥段是全行业
     解说都选的撞车重灾区；开了以后往次级冲突/支线/前期铺垫偏移找切入点。
@@ -640,6 +610,74 @@ def _retry_prompt(base: str, last_error: str) -> str:
     )
 
 
+def _run_angle_attempts(
+    llm: Any,
+    system: str,
+    user_prompt: str,
+    transcript: str,
+    episode_inputs: list[dict[str, Any]],
+    *,
+    k: int,
+    known_numbers: set[int],
+    excluded: list[str],
+    zero_copy: bool,
+    cast_hints: tuple[str, ...],
+    build_prompt: Callable[[str], str],
+) -> tuple[list[AngleBrief] | None, list[dict[str, Any]], bool, Exception | None, str]:
+    """选题请求 + 校验重试；上下文超限时压缩转写与输出预算。"""
+    attempts: list[dict[str, Any]] = []
+    briefs: list[AngleBrief] | None = None
+    last_error = ""
+    last_exc: Exception | None = None
+    compacted = False
+    max_tokens = ANGLE_MAX_TOKENS
+    prompt = user_prompt
+    for attempt in range(_ATTEMPTS):
+        if attempt > 0 and isinstance(last_exc, LlmContextOverflow) and not compacted:
+            transcript = scriptwriter.format_transcript_episodes(
+                episode_inputs,
+                total_cap=_COMPACT_TOTAL_CAP,
+                episode_cap=_COMPACT_EPISODE_CAP,
+                min_lines_per_episode=1,
+            )
+            user_prompt = build_prompt(transcript)
+            max_tokens = _COMPACT_MAX_TOKENS
+            compacted = True
+            last_error = ""
+        prompt = _retry_prompt(user_prompt, last_error)
+        try:
+            set_prompt_key("prompt.angles_system")
+            raw = llm.chat_json(
+                system,
+                prompt,
+                max_tokens=max_tokens,
+                thinking_disabled=ANGLE_THINKING_OFF,
+            )
+            briefs = _sanitize(
+                raw,
+                k=k,
+                known_numbers=known_numbers,
+                excluded=excluded,
+                zero_copy=zero_copy,
+                transcript=transcript,
+                allowed_cast=cast_hints,
+            )
+        except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
+            last_exc = exc
+            last_error = f"{type(exc).__name__}: {exc}"
+            entry: dict[str, Any] = {"error": last_error}
+            if isinstance(exc, LlmUnavailable):
+                if exc.raw_head:
+                    entry["raw_head"] = exc.raw_head
+                if exc.finish_reason:
+                    entry["finish_reason"] = exc.finish_reason
+            attempts.append(entry)
+            continue
+        attempts.append({"raw": raw, "accepted": True})
+        break
+    return briefs, attempts, compacted, last_exc, prompt
+
+
 def select_angles(
     mode: str,
     *,
@@ -696,65 +734,49 @@ def select_angles(
     # 剧里怎么喊人（OCR 字幕条派生）：转写只有「角色A」时，这是模型唯一能
     # 落地的合法称呼；不提供就只能自己编「寡妇」「老板」这类身份代称。
     cast_hints = _cast_hints_of(settings)
-    user_prompt = _prompt(
-        settings=settings,
-        mode=mode,
-        mode_label=mode_label,
-        k=k,
-        promo_task=promo_task,
-        profiles_block=profiles_block,
-        shift_block=shift_block,
-        excluded_block=excluded_block,
-        cast_hints=cast_hints,
-        transcript=transcript,
-    )
+    def build_prompt(transcript_text: str) -> str:
+        return _prompt(
+            settings=settings,
+            mode=mode,
+            mode_label=mode_label,
+            k=k,
+            promo_task=promo_task,
+            profiles_block=profiles_block,
+            shift_block=shift_block,
+            excluded_block=excluded_block,
+            cast_hints=cast_hints,
+            transcript=transcript_text,
+        )
+
+    user_prompt = build_prompt(transcript)
     llm = client_for(settings, min_timeout_s=ANGLE_LLM_TIMEOUT_S, site="取材角度")
-    attempts: list[dict[str, Any]] = []
-    briefs: list[AngleBrief] | None = None
-    last_error = ""
-    for _ in range(_ATTEMPTS):
-        # 重试必须带上一轮的失败原因：模型看不见校验器，同一段提示词重问一遍
-        # 只会重复同一个错（实机：两次都写「寡妇」这类转写里没有的角色名）。
-        prompt = _retry_prompt(user_prompt, last_error)
-        try:
-            system = llm_prompts.system_override(settings, "prompt.angles_system") or (
-                _REEL_SYSTEM_PROMPT if zero_copy else _SYSTEM_PROMPT
-            )
-            set_prompt_key("prompt.angles_system")
-            raw = llm.chat_json(
-                system,
-                prompt,
-                max_tokens=ANGLE_MAX_TOKENS,
-                thinking_disabled=ANGLE_THINKING_OFF,
-            )
-            briefs = _sanitize(
-                raw,
-                k=k,
-                known_numbers=known_numbers,
-                excluded=excluded,
-                zero_copy=zero_copy,
-                transcript=transcript,
-                allowed_cast=tuple(cast_hints),
-            )
-        except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
-            last_error = f"{type(exc).__name__}: {exc}"
-            entry: dict[str, Any] = {"error": last_error}
-            if isinstance(exc, LlmUnavailable):
-                raw_head = exc.raw_head  # 失败也留原始响应头：只写「未返回有效 JSON」复盘不出根因
-                if raw_head:
-                    entry["raw_head"] = raw_head
-                if exc.finish_reason:
-                    entry["finish_reason"] = exc.finish_reason
-            attempts.append(entry)
-            continue
-        attempts.append({"raw": raw, "accepted": True})
-        break
+    system = llm_prompts.system_override(settings, "prompt.angles_system") or (
+        _REEL_SYSTEM_PROMPT if zero_copy else _SYSTEM_PROMPT
+    )
+    briefs, attempts, compacted, last_exc, prompt = _run_angle_attempts(
+        llm,
+        system,
+        user_prompt,
+        transcript,
+        episode_inputs,
+        k=k,
+        known_numbers=known_numbers,
+        excluded=excluded,
+        zero_copy=zero_copy,
+        cast_hints=tuple(cast_hints),
+        build_prompt=build_prompt,
+    )
     stamp = time.strftime("%m%d_%H%M%S")
     dump_trace(
         trace_path(trace_dir, f"llm_angles_{mode}_{stamp}.json"),
-        {"system": system, "user": prompt, "attempts": attempts},
+        {"system": system, "user": prompt, "attempts": attempts, "compacted": compacted},
     )
     if briefs is None:
         detail = "；".join(str(item["error"]) for item in attempts)
+        if isinstance(last_exc, LlmContextOverflow):
+            raise ValueError(
+                f"选题未产出 {k} 条合格角度：LLM 上下文超限，已压缩转写仍超出模型上限；"
+                "请换用更长上下文的模型，或减少单批选题的集数"
+            )
         raise ValueError(f"选题未产出 {k} 条合格角度：{detail}")
     return briefs

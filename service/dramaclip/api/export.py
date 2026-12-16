@@ -40,6 +40,7 @@ from dramaclip.api.export_render import (
     _VL_MOOD_TO_BGM,  # noqa: F401 - 测试经 export_api 直呼
     _VOICE_NEEDED_ENGINES,
     _cleanup_export_segments,
+    _engine_mode,
     _ensure_clone_voice,  # noqa: F401 - 测试经 export_api 直呼
     _ensure_titles,
     _ensure_voiced,
@@ -465,7 +466,9 @@ def _selfcheck_one(context: AppContext, export_id: str) -> bool:
         out_path,
         measured_s=media.duration_s,
         has_audio=media.has_audio,
-        mode=str(row["narration_mode"] or ""),
+        # 自检表按引擎身份查（片头解说只要求 1 段旁白）：卡片 id 里的变体号查不到，
+        # 会落进默认档「多段」，把一条正确的片头解说变体判成旁白段不足。
+        mode=_engine_mode(str(row["narration_mode"] or ""), context),
         budget_s=None if plan_data is None else _declared_duration_s(plan_data),
         planned_segments=None if plan_data is None else _planned_narration_segments(plan_data),
         segment_count=0 if plan_data is None else len(plan_data.timeline),

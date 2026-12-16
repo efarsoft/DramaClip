@@ -20,7 +20,7 @@ from dramaclip.engines.analysis import (
     prescreen as prescreen_engine,  # noqa: F401 - 测试经 analysis_api.prescreen_engine 打桩，引用面保留
 )
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures
-from dramaclip.engines.analysis.runtime import missing_assets
+from dramaclip.engines.analysis.runtime import missing_assets, missing_runtime
 from dramaclip.engines.semantic import (
     pipeline as semantic_pipeline,  # noqa: F401 - 测试经 analysis_api.semantic_pipeline 打桩，引用面保留
 )
@@ -149,7 +149,8 @@ def _asr_blocker(context: AppContext) -> str | None:
     data_dir = getattr(context, "data_dir", None)
     if not isinstance(settings, dict) or "asr.engine" not in settings or data_dir is None:
         return None
-    return missing_assets(settings, Path(str(data_dir)) / "models")
+    root = Path(str(data_dir))
+    return missing_assets(settings, root / "models") or missing_runtime(settings, root)
 
 
 def _active_ingest_job(context: AppContext, project_id: str) -> dict[str, Any] | None:

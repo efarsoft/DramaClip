@@ -129,7 +129,16 @@ def test_each_stage_group_holds_the_prompts_it_should(memory_db) -> None:
     assert groups["angles"] == ["prompt.angles_system"]
     assert groups["publish"] == ["prompt.titles_system"]
     assert groups["review"] == ["prompt.retell_system", "prompt.variant_scoring_system"]
-    assert len(groups["writing"]) == 4
+    # 4 条结构指令 + 24 条槽位 brief（B 批模式配置化：各模式「每个槽写什么」）
+    writing = groups["writing"]
+    assert len(writing) == 28
+    assert writing[:4] == [
+        "prompt.scriptwriter_system",
+        "prompt.scriptwriter_fundamentals",
+        "prompt.copywriter_system",
+        "prompt.flow_system",
+    ]
+    assert all(key.startswith("brief.") for key in writing[4:])
 
 
 def test_save_rejects_unknown_key_and_empty_text(memory_db) -> None:

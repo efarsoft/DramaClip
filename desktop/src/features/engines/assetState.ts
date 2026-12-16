@@ -25,6 +25,7 @@ export type AssetState =
   | 'incomplete'
   | 'missing'
   | 'reserve'
+  | 'unsupported'
   /** 后端状态是 ready，但最近一次真实运行没跑通——展示层降级，见 displayState。 */
   | 'failed';
 
@@ -46,6 +47,7 @@ const LABEL: Record<AssetState, string> = {
   incomplete: '不完整',
   missing: '缺模型',
   reserve: '待接入',
+  unsupported: '不支持自检',
   failed: '上次没跑通',
 };
 
@@ -67,6 +69,7 @@ export function assetState(
   if (model.status !== 'installed') return 'missing';
   if (report === undefined) return 'unverified';
   if (!report.ok) return 'incomplete';
+  if (model.selftest_supported === false) return 'unsupported';
   // 校验过了还差能力层：没跑过自检或自检没过都不许叫「就绪」（§10.3）。
   return selftest?.ok === true ? 'ready' : 'untested';
 }
@@ -268,6 +271,7 @@ export function activeStateNote(
   const note = failureNote(report);
   if (note !== undefined) return note;
   if (state === 'untested') return '文件校验通过，但能力自检还没通过——资产行里点「自检」，过了才叫就绪';
+  if (state === 'unsupported') return '该引擎没有能力层自检；文件体检通过后请用实际任务验证';
   if (state === 'unverified') return '还没校验过——资产行里点「体检」按判据核一遍';
   return undefined;
 }
@@ -349,6 +353,8 @@ export function attentionAssets(
         consequence: '文件在不等于能推——没证实能加载',
         severity: 'unconfirmed',
       });
+    } else if (state === 'unsupported') {
+      continue;
     } else {
       const note = warnNote(report);
       if (note !== undefined) {

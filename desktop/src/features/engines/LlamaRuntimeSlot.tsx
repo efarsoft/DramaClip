@@ -1,4 +1,4 @@
-/** 视觉推理运行时安装槽（0.2.5 主题一 1.1）：llama.cpp 未装时在视觉页给一键下载，装完消失。 */
+/** 视觉推理运行时安装槽（0.2.5 主题一 1.1）：统一运行环境页展示 llama.cpp 状态并下载/修复。 */
 import type { ReactElement } from 'react';
 import { DownloadOutlined } from '@ant-design/icons';
 import { Button, Progress } from 'antd';
@@ -17,9 +17,17 @@ const SLOT_BOX = {
   lineHeight: tokens.text.meta.leading,
 } as const;
 
-export function LlamaRuntimeSlot(): ReactElement | null {
+export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: boolean }): ReactElement | null {
   const state = useLlamaRuntime();
-  if (state.installed === true) return null;
+  if (state.installed === true) {
+    return showInstalled ? (
+      <div style={SLOT_BOX}>
+        <span style={{ color: tokens.colorSuccess }}>
+          {`视觉推理运行时已安装（llama.cpp · ${state.variant || '手动放置'}）`}
+        </span>
+      </div>
+    ) : null;
+  }
   if (state.installed === null) {
     // 探测中不闪槽；探测失败必须如实说「状态未知」，不冒充「未安装」催用户重下。
     if (state.problem === '') return null;

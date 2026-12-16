@@ -10,7 +10,7 @@ function plan(mode: string, index: number, batchId = 'job-1'): NarrationPlan {
   return {
     id: `${mode}-${String(index)}`,
     project_id: 'p1',
-    narration_mode: mode as NarrationPlan['narration_mode'],
+    narration_mode: mode,
     episode_ids: [],
     plan_data: { mode, timeline: [], narration_texts: [] },
     status: 'ready',
@@ -18,7 +18,7 @@ function plan(mode: string, index: number, batchId = 'job-1'): NarrationPlan {
     angle: `角度${String(index)}`,
     variant_index: index,
     batch_id: batchId,
-  } as NarrationPlan;
+  };
 }
 
 describe('buildQueueRows', () => {

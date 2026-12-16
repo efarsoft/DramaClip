@@ -39,13 +39,31 @@ def _fake_run_uv(monkeypatch: pytest.MonkeyPatch, fail_first: int) -> list[dict[
 
     def _fake(uv: Path, venv: Path, *args: str, **kwargs: Any) -> None:
         calls.append(
-            {"env_patch": kwargs.get("env_patch"), "strip_proxy": kwargs.get("strip_proxy")}
+            {
+                "args": args,
+                "env_patch": kwargs.get("env_patch"),
+                "strip_proxy": kwargs.get("strip_proxy"),
+            }
         )
         if len(calls) <= fail_first:
             raise RuntimeError(f"uv venv 失败（exit 2）: 第 {len(calls)} 次失败")
 
     monkeypatch.setattr(uv_sources, "_run_uv", _fake)
     return calls
+
+
+def test_create_venv_uses_bundled_python_without_network(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls = _fake_run_uv(monkeypatch, fail_first=0)
+    py = tmp_path / "python.exe"
+    py.write_bytes(b"")
+    uv_sources._create_venv(tmp_path / "uv.exe", tmp_path / "venv", python_exe=py)
+    assert len(calls) == 1
+    args = calls[0]["args"]
+    assert "--no-python-downloads" in args
+    assert str(py) in args
+    assert calls[0]["env_patch"] == {"UV_PYTHON_DOWNLOADS": "never"}
 
 
 def test_create_venv_falls_back_to_next_mirror(

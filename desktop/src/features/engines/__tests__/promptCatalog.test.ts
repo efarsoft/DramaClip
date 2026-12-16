@@ -33,7 +33,8 @@ describe('groupPrompts', () => {
     const groups = groupPrompts([
       info({ key: 'x' }),
       info({ key: 'y', stage: 'writing' }),
-      info({ key: 'z', stage: 'future-stage' }),
+      // 故意喂一个协议里不存在的 stage：新老服务的枚举漂移要落「其他」，不能崩
+      info({ key: 'z', stage: 'future-stage' as unknown as PromptInfo['stage'] }),
     ]);
     expect(groups.map((group) => group.stage)).toEqual(['writing', OTHER_STAGE]);
     expect(groups.at(-1)?.items.map((item) => item.key)).toEqual(['x', 'z']);

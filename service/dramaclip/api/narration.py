@@ -12,12 +12,12 @@ from typing import Any
 
 from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
-from dramaclip.engines.narration import copy_audit, mode_recommend, variant_scoring
+from dramaclip.engines.narration import copy_audit, mode_recommend, mode_variants, variant_scoring
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration import promo_task as promo_task_rules
 from dramaclip.engines.narration import styles as styles_lib
 from dramaclip.engines.narration.conversion import defects
-from dramaclip.engines.narration.mode_vocab import (  # noqa: F401 - _NO_TTS_MODES 供测试经 narration_api 直读
+from dramaclip.engines.narration.mode_vocab import (  # noqa: F401 - 两个集合供测试经 narration_api 直读
     _NO_TTS_MODES,
     SUPPORTED_MODES,
     expected_copy_source,
@@ -329,7 +329,10 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
     if projects_repo.get(context.conn, project_id) is None:
         raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, f"项目不存在: {project_id}")
     modes = [str(mode) for mode in params.get("modes", [])]
-    invalid = [mode for mode in modes if mode not in SUPPORTED_MODES]
+    settings = _effective_settings(context, project_id)
+    # 可选卡 = 内置九张 + 未归档的变体（C 批）：变体 id 与内置 id 走同一张受理口，
+    # 归到基础模式是规划链的事（plan_runner 入口统一解析）。
+    invalid = [mode for mode in modes if mode not in mode_variants.card_ids(settings)]
     if invalid:
         raise RpcDomainError(_ERR_MODE_UNSUPPORTED, f"模式暂未支持: {', '.join(invalid)}")
     if not modes:
@@ -343,7 +346,6 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
     if not done_episodes:
         raise RpcDomainError(_ERR_NO_ANALYSIS, "没有已完成分析的集，请先运行智能分析")
 
-    settings = _effective_settings(context, project_id)
     raw_k = params.get("k")
     k = (
         config.get_int(settings, "narration.variants_per_mode")

@@ -41,6 +41,7 @@ function card(extra: Partial<VoiceProfileView> = {}): VoiceProfileView {
     payload: 'voices/vp_1/seed.wav',
     fingerprint: 'b'.repeat(64),
     lang: 'zh',
+    derived_from: null,
     source: 'auto',
     qc: { duration_s: 9.1, grade: 'good', usable: true, reason: '' },
     sample_path: '',

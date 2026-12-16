@@ -17,11 +17,10 @@ rev 固定（download_file 的期望体积是精确匹配校验）。
 from __future__ import annotations
 
 import threading
-import zipfile
 from pathlib import Path
 from typing import Any
 
-from dramaclip.infra.model_manager import tts_runtime, uv_sources
+from dramaclip.infra.model_manager import runtime_assets, tts_runtime, uv_sources
 from dramaclip.infra.model_manager.uv_sources import _create_venv as _uv_create_venv
 from dramaclip.infra.model_manager.uv_sources import _run_uv as _uv_run
 
@@ -115,27 +114,21 @@ def install(
     # ① uv.exe：与 tts_runtime 共用一份（已在则零成本复用）
     uv = runtimes / "uv.exe"
     if not uv.is_file():
-        _pct(2, "下载 uv 引导器")
-        tts_runtime._fetch_first(
-            _UV_SOURCES, runtimes / "uv.zip", _UV_ZIP_SIZE, cancel,
-            expected_sha256=_UV_ZIP_SHA256,
-        )
-        with zipfile.ZipFile(runtimes / "uv.zip") as zf:
-            for item in zf.namelist():
-                if item.endswith("uv.exe"):
-                    uv.write_bytes(zf.read(item))
-                    break
-        (runtimes / "uv.zip").unlink(missing_ok=True)
-        if not uv.is_file():
-            raise RuntimeError("uv.exe 解包失败")
+        _pct(2, "准备 uv 引导器（优先使用安装包内置）")
+        runtime_assets.ensure_uv(uv, _UV_SOURCES, _UV_ZIP_SIZE, _UV_ZIP_SHA256, cancel)
     _check_cancel()
 
     # ② venv + 独立 Python 3.11（上游 requires-python >=3.11,<3.13）
     venv = venv_dir(data_dir)
     py = venv / "Scripts" / "python.exe"
     if not py.is_file():
-        _pct(8, "创建配乐运行环境（首次含解释器下载）")
-        _uv_create_venv(uv, venv)
+        bundled_python = runtime_assets.ensure_python(runtimes / "python-3.11")
+        stage = (
+            "创建配乐运行环境（使用内置解释器）"
+            if bundled_python else "创建配乐运行环境（首次含解释器下载）"
+        )
+        _pct(8, stage)
+        _uv_create_venv(uv, venv, python_exe=bundled_python)
     _check_cancel()
 
     # ③ torch：变体判据与双栈同一份；xpu 主机（Intel Arc/Ultra）降装 CPU 轮——
@@ -156,12 +149,13 @@ def install(
     src = src_dir(data_dir)
     if not (src / "pyproject.toml").is_file():
         _pct(48, "获取 ACE-Step 源码（MIT，钉 revision）")
-        tts_runtime._fetch_first(
-            _ACESTEP_SOURCES, runtimes / "acestep-src.zip", _ACESTEP_ZIP_SIZE, cancel,
-            expected_sha256=_ACESTEP_ZIP_SHA256,
+        archive = runtime_assets.materialize_archive(
+            "acestep-src.zip", runtimes / "acestep-src.zip", _ACESTEP_ZIP_SIZE,
+            _ACESTEP_ZIP_SHA256, _ACESTEP_SOURCES, cancel,
         )
-        tts_runtime._extract_zip_stripped(runtimes / "acestep-src.zip", src)
-        (runtimes / "acestep-src.zip").unlink(missing_ok=True)
+        tts_runtime._extract_zip_stripped(archive, src)
+        if archive == runtimes / "acestep-src.zip":
+            archive.unlink(missing_ok=True)
     _check_cancel()
     if not installed(data_dir):
         _pct(58, "安装 acestep 及依赖（gradio/diffusers 等，约 1-2GB）")

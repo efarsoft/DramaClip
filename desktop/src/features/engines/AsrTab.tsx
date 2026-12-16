@@ -23,7 +23,7 @@ import {
 import { type ActiveCardProps, ActiveEngineCard } from './ActiveEngineCard';
 import { deviceSelectProps } from './deviceOptions';
 import type { MachineSpecs } from './machineFit';
-import { LocalRuntimeSlot } from './LocalRuntimeSlot';
+import { RuntimeNotice } from './RuntimeNotice';
 import { AssetLibrary } from './AssetLibrary';
 import {
   CloudTestButton,
@@ -106,7 +106,7 @@ export function AsrTab({
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
-      <LocalRuntimeSlot scope="asr" />
+      <RuntimeNotice domain="语音识别 ASR" />
       {recommendation !== 'none' ? (
         <CloudNudgeCard domain="asr" onConnected={() => { onChanged(); }} />
       ) : null}

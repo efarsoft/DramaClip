@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 
+from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration.casting import (
     EpisodeScene,
     MaterialByEpisode,
@@ -43,6 +44,16 @@ _ADJACENT_GAP_S = 1.5  # 邻接合并阈值：同集间隙 ≤1.5s（基本贴�
 # 对拍依据（2026-10-23，dev 活库 8 条 ready 方案 43 处同集相邻间隙）：
 # 1.0-1.5s「三线不一致区」仅 1 处（2.3%）——邻接合并先吃掉 ≤1.5s 的间隙，
 # 三线（1.5/1.0/1.0）不齐无实际危害，维持不统一。
+
+# 槽位 brief 具名（B 批模式配置化）：提示词登记表按名字取默认值；编排器读值走
+# `llm_prompts.current_text(settings, key)`——用户的覆盖在这里生效，不直抄常量。
+INTRO_HOOK_BRIEF = (
+    "片头钩子：第一句必须是冲突/反差本体（具体动作、台词或反差事实，"
+    "禁止氛围铺垫或行为指令占首句）；第二句起可行为指令句式预设观看反应"
+    "（「看这集的时候小点声笑，容易梦醒」式），两三句把最大冲突抛出来，"
+    "不要复述剧情梗概"
+)
+INTRO_CTA_BRIEF = closing_brief("留缺口，不超过十五字，禁止剧透最大反转")
 
 
 def _merge_adjacent(ordered: list[EpisodeScene]) -> list[EpisodeScene]:
@@ -245,6 +256,7 @@ def build_intro(
     body_scenes: list[EpisodeScene],
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
+    settings: dict[str, str] | None = None,
 ) -> PlanData:
     """片头解说编排（原案 6.4）：引子旁白段（画面为**最高冲突镜**）+ 正片高光（原声）。
 
@@ -305,17 +317,14 @@ def build_intro(
                 # 行为指令句式来自平台高赞实证：预设观看反应比复述剧情更留人——
                 # 但只能放第二句起（v0.2.5 7.3 实锤：氛围指令占黄金首句位，
                 # 钩子前置不足，rhythm 全线被压）。
-                brief="片头钩子：第一句必须是冲突/反差本体（具体动作、台词或反差事实，"
-                "禁止氛围铺垫或行为指令占首句）；第二句起可行为指令句式预设观看反应"
-                "（「看这集的时候小点声笑，容易梦醒」式），两三句把最大冲突抛出来，"
-                "不要复述剧情梗概",
+                brief=llm_prompts.current_text(settings or {}, "brief.intro_hook"),
             ),
             NarrationText(
                 id=_CTA_SLOT_ID,
                 # 两句制：结构与导看动作的措辞只有一份（story_contract.closing_brief）。
                 # 原来写「一句留缺口并指向看全集，不超过 15 字」——缺口和导看挤进
                 # 15 字，模型只能压成半句（抽检包 CTA 不成句 44/50）。
-                brief=closing_brief("留缺口，不超过十五字，禁止剧透最大反转"),
+                brief=llm_prompts.current_text(settings or {}, "brief.cta_intro"),
             ),
         ],
         strategy=strategy,

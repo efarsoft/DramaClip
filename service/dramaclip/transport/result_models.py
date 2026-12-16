@@ -231,6 +231,7 @@ class ModelInfo(_WireModel):
     desc: str | None = None
     sources: list[dict[str, Any]] | None = None
     engine_ready: bool | None = None
+    selftest_supported: bool | None = None
     imported: dict[str, Any] | None = None
     cloud: bool | None = None
 
@@ -444,6 +445,54 @@ class OkResult(_WireModel):
     ok: bool
 
 
+class ModeCardMeta(_WireModel):
+    """模式卡合并视图（默认值 + settings 覆盖已套用）。"""
+
+    mode: str
+    label: str
+    desc: str
+    needs: list[str]
+    task_scoped: bool
+    hidden: bool
+    order: int
+    overridden: bool
+    variant_of: str | None
+
+
+class ModeVariantView(_WireModel):
+    """一条变体的编辑视图：现值 + 该基础模式每张白名单卡的出厂文本。"""
+
+    mode: str
+    base: str
+    label: str
+    desc: str
+    briefs: dict[str, str]
+    brief_defaults: dict[str, str]
+    archived: bool
+
+
+class VariantBaseInfo(_WireModel):
+    """能带变体的基础模式，及其变体可覆盖的 brief 卡（键、出厂文本、卡名）。"""
+
+    mode: str
+    brief_keys: list[str]
+    brief_defaults: dict[str, str]
+    brief_titles: dict[str, str]
+
+
+class ModesMetaListResult(_WireModel):
+    modes: list[ModeCardMeta]
+    variants: list[ModeVariantView]
+    variant_bases: list[VariantBaseInfo]
+
+
+class VariantCreatedResult(_WireModel):
+    """建变体的回执：带服务端发的新卡 id，向导据此打开编辑态。"""
+
+    ok: bool
+    mode: str
+
+
 class SettingsUpdateResult(_WireModel):
     ok: bool
     updated: int
@@ -512,4 +561,10 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "tools.usage": ToolsUsageResult,
     "tools.cleanup": ToolsCleanupResult,
     "system.health": HealthResult,
+    "modes.meta.list": ModesMetaListResult,
+    "modes.meta.update": OkResult,
+    "modes.meta.reset": OkResult,
+    "modes.variant.create": VariantCreatedResult,
+    "modes.variant.update": OkResult,
+    "modes.variant.archive": OkResult,
 }

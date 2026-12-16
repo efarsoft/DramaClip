@@ -12,6 +12,10 @@
         "ok": {
           "type": "boolean"
         },
+        "unsupported": {
+          "type": "boolean",
+          "description": "true = 该资产没有能力层自检，不是失败；请用实际任务验证"
+        },
         "key": {
           "type": "string",
           "description": "账本键：本地资产 = model_id，云端 = cloud:<domain>（run 的返回里带上）"

@@ -72,7 +72,7 @@ function restoredTasks(stored: object): PromoTask[] {
  * 键缺失/形状不对返回 null（骨架显示退化，不报错）。 */
 async function restoreSpec(projectId: string): Promise<PlanBatchSpec | null> {
   const detail = await projectApi.get(projectId);
-  const stored: unknown = detail.project.settings.last_plan_batch;
+  const stored: unknown = detail.project.settings?.last_plan_batch;
   if (!(stored instanceof Object) || !Array.isArray((stored as { modes?: unknown }).modes)) {
     return null;
   }

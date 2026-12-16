@@ -14,6 +14,7 @@ import os
 import subprocess
 import threading
 import uuid
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,10 @@ _REQUEST_TIMEOUT_S = 900.0
 
 _ACTIVE_WORKERS: list[VenvWorker] = []
 _ACTIVE_LOCK = threading.Lock()
+
+
+class WorkerStartupError(RuntimeError):
+    """worker 进程没能进入 ready：依赖/脚本/模型加载失败，整批分析应立即停。"""
 
 
 class WorkerWatchdogTimeout(RuntimeError):
@@ -91,6 +96,8 @@ class VenvWorker:
         self._config = config
         self._home = home
         self._proc: subprocess.Popen[str] | None = None
+        self._stderr_tail: deque[str] = deque(maxlen=40)
+        self._stderr_thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self.ready: dict[str, Any] | None = None
 
@@ -129,29 +136,55 @@ class VenvWorker:
         try:
             self._proc = subprocess.Popen(  # noqa: S603 - 固定解释器固定脚本
                 [str(py), str(self._worker_src), json.dumps(self._config, ensure_ascii=False)],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                text=True, encoding="utf-8",
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8", errors="replace",
                 # 协议是 UTF-8，父进程写 UTF-8；子进程 stdin/stdout 默认走
                 # 系统 ANSI 代码页（中文 Windows 是 GBK），中文会被解成鬼字。
                 env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 creationflags=_NO_WINDOW,
             )
         except OSError as exc:
-            raise RuntimeError(f"运行环境 worker 启动失败（可重装修复）: {exc}") from exc
+            raise WorkerStartupError(f"运行环境 worker 启动失败（可重装修复）: {exc}") from exc
+        self._stderr_thread = threading.Thread(
+            target=self._pump_stderr,
+            name=f"venv-worker-stderr-{self._worker_src.stem}",
+            daemon=True,
+        )
+        self._stderr_thread.start()
         try:
             ready = self._readline(_LAUNCH_TIMEOUT_S)
-        except RuntimeError:
+        except RuntimeError as exc:
             self.close()
-            raise
+            detail = self._stderr_detail()
+            if detail:
+                raise WorkerStartupError(f"worker 启动失败：{exc}；{detail}") from exc
+            raise WorkerStartupError(f"worker 启动失败：{exc}") from exc
         if ready is None or not ready.get("ready"):
+            ready_detail = str((ready or {}).get("error") or "").strip()
             self.close()
-            detail = str((ready or {}).get("error") or "").strip()
-            raise RuntimeError(
-                f"worker 启动失败：{detail}" if detail
-                else "worker 启动失败（venv 依赖不完整可重装修复）"
-            )
+            stderr_detail = self._stderr_detail()
+            detail = ready_detail or stderr_detail
+            if not detail:
+                detail = "venv 依赖不完整可重装修复"
+            raise WorkerStartupError(f"worker 启动失败：{detail}")
         self.ready = ready
         return ready
+
+    def _pump_stderr(self) -> None:
+        proc = self._proc
+        stderr = getattr(proc, "stderr", None)
+        if stderr is None:
+            return
+        for raw in stderr:
+            line = raw.rstrip()
+            if line:
+                self._stderr_tail.append(line)
+
+    def _stderr_detail(self) -> str:
+        thread = self._stderr_thread
+        if thread is not None:
+            thread.join(timeout=2)
+        return "\n".join(self._stderr_tail)[-1200:]
 
     def _readline(self, timeout_s: float) -> dict[str, Any] | None:
         """带看门狗的行读取：worker 卡死时超时杀进程，锁与调用链得以释放。
@@ -208,6 +241,13 @@ class VenvWorker:
             proc.wait(timeout=10)
         except Exception:  # noqa: BLE001 - 收尾尽力而为，等不到就强杀
             proc.kill()
+        thread = self._stderr_thread
+        if thread is not None:
+            thread.join(timeout=2)
+        stderr = getattr(proc, "stderr", None)
+        if stderr is not None:
+            with contextlib.suppress(OSError):
+                stderr.close()
 
 
 def register_venv_worker(worker: VenvWorker) -> None:

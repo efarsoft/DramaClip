@@ -76,6 +76,22 @@ _NARRATION_MODES = frozenset(SUPPORTED_MODES) - _NO_TTS_MODES
 # 关于代码的假话。它现在只表示：时间轴不是 (mode, 取材集) 的纯函数（见 ModeSpec）。
 _SCRIPT_DRIVEN_MODES = frozenset(spec.name for spec in _MODE_SPECS if spec.script_driven)
 
+# 逐槽填词的七个模式：产旁白槽位、且时间轴是 (mode, 取材集) 的纯函数。槽位 brief
+# 是它们身上唯一可被「变体」改写的东西（mode_variants.VARIANT_BASES 从这里派生）：
+# 纯原片剪辑没有旁白可写，剧情解说的文案由编剧提示词现写——克隆那两个只会得到
+# 一张换了名字、出片与原卡无别的卡。
+SLOT_FILLED_MODES = _NARRATION_MODES - _SCRIPT_DRIVEN_MODES
+
+
+def task_scoped(mode: str) -> bool:
+    """交付物形态轴（投流切片/结尾钩子片/二创回顾）是否对该模式生效。
+
+    零文案模式没有旁白，一个交付形态就是一条片，按形态各出一批是重复出片；
+    长剧情同理——它的变体轴是「换一段集」。plan_runner 的 `_task_axis_for`
+    与 mode_meta 的卡片标记都从这里取判据，两处不再各写一遍同一条规则。
+    """
+    return not (mode in _ZERO_COPY_MODES or mode == "long_story")
+
 
 def expected_copy_source(mode: str) -> str:
     """该模式的方案文案应当来自哪里：``llm_script``（LLM 成稿）或 ``rule``（规则预算）。

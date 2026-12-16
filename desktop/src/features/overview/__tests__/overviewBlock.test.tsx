@@ -40,6 +40,7 @@ function overview(extra: Partial<ProjectOverview> = {}): ProjectOverview {
       created_at: 0,
       episode_count: 10,
       analyzed_count: 6,
+      settings: {},
     },
     analyzed_numbers: [1, 2, 3, 4, 5, 6],
     pending_episodes: [7, 8, 9, 10],
@@ -126,9 +127,9 @@ describe('概览块', () => {
       expect(screen.getAllByTestId('overview-cast-name')).toHaveLength(2);
     });
     const [named, unnamed] = screen.getAllByTestId('overview-cast-name');
-    expect(named.style.fontWeight).toBe('600');
-    expect(unnamed.style.fontWeight).toBe('400');
-    expect(unnamed.dataset.named).toBe('false');
+    expect(named?.style.fontWeight).toBe('600');
+    expect(unnamed?.style.fontWeight).toBe('400');
+    expect(unnamed?.dataset.named).toBe('false');
   });
 
   it('代称的「未命名」是状态芯片，不是灰字说明', async () => {
@@ -185,6 +186,6 @@ describe('概览块', () => {
     await waitFor(() => {
       expect(narrativeApi).toHaveBeenCalledTimes(1);
     });
-    expect(narrativeApi.mock.calls[0][1]).toBe(false);
+    expect(narrativeApi.mock.calls[0]?.[1]).toBe(false);
   });
 });

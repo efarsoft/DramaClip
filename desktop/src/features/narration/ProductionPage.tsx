@@ -5,7 +5,7 @@ import { Alert } from 'antd';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { ExportJob, ModeRecommendation, NarrationMode, Project, PromoTask } from '@dramaclip/protocol';
 import { PageFooter, PageHeader as PageKitHeader, PageShell } from '../../components/layout/PageKit';
-import { MODE_INFO, SELECTABLE_MODES } from '../../components/modeMeta';
+import { selectableModeCards, useModeCards } from '../../components/modeMeta';
 import { exportApi, narrationApi, projectApi, settingsApi } from '../../services/client';
 import { dramaEntryPath } from '../../app/routes';
 import { rememberDrama } from '../../stores/lastDrama';
@@ -21,8 +21,7 @@ import { useExportQueue } from './useExportQueue';
 import { useFocusScroll } from './useFocusScroll';
 import { usePlanBatch } from './usePlanBatch';
 
-const ALL_MODES = MODE_INFO.map((item) => item.mode) as NarrationMode[];
-/** 全选一次满配：9 个模式 × 三个目标（每目标 k 条，默认 1 → 每模式 3 条）。 */
+/** 全选一次满配：三个目标（每目标 k 条，默认 1 → 每模式 3 条）；模式数走合并视图的软下架后可选面。 */
 const ALL_PROMO_TASKS: PromoTask[] = ['pull_new', 'follow_next', 'retain'];
 /** K 的兜底值：设置读不到/读脏时用，与服务端 narration.variants_per_mode 默认值同口径。 */
 const DEFAULT_K = 3;
@@ -70,8 +69,9 @@ function CapacityReadout({
 }): ReactElement | null {
   // 只有纯原片剪辑是真正零 LLM 的（字幕金句流需要 LLM 挑金句，已于 2026-12-07 完全下线）
   const FREE_MODE_COUNT = 1;
+  const selectableCount = useModeCards().filter((card) => !card.hidden).length;
   if (llmConfigured === null) return null;
-  const available = llmConfigured ? SELECTABLE_MODES.length : FREE_MODE_COUNT;
+  const available = llmConfigured ? selectableCount : FREE_MODE_COUNT;
   const planned = modeCount * k;
   const llmPart =
     !llmConfigured
@@ -211,7 +211,7 @@ export function ProductionPage() {
       .recommendModes(projectId, true)
       .then((rec) => {
         setRecommendation(rec);
-        setModes(rec.modes.map((m) => m.mode) as NarrationMode[]); // 显式重算=用户授权覆盖
+        setModes(rec.modes.map((m) => m.mode)); // 显式重算=用户授权覆盖
       })
       .catch(() => undefined)
       .finally(() => {
@@ -261,7 +261,7 @@ export function ProductionPage() {
             toggleMode(setModes, mode);
           }}
           onSelectAll={() => {
-            setModes(ALL_MODES);
+            setModes(selectableModeCards().map((card) => card.mode));
             setPromoTasks(ALL_PROMO_TASKS);
           }}
           onKChange={setK}

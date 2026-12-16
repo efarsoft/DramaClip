@@ -1,6 +1,5 @@
-/** 本机运行条件面板：GPU / 内存 / 磁盘 / 运行环境 + 整机结论——回答"本地模型我能不能跑"。 */
+/** 本机运行条件面板：GPU / 内存 / 磁盘 / CUDA 与本地运行时摘要——位于统一运行环境页。 */
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Button, Popover } from 'antd';
 import type { DeviceProfile, GpuVendor, HealthResult, ModelInfo } from '@dramaclip/protocol';
 import { systemApi } from '../../services/client';
@@ -28,7 +27,6 @@ function SectionCard({ children }: { children: React.ReactNode }): ReactElement 
 
 /** 总览页·本机运行条件卡。 */
 export function MachinePanel({ models }: { models: readonly ModelInfo[] }): ReactElement {
-  const navigate = useNavigate();
   const [health, setHealth] = useState<HealthResult | null>(null);
   const [healthProblem, setHealthProblem] = useState('');
   const [cuda, setCuda] = useState<EnvStatus>('loading');
@@ -128,9 +126,6 @@ export function MachinePanel({ models }: { models: readonly ModelInfo[] }): Reac
         cudaInstall={cudaInstall}
         localRuntime={localRuntime}
         gpuVendor={gpu?.ready === true ? gpu.vendor : 'unknown'}
-        onGoTts={() => {
-          void navigate('/engines/tts');
-        }}
       />
       {health?.device_profile !== undefined && <TierLine profile={health.device_profile} />}
       {verdict.verdict !== 'unknown' && <VerdictLine verdict={verdict} maxSizeGb={maxSizeGb} />}
@@ -173,7 +168,7 @@ function ScopeNote(): ReactElement {
             }}
           >
             <span>本卡回答硬件「装得下 / 跑得动」与两个运行环境在不在。</span>
-            <span>修复动作各有其家：CUDA 运行库的下载就在本卡运行环境这一行，本地智能运行环境在 ASR / 配音 TTS 页。</span>
+            <span>修复动作统一收在本页：CUDA 运行库在下载行，本地智能运行环境、视觉与配乐运行时在下方对应卡片。</span>
             <span>某次转写实际走了哪张卡，看语音识别域内的转写加速卡。</span>
           </div>
         }
@@ -202,13 +197,11 @@ function EnvSection({
   cudaInstall,
   localRuntime,
   gpuVendor,
-  onGoTts,
 }: {
   cuda: EnvStatus;
   cudaInstall: { installing: boolean; problem: string; start: () => void };
   localRuntime: EnvStatus;
   gpuVendor: GpuVendor;
-  onGoTts: () => void;
 }): ReactElement {
   const installDue = cuda === 'missing' && gpuVendor === 'nvidia' && !cudaInstall.installing;
   return (
@@ -248,9 +241,9 @@ function EnvSection({
         text={localRuntimeText(localRuntime)}
         action={
           localRuntime !== 'installed' && localRuntime !== 'loading' ? (
-            <Button size="small" type="link" style={{ padding: 0, height: 'auto' }} onClick={onGoTts}>
-              去安装
-            </Button>
+            <span style={{ color: tokens.textTertiary, fontSize: tokens.text.badge.size }}>
+              见下方「本地智能运行环境」
+            </span>
           ) : undefined
         }
       />

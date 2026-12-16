@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Alert, Button, Tag } from 'antd';
 import type { NarrationMode, NarrationPlan, PromoTask } from '@dramaclip/protocol';
 import { PageSection } from '../../components/layout/PageKit';
-import { MODE_INFO, modeLabel } from '../../components/modeMeta';
+import { modeCards, modeLabel } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
 import type { PlanBatch } from './usePlanBatch';
 import { LlmTraceModal } from './LlmTraceModal';
@@ -74,7 +74,7 @@ export function buildQueueRows(
   for (const mode of spec.modes) {
     const label = modeLabel(mode);
     // 纯剪辑/字幕流没有旁白，目标对它不生效：只出 k 条（与服务端 task_axis_of 同口径）
-    const needsCopy = MODE_INFO.find((item) => item.mode === mode)?.needs.includes('copy') ?? false;
+    const needsCopy = modeCards().find((item) => item.mode === mode)?.needs.includes('copy') ?? false;
     const perMode = spec.k * (needsCopy ? taskCount : 1);
     for (let index = 1; index <= perMode; index += 1) {
       const plan = byKey.get(`${mode}#${String(index)}`);
@@ -87,7 +87,7 @@ export function buildQueueRows(
   }
   for (const failure of failures) {
     const numbered = /^第(\d+)条$/.exec(failure.slot);
-    const modeByLabel = MODE_INFO.find((item) => modeLabel(item.mode as NarrationMode) === failure.label);
+    const modeByLabel = modeCards().find((item) => modeLabel(item.mode) === failure.label);
     const target =
       numbered !== null && modeByLabel !== undefined
         ? rows.find(

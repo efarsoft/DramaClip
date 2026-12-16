@@ -423,17 +423,16 @@ def _fake_venv(tmp_path: Path) -> Path:
     return py
 
 
-def test_aux_probe_fixes_half_w2v_and_respects_env(
+def test_aux_probe_uses_integrity_script_and_respects_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """w2v-bert 半截目录要被按权重判出来并续传（只判目录非空 = 永远补不上）；
-    子进程要拿到国内镜像兜底，否则判直连的机器 4.4GB 拉不完——先超时、再永久不可用。"""
+    """辅助模型补齐走独立完整性脚本；子进程仍拿国内镜像兜底，避免 4.4GB 拉不完。"""
     seen: dict[str, Any] = {}
 
     def fake_popen(cmd: list[str], **kwargs: Any) -> _FakeAuxProc:
         seen["cmd"] = cmd
         seen["env"] = kwargs.get("env")
-        return _FakeAuxProc([">> 辅助模型就绪"], 0)
+        return _FakeAuxProc([">> 辅助模型完整性与字节数校验通过"], 0)
 
     monkeypatch.setattr(mod, "_AUX_READY", False)
     monkeypatch.setattr(mod, "_venv_python", lambda: _fake_venv(tmp_path))
@@ -442,9 +441,10 @@ def test_aux_probe_fixes_half_w2v_and_respects_env(
 
     mod._ensure_aux_models(tmp_path / "models")
 
-    probe = seen["cmd"][2]
-    assert "model.safetensors" in probe and "pytorch_model.bin" in probe
-    assert "os.path.isdir(w2v) and os.listdir(w2v)" in probe, "半截目录必须按权重判"
+    cmd = seen["cmd"]
+    assert Path(cmd[1]).name == "indextts_aux.py"
+    assert cmd[2:4] == ["--model-dir", str(tmp_path / "models")]
+    assert cmd[4] == "--src"
     assert seen["env"]["HF_ENDPOINT"] == mod._HF_MIRROR
     assert mod._AUX_READY is True
 

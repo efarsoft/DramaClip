@@ -16,6 +16,7 @@ import pytest
 
 from dramaclip.api import analysis as analysis_api
 from dramaclip.api import export as export_api
+from dramaclip.api import modes as modes_api
 from dramaclip.api import narration as narration_api
 from dramaclip.api import project as project_api
 from dramaclip.engines.analysis.models import AudioFeatures
@@ -41,6 +42,7 @@ from dramaclip.infra import jobs
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
+from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import Router, RpcRequest
 from tests.conftest import register_job_executor
@@ -715,6 +717,75 @@ def test_plan_variants_writes_k_plans_without_rendering(
 
     selection_calls = sum(1 for system, _user in calls if "选题操盘手" in system)
     assert selection_calls == 1, f"选题应每模式一次，实得 {selection_calls} 次"
+
+
+def test_variant_plans_run_on_the_base_engine_with_overridden_briefs(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """变体（0.2.9 C 批）全链：方案行的卡片 id 是变体、引擎身份是基础模式、文案提示词
+    吃到变体的槽位 brief；归档后不再受理。"""
+    project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    harness.context.settings.update(_LLM_SETTINGS)
+    modes_api.register(harness.router, harness.context)  # type: ignore[arg-type]
+    calls: list[tuple[str, str]] = []
+    _stub_language_and_tts(monkeypatch, calls)
+    override = "先说清她是谁、她这一集要逃出去"
+    created = harness.rpc(
+        "modes.variant.create",
+        {
+            "base": "full_narration",
+            "label": "全片·人物线",
+            "briefs": {"brief.role_identity": override},
+        },
+    )
+    variant_id = str(created["mode"])
+
+    result = harness.rpc(
+        "narration.plan_variants",
+        {"project_id": project_id, "modes": [variant_id, "full_narration"], "k": 1},
+    )
+    status = _wait_terminal(harness, str(result["job_id"]))
+    assert status["status"] == "completed", status.get("error")
+
+    rows = plans_repo.list_by_batch(memory_db, project_id, str(result["batch_id"]))
+    by_card = {row["narration_mode"]: row for row in rows}
+    assert set(by_card) == {variant_id, "full_narration"}, "基础卡与它的变体各出一批，互不串"
+    plan = PlanData.model_validate(by_card[variant_id]["plan_data"])
+    base_plan = PlanData.model_validate(by_card["full_narration"]["plan_data"])
+    assert plan.mode == base_plan.mode == "full_narration", (
+        "引擎身份是基础模式：自检/渲染/导出都按它分流"
+    )
+    assert any(text.brief == override for text in plan.narration_texts), "变体的覆盖没到槽位"
+    assert all(text.brief != override for text in base_plan.narration_texts), "覆盖漏进了基础卡"
+
+    copy_calls = [
+        (system, user)
+        for system, user in calls
+        if "选题操盘手" not in system and "风格库" not in system
+    ]
+    assert any(f"要做的事：{override}" in user for _system, user in copy_calls), (
+        "文案提示词没吃到变体的 brief"
+    )
+    assert any("\n模式：全片·人物线\n" in user for _system, user in copy_calls), "自称该是变体名"
+    assert any("\n模式：全片解说\n" in user for _system, user in copy_calls), "基础卡自称不变"
+    batch = projects_repo.get_settings(memory_db, project_id)["last_plan_batch"]
+    assert batch["modes"] == [variant_id, "full_narration"], "队列骨架按卡片 id 还原"
+
+    harness.rpc("modes.variant.archive", {"mode": variant_id})
+    for mode in (variant_id, "v_00000000"):
+        response = harness.router.dispatch(
+            RpcRequest(
+                id=1,
+                method="narration.plan_variants",
+                params={"project_id": project_id, "modes": [mode]},
+            )
+        )
+        assert response.error is not None, mode
+        assert response.error.code == narration_api._ERR_MODE_UNSUPPORTED, mode
 
 
 def test_one_mode_failure_does_not_kill_other_modes(

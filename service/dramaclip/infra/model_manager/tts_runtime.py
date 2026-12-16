@@ -49,7 +49,12 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.infra import gpu
-from dramaclip.infra.model_manager import cuda_runtime, runtime_groups
+from dramaclip.infra.model_manager import (
+    cosyvoice_patch,
+    cuda_runtime,
+    runtime_assets,
+    runtime_groups,
+)
 from dramaclip.infra.model_manager.fetch import download_file, require_sha256
 from dramaclip.infra.model_manager.uv_sources import _create_venv, _run_uv
 from dramaclip.infra.stale_cache import StaleWhileRevalidate
@@ -168,10 +173,9 @@ _MATCHA_TGZ_SHA256 = "59c43afae79110e4057eaa43f45b5558b556435da8fc85eab83f0c819b
 #: CosyVoice 上游固定 revision（本机 Windows 实测组合所用）。
 _COSYVOICE_REV = "074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc"
 _MATCHA_REV = "dd9105b34bf2be2230f4aa1e4769fb586a3c824e"
-# PyWorld/WORLD 有意不引：CosyVoice 全库唯一 pyworld 引用在 dataset/processor.py
-# （训练数据处理，推理链零引用），而 pyworld 源码构建须编译 C 扩展（PyPI 轮
-# 止步 cp38）——终端用户机无 MSVC 必卡（2026-11-19 实锤）；卸载后 worker
-# --check 全链自检绿。上游升版若引入推理期依赖，⑥ 自检会拦，别「顺手」加回来。
+# PyWorld/WORLD 有意不装：它只在 CosyVoice 训练数据处理里用，Python 3.11 Windows
+# 无预编译轮，终端机装它要 MSVC。源码落位后由 _patch_cosyvoice_training_imports
+# 把该导入改成可选，worker --check 会真导入 processor.py 守住这条边界。
 _MATCHA_SOURCES = [
     f"{_GH_PROXY}/shivammehta25/Matcha-TTS/archive/{_MATCHA_REV}.tar.gz",
     f"https://github.com/shivammehta25/Matcha-TTS/archive/{_MATCHA_REV}.tar.gz",
@@ -655,27 +659,21 @@ def install(
     # ① uv.exe（~17MB 单文件；已存在跳过）
     uv = runtimes / "uv.exe"
     if not uv.is_file():
-        _pct(2, "下载 uv 引导器")
-        _fetch_first(
-            _UV_SOURCES, runtimes / "uv.zip", _UV_ZIP_SIZE, cancel,
-            expected_sha256=_UV_ZIP_SHA256,
-        )
-        with zipfile.ZipFile(runtimes / "uv.zip") as zf:
-            for item in zf.namelist():
-                if item.endswith("uv.exe"):
-                    uv.write_bytes(zf.read(item))
-                    break
-        (runtimes / "uv.zip").unlink(missing_ok=True)
-        if not uv.is_file():
-            raise RuntimeError("uv.exe 解包失败")
+        _pct(2, "准备 uv 引导器（优先使用安装包内置）")
+        runtime_assets.ensure_uv(uv, _UV_SOURCES, _UV_ZIP_SIZE, _UV_ZIP_SHA256, cancel)
     _check_cancel()
 
     # ② venv + 独立 Python 3.11（uv 自动下载，国内镜像）
     venv = venv_dir(data_dir)
     py = venv / "Scripts" / "python.exe"
     if not py.is_file():
-        _pct(8, "创建 Python 3.11 运行环境（首次含解释器下载）")
-        _create_venv(uv, venv)
+        bundled_python = runtime_assets.ensure_python(runtimes / "python-3.11")
+        stage = (
+            "创建 Python 3.11 运行环境（使用内置解释器）"
+            if bundled_python else "创建 Python 3.11 运行环境（首次含解释器下载）"
+        )
+        _pct(8, stage)
+        _create_venv(uv, venv, python_exe=bundled_python)
     _check_cancel()
 
     # ③ torch：N 卡且算力 ≥7.0 走 cu128（GPU 大版），否则 CPU 轮（省 4GB）。
@@ -733,14 +731,15 @@ def install(
     src_root = runtimes / "indextts-src"
     if not (src_root / "pyproject.toml").is_file():
         _pct(75, "获取 IndexTTS 源码")
-        _fetch_first(
-            _INDEXTTS_SOURCES, runtimes / "indextts-src.zip", _INDEXTTS_ZIP_SIZE, cancel,
-            expected_sha256=_INDEXTTS_ZIP_SHA256,
+        archive = runtime_assets.materialize_archive(
+            "indextts-src.zip", runtimes / "indextts-src.zip", _INDEXTTS_ZIP_SIZE,
+            _INDEXTTS_ZIP_SHA256, _INDEXTTS_SOURCES, cancel,
         )
         # 与 CosyVoice 同一条解包路：裸 extractall 不校验成员名，归档里一个 ../ 就写到
         # runtimes 外面；剥一层前缀的做法也顺手替掉 move + rmtree 的临时目录
-        _extract_zip_stripped(runtimes / "indextts-src.zip", src_root)
-        (runtimes / "indextts-src.zip").unlink(missing_ok=True)
+        _extract_zip_stripped(archive, src_root)
+        if archive == runtimes / "indextts-src.zip":
+            archive.unlink(missing_ok=True)
     # IndexTTS 上游 pyproject 用了 uv 专属 TOML 扩展写 optional-deps（PEP 517 解析
     # 直接拒），不走 pip——与 CosyVoice 同构：源码落位，运行时经 sys.path 引入
     #（engines/tts/workers/indextts_worker.py 自举）。
@@ -749,27 +748,30 @@ def install(
     cv_src = cosyvoice_src_dir(data_dir)
     if not (cv_src / "cosyvoice" / "cli" / "cosyvoice.py").is_file():
         _pct(84, "获取 CosyVoice 源码（固定 revision）")
-        _fetch_first(
-            _COSYVOICE_SOURCES, runtimes / "cosyvoice-src.zip", _COSYVOICE_ZIP_SIZE, cancel,
-            expected_sha256=_COSYVOICE_ZIP_SHA256,
+        archive = runtime_assets.materialize_archive(
+            "cosyvoice-src.zip", runtimes / "cosyvoice-src.zip", _COSYVOICE_ZIP_SIZE,
+            _COSYVOICE_ZIP_SHA256, _COSYVOICE_SOURCES, cancel,
         )
-        _extract_zip_stripped(runtimes / "cosyvoice-src.zip", cv_src)
-        (runtimes / "cosyvoice-src.zip").unlink(missing_ok=True)
+        _extract_zip_stripped(archive, cv_src)
+        if archive == runtimes / "cosyvoice-src.zip":
+            archive.unlink(missing_ok=True)
     _check_cancel()
 
     matcha = cv_src / "third_party" / "Matcha-TTS"
     if not (matcha / "matcha" / "__init__.py").is_file():
         _pct(87, "获取 Matcha-TTS 子模块")
-        _fetch_first(
-            _MATCHA_SOURCES, runtimes / "matcha.tar.gz", _MATCHA_TGZ_SIZE, cancel,
-            expected_sha256=_MATCHA_TGZ_SHA256,
+        archive = runtime_assets.materialize_archive(
+            "matcha.tar.gz", runtimes / "matcha.tar.gz", _MATCHA_TGZ_SIZE,
+            _MATCHA_TGZ_SHA256, _MATCHA_SOURCES, cancel,
         )
-        _extract_tar_stripped(runtimes / "matcha.tar.gz", matcha)
-        (runtimes / "matcha.tar.gz").unlink(missing_ok=True)
+        _extract_tar_stripped(archive, matcha)
+        if archive == runtimes / "matcha.tar.gz":
+            archive.unlink(missing_ok=True)
     _check_cancel()
 
-    # PyWorld 有意不装：推理链唯一 pyworld 引用在 dataset/processor.py（训练
-    # 数据处理），装它须编译 C 扩展、用户机无 MSVC——详见常量区注。
+    # 上游 processor.py 顶层导入训练专用 pyworld（Python 3.11 无 Windows 轮），
+    # 推理配置会间接导入该文件；补成可选导入，避免 CosyVoice 因训练依赖起不来。
+    cosyvoice_patch.patch_cosyvoice_training_imports(cv_src)
 
     # ⑥ 自检：四族各一遍（CosyVoice 走 worker --check，含 sys.path 引导）
     _pct(96, "自检（首次 import 较慢）")

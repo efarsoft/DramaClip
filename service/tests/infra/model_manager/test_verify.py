@@ -198,7 +198,7 @@ def test_engine_ready_is_true_only_for_engines_the_factory_can_build() -> None:
 
 
 def test_engine_ready_asr_follows_the_analysis_runtime_dispatch() -> None:
-    from dramaclip.engines.analysis.runtime import supported as asr_supported
+    from dramaclip.engines.analysis.runtime import wired as asr_wired
 
     assert registry.engine_ready(_spec("faster-whisper-base")) is True
     assert registry.engine_ready(_spec("sensevoice-small")) is True
@@ -210,7 +210,18 @@ def test_engine_ready_asr_follows_the_analysis_runtime_dispatch() -> None:
         for s in builtin_specs()
         if s.kind == "asr" and registry.engine_ready(s) and s.engine != "fun_asr_nano"
     }
-    assert wired == set(asr_supported())
+    assert wired == set(asr_wired())
+
+
+def test_engine_ready_is_code_wiring_not_runtime_dependency(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """运行时缺 funasr 只影响「现在能不能跑」，不能把代码已接入的引擎改称储备资产。"""
+    from dramaclip.engines.analysis import runtime
+
+    monkeypatch.setattr(runtime, "supported", lambda: frozenset({"faster_whisper"}))
+    assert registry.engine_ready(_spec("paraformer-large")) is True
+    assert registry.engine_ready(_spec("sensevoice-small")) is True
 
 
 def test_dead_firedred_branch_is_gone_from_the_runtime() -> None:
@@ -257,6 +268,24 @@ def test_degraded_main_snapshot_without_metadata_warns_but_stays_usable(tmp_path
     assert revision["status"] == "warn"
     assert "无从" in revision["detail"]
     assert report["ok"] is True, report
+
+
+def test_modelscope_main_snapshot_is_expected_not_a_repair_warning(tmp_path: Path) -> None:
+    """ModelScope 镜像固定落 snapshots/main 且没有 trees：这是源形态，不是待修项。"""
+    spec = _spec("faster-whisper-large-v3")
+    base = tmp_path / "models" / spec.placement
+    cache = base / "models--pengzhendong--faster-whisper-large-v3"
+    snapshot = cache / "snapshots" / "main"
+    snapshot.mkdir(parents=True)
+    for name in _LARGE_V3_FILES:
+        (snapshot / name).write_bytes(b"x" * 16)
+
+    report = registry.verify(tmp_path / "models", spec)
+    checks = {check["name"]: check for check in report["checks"]}
+    assert report["ok"] is True, report
+    assert checks["快照提交号"]["status"] == "skip"
+    assert checks["下载清单"]["status"] == "skip"
+    assert not any(check["status"] == "warn" for check in report["checks"])
 
 
 def test_main_snapshot_with_trees_manifest_is_a_contradiction(tmp_path: Path) -> None:

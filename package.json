@@ -22,7 +22,7 @@
     "test:coverage": "node scripts/verify_coverage.mjs",
     "metrics:summary": "service\\.venv\\Scripts\\python.exe scripts\\metrics_summary.py",
     "nightly:windows": "powershell -ExecutionPolicy Bypass -File scripts/run_nightly_windows.ps1",
-    "dist:service": ".venv\\Scripts\\python.exe scripts/build-service.py",
+    "dist:service": ".venv\\Scripts\\python.exe scripts/prepare-runtime-base.py && .venv\\Scripts\\python.exe scripts/build-service.py",
     "dist": "npm run dist:service && npm run dist --workspace @dramaclip/desktop"
   },
   "engines": {

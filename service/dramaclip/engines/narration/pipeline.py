@@ -12,6 +12,7 @@ from typing import Any
 
 from dramaclip.engines.analysis.models import AsrSegment
 from dramaclip.engines.narration import (
+    mode_meta,
     modes,
     modes_p2,
     modes_p3,
@@ -57,20 +58,11 @@ from dramaclip.engines.tts import base as tts_base
 from dramaclip.engines.tts import emotion
 from dramaclip.infra import compute_budget
 
-MODE_LABELS = {
-    # 命名口径（2026-12-07 两轮裁决）：模式名保持业主用惯的旧名——他明确说过
-    # 新名「我还是比较喜欢以前的名称」，改名只保留在 `desc` 一层（副标题写价值）。
-    # mode id 与 label 都不动，前端 modeMeta 的 label 必须与此表逐字一致。
-    "raw_clip": "纯原片剪辑",
-    "intro_narration": "片头解说",
-    "cross_narration": "交叉解说",
-    "ultra_short_hook": "超短悬念版",
-    "dialogue_narration": "剧情解说",
-    "full_narration": "全片解说",
-    "dual_host_chat": "双人对谈",
-    "inner_monologue": "内心独白",
-    "long_story": "长剧情",
-}
+# 标签默认值单源在 mode_meta（A 批模式配置化起）：用户改过名后，进 prompt 与
+# 日志的名字跟合并视图走（mode_meta.merged_cards），这里的 DEFAULT_LABELS 只是
+# 无覆盖时的默认。命名口径（2026-12-07 两轮裁决：模式名沿用业主用惯的旧名）
+# 也随默认表移居 mode_meta。
+MODE_LABELS = mode_meta.DEFAULT_LABELS
 
 #: 已下线模式登记表：下线的模式从标签表与白名单里**删干净**，只在这里留名，
 # 供 AI 模式推荐净化历史缓存（老项目的推荐缓存/方案行里可能还带着）。
@@ -131,25 +123,29 @@ def build_plan(
     if mode == "raw_clip":
         return _finish(modes.build_raw_clip(scenes, highlights, strategy, material))
     if mode == "intro_narration":
-        return _finish(modes.build_intro(scenes, strategy, material))
+        return _finish(modes.build_intro(scenes, strategy, material, settings=settings))
     if mode == "cross_narration":
-        return _finish(modes_w5.build_cross(scenes, strategy, material, source_durations))
+        return _finish(
+            modes_w5.build_cross(scenes, strategy, material, source_durations, settings)
+        )
     if mode == "ultra_short_hook":
         return _finish(
-            modes_w5.build_ultra_short(scenes, strategy, material, source_durations)
+            modes_w5.build_ultra_short(scenes, strategy, material, source_durations, settings)
         )
     if mode == "dialogue_narration":
         raise ValueError(
             "剧情解说为剧本驱动，不经规则编排（走 script_driver.script_dialogue_plan）"
         )
     if mode == "full_narration":
-        return _finish(modes_w8.build_full(scenes, strategy, spine, source_durations))
+        return _finish(
+            modes_w8.build_full(scenes, strategy, spine, source_durations, settings)
+        )
     if mode == "dual_host_chat":
-        return _finish(modes_p2.build_dual_host(scenes, strategy, material))
+        return _finish(modes_p2.build_dual_host(scenes, strategy, material, settings))
     if mode == "inner_monologue":
-        return _finish(modes_p2.build_monologue(scenes, strategy, material))
+        return _finish(modes_p2.build_monologue(scenes, strategy, material, settings))
     if mode == "long_story":
-        return _finish(modes_p3.build_long_story(scenes, strategy, material))
+        return _finish(modes_p3.build_long_story(scenes, strategy, material, settings=settings))
     raise ValueError(f"模式暂未支持: {mode}（{MODE_LABELS.get(mode, mode)} 将随后续阶段启用）")
 
 

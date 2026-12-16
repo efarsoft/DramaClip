@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -54,8 +53,19 @@ def _label(segment: TimelineSegment) -> str:
     return match_emotion(segment.subtitle_text or "", segment.emotion_label)
 
 
+def _index(value: object) -> int:
+    """span 的下标位（span 是异构列表 [情绪, 首段, 末段]）：收窄成 int，值不动。
+
+    下标都是本模块 `enumerate` 写进去的整数；这里只为让类型收窄成立，真收到
+    非整数说明 span 被写坏，直接报出来（不悄悄截断成另一个下标）。
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raise TypeError(f"cue 段下标必须是整数，收到 {type(value).__name__}")
+
+
 def _duration(span: list[object], timeline: Sequence[TimelineSegment]) -> float:
-    first, last = int(span[1]), int(span[2])  # type: ignore[arg-type]
+    first, last = _index(span[1]), _index(span[2])
     return max(timeline[last].end - timeline[first].start, 0.0)
 
 
@@ -63,9 +73,9 @@ def _limit_emotions(
     labels: list[str], timeline: Sequence[TimelineSegment], max_emotions: int
 ) -> list[str]:
     """情绪超过上限时，按总时长保留前 N，其余并到 bpm 最接近的保留档。"""
-    weights: Counter[str] = Counter()
+    weights: dict[str, float] = {}
     for label, segment in zip(labels, timeline, strict=True):
-        weights[label] += max(segment.end - segment.start, 0.0)
+        weights[label] = weights.get(label, 0.0) + max(segment.end - segment.start, 0.0)
     if len(weights) <= max_emotions:
         return labels
     ranked = sorted(
@@ -123,7 +133,7 @@ def build_cues(
 
     cues: list[BedCue] = []
     for span in merged:
-        first, last = int(span[1]), int(span[2])  # type: ignore[arg-type]
+        first, last = _index(span[1]), _index(span[2])
         start = timeline[first].start
         end = timeline[last].end
         if cues and cues[-1].emotion == span[0]:

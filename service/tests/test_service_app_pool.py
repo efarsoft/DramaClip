@@ -122,6 +122,13 @@ WRITE_OR_HEAVY = frozenset(
         "tts.auto_voice",
         "prompts.save",
         "prompts.reset",
+        # 模式卡覆盖（0.2.9 A 批）：写 settings + 回填运行时快照，与 prompts.save 同族。
+        "modes.meta.update",
+        "modes.meta.reset",
+        # 变体的建/改/归档（0.2.9 C 批）：同一族写法。
+        "modes.variant.create",
+        "modes.variant.update",
+        "modes.variant.archive",
         "tools.extract_start",
         "tools.get_result",
         "tools.asr_start",
@@ -139,7 +146,8 @@ def _protocol_names() -> set[str]:
         pytest.skip("协议文件不在（非仓库运行）")
     text = protocol.read_text(encoding="utf-8")
     block = text.split("export const METHOD_NAMES = [", 1)[1].split("] as const;", 1)[0]
-    return set(re.findall(r"'([a-z_]+\.[a-z_0-9]+)'", block))
+    # 方法名允许多段（modes.meta.list 起有三段命名空间.子域.方法），逐段收全
+    return set(re.findall(r"'([a-z_]+(?:\.[a-z_0-9]+)+)'", block))
 
 
 def test_job_and_status_queries_are_light() -> None:

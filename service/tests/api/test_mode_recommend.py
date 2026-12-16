@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from dramaclip.api import narration as narration_api
-from dramaclip.engines.narration import mode_recommend
+from dramaclip.engines.narration import mode_meta, mode_recommend, mode_variants
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -268,12 +268,111 @@ def test_cached_recommendation_with_retired_mode_is_purified_and_rewritten(
     assert "highlight_cut" not in modes
     assert modes[0] == "raw_clip" and modes[1] == "dialogue_narration"
     assert len(modes) == 3, "净化后补足三个"
-    assert "已剔除退役模式" in result["modes"][2]["reason"]
+    assert "已剔除不可用模式" in result["modes"][2]["reason"]
     rewritten = projects_repo.get_settings(memory_db, project_id)["mode_recommendation"]
     assert "highlight_cut" not in [m["mode"] for m in rewritten["modes"]], "净化结果要落回缓存"
     assert len(fake_llm.instances) == 0, "读缓存净化不该惊动 LLM"
     again = _recommend(memory_db, project_id, _LLM_SETTINGS, refresh=False)
     assert again == result, "净化后的缓存照常命中"
+
+
+def test_hidden_builtin_is_off_menu_and_old_cache_is_purified(
+    memory_db: sqlite3.Connection, tmp_path: Path, fake_llm: type[_FakeLlm]
+) -> None:
+    """软下架不是只藏网格：AI 菜单、LLM 结果、fallback、旧缓存都不能再把它捞回来。"""
+    project_id = _project_with_analysis(memory_db, tmp_path)
+    settings = {
+        **_LLM_SETTINGS,
+        mode_meta.SETTINGS_KEY: json.dumps({"raw_clip": {"hidden": True}}),
+    }
+    fake_llm.reply = {
+        "modes": [
+            {"mode": "raw_clip", "reason": "不该出现"},
+            {"mode": "dialogue_narration", "reason": "叙事"},
+            {"mode": "cross_narration", "reason": "交替"},
+        ]
+    }
+    result = _recommend(memory_db, project_id, settings, refresh=False)
+    assert "raw_clip" not in [m["mode"] for m in result["modes"]]
+    assert "纯原片剪辑" not in fake_llm.instances[0].last_system
+
+    projects_repo.update_settings(
+        memory_db,
+        project_id,
+        {
+            "mode_recommendation": {
+                "modes": [
+                    {"mode": "raw_clip", "reason": "旧缓存"},
+                    {"mode": "dialogue_narration", "reason": "叙事"},
+                    {"mode": "cross_narration", "reason": "交替"},
+                ],
+                "genre": "逆袭爽剧",
+                "at": 1,
+            }
+        },
+    )
+    fake_llm.instances.clear()
+    cached = _recommend(memory_db, project_id, settings, refresh=False)
+    assert "raw_clip" not in [m["mode"] for m in cached["modes"]]
+    assert "已剔除不可用模式" in " ".join(m["reason"] for m in cached["modes"])
+    assert fake_llm.instances == [], "读缓存净化不该惊动 LLM"
+
+
+def test_active_variant_enters_the_menu_and_can_be_recommended(
+    memory_db: sqlite3.Connection, tmp_path: Path, fake_llm: type[_FakeLlm]
+) -> None:
+    """变体与内置卡同权：LLM 菜单能看到它，也能直接返回变体 id。"""
+    project_id = _project_with_analysis(memory_db, tmp_path)
+    table, variant = mode_variants.create(
+        {},
+        base="intro_narration",
+        label="片头·悬念加强版",
+        briefs={"brief.intro_hook": "第一句必须是悬念问句"},
+    )
+    settings = {**_LLM_SETTINGS, mode_variants.SETTINGS_KEY: mode_variants.dump(table)}
+    fake_llm.reply = {
+        "modes": [
+            {"mode": variant.id, "reason": "钩子更狠"},
+            {"mode": "dialogue_narration", "reason": "叙事"},
+            {"mode": "cross_narration", "reason": "交替"},
+        ]
+    }
+    result = _recommend(memory_db, project_id, settings, refresh=False)
+    assert variant.id in [m["mode"] for m in result["modes"]]
+    assert "片头·悬念加强版" in fake_llm.instances[0].last_system
+
+
+def test_archived_or_hidden_base_variant_never_enters_recommendation(
+    memory_db: sqlite3.Connection, tmp_path: Path, fake_llm: type[_FakeLlm]
+) -> None:
+    """归档变体不可推荐；基础模式被隐藏时，它的变体也一并不可推荐。"""
+    project_id = _project_with_analysis(memory_db, tmp_path)
+    table, variant = mode_variants.create(
+        {},
+        base="intro_narration",
+        label="片头·悬念加强版",
+        briefs={"brief.intro_hook": "第一句必须是悬念问句"},
+    )
+    archived = mode_variants.set_archived(table, variant.id, True)
+    cases = (
+        {mode_variants.SETTINGS_KEY: mode_variants.dump(archived)},
+        {
+            mode_variants.SETTINGS_KEY: mode_variants.dump(table),
+            mode_meta.SETTINGS_KEY: json.dumps({"intro_narration": {"hidden": True}}),
+        },
+    )
+    for extra in cases:
+        fake_llm.instances.clear()
+        fake_llm.reply = {
+            "modes": [
+                {"mode": variant.id, "reason": "不该出现"},
+                {"mode": "dialogue_narration", "reason": "叙事"},
+                {"mode": "cross_narration", "reason": "交替"},
+            ]
+        }
+        result = _recommend(memory_db, project_id, {**_LLM_SETTINGS, **extra}, refresh=True)
+        assert variant.id not in [m["mode"] for m in result["modes"]]
+        assert "片头·悬念加强版" not in fake_llm.instances[0].last_system
 
 
 def test_rpc_rejects_missing_project(memory_db: sqlite3.Connection, tmp_path: Path) -> None:

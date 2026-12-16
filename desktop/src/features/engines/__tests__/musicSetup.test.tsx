@@ -151,34 +151,31 @@ describe('配乐页的就位清单', () => {
     mocks.download.mockClear();
   });
 
-  it('缺 2 件模型 + 运行环境时，说清缺什么、缺多少，并按顺序提交', async () => {
+  it('缺运行环境时只给统一落点，模型下载仍可独立提交', async () => {
     mocks.runtimeInstalled.value = false;
     render(<MusicTab domain={domainWith([...REQUIRED_THREE, OPTIONAL_LM])} />, { wrapper });
 
     await waitFor(() => {
       expect(screen.getByText(/本地 BGM 还差 3 项，补齐即可生成/)).toBeTruthy();
     });
-    // 必需/可可选分开列，可选件不进按钮
     expect(screen.getByText('必需（3 件）')).toBeTruthy();
     expect(screen.getByText('可选增强')).toBeTruthy();
     expect(screen.getByText(/② 必需模型：1\/3 件已装/)).toBeTruthy();
     expect(screen.getByText(/③ 可选增强：0\/1 件（不装也能生成）/)).toBeTruthy();
-    // 体积只算缺的两件（4.8GB + 1.2GB）
     expect(screen.getByText(/约 6\.0GB/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: '去运行环境处理' })).toBeTruthy();
 
-    fireEvent.click(screen.getByText('安装环境并下载缺的模型'));
+    fireEvent.click(screen.getByText('下载缺的模型'));
 
-    await waitFor(() => {
-      expect(mocks.install).toHaveBeenCalledTimes(1);
-    });
     await waitFor(() => {
       expect(mocks.download).toHaveBeenCalledTimes(2);
     });
+    expect(mocks.install).not.toHaveBeenCalled();
     expect(mocks.download.mock.calls.map((call) => call[0])).toEqual([
       'acestep-v15',
       'acestep-text-encoder',
     ]);
-    expect(await screen.findByText(/已提交 3 个安装任务/)).toBeTruthy();
+    expect(await screen.findByText(/已提交 2 个安装任务/)).toBeTruthy();
   });
 
   it('运行环境就绪时只报模型缺项，按钮只说下载', async () => {

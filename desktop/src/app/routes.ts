@@ -1,9 +1,10 @@
 /** 路由清单：与 navItems.ts 一起构成信息架构的两份数据真相源。 */
 
-export const TOP_LEVEL_ROUTES = ['/', '/dramas', '/works', '/tools', '/engines', '/settings', '/about'] as const;
+export const TOP_LEVEL_ROUTES = ['/', '/dramas', '/works', '/tools', '/assets', '/copy', '/engines', '/settings', '/about'] as const;
 
 export const DETAIL_ROUTES = [
   '/drama/:projectId',
+  '/assets/:tab',
   '/engines/:tab',
   '/works/:exportId',
 ] as const;
@@ -11,6 +12,9 @@ export const DETAIL_ROUTES = [
 export const LEGACY_REDIRECTS: Readonly<Record<string, string>> = {
   '/models': '/engines',
   '/projects': '/dramas',
+  '/engines/copy': '/copy',
+  '/engines/llm': '/copy',
+  '/engines/prompts': '/copy',
 };
 
 export const LEGACY_PARAM_REDIRECTS: readonly { from: string; to: string }[] = [

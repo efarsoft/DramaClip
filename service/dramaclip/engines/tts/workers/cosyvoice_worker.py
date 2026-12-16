@@ -106,6 +106,7 @@ def _probe_device(requested: str) -> tuple[str, str]:
 def _check() -> int:
     """--check 模式：只验证依赖可 import（桥的 runtime_ready 探针），不加载模型。"""
     _bootstrap_sys_path()
+    import cosyvoice.dataset.processor  # noqa: F401, PLC0415 - 训练依赖也必须可导入
     import matcha.utils  # noqa: F401, PLC0415
     import torch  # noqa: F401, PLC0415
     import transformers  # noqa: F401, PLC0415

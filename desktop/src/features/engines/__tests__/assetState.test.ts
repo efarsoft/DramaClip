@@ -82,6 +82,12 @@ describe('assetState', () => {
     expect(stateLabel('untested')).toBe('待自检');
   });
 
+  it('没有能力层自检的引擎 → unsupported，不冒充失败也不要求自检', () => {
+    const nano = model({ engine: 'fun_asr_nano', selftest_supported: false });
+    expect(assetState(nano, report(), { ok: false, unsupported: true })).toBe('unsupported');
+    expect(stateLabel('unsupported')).toBe('不支持自检');
+  });
+
   it('已装但体检不通过 → incomplete（自检救不了文件层的 fail）', () => {
     const broken = report({
       ok: false,

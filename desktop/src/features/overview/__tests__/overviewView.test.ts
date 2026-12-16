@@ -50,6 +50,7 @@ function overview(extra: Partial<ProjectOverview> = {}): ProjectOverview {
       created_at: 0,
       episode_count: 10,
       analyzed_count: 6,
+      settings: {},
     },
     analyzed_numbers: [1, 2, 3, 4, 5, 6],
     pending_episodes: [7, 8, 9, 10],

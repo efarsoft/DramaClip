@@ -53,7 +53,7 @@ export function DramaShell({
       intake: 'drama-section-intake',
       analysis: 'drama-section-analysis',
     };
-    document.getElementById(anchors[focus])?.scrollIntoView({ block: 'start' });
+    document.getElementById(anchors[focus] ?? focus)?.scrollIntoView({ block: 'start' });
   }, [focus]);
 
   // 滚动监听 → current（§3.2-1：current 由实际滚动子区块决定，不由路由后缀）。

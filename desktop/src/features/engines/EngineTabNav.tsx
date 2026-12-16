@@ -1,12 +1,11 @@
 /** 引擎中心左侧 tab 导航：与素材列表行同构（当前查看 = 左 3px 竖条 + 主色，不铺底，DSS §3.2）。 */
 import {
-  ApiOutlined,
   AudioOutlined,
   CustomerServiceOutlined,
   DashboardOutlined,
   EyeOutlined,
   PlayCircleOutlined,
-  ProfileOutlined,
+  ToolOutlined,
 } from '@ant-design/icons';
 import type { ReactElement } from 'react';
 import { mixins } from '../../styles/mixins';
@@ -15,32 +14,29 @@ import type { EngineTabKey } from './EnginesPage';
 
 const TAB_ICONS: Record<EngineTabKey, typeof DashboardOutlined> = {
   overview: DashboardOutlined,
+  runtime: ToolOutlined,
   asr: AudioOutlined,
   tts: CustomerServiceOutlined,
-  llm: ApiOutlined,
   vision: EyeOutlined,
   music: PlayCircleOutlined,
-  prompts: ProfileOutlined,
 };
 
 const TAB_LABELS: Record<EngineTabKey, string> = {
   overview: '总览',
+  runtime: '运行环境',
   asr: '语音识别 ASR',
   tts: '配音 TTS',
-  llm: '文案 LLM',
   vision: '画面理解 VL',
   music: '配乐 BGM',
-  prompts: '提示词',
 };
 
 const TAB_ORDER: readonly EngineTabKey[] = [
   'overview',
+  'runtime',
   'asr',
   'tts',
-  'llm',
   'vision',
   'music',
-  'prompts',
 ];
 
 export function EngineTabNav({

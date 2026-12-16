@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { AppLayout } from '../components/layout/AppLayout';
+import { useModeMetaStore } from '../components/modeMeta';
 import { StorageHintGate } from './StorageHintGate';
 import { JobsFeed } from '../features/jobs/JobsFeed';
 import { onServiceEvent, systemApi } from '../services/client';
@@ -21,6 +22,11 @@ export function App() {
   useEffect(() => subscribeNotifyLog(), []);
   useEffect(() => subscribeLiveJobs(), []);
   useEffect(() => subscribeModelDownloadProgress(), []);
+  // 模式卡合并视图（0.2.9 A 批）：启动拉一次；改名/显隐在管理弹窗保存后局部刷新。
+  // 拉取失败静默守静态默认表（modeMeta.refresh 内已兜底），九张卡不因一次 RPC 失败消失。
+  useEffect(() => {
+    void useModeMetaStore.getState().refresh();
+  }, []);
 
   // 刷新后补发事件可能早于订阅，主动校准一次服务状态
   useEffect(() => {

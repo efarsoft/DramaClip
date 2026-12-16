@@ -206,6 +206,19 @@ def test_no_retry_client_reports_rate_limit_without_waiting(
     assert sleeps == [], "没重试却报「重试耗尽」是说谎：文案与行为必须一致"
 
 
+def test_context_length_http_400_has_its_own_class() -> None:
+    body = io.BytesIO(
+        b'{"error":{"message":"the prompt is longer than the context length '
+        b'currently available to the model"}}'
+    )
+    exc = urllib.error.HTTPError(
+        "https://x/v1/chat/completions", 400, "Bad Request", {}, body
+    )
+    classified = llm_client._classify_http_error(exc)
+    assert isinstance(classified, llm_client.LlmContextOverflow)
+    assert "上下文超限" in str(classified)
+
+
 def _governor_blocked(calls: list[int], body: bytes = b"") -> Any:
     payload = body or (
         b'{"error":{"message":"Authentication Fails (governor)","code":"authentication_error"}}'
