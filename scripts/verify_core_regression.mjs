@@ -109,6 +109,7 @@ function runService() {
       'tests/infra/storage/test_startup_recovery.py',
       'tests/infra/storage/test_db.py',
       'tests/infra/test_line_budget.py',
+      'tests/infra/test_comments.py',
       'tests/infra/test_secrets.py',
       'tests/infra/test_redaction.py',
       // 出片链路的网络基座：代理回退/直连重试/HTTPS 守卫都在这里，
