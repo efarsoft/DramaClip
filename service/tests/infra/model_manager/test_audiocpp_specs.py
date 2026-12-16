@@ -1,0 +1,104 @@
+"""audio.cpp GGUF 模型包登记：双源、白名单、落盘布局与体检/发现口径一致。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from dramaclip.engines.tts import audiocpp_runtime
+from dramaclip.engines.tts.factory import model_dir
+from dramaclip.infra.model_manager import downloader, registry
+from dramaclip.infra.model_manager.registry import ModelSpec, builtin_specs
+
+_EXPECTED = {
+    "audiocpp-indextts2": ("index_tts2", "IndexTTS2.5-GGUF/index-tts2_5-f16.gguf"),
+    "audiocpp-qwen3-tts": (
+        "qwen3_tts",
+        "Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-bf16.gguf",
+    ),
+    "audiocpp-kokoro": ("kokoro_tts", "Kokoro-82M-GGUF/kokoro-82m-bf16.gguf"),
+}
+
+
+def _spec(model_id: str) -> ModelSpec:
+    found = [s for s in builtin_specs() if s.model_id == model_id]
+    assert len(found) == 1, f"{model_id} 应恰好在册一条"
+    return found[0]
+
+
+def test_three_families_registered_under_audiocpp() -> None:
+    specs = [s for s in builtin_specs() if s.engine == "audiocpp"]
+    assert {s.model_id for s in specs} == set(_EXPECTED)
+    assert all(s.kind == "tts" and not s.required for s in specs)
+    for model_id, (family, rel) in _EXPECTED.items():
+        spec = _spec(model_id)
+        assert spec.placement == f"tts/audiocpp/{family}"
+        assert spec.download_files == (rel,)
+        assert spec.required_files == (rel,)
+
+
+def test_dual_source_modelscope_first() -> None:
+    for model_id in _EXPECTED:
+        spec = _spec(model_id)
+        assert spec.sources() == [
+            ("modelscope", "audio-cpp/audio.cpp-gguf"),
+            ("hf_mirror", "audio-cpp/audio.cpp-gguf"),
+            ("huggingface", "audio-cpp/audio.cpp-gguf"),
+        ], model_id
+
+
+def test_allowlist_only_keeps_registered_gguf() -> None:
+    spec = _spec("audiocpp-indextts2")
+    rel = spec.download_files[0]
+    files = [
+        (rel, 4547359840, "0" * 64, ""),
+        ("IndexTTS2.5-GGUF/index-tts2_5-q8_0.gguf", 3502960096, "1" * 64, ""),
+        ("Kokoro-82M-GGUF/kokoro-82m-bf16.gguf", 211956384, "2" * 64, ""),
+    ]
+    picked = downloader._apply_download_allowlist(spec, files)
+    assert [item[0] for item in picked] == [rel]
+    with_missing = [item for item in files if item[0] != rel]
+    try:
+        downloader._apply_download_allowlist(spec, with_missing)
+    except RuntimeError as exc:
+        assert rel in str(exc)
+    else:
+        raise AssertionError("白名单文件不在仓库里时必须当场失败")
+
+
+def test_landing_layout_matches_engine_discovery(tmp_path: Path) -> None:
+    models = tmp_path / "models"
+    for model_id, (family, rel) in _EXPECTED.items():
+        spec = _spec(model_id)
+        dest = downloader._dest(models, spec, rel, "main")
+        assert dest == models / spec.placement / rel
+        assert dest.is_relative_to(models / "tts" / "audiocpp" / family)
+        dest.parent.mkdir(parents=True)
+        dest.write_bytes(b"GGUF")
+        discovered = audiocpp_runtime.discover_models(model_dir(models, "audiocpp"))
+        assert discovered[family] == dest
+
+
+def test_detect_status_and_verify_on_landed_file(tmp_path: Path) -> None:
+    models = tmp_path / "models"
+    for model_id, (_family, rel) in _EXPECTED.items():
+        spec = _spec(model_id)
+        assert registry.detect_status(models, spec)["status"] == "not_installed"
+        dest = downloader._dest(models, spec, rel, "main")
+        dest.parent.mkdir(parents=True)
+        dest.write_bytes(b"GGUF")
+        assert registry.detect_status(models, spec)["status"] == "installed"
+        assert registry.missing_requirements(models / spec.placement, spec.required_files) == []
+        report = registry.verify(models, spec)
+        assert report["ok"] is True, (model_id, report)
+
+
+def test_engine_requirement_holds_for_flat_and_repo_subdir(tmp_path: Path) -> None:
+    required = registry.requirements("audiocpp")
+    assert required == ("*/*.gguf",)
+    root = tmp_path / "index_tts2"
+    root.mkdir()
+    assert registry.missing_requirements(root, required) == ["*/*.gguf"]
+    nested = root / "IndexTTS2.5-GGUF"
+    nested.mkdir()
+    (nested / "index-tts2_5-f16.gguf").write_bytes(b"GGUF")
+    assert registry.missing_requirements(root, required) == []
