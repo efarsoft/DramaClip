@@ -33,6 +33,8 @@
 | ACE-Step v1.5 DiT / VAE / LM | MIT | approved | [ModelScope](https://modelscope.cn/models/ACE-Step/acestep-v15-sft) |
 | ACE-Step 文本编码器（Qwen3-Embedding-0.6B） | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/qwen/Qwen3-Embedding-0.6B) |
 | IndexTTS-2.5 | bilibili-model-license | restricted | [HF 模型卡](https://huggingface.co/IndexTeam/IndexTTS-2.5)、[上游 LICENSE](https://github.com/index-tts/index-tts) |
+| audio.cpp GGUF：IndexTTS-2.5 F16 | bilibili-model-license | restricted | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) 转换件，随上游权重许可，与 IndexTTS-2.5 同裁决 |
+| audio.cpp GGUF：Qwen3-TTS 1.7B Base / Kokoro 82M / CosyVoice3 | Apache-2.0 | approved | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) README 逐族标注原模型许可 |
 | demucs / HTDemucs | 代码 MIT；权重研究条款 | restricted | [demucs 仓库](https://github.com/facebookresearch/demucs)、[MUSDB18](https://sigsep.github.io/datasets/musdb.html) |
 | UVR_MDXNET_KARA_2.onnx | MIT + 署名 | approved | [UVR 官方 LICENSE 说明](https://github.com/Anjok07/ultimatevocalremovergui#license) |
 
@@ -45,6 +47,7 @@
 | Matcha-TTS | MIT | approved | CosyVoice 内嵌子模块 |
 | ACE-Step 源码 | MIT | approved | 权重许可见对应模型条目 |
 | PyWorld | MIT | approved | CosyVoice 内嵌子模块；当前推理链不安装 |
+| audio.cpp 运行时 | Apache-2.0 | approved | 官方 Windows 预编译包与源码同许可；权重按各自上游许可 |
 
 ## 5. 受限模型裁决与重估触发
 
@@ -65,3 +68,4 @@
 - 2026-11-13：首核 IndexTTS-2.5 与 demucs，业主按当时非商用定位裁决。
 - 2026-12-05：全量复核现役本地模型与运行时资产，建立 JSON 机器台账与发布门；修正根许可缺失的过时说明。
 - 2026-12-07：补登记 Fun-ASR-Nano-GGUF 精修模型，上游 Fun-ASR 按 Apache-2.0 分发。
+- 2026-12-16：补登记 audio.cpp 运行时（Apache-2.0）与四款 GGUF 模型包（IndexTTS-2.5 受限、Qwen3-TTS / Kokoro / CosyVoice3 为 Apache-2.0）；旧 PyTorch 配音模型仍按原结论在册，退役时同步移出台账。

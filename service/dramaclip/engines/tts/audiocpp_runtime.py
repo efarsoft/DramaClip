@@ -16,7 +16,7 @@ from dramaclip.infra import compute, process_guard
 from dramaclip.infra.model_manager import audio_assets
 
 #: 目录名即 audio.cpp 家族名；每族一个子目录，放本链路要用的 GGUF
-FAMILIES: tuple[str, ...] = ("index_tts2", "qwen3_tts", "kokoro_tts")
+FAMILIES: tuple[str, ...] = ("index_tts2", "qwen3_tts", "kokoro_tts", "cosyvoice3")
 _HEALTH_TIMEOUT_S = 60.0
 _STOP_GRACE_S = 10.0
 

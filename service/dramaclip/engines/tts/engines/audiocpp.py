@@ -11,7 +11,7 @@ from dramaclip.infra import compute
 from dramaclip.infra.model_manager import audio_assets
 from dramaclip.infra.paths import resolve_data_dir
 
-_CLONE_FAMILIES: tuple[str, ...] = ("index_tts2", "qwen3_tts")
+_CLONE_FAMILIES: tuple[str, ...] = ("index_tts2", "qwen3_tts", "cosyvoice3")
 _SYNTHESIS_TIMEOUT_S = 600.0
 _COMPONENT = "tts.audiocpp"
 
@@ -40,7 +40,8 @@ class AudiocppEngine:
             return False, "audio.cpp 运行时未安装（缺 audiocpp_server.exe）"
         if not self._models:
             return False, (
-                f"缺模型：{self._model_dir} 下没有 index_tts2 / qwen3_tts / kokoro_tts 的 GGUF"
+                f"缺模型：{self._model_dir} 下没有 "
+                f"{' / '.join(audiocpp_runtime.FAMILIES)} 的 GGUF"
             )
         try:
             audiocpp_runtime.backend_for(data, self._device)
@@ -71,7 +72,9 @@ class AudiocppEngine:
             for family in _CLONE_FAMILIES:
                 if family in self._models:
                     return family
-            raise ValueError("audio.cpp 没有可克隆的模型（需 index_tts2 或 qwen3_tts 的 GGUF）")
+            raise ValueError(
+                f"audio.cpp 没有可克隆的模型（需 {' / '.join(_CLONE_FAMILIES)} 的 GGUF）"
+            )
         if "kokoro_tts" in self._models:
             return "kokoro_tts"
         raise ValueError(

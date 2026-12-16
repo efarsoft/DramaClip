@@ -252,6 +252,33 @@ def test_engine_kokoro_voice_payload_and_factory_wiring(tmp_path: Path, fake_ser
         clone_only.synthesize("你好。", "zf_001", out)
 
 
+def test_engine_routes_clone_to_cosyvoice3_when_only_family(
+    tmp_path: Path, fake_server: Any
+) -> None:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir, "cpu")
+    models_dir = data_dir / "models"
+    _write_model(models_dir, "cosyvoice3")
+    ref = tmp_path / "seed.wav"
+    ref.write_bytes(b"RIFF")
+
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"), device="cpu", data_dir=data_dir
+    )
+    caps = engine.capabilities()
+    assert caps.available is True and caps.supports_cloning is True
+    assert caps.supports_emotion is False
+
+    out = tmp_path / "out.wav"
+    engine.synthesize("你好。", str(ref), out)
+    payload = fake_server.instances[-1].payloads[-1]
+    assert payload == {
+        "model": "cosyvoice3",
+        "input": "你好。",
+        "voice_ref": str(ref.resolve()),
+    }
+
+
 def test_engine_reports_empty_audio(tmp_path: Path, fake_server: Any) -> None:
     data_dir = tmp_path / "data"
     _install_runtime(data_dir, "cpu")

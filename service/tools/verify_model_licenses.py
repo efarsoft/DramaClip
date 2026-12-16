@@ -25,6 +25,7 @@ RUNTIME_ASSETS = {
     "cosyvoice-src",
     "matcha-tts",
     "acestep-src",
+    "audiocpp-src",
     "demucs-htdemucs",
     "uvr-mdxnet-kara-2",
 }

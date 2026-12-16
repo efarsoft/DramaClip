@@ -16,6 +16,7 @@ _EXPECTED = {
         "Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-bf16.gguf",
     ),
     "audiocpp-kokoro": ("kokoro_tts", "Kokoro-82M-GGUF/kokoro-82m-bf16.gguf"),
+    "audiocpp-cosyvoice3": ("cosyvoice3", "CosyVoice3-GGUF/cosyvoice3-f32.gguf"),
 }
 
 

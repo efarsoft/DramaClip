@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-05",
+  "updated": "2026-12-16",
   "root_project_license": "MIT",
   "models": {
     "faster-whisper-base": {
@@ -81,6 +81,74 @@
         "上游许可变更"
       ],
       "notes": "自定义许可含下游约束、署名/许可保留、衍生说明与高风险场景限制；商业化前必须重估或取得书面授权。"
+    },
+    "audiocpp-indextts2": {
+      "asset_type": "model",
+      "license": "bilibili-model-license",
+      "status": "restricted",
+      "commercial": "conditional",
+      "release_allowed": true,
+      "checked_on": "2026-12-16",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "https://huggingface.co/IndexTeam/IndexTTS-2.5"
+      ],
+      "decision": "与 indextts2 同裁决：业主 2026-11-13 按免费开源、非商用定位使用并保留许可文本。",
+      "reevaluate_triggers": [
+        "产品商业化（收费、商用分发、代运营服务）",
+        "达到上游许可的单独商业授权门槛",
+        "上游许可变更"
+      ],
+      "notes": "GGUF 转换件（IndexTTS2.5-GGUF/index-tts2_5-f16.gguf）随上游 IndexTTS-2.5 权重许可；audio.cpp 引擎 Apache-2.0 不改变权重许可。"
+    },
+    "audiocpp-qwen3-tts": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-16",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+      ],
+      "notes": "audio.cpp-gguf README 标注 Qwen3-TTS-12Hz-1.7B-Base-GGUF 原模型许可 Apache-2.0。"
+    },
+    "audiocpp-kokoro": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-16",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "https://huggingface.co/hexgrad/Kokoro-82M"
+      ],
+      "notes": "audio.cpp-gguf README 标注 Kokoro-82M-GGUF 原模型许可 Apache-2.0。"
+    },
+    "audiocpp-cosyvoice3": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-16",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "https://huggingface.co/FunAudioLLM/Fun-CosyVoice3-0.5B-2512"
+      ],
+      "notes": "audio.cpp-gguf README 标注 CosyVoice3-GGUF 原模型许可 Apache-2.0；GGUF 转换件继承上游许可。"
+    },
+    "audiocpp-src": {
+      "asset_type": "runtime",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-16",
+      "evidence": ["https://github.com/0xShug0/audio.cpp"],
+      "notes": "audio.cpp 运行时源码与官方 Windows 预编译包均按 Apache-2.0 分发；各模型权重按各自上游许可。"
     },
     "fun-cosyvoice3-0.5b": {
       "asset_type": "model",
