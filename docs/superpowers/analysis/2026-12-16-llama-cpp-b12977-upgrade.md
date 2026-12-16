@@ -1,6 +1,6 @@
 # llama.cpp 升版记录：b12376 → b12977（2026-12-16）
 
-状态：**已完成**。对应 0.3.0 主线里与 audio.cpp 并列的「llama.cpp 升版」子项；只影响视觉描述（`llama-server` + `mmproj`），不动 ASR 的 `llama-funasr-cli.exe`。
+状态：**已完成**。对应 0.3.0 主线里与 audio.cpp 并列的「llama.cpp 升版」子项；只影响视觉描述（`llama-server` + `mmproj`），不动 ASR 的 `llama-funasr-cli.exe`。显卡支持矩阵与后续核对清单见 `docs/09-视觉运行时显卡支持矩阵.md`。
 
 ## 1. 钉版与资产
 
