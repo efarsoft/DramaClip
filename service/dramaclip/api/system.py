@@ -31,10 +31,10 @@ def health(params: dict[str, Any], data_dir: Any) -> dict[str, Any]:
             cuda_runtime.status(data_dir)["installed"] if data_dir is not None else False,
             separation_ort=tts_runtime.ort_state(data_dir) if data_dir is not None else None,
             torch_variant=tts_runtime.torch_variant(data_dir) if data_dir is not None else None,
-            visual_cuda_build=(
-                llama_device.has_cuda_build(llama_device.server_exe(data_dir))
+            visual_backend=(
+                llama_device.build_backend(llama_device.server_exe(data_dir))
                 if data_dir is not None
-                else False
+                else ""
             ),
         ),
         "ram_total_gb": machine.specs(force=force_refresh).get("ram_total_gb"),

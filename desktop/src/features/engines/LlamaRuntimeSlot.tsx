@@ -1,4 +1,4 @@
-/** 视觉推理运行时安装槽（0.2.5 主题一 1.1）：统一运行环境页展示 llama.cpp 状态并下载/修复。 */
+/** llama.cpp 运行时安装槽：展示安装状态并支持下载。 */
 import type { ReactElement } from 'react';
 import { DownloadOutlined } from '@ant-design/icons';
 import { Button, Progress } from 'antd';
@@ -17,19 +17,30 @@ const SLOT_BOX = {
   lineHeight: tokens.text.meta.leading,
 } as const;
 
+/** 变体键 → 用户能认的后端名；空串 = 手动放到工具目录的运行时。 */
+const VARIANT_LABELS: Record<string, string> = {
+  cuda135: 'CUDA 13.5',
+  cuda124: 'CUDA 12.4',
+  vulkan: 'Vulkan',
+  cpu: 'CPU',
+};
+
+function variantLabel(variant: string): string {
+  return VARIANT_LABELS[variant] ?? (variant === '' ? '手动放置' : variant);
+}
+
 export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: boolean }): ReactElement | null {
   const state = useLlamaRuntime();
   if (state.installed === true) {
     return showInstalled ? (
       <div style={SLOT_BOX}>
         <span style={{ color: tokens.colorSuccess }}>
-          {`视觉推理运行时已安装（llama.cpp · ${state.variant || '手动放置'}）`}
+          {`视觉推理运行时已安装（llama.cpp · ${variantLabel(state.variant)}）`}
         </span>
       </div>
     ) : null;
   }
   if (state.installed === null) {
-    // 探测中不闪槽；探测失败必须如实说「状态未知」，不冒充「未安装」催用户重下。
     if (state.problem === '') return null;
     return (
       <div style={SLOT_BOX}>
@@ -57,7 +68,7 @@ export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: bo
       <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: layout.stack.tight }}>
         <span style={{ color: tokens.colorWarning }}>
           视觉推理运行时未安装（llama.cpp，画面理解本地档依赖；变体按显卡自动选——
-          N 卡含 CUDA 运行库约 678MB，其余机型 CPU 构建约 24MB）
+          N 卡 CUDA 档约 0.6~0.7GB，AMD/Intel 显卡 Vulkan 档约 37MB，无独显 CPU 档约 24MB）
         </span>
         {state.problem !== '' && <span style={{ color: tokens.errorText }}>{state.problem}</span>}
       </span>

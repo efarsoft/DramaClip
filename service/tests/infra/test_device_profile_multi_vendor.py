@@ -1,4 +1,4 @@
-"""能力表的多厂商口径：有卡就说有卡，AI 加速只认 CUDA，读不到不等于太旧。
+"""能力表的多厂商口径：有卡就说有卡，AI 加速按 N 卡 CUDA / 其他卡 Vulkan 分线，读不到不等于太旧。
 
 三条判据各自独立（规格 §3.2/§3.3/§3.5）：厂商标签、驱动可读性、每条栈的算力下界。
 开发机（sm_52 + RX 5500 XT）只作回归，任何用例都不许把它的实况当判据。
@@ -114,13 +114,19 @@ def test_non_nvidia_caps_are_not_ready_with_vendor_hint(snap: dict[str, Any]) ->
         "funasr_gpu",
         "indextts2_gpu",
         "vocal_separation_gpu",
-        "local_visual_2b",
     ):
         assert caps[key]["ok"] is False and caps[key]["ready"] is False, key
         assert caps[key]["reason"], key
     assert "NVIDIA CUDA" in caps["vocal_separation_gpu"]["hint"]
     assert "仅支持" in caps["vocal_separation_gpu"]["hint"]
     assert "音色克隆" in caps["indextts2_gpu"]["hint"]
+    # 本地视觉另有 Vulkan 线路：有显卡即硬件可行，运行时未装才不 ready
+    visual = caps["local_visual_2b"]
+    assert visual["ready"] is False
+    if snap["vendor"] == "none":
+        assert visual["ok"] is False and "GPU 运行时" in visual["hint"]
+    else:
+        assert visual["ok"] is True and visual["reason"] == "视觉运行时未安装"
 
 
 def test_pending_snapshot_hints_probing_not_refusal() -> None:
@@ -231,37 +237,45 @@ def test_driver_too_old_still_says_so_with_the_number() -> None:
     assert "更新 NVIDIA 驱动" in prof["recommendation"]
 
 
-def test_local_visual_caps_stay_not_ready_for_everyone() -> None:
-    """llama.cpp 不带 CUDA 后端（资产未入库/纯 CPU 构建）时：任何宿主都不得提前点亮。"""
+def test_local_visual_caps_stay_not_ready_without_runtime() -> None:
+    """视觉运行时没装（或只有纯 CPU 档）时：任何宿主都不得提前点亮。"""
     for snap in (_NVIDIA_OK, _AMD, _NONE):
         caps = _caps(snap, cuda_runtime_installed=True, torch_variant="cuda")
         for key in ("local_visual_2b", "local_visual_4b", "local_visual_8b"):
             assert caps[key]["ready"] is False, f"{snap['vendor']}/{key}"
-    # 显存够的 N 卡档位：原因说的是构建资产，不是硬件
+    # 显存够的 N 卡档位：原因说的是运行时没装，不是硬件不够
     nvidia = _caps(_NVIDIA_OK, cuda_runtime_installed=True, torch_variant="cuda")
-    assert nvidia["local_visual_4b"]["reason"] == "视觉模型 CUDA 构建资产未入库"
+    assert nvidia["local_visual_4b"]["reason"] == "视觉运行时未安装"
+    assert "CUDA 档" in nvidia["local_visual_4b"]["hint"]
 
 
-def test_local_visual_ready_needs_cuda_build_and_runtime() -> None:
-    """CUDA 构建在场只是第一道门：没有 CUDA 运行库照样不 ready，且原因要说运行库。"""
+def test_local_visual_ready_needs_a_matching_build() -> None:
+    """N 卡 + CUDA 档即 ready：llama.cpp 的 cudart 包自带运行库，不依赖共用 CUDA 运行库。
+    装错档（A 卡放 CUDA 档）由后端判据说清；Vulkan 档在 N 卡上可用，不判不可用。"""
     caps = _caps(
         _NVIDIA_OK, cuda_runtime_installed=False, torch_variant="cuda",
-        visual_cuda_build=True,
+        visual_backend="cuda",
     )
-    assert caps["local_visual_4b"]["ready"] is False
-    assert caps["local_visual_4b"]["reason"] == "CUDA 运行库未安装"
-    assert "CUDA 运行库" in caps["local_visual_4b"]["hint"]
-    # AMD 主机带 CUDA 构建也一样：非 NVIDIA 的短路文案在前，不许报运行库
-    amd = _caps(_AMD, cuda_runtime_installed=True, torch_variant="cuda", visual_cuda_build=True)
+    assert caps["local_visual_4b"]["ready"] is True
+
+    vulkan = _caps(
+        _NVIDIA_OK, cuda_runtime_installed=False, torch_variant="cuda",
+        visual_backend="vulkan",
+    )
+    assert vulkan["local_visual_4b"]["ready"] is True
+    assert vulkan["local_visual_4b"]["reason"] == "视觉运行时为 Vulkan 档"
+
+    # AMD 主机放 CUDA 档：后端不匹配，不 ready
+    amd = _caps(_AMD, cuda_runtime_installed=True, torch_variant="cuda", visual_backend="cuda")
     assert amd["local_visual_2b"]["ready"] is False
-    assert amd["local_visual_2b"]["reason"] == "本机无 NVIDIA 显卡，加速需要 CUDA"
+    assert amd["local_visual_2b"]["reason"] == "视觉运行时后端不匹配"
 
 
 def test_local_visual_ready_lights_up_when_all_three_present() -> None:
     """N 卡 + CUDA 构建 + 运行库齐装：2B/4B 档点亮，8B 档仍受显存门槛约束。"""
     caps = _caps(
         _NVIDIA_OK, cuda_runtime_installed=True, torch_variant="cuda",
-        visual_cuda_build=True,
+        visual_backend="cuda",
     )
     assert caps["local_visual_2b"]["ready"] is True
     assert caps["local_visual_4b"]["ready"] is True
@@ -271,7 +285,7 @@ def test_local_visual_ready_lights_up_when_all_three_present() -> None:
 
 
 def test_local_visual_ok_follows_the_vram_floor() -> None:
-    """12GB 的 N 卡够 4B 档、不够 8B 档：显存门槛与厂商无关，只与 N 卡 + 显存有关。"""
+    """12GB 的 N 卡够 4B 档、不够 8B 档；非 N 卡有卡即算硬件可行（显存读不到，运行时实测把关）。"""
     caps = _caps(_NVIDIA_OK, cuda_runtime_installed=True, torch_variant="cuda")
     assert caps["local_visual_2b"]["ok"] is True
     assert caps["local_visual_4b"]["ok"] is True
@@ -279,4 +293,6 @@ def test_local_visual_ok_follows_the_vram_floor() -> None:
     assert caps["local_visual_8b"]["reason"]
 
     amd = _caps(_AMD, cuda_runtime_installed=True, torch_variant="cuda")
-    assert amd["local_visual_2b"]["ok"] is False
+    assert amd["local_visual_2b"]["ok"] is True
+    assert amd["local_visual_2b"]["ready"] is False
+    assert amd["local_visual_2b"]["reason"] == "视觉运行时未安装"

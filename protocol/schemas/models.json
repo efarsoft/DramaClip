@@ -923,7 +923,7 @@
     },
     {
       "name": "models.llama_status",
-      "summary": "视觉推理运行时（llama.cpp）安装态：installed + tag/variant/文件清单",
+      "summary": "视觉推理运行时（llama.cpp）安装态：installed + tag/variant/文件清单（variant = cuda135 / cuda124 / vulkan / cpu）",
       "params": {
         "type": "object",
         "properties": {}
@@ -961,7 +961,7 @@
     },
     {
       "name": "models.llama_install",
-      "summary": "一键下载 llama.cpp 视觉推理运行时（变体按显卡自动选：N 卡 CUDA 12.4 构建含运行库，其余 CPU 构建；作业模式有进度可取消）",
+      "summary": "一键下载 llama.cpp 视觉推理运行时（变体按显卡自动选：N 卡按驱动 CUDA 上限与算力选 CUDA 13.5 / 12.4 构建，AMD/Intel 等显卡选 Vulkan 构建，无独显选 CPU 构建；作业模式有进度可取消）",
       "params": {
         "type": "object",
         "properties": {}

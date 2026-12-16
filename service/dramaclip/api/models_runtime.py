@@ -22,7 +22,7 @@ def runtime_status(context: AppContext, params: dict[str, Any]) -> dict[str, Any
 
 
 def llama_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """视觉推理运行时（llama.cpp）安装态：installed + tag/variant/文件清单。"""
+    """视觉推理运行时（llama.cpp）安装状态。"""
     from dramaclip.infra.model_manager import llama_assets
 
     return {
@@ -33,7 +33,7 @@ def llama_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]
 
 
 def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """一键下载 llama.cpp 视觉推理运行时（变体按显卡自动选，作业模式）。"""
+    """一键下载 llama.cpp 视觉推理运行时。"""
     from dramaclip.infra.model_manager import llama_assets
 
     if llama_assets.installed(context.data_dir):

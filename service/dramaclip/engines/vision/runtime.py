@@ -7,9 +7,10 @@
 形态来自 2026-10-09 真机横评：拼图单请求出局（4B 无格级定位，16 格全首格复读），
 **多图独立序列可靠**——每集 16 帧全分辨率采样，4 张一组发多图请求逐图描述。
 
-算力（2026-11-12）：本地会话按 ``vision.device``（auto/cuda/cpu，同 asr.device 词汇）
-解析——auto 下 llama.cpp 构建暴露出 CUDA 设备且显存够就整模型卸载，GPU 起不来
-回退 CPU 重启一次；显式 cuda 是承诺，不静默落 CPU。实际后端由 ``compute()`` 回执。
+算力（2026-11-12）：本地会话按 ``vision.device``（auto/gpu/cpu，同 asr.device 词汇）
+解析——auto 下 llama.cpp 构建暴露出 GPU 设备（N 卡 CUDA / 其他卡 Vulkan）且显存够
+就整模型卸载，GPU 起不来回退 CPU 重启一次；显式 gpu 是承诺，不静默落 CPU。实际后端
+由 ``compute()`` 回执。
 """
 
 from __future__ import annotations
@@ -137,17 +138,22 @@ def diagnose_missing(
     )
 
 
-def _requested(settings: dict[str, str]) -> str:
-    """``vision.device`` 归一；写坏的值按 auto——视觉轨是增强品，配置错不该挡分析。
+def _device_intent(value: str | None) -> str:
+    """``vision.device`` 归一：auto / gpu / cpu；cuda 是遗留别名（归一为 gpu），写坏按 auto。
 
-    gpu 承诺在视觉轨语义上就是 CUDA（llama.cpp 只有 CUDA 构建），归一到具体线，
-    会话层的 ``== "cuda"`` 承诺检查保持单点。
+    视觉轨是增强品，配置错不该挡分析。xpu/dml 这类后端钉子在视觉轨没有对应构建，
+    也按 auto 处理；实际走 CUDA 还是 Vulkan，由装好的构建与设备清单决定。
     """
     try:
-        requested = normalize_requested(settings.get(DEVICE_KEY))
+        requested = normalize_requested(value)
     except ValueError:
         return "auto"
-    return "cuda" if requested == "gpu" else requested
+    return requested if requested in ("auto", "gpu", "cpu") else "auto"
+
+
+def _requested(settings: dict[str, str]) -> str:
+    """设置表里的设备意图（判定见 ``_device_intent``）。"""
+    return _device_intent(settings.get(DEVICE_KEY))
 
 
 def sample_frames_args(
@@ -365,8 +371,8 @@ class CloudVisionSession:
 class VisionSession:
     """一只 llama-server 子进程：跨集复用模型，用完 close。
 
-    GPU 卸载在首次拉起时解析（见模块头）：auto 下 CUDA 设备可用就整模型卸载，
-    拉不起来回退 CPU 重启一次；显式 cuda 失败直接抛——承诺语义，不静默降速。
+    GPU 卸载在首次拉起时解析（见模块头）：auto 下设备清单里有可用 GPU 且显存够就
+    整模型卸载，拉不起来回退 CPU 重启一次；显式 gpu 失败直接抛——承诺语义，不静默降速。
     """
 
     def __init__(
@@ -377,9 +383,8 @@ class VisionSession:
         self._exe = exe
         self._model = model
         self._mmproj = mmproj
-        requested_normalized = normalize_requested(requested)
-        # gpu 承诺在视觉轨即 CUDA（唯一构建线路）；open_session 与直接构造两个入口都归一
-        self._requested = "cuda" if requested_normalized == "gpu" else requested_normalized
+        # gpu 承诺覆盖 CUDA 与 Vulkan 两条本地线路；open_session 与直接构造两个入口都归一
+        self._requested = _device_intent(requested)
         self._data_dir = data_dir
         self._proc: subprocess.Popen[str] | None = None
         self._report: ComputeReport | None = None
@@ -395,28 +400,29 @@ class VisionSession:
             raise RuntimeError("llama-server 进程已退出，无法继续视觉描述")
         choice = self._resolve_device()
         if choice.device is not None:
+            backend = llama_device.backend_of(choice.device.device_id)
             try:
                 self._launch(choice.device)
             except RuntimeError as exc:
                 self._discard_proc()
-                if self._requested == "cuda":
+                if self._requested == "gpu":
                     raise ComputeUnavailableError(
-                        f"{_COMPONENT} 请求 cuda：GPU 启动失败（{exc}）"
+                        f"{_COMPONENT} 请求 gpu：GPU 启动失败（{exc}）"
                     ) from exc
                 self._launch(None)
                 self._report = ComputeReport(
                     component=_COMPONENT, requested="auto",
-                    resolved="cuda", actual="cpu", fallback=True,
+                    resolved=backend, actual="cpu", fallback=True,
                     reason=f"GPU 启动失败（{exc}）",
                 )
                 return
             self._report = ComputeReport(
                 component=_COMPONENT, requested=self._requested,
-                resolved="cuda", actual="cuda", device=choice.device.name,
+                resolved=backend, actual=backend, device=choice.device.name,
             )
             return
-        if self._requested == "cuda":
-            raise ComputeUnavailableError(f"{_COMPONENT} 请求 cuda：{choice.reason}")
+        if self._requested == "gpu":
+            raise ComputeUnavailableError(f"{_COMPONENT} 请求 gpu：{choice.reason}")
         self._launch(None)
         self._report = ComputeReport(
             component=_COMPONENT, requested=self._requested,
@@ -427,16 +433,16 @@ class VisionSession:
         """按 vision.device 与设备清单定后端；cpu 直落，不跑探测。"""
         if self._requested == "cpu":
             return llama_device.Choice(None, "")
-        devices = llama_device.list_cuda_devices(
+        devices = llama_device.list_devices(
             self._exe, env=llama_device.runtime_env(self._data_dir)
         )
         return llama_device.choose(
             devices, llama_device.required_mb(self._model, self._mmproj),
-            explicit=self._requested == "cuda",
-            cuda_build=llama_device.has_cuda_build(self._exe),
+            explicit=self._requested == "gpu",
+            build=llama_device.build_backend(self._exe),
         )
 
-    def _launch(self, device: llama_device.CudaDevice | None) -> None:
+    def _launch(self, device: llama_device.GpuDevice | None) -> None:
         """拉起 llama-server 并等 /health 就绪；失败抛错，不留半死进程。"""
         port = _free_port()
         self._port = port

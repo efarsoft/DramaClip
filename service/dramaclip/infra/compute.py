@@ -6,13 +6,14 @@
 
 请求词汇（2026-11-19 业主裁决）：**auto / gpu / cpu**——cuda/xpu/dml 都是 GPU
 加速的厂商后端，用户词汇不区分厂商；`actual/resolved` 恒记厂商真值做诊断。
-- `gpu` = 承诺走本机最优 GPU 线路（cuda > xpu > dml，过能力表过滤），落 CPU
+- `gpu` = 承诺走本机最优 GPU 线路（cuda > vulkan > xpu > dml，过能力表过滤），落 CPU
   即违约；
 - `cuda` 降级为遗留别名（归一时映射 gpu）：设置表旧值兼容，N 卡机上语义不变；
 - `xpu`/`dml` 是后端钉子（门禁脚本/worker 探针用），承诺语义与具体后端绑定：
   请求 xpu 落 dml 照样判违约。
 Intel XPU 通道（torch xpu 轮，2026-10-25）：`resolved/actual` 允许 `"xpu"`。
 分离的 DirectML 通道：`resolved/actual` 允许 `"dml"`。
+跨厂商 Vulkan 通道（llama.cpp 视觉轨）：`resolved/actual` 允许 `"vulkan"`。
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from typing import Any
 
 _REQUESTED = frozenset({"auto", "gpu", "cpu", "cuda", "xpu", "dml"})
 #: gpu 承诺可兑现的线路（actual 值）；CPU 永远不在内。
-_GPU_LINES = frozenset({"cuda", "xpu", "dml"})
+_GPU_LINES = frozenset({"cuda", "vulkan", "sycl", "rocm", "metal", "xpu", "dml"})
 
 
 class ComputeUnavailableError(RuntimeError):
@@ -81,11 +82,11 @@ class ComputeReport:
                 raise ValueError("video.encode 的 fallback 只表示硬编失败后整片重跑 libx264")
         elif self.fallback and (
             self.requested != "auto"
-            or self.resolved not in ("cuda", "dml", "xpu")
+            or self.resolved not in _GPU_LINES
             or self.actual != "cpu"
         ):
             raise ValueError("fallback=true 只表示 auto 下试过 GPU 后落 CPU，且必须带原因")
-        if self.requested == "cpu" and self.resolved in ("cuda", "dml", "xpu"):
+        if self.requested == "cpu" and self.resolved in _GPU_LINES:
             raise ValueError("requested=cpu 不得解析到 GPU 后端")
         if not self.device:
             object.__setattr__(self, "device", self.actual)

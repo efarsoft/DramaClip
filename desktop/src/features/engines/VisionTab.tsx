@@ -241,8 +241,8 @@ function ActiveCard({
     ],
     footnote:
       '4B 实测（2 分钟竖屏集，16 帧分 4 组）：CPU 约 14 分钟/集；Quadro M4000 整模型卸载 4.5~5.5 分钟/集'
-      + '（该测试卡散热差，过热降频会更慢）。「自动」＝llama.cpp 带 CUDA 构建、CUDA 运行库已装且显存够'
-      + '（约模型体积 + 2.5GB）才卸载，起不来回退 CPU 并在任务回执里写明原因；「CUDA」是承诺，失败即报错不静默换 CPU。',
+      + '（该测试卡散热差，过热降频会更慢）。「自动」＝llama.cpp 带 GPU 构建（N 卡 CUDA、A/I 卡 Vulkan）且显存够'
+      + '（约模型体积 + 2.5GB）才卸载，起不来回退 CPU 并在任务回执里写明原因；「GPU」是承诺，失败即报错不静默换 CPU。',
   };
   return <ActiveEngineCard {...card} />;
 }

@@ -1,4 +1,4 @@
-/** 视觉推理运行时（llama.cpp）：安装态/一键下载/进度（0.2.5 主题一 1.1；视觉页槽位共用）。 */
+/** llama.cpp 运行时状态：查询安装状态、启动安装作业并轮询进度。 */
 import { App as AntdApp } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { jobsApi, llamaRuntimeApi } from '../../services/client';
@@ -6,9 +6,9 @@ import { useUiStore } from '../../stores/ui';
 import { errorText } from './errorText';
 
 export interface LlamaRuntimeState {
-  /** null = 探测中/探测失败（槽位据此显示「状态未知」而不是「未安装」）。 */
+  /** null 表示探测中或探测失败。 */
   readonly installed: boolean | null;
-  /** 已装时的变体（cuda124/cpu）；未装/旧手动放置为空串。 */
+  /** 已安装时的变体；未安装或手动放置为空串。 */
   readonly variant: string;
   readonly jobId: string;
   readonly progress: number;
@@ -48,7 +48,6 @@ export function useLlamaRuntime(): LlamaRuntimeState {
 
   useEffect(() => {
     if (jobId === '') return undefined;
-    // 先查一次再按间隔轮询：装完/失败/取消立等可取，不必干等一轮间隔。
     const poll = (): void => {
       jobsApi
         .get(jobId)
@@ -63,7 +62,6 @@ export function useLlamaRuntime(): LlamaRuntimeState {
             setJobId('');
             setProblem(`安装失败：${job.error ?? '服务端未给出原因'}`);
           } else if (job.status === 'cancelled') {
-            // 终态三选一：漏了这一支，任务在任务抽屉里被取消后这张表永远停不下来
             setJobId('');
             setProblem('安装已取消');
           }

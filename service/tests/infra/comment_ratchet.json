@@ -167,7 +167,6 @@
   "service/dramaclip/infra/model_manager/downloader.py": 7,
   "service/dramaclip/infra/model_manager/fetch.py": 1,
   "service/dramaclip/infra/model_manager/importer.py": 8,
-  "service/dramaclip/infra/model_manager/llama_assets.py": 3,
   "service/dramaclip/infra/model_manager/music_runtime.py": 3,
   "service/dramaclip/infra/model_manager/nano_assets.py": 1,
   "service/dramaclip/infra/model_manager/registry.py": 8,

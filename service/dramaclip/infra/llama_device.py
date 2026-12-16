@@ -1,14 +1,13 @@
-"""llama-server 的 CUDA 设备枚举与选卡：本地视觉轨算力解析的唯一入口。
+"""llama-server 的设备枚举与选卡：本地视觉轨算力解析的唯一入口。
 
 设备清单以 ``llama-server --list-devices`` 为准——它反映「这份构建在这台机器上
-真能初始化的后端」：CPU 构建恒为空，CUDA 构建缺运行库 DLL 时也为空。比「显卡在场」
-或「文件在场」都诚实，所以选卡不看能力表，只看这份清单。
+真能初始化的后端」：CUDA 档只列 CUDA 设备，Vulkan 档只列 Vulkan 设备，CPU 档
+为空。比「显卡在场」或「文件在场」都诚实，所以选卡只看这份清单。
 
-只认 CUDA 设备。依据是 2026-11-12 真机对测（Quadro M4000 算力 5.2，Qwen3-VL-4B，
-四图一组、上下文 12288）：CPU ≈215s / Vulkan ≈100s / CUDA ≈54s 每组（冷态；该卡
-散热差，持续满载过热降频后 CUDA 稳态约 90s，仍近 CPU 一半）；同机 RX 5500 XT
-走 Vulkan ≈200s，与 CPU 持平。构建带 Vulkan 后端时清单里会有 Vulkan
-设备，这里不选它——多显卡默认平摊会被慢卡拖住，持平的卸载也不值一次显存占用。
+同一份构建若同时列出多种后端（自编译多后端），优先 CUDA：2026-11-12 真机对测
+（Quadro M4000 算力 5.2，Qwen3-VL-4B，四图一组、上下文 12288）CPU ≈215s /
+Vulkan ≈100s / CUDA ≈54s 每组（冷态）。官方 Windows 包是单后端的，这条只约束
+自编译场景；AMD/Intel 走 Vulkan 档是另一条已实装线路。
 """
 
 from __future__ import annotations
@@ -21,15 +20,33 @@ from pathlib import Path
 
 from dramaclip.infra.model_manager import cuda_runtime
 
-CUDA_BACKEND_DLL = "ggml-cuda.dll"
+#: 后端 → 运行时 DLL（文件判据：有没有把该后端的算子库装进工具目录）
+BACKEND_DLLS: tuple[tuple[str, str], ...] = (
+    ("cuda", "ggml-cuda.dll"),
+    ("vulkan", "ggml-vulkan.dll"),
+    ("sycl", "ggml-sycl.dll"),
+    ("rocm", "ggml-rocm.dll"),
+)
+#: 选卡优先级：CUDA 最快，Vulkan 次之（跨厂商），其余后端只在自编译包里出现
+_BACKEND_ORDER = ("cuda", "vulkan", "sycl", "rocm", "metal")
+#: 设备名前缀 → 后端名（Metal 的设备行写作 MTL0）
+_DEVICE_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("cuda", "cuda"),
+    ("vulkan", "vulkan"),
+    ("sycl", "sycl"),
+    ("rocm", "rocm"),
+    ("mtl", "metal"),
+)
 SERVER_REL = Path("tools") / "llama.cpp" / "llama-server.exe"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _LIST_TIMEOUT_S = 60.0
 # 权重之外的显存余量：KV（上下文 12288）+ 计算缓冲 + 视觉编码缓冲。4B 实测占用
 # 5.2GB = 权重 2.95GB + 2.25GB，取整留边；估低了的代价是一次启动失败后如实回退。
 _CONTEXT_HEADROOM_MB = 2560
+# 设备行形如「  CUDA0: NVIDIA GeForce RTX 3060 (12288 MiB, 11744 MiB free)」，
+# 前缀覆盖 CUDA / Vulkan / SYCL / ROCm / MTL 等各后端。
 _DEVICE_LINE = re.compile(
-    r"^\s*(CUDA\d+):\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)\s*$"
+    r"^\s*([A-Za-z][A-Za-z0-9]*\d+):\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)\s*$"
 )
 
 
@@ -39,8 +56,8 @@ def server_exe(data_dir: Path) -> Path:
 
 
 @dataclass(frozen=True)
-class CudaDevice:
-    device_id: str  # llama-server 的设备名（--device 的取值），如 CUDA0
+class GpuDevice:
+    device_id: str  # llama-server 的设备名（--device 的取值），如 CUDA0 / Vulkan0
     name: str
     total_mb: int
     free_mb: int
@@ -50,19 +67,28 @@ class CudaDevice:
 class Choice:
     """选卡结论：device 为空即落 CPU，reason 说清为什么。"""
 
-    device: CudaDevice | None
+    device: GpuDevice | None
     reason: str = ""
 
 
-def parse_devices(text: str) -> list[CudaDevice]:
-    """解析 --list-devices 输出里的 CUDA 设备行；其余后端与噪声行一律跳过。"""
-    devices: list[CudaDevice] = []
+def backend_of(device_id: str) -> str:
+    """设备名 → 后端名；认不出归 other。"""
+    lowered = (device_id or "").strip().lower()
+    for prefix, backend in _DEVICE_PREFIXES:
+        if lowered.startswith(prefix):
+            return backend
+    return "other"
+
+
+def parse_devices(text: str) -> list[GpuDevice]:
+    """解析 --list-devices 输出里的 GPU 设备行；噪声行一律跳过。"""
+    devices: list[GpuDevice] = []
     for line in text.splitlines():
         match = _DEVICE_LINE.match(line)
         if match is None:
             continue
         devices.append(
-            CudaDevice(
+            GpuDevice(
                 device_id=match.group(1),
                 name=match.group(2),
                 total_mb=int(match.group(3)),
@@ -75,8 +101,9 @@ def parse_devices(text: str) -> list[CudaDevice]:
 def runtime_env(data_dir: Path | None) -> dict[str, str] | None:
     """带 CUDA 运行库目录的子进程环境；None = 原样继承。
 
-    服务启动时已往进程 PATH 注入过一次，这里再显式前置：运行库是服务起来之后
-    才装的、或调用方不是服务进程（命令行/网关）时，子进程照样找得到 DLL。
+    llama.cpp 自带的 cudart 包就落在 exe 同目录（Windows 先搜 exe 目录），这里前置
+    的是共用 CUDA 运行库（ctranslate2/onnxruntime 那份）；服务启动时已注入过一次，
+    调用方不是服务进程（命令行/网关）时仍要靠它找到 DLL。
     """
     if data_dir is None:
         return None
@@ -86,7 +113,7 @@ def runtime_env(data_dir: Path | None) -> dict[str, str] | None:
     return {**os.environ, "PATH": os.pathsep.join([*dirs, os.environ.get("PATH", "")])}
 
 
-def list_cuda_devices(exe: Path, env: dict[str, str] | None = None) -> list[CudaDevice]:
+def list_devices(exe: Path, env: dict[str, str] | None = None) -> list[GpuDevice]:
     """跑一次 --list-devices。起不来/超时/老构建不认该参数都按空清单处理——
     调用方据此落 CPU 并留原因，探测失败不该拖垮视觉轨。"""
     try:
@@ -106,23 +133,42 @@ def required_mb(model: Path, mmproj: Path) -> int:
     return weights // (1024 * 1024) + _CONTEXT_HEADROOM_MB
 
 
-def has_cuda_build(exe: Path) -> bool:
-    """llama-server 旁是否带 CUDA 后端（纯文件判据，能力表等高频路径用）。"""
-    return (exe.parent / CUDA_BACKEND_DLL).is_file()
+def build_backend(exe: Path) -> str:
+    """llama-server 旁带的是哪种 GPU 后端（纯文件判据）；"" = CPU 构建。"""
+    for backend, dll in BACKEND_DLLS:
+        if (exe.parent / dll).is_file():
+            return backend
+    return ""
 
 
-def choose(
-    devices: list[CudaDevice], need_mb: int, *, explicit: bool, cuda_build: bool
-) -> Choice:
-    """空闲显存最多的 CUDA 设备；auto 下余量不够就不上。
+def has_gpu_build(exe: Path) -> bool:
+    """llama-server 旁是否带任一 GPU 后端（能力表等高频路径用）。"""
+    return build_backend(exe) != ""
 
-    显式 cuda（``explicit``）不做余量把关：那是用户的承诺，装不下由启动失败如实报错。
+
+def _rank(device: GpuDevice) -> tuple[int, int]:
+    """选卡排序键：后端优先级升序，同后端空闲显存降序。"""
+    backend = backend_of(device.device_id)
+    order = _BACKEND_ORDER.index(backend) if backend in _BACKEND_ORDER else len(_BACKEND_ORDER)
+    return order, -device.free_mb
+
+
+def choose(devices: list[GpuDevice], need_mb: int, *, explicit: bool, build: str) -> Choice:
+    """按后端优先级 + 空闲显存选卡；auto 下余量不够就不上。
+
+    显式 gpu（``explicit``）不做余量把关：那是用户的承诺，装不下由启动失败如实报错。
     """
     if not devices:
-        if cuda_build:
-            return Choice(None, "CUDA 构建未枚举到设备（CUDA 运行库未安装，或驱动不支持 CUDA 12）")
-        return Choice(None, "llama.cpp 为 CPU 构建（视觉模型 CUDA 构建资产未入库）")
-    best = max(devices, key=lambda d: d.free_mb)
+        if build == "cuda":
+            return Choice(None, "CUDA 构建未枚举到设备（驱动版本与构建不匹配，或 CUDA 运行库缺失）")
+        if build == "vulkan":
+            return Choice(
+                None, "Vulkan 构建未枚举到设备（显卡驱动不支持 Vulkan，或远程桌面会话取不到显卡）"
+            )
+        if build:
+            return Choice(None, f"{build} 构建未枚举到设备")
+        return Choice(None, "llama.cpp 为 CPU 构建（无 GPU 后端）")
+    best = min(devices, key=_rank)
     if not explicit and best.free_mb < need_mb:
         return Choice(
             None,
