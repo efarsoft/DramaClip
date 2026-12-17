@@ -40,6 +40,8 @@ TASK_FAMILIES: dict[str, tuple[str, ...]] = {
     "music": ("ace_step", "stable_audio"),
     "asr": ASR_FAMILIES,
 }
+#: 模型目录按能力命名；audio.cpp server 的音乐生成任务名是 gen。
+_SERVER_TASKS = {"music": "gen"}
 
 _HEALTH_TIMEOUT_S = 60.0
 _STOP_GRACE_S = 10.0
@@ -92,7 +94,12 @@ def discover_host_models(data_dir: Path) -> list[AudiocppModel]:
             model_id = family if family not in used_ids else f"{task}:{family}"
             used_ids.add(model_id)
             entries.append(
-                AudiocppModel(id=model_id, family=family, path=path, task=task)
+                AudiocppModel(
+                    id=model_id,
+                    family=family,
+                    path=path,
+                    task=_SERVER_TASKS.get(task, task),
+                )
             )
     return entries
 

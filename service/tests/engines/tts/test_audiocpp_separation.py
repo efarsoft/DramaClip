@@ -53,8 +53,15 @@ def test_discover_host_models_combines_tts_and_sep(tmp_path: Path) -> None:
     sep_path = _write_gguf(
         data_dir / "models/sep/audiocpp/htdemucs/HTDemucs-GGUF/htdemucs.gguf"
     )
+    music_path = _write_gguf(
+        data_dir / "models/music/audiocpp/ace_step/ACE-Step1.5-GGUF/turbo/ace-step.gguf"
+    )
     models = audiocpp_runtime.discover_host_models(data_dir)
-    assert {m.id: m.task for m in models} == {"kokoro_tts": "tts", "htdemucs": "sep"}
+    assert {m.id: m.task for m in models} == {
+        "kokoro_tts": "tts",
+        "htdemucs": "sep",
+        "ace_step": "gen",
+    }
 
     server = audiocpp_runtime.AudiocppServer(
         exe=tmp_path / "audiocpp_server.exe",
@@ -65,8 +72,10 @@ def test_discover_host_models_combines_tts_and_sep(tmp_path: Path) -> None:
     entries = {m["id"]: m for m in server.config_payload(18888)["models"]}
     assert entries["kokoro_tts"]["task"] == "tts"
     assert entries["htdemucs"]["task"] == "sep"
+    assert entries["ace_step"]["task"] == "gen"
     assert entries["htdemucs"]["path"] == str(sep_path.resolve())
     assert entries["kokoro_tts"]["path"] == str(tts_path.resolve())
+    assert entries["ace_step"]["path"] == str(music_path.resolve())
 
 
 class _TaskHandler(BaseHTTPRequestHandler):
