@@ -51,6 +51,21 @@ def test_ace_step_registered_under_music() -> None:
     ]
 
 
+def test_ace_step_bf16_registered_as_optional_alternative() -> None:
+    spec = _spec("audiocpp-ace-step-bf16")
+    assert spec.kind == "music" and spec.engine == "audiocpp" and spec.required is False
+    rel = "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-bf16.gguf"
+    assert spec.placement == "music/audiocpp/ace_step_bf16"
+    assert spec.download_files == (rel,)
+    assert spec.required_files == (rel,)
+    assert spec.size_label == "~9.4GB"
+    assert [kind for kind, _repo in spec.sources()] == [
+        "modelscope",
+        "hf_mirror",
+        "huggingface",
+    ]
+
+
 def test_dual_source_modelscope_first() -> None:
     for model_id in _EXPECTED:
         spec = _spec(model_id)

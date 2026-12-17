@@ -176,3 +176,44 @@ def test_missing_model_reports_actionable_reason(
     available, reason = engine.is_available()
     assert available is False
     assert "ACE-Step" in reason
+
+
+def test_bf16_precision_selects_bf16_weight_and_host_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    models_dir = data_dir / "models"
+    _install_runtime(data_dir)
+    bf16 = audiocpp_music.model_path(models_dir, "bf16")
+    bf16.parent.mkdir(parents=True, exist_ok=True)
+    bf16.write_bytes(b"GGUF")
+    monkeypatch.setattr(audiocpp_music, "BF16_MODEL_SIZE", 4)
+    host = _FakeHost()
+    seen: dict[str, Any] = {}
+
+    def acquire(*_args: Any, **kwargs: Any) -> _FakeHost:
+        seen.update(kwargs)
+        return host
+
+    monkeypatch.setattr(audiocpp_runtime, "acquire_host", acquire)
+    engine = audiocpp_music.AudiocppMusicEngine(
+        models_dir, data_dir=data_dir, precision="bf16"
+    )
+    assert engine.is_available()[0] is True
+    engine.synthesize(
+        GenerateRequest(
+            caption="piano", lyrics="", duration_s=60.0, bpm=None, emotion="sadness"
+        ),
+        tmp_path / "out",
+    )
+    assert seen["music_model"] == bf16
+
+
+def test_default_precision_is_q8_and_rejects_unknown(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    assert audiocpp_music.model_path(models_dir) == audiocpp_music.model_path(
+        models_dir, "q8"
+    )
+    assert "q8_0.gguf" in audiocpp_music.model_path(models_dir).name
+    with pytest.raises(ValueError, match="precision"):
+        audiocpp_music.AudiocppMusicEngine(models_dir, precision="int4")

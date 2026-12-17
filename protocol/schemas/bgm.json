@@ -34,6 +34,14 @@
         "caption": {
           "type": "string",
           "description": "可选自定义风格描述；空则用情绪预设"
+        },
+        "precision": {
+          "type": "string",
+          "enum": [
+            "q8",
+            "bf16"
+          ],
+          "description": "本地配乐模型精度档位，默认 q8；bf16 需先下载对应模型"
         }
       }
     },

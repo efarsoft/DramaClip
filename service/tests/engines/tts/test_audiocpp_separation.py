@@ -202,7 +202,43 @@ def test_host_reuses_server_and_closes_after_last_release(
         assert server.closed is False
         second.release()
         assert server.closed is True
-        assert (str(data_dir.resolve()), "cpu") not in audiocpp_runtime._HOSTS
+        assert not audiocpp_runtime._HOSTS
+    finally:
+        for host in list(audiocpp_runtime._HOSTS.values()):
+            host.close()
+        audiocpp_runtime._HOSTS.clear()
+
+
+def test_host_uses_selected_music_model_over_discovered_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir)
+    old = tmp_path / "old-q8.gguf"
+    new = tmp_path / "new-bf16.gguf"
+    old.write_bytes(b"GGUF")
+    new.write_bytes(b"GGUF")
+    monkeypatch.setattr(
+        audiocpp_runtime,
+        "discover_host_models",
+        lambda _data: [
+            audiocpp_runtime.AudiocppModel(
+                id="htdemucs", family="htdemucs", path=old, task="sep"
+            ),
+            audiocpp_runtime.AudiocppModel(
+                id="ace_step", family="ace_step", path=old, task="gen"
+            ),
+        ],
+    )
+    _FakeServer.instances = []
+    monkeypatch.setattr(audiocpp_runtime, "AudiocppServer", _FakeServer)
+    try:
+        host = audiocpp_runtime.acquire_host(data_dir, "cpu", music_model=new)
+        host.ensure()
+        models = _FakeServer.instances[0].kwargs["models"]
+        ace = [item for item in models if item.family == "ace_step"]
+        assert len(ace) == 1 and ace[0].path == new
+        host.release()
     finally:
         for host in list(audiocpp_runtime._HOSTS.values()):
             host.close()

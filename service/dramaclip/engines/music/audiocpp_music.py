@@ -15,9 +15,17 @@ from dramaclip.infra import compute
 from dramaclip.infra.model_manager import audio_assets
 
 FAMILY = "ace_step"
-_MODEL_REL = Path("ACE-Step1.5-GGUF") / "turbo" / "ace-step-1.5-turbo-q8_0.gguf"
+PRECISIONS: tuple[str, ...] = ("q8", "bf16")
+DEFAULT_PRECISION = "q8"
+_Q8_REL = Path("ACE-Step1.5-GGUF") / "turbo" / "ace-step-1.5-turbo-q8_0.gguf"
+_BF16_REL = Path("ACE-Step1.5-GGUF") / "turbo" / "ace-step-1.5-turbo-bf16.gguf"
+# 保留旧常量名给既有测试与 Q8 默认档；BF16 单独常量。
+_MODEL_REL = _Q8_REL
 MODEL_SIZE = 6_185_468_096
 MODEL_SHA256 = "1f0015f81c10a1182531e6207c7aeaa060b8cad3470a2f88daa3cb74ed636e63"
+BF16_MODEL_SIZE = 10_090_406_336
+BF16_MODEL_SHA256 = "7aa8cc911bb7e47647bba619cf25afc22a42e35c568a102cd9a3b28a54b94013"
+_PRECISION_LABELS = {"q8": "Q8", "bf16": "BF16"}
 _GENERATION_TIMEOUT_S = 3600.0
 _COMPONENT = "music.acestep"
 
@@ -25,20 +33,42 @@ _COMPONENT = "music.acestep"
 _LOCK = threading.Lock()
 
 
-def model_path(models_dir: Path) -> Path:
-    return models_dir / "music" / "audiocpp" / FAMILY / _MODEL_REL
+def normalize_precision(value: str | None) -> str:
+    precision = str(value or DEFAULT_PRECISION).strip().lower()
+    if precision not in PRECISIONS:
+        raise ValueError(f"precision 只支持 {' / '.join(PRECISIONS)}，收到：{value!r}")
+    return precision
 
 
-def installed_model(models_dir: Path) -> Path | None:
-    path = model_path(models_dir)
+def _variant_spec(precision: str) -> tuple[Path, int, str]:
+    normalized = normalize_precision(precision)
+    if normalized == "bf16":
+        return _BF16_REL, BF16_MODEL_SIZE, BF16_MODEL_SHA256
+    return _Q8_REL, MODEL_SIZE, MODEL_SHA256
+
+
+def model_path(models_dir: Path, precision: str = DEFAULT_PRECISION) -> Path:
+    relative, _size, _sha = _variant_spec(precision)
+    family_dir = "ace_step_bf16" if normalize_precision(precision) == "bf16" else FAMILY
+    return models_dir / "music" / "audiocpp" / family_dir / relative
+
+
+def installed_model(
+    models_dir: Path, precision: str = DEFAULT_PRECISION
+) -> Path | None:
+    path = model_path(models_dir, precision)
+    _relative, expected_size, _sha = _variant_spec(precision)
     try:
-        return path if path.is_file() and path.stat().st_size == MODEL_SIZE else None
+        return path if path.is_file() and path.stat().st_size == expected_size else None
     except OSError:
         return None
 
 
-def available(models_dir: Path) -> bool:
-    return audio_assets.installed(models_dir.parent) and installed_model(models_dir) is not None
+def available(models_dir: Path, precision: str = DEFAULT_PRECISION) -> bool:
+    return (
+        audio_assets.installed(models_dir.parent)
+        and installed_model(models_dir, precision) is not None
+    )
 
 
 def _payload(request: GenerateRequest) -> dict[str, Any]:
@@ -85,11 +115,17 @@ class AudiocppMusicEngine:
     is_cloud = False
 
     def __init__(
-        self, models_dir: Path, device: str = "auto", *, data_dir: Path | None = None
+        self,
+        models_dir: Path,
+        device: str = "auto",
+        *,
+        data_dir: Path | None = None,
+        precision: str = DEFAULT_PRECISION,
     ) -> None:
         self._models_dir = models_dir
         self._data_dir = data_dir or models_dir.parent
         self._device = compute.normalize_requested(device)
+        self._precision = normalize_precision(precision)
         self._report: compute.ComputeReport | None = None
 
     @property
@@ -99,8 +135,12 @@ class AudiocppMusicEngine:
     def is_available(self) -> tuple[bool, str]:
         if not audio_assets.installed(self._data_dir):
             return False, "audio.cpp 运行时未安装（引擎页下载语音运行时）"
-        if installed_model(self._models_dir) is None:
-            return False, "缺模型资产 ACE-Step 1.5 Turbo GGUF（先在引擎页下载）"
+        if installed_model(self._models_dir, self._precision) is None:
+            label = _PRECISION_LABELS[self._precision]
+            return (
+                False,
+                f"缺模型资产 ACE-Step 1.5 Turbo {label} GGUF（先在引擎页下载）",
+            )
         try:
             audiocpp_runtime.backend_for(self._data_dir, self._device)
         except (RuntimeError, compute.ComputeUnavailableError) as exc:
@@ -145,7 +185,11 @@ class AudiocppMusicEngine:
         resolved: str | None = None,
     ) -> Path:
         host = audiocpp_runtime.acquire_host(
-            self._data_dir, backend, requested=self._device, reason=note
+            self._data_dir,
+            backend,
+            requested=self._device,
+            reason=note,
+            music_model=model_path(self._models_dir, self._precision),
         )
         try:
             result = host.request_task(

@@ -32,6 +32,9 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
   );
   const requiredModels = musicModels.filter((model) => model.required);
   const optionalModels = musicModels.filter((model) => !model.required);
+  const bf16Available = musicModels.some(
+    (model) => model.model_id === 'audiocpp-ace-step-bf16' && model.status === 'installed',
+  );
   const [notice, setNotice] = useState('');
   const { cloud, pane, setPane, activeCloud, segment } = useDomainTabState(
     'music_cloud',
@@ -64,6 +67,7 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
             mode="cloud"
             activeCloud={activeCloud}
             runtime={runtime}
+            bf16Available={bf16Available}
             notice={notice}
             setNotice={setNotice}
             onSubmitted={refresh}
@@ -97,6 +101,7 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
             mode="local"
             activeCloud={activeCloud}
             runtime={runtime}
+            bf16Available={bf16Available}
             notice={notice}
             setNotice={setNotice}
             onSubmitted={refresh}
@@ -119,8 +124,8 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
               />
               {optionalModels.length > 0 && (
                 <AssetGroup
-                  title="可选增强"
-                  hint="不装也能出曲，装了结构/和声更稳"
+                  title="可选档位"
+                  hint="默认 Q8 即可生成；需要更高精度时可按需下载 BF16"
                   models={optionalModels}
                   reports={domain.reports}
                   onChanged={domain.onChanged}
@@ -144,26 +149,64 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
   );
 }
 
-function GeneratePanel({
-  mode,
-  activeCloud,
-  runtime,
-  notice,
-  setNotice,
-  onSubmitted,
-  onUseLocal,
+function PrecisionSelect({
+  precision,
+  bf16Available,
+  onChange,
 }: {
+  precision: 'q8' | 'bf16';
+  bf16Available: boolean;
+  onChange: (value: 'q8' | 'bf16') => void;
+}): ReactElement {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd, flexWrap: 'wrap' }}>
+      <span>模型精度</span>
+      <Select
+        aria-label="配乐模型精度"
+        value={precision}
+        style={{ width: 220 }}
+        onChange={onChange}
+        options={[
+          { value: 'q8', label: 'Q8（默认，约 5.8GB）' },
+          {
+            value: 'bf16',
+            label: bf16Available ? 'BF16（高精度，约 9.4GB）' : 'BF16（需先下载，约 9.4GB）',
+            disabled: !bf16Available,
+          },
+        ]}
+      />
+      <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>
+        默认 Q8 体积更小；BF16 精度更高但需显卡/CPU 支持
+      </span>
+    </div>
+  );
+}
+
+interface GeneratePanelProps {
   mode: 'local' | 'cloud';
   activeCloud?: EngineConfig;
   runtime: BgmRuntimeStatus | null;
+  bf16Available: boolean;
   notice: string;
   setNotice: (text: string) => void;
   onSubmitted: () => void;
   onUseLocal: () => void;
-}): ReactElement {
+}
+
+function GeneratePanel({
+  mode,
+  activeCloud,
+  runtime,
+  bf16Available,
+  notice,
+  setNotice,
+  onSubmitted,
+  onUseLocal,
+}: GeneratePanelProps): ReactElement {
   const [selected, setSelected] = useState<readonly BgmEmotion[]>(['default']);
   const [perEmotion, setPerEmotion] = useState<number>(1);
   const [duration, setDuration] = useState<120 | 180>(120);
+  const [precision, setPrecision] = useState<'q8' | 'bf16'>('q8');
   const [caption, setCaption] = useState('');
   const [busy, setBusy] = useState(false);
   const isCloud = mode === 'cloud';
@@ -186,13 +229,15 @@ function GeneratePanel({
         per_emotion: perEmotion,
         duration_s: duration,
         caption: trimmed !== '' ? trimmed : undefined,
+        ...(isCloud ? {} : { precision }),
       });
       setNotice(
         isCloud
           ? `云端生成任务已提交（${String(selected.length)} 情绪 × ${String(perEmotion)} 首）——`
             + '时长以模型返回为准，完成后曲库自动入库'
           : `生成任务已提交（${String(selected.length)} 情绪 × ${String(perEmotion)} 首，`
-            + `${String(duration)}s 档）——进度看日志面板，完成后曲库自动入库`,
+            + `${String(duration)}s 档，${precision === 'bf16' ? 'BF16' : 'Q8'}）——`
+            + '进度看日志面板，完成后曲库自动入库',
       );
       onSubmitted();
     } catch (exc) {
@@ -225,14 +270,18 @@ function GeneratePanel({
                 value={duration}
                 style={{ width: 110 }}
                 onChange={(v) => { setDuration(v); }}
-                options={[
-                  { value: 120, label: '120 秒' },
-                  { value: 180, label: '180 秒' },
-                ]}
+                options={[{ value: 120, label: '120 秒' }, { value: 180, label: '180 秒' }]}
               />
             </>
           )}
         </div>
+        {!isCloud && (
+          <PrecisionSelect
+            precision={precision}
+            bf16Available={bf16Available}
+            onChange={setPrecision}
+          />
+        )}
         <Input
           placeholder="自定义风格描述（留空用情绪预设，如：雨夜霓虹下的爵士贝斯漫步）"
           value={caption}
@@ -447,7 +496,7 @@ function SetupChecklist({
         </div>
         {optional.length > 0 && (
           <div>
-            ③ 可选增强：{String(optionalInstalled)}/{String(optional.length)} 件（不装也能生成）
+            ③ 可选模型：{String(optionalInstalled)}/{String(optional.length)} 件（不装也能生成）
           </div>
         )}
       </div>

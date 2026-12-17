@@ -111,7 +111,9 @@ def fake_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _register_engine(monkeypatch: pytest.MonkeyPatch, engine: FakeEngine) -> None:
-    monkeypatch.setattr(bgm_api, "_engine", lambda _context: engine)
+    monkeypatch.setattr(
+        bgm_api, "_engine", lambda _context, *_args, **_kwargs: engine
+    )
 
 
 def _router(memory_db: sqlite3.Connection) -> Any:
@@ -275,6 +277,7 @@ def test_generate_rejects_bad_params_and_unavailable_engine(
 
     assert "emotions" in error_of({"emotions": ["happy"]})
     assert "duration_s" in error_of({"emotions": ["default"], "duration_s": 30})
+    assert "precision" in error_of({"emotions": ["default"], "precision": "int4"})
     assert "运行环境" in error_of({"emotions": ["default"]})
     assert context.job_store.jobs == {}
 
@@ -392,6 +395,15 @@ def test_local_engine_never_falls_back_to_music_venv(
     assert isinstance(engine, AudiocppMusicEngine)
 
 
+def test_engine_passes_precision_to_audio_cpp_backend(tmp_path: Path) -> None:
+    from dramaclip.engines.music.audiocpp_music import AudiocppMusicEngine
+
+    context = SimpleNamespace(settings={}, data_dir=tmp_path)
+    engine = bgm_api._engine(context, "bf16")
+    assert isinstance(engine, AudiocppMusicEngine)
+    assert engine._precision == "bf16"  # noqa: SLF001
+
+
 def test_acestep_engine_uses_injected_data_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -466,7 +478,7 @@ def test_cancel_during_synth_lands_cancelled_and_skips_library(
             return super().synthesize(request, out_dir)
 
     engine = CancelDuringSynth()
-    monkeypatch.setattr(bgm_api, "_engine", lambda _ctx: engine)
+    monkeypatch.setattr(bgm_api, "_engine", lambda _ctx, *_args, **_kwargs: engine)
     context = _context(memory_db, tmp_path, engine)
     job_id = context.job_store.create("bgm_generate", ref_id="suspense")
     context.job_store.mark_running(job_id)
@@ -532,7 +544,7 @@ def test_generate_cancelled_lands_cancelled_not_failed(
     import threading
 
     engine = FakeEngine()
-    monkeypatch.setattr(bgm_api, "_engine", lambda _ctx: engine)
+    monkeypatch.setattr(bgm_api, "_engine", lambda _ctx, *_args, **_kwargs: engine)
     context = _context(memory_db, tmp_path, engine)
     job_id = context.job_store.create("bgm_generate", ref_id="开心")
     context.job_store.mark_running(job_id)

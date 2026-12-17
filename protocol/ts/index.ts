@@ -1731,6 +1731,7 @@ export interface BgmGenerateRequest {
   readonly per_emotion?: number;
   readonly duration_s?: 120 | 180;
   readonly caption?: string;
+  readonly precision?: 'q8' | 'bf16';
 }
 
 export interface BgmGroup {

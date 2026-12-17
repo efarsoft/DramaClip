@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.bgm import library as bgm_library
+from dramaclip.engines.music import audiocpp_music
 from dramaclip.engines.music import generator as music_generator
 from dramaclip.engines.music.audiocpp_music import AudiocppMusicEngine
 from dramaclip.engines.music.cloud import FunMusicEngine
@@ -40,7 +41,9 @@ def _bgm_dir(context: Any) -> Path:
     return bgm_dir
 
 
-def _engine(context: Any) -> AudiocppMusicEngine | FunMusicEngine:
+def _engine(
+    context: Any, precision: str = audiocpp_music.DEFAULT_PRECISION
+) -> AudiocppMusicEngine | FunMusicEngine:
     """生成引擎：云端配置启用时走 Fun-Music，否则固定走 audio.cpp ACE-Step。
 
     `bgm.engine` 是 engine_configs.music_cloud 域的镜像键（启用即写、切回本地
@@ -53,7 +56,11 @@ def _engine(context: Any) -> AudiocppMusicEngine | FunMusicEngine:
             base_url=str(context.settings.get("bgm.base_url", "")),
         )
     models_dir = context.data_dir / "models"
-    return AudiocppMusicEngine(models_dir, data_dir=context.data_dir)
+    return AudiocppMusicEngine(
+        models_dir,
+        data_dir=context.data_dir,
+        precision=audiocpp_music.normalize_precision(precision),
+    )
 
 
 def _next_index(directory: Path, prefix: str) -> int:
@@ -150,7 +157,8 @@ def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None
     per_emotion = max(1, min(int(payload.get("per_emotion") or 1), 5))
     duration_s = float(payload.get("duration_s") or 120)
     caption = str(payload.get("caption") or "").strip() or None
-    engine = _engine(context)
+    precision = audiocpp_music.normalize_precision(payload.get("precision"))
+    engine = _engine(context, precision)
     cloud = engine.is_cloud
     license = _CLOUD_LICENSE if cloud else _LICENSE
     attribution = _CLOUD_ATTRIBUTION if cloud else _ATTRIBUTION
@@ -256,7 +264,11 @@ def register(router: Any, context: Any) -> None:
         duration_s = int(params.get("duration_s") or 120)
         if duration_s not in music_generator.DURATION_CHOICES:
             raise ValueError(f"duration_s 只支持 {music_generator.DURATION_CHOICES}")
-        engine = _engine(context)
+        try:
+            precision = audiocpp_music.normalize_precision(params.get("precision"))
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+        engine = _engine(context, precision)
         available, reason = engine.is_available()
         if not available:
             raise ValueError(reason)
@@ -278,7 +290,7 @@ def register(router: Any, context: Any) -> None:
         )
         threading.Thread(
             target=_generate_worker,
-            args=(context, job_id, dict(params, emotions=emotions)),
+            args=(context, job_id, dict(params, emotions=emotions, precision=precision)),
             name="bgm-generate",
             daemon=True,
         ).start()

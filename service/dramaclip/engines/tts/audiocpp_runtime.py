@@ -337,7 +337,7 @@ class AudiocppServer:
         self._cleanup_config()
 
 
-_HOSTS: dict[tuple[str, str], AudiocppHost] = {}
+_HOSTS: dict[tuple[str, str, str], AudiocppHost] = {}
 _HOSTS_LOCK = threading.Lock()
 
 
@@ -349,6 +349,7 @@ class AudiocppHost:
     backend: str
     requested: str = "auto"
     reason: str = ""
+    music_model: Path | None = None
     _leases: int = field(default=1, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
     _server: AudiocppServer | None = field(default=None, init=False, repr=False)
@@ -367,6 +368,20 @@ class AudiocppHost:
             if self._closed:
                 raise RuntimeError("audio.cpp 宿主已关闭")
             models = discover_host_models(self.data_dir)
+            if self.music_model is not None:
+                models = [
+                    item
+                    for item in models
+                    if not (item.family == "ace_step" and item.task == "gen")
+                ]
+                models.append(
+                    AudiocppModel(
+                        id="ace_step",
+                        family="ace_step",
+                        path=self.music_model,
+                        task="gen",
+                    )
+                )
             signature = tuple(
                 (item.id, item.family, str(item.path), item.task) for item in models
             )
@@ -400,7 +415,7 @@ class AudiocppHost:
             return self.ensure().request_task(model_id, request, timeout=timeout)
 
     def release(self) -> None:
-        key = (str(self.data_dir.resolve()), self.backend)
+        key = _host_key(self.data_dir, self.backend, self.music_model)
         with _HOSTS_LOCK:
             if self._closed:
                 return
@@ -419,16 +434,36 @@ class AudiocppHost:
             server.close()
 
 
+def _host_key(
+    data_dir: Path, backend: str, music_model: Path | None
+) -> tuple[str, str, str]:
+    model_key = str(music_model.resolve()) if music_model is not None else ""
+    return (str(data_dir.resolve()), backend, model_key)
+
+
 def acquire_host(
-    data_dir: Path, backend: str, *, requested: str = "auto", reason: str = ""
+    data_dir: Path,
+    backend: str,
+    *,
+    requested: str = "auto",
+    reason: str = "",
+    music_model: Path | None = None,
 ) -> AudiocppHost:
-    """取同目录同后端共享的宿主，并增加一个租约。"""
-    key = (str(data_dir.resolve()), backend)
+    """取同目录同后端共享的宿主，并增加一个租约。
+
+    配乐不同精度档位使用同一 family 但不同权重文件；把选中的路径放进宿主键与
+    配置，避免切换 Q8/BF16 时复用带旧权重的服务进程。
+    """
+    key = _host_key(data_dir, backend, music_model)
     with _HOSTS_LOCK:
         host = _HOSTS.get(key)
         if host is None or host._closed:
             host = AudiocppHost(
-                data_dir=data_dir, backend=backend, requested=requested, reason=reason
+                data_dir=data_dir,
+                backend=backend,
+                requested=requested,
+                reason=reason,
+                music_model=music_model,
             )
             _HOSTS[key] = host
         else:

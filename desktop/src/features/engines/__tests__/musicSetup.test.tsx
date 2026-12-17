@@ -10,12 +10,13 @@ import type { DomainTabProps } from '../EnginesPage';
 
 const mocks = vi.hoisted(() => ({
   download: vi.fn((modelId: string) => Promise.resolve({ job_id: `job-${modelId}` })),
+  generate: vi.fn<(request: unknown) => Promise<{ job_id: string }>>(() => Promise.resolve({ job_id: 'job-1' })),
   runtimeInstalled: { value: false },
 }));
 
 vi.mock('../../../services/client', () => ({
   bgmApi: {
-    generate: vi.fn(() => Promise.resolve({ job_id: 'job-1' })),
+    generate: (request: unknown) => mocks.generate(request),
     rescan: vi.fn(() => Promise.resolve({ tracks: 0 })),
     library: vi.fn(() => Promise.resolve({ groups: [], tracks: [] })),
     runtimeStatus: vi.fn(() => Promise.resolve({
@@ -121,7 +122,7 @@ describe('配乐页的就位清单', () => {
     });
     expect(screen.getByText('必需（1 件）')).toBeTruthy();
     expect(screen.getByText(/② 必需模型：0\/1 件已装/)).toBeTruthy();
-    expect(screen.getByText(/约 5\.8GB/)).toBeTruthy();
+    expect(screen.getAllByText(/约 5\.8GB/).length).toBeGreaterThan(0);
     expect(screen.getByRole('link', { name: '去运行环境处理' })).toBeTruthy();
 
     fireEvent.click(screen.getByText('下载缺的模型'));
@@ -151,5 +152,66 @@ describe('配乐页的就位清单', () => {
     });
     expect(screen.queryByText(/本地 BGM 还差/)).toBeNull();
     expect(screen.queryByText('下载缺的模型')).toBeNull();
+  });
+
+  it('BF16 作为可选档位展示，默认生成仍提交 Q8', async () => {
+    mocks.runtimeInstalled.value = true;
+    mocks.generate.mockClear();
+    render(
+      <MusicTab
+        domain={domainWith([
+          musicModel({ status: 'installed' }),
+          musicModel({
+            model_id: 'audiocpp-ace-step-bf16',
+            name: 'ACE-Step 1.5 Turbo BF16 GGUF（audio.cpp 配乐·高精度可选）',
+            required: false,
+            status: 'not_installed',
+            size_label: '~9.4GB',
+          }),
+        ])}
+      />,
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('可选档位')).toBeTruthy();
+    });
+    expect(screen.getByText('Q8（默认，约 5.8GB）')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('生成入库'));
+    await waitFor(() => {
+      expect(mocks.generate).toHaveBeenCalledWith(
+        expect.objectContaining({ precision: 'q8' }),
+      );
+    });
+  });
+
+  it('BF16 已下载后可以选择并随生成请求提交', async () => {
+    mocks.runtimeInstalled.value = true;
+    mocks.generate.mockClear();
+    render(
+      <MusicTab
+        domain={domainWith([
+          musicModel({ status: 'installed' }),
+          musicModel({
+            model_id: 'audiocpp-ace-step-bf16',
+            name: 'ACE-Step 1.5 Turbo BF16 GGUF（audio.cpp 配乐·高精度可选）',
+            required: false,
+            status: 'installed',
+            size_label: '~9.4GB',
+          }),
+        ])}
+      />,
+      { wrapper },
+    );
+
+    fireEvent.mouseDown(screen.getByLabelText('配乐模型精度'));
+    fireEvent.click(await screen.findByText('BF16（高精度，约 9.4GB）'));
+    fireEvent.click(screen.getByText('生成入库'));
+    await waitFor(() => {
+      expect(mocks.generate).toHaveBeenCalledWith(
+        expect.objectContaining({ precision: 'bf16' }),
+      );
+    });
   });
 });
