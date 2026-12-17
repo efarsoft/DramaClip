@@ -165,7 +165,8 @@ describe('/engines/:tab 深链选 tab', () => {
     expect(await screen.findByText('基础运行环境')).toBeTruthy();
     expect(screen.getAllByText('本地识别运行环境').length).toBeGreaterThan(0);
     expect(screen.getByText('视觉推理运行时')).toBeTruthy();
-    expect(screen.getByText('配乐运行环境')).toBeTruthy();
+    expect(screen.getByText('语音运行时（audio.cpp）')).toBeTruthy();
+    expect(screen.queryByText('配乐运行环境')).toBeNull();
     expect(screen.queryByText('开工就绪度')).toBeNull();
   });
 

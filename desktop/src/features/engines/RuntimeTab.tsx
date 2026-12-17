@@ -9,7 +9,6 @@ import { AudiocppRuntimeSlot } from './AudiocppRuntimeSlot';
 import { LlamaRuntimeSlot } from './LlamaRuntimeSlot';
 import { LocalRuntimeSlot } from './LocalRuntimeSlot';
 import { MachinePanel } from './MachinePanel';
-import { MusicRuntimeSlot } from './MusicRuntimeSlot';
 import { SectionCard } from './AssetKit';
 import { useGpuInfo } from './useGpuInfo';
 
@@ -43,9 +42,9 @@ export function RuntimeTab({
       </div>
       <SectionCard>
         <div style={{ display: 'grid', gap: tokens.spaceMd }}>
-          <strong style={{ color: tokens.textPrimary }}>语音合成运行时</strong>
+          <strong style={{ color: tokens.textPrimary }}>语音运行时（audio.cpp）</strong>
           <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            audio.cpp：本地配音、ASR、人声分离与配乐统一依赖；N 卡 CUDA 档，AMD / Intel（含 Arc）/ 其他显卡 Vulkan 档，无独显 CPU 档，按显卡自动选择。
+            本地配音、识别、人声分离与配乐统一依赖；N 卡 CUDA 档，AMD / Intel（含 Arc）/ 其他显卡 Vulkan 档，无独显 CPU 档，按显卡自动选择。
           </span>
           <AudiocppRuntimeSlot showInstalled />
         </div>
@@ -66,15 +65,6 @@ export function RuntimeTab({
             llama.cpp：本地画面理解档位依赖；CUDA / Vulkan / CPU 变体按显卡自动选择。
           </span>
           <LlamaRuntimeSlot showInstalled />
-        </div>
-      </SectionCard>
-      <SectionCard>
-        <div style={{ display: 'grid', gap: tokens.spaceMd }}>
-          <strong style={{ color: tokens.textPrimary }}>配乐运行环境</strong>
-          <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            ACE-Step：本地 BGM 生成依赖；云端 Fun-Music 不需要安装。
-          </span>
-          <MusicRuntimeSlot />
         </div>
       </SectionCard>
     </div>

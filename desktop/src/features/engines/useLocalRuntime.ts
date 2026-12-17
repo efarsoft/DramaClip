@@ -77,7 +77,7 @@ export function useLocalRuntime(): LocalRuntimeState {
           if (job.status === 'completed') {
             setJobId('');
             setInstallProblem('');
-            message.success('本地智能运行环境就绪');
+            message.success('本地识别运行环境就绪');
             void refresh();
           } else if (job.status === 'failed') {
             setJobId('');

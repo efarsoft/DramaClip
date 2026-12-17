@@ -1,4 +1,4 @@
-/** 本地智能运行环境安装槽（E-2）：统一运行环境页按全部依赖组判缺，一键安装/修复。 */
+/** 本地识别运行环境安装槽（E-2）：统一运行环境页按全部依赖组判缺，一键安装/修复。 */
 import type { ReactElement } from 'react';
 import { DownloadOutlined } from '@ant-design/icons';
 import { Button, Progress } from 'antd';
@@ -78,7 +78,7 @@ function UnknownView({ state }: { state: ReturnType<typeof useLocalRuntime> }): 
   return (
     <div style={SLOT_BOX}>
       <span style={{ color: tokens.colorWarning }}>
-        {`本地智能运行环境状态未知：探测失败（${state.probeProblem}）`}
+        {`本地识别运行环境状态未知：探测失败（${state.probeProblem}）`}
       </span>
       <Button size="small" style={{ marginLeft: 'auto' }} onClick={state.retryProbe}>
         重试探测

@@ -212,18 +212,18 @@ describe('总览页 · 运行环境状态行', () => {
   it('两个环境都装好 → 两行常驻绿账，不给多余动作', async () => {
     renderPanel();
     expect(await screen.findByText(/CUDA 运行库：已安装/)).toBeTruthy();
-    expect(await screen.findByText(/本地智能运行环境：已安装/)).toBeTruthy();
+    expect(await screen.findByText(/本地识别运行环境：已安装/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: '去安装' })).toBeNull();
     expect(screen.queryByRole('button', { name: /下载运行库/ })).toBeNull();
   });
 
-  it('缺本地智能环境 → 如实报缺并指向本页下方统一处理', async () => {
+  it('缺本地识别环境 → 如实报缺并指向本页下方统一处理', async () => {
     vi.mocked(localRuntimeApi.status).mockResolvedValue({
       installed: false, dir: '', torch_variant: 'unknown', groups: {},
     });
     renderPanel();
-    expect(await screen.findByText(/本地智能运行环境：未装齐/)).toBeTruthy();
-    expect(screen.getByText('见下方「本地智能运行环境」')).toBeTruthy();
+    expect(await screen.findByText(/本地识别运行环境：未装齐/)).toBeTruthy();
+    expect(screen.getByText('见下方「本地识别运行环境」')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '去安装' })).toBeNull();
   });
 
@@ -313,7 +313,7 @@ describe('总览页 · 运行环境状态行', () => {
     vi.mocked(localRuntimeApi.status).mockRejectedValue(new Error('pipe broken'));
     renderPanel();
     expect(await screen.findByText(/CUDA 运行库：状态未知/)).toBeTruthy();
-    expect(await screen.findByText(/本地智能运行环境：状态未知/)).toBeTruthy();
+    expect(await screen.findByText(/本地识别运行环境：状态未知/)).toBeTruthy();
     expect(screen.queryByText(/未安装/)).toBeNull();
   });
 });

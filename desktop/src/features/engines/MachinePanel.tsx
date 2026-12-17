@@ -168,7 +168,7 @@ function ScopeNote(): ReactElement {
             }}
           >
             <span>本卡回答硬件「装得下 / 跑得动」与两个运行环境在不在。</span>
-            <span>修复动作统一收在本页：CUDA 运行库在下载行，本地智能运行环境、视觉与配乐运行时在下方对应卡片。</span>
+            <span>修复动作统一收在本页：CUDA 运行库在下载行，本地识别与视觉运行时在下方对应卡片。</span>
             <span>某次转写实际走了哪张卡，看语音识别域内的转写加速卡。</span>
           </div>
         }
@@ -236,13 +236,13 @@ function EnvSection({
         </div>
       )}
       <EnvRow
-        label="本地智能运行环境"
+        label="本地识别运行环境"
         status={localRuntime}
         text={localRuntimeText(localRuntime)}
         action={
           localRuntime !== 'installed' && localRuntime !== 'loading' ? (
             <span style={{ color: tokens.textTertiary, fontSize: tokens.text.badge.size }}>
-              见下方「本地智能运行环境」
+              见下方「本地识别运行环境」
             </span>
           ) : undefined
         }
