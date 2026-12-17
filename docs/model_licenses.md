@@ -40,10 +40,7 @@
 | 资产 | 许可 | 状态 | 备注 |
 |---|---|---|---|
 | IndexTTS 源码 | bilibili-model-license | restricted | 与 IndexTTS-2.5 同裁决 |
-| CosyVoice 源码 | Apache-2.0 | approved | 固定 revision LICENSE |
-| Matcha-TTS | MIT | approved | CosyVoice 内嵌子模块 |
 | ACE-Step 源码 | MIT | approved | 权重许可见对应模型条目 |
-| PyWorld | MIT | approved | CosyVoice 内嵌子模块；当前推理链不安装 |
 | audio.cpp 运行时 | Apache-2.0 | approved | 官方 Windows 预编译包与源码同许可；权重按各自上游许可 |
 
 ## 5. 受限模型裁决与重估触发

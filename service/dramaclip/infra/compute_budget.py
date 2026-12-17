@@ -23,7 +23,7 @@ from __future__ import annotations
 import os
 
 #: 需要常驻模型进程的本地克隆系引擎：一个槽位 = 一个 worker 进程 = 一份模型内存
-_LOCAL_CLONE_ENGINES = frozenset({"indextts2", "cosyvoice", "audiocpp"})
+_LOCAL_CLONE_ENGINES = frozenset({"indextts2", "audiocpp"})
 
 _MAX_TTS_WORKERS = 4
 #: 每个本地克隆 worker 的常驻估算：取引擎卡上 IndexTTS-2.5 的模型体积 10.22GB 再加

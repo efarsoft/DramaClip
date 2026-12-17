@@ -18,21 +18,18 @@ from dramaclip.engines.analysis import runtime
 from dramaclip.engines.analysis import transcriber as asr_mod
 from dramaclip.engines.narration import synthesis as synthesis_mod
 from dramaclip.engines.tts import factory
-from dramaclip.engines.tts.engines import cosyvoice as cosyvoice_mod
 from dramaclip.engines.tts.engines import indextts2 as indextts2_mod
 from dramaclip.engines.tts.engines import kokoro as kokoro_mod
 from dramaclip.infra import compute, config, device_resolve
 from dramaclip.infra.model_manager import registry
 
 _LOCAL_ASR = ("faster_whisper", "sensevoice", "paraformer")
-_LOCAL_TTS = ("indextts2", "cosyvoice", "cosyvoice3")
+_LOCAL_TTS = ("indextts2",)
 _CAP = {
     "asr.faster_whisper": "faster_whisper_gpu",
     "asr.sensevoice": "funasr_gpu",
     "asr.paraformer": "funasr_gpu",
     "tts.indextts2": "indextts2_gpu",
-    "tts.cosyvoice": "indextts2_gpu",
-    "tts.cosyvoice3": "indextts2_gpu",
 }
 
 
@@ -107,7 +104,6 @@ def asr_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def tts_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(indextts2_mod, "IndexTts2Engine", _StubEngine)
-    monkeypatch.setattr(cosyvoice_mod, "CosyVoiceEngine", _StubEngine)
     monkeypatch.setattr(kokoro_mod, "KokoroEngine", _StubEngine)
 
 
@@ -174,7 +170,7 @@ def test_asr_cloud_engine_is_never_resolved(
     assert resolver.calls == []
 
 
-def test_tts_local_engines_receive_resolved_device(
+def test_tts_local_engine_receives_resolved_device(
     tmp_path: Path, resolver: _Recorder, tts_stubs: None
 ) -> None:
     resolver.device = "cpu"

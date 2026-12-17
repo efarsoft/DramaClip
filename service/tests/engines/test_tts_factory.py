@@ -24,8 +24,6 @@ def test_factory_supports_exactly_the_wired_engines() -> None:
             "edge",
             "kokoro",
             "indextts2",
-            "cosyvoice",
-            "cosyvoice3",
             "cosyvoice_cloud",
             "openai_compat",
             "audiocpp",
@@ -33,10 +31,13 @@ def test_factory_supports_exactly_the_wired_engines() -> None:
     )
 
 
-def test_dropped_engine_is_refused_not_silently_swapped(tmp_path: Path) -> None:
+@pytest.mark.parametrize("engine", ["sherpa_melo", "cosyvoice", "cosyvoice3"])
+def test_dropped_engine_is_refused_not_silently_swapped(
+    engine: str, tmp_path: Path
+) -> None:
     """设置里还写着撤下的引擎也得当面报错：换个引擎出声等于把业主的选择吞掉。"""
     with pytest.raises(ValueError, match="未知 TTS 引擎"):
-        factory.create("sherpa_melo", tmp_path / "models")
+        factory.create(engine, tmp_path / "models")
 
 
 def test_model_dir_has_no_default_engine(tmp_path: Path) -> None:

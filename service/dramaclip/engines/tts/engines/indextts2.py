@@ -541,8 +541,7 @@ class IndexTts2Engine:
     ) -> None:
         """送一个 job 给 worker 并等应答（协议见文件头注释）。
 
-        IO 锁/看门狗/握手记账在 local_bridge 单源—— cosyvoice 同引，一次挂死
-        不再能把任一引擎的合成链锁死。
+        IO 锁/看门狗/握手记账在 local_bridge 单源。
         """
         bridge = _bridge_for(self._slot)
         extra: dict[str, object] = {}

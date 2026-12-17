@@ -41,18 +41,6 @@ _FILE_RATCHET: dict[str, int] = {
     # +69（2026-12-09 并行主题，未提交在工作树）：转写精修/分析预检相关入参校验与
     # 守卫。该批落地并拆分 api/analysis 时随拆清，本行暂锁定当前实测值防继续膨胀。
     "dramaclip/api/analysis.py": 876,
-    # +3：stderr None 防御（2026-11-18 装测实锤）；+4：xpu 轮镜像 fallback（008eecf）
-    # +4：uv 报错带 exit code+stdout 兜底；+16：失败全量输出落盘 uv-last-error.log
-    # +4：报错带目标包名；+4：print→logger 十处（装测批·日志进文件）
-    # +4：audio-separator --no-deps 单装摘 diffq（cp310 轮止步，用户机无 MSVC
-    # 编译必炸，2026-11-19 新机实锤——注释两处 + 安装调用）
-    # +3：_run_uv 显式 UTF-8 解码——text=True 默认 GBK，uv 的 UTF-8 输出把读流
-    # 线程炸死，「exit 1 双流全空」真凶（2026-11-19 A/B 实锤）
-    # −25：PyWorld/WORLD 整链摘除（推理链不 import，源码构建须 MSVC 用户机没有，
-    # 2026-11-19 worker --check 卸载自检绿实证）
-    # +14（2026-12-09）：_worker_script 按包根推算 worker 脚本路径，替掉两处
-    # import engines 取 __file__（infra → engines 反向边）——含常量、helper 与注释。
-    "dramaclip/infra/model_manager/tts_runtime.py": 959,
 }
 
 _FUNC_RATCHET: dict[str, int] = {
@@ -92,8 +80,6 @@ _FUNC_RATCHET: dict[str, int] = {
     # +9：分离 cap 点亮 DML 实况（intel_xpu 块——徽标漏报 DirectML，2026-11-19 Arc 实测批）
     # +12：funasr 双实况门（dev 主进程 torch 无 XPU 只熄自己的灯——自检实锤批）
     "dramaclip/infra/device_profile.py::profile": 285,
-    # +10：P1-14 四件归档 SHA256 钉死（常量+调用点带参，2026-11-30）
-    "dramaclip/infra/model_manager/tts_runtime.py::install": 161,
 }
 
 

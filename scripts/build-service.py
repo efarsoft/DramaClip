@@ -239,8 +239,6 @@ def _assert_runtime_base_packaged() -> int:
         root / "uv-LICENSE-APACHE",
         root / "manifest.json",
         root / "archives" / "indextts-src.zip",
-        root / "archives" / "cosyvoice-src.zip",
-        root / "archives" / "matcha.tar.gz",
         root / "archives" / "acestep-src.zip",
     ]
     python = list((root / "python").glob("*/python.exe")) or list((root / "python").glob("python.exe"))

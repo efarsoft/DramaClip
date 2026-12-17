@@ -19,8 +19,7 @@ import sys
 from pathlib import Path
 
 #: IndexTTS 源码落位（tts_runtime.py 安装时解包），由桥进程经环境变量下发。
-#: 上游 pyproject 的 TOML 扩展写法 pip/uv 都解析不了，不走 pip 安装——与
-#: cosyvoice_worker 的 sys.path 方案同构。
+#: 上游 pyproject 的 TOML 扩展写法 pip/uv 都解析不了，不走 pip 安装。
 
 
 def _bootstrap_sys_path() -> None:

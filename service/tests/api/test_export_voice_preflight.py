@@ -169,7 +169,7 @@ def test_ensure_clone_voice_reuses_sibling_result(
 def test_ensure_clone_voice_writes_engine_specific_key(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """cosyvoice 提取的音色写 tts.voice.cosyvoice，不许错写进 indextts2 的 key。"""
+    """audiocpp 提取的音色写 tts.voice.audiocpp，不许错写进 indextts2 的 key。"""
     project_id, _ = _seed(memory_db, tmp_path)
     from dramaclip.engines.tts import auto_voice
     from dramaclip.infra.storage.repos import settings as settings_repo
@@ -183,14 +183,14 @@ def test_ensure_clone_voice_writes_engine_specific_key(
 
     monkeypatch.setattr(auto_voice, "extract_auto_voice", fake_extract)
     context = SimpleNamespace(conn=memory_db, data_dir=tmp_path, notifier=_log_only_notifier())
-    settings = _settings("cosyvoice")
+    settings = _settings("audiocpp")
     export_api._ensure_clone_voice(
         context, {}, project_id, episodes_repo, settings  # type: ignore[arg-type]
     )
 
-    assert settings["tts.voice.cosyvoice"].endswith("ref.wav")
+    assert settings["tts.voice.audiocpp"].endswith("ref.wav")
     assert settings_repo.get_all(memory_db).get("tts.voice.indextts2") in (None, ""), (
-        "cosyvoice 的参考音色不得写进 indextts2 的 key"
+        "audiocpp 的参考音色不得写进 indextts2 的 key"
     )
 
 

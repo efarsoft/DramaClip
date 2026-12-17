@@ -18,14 +18,6 @@ FAMILY = "ace_step"
 _MODEL_REL = Path("ACE-Step1.5-GGUF") / "turbo" / "ace-step-1.5-turbo-bf16.gguf"
 MODEL_SIZE = 10_090_406_336
 MODEL_SHA256 = "7aa8cc911bb7e47647bba619cf25afc22a42e35c568a102cd9a3b28a54b94013"
-_MODEL_SOURCES = (
-    "https://modelscope.cn/models/audio-cpp/audio.cpp-gguf/resolve/master/"
-    "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-bf16.gguf",
-    "https://hf-mirror.com/audio-cpp/audio.cpp-gguf/resolve/main/"
-    "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-bf16.gguf",
-    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/"
-    "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-bf16.gguf",
-)
 _GENERATION_TIMEOUT_S = 3600.0
 _COMPONENT = "music.acestep"
 

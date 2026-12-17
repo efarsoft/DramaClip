@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.infra.model_manager import runtime_assets, tts_runtime, uv_sources
+from dramaclip.infra.model_manager.archive_utils import extract_zip_stripped
 from dramaclip.infra.model_manager.uv_sources import _create_venv as _uv_create_venv
 from dramaclip.infra.model_manager.uv_sources import _run_uv as _uv_run
 
@@ -153,7 +154,7 @@ def install(
             "acestep-src.zip", runtimes / "acestep-src.zip", _ACESTEP_ZIP_SIZE,
             _ACESTEP_ZIP_SHA256, _ACESTEP_SOURCES, cancel,
         )
-        tts_runtime._extract_zip_stripped(archive, src)
+        extract_zip_stripped(archive, src)
         if archive == runtimes / "acestep-src.zip":
             archive.unlink(missing_ok=True)
     _check_cancel()

@@ -1,7 +1,7 @@
 """_fetch_first 的内容哈希对账（P1-14）：哈希不符删半成品、顺位试下一镜像。
 
 上游模型链（downloader）早已逐字节对账（HF lfs.oid/ModelScope Sha256）；
-本文件钉的是四件 GitHub 归档（uv/indextts/cosyvoice/matcha）——修订版
+本文件钉的是 GitHub 归档的下载对账（uv/indextts）——修订版
 钉死后字节可复现，SHA256 是供应链的真闸。
 """
 

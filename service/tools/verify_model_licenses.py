@@ -22,8 +22,6 @@ LEDGER = REPO / "docs" / "model_licenses.json"
 ROOT_LICENSE = REPO / "LICENSE"
 RUNTIME_ASSETS = {
     "indextts-src",
-    "cosyvoice-src",
-    "matcha-tts",
     "acestep-src",
     "audiocpp-src",
     "demucs-htdemucs",

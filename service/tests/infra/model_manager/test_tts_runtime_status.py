@@ -267,10 +267,7 @@ def test_worker_scripts_resolve() -> None:
     所以源码态与安装包态推到包根后拼的是同一个相对路径。这里钉住两边一致：
     推算出来的文件必须真的在源码树里存在，否则探针会拿一个不存在的脚本去跑。
     """
-    for parts in (
-        ("tts", "workers", "separation_worker.py"),
-        ("tts", "workers", "cosyvoice_worker.py"),
-    ):
+    for parts in (("tts", "workers", "separation_worker.py"),):
         script = tts_runtime._worker_script(*parts)  # noqa: SLF001 - 同包路径守卫
         assert script.is_file(), f"worker 脚本不存在：{script}"
         assert script.is_relative_to(tts_runtime._PACKAGE_ROOT), "必须在包内"  # noqa: SLF001

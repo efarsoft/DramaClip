@@ -426,13 +426,8 @@ _REQUIREMENTS: dict[str, tuple[str, ...]] = {
     # worker 加载三件套（engines/tts/workers/indextts_worker.py：cfg_path=config.yaml，
     # IndexTTS2 按 config 再取 gpt/s2mel 权重）。bpe.model 官方 2.5 仓库不带，不列判据。
     "indextts2": ("config.yaml", "gpt.pth", "s2mel.pth"),
-    # CosyVoice 三件套权重 + zero/cross 两种克隆模式都要用的语音 tokenizer onnx。
-    # 文件清单量自 HF FunAudioLLM/CosyVoice-300M 主分支（2026-09-24）。
-    "cosyvoice": ("cosyvoice.yaml", "llm.pt", "flow.pt", "hift.pt", "speech_tokenizer_v1.onnx"),
-    # v3 与 300M 的差异：cosyvoice3.yaml + speech_tokenizer_v3.onnx + CosyVoice-BlankEN/
-    # 目录（文本前端词表）。清单量自 HF Fun-CosyVoice3-0.5B-2512（本机验证组合的取文件集）。
-    "cosyvoice3": ("cosyvoice3.yaml", "llm.pt", "flow.pt", "hift.pt", "speech_tokenizer_v3.onnx"),
-    # audio.cpp：每族一个子目录（目录名=家族），任一份 GGUF 即视为有模型；二进制另由 audio_assets 管。
+    # audio.cpp：每族一个子目录（目录名=家族），任一份 GGUF 即视为有模型；
+    # 二进制另由 audio_assets 管。
     "audiocpp": ("*/*.gguf",),
 }
 _WEIGHT_SUFFIXES = (".bin", ".pth", ".pt", ".onnx", ".safetensors", ".gguf", ".ckpt")

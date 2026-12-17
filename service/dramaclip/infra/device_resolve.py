@@ -30,18 +30,14 @@ ASR_ENGINES: dict[str, str] = {
 }
 TTS_ENGINES: dict[str, str] = {
     "indextts2": "tts.indextts2",
-    "cosyvoice": "tts.cosyvoice",
-    "cosyvoice3": "tts.cosyvoice3",
 }
-#: component → cap。torch cu128 那套运行时同时承担 indextts2 / cosyvoice 系，
+#: component → cap。torch cu128 那套运行时承担 indextts2，
 #: 共用 ``indextts2_gpu`` 这一个 cap（键名是历史名，实质是「torch 栈 GPU」）。
 _COMPONENT_CAPS: dict[str, str] = {
     "asr.faster_whisper": "faster_whisper_gpu",
     "asr.sensevoice": "funasr_gpu",
     "asr.paraformer": "funasr_gpu",
     "tts.indextts2": "indextts2_gpu",
-    "tts.cosyvoice": "indextts2_gpu",
-    "tts.cosyvoice3": "indextts2_gpu",
 }
 
 _PENDING_REASON = "显卡状态探测中，交给引擎自判"

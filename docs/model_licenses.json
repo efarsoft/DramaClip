@@ -272,26 +272,6 @@
       "reevaluate_triggers": ["产品商业化", "上游许可变更"],
       "notes": "源码与权重共用 bilibili 自定义许可；分发时保留许可文本。"
     },
-    "cosyvoice-src": {
-      "asset_type": "source",
-      "license": "Apache-2.0",
-      "status": "approved",
-      "commercial": "allowed",
-      "release_allowed": true,
-      "checked_on": "2026-12-05",
-      "evidence": ["https://github.com/FunAudioLLM/CosyVoice"],
-      "notes": "本地固定 revision 的 LICENSE 为 Apache-2.0。"
-    },
-    "matcha-tts": {
-      "asset_type": "source",
-      "license": "MIT",
-      "status": "approved",
-      "commercial": "allowed",
-      "release_allowed": true,
-      "checked_on": "2026-12-05",
-      "evidence": ["https://github.com/shivammehta25/Matcha-TTS"],
-      "notes": "CosyVoice 内嵌子模块 LICENSE 为 MIT。"
-    },
     "acestep-src": {
       "asset_type": "source",
       "license": "MIT",

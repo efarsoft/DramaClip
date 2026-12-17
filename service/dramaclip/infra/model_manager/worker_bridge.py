@@ -287,8 +287,7 @@ def shutdown_venv_workers() -> None:
 
 
 # 自管子进程的引擎桥（tts local_bridge 等，不经 VenvWorker 会话）在首次 spawn 时
-# 登记收尸回调——不登记的桥没人收，Windows 上优雅退出会留占着模型内存的孤儿进程
-#（cosyvoice 的收尸函数全仓无人调用的实锤，2026-11-28 桥单源批钉住）。
+# 登记收尸回调——不登记的桥没人收，Windows 上优雅退出会留占着模型内存的孤儿进程。
 _PROCESS_REAPERS: list[Callable[[], None]] = []
 _REAPER_LOCK = threading.Lock()
 

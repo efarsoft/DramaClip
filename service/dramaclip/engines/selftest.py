@@ -36,7 +36,7 @@ def ping_wav() -> Path:
 def sample_ref_voice() -> Path:
     """随包 TTS 克隆参考音（Kokoro zf_001 合成，来历见 resources/selftest/README.md）。
 
-    克隆引擎（IndexTTS/CosyVoice 系）零样本合成本来就要一段参考音频；业主还没在
+    克隆引擎（IndexTTS / audio.cpp 克隆系）零样本合成本来就要一段参考音频；业主还没在
     配音页选参考时，自检用这段随包样例顶上——能力自检验的是「引擎能不能出声」，
     不是「业主配没配过音色」，两件事混在一起，新机器点自检就永远红。
     """

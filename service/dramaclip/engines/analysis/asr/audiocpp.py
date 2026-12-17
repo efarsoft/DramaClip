@@ -16,14 +16,6 @@ FAMILY = "moss_transcribe_diarize"
 _MODEL_REL = Path("MOSS-Transcribe-Diarize-GGUF") / "moss-transcribe-diarize-bf16.gguf"
 MODEL_SIZE = 1_833_018_080
 MODEL_SHA256 = "5bc627289e2586fc2d9269afda15a305e545a4ff3512c902889be71d58e56ad5"
-_MODEL_SOURCES = (
-    "https://modelscope.cn/models/audio-cpp/audio.cpp-gguf/resolve/master/"
-    "MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf",
-    "https://hf-mirror.com/audio-cpp/audio.cpp-gguf/resolve/main/"
-    "MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf",
-    "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/main/"
-    "MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf",
-)
 _COMPONENT = "asr.audiocpp"
 _TRANSCRIBE_TIMEOUT_S = 1800.0
 

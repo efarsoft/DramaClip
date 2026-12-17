@@ -186,8 +186,6 @@ def test_factory_capabilities_never_touches_supported_set() -> None:
             "edge",
             "kokoro",
             "indextts2",
-            "cosyvoice",
-            "cosyvoice3",
             "cosyvoice_cloud",
             "openai_compat",
             "audiocpp",

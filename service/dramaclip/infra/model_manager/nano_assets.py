@@ -19,8 +19,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from dramaclip.infra.model_manager.archive_utils import member_parts as _member_parts
 from dramaclip.infra.model_manager.fetch import download_file, require_sha256
-from dramaclip.infra.model_manager.tts_runtime import _member_parts
 
 NANO_TAG = "runtime-llamacpp-v0.2.6"
 _REPO = "modelscope/FunASR"

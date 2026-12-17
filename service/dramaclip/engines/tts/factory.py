@@ -13,16 +13,12 @@ from dramaclip.engines.tts.base import EngineCaps, TtsEngine
 from dramaclip.infra import device_resolve
 
 # 引擎 → 模型子目录（相对 models_dir）；None = 云端引擎，不需要本地模型。
-# cosyvoice 的目录名跟随清单 placement（tts/cosyvoice300m）——引擎名与目录名
-# 不同名是有意的：同引擎名将来还要装 CosyVoice3（placement funcosyvoice3），各占各目录。
 _MODEL_DIRS: dict[str, Path | None] = {
     "edge": None,
     "cosyvoice_cloud": None,
     "openai_compat": None,
     "kokoro": Path("tts") / "kokoro" / "Kokoro-82M-v1.1-zh",
     "indextts2": Path("tts") / "indextts2",
-    "cosyvoice": Path("tts") / "cosyvoice300m",
-    "cosyvoice3": Path("tts") / "funcosyvoice3",
     "audiocpp": Path("tts") / "audiocpp",
 }
 
@@ -109,12 +105,6 @@ def _create_engine(
         from dramaclip.engines.tts.engines.indextts2 import IndexTts2Engine
 
         return IndexTts2Engine(_local_dir(engine, models_dir), device=device)
-    if engine in ("cosyvoice", "cosyvoice3"):
-        from dramaclip.engines.tts.engines.cosyvoice import CosyVoiceEngine
-
-        # 引擎代际传进实例：300M 与 v3 的必需文件名不同（yaml/tokenizer 代际），
-        # 判据只认 registry 那一份，实例自己不再猜
-        return CosyVoiceEngine(_local_dir(engine, models_dir), engine, device=device)
     if engine == "audiocpp":
         from dramaclip.engines.tts.engines.audiocpp import AudiocppEngine
 

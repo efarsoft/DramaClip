@@ -6,7 +6,7 @@
 背书，或者老实说「还没真跑过」。
 
 账本落在 `data/runtime/last_runs.json`：一行一个引擎（键 = create_tts 的引擎名，
-如 indextts2 / kokoro / cosyvoice），记最近一次的毫秒时间、成败与一句原因。
+如 indextts2 / kokoro / audiocpp），记最近一次的毫秒时间、成败与一句原因。
 写盘走临时文件 + `os.replace`，读的一方永远看不到半截文件；同一引擎 30 秒内重复成功
 只写一次（一段一段的合成会把这里写成热路径，账本只需要「最近」）。
 """

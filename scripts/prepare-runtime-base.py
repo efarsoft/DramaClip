@@ -115,8 +115,6 @@ def prepare(force: bool = False) -> None:
     _ensure_python(uv, force)
     archives = (
         ("indextts-src.zip", tts_runtime._INDEXTTS_SOURCES, tts_runtime._INDEXTTS_ZIP_SIZE, tts_runtime._INDEXTTS_ZIP_SHA256),
-        ("cosyvoice-src.zip", tts_runtime._COSYVOICE_SOURCES, tts_runtime._COSYVOICE_ZIP_SIZE, tts_runtime._COSYVOICE_ZIP_SHA256),
-        ("matcha.tar.gz", tts_runtime._MATCHA_SOURCES, tts_runtime._MATCHA_TGZ_SIZE, tts_runtime._MATCHA_TGZ_SHA256),
         ("acestep-src.zip", music_runtime._ACESTEP_SOURCES, music_runtime._ACESTEP_ZIP_SIZE, music_runtime._ACESTEP_ZIP_SHA256),
     )
     for args in archives:

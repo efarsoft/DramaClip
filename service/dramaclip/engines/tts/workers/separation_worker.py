@@ -1,6 +1,6 @@
 """人声分离 worker：在隔离 venv（tts-venv，audio-separator）内运行。
 
-与 cosyvoice_worker / indextts_worker 的常驻协议不同，这是一次性进程：一次清洗
+与 indextts_worker 的常驻协议不同，这是一次性进程：一次清洗
 一条参考音频，跑完即退（模型加载 + 分离在 CPU 上约 30s，用户点击级操作不值得
 常驻占显存/内存）。协议是一行 JSON 到 stdout：
   {"ok": true, "out": "<干声路径>", "requested": "...", "resolved": "...",

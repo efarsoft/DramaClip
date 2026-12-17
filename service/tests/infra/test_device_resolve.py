@@ -19,8 +19,6 @@ _COMPONENTS = (
     "asr.sensevoice",
     "asr.paraformer",
     "tts.indextts2",
-    "tts.cosyvoice",
-    "tts.cosyvoice3",
 )
 
 
@@ -158,8 +156,8 @@ def test_resolve_engine_passes_through_engines_without_a_cap(fake_profile) -> No
     assert device_resolve.resolve_engine("tts", "edge", "cuda", Path("data")) is None
     assert device_resolve.resolve_engine("tts", "kokoro", "cuda", Path("data")) is None
     assert device_resolve.resolve_engine("asr", "dashscope_cloud", "cuda", Path("data")) is None
-    hit = device_resolve.resolve_engine("tts", "cosyvoice", "auto", Path("data"))
-    assert hit is not None and hit.component == "tts.cosyvoice"
+    hit = device_resolve.resolve_engine("tts", "indextts2", "auto", Path("data"))
+    assert hit is not None and hit.component == "tts.indextts2"
 
 
 def test_unknown_requested_value_is_a_param_error(fake_profile) -> None:

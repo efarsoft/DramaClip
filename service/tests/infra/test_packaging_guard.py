@@ -80,8 +80,8 @@ def test_build_refuses_without_runtime_base(
     root = tmp_path / "resources" / "runtime-base"
     for name in (
         "uv.exe", "uv-LICENSE-MIT", "uv-LICENSE-APACHE", "manifest.json",
-        "archives/indextts-src.zip", "archives/cosyvoice-src.zip",
-        "archives/matcha.tar.gz", "archives/acestep-src.zip", "python/cpython-3.11/python.exe",
+        "archives/indextts-src.zip", "archives/acestep-src.zip",
+        "python/cpython-3.11/python.exe",
     ):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)

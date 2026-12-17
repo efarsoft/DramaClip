@@ -1,14 +1,9 @@
-"""本地 TTS worker 进程桥单源：常驻 worker + 行 JSON 协议的一生（cosyvoice/indextts2）。
-
-为什么收这里：两引擎各自维护一份逐行同形的一生（spawn/就绪握手/一问一答/退出收尸/
-分块拼接）。看门狗修复（worker 卡死 → IO 锁永久排队，服务 ping 正常但合成全链锁死）
-当年只落了 indextts2——cosyvoice 定义了超时常量却仍用裸 readline，同款暴露面一直
-开着。收单源后看门狗/握手记账/收尸两引擎同时拥有。
+"""本地 TTS worker 进程桥单源：常驻 worker + 行 JSON 协议的一生（indextts2）。
 
 状态语义：每个引擎模块持有一个 WorkerBridge 实例，进程与就绪行记账全是实例态——
 factory 每次 new 引擎实例、worker 按引擎共享，与原模块级全局完全同构。
 
-协议（两 worker 逐字同形）：就绪行 ``{"ready": true, ...}`` 只发一次，按进程对象身份
+协议：就绪行 ``{"ready": true, ...}`` 只发一次，按进程对象身份
 记账（respawn 出新对象天然重置）；请求 ``{"id","text","voice","out"}``；应答
 ``{"id","ok": true|false,"error"?}``。
 """
@@ -170,8 +165,8 @@ class WorkerBridge:
             )
             self._proc_device = device
             # 优雅退出路径（service_app 的 worker_bridge.shutdown_venv_workers）
-            # 一并收走本桥——此前 cosyvoice 的收尸函数全仓无人调用，Windows 上
-            # 留孤儿进程占着模型内存。登记一次即可，shutdown 幂等随便重入。
+            # 一并收走本桥，Windows 上不留孤儿进程占着模型内存。登记一次即可，
+            # shutdown 幂等随便重入。
             worker_bridge.register_process_reaper(self.shutdown)
             return self._proc
 

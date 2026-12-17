@@ -1,18 +1,14 @@
-"""本地智能运行时引导：uv 拉起独立 venv（Python 3.11 + torch + 双栈 TTS + funasr + kokoro）。
+"""本地智能运行时引导：uv 拉起独立 venv（Python 3.11 + torch + TTS + funasr + kokoro）。
 
 主服务（Python 3.13）与各上游的约束不可调和——运行时是数据目录下的独立
 venv，由 uv 引导创建（uv 自动下载独立 CPython，用户机器零 Python 依赖）。
-四族能力**共用这一个 venv**（E-2 裁决：torch 单份不重复下载，存量已装机
-零迁移）：IndexTTS/CosyVoice（双栈 TTS）、funasr（本地 ASR）、kokoro（本地
-TTS）。transformers 定 4.52.1（IndexTTS 的 vendored 内部 API 硬需要；CosyVoice
-上游@074ca6dc 自己 pin 的 4.51.3 与之同代，跑在近原生版本上，cosyvoice_worker
-的 transformers-5 适配补丁在该版本下自动跳过；kokoro 只用 AlbertConfig 稳定
-API，4.x 可用——自检兜底）。产物路径：
+三族能力**共用这一个 venv**（E-2 裁决：torch 单份不重复下载，存量已装机
+零迁移）：IndexTTS（本地 TTS）、funasr（本地 ASR）、kokoro（本地 TTS）。
+transformers 定 4.52.1（IndexTTS 的 vendored 内部 API 硬需要；kokoro 只用
+AlbertConfig 稳定 API，4.x 可用——自检兜底）。产物路径：
   - engines/tts/engines/indextts2.py 探测 runtimes/tts-venv
-  - engines/tts/engines/cosyvoice.py 探测同一路径
   - engines/analysis/transcriber.py 的 funasr worker 探测同一路径（E2-2）
   - engines/tts/engines/kokoro.py 的 kokoro worker 探测同一路径（E2-3）
-  - CosyVoice 上游源码落 runtimes/cosyvoice-src（sys.path 引入，非 pip 包）
 
 **3.11 语法契约**（2026-12-06 定）：这个 venv 的 Python 版本被上游依赖锁在
 3.11，而服务包声明 requires-python >=3.12——PEP 695 泛型、PEP 701 多行
@@ -25,11 +21,10 @@ infra.single_flight / narration.tts_scheduler 的服务模块；需要共享逻�
 导入闭包，不要求机器上真有 3.11 解释器）。
 
 流程（阶段→进度）：uv.exe 下载(0-5) → venv 创建含独立 Python(5-15) →
-torch(15-45, GPU 探测定 cu128/CPU 变体) → 双栈依赖(45-60) → 分析依赖组
+torch(15-45, GPU 探测定 cu128/CPU 变体) → TTS 依赖(45-60) → 分析依赖组
 funasr(60-66) → kokoro 依赖组(66-70) → 人声分离 ORT(70-75，装后真探测) →
-源码 zip（IndexTTS + CosyVoice + Matcha-TTS）(75-95) → import
-自检（四族各一遍）(95-100)。全程多镜像容错，可取消，可重入（已存在阶段跳过；
-新增依赖组按 import 探针补装）。
+源码 zip（IndexTTS）(75-95) → import 自检（三族各一遍）(95-100)。全程多镜像
+容错，可取消，可重入（已存在阶段跳过；新增依赖组按 import 探针补装）。
 """
 
 from __future__ import annotations
@@ -41,19 +36,19 @@ import os
 import re
 import shutil
 import subprocess
-import tarfile
 import threading
-import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from dramaclip.infra import gpu
 from dramaclip.infra.model_manager import (
-    cosyvoice_patch,
     cuda_runtime,
     runtime_assets,
     runtime_groups,
+)
+from dramaclip.infra.model_manager.archive_utils import (
+    extract_zip_stripped as _extract_zip_stripped,
 )
 from dramaclip.infra.model_manager.fetch import download_file, require_sha256
 from dramaclip.infra.model_manager.uv_sources import _create_venv, _run_uv
@@ -87,7 +82,6 @@ _UV_SOURCES = [
     f"https://github.com/astral-sh/uv/releases/download/{_UV_VERSION}/uv-x86_64-pc-windows-msvc.zip",
 ]
 _PYPI_MIRROR = "https://pypi.tuna.tsinghua.edu.cn/simple"
-_GH_PROXY = "https://gh-proxy.com/https://github.com"
 _TORCH_XPU_INDEX = "https://download.pytorch.org/whl/xpu"
 # ONNX Runtime 1.18.0 在 PyPI 的默认轮是 CUDA 11.8 构建（导入 cublas64_11/
 # cudart64_110），与本机 cu12 运行库不兼容；微软官方 CUDA 12 源的同版本轮
@@ -112,9 +106,8 @@ _UV_ZIP_SIZE = 19103643  # uv 0.8.4 win-msvc.zip
 # 2026-11-30 逐件下载实量）。只比字节数的校验放得过「长度碰巧对、内容断了
 # 半截/被换包」的文件；哈希不符 fetch 会删半成品，多源循环顺位试下一镜像。
 _UV_ZIP_SHA256 = "817c50c80229f88de9699626ee3774c0cceed86099663e8fb00c5ffae7ea911c"
-# 双栈依赖并集。IndexTTS 基线 17 项；CosyVoice 追加项（派生自上游
-# requirements@074ca6dc 裁到合成所需，差异注释见各 pin）：
-_COSYVOICE_EXTRAS = [
+# TTS 推理依赖并集（含 IndexTTS 基线与克隆/音频处理所需包）。
+_TTS_EXTRAS = [
     "conformer==0.3.2",
     "diffusers==0.39.0",
     "hydra-core==1.3.6",
@@ -157,7 +150,7 @@ _SEPARATION_EXTRAS = [
 ]
 # 分析与 kokoro 两个依赖组的清单位于 runtime_groups（连同跳过判据与结尾验收）。
 # openai-whisper 20231117 在构建期需要 pkg_resources（已废）：20250625 是
-# Windows 实测可构建版（CosyVoice 只用它的 mel 前端）。
+# Windows 实测可构建版。
 # main 分支是移动目标：zip 字节数随上游推送变化，精确校验必碎——钉 commit。
 _INDEXTTS_REV = "ee40fa7d6c6b8a2c7f06105f9f1e65775b74868c"
 _INDEXTTS_SOURCES = [
@@ -166,24 +159,6 @@ _INDEXTTS_SOURCES = [
 ]
 _INDEXTTS_ZIP_SIZE = 35993020
 _INDEXTTS_ZIP_SHA256 = "a0e2c53621b090e142faee23e6815b9074548cffca2ff13d036a7025f6285468"
-_COSYVOICE_ZIP_SIZE = 1633232
-_COSYVOICE_ZIP_SHA256 = "4e7b1ce909f97abcc8afa0a890f92ccf2839ff435c698d4f04a1ba7aa71a022f"
-_MATCHA_TGZ_SIZE = 484695
-_MATCHA_TGZ_SHA256 = "59c43afae79110e4057eaa43f45b5558b556435da8fc85eab83f0c819ba3358d"
-#: CosyVoice 上游固定 revision（本机 Windows 实测组合所用）。
-_COSYVOICE_REV = "074ca6dc9e80a2f424f1f74b48bdd7d3fea531cc"
-_MATCHA_REV = "dd9105b34bf2be2230f4aa1e4769fb586a3c824e"
-# PyWorld/WORLD 有意不装：它只在 CosyVoice 训练数据处理里用，Python 3.11 Windows
-# 无预编译轮，终端机装它要 MSVC。源码落位后由 _patch_cosyvoice_training_imports
-# 把该导入改成可选，worker --check 会真导入 processor.py 守住这条边界。
-_MATCHA_SOURCES = [
-    f"{_GH_PROXY}/shivammehta25/Matcha-TTS/archive/{_MATCHA_REV}.tar.gz",
-    f"https://github.com/shivammehta25/Matcha-TTS/archive/{_MATCHA_REV}.tar.gz",
-]
-_COSYVOICE_SOURCES = [
-    f"{_GH_PROXY}/FunAudioLLM/CosyVoice/archive/{_COSYVOICE_REV}.zip",
-    f"https://github.com/FunAudioLLM/CosyVoice/archive/{_COSYVOICE_REV}.zip",
-]
 
 
 def _gpu_variant() -> str:
@@ -283,10 +258,6 @@ def analysis_ready(data_dir: Path) -> bool:
     if not venv_python(data_dir).is_file():
         return False
     return (venv / "Lib" / "site-packages" / "funasr" / "__init__.py").is_file()
-
-
-def cosyvoice_src_dir(data_dir: Path) -> Path:
-    return data_dir / "runtimes" / "cosyvoice-src"
 
 
 def _variant_marker(data_dir: Path) -> Path:
@@ -688,10 +659,9 @@ def install(
     _variant_marker(data_dir).write_text(variant, encoding="utf-8")
     _check_cancel()
 
-    # ④ 双栈其余依赖（清华镜像；transformers 定 4.52.1 = IndexTTS 硬需要 +
-    #    CosyVoice 上游同代版本，见模块头）。无条件重跑：pin 收敛即修复语义，
-    #    解析器对已满足的 pin 是快速空转。
-    _pct(45, "安装双栈推理依赖（transformers 4.52 等 58 项）")
+    # ④ TTS 依赖（清华镜像；transformers 定 4.52.1 = IndexTTS 硬需要）。
+    # 无条件重跑：pin 收敛即修复语义，解析器对已满足的 pin 是快速空转。
+    _pct(45, "安装 TTS 推理依赖（transformers 4.52 等）")
     # descript-audiotools 的教训（2026-09-29 真机实证）：它不是「上游搭车依赖」——
     # indextts/s2mel/dac 有 4 处真实 import，剔除后 IndexTTS worker 必死在
     # ModuleNotFoundError。但它的 protobuf<3.20 陈年 pin 与 onnx>=4.25 死锁是真，
@@ -704,7 +674,7 @@ def install(
             "g2p-en", "modelscope==1.27.0",
             "flatten-dict", "pysbd", "decorator", "ffmpy", "importlib-resources",
             "tensorboard", "randomname", "argbind", "docstring-parser",
-            *_COSYVOICE_EXTRAS, *_SEPARATION_EXTRAS, "--index-url", _PYPI_MIRROR)
+            *_TTS_EXTRAS, *_SEPARATION_EXTRAS, "--index-url", _PYPI_MIRROR)
     _check_cancel()
     _run_uv(uv, venv, "pip", "install", "--no-deps", "descript-audiotools==0.7.2",
             "--index-url", _PYPI_MIRROR)
@@ -726,8 +696,7 @@ def install(
     _install_ort(uv, venv, data_dir, check_cancel=_check_cancel, progress=_pct)
     _check_cancel()
 
-    # ⑤ 源码：IndexTTS zip（--no-deps 可编辑装）+ CosyVoice/Matcha
-    # （CosyVoice 非 pip 包：解包落位，由 worker 经 sys.path + 环境变量引入）
+    # ⑤ 源码：IndexTTS zip（源码落位，运行时经 sys.path 引入）
     src_root = runtimes / "indextts-src"
     if not (src_root / "pyproject.toml").is_file():
         _pct(75, "获取 IndexTTS 源码")
@@ -735,130 +704,22 @@ def install(
             "indextts-src.zip", runtimes / "indextts-src.zip", _INDEXTTS_ZIP_SIZE,
             _INDEXTTS_ZIP_SHA256, _INDEXTTS_SOURCES, cancel,
         )
-        # 与 CosyVoice 同一条解包路：裸 extractall 不校验成员名，归档里一个 ../ 就写到
-        # runtimes 外面；剥一层前缀的做法也顺手替掉 move + rmtree 的临时目录
         _extract_zip_stripped(archive, src_root)
         if archive == runtimes / "indextts-src.zip":
             archive.unlink(missing_ok=True)
     # IndexTTS 上游 pyproject 用了 uv 专属 TOML 扩展写 optional-deps（PEP 517 解析
-    # 直接拒），不走 pip——与 CosyVoice 同构：源码落位，运行时经 sys.path 引入
-    #（engines/tts/workers/indextts_worker.py 自举）。
+    # 直接拒），不走 pip；worker 自举 sys.path。
     _check_cancel()
 
-    cv_src = cosyvoice_src_dir(data_dir)
-    if not (cv_src / "cosyvoice" / "cli" / "cosyvoice.py").is_file():
-        _pct(84, "获取 CosyVoice 源码（固定 revision）")
-        archive = runtime_assets.materialize_archive(
-            "cosyvoice-src.zip", runtimes / "cosyvoice-src.zip", _COSYVOICE_ZIP_SIZE,
-            _COSYVOICE_ZIP_SHA256, _COSYVOICE_SOURCES, cancel,
-        )
-        _extract_zip_stripped(archive, cv_src)
-        if archive == runtimes / "cosyvoice-src.zip":
-            archive.unlink(missing_ok=True)
-    _check_cancel()
-
-    matcha = cv_src / "third_party" / "Matcha-TTS"
-    if not (matcha / "matcha" / "__init__.py").is_file():
-        _pct(87, "获取 Matcha-TTS 子模块")
-        archive = runtime_assets.materialize_archive(
-            "matcha.tar.gz", runtimes / "matcha.tar.gz", _MATCHA_TGZ_SIZE,
-            _MATCHA_TGZ_SHA256, _MATCHA_SOURCES, cancel,
-        )
-        _extract_tar_stripped(archive, matcha)
-        if archive == runtimes / "matcha.tar.gz":
-            archive.unlink(missing_ok=True)
-    _check_cancel()
-
-    # 上游 processor.py 顶层导入训练专用 pyworld（Python 3.11 无 Windows 轮），
-    # 推理配置会间接导入该文件；补成可选导入，避免 CosyVoice 因训练依赖起不来。
-    cosyvoice_patch.patch_cosyvoice_training_imports(cv_src)
-
-    # ⑥ 自检：四族各一遍（CosyVoice 走 worker --check，含 sys.path 引导）
+    # ⑥ 自检：三族各一遍
     _pct(96, "自检（首次 import 较慢）")
     if not status(data_dir)["installed"]:
         raise RuntimeError("自检失败：venv 已建但 indextts 导入异常，可重试修复")
-    worker_src = _worker_script("tts", "workers", "cosyvoice_worker.py")
-    cv_check = subprocess.run(  # noqa: S603 - 固定解释器固定参数
-        [str(py), str(worker_src), "--check"],
-        capture_output=True, text=True, timeout=300,
-        creationflags=_NO_WINDOW, check=False,
-        env={**os.environ, "DRAMACLIP_COSYVOICE_SRC": str(cv_src)},
-    )
-    if cv_check.returncode != 0:
-        raise RuntimeError("自检失败：cosyvoice 导入异常，可重试修复")
     runtime_groups.assert_groups_importable(py)
     invalidate_status(data_dir)  # 运行环境刚变：装前探到的旧态不许再回给界面
     _pct(100, "完成")
 
 
-def _member_parts(name: str) -> tuple[str, ...]:
-    """归档成员名的形状闸：绝对路径、盘符、``..`` 逃逸一律当场报错，其余返回规范化路径段。
-
-    解包的是第三方镜像拉下来的仓库归档，成员名属于外部输入：一条 ``repo-x/../../evil``
-    就能把文件写到 runtimes 之外，而装运行环境这步正握着用户目录的写权限。
-    宁可报错也不悄悄跳过——跳过只会得到一棵缺文件的源码树，然后在 pip 构建那步
-    抛一句看不出根因的错误。
-    """
-    parts = tuple(p for p in name.replace("\\", "/").split("/") if p not in ("", "."))
-    if name.startswith(("/", "\\")) or (len(name) > 1 and name[1] == ":") or not parts:
-        raise RuntimeError(f"归档成员是绝对路径，拒绝解包：{name!r}")
-    if ".." in parts:
-        raise RuntimeError(f"归档成员路径逃逸目标目录，拒绝解包：{name!r}")
-    return parts
-
-
-def _extract_zip_stripped(archive: Path, dest: Path) -> None:
-    """GitHub zip 有一层 <repo>-<rev>/ 前缀，剥掉后落 dest。"""
-    with zipfile.ZipFile(archive) as zf:
-        prefix = zf.namelist()[0].split("/")[0]
-        for member in zf.infolist():
-            _member_parts(member.filename)  # 原始名先过闸：绝对成员剥完前缀看着就"听话"了
-            name = member.filename.removeprefix(prefix + "/")
-            if not name:
-                continue
-            target = dest.joinpath(*_member_parts(name))
-            if member.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(zf.read(member))
-
-
-def _extract_tar_stripped(archive: Path, dest: Path) -> None:
-    """GitHub /archive/<sha>.tar.gz 有一层 <repo>-<sha>/ 前缀，剥掉后落 dest。
-
-    不走 ``tar.extract``：它按成员类型建符号链接/硬链接/设备节点，而链接本身就是
-    第二条逃逸通道（先落一个 ``a -> /``，再写 ``a/etc/...`` 就出圈了）。这里只认
-    目录与常规文件。
-    """
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(archive, "r:gz") as tar:
-        members = tar.getmembers()
-        strip = members[0].name.split("/")[0]
-        for member in members:
-            _member_parts(member.name)
-            name = member.name.removeprefix(strip + "/")
-            if not name:
-                continue
-            target = dest.joinpath(*_member_parts(name))
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
-            elif member.issym() or member.islnk():
-                # 仓库内数据目录的软链（真机 2026-11-13：Matcha 的 data → 数据集占位）：
-                # 运行期 import/合成链用不到；Windows 建链还要特权。跳过且绝不
-                # 实体化——软链是归档逃逸的第二条通道（P0-5 曾一律拒收），不落地
-                # 即无逃逸、性质等价；拒收则装环境死在 Matcha 的合法软链上。
-                continue
-            elif member.isfile():
-                handle = tar.extractfile(member)
-                if handle is None:
-                    raise RuntimeError(f"归档成员读不出来：{member.name}")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(handle.read())
-            else:
-                raise RuntimeError(
-                    f"归档里有非常规成员（{member.type!r}），拒绝解包：{member.name}"
-                )
 
 
 def _install_torch(uv: Path, venv: Path, variant: str) -> None:

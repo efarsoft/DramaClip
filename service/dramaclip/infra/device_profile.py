@@ -435,7 +435,7 @@ def profile(
     cuda_ok = is_nvidia and _cuda_major_ok(max_cuda_version)
     variant = _tts_torch_variant(torch_variant)
     # Intel XPU 双门：主机有 Arc/Ultra 级适配器 且 tts-venv 装的是 xpu 轮——
-    # 两条都真才点亮 torch 系引擎（funasr/indextts/cosyvoice/kokoro）的 XPU 结论
+    # 两条都真才点亮 torch 系引擎（funasr/indextts/kokoro）的 XPU 结论
     intel_xpu = (
         vendor == "intel"
         and variant == "xpu"
@@ -607,7 +607,7 @@ def profile(
         # ORT DML 装好即点亮——此前徽标漏报 DML 实况（2026-11-19 Arc 130T 实测
         # --probe-dml 真算 PASS，徽标却写「仅支持 NVIDIA CUDA」）。
         # 双实况门（2026-11-19 自检实锤）：funasr dev 态跑主进程 torch（PyPI 轮
-        # 无 XPU），indextts2/cosyvoice 恒走 tts-venv worker（xpu 轮）——主进程
+        # 无 XPU），indextts2 恒走 tts-venv worker（xpu 轮）——主进程
         # torch 在场且探不出 XPU 时只熄 funasr 灯，TTS 灯与 torch_device 不动。
         funasr_xpu_dead = service_torch_present() and not service_torch_has_xpu()
         if funasr_xpu_dead:

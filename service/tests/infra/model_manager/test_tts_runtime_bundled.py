@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -44,15 +43,7 @@ def test_install_uses_bundled_uv_python_and_sources(
 
     def fake_zip(_archive: Path, dest: Path) -> None:
         dest.mkdir(parents=True, exist_ok=True)
-        if dest.name == "indextts-src":
-            (dest / "pyproject.toml").write_text("", encoding="utf-8")
-        else:
-            (dest / "cosyvoice" / "cli").mkdir(parents=True)
-            (dest / "cosyvoice" / "cli" / "cosyvoice.py").write_text("", encoding="utf-8")
-
-    def fake_tar(_archive: Path, dest: Path) -> None:
-        (dest / "matcha").mkdir(parents=True)
-        (dest / "matcha" / "__init__.py").write_text("", encoding="utf-8")
+        (dest / "pyproject.toml").write_text("", encoding="utf-8")
 
     def no_fetch(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("内置基础资源齐全时不应访问 GitHub")
@@ -69,18 +60,10 @@ def test_install_uses_bundled_uv_python_and_sources(
     monkeypatch.setattr(tts_runtime.runtime_groups, "assert_groups_importable", lambda *_a: None)
     monkeypatch.setattr(tts_runtime, "_install_ort", lambda *_a, **_k: None)
     monkeypatch.setattr(tts_runtime, "_extract_zip_stripped", fake_zip)
-    monkeypatch.setattr(tts_runtime, "_extract_tar_stripped", fake_tar)
-    monkeypatch.setattr(
-        tts_runtime.cosyvoice_patch, "patch_cosyvoice_training_imports", lambda *_a: None
-    )
     monkeypatch.setattr(tts_runtime, "status", lambda *_a: {"installed": True})
     monkeypatch.setattr(tts_runtime, "invalidate_status", lambda *_a: None)
-    monkeypatch.setattr(tts_runtime, "_worker_script", lambda *_a: Path("worker.py"))
-    monkeypatch.setattr(
-        tts_runtime.subprocess, "run", lambda *_a, **_k: SimpleNamespace(returncode=0)
-    )
 
     tts_runtime.install(tmp_path, cancel=threading.Event())
 
     assert venv_python == [bundled_python]
-    assert archives == ["indextts-src.zip", "cosyvoice-src.zip", "matcha.tar.gz"]
+    assert archives == ["indextts-src.zip"]

@@ -11,9 +11,8 @@ python 按路径执行（sys.path[0]=本目录），且冻结态 worker .py 以 
 兄弟模块。两条路指向同一个物理文件，行为一致；worker venv 的「自包含」不变式不受
 影响（从不依赖包导入成功）。
 
-cosyvoice/acestep 两份探针**没有**并进来：它们在 auto/gpu 请求下只试 cuda 线
-（cosyvoice 的 xpu 是单线早退风格），与本模块的「全链 cuda → xpu」语义不同——
-是有意为之还是漏对齐未查证，合并等于悄悄改设备选择行为，留待真机验证后另行处理。
+独立探针不在本单源内：其设备选择语义与本模块的「全链 cuda → xpu」不同，
+合并会改变设备选择行为，待真机验证后另行处理。
 """
 
 from __future__ import annotations

@@ -1,8 +1,7 @@
 """worker 协议是 UTF-8：子进程必须按 UTF-8 解码 stdin，否则中文变鬼字。
 
 Windows 中文系统上子进程 stdin 默认走 GBK/surrogateescape，父进程写入的
-UTF-8 字节会被解成带孤立代理项的字符串——CosyVoice3 的 Rust tokenizer
-直接拒绝（TextEncodeInput），IndexTTS/Kokoro 则会安静地合成鬼话。
+UTF-8 字节会被解成带孤立代理项的字符串，IndexTTS/Kokoro 会安静地合成鬼话。
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from typing import Any
 import pytest
 
 from dramaclip.engines.tts import local_bridge
-from dramaclip.engines.tts.engines import cosyvoice, indextts2
+from dramaclip.engines.tts.engines import indextts2
 from dramaclip.infra.model_manager import tts_runtime, worker_bridge
 
 _STUB_WORKER = """\
@@ -74,20 +73,6 @@ def _fake_subprocess(captured: dict[str, Any]) -> SimpleNamespace:
         return _FakeProc()
 
     return SimpleNamespace(Popen=popen, PIPE=object(), CREATE_NO_WINDOW=0)
-
-
-def test_cosyvoice_worker_is_launched_with_utf8_stdio(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    captured: dict[str, Any] = {}
-    monkeypatch.setattr(cosyvoice._BRIDGE, "_proc", None)
-    monkeypatch.setattr(cosyvoice._BRIDGE, "_proc_device", None)
-    monkeypatch.setattr(cosyvoice._BRIDGE, "_hello", {})
-    # Popen 在 local_bridge 单源里发起：桩打桥模块的 subprocess，不是引擎模块
-    monkeypatch.setattr(local_bridge, "subprocess", _fake_subprocess(captured))
-
-    assert cosyvoice._ensure_worker(tmp_path, "cpu") is not None
-    assert captured["env"]["PYTHONIOENCODING"] == "utf-8"
 
 
 def test_indextts_worker_is_launched_with_utf8_stdio(

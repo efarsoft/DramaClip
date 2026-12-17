@@ -219,11 +219,11 @@ async function main() {
     path.join(runtimeBase, 'uv-LICENSE-APACHE'),
     path.join(runtimeBase, 'manifest.json'),
     pythonExe,
-    ...['indextts-src.zip', 'cosyvoice-src.zip', 'matcha.tar.gz', 'acestep-src.zip']
+    ...['indextts-src.zip', 'acestep-src.zip']
       .map((name) => path.join(runtimeBase, 'archives', name)),
   ].filter(Boolean);
-  check('内置基础运行资源齐全', runtimeFiles.length === 9 && runtimeFiles.every(existsSync),
-    `${runtimeFiles.length}/9`);
+  check('内置基础运行资源齐全', runtimeFiles.length === 7 && runtimeFiles.every(existsSync),
+    `${runtimeFiles.length}/7`);
   const gpuLeftovers = ['torch', 'CUDA', 'cuda', 'XPU', 'xpu']
     .filter((name) => existsSync(path.join(runtimeBase, name)));
   check('基础运行资源不含 GPU 变体', gpuLeftovers.length === 0,
