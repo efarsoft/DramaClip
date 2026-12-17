@@ -15,14 +15,14 @@ function statusOf(info: GpuInfo | null, device: string): { text: string; color: 
   }
   if (device === 'cpu') {
     return {
-      text: '显卡在位 · 当前设置强制 CPU，切回「自动」即可启用 GPU 加速',
+      text: '显卡在位 · 当前设置强制 CPU；如需 GPU 加速，切回「自动」并在下方升级运行时',
       color: tokens.colorWarning,
     };
   }
   if (info.vendor === 'nvidia') {
-    return { text: '显卡在位 · audio.cpp / llama.cpp 自动选择 CUDA 后端', color: tokens.colorSuccess };
+    return { text: '显卡在位 · 可在下方升级 audio.cpp / llama.cpp 到 CUDA 加速档', color: tokens.colorSuccess };
   }
-  return { text: '显卡在位 · audio.cpp 自动选择 Vulkan 后端，视觉按后端能力选择', color: tokens.colorSuccess };
+  return { text: '显卡在位 · 可在下方升级 audio.cpp / llama.cpp 到 Vulkan 加速档', color: tokens.colorSuccess };
 }
 
 /** 硬编口径按厂商点名：视频导出由导出时真试编决定。 */

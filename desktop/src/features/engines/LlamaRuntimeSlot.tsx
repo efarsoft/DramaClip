@@ -85,8 +85,7 @@ export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: bo
     <div style={SLOT_BOX}>
       <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: layout.stack.tight }}>
         <span style={{ color: tokens.colorWarning }}>
-          视觉推理运行时未安装（llama.cpp，画面理解本地档依赖；变体按显卡自动选——
-          N 卡 CUDA 档约 0.6~0.7GB，AMD/Intel 显卡 Vulkan 档约 37MB，无独显 CPU 档约 24MB）
+          视觉推理运行时缺失（llama.cpp，画面理解本地档依赖；安装包已内置 CPU 基础版，如被移除可重新下载：有显卡时下载 CUDA / Vulkan 加速档）
         </span>
         {state.problem !== '' && <span style={{ color: tokens.errorText }}>{state.problem}</span>}
       </span>

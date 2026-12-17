@@ -7,11 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EmptyWorkbench } from '../EmptyWorkbench';
 
 vi.mock('../../../services/client', () => ({
-  localRuntimeApi: {
+  audiocppRuntimeApi: {
     status: vi.fn(() =>
       Promise.resolve({
-        installed: true, dir: '', torch_variant: 'cuda',
-        groups: { indextts: true, funasr: true, kokoro: true, torch: true },
+        installed: true, variant: 'cpu', recommended_variant: 'cpu',
       }),
     ),
     install: vi.fn(() => Promise.resolve({ job_id: 'j' })),

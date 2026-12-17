@@ -26,7 +26,7 @@ describe('GpuCard 厂商分支', () => {
 
   it('amd → 说清 audio.cpp 走 Vulkan，视频导出可用 AMF', () => {
     card('amd', 'Radeon RX 6600');
-    expect(screen.getByText(/audio\.cpp 自动选择 Vulkan 后端/)).toBeTruthy();
+    expect(screen.getByText(/升级 audio\.cpp \/ llama\.cpp 到 Vulkan 加速档/)).toBeTruthy();
     expect(
       screen.getByText(/Radeon RX 6600 · 驱动 31\.0\.1 · 视频导出可用 AMD 硬件编码（AMF，导出时真试编）/),
     ).toBeTruthy();
@@ -48,14 +48,14 @@ describe('GpuCard 厂商分支', () => {
     expect(screen.getByText(/视频导出将真试编，全不可用回退 libx264/)).toBeTruthy();
   });
 
-  it('nvidia → audio.cpp / llama.cpp 自动选 CUDA', () => {
+  it('nvidia → 提示升级 audio.cpp / llama.cpp 到 CUDA', () => {
     card('nvidia', 'RTX 4060');
-    expect(screen.getByText(/audio\.cpp \/ llama\.cpp 自动选择 CUDA 后端/)).toBeTruthy();
+    expect(screen.getByText(/升级 audio\.cpp \/ llama\.cpp 到 CUDA 加速档/)).toBeTruthy();
     expect(screen.getByText(/RTX 4060/)).toBeTruthy();
   });
 
   it('设备钉在 CPU：说明可切回自动启用 GPU', () => {
     card('nvidia', 'RTX 4060', 'cpu');
-    expect(screen.getByText(/当前设置强制 CPU，切回「自动」即可启用 GPU 加速/)).toBeTruthy();
+    expect(screen.getByText(/当前设置强制 CPU；如需 GPU 加速，切回「自动」并在下方升级运行时/)).toBeTruthy();
   });
 });

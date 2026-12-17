@@ -84,7 +84,7 @@ export function AudiocppRuntimeSlot({ showInstalled = false }: { showInstalled?:
     <div style={SLOT_BOX}>
       <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: layout.stack.tight }}>
         <span style={{ color: tokens.colorWarning }}>
-          语音运行时未安装（audio.cpp，本地配音 TTS 依赖；变体按显卡自动选——N 卡 CUDA 档，AMD / Intel（含 Arc 独显与核显）/ 其他显卡 Vulkan 档，无独显 CPU 档）
+          语音运行时缺失（audio.cpp；安装包已内置 CPU 基础版，如被移除可重新下载：有显卡时下载 CUDA / Vulkan 加速档）
         </span>
         {state.problem !== '' && <span style={{ color: tokens.errorText }}>{state.problem}</span>}
       </span>

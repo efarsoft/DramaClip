@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** 首启三步：ASR 步一键装齐 audio.cpp + MOSS 识别模型；组件静态面与发起转发。 */
+/** 首启三步：ASR 步下载 MOSS 识别模型（audio.cpp CPU 基础版随包）；组件静态面与发起转发。 */
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { MemoryRouter } from 'react-router-dom';
@@ -63,21 +63,21 @@ describe('OnboardingSteps', () => {
   it('清单未回（null）：回退去下载跳转，一键入口不出现', () => {
     renderSteps(null);
     expect(screen.getByText('去下载')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /一键装齐/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /下载 MOSS 识别模型/ })).toBeNull();
     expect(screen.getByText('去配置')).toBeTruthy();
   });
 
-  it('MOSS 未装：呈现一键装齐入口，不再跳引擎中心', () => {
+  it('MOSS 未装：呈现下载 MOSS 入口，不再跳引擎中心', () => {
     renderSteps([model('audiocpp-moss-asr', 'not_installed')]);
-    expect(screen.getByText('一键装齐（audio.cpp + MOSS 识别模型）')).toBeTruthy();
+    expect(screen.getByText('下载 MOSS 识别模型')).toBeTruthy();
     expect(screen.queryByText('去下载')).toBeNull();
   });
 
-  it('点一键装齐：运行时已就绪后以 MOSS 模型发起下载', async () => {
+  it('点下载 MOSS：运行时已就绪后以 MOSS 模型发起下载', async () => {
     runtimeStatus.mockResolvedValue({ installed: true, variant: 'cuda124', dir: 'C:/rt' });
     download.mockResolvedValue({ job_id: 'd1' });
     renderSteps([model('audiocpp-moss-asr', 'not_installed')]);
-    screen.getByText('一键装齐（audio.cpp + MOSS 识别模型）').click();
+    screen.getByText('下载 MOSS 识别模型').click();
     await waitFor(() => {
       expect(download).toHaveBeenCalledWith('audiocpp-moss-asr', undefined);
     });
@@ -85,7 +85,7 @@ describe('OnboardingSteps', () => {
 
   it('MOSS 已装：这步已完成——打勾且不再给入口', () => {
     renderSteps([model('audiocpp-moss-asr', 'installed')]);
-    expect(screen.queryByRole('button', { name: /一键装齐/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /下载 MOSS 识别模型/ })).toBeNull();
     expect(screen.queryByText('去下载')).toBeNull();
   });
 

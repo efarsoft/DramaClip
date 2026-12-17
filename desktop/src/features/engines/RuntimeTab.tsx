@@ -43,7 +43,7 @@ export function RuntimeTab({
         <div style={{ display: 'grid', gap: tokens.spaceMd }}>
           <strong style={{ color: tokens.textPrimary }}>语音运行时（audio.cpp）</strong>
           <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            本地配音、识别、人声分离与配乐统一依赖；N 卡 CUDA 档，AMD / Intel（含 Arc）/ 其他显卡 Vulkan 档，无独显 CPU 档，按显卡自动选择。
+            本地识别、配音、人声分离与配乐统一依赖；安装包已内置 CPU 基础版，检测到可用显卡时可下载 CUDA / Vulkan 加速档。
           </span>
           <AudiocppRuntimeSlot showInstalled />
         </div>
@@ -52,7 +52,7 @@ export function RuntimeTab({
         <div style={{ display: 'grid', gap: tokens.spaceMd }}>
           <strong style={{ color: tokens.textPrimary }}>视觉推理运行时</strong>
           <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            llama.cpp：本地画面理解档位依赖；CUDA / Vulkan / CPU 变体按显卡自动选择。
+            llama.cpp：本地画面理解档位依赖；安装包已内置 CPU 基础版，检测到可用显卡时可下载 CUDA / Vulkan 加速档。
           </span>
           <LlamaRuntimeSlot showInstalled />
         </div>

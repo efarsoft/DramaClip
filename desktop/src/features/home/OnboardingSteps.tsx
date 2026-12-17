@@ -3,7 +3,7 @@
  * 每步带完成状态与直达入口——就绪判定与右栏「环境就绪度」同一数据源（models.list
  * 的 ASR 模型 + llmBaseUrl），两边不各算一份。第三步在空态里恒为当前步。
  *
- * ASR 步一键串装：audio.cpp 语音运行时 + MOSS Transcribe Diarize 模型。
+ * ASR 步下载 MOSS Transcribe Diarize 识别模型（audio.cpp 语音运行时已随安装包内置 CPU 基础版）。
  * 清单缺席时回退「去下载」跳转。
  */
 import { CheckCircleFilled, DownloadOutlined } from '@ant-design/icons';
@@ -44,7 +44,7 @@ export function OnboardingSteps({
 }: {
   models: ModelInfo[] | null;
   llmBaseUrl: string;
-  /** 一键装齐完成（或取消销账）后重拉 models.list——步骤勾选与环境就绪度同步翻转。 */
+  /** 下载完成（或取消销账）后重拉 models.list——步骤勾选与环境就绪度同步翻转。 */
   onModelsChanged: () => void;
 }): ReactElement {
   const navigate = useNavigate();
@@ -79,7 +79,7 @@ export function OnboardingSteps({
     ) : asrInstalled ? (
       '本地识别已就绪（audio.cpp + MOSS）'
     ) : (
-      '本地识别统一走 audio.cpp（MOSS）：一键装齐语音运行时 + 识别模型'
+      '本地识别统一走 audio.cpp（MOSS）：运行包已随安装包内置，只需下载识别模型'
     );
   const steps: readonly Step[] = [
     {
@@ -209,7 +209,7 @@ function AsrStepActions({
       run();
     } catch (error: unknown) {
       // 串行闸等拒绝原话上屏（服务端_job 层还有终态账，这里只是发起面）
-      message.error(errorText(error, '一键装齐发起失败'));
+      message.error(errorText(error, '发起下载失败'));
     }
   };
 
@@ -266,7 +266,7 @@ function AsrStepActions({
             launch(startRecommended);
           }}
         >
-          一键装齐（audio.cpp + MOSS 识别模型）
+          下载 MOSS 识别模型
         </Button>
       )}
     </ActionBox>

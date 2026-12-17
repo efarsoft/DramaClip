@@ -127,7 +127,7 @@ export function useOnboardingChain(onChanged: () => void): OnboardingChain {
       onChanged();
     } catch (error: unknown) {
       if (isCancelled()) return;
-      settle({ kind: 'error', problem: errorText(error, '一键装齐失败：服务端未给出原因') });
+      settle({ kind: 'error', problem: errorText(error, '本地识别准备失败：服务端未给出原因') });
     }
   }, [isCancelled, onChanged, settle, waitForModel]);
 
