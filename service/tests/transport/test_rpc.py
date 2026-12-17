@@ -148,8 +148,6 @@ def test_critical_write_methods_have_result_models() -> None:
         "export.submit",
         "export.retry",
         "models.download",
-        "models.install_runtime",
-        "models.install_local_runtime",
         "models.llama_install",
         "models.audiocpp_install",
         "project.delete",

@@ -4,16 +4,17 @@ import { describe, expect, it } from 'vitest';
 import { workReadiness } from '../workReadiness';
 import { model, report, reportsOf, selftestOk, selftestsOf } from './fixtures';
 
+const MOSS_ID = 'audiocpp-moss-asr';
 const asr = model({
-  model_id: 'faster-whisper-small',
+  model_id: MOSS_ID,
   kind: 'asr',
-  engine: 'faster_whisper',
-  name: 'Whisper Small',
+  engine: 'audiocpp',
+  name: 'MOSS 识别',
   required: true,
 });
 
-const READY = reportsOf(report({ model_id: 'faster-whisper-small', kind: 'asr' }));
-const TESTED = selftestsOf(['faster-whisper-small', selftestOk()]);
+const READY = reportsOf(report({ model_id: MOSS_ID, kind: 'asr', engine: 'audiocpp' }));
+const TESTED = selftestsOf([MOSS_ID, selftestOk()]);
 
 describe('workReadiness · 全绿', () => {
   it('四个环节全绿 → 可开工', () => {
@@ -21,22 +22,22 @@ describe('workReadiness · 全绿', () => {
       models: [asr],
       reports: READY,
       selftests: TESTED,
-      settings: { 'asr.model': 'small', 'tts.engine': 'edge', 'llm.base_url': 'https://x/v1' },
+      settings: { 'asr.engine': 'audiocpp', 'tts.engine': 'edge', 'llm.base_url': 'https://x/v1' },
       ffmpegVersion: '8.1.1',
     });
     expect(steps.map((s) => s.ok)).toEqual([true, true, true, true]);
     expect(steps[3]?.detail).toBe('ffmpeg 8.1.1');
   });
 
-  it('校验过了但没自检 → 转写格红「待自检」（§10.1 缺陷 4：不给未证实的发绿灯）', () => {
+  it('校验过了但没自检 → 转写格红「待自检」', () => {
     const steps = workReadiness({
       models: [asr],
       reports: READY,
-      settings: { 'asr.model': 'small', 'tts.engine': 'edge', 'llm.base_url': 'https://x/v1' },
+      settings: { 'asr.engine': 'audiocpp', 'tts.engine': 'edge', 'llm.base_url': 'https://x/v1' },
       ffmpegVersion: '8.1.1',
     });
     expect(steps[0]?.ok).toBe(false);
-    expect(steps[0]?.detail).toBe('Whisper Small · 待自检');
+    expect(steps[0]?.detail).toBe('MOSS 识别 · 待自检');
   });
 });
 
@@ -45,37 +46,38 @@ describe('workReadiness · 转写环节', () => {
     const steps = workReadiness({
       models: [
         model({
-          model_id: 'faster-whisper-small',
+          model_id: MOSS_ID,
           kind: 'asr',
-          engine: 'faster_whisper',
+          engine: 'audiocpp',
+          name: 'MOSS 识别',
           status: 'not_installed',
           size_bytes: 0,
         }),
       ],
       reports: reportsOf(),
-      settings: { 'asr.model': 'small' },
+      settings: { 'asr.engine': 'audiocpp' },
       ffmpegVersion: '8.1.1',
     });
     expect(steps[0]?.ok).toBe(false);
     expect(steps[0]?.detail).toContain('缺模型');
   });
 
-  it('ASR 换了引擎（sensevoice）时按 asr.engine 找资产，不再盯死 whisper 档位', () => {
-    const sense = model({
-      model_id: 'sensevoice-small',
+  it('云端 ASR 引擎按 asr.engine 找回对应资产', () => {
+    const cloud = model({
+      model_id: 'dashscope-cloud-asr',
       kind: 'asr',
-      engine: 'sensevoice',
-      name: 'SenseVoice Small',
+      engine: 'dashscope_cloud',
+      name: '百炼云端识别',
     });
     const steps = workReadiness({
-      models: [sense],
-      reports: reportsOf(report({ model_id: 'sensevoice-small', kind: 'asr', engine: 'sensevoice' })),
-      selftests: selftestsOf(['sensevoice-small', selftestOk({ chars: 42 })]),
-      settings: { 'asr.engine': 'sensevoice', 'asr.model': 'small' },
+      models: [cloud],
+      reports: reportsOf(report({ model_id: 'dashscope-cloud-asr', kind: 'asr', engine: 'dashscope_cloud' })),
+      selftests: selftestsOf(['dashscope-cloud-asr', selftestOk({ chars: 42 })]),
+      settings: { 'asr.engine': 'dashscope_cloud' },
       ffmpegVersion: '8.1.1',
     });
     expect(steps[0]?.ok).toBe(true);
-    expect(steps[0]?.detail).toBe('SenseVoice Small · 就绪');
+    expect(steps[0]?.detail).toBe('百炼云端识别 · 就绪');
   });
 });
 
@@ -99,7 +101,7 @@ describe('workReadiness · 配音环节', () => {
     expect(kokoro[2]?.detail).toBe('Kokoro 82M 中文 · 缺模型');
   });
 
-  it('未选引擎（设置值为空）不得算绿——「免装」只认后端登记的免模型引擎', () => {
+  it('未选引擎（设置值为空）不得算绿', () => {
     const steps = workReadiness({
       models: [],
       reports: reportsOf(),
@@ -109,17 +111,6 @@ describe('workReadiness · 配音环节', () => {
     expect(steps[2]?.ok).toBe(false);
     expect(steps[2]?.detail).toBe('未选引擎');
   });
-
-  it('配音引擎虽登记但未接入工厂 → 就绪度报待接入，不算可开工', () => {
-    const steps = workReadiness({
-      models: [model({ model_id: 'indextts2', engine: 'indextts2', engine_ready: false })],
-      reports: reportsOf(),
-      settings: { 'tts.engine': 'indextts2' },
-      ffmpegVersion: '8.1.1',
-    });
-    expect(steps[2]?.ok).toBe(false);
-    expect(steps[2]?.detail).toContain('待接入');
-  });
 });
 
 describe('workReadiness · 文案与渲染环节', () => {
@@ -128,7 +119,7 @@ describe('workReadiness · 文案与渲染环节', () => {
       models: [asr],
       reports: READY,
       selftests: TESTED,
-      settings: { 'asr.model': 'small', 'tts.engine': 'edge' },
+      settings: { 'asr.engine': 'audiocpp', 'tts.engine': 'edge' },
       ffmpegVersion: '8.1.1',
     });
     expect(steps.map((s) => s.ok)).toEqual([true, false, true, true]);
@@ -141,7 +132,7 @@ describe('workReadiness · 文案与渲染环节', () => {
       models: [asr],
       reports: READY,
       selftests: TESTED,
-      settings: { 'asr.model': 'small', 'llm.base_url': 'https://x/v1' },
+      settings: { 'asr.engine': 'audiocpp', 'llm.base_url': 'https://x/v1' },
       ffmpegVersion: '',
     });
     expect(steps[3]?.ok).toBe(false);

@@ -1,1 +1,1 @@
-"""ASR 引擎子包：common（共享层）+ 各引擎模块 + funasr worker 桥。"""
+"""ASR 引擎子包：audio.cpp 本地引擎、云端适配与共享层。"""

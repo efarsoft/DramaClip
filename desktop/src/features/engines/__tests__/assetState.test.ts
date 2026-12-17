@@ -202,28 +202,11 @@ describe('formatBytes', () => {
 });
 
 describe('activateSettings', () => {
-  const whisper = (tier: string): ModelInfo =>
-    model({
-      model_id: `faster-whisper-${tier}`,
-      kind: 'asr',
-      engine: 'faster_whisper',
-      name: `Whisper ${tier}`,
-    });
-
-  it('whisper 档位写回 asr.model 短名，且能被 activeAsset 原样找回（往返闭合）', () => {
-    for (const tier of ['base', 'small', 'medium', 'large-v3']) {
-      const item = whisper(tier);
-      const values = activateSettings(item);
-      expect(values).toEqual({ 'asr.engine': 'faster_whisper', 'asr.model': tier });
-      expect(activeAsset([item], 'asr', values)?.model_id).toBe(item.model_id);
-    }
-  });
-
-  it('非 whisper 的 ASR 引擎按引擎名生效（sensevoice 没有档位）', () => {
-    const item = model({ model_id: 'sensevoice-small', kind: 'asr', engine: 'sensevoice' });
+  it('audio.cpp ASR 按引擎名生效，且能被 activeAsset 原样找回', () => {
+    const item = model({ model_id: 'audiocpp-moss-asr', kind: 'asr', engine: 'audiocpp' });
     const values = activateSettings(item);
-    expect(values).toEqual({ 'asr.engine': 'sensevoice' });
-    expect(activeAsset([item], 'asr', values)?.model_id).toBe('sensevoice-small');
+    expect(values).toEqual({ 'asr.engine': 'audiocpp' });
+    expect(activeAsset([item], 'asr', values)?.model_id).toBe('audiocpp-moss-asr');
   });
 
   it('TTS 生效写回的是引擎名，并能用同一份设置找回这件资产', () => {

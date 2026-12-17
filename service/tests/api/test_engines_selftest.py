@@ -34,17 +34,18 @@ def _context(memory_db: sqlite3.Connection, tmp_path: Path) -> SimpleNamespace:
     )
 
 
-def _install_whisper_small(tmp_path: Path) -> None:
+def _install_moss(tmp_path: Path) -> None:
     """摆出「已安装」的形态：registry.find 命中是自检的前置判据，不打桩。"""
-    cache = tmp_path / "models" / "asr/faster-whisper" / "models--Systran--faster-whisper-small"
-    snapshot = cache / "snapshots" / ("f" * 40)
-    snapshot.mkdir(parents=True)
-    for name in ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"):
-        (snapshot / name).write_bytes(b"x" * 16)
+    target = (
+        tmp_path / "models" / "asr/audiocpp/moss_transcribe_diarize"
+        / "MOSS-Transcribe-Diarize-GGUF" / "moss-transcribe-diarize-bf16.gguf"
+    )
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"x" * 16)
 
 
 class _FakeAsr:
-    name = "faster_whisper:small"
+    name = "audiocpp:moss"
 
     def transcribe(self, wav_path: Path, language: str = "zh", *, hotwords: str = "") -> list:
         assert Path(wav_path).is_file(), "自检必须真把随包样例喂给引擎"
@@ -83,27 +84,27 @@ def test_ping_wav_ships_with_the_package() -> None:
 def test_asr_selftest_runs_and_lands_in_the_ledger(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _install_whisper_small(tmp_path)
+    _install_moss(tmp_path)
     monkeypatch.setattr(selftest_mod, "_build_asr", lambda *_a, **_k: _FakeAsr())
     context = _context(memory_db, tmp_path)
 
-    result = engines_api.run(context, {"model_id": "faster-whisper-small"})
+    result = engines_api.run(context, {"model_id": "audiocpp-moss-asr"})
 
     assert result["ok"] is True
     assert result["chars"] == len(_TEXT)
     assert result["text"] == _TEXT
-    assert result["key"] == "faster-whisper-small"
+    assert result["key"] == "audiocpp-moss-asr"
     assert result["elapsed_s"] >= 0
     ledger = engines_api.results(context)
-    assert ledger["faster-whisper-small"]["ok"] is True
-    assert ledger["faster-whisper-small"]["at"] > 0
+    assert ledger["audiocpp-moss-asr"]["ok"] is True
+    assert ledger["audiocpp-moss-asr"]["at"] > 0
 
 
 def test_asr_selftest_engine_failure_is_an_honest_result(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """加载/推理炸了：ok=false + 异常原文落账——失败本身就是答案，不是 RPC 异常。"""
-    _install_whisper_small(tmp_path)
+    _install_moss(tmp_path)
 
     def boom(*_a: object, **_k: object) -> object:
         raise RuntimeError("cuDNN 找不到")
@@ -111,22 +112,18 @@ def test_asr_selftest_engine_failure_is_an_honest_result(
     monkeypatch.setattr(selftest_mod, "_build_asr", boom)
     context = _context(memory_db, tmp_path)
 
-    result = engines_api.run(context, {"model_id": "faster-whisper-small"})
+    result = engines_api.run(context, {"model_id": "audiocpp-moss-asr"})
 
     assert result["ok"] is False
     assert "cuDNN 找不到" in str(result["error"])
-    assert engines_api.results(context)["faster-whisper-small"]["ok"] is False
+    assert engines_api.results(context)["audiocpp-moss-asr"]["ok"] is False
 
 
-def test_asr_selftest_forwards_device_and_compute_type_from_settings(
+def test_asr_selftest_forwards_device_from_settings(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """自检与正式转写必须同一副嗓子：asr.device/asr.compute_type 从设置一路传到构建。
-
-    档位到不了构建，自检过了也不代表正式转写会用设置里的同一档位跑。
-    data_dir 也在这一路里：没有它，自检连设备解析入口都摸不到，跑的又是另一条路。
-    """
-    _install_whisper_small(tmp_path)
+    """自检与正式转写必须同一副嗓子：asr.device 一路传到构建，data_dir 也在这一路里。"""
+    _install_moss(tmp_path)
     captured: list[tuple[object, ...]] = []
 
     def recorder(*args: object) -> _FakeAsr:
@@ -135,15 +132,14 @@ def test_asr_selftest_forwards_device_and_compute_type_from_settings(
 
     monkeypatch.setattr(selftest_mod, "_build_asr", recorder)
     context = _context(memory_db, tmp_path)
-    context.settings = {"asr.device": "cuda", "asr.compute_type": "float16"}
+    context.settings = {"asr.device": "cuda"}
 
-    result = engines_api.run(context, {"model_id": "faster-whisper-small"})
+    result = engines_api.run(context, {"model_id": "audiocpp-moss-asr"})
 
     assert result["ok"] is True
     assert len(captured) == 1
-    _models_dir, _spec, device, compute_type, data_dir = captured[0]
+    _models_dir, _spec, device, data_dir = captured[0]
     assert device == "cuda"
-    assert compute_type == "float16"
     assert data_dir == tmp_path
 
 
@@ -153,7 +149,7 @@ def test_asr_selftest_refuses_when_model_missing(
     """没装模型就没有自检对象：前置错误说清「先下载或导入」，不许假装跑过。"""
     context = _context(memory_db, tmp_path)
     with pytest.raises(RpcDomainError, match="未安装"):
-        engines_api.run(context, {"model_id": "faster-whisper-small"})
+        engines_api.run(context, {"model_id": "audiocpp-moss-asr"})
 
 
 # ---------------------------------------------------------------- VL
@@ -204,32 +200,6 @@ def test_vision_selftest_refuses_when_model_missing(
     context = _context(memory_db, tmp_path)
     with pytest.raises(RpcDomainError, match="未安装"):
         engines_api.run(context, {"model_id": "qwen3-vl-8b"})
-
-
-def test_fun_asr_nano_selftest_is_neutral_unsupported(
-    memory_db: sqlite3.Connection, tmp_path: Path
-) -> None:
-    """独立精修通道没有能力层自检：返回 unsupported，不抛「没有实现」假装合成失败。"""
-    model_dir = tmp_path / "models" / "asr" / "fun-asr-nano"
-    model_dir.mkdir(parents=True)
-    for name in ("funasr-encoder-f16.gguf", "qwen3-0.6b-q4km.gguf", "fsmn-vad.gguf"):
-        (model_dir / name).write_bytes(b"x")
-    result = engines_api.run(_context(memory_db, tmp_path), {"model_id": "fun-asr-nano-gguf"})
-    assert result["ok"] is False
-    assert result["unsupported"] is True
-    assert "暂无能力层自检" in str(result["error"])
-
-
-def test_reserve_asset_cannot_selftest(
-    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """清单当前已无储备项（全目录接入）；注入 engine_ready=False 钉守卫分支本身。"""
-    import dramaclip.infra.model_manager.registry as registry_mod
-
-    context = _context(memory_db, tmp_path)
-    monkeypatch.setattr(registry_mod, "engine_ready", lambda spec: False)
-    with pytest.raises(RpcDomainError, match="尚未接入"):
-        engines_api.run(context, {"model_id": "audiocpp-indextts2"})
 
 
 # ---------------------------------------------------------------- TTS
@@ -328,8 +298,8 @@ def test_selftest_needs_a_target(memory_db: sqlite3.Connection, tmp_path: Path) 
 
 def test_ledger_survives_reload_and_ignores_corruption(tmp_path: Path) -> None:
     models = tmp_path / "models"
-    selftest_mod.save_result(models, "faster-whisper-small", {"ok": True, "chars": 56})
-    assert selftest_mod.load_results(models)["faster-whisper-small"]["chars"] == 56
+    selftest_mod.save_result(models, "audiocpp-moss-asr", {"ok": True, "chars": 56})
+    assert selftest_mod.load_results(models)["audiocpp-moss-asr"]["chars"] == 56
     # 账本读坏 = 空表（未自检），不是异常：UI 会要求重跑，不会发绿灯
     (models / "selftest.json").write_text("{broken", encoding="utf-8")
     assert selftest_mod.load_results(models) == {}

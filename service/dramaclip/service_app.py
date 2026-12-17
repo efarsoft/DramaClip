@@ -35,7 +35,7 @@ from dramaclip.infra import (
     secrets,
 )
 from dramaclip.infra import logging as logging_setup
-from dramaclip.infra.model_manager import cuda_runtime, registry
+from dramaclip.infra.model_manager import registry
 from dramaclip.infra.single_flight import SingleFlight
 from dramaclip.infra.storage import backup, db
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -109,9 +109,7 @@ EXPLICIT_LIGHT_QUERIES = frozenset(
         "models.import_records",
         "models.audiocpp_status",
         "models.llama_status",
-        "models.nano_status",
         "models.orphan_list",
-        "models.runtime_status",
         "models.verify",
         "narration.get_plan",
         "narration.list_plans",
@@ -285,26 +283,12 @@ def _start_warmers(
         daemon=True,
     ).start()
     gpu.prefetch()  # GPU 探测慢（nvidia-smi），启动即后台预热，health 不阻塞
-    # torch 探针同理（import torch + 一次真算，真机 4.5s）：health 首开与后续分析都命中缓存
-    threading.Thread(
-        target=device_profile.prefetch, name="torch-warm", daemon=True
-    ).start()
     # 模型库状态/体积缓存预热（同 gpu.prefetch 模式）：placement 树首触扫描在冷盘
     # 环境是十秒级（真机 2026-10-19），不预热则引擎中心首开必等一次
     threading.Thread(
         target=registry.warm_caches,
         args=(data_dir / "models",),
         name="model-warm",
-        daemon=True,
-    ).start()
-    # 本地运行环境探测预热（同上）：子进程 import 探测秒级，首开引擎中心
-    # 时 models.local_runtime_status 会因 query 池排队超时（2026-11-12 实测）
-    from dramaclip.infra.model_manager import tts_runtime as _tts_rt
-
-    threading.Thread(
-        target=_tts_rt.warm_status_cache,
-        args=(data_dir,),
-        name="runtime-warm",
         daemon=True,
     ).start()
 
@@ -321,9 +305,7 @@ class _Bootstrap:
 
 def _bootstrap_runtime(data_dir: Path, conn: sqlite3.Connection) -> _Bootstrap:
     """启动恢复与运行时装配；顺序与日志保持原 run() 语义。"""
-    cuda_runtime.inject_dll_dirs(data_dir)
-    # 上次会话的视觉轨子进程若还活着，先收走再干活：孤儿会一直占着显存，等视觉轨
-    # 或本地克隆 TTS 真要用卡时才暴露，代价是一条渲染白跑十几分钟（2026-12-09）。
+    # 上次会话的视觉轨子进程若还活着，先收走再干活：孤儿会一直占着显存。
     reaped = process_guard.reap_orphans(llama_device.server_exe(data_dir))
     if reaped:
         print(f"[startup] 清扫上次会话残留的视觉轨进程：{reaped} 个")
@@ -485,9 +467,6 @@ class ServiceApp:
         finally:
             rpc_executor.shutdown(wait=True)
             job_executor.shutdown(wait=True)
-            from dramaclip.infra.model_manager import worker_bridge
-
-            worker_bridge.shutdown_venv_workers()
             gateway.stop()
             if self._connection is not None:
                 self._connection.close()

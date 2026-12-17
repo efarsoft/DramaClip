@@ -94,16 +94,15 @@ export interface DriverGuidance {
 
 /** 设备档位与各引擎能力结论（system.health.device_profile，现算纯函数）。 */
 export interface DeviceProfile {
-  readonly tier: 'none' | 'low' | 'entry' | 'mid' | 'high';
-  readonly tier_label: string;
-  readonly vendor: GpuVendor;
   readonly gpu_name: string;
-  readonly memory_total_mb: number;
-  readonly max_cuda_version: string;
+  readonly gpu_vram_mb: number;
+  readonly gpu_vram_gb: number;
+  readonly cuda: boolean;
+  readonly visual_backend: string;
+  readonly visual_ready: boolean;
+  readonly caps: ReadonlyArray<string>;
+  readonly summary: string;
   readonly cuda_runtime_installed: boolean;
-  readonly caps: DeviceCaps;
-  readonly driver_guidance: DriverGuidance;
-  readonly recommendation: string;
 }
 
 /** system.health 返回体（扩展字段按需出现） */
@@ -122,12 +121,9 @@ export interface HealthResult {
   readonly models_ok?: boolean;
 }
 
-/** system.recheck 返回体：一次聚合同刻三份读数（2026-12-05 A0-4 削峰）。
- *  两个安装态为 null = 本次探测失败（分源容错），前端应显「未知」而非「未安装」。 */
+/** system.recheck 返回体：一次取回本机健康读数（「重新检测」聚合入口）。 */
 export interface RecheckResult {
   readonly health: HealthResult;
-  readonly cuda: Record<string, boolean> | null;
-  readonly local_runtime: Record<string, unknown> | null;
 }
 
 /** ---- project 命名空间 ---- */
@@ -1107,13 +1103,6 @@ export interface VerifyReport {
   readonly checks: ReadonlyArray<VerifyCheck>;
 }
 
-/** whisper 存量缓存就地迁移的结果（models.relayout）。 */
-export interface RelayoutResult {
-  /** 迁移后（或幂等命中时既有）的快照目录绝对路径。 */
-  readonly path: string;
-  /** false = 已是目标布局，本次未动盘（幂等空操作）。 */
-  readonly migrated: boolean;
-}
 
 /** 登记路径之外的同名多余副本（models.orphan_list 条目；models.clean_orphan 的删除白名单）。 */
 export interface OrphanCopy {
@@ -1138,7 +1127,7 @@ export interface SelftestResult {
   readonly unsupported?: boolean;
   /** 账本键：本地资产 = model_id，云端 = cloud:<domain>。 */
   readonly key?: string;
-  /** 实际跑起来的引擎名（如 faster_whisper:small）。 */
+  /** 实际跑起来的引擎名（如 audiocpp）。 */
   readonly engine?: string;
   /** ASR：样例识别字数。 */
   readonly chars?: number;
@@ -1489,7 +1478,6 @@ export const METHOD_NAMES = [
   'analysis.story_bible',
   'analysis.rebuild_story_bible',
   'analysis.resync_semantic',
-  'analysis.refine_episode',
   'analysis.speaker_alias_table',
   'analysis.speaker_rename_preview',
   'analysis.speaker_rename_apply',
@@ -1520,17 +1508,11 @@ export const METHOD_NAMES = [
   'export.import_settlement_csv',
   'export.publish_report',
   'export.ab_report',
-  'models.runtime_status',
-  'models.install_runtime',
-  'models.local_runtime_status',
-  'models.install_local_runtime',
   'models.llama_status',
   'models.llama_install',
   'models.audiocpp_status',
   'models.audiocpp_install',
   'models.runtime_import_local',
-  'models.nano_status',
-  'models.nano_install',
   'bgm.generate',
   'bgm.rescan',
   'bgm.library',
@@ -1552,7 +1534,6 @@ export const METHOD_NAMES = [
   'models.clean_orphan',
   'models.orphan_list',
   'models.verify',
-  'models.relayout',
   'models.import_inspect',
   'models.import_commit',
   'models.import_records',

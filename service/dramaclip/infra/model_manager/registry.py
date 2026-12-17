@@ -20,9 +20,9 @@ from dramaclip import capabilities
 class ModelSpec:
     """一个已知模型的登记项。"""
 
-    model_id: str          # 如 faster-whisper-base
+    model_id: str          # 如 audiocpp-moss-asr
     kind: str              # asr | tts | diarization
-    engine: str            # 归属引擎（faster_whisper / sensevoice / kokoro）
+    engine: str            # 归属引擎（audiocpp / llama_cpp / dashscope_cloud 等）
     repo_id: str           # HuggingFace 仓库 id
     placement: str         # 相对 models_dir 的目录（手动放置位置）
     name: str              # 展示名
@@ -35,16 +35,14 @@ class ModelSpec:
     speed: int = 0         # 速度评级 1-5（5 最快）
     quality: int = 0       # 精度评级 1-5（5 最准）
     desc: str = ""         # 一句话定位
-    # 必需文件集覆盖：同一引擎挂多份资产时（如 paraformer 的主模型与 vad/分离
-    # 辅助模型），引擎级 _REQUIREMENTS 表只有一份——覆盖字段让每份资产各判各的。
+    # 必需文件集覆盖：同一引擎挂多份资产时，各资产分别声明的必需文件集。
     required_files: tuple[str, ...] = ()
     # 下载白名单：GGUF 等仓库同仓多量化（F16 单文件 16GB），整仓下载是灾难——
     # 非空时只下载列出的仓库相对路径，体检必需集仍走 required_files。
     download_files: tuple[str, ...] = ()
-    # 主仓库之外的同址附件：(仓库 id, 仓库相对路径集)。有的资产要的文件不在权重仓里，
-    # 而在**同一托管方的另一个仓库**——Fun-ASR-Nano 的 fsmn-vad.gguf，上游是从
-    # FunAudioLLM/fsmn-vad-GGUF 另行拉取的。ModelScope 源配 ModelScope 上的仓，HF
-    # 镜像/官方源配 HF 上的仓（所以要两处仓名相同才能这样登记）。落进本资产的 placement。
+    # 主仓库之外的同址附件：(仓库 id, 仓库相对路径集)。有的资产要的文件不在主权重仓里，
+    # 需从同一托管方的另一个仓库拉取：ModelScope 源配 ModelScope 上的仓，HF 源配 HF 仓。
+    # 落进本资产的 placement。
     companions: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def sources(self) -> list[tuple[str, str]]:
@@ -60,16 +58,6 @@ class ModelSpec:
             out.append(("hf_mirror", self.repo_id))
             out.append(("huggingface", self.repo_id))
         return out
-
-
-def _hf_cache_layout(base: Path) -> bool:
-    """HF hub 缓存目录特征：models--<org>--<name>/snapshots/<hash>/。"""
-    return (base / "snapshots").is_dir() or any(base.glob("models--*"))
-
-
-def whisper_cache(base: Path, spec: ModelSpec) -> Path | None:
-    """placement 下该档位自己的缓存根（四个 whisper 档位共用 placement，必须按档切分）。"""
-    return _whisper_cache(base, spec)
 
 
 def detect_status(
@@ -112,27 +100,14 @@ def detect_status(
     resolved: Path | None = None
     asset: Path | None = None
     if base.is_dir():
-        if spec.engine == "faster_whisper":
-            # HF 缓存布局，模型级精确探测：
-            # placement/models--Systran--faster-whisper-<size>/snapshots/<hash>/model.bin
-            # 快照枚举序见 _snapshot_candidates（与引擎加载同口径）。
-            short = spec.model_id.removeprefix("faster-whisper-")
-            for cache_dir in sorted(base.glob(f"models--*faster-whisper-{short}")):
-                for snapshot in _snapshot_candidates(cache_dir):
-                    if (snapshot / "model.bin").is_file():
-                        installed, resolved, asset = True, snapshot, cache_dir
-                        break
-                if installed:
-                    break
-        else:
-            # 通用：目录树内（含子目录）任一模型权重文件即已安装
-            for pattern in (
-                "*.pth", "*.pt", "*.bin", "*.onnx", "*.safetensors", "*.ckpt", "*.gguf",
-            ):
-                hit = next(base.rglob(pattern), None)
-                if hit is not None:
-                    installed, resolved, asset = True, base, base
-                    break
+        # 通用：目录树内（含子目录）任一模型权重文件即已安装
+        for pattern in (
+            "*.pth", "*.pt", "*.bin", "*.onnx", "*.safetensors", "*.ckpt", "*.gguf",
+        ):
+            hit = next(base.rglob(pattern), None)
+            if hit is not None:
+                installed, resolved, asset = True, base, base
+                break
     if size == "cached" and asset is not None:
         disk = _SIZE_CACHE.get(str(asset))
     else:
@@ -307,22 +282,12 @@ def fill_size_cache(models_dir: Path) -> None:
         if not base.is_dir():
             continue
         asset = None
-        if spec.engine == "faster_whisper":
-            short = spec.model_id.removeprefix("faster-whisper-")
-            for cache_dir in sorted(base.glob(f"models--*faster-whisper-{short}")):
-                for snapshot in _snapshot_candidates(cache_dir):
-                    if (snapshot / "model.bin").is_file():
-                        asset = cache_dir
-                        break
-                if asset is not None:
-                    break
-        else:
-            for pattern in (
-                "*.pth", "*.pt", "*.bin", "*.onnx", "*.safetensors", "*.ckpt", "*.gguf",
-            ):
-                if next(base.rglob(pattern), None) is not None:
-                    asset = base
-                    break
+        for pattern in (
+            "*.pth", "*.pt", "*.bin", "*.onnx", "*.safetensors", "*.ckpt", "*.gguf",
+        ):
+            if next(base.rglob(pattern), None) is not None:
+                asset = base
+                break
         if asset is not None:
             _SIZE_CACHE[str(asset)] = _dir_bytes(asset)
         # 锁外重扫再回填（2026-12-05）：detect_status 是秒级目录树扫描，捏在
@@ -377,8 +342,8 @@ def _is_cloud(spec: ModelSpec) -> bool:
 
 
 def selftest_supported(spec: ModelSpec) -> bool:
-    """该资产是否有能力层真推理自检；独立精修通道等只做文件体检。"""
-    return spec.engine != "fun_asr_nano" and spec.kind in ("asr", "tts", "vision")
+    """该资产是否有能力层真推理自检；云端资产不跑本地自检。"""
+    return spec.kind in ("asr", "tts", "vision")
 
 
 def engine_ready(spec: ModelSpec) -> bool:
@@ -389,10 +354,6 @@ def engine_ready(spec: ModelSpec) -> bool:
     ``dramaclip.capabilities``**——基础设施按分层规约不许 import engines
     （docs/service/00 §2），中性入口替它问（2026-12-09 审查 §4-P1-2）。
     """
-    if spec.engine == "fun_asr_nano":
-        # 精修通道是独立二进制（llama-funasr），不依赖 funasr 包也不进主引擎清单：
-        # 代码已接线即算 ready，资产的实 gate 是文件在场（体检）与运行时安装态。
-        return True
     if spec.kind == "vision":
         # 视觉运行时（engines/vision）已接线：档位激活的实 gate 是模型文件在场
         # （体检 ok）+ 分析时 open_session 对 llama-server 的二次判据。
@@ -408,18 +369,6 @@ def engine_ready(spec: ModelSpec) -> bool:
 
 # 每引擎的必需相对路径（相对「模型根目录」；含 * 者按一次通配匹配，目录直接写名字）。
 _REQUIREMENTS: dict[str, tuple[str, ...]] = {
-    "faster_whisper": ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"),
-    "sensevoice": ("model.pt",),
-    # funasr AutoModel 从本地目录加载的最低判据：权重在场（config.yaml 由 AutoModel
-    # 缺省兜底）。与 sensevoice 同栈同判（engines/analysis/transcriber.ParaformerEngine）。
-    "paraformer": ("model.pt",),
-    # Fun-ASR-Nano 走 llama-funasr 二进制，不依赖 funasr 包：三份 GGUF 齐即视为装好
-    # （运行时二进制另由 nano_assets 管，与模型文件分开下载）。
-    "fun_asr_nano": (
-        "funasr-encoder-f16.gguf",
-        "qwen3-0.6b-q4km.gguf",
-        "fsmn-vad.gguf",
-    ),
     # audio.cpp：每族一个子目录（目录名=家族），任一份 GGUF 即视为有模型；
     # 二进制另由 audio_assets 管。
     "audiocpp": ("*/*.gguf",),
@@ -428,39 +377,6 @@ _WEIGHT_SUFFIXES = (".bin", ".pth", ".pt", ".onnx", ".safetensors", ".gguf", ".c
 _HEX = set("0123456789abcdef")
 
 
-def _whisper_cache(base: Path, spec: ModelSpec) -> Path | None:
-    short = spec.model_id.removeprefix("faster-whisper-")
-    for cache in sorted(base.glob(f"models--*faster-whisper-{short}")):
-        if cache.is_dir():
-            return cache
-    return None
-
-
-def _whisper_snapshot(cache: Path) -> Path | None:
-    """优先按 refs/main 指向的快照；没有 ref 时退回目录名倒序的第一个（与探测同序）。"""
-    ref = cache / "refs" / "main"
-    if ref.is_file():
-        try:
-            named = cache / "snapshots" / ref.read_text(encoding="utf-8").strip()
-        except OSError:
-            return None
-        if named.is_dir():
-            return named
-    candidates = [p for p in sorted((cache / "snapshots").glob("*"), reverse=True) if p.is_dir()]
-    return candidates[0] if candidates else None
-
-
-def _snapshot_candidates(cache: Path) -> list[Path]:
-    """快照目录枚举序：refs/main 解析出的那个排最前，其余按名字倒序兜底。
-
-    detect_status 与引擎加载必须同口径：refs 指向谁就优先信谁，
-    否则「体检报的修订」与「引擎真加载的修订」可能不是同一份。
-    """
-    preferred = _whisper_snapshot(cache)
-    rest = sorted((cache / "snapshots").glob("*"), reverse=True)
-    if preferred is None:
-        return rest
-    return [preferred] + [path for path in rest if path != preferred]
 
 
 def _missing_requirements(root: Path, required: tuple[str, ...]) -> list[str]:
@@ -493,9 +409,6 @@ def missing_requirements(root: Path, required: tuple[str, ...]) -> list[str]:
     return _missing_requirements(root, required)
 
 
-def whisper_snapshot(cache: Path) -> Path | None:
-    """HF 缓存里已解析出的快照目录；导入识别与体检都只认这一个解析规则。"""
-    return _whisper_snapshot(cache)
 
 
 def verify(models_dir: Path, spec: ModelSpec) -> dict[str, Any]:
@@ -538,38 +451,21 @@ def verify(models_dir: Path, spec: ModelSpec) -> dict[str, Any]:
         checks.append(check)
 
     base = models_dir / spec.placement
-    # cache 只在 faster_whisper 下算得出：非 None 即等价于「这是 HF 缓存布局的模型」。
-    cache = _whisper_cache(base, spec) if spec.engine == "faster_whisper" else None
-    snapshot = _whisper_snapshot(cache) if cache is not None else None
-
     if not base.is_dir():
         add("目录存在", "fail", f"未找到 {base}")
         add("必需文件", "skip", "目录不存在，未继续")
-    elif cache is None and spec.engine == "faster_whisper":
-        add("目录存在", "pass", str(base))
-        add("必需文件", "fail", f"{base} 下没有 {spec.repo_id.replace('/', '--')} 缓存目录")
     else:
         add("目录存在", "pass", str(base))
         required = required_files(spec)
-        root = snapshot if snapshot is not None else base
-        if cache is not None and snapshot is None:
-            add("必需文件", "fail", f"{cache} 下没有已解析的快照目录（snapshots/<提交号>）")
+        missing = _missing_requirements(base, required)
+        if missing:
+            add("必需文件", "fail", f"缺 {', '.join(missing)}")
         else:
-            missing = _missing_requirements(root, required)
-            if missing:
-                add("必需文件", "fail", f"缺 {', '.join(missing)}")
-            else:
-                add("必需文件", "pass", f"{len(required)} 项齐全")
-        if root.is_dir():
-            _verify_weights(root, add)
-        if cache is not None:
-            modelscope_cache = bool(spec.ms_repo) and cache.name == (
-                f"models--{spec.ms_repo.replace('/', '--')}"
-            )
-            _verify_snapshot_revision(cache, snapshot, add, modelscope=modelscope_cache)
-            _verify_manifest(cache, snapshot, add, modelscope=modelscope_cache)
-    _verify_residue(cache if cache is not None else base, add)
-    _verify_unique_path(models_dir, base, cache, add)
+            add("必需文件", "pass", f"{len(required)} 项齐全")
+        if base.is_dir():
+            _verify_weights(base, add)
+    _verify_residue(base, add)
+    _verify_unique_path(models_dir, base, add)
     if not engine_ready(spec):
         add("引擎接入", "warn", f"{spec.engine} 尚未接入，只能作为储备资产")
     return {
@@ -601,64 +497,6 @@ def _verify_weights(root: Path, add: Any) -> None:
     add("权重非空", "pass", f"{largest.name} {largest.stat().st_size / 1024 / 1024:.1f}MB")
 
 
-def _verify_snapshot_revision(
-    cache: Path, root: Path | None, add: Any, *, modelscope: bool = False
-) -> None:
-    """refs/main 与快照目录名的一致性判据（severity 划分按规格 §10.1）。
-
-    - **fail**：refs 与快照不一致（两个权威对「加载哪个修订」意见不同，是真矛盾）；
-      或目录名非提交号**却有** trees 清单（清单自称可对账，与目录名互相打脸）。
-    - **warn**：目录名非提交号且无清单——下载时解析不到提交号的退化形态（多为
-      下载器自己制造，不是手动放置），无从逐文件对账 ≠ 权重缺损，能不能加载
-      留给能力层自检，不在文件层判死。
-    """
-    name = root.name if root is not None else ""
-    ref = cache / "refs" / "main"
-    content = ref.read_text(encoding="utf-8", errors="replace").strip() if ref.is_file() else None
-    if content is not None and content != name:
-        add(
-            "快照提交号",
-            "fail",
-            f"refs/main={content!r} 与快照 {name!r} 不一致——加载哪个修订两个权威意见不同",
-        )
-        return
-    if len(name) == 40 and all(char in _HEX for char in name):
-        add("快照提交号", "pass", name[:12])
-        return
-    if modelscope and name == "main":
-        add(
-            "快照提交号",
-            "skip",
-            "ModelScope 镜像固定使用 snapshots/main，无 git 提交号；按必需文件与权重校验",
-        )
-        return
-    has_trees = (cache / "trees").is_dir() and any((cache / "trees").glob("*.json"))
-    if has_trees:
-        add(
-            "快照提交号",
-            "fail",
-            f"有 trees 清单但快照目录名不是提交号：{name or '（无）'}——清单与目录名互相矛盾",
-        )
-        return
-    add(
-        "快照提交号",
-        "warn",
-        f"快照目录名不是提交号：{name or '（无）'}——无从按上游修订逐文件对账；"
-        "权重齐全仍可用，建议就地迁移或重新下载",
-    )
-
-
-def _verify_manifest(
-    cache: Path, root: Path | None, add: Any, *, modelscope: bool = False
-) -> None:
-    """HF 的 ``trees/<rev>.json`` 是逐文件对账的依据；没有它只能信「文件在」。"""
-    rev = root.name if root is not None else ""
-    if (cache / "trees" / f"{rev}.json").is_file():
-        add("下载清单", "pass", f"trees/{rev[:12]}.json")
-    elif modelscope and rev == "main":
-        add("下载清单", "skip", "ModelScope 镜像不提供 HF trees 清单；按必需文件与权重校验")
-    else:
-        add("下载清单", "warn", "无 trees 清单，无法逐文件对账（可能是手动放置）")
 
 
 def _verify_residue(scope: Path, add: Any) -> None:
@@ -682,24 +520,16 @@ def _verify_residue(scope: Path, add: Any) -> None:
 
 
 def _looks_like_assets(path: Path) -> bool:
-    """目录里确实放着模型：HF 缓存骨架，或任一权重文件。锁目录/空壳目录不算。"""
-    if (path / "snapshots").is_dir() or (path / "blobs").is_dir():
-        return True
+    """目录里确实放着模型权重。锁目录/空壳目录不算。"""
     return any(f.suffix in _WEIGHT_SUFFIXES for f in path.rglob("*") if f.is_file())
 
 
-def _verify_unique_path(models_dir: Path, base: Path, cache: Path | None, add: Any) -> None:
-    """同一份缓存出现在第二个路径：引擎只会读登记路径那份，另一份纯占磁盘。
-
-    只数「目录里真有模型」的：``models/.locks/models--…`` 与登记项同名却是 hf_hub 的空锁
-    目录，按名字判重复会把每个正常模型都报成脏。
-    """
-    probe = cache.name if cache is not None else base.name
-    own = cache if cache is not None else base
+def _verify_unique_path(models_dir: Path, base: Path, add: Any) -> None:
+    """同一份资产出现在第二个路径：引擎只会读登记路径那份，另一份纯占磁盘。"""
     others = [
         path
-        for path in models_dir.rglob(probe)
-        if path != own and _looks_like_assets(path)
+        for path in models_dir.rglob(base.name)
+        if path != base and _looks_like_assets(path)
     ]
     if others:
         shown = ", ".join(str(o) for o in others[:2])
@@ -719,17 +549,11 @@ def _verify_unique_path(models_dir: Path, base: Path, cache: Path | None, add: A
 
 
 def residue_files(models_dir: Path, spec: ModelSpec) -> list[Path]:
-    """该资产的中断残留清单：与 ``_verify_residue`` 的作用域同一条。
-
-    whisper 按自己的缓存根切分（四档共用 placement，不能替邻居删），其余按 placement 根。
-    """
+    """该资产的中断残留清单：与 ``_verify_residue`` 的作用域同一条。"""
     base = models_dir / spec.placement
-    scope: Path | None = base
-    if spec.engine == "faster_whisper":
-        scope = _whisper_cache(base, spec)
-    if scope is None or not scope.is_dir():
+    if not base.is_dir():
         return []
-    return [path for path in scope.rglob("*.incomplete") if path.is_file()]
+    return [path for path in base.rglob("*.incomplete") if path.is_file()]
 
 
 def orphan_copies(models_dir: Path, spec: ModelSpec) -> list[Path]:
@@ -740,13 +564,10 @@ def orphan_copies(models_dir: Path, spec: ModelSpec) -> list[Path]:
     base = models_dir / spec.placement
     if not base.is_dir():
         return []
-    cache = _whisper_cache(base, spec) if spec.engine == "faster_whisper" else None
-    probe = cache.name if cache is not None else base.name
-    own = cache if cache is not None else base
     return [
         path
-        for path in models_dir.rglob(probe)
-        if path != own and _looks_like_assets(path)
+        for path in models_dir.rglob(base.name)
+        if path != base and _looks_like_assets(path)
     ]
 
 

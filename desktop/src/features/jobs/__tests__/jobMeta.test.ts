@@ -48,16 +48,16 @@ describe('类型词与路由', () => {
     'bgm_generate',
     'model_download',
     'model_import',
-    'cuda_runtime',
-    'local_runtime',
+    'audiocpp_runtime',
+    'llama_runtime',
     'voice_clean',
     'tools_extract',
     'tools_asr',
   ];
 
-  it('十三种线上类型都有中文词；未知类型原样透出', () => {
+  it('线上类型都有中文词；未知类型原样透出', () => {
     expect(jobTypeLabel('prescreen')).toBe('预筛');
-    expect(jobTypeLabel('local_runtime')).toBe('识别环境安装');
+    expect(jobTypeLabel('audiocpp_runtime')).toBe('语音运行时安装');
     expect(jobTypeLabel('something_new')).toBe('something_new');
   });
 
@@ -90,8 +90,8 @@ describe('主体文案', () => {
     expect(jobSubject(job({ type: 'model_download', ref_id: 'whisper-small' }), NAMES)).toBe(
       'Whisper Small（均衡）',
     );
-    expect(jobSubject(job({ type: 'cuda_runtime', ref_id: 'cuda-runtime' }), EMPTY_NAMES)).toBe(
-      'CUDA 运行环境',
+    expect(jobSubject(job({ type: 'audiocpp_runtime', ref_id: 'rt' }), EMPTY_NAMES)).toBe(
+      'audio.cpp 语音运行时',
     );
     expect(jobSubject(job({ type: 'semantic', ref_id: 'ep1' }), EMPTY_NAMES)).toBe('单集语义重对齐');
     expect(jobSubject(job({ type: 'export', ref_id: 'export-1234567890' }), EMPTY_NAMES)).toBe(

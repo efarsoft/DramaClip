@@ -1,18 +1,4 @@
-"""模型多源下载：ModelScope / HF 镜像 / HF 官方，所选源优先 + 国内优先降级。
-
-落盘形态纪律（whisper 系）：**下载产物必须就是体检认可的合规资产**——下载前解析
-默认分支提交号（HF 系 API），落 ``snapshots/<提交号>/``，全部文件落齐后补写
-``refs/main`` 与 ``trees/<提交号>.json``；解析不到提交号才退化 ``snapshots/main``
-（体检如实报「无从对账」，warn 不 fail）。存量走 :func:`relayout_whisper_cache`
-就地迁移，零重新下载。
-
-``trees/<提交号>.json`` 是 huggingface_hub 的**保留地**（``_tree_cache.py``，官方
-形状 ``{"format_version": 1, "files": {...}}``）：faster_whisper 加载模型经
-``snapshot_download`` 会解析它，写自家形状会把 hf_hub 崩在
-``data.get("format_version")``（AttributeError 不在其捕获表里——2026-09-24
-data-scale 实测：应用内下载的 Whisper 文件层体检通过、引擎加载必炸）。
-本模块只写 hf 兼容形状，判据见 :func:`_write_hf_metadata`。
-"""
+"""模型多源下载：ModelScope / HF 镜像 / HF 官方，所选源优先 + 国内优先降级。"""
 
 from __future__ import annotations
 
@@ -303,16 +289,6 @@ def _download_from(
     notifier: Notifier,
     cancel: threading.Event,
 ) -> None:
-    revision: str | None = None
-    if spec.engine == "faster_whisper":
-        revision = resolve_revision(kind, repo, endpoints)
-        if revision is None:
-            notifier.log(
-                "warn",
-                f"{spec.name}：解析不到提交号，按 snapshots/main 落盘"
-                "（体检将报「无从对账」，权重齐仍可用；恢复网络后可就地迁移）",
-            )
-    layout_rev = revision or "main"
     files = list_tree(kind, repo, endpoints)
     if not files:
         raise RuntimeError("仓库文件清单为空")
@@ -342,7 +318,7 @@ def _download_from(
 
     manifest: list[dict[str, Any]] = []
     for origin, (rel, size, sha256, blob_id) in plan:
-        dest = _dest(models_dir, spec, rel, layout_rev)
+        dest = _dest(models_dir, spec, rel)
         if dest.is_file() and (size <= 0 or dest.stat().st_size == size):
             state["done"] += size
             manifest.append(
@@ -385,114 +361,6 @@ def _download_from(
         manifest.append(
             {"path": rel, "size": dest.stat().st_size, "sha256": sha256, "blob_id": blob_id}
         )
-    if revision is not None:
-        _write_hf_metadata(models_dir, spec, revision, manifest)
-
-
-def _write_hf_metadata(
-    models_dir: Path, spec: ModelSpec, revision: str, manifest: list[dict[str, Any]]
-) -> None:
-    """全部文件落齐后才写 refs/trees：半截下载不得拥有权威修订元数据。
-
-    trees 形状必须是 huggingface_hub 官方的（``_tree_cache.py``：顶层
-    ``{"format_version": 1, "files": {相对路径: 条目}}``，条目 ``size``+``blob_id``
-    必填，LFS 文件再带 ``lfs_sha256``/``lfs_size``）——faster_whisper 加载会经
-    ``snapshot_download`` 解析这个文件，自家 list 形状会让 hf_hub 崩在
-    ``data.get("format_version")``（AttributeError 不在其捕获表里）。
-
-    诚实降级：blob_id 形状不对的条目**宁缺毋滥**——hf_hub 读到缺条目只会把该文件
-    当未展开重拉（KeyError 在其捕获表里，整份坏清单也只会被忽略），是安全退化
-    不是崩溃；一条都凑不齐就整个不写 trees（体检报「无清单，无从对账」，不冒充）。
-    """
-    files: dict[str, Any] = {}
-    for entry in manifest:
-        blob_id = str(entry.get("blob_id") or "")
-        if len(blob_id) != 40 or not all(c in _HEX for c in blob_id):
-            continue
-        size = int(entry.get("size") or 0)
-        info: dict[str, Any] = {"size": size, "blob_id": blob_id}
-        lfs_sha256 = entry.get("sha256")
-        if lfs_sha256:
-            info["lfs_sha256"] = lfs_sha256
-            info["lfs_size"] = size
-        files[str(entry["path"])] = info
-    cache = models_dir / spec.placement / f"models--{spec.repo_id.replace('/', '--')}"
-    refs = cache / "refs"
-    refs.mkdir(parents=True, exist_ok=True)
-    (refs / "main").write_text(revision, encoding="utf-8")
-    if not files:
-        return
-    trees = cache / "trees"
-    trees.mkdir(parents=True, exist_ok=True)
-    (trees / f"{revision}.json").write_text(
-        json.dumps({"format_version": 1, "files": files}, ensure_ascii=False), encoding="utf-8"
-    )
-
-
-def relayout_whisper_cache(
-    spec: ModelSpec, models_dir: Path, endpoints: Endpoints
-) -> dict[str, Any]:
-    """把存量 ``snapshots/main`` 就地迁移成提交号布局：改名 + 补 refs/trees，零重新下载。
-
-    返回 ``{"path": 迁移后快照目录, "migrated": 本次是否真动了盘}``——已是目标布局时
-    幂等空操作（migrated=False），不触网。
-
-    诚实边界：
-    - 提交号必须在线解析得到——网络不通/仓库没了就如实报错，**不造假提交号**；
-    - 目标快照目录已存在（本机两份修订）时不自动合并，报出来交人工裁决；
-    - trees 清单的 sha256/blob_id 按本机文件现算（git blob SHA1 本机可算，不抄上游）：
-      它证明「今后能逐文件对账」，不证明「当年下载没坏」——那是上游清单才有的信息，
-      拿不到就不假装。
-    """
-    if spec.engine != "faster_whisper":
-        raise ValueError(f"{spec.model_id} 不是 whisper 系缓存布局，无从迁移")
-    base = models_dir / spec.placement
-    cache = registry.whisper_cache(base, spec)
-    if cache is None:
-        raise ValueError(f"{base} 下没有 whisper 缓存目录，无从迁移（缺模型请直接下载）")
-    snapshot = registry.whisper_snapshot(cache)
-    if snapshot is None:
-        raise ValueError(f"{cache} 没有快照目录，无从迁移（缺模型请直接下载）")
-    name = snapshot.name
-    refs_main = cache / "refs" / "main"
-    has_trees = (cache / "trees").is_dir() and any((cache / "trees").glob("*.json"))
-    if (
-        len(name) == 40
-        and all(c in _HEX for c in name.lower())
-        and refs_main.is_file()
-        and refs_main.read_text(encoding="utf-8", errors="replace").strip() == name
-        and has_trees
-    ):
-        return {"path": str(snapshot), "migrated": False}
-    revision: str | None = None
-    for kind in ("hf_mirror", "huggingface"):
-        revision = resolve_revision(kind, spec.repo_id, endpoints)
-        if revision is not None:
-            break
-    if revision is None:
-        raise ValueError(
-            "在线解析不到提交号——无从对账迁移。恢复网络后重试；"
-            "或「强制重新下载」，下载器会直接落成合规布局"
-        )
-    target = cache / "snapshots" / revision
-    if target.exists():
-        raise ValueError(f"目标快照已存在：{target}——两份修订并存，请人工裁决保留哪份")
-    snapshot.rename(target)
-    manifest: list[dict[str, Any]] = []
-    for path in sorted(target.rglob("*")):
-        if not path.is_file():
-            continue
-        sha256, blob_id = fetch.sha256_and_blob_id_of(path)
-        manifest.append(
-            {
-                "path": path.relative_to(target).as_posix(),
-                "size": path.stat().st_size,
-                "sha256": sha256,
-                "blob_id": blob_id,
-            }
-        )
-    _write_hf_metadata(models_dir, spec, revision, manifest)
-    return {"path": str(target), "migrated": True}
 
 
 def list_tree(kind: str, repo: str, endpoints: Endpoints) -> list[FileEntry]:
@@ -560,21 +428,14 @@ def file_url(kind: str, repo: str, rel: str, endpoints: Endpoints) -> str:
     return f"{host.rstrip('/')}/{repo}/resolve/main/{quoted}"
 
 
-def _dest(models_dir: Path, spec: ModelSpec, rel: str, revision: str) -> Path:
-    """落盘路径：faster-whisper 保持 HF 缓存布局（snapshots/<提交号>），其余平铺。
+def _dest(models_dir: Path, spec: ModelSpec, rel: str) -> Path:
+    """落盘路径：按仓库相对路径平铺到模型的 placement 目录。
 
-    ``revision`` 由 :func:`resolve_revision` 解析；解析不到时调用方传 "main"，
-    落出体检能认出的退化形态（warn「无从对账」），不再冒充提交号。
-
-    ``rel`` 与 ``revision`` 都是上游 API 给的字符串，直接拼进路径就等于让远端决定
-    写到哪儿——所以先过 :func:`_safe_rel_parts`，越界就是清单坏了，当场失败。
+    ``rel`` 是上游 API 给的字符串，直接拼进路径就等于让远端决定写到哪儿——所以先过
+    :func:`_safe_rel_parts`，越界就是清单坏了，当场失败。
     """
     root = models_dir / spec.placement
-    parts = _safe_rel_parts(rel)
-    if spec.engine == "faster_whisper":
-        cache = f"models--{spec.repo_id.replace('/', '--')}"
-        return root / cache / "snapshots" / _safe_rel_parts(revision) / parts
-    return root / parts
+    return root / _safe_rel_parts(rel)
 
 
 def _safe_rel_parts(text: str) -> Path:

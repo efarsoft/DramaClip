@@ -18,7 +18,7 @@ from dramaclip.infra import config, run_ledger
 from dramaclip.infra.model_manager import registry
 from dramaclip.transport.rpc import RpcDomainError
 
-_SENSEVOICE = "sensevoice-small"
+_MOSS = "audiocpp-moss-asr"
 
 
 class _RecordingNotifier:
@@ -35,20 +35,22 @@ def _context(tmp_path: Path) -> SimpleNamespace:
     )
 
 
-def _install_sensevoice(models_dir: Path) -> None:
-    spec = next(s for s in registry.builtin_specs() if s.model_id == _SENSEVOICE)
+def _install_moss(models_dir: Path) -> None:
+    spec = next(s for s in registry.builtin_specs() if s.model_id == _MOSS)
     base = models_dir / spec.placement
-    base.mkdir(parents=True, exist_ok=True)
-    (base / "model.pt").write_bytes(b"\x00" * 64)
+    for rel in spec.required_files:
+        target = base / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"\x00" * 64)
 
 
 def test_verify_reports_one_model_by_id(tmp_path: Path) -> None:
     context = _context(tmp_path)
-    _install_sensevoice(context.data_dir / "models")
+    _install_moss(context.data_dir / "models")
 
-    reports = models_api.verify(context, {"model_id": _SENSEVOICE})
+    reports = models_api.verify(context, {"model_id": _MOSS})
 
-    assert [r["model_id"] for r in reports] == [_SENSEVOICE]
+    assert [r["model_id"] for r in reports] == [_MOSS]
     report = reports[0]
     assert report["ok"] is True
     assert report["engine_ready"] is True
@@ -60,7 +62,7 @@ def test_verify_accepts_a_missing_model_as_failed_report(tmp_path: Path) -> None
     """未安装不是 RPC 错误——体检页要显示「缺什么」，不是弹异常。"""
     context = _context(tmp_path)
 
-    reports = models_api.verify(context, {"model_id": _SENSEVOICE})
+    reports = models_api.verify(context, {"model_id": _MOSS})
 
     assert reports[0]["ok"] is False
     assert reports[0]["checks"][0] == {
@@ -73,13 +75,13 @@ def test_verify_accepts_a_missing_model_as_failed_report(tmp_path: Path) -> None
 def test_verify_without_id_covers_installed_only(tmp_path: Path) -> None:
     """总览页一次拉全部体检：未安装项逐个报「目录不存在」是噪声，只回已落盘的。"""
     context = _context(tmp_path)
-    _install_sensevoice(context.data_dir / "models")
+    _install_moss(context.data_dir / "models")
 
     reports = models_api.verify(context, {})
 
     # 云端引擎（已接线、无本地资产）也在总览体检里如实报 ok
     assert [r["model_id"] for r in reports] == [
-        _SENSEVOICE,
+        _MOSS,
         "dashscope-cloud-asr",
         "openai-compat-asr",
         "cosyvoice-cloud",
@@ -102,9 +104,8 @@ def test_list_models_exposes_engine_ready(tmp_path: Path) -> None:
 
     flags = {item["model_id"]: item["engine_ready"] for item in items}
     assert flags["audiocpp-kokoro"] is True
-    assert flags["faster-whisper-base"] is True
+    assert flags["audiocpp-moss-asr"] is True
     assert "sherpa-melo-zh" not in flags, "撤下的引擎还在清单里 = 资产库上一行永远装不上的死资产"
-    assert flags["paraformer-large"] is True, "已接入 funasr 同栈（ParaformerEngine）"
     assert "vibevoice-1.5b" not in flags, (
         "已移除的引擎（官方运行时被上游删除）不许回潮进清单 = 资产库死资产"
     )
@@ -148,7 +149,7 @@ def test_list_sizes_async_fill_and_notify(tmp_path: Path, monkeypatch: pytest.Mo
     """
     registry._SIZE_CACHE.clear()
     context = _context(tmp_path)
-    _install_sensevoice(context.data_dir / "models")
+    _install_moss(context.data_dir / "models")
 
     def _sync_prefetch(models_dir, on_done=None):
         registry.fill_size_cache(models_dir)
@@ -158,11 +159,11 @@ def test_list_sizes_async_fill_and_notify(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(registry, "prefetch_sizes", _sync_prefetch)
 
     first = models_api.list_models(context)
-    row = next(item for item in first if item["model_id"] == _SENSEVOICE)
+    row = next(item for item in first if item["model_id"] == _MOSS)
     assert row["size_bytes"] is None, "首拉不等磁盘统计（None=统计中）"
     assert context.notifier.events == ["sizes_ready"]
 
     second = models_api.list_models(context)
-    row2 = next(item for item in second if item["model_id"] == _SENSEVOICE)
+    row2 = next(item for item in second if item["model_id"] == _MOSS)
     assert row2["size_bytes"] == 64
     assert context.notifier.events == ["sizes_ready"], "补齐后再拉不得再次补算/通知（防风暴）"

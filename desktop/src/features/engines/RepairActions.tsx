@@ -45,7 +45,6 @@ export function RepairActions({
   return (
     <>
       {needs.residue && <ResidueButton model={model} onChanged={onChanged} onVerify={onVerify} />}
-      {needs.migrate && <MigrateButton model={model} onChanged={onChanged} onVerify={onVerify} />}
       {needs.orphanPaths.length > 0 && <OrphanButton model={model} onChanged={onChanged} />}
       {localInference && (
         <SelftestButton model={model} selftest={selftest} onChanged={onChanged} />
@@ -100,39 +99,6 @@ function ResidueButton({
   );
 }
 
-function MigrateButton({
-  model,
-  onChanged,
-  onVerify,
-}: {
-  model: ModelInfo;
-  onChanged: () => void;
-  onVerify: (modelId: string) => void;
-}): ReactElement {
-  const { message } = AntdApp.useApp();
-  return (
-    <Popconfirm
-      title="就地迁移"
-      description="把 snapshots/main 重命名成真实提交号布局——不搬文件、不联网；迁移后体检可逐文件对账。"
-      okText="迁移"
-      cancelText="取消"
-      onConfirm={() => {
-        modelsApi
-          .relayout(model.model_id)
-          .then((result) => {
-            message.success(result.migrated ? '已迁移到提交号布局' : '已是合规布局，无需迁移');
-            onVerify(model.model_id);
-            onChanged();
-          })
-          .catch((error: unknown) => {
-            message.error(errorText(error, '迁移失败'));
-          });
-      }}
-    >
-      <Button size="small">就地迁移</Button>
-    </Popconfirm>
-  );
-}
 
 function OrphanButton({ model, onChanged }: { model: ModelInfo; onChanged: () => void }): ReactElement {
   const { message } = AntdApp.useApp();

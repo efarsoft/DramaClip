@@ -307,10 +307,10 @@ def test_local_asr_route_still_checks_weights_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """本地资产的原路径不动：未安装仍报 -32021（云端分支不许放宽本地判据）。"""
-    spec = downloader.spec_by_id("faster-whisper-small")
+    spec = downloader.spec_by_id("audiocpp-moss-asr")
     assert spec is not None
     assert spec.engine not in engines_api._CLOUD_ENGINES
 
     with pytest.raises(Exception) as excinfo:  # noqa: PT011 - 按错误码断言
-        engines_api.run(_context(memory_db, tmp_path, {}), {"model_id": "faster-whisper-small"})
+        engines_api.run(_context(memory_db, tmp_path, {}), {"model_id": "audiocpp-moss-asr"})
     assert getattr(excinfo.value, "code", None) == engines_api._ERR_SELFTEST_STATE

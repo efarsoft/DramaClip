@@ -9,14 +9,11 @@ import type { VerifyReport } from '@dramaclip/protocol';
 export interface RepairNeeds {
   /** 「中断残留」warn → models.clean_residue（能自动档：点了就干）。 */
   readonly residue: boolean;
-  /** 「快照提交号」warn（snapshots/main 无从对账）→ models.relayout 就地迁移。 */
-  readonly migrate: boolean;
   /** 「唯一路径」warn 的结构化 paths → models.orphan_list/clean_orphan 的名单。 */
   readonly orphanPaths: readonly string[];
 }
 
 const CHECK_RESIDUE = '中断残留';
-const CHECK_SNAPSHOT = '快照提交号';
 const CHECK_UNIQUE = '唯一路径';
 
 export function repairNeeds(report: VerifyReport | undefined): RepairNeeds {
@@ -26,7 +23,6 @@ export function repairNeeds(report: VerifyReport | undefined): RepairNeeds {
   const unique = checks.find((check) => check.name === CHECK_UNIQUE && check.status === 'warn');
   return {
     residue: warned(CHECK_RESIDUE),
-    migrate: warned(CHECK_SNAPSHOT),
     orphanPaths: unique?.paths ?? [],
   };
 }

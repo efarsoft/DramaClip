@@ -1,14 +1,11 @@
-/** 本机运行条件面板：GPU / 内存 / 磁盘 / CUDA 与本地运行时摘要——位于统一运行环境页。 */
+/** 本机运行条件面板：GPU / 内存 / 磁盘 / 视觉档位摘要——位于统一运行环境页。 */
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import { Button, Popover } from 'antd';
-import type { DeviceProfile, GpuVendor, HealthResult, ModelInfo } from '@dramaclip/protocol';
+import type { DeviceProfile, HealthResult, ModelInfo } from '@dramaclip/protocol';
 import { systemApi } from '../../services/client';
-import { mixins } from '../../styles/mixins';
 import { tokens, layout } from '../../styles/theme';
 import { FIT_VERDICT_COLOR, FIT_VERDICT_LABEL, judgeMachine, parseSizeGb, specsFromHealth } from './machineFit';
 import { errorText } from './errorText';
-import { useCudaInstall } from './useCudaInstall';
-import type { EnvStatus } from './runtimeState';
 
 function SectionCard({ children }: { children: React.ReactNode }): ReactElement {
   return (
@@ -29,37 +26,23 @@ function SectionCard({ children }: { children: React.ReactNode }): ReactElement 
 export function MachinePanel({ models }: { models: readonly ModelInfo[] }): ReactElement {
   const [health, setHealth] = useState<HealthResult | null>(null);
   const [healthProblem, setHealthProblem] = useState('');
-  const [cuda, setCuda] = useState<EnvStatus>('loading');
-  const [localRuntime, setLocalRuntime] = useState<EnvStatus>('loading');
   const [probing, setProbing] = useState(true);
   const [refreshSeq, setRefreshSeq] = useState({ tick: 0, force: false });
   useEffect(() => {
     let stopped = false;
     setProbing(true);
-    // 一次聚合同刻取三份读数（2026-12-05 A0-4）：此前 health / CUDA / 本地环境
-    // 三个 RPC 并发打进两个 worker 的只读查询池，第三个必然排队到客户端预算超时。
     void systemApi
       .recheck(refreshSeq.force)
       .then((result) => {
         if (stopped) return;
         setHealth(result.health);
         setHealthProblem('');
-        setCuda(result.cuda === null ? 'unknown' : result.cuda.installed === true ? 'installed' : 'missing');
-        setLocalRuntime(
-          result.local_runtime === null
-            ? 'unknown'
-            : result.local_runtime.installed === true
-              ? 'installed'
-              : 'missing',
-        );
       })
       .catch((error: unknown) => {
-        // 取数失败是终局无数，不许留成「还在测」的省略号，也不许留成上一次的数（规格 H3 §3.3）
+        // 取数失败是终局无数，不许留成「还在测」的省略号，也不许留成上一次的数。
         if (stopped) return;
         setHealth(null);
         setHealthProblem(errorText(error, '服务端未给出原因'));
-        setCuda('unknown');
-        setLocalRuntime('unknown');
       })
       .finally(() => {
         if (!stopped) setProbing(false);
@@ -74,8 +57,6 @@ export function MachinePanel({ models }: { models: readonly ModelInfo[] }): Reac
   const retry = useCallback((): void => {
     setRefreshSeq((seq) => ({ tick: seq.tick + 1, force: false }));
   }, []);
-  const cudaInstall = useCudaInstall(recheck);
-  const gpu = health?.gpu_info;
   const specs = specsFromHealth(health);
   const maxSizeGb = maxLocalModelSizeGb(models);
   const verdict = judgeMachine(specs, maxSizeGb);
@@ -113,20 +94,11 @@ export function MachinePanel({ models }: { models: readonly ModelInfo[] }): Reac
           >
             {`本机信息取不到：${healthProblem}`}
           </span>
-          <Button
-            size="small"
-            onClick={retry}
-          >
+          <Button size="small" onClick={retry}>
             重试
           </Button>
         </div>
       )}
-      <EnvSection
-        cuda={cuda}
-        cudaInstall={cudaInstall}
-        localRuntime={localRuntime}
-        gpuVendor={gpu?.ready === true ? gpu.vendor : 'unknown'}
-      />
       {health?.device_profile !== undefined && <TierLine profile={health.device_profile} />}
       {verdict.verdict !== 'unknown' && <VerdictLine verdict={verdict} maxSizeGb={maxSizeGb} />}
       <ScopeNote />
@@ -158,7 +130,7 @@ function ScopeNote(): ReactElement {
         content={
           <div
             style={{
-              maxWidth: 340,
+              maxWidth: 320,
               display: 'flex',
               flexDirection: 'column',
               gap: tokens.spaceXs,
@@ -167,9 +139,8 @@ function ScopeNote(): ReactElement {
               color: tokens.textSecondary,
             }}
           >
-            <span>本卡回答硬件「装得下 / 跑得动」与两个运行环境在不在。</span>
-            <span>修复动作统一收在本页：CUDA 运行库在下载行，本地识别与视觉运行时在下方对应卡片。</span>
-            <span>某次转写实际走了哪张卡，看语音识别域内的转写加速卡。</span>
+            <span>本卡回答硬件「装得下 / 跑得动」与视觉推理档位建议。</span>
+            <span>语音与视觉运行时统一在下方两张卡片安装、切换或从离线包导入。</span>
           </div>
         }
       >
@@ -181,133 +152,7 @@ function ScopeNote(): ReactElement {
   );
 }
 
-const ENV_DOT: Record<EnvStatus, string> = {
-  loading: tokens.textTertiary,
-  installed: tokens.colorSuccess,
-  missing: tokens.colorWarning,
-  unknown: tokens.textTertiary,
-};
-
-/** 运行环境两行：CUDA 运行库（转写加速）+ 本地识别运行环境（funasr / 人声分离）。
- * 总览口径（规格 §2.3 改）：CUDA 的下载就在本行行内——设备钉在 CPU 时隔壁 GPU 卡不渲染
- * 下载行，原先那句「去 GPU 卡下载」指向的是不在场的按钮。本地运行环境是 2~6GB 的独立栈，
- * 进度与分组判缺在它自己的安装槽里（ASR / 配音 TTS 页），那一行仍只给落点。 */
-function EnvSection({
-  cuda,
-  cudaInstall,
-  localRuntime,
-  gpuVendor,
-}: {
-  cuda: EnvStatus;
-  cudaInstall: { installing: boolean; problem: string; start: () => void };
-  localRuntime: EnvStatus;
-  gpuVendor: GpuVendor;
-}): ReactElement {
-  const installDue = cuda === 'missing' && gpuVendor === 'nvidia' && !cudaInstall.installing;
-  return (
-    <div
-      style={{
-        marginTop: tokens.spaceMd,
-        paddingTop: tokens.spaceMd,
-        borderTop: `1px solid ${tokens.borderSecondary}`,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: tokens.spaceXs,
-      }}
-    >
-      <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
-        运行环境
-      </span>
-      <EnvRow
-        label="CUDA 运行库"
-        status={cuda}
-        text={cudaText(cuda, gpuVendor, cudaInstall.installing)}
-        action={
-          installDue ? (
-            <Button size="small" type="link" style={{ padding: 0, height: 'auto' }} onClick={cudaInstall.start}>
-              {cudaInstall.problem === '' ? '下载运行库' : '重试下载运行库'}
-            </Button>
-          ) : undefined
-        }
-      />
-      {cudaInstall.problem !== '' && (
-        <div style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.errorText }}>
-          {cudaInstall.problem}
-        </div>
-      )}
-      <EnvRow
-        label="本地识别运行环境"
-        status={localRuntime}
-        text={localRuntimeText(localRuntime)}
-        action={
-          localRuntime !== 'installed' && localRuntime !== 'loading' ? (
-            <span style={{ color: tokens.textTertiary, fontSize: tokens.text.badge.size }}>
-              见下方「本地识别运行环境」
-            </span>
-          ) : undefined
-        }
-      />
-    </div>
-  );
-}
-
-function cudaText(status: EnvStatus, vendor: GpuVendor, installing: boolean): string {
-  if (status === 'loading') return '检测中…';
-  if (status === 'unknown') return '状态未知 · 探测失败，稍后刷新页面重试';
-  if (status === 'installed') {
-    if (vendor === 'nvidia') return '已安装 · 转写可走 GPU 加速';
-    if (vendor === 'none') return '已安装 · 未检测到独立显卡，不会启用';
-    if (vendor === 'unknown') return '已安装 · 显卡状态探测中';
-    return '已安装 · 本机无 NVIDIA 显卡，不会启用';
-  }
-  // 下载中的那句话留在本行：按钮已在场，进度也在场，不必再指路去别的卡
-  if (installing) return '下载中…（约 600MB，完成后重启服务生效）';
-  if (vendor === 'nvidia') return '未安装 · 转写走 CPU';
-  if (vendor === 'none') return '未安装 · 未检测到独立显卡，无需安装，转写走 CPU';
-  if (vendor === 'unknown') return '未安装 · 显卡状态探测中，暂按 CPU 运行';
-  return '未安装 · 转写加速需要 NVIDIA CUDA，无需安装，当前走 CPU';
-}
-
-function localRuntimeText(status: EnvStatus): string {
-  if (status === 'loading') return '检测中…';
-  if (status === 'unknown') return '状态未知 · 探测失败，稍后刷新页面重试';
-  if (status === 'installed') return '已安装 · 本地识别与人声分离可用';
-  return '未装齐 · 本地识别与人声分离不可用（含独立 Python，与安装包分离按需下载）';
-}
-
-function EnvRow({
-  label,
-  status,
-  text,
-  action,
-}: {
-  label: string;
-  status: EnvStatus;
-  text: string;
-  action?: ReactElement;
-}): ReactElement {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, minWidth: 0 }}>
-      <span style={mixins.statusDot(ENV_DOT[status])} />
-      <span
-        style={{
-          fontSize: tokens.text.meta.size,
-          lineHeight: tokens.text.meta.leading,
-          color: tokens.textSecondary,
-          minWidth: 0,
-        }}
-      >
-        {`${label}：${text}`}
-      </span>
-      {action !== undefined && <span style={{ marginLeft: 'auto', flexShrink: 0 }}>{action}</span>}
-    </div>
-  );
-}
-
-/** 硬件三格文案：显卡 / 内存 / 数据盘。
- * `…` 只留给还活着的探测（本页在问 / 服务端后台补测）；取数终局无数一律 `—`，
- * 原因交给卡内的故障行或格内的「服务端未给出」——占位符不许冒充进度（规格 H3 §3.3）。
- */
+/** 硬件三格文案：显卡 / 内存 / 数据盘。 */
 function specCellsOf(health: HealthResult | null, probing: boolean): { label: string; value: string }[] {
   const gpu = health?.gpu_info;
   const lost = health === null && !probing;
@@ -381,8 +226,6 @@ function VerdictLine({
     verdict.verdict === 'ok'
       ? '本地引擎均可 CPU 运行；视频导出会真试编选择硬件编码器（NVENC / AMF / QSV）'
       : verdict.reason;
-  // 结论词只留一个「本机可跑 / 本机跑不动」，模型体量搬到副行：把「最大约 9.75GB」并排
-  // 在结论后面，读者会以为 GB 数就是结论本身。
   const budget =
     maxSizeGb !== undefined ? `全部本地模型最大约 ${String(maxSizeGb)}GB` : '';
   const detail = budget === '' ? tail : `${budget} · ${tail}`;
@@ -418,38 +261,11 @@ function VerdictLine({
   );
 }
 
-/** 设备档位行：显存分档 + GPU 引擎能力结论 + 驱动引导（needed 才给下载入口）。 */
+/** 设备档位行：本地视觉三档的可用情况。 */
 function TierLine({ profile }: { profile: DeviceProfile }): ReactElement {
-  const vram =
-    profile.memory_total_mb > 0 ? `${String(Math.round(profile.memory_total_mb / 1024))}GB 显存` : '';
-  const caps = profile.caps;
-  // ready 只读后端：它已经查过 torch 变体与 session 实况，前端再拼一次「运行环境装没装」
-  // 只会造第二真相源——装上了不等于在 GPU 上算
-  const readyOf = (key: string): boolean => caps[key]?.ready === true;
-  const readyList = Object.entries(caps)
-    .filter(([key]) => readyOf(key))
-    .map(([key]) => CAP_LABEL[key]);
-  const okList = Object.entries(caps)
-    .filter(([key, cap]) => cap.ok && !readyOf(key))
-    .map(([key]) => CAP_LABEL[key]);
-  // 硬件/算力层面就不支持的项（hint 带原因）：不渲染就是灰灯误导——
-  // 真机 2026-10-20：M4000 的「转写加速」灰灯让人以为 GPU 整体不可用，
-  // 实际 funasr 正跑在 GPU 上、只有 whisper 加速永久不支持
-  const blocked = Object.entries(caps).filter(([key, cap]) => {
-    if (cap.ok || cap.hint === '') return false;
-    return key !== 'funasr_gpu' && key !== 'faster_whisper_gpu';
-  });
-  const blockedList = blocked.map(([key]) => CAP_LABEL[key] ?? key);
-  const blockedHint = blocked
-    .map(([key, cap]) => `${CAP_LABEL[key] ?? key}：${cap.hint}`)
-    .join('\n');
-  const tail =
-    readyList.length > 0
-      ? `GPU 加速已生效：${readyList.join('、')}`
-      : okList.length > 0
-        ? `硬件满足但待运行时：${okList.join('、')}`
-        : '';
-  const dot = readyList.length > 0 ? tokens.colorSuccess : okList.length > 0 ? tokens.colorWarning : tokens.textTertiary;
+  const readyList = profile.caps
+    .map((key) => CAP_LABEL[key] ?? '')
+    .filter((label) => label !== '');
   return (
     <div
       style={{
@@ -464,57 +280,27 @@ function TierLine({ profile }: { profile: DeviceProfile }): ReactElement {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, minWidth: 0 }}>
-        <span style={{ width: 7, height: 7, borderRadius: tokens.radiusThumb, background: dot, flexShrink: 0 }} />
-        <span style={{ color: tokens.textSecondary }}>
-          {`${profile.tier_label}${vram !== '' ? ` · ${vram}` : ''} · ${profile.recommendation}`}
-        </span>
-      </div>
-      {(tail !== '' || blocked.length > 0) && (
-        <div
+        <span
           style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            gap: tokens.spaceXs,
-            paddingLeft: tokens.spaceLg,
-            fontSize: tokens.text.badge.size,
-            lineHeight: tokens.text.badge.leading,
-            color: tokens.textTertiary,
+            width: 7,
+            height: 7,
+            borderRadius: tokens.radiusThumb,
+            background: profile.visual_ready ? tokens.colorSuccess : tokens.colorWarning,
+            flexShrink: 0,
           }}
-        >
-          {tail !== '' && <span>{tail}</span>}
-          {blocked.length > 0 && (
-            <span
-              title={blockedHint}
-              style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}
-            >
-              {`此卡不支持：${blockedList.join('、')}`}
-            </span>
-          )}
-        </div>
-      )}
-      {profile.driver_guidance.needed && (
-        <div style={{ paddingLeft: tokens.spaceLg }}>
-          <Button
-            size="small"
-            type="link"
-            style={{ padding: 0, height: 'auto' }}
-            onClick={() => {
-              void window.open(profile.driver_guidance.url, '_blank');
-            }}
-          >
-            更新驱动（需 {profile.driver_guidance.min_driver}+）
-          </Button>
-        </div>
+        />
+        <span style={{ color: tokens.textSecondary }}>{profile.summary}</span>
+      </div>
+      {readyList.length > 0 && (
+        <span style={{ color: tokens.textTertiary, paddingLeft: tokens.spaceLg }}>
+          {`视觉可用档位：${readyList.join('、')}`}
+        </span>
       )}
     </div>
   );
 }
 
 const CAP_LABEL: Record<string, string> = {
-  faster_whisper_gpu: '转写加速',
-  funasr_gpu: '本地 ASR',
-  vocal_separation_gpu: '人声分离',
   local_visual_2b: '视觉 2B',
   local_visual_4b: '视觉 4B',
   local_visual_8b: '视觉 8B',

@@ -22,7 +22,7 @@
         },
         "engine": {
           "type": "string",
-          "description": "实际跑起来的引擎名（如 faster_whisper:small）"
+          "description": "实际跑起来的引擎名（如 audiocpp）"
         },
         "chars": {
           "type": "integer",

@@ -36,16 +36,16 @@ def test_current_ledger_passes_release_gate() -> None:
 
 def test_missing_model_conclusion_blocks_release() -> None:
     ledger = _ledger()
-    del _models(ledger)["faster-whisper-base"]
+    del _models(ledger)["audiocpp-moss-asr"]
     errors = licenses.validate(ledger, _root_license(), _docs())
-    assert any("faster-whisper-base" in error for error in errors)
+    assert any("audiocpp-moss-asr" in error for error in errors)
 
 
 def test_pending_model_blocks_release() -> None:
     ledger = _ledger()
-    _models(ledger)["sensevoice-small"]["status"] = "pending"
+    _models(ledger)["audiocpp-moss-asr"]["status"] = "pending"
     errors = licenses.validate(ledger, _root_license(), _docs())
-    assert any("sensevoice-small" in error and "禁止发布" in error for error in errors)
+    assert any("audiocpp-moss-asr" in error and "禁止发布" in error for error in errors)
 
 
 def test_restricted_model_requires_owner_decision_and_triggers() -> None:

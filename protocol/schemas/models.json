@@ -48,7 +48,10 @@
           "type": "string"
         },
         "size_bytes": {
-          "type": ["integer", "null"],
+          "type": [
+            "integer",
+            "null"
+          ],
           "description": "磁盘实占字节数（未安装为 0；已安装但后台统计未完成时为 null，sizes_ready 后补上）；与标称 size_label 无关"
         },
         "tier": {
@@ -176,23 +179,6 @@
           "items": {
             "$ref": "#/x-models/VerifyCheck"
           }
-        }
-      }
-    },
-    "RelayoutResult": {
-      "type": "object",
-      "required": [
-        "path",
-        "migrated"
-      ],
-      "properties": {
-        "path": {
-          "type": "string",
-          "description": "迁移后（或幂等命中时既有）的快照目录绝对路径"
-        },
-        "migrated": {
-          "type": "boolean",
-          "description": "false = 已是目标布局，本次未动盘（幂等空操作）"
         }
       }
     },
@@ -572,25 +558,6 @@
       }
     },
     {
-      "name": "models.relayout",
-      "summary": "whisper 存量 snapshots/main 就地迁移成提交号布局：改名 + 补 refs/trees，零重新下载；解析不到提交号如实报错",
-      "params": {
-        "type": "object",
-        "required": [
-          "model_id"
-        ],
-        "properties": {
-          "model_id": {
-            "type": "string",
-            "description": "whisper 系 model_id（非 faster-whisper 档位拒绝）"
-          }
-        }
-      },
-      "result": {
-        "$ref": "#/x-models/RelayoutResult"
-      }
-    },
-    {
       "name": "models.import_inspect",
       "summary": "导入向导第 ② 步：识别目录并实测体检（只读，不落盘、不写登记）",
       "params": {
@@ -761,100 +728,6 @@
       }
     },
     {
-      "name": "models.runtime_status",
-      "summary": "CUDA 运行库安装态",
-      "params": {
-        "type": "object"
-      },
-      "result": {
-        "type": "object",
-        "properties": {
-          "cublas": {
-            "type": "boolean"
-          },
-          "cudnn": {
-            "type": "boolean"
-          },
-          "installed": {
-            "type": "boolean"
-          }
-        }
-      }
-    },
-    {
-      "name": "models.install_runtime",
-      "summary": "下载并启用 CUDA 运行库（作业）",
-      "params": {
-        "type": "object"
-      },
-      "result": {
-        "type": "object",
-        "properties": {
-          "job_id": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    {
-      "name": "models.local_runtime_status",
-      "summary": "本地识别运行环境安装态（funasr / torch 分组探针）",
-      "params": {
-        "type": "object",
-        "properties": {}
-      },
-      "result": {
-        "type": "object",
-        "required": [
-          "installed",
-          "dir",
-          "torch_variant",
-          "groups"
-        ],
-        "properties": {
-          "installed": {
-            "type": "boolean"
-          },
-          "dir": {
-            "type": "string"
-          },
-          "torch_variant": {
-            "type": "string"
-          },
-          "groups": {
-            "type": "object",
-            "properties": {
-              "funasr": {
-                "type": "boolean"
-              },
-              "torch": {
-                "type": "boolean"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "models.install_local_runtime",
-      "summary": "引导本地识别运行环境安装（uv→venv→torch→funasr→自检，作业模式）",
-      "params": {
-        "type": "object",
-        "properties": {}
-      },
-      "result": {
-        "type": "object",
-        "required": [
-          "job_id"
-        ],
-        "properties": {
-          "job_id": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    {
       "name": "models.llama_status",
       "summary": "视觉推理运行时（llama.cpp）安装态：installed + tag/variant/文件清单（variant = cuda135 / cuda124 / vulkan / cpu）",
       "params": {
@@ -969,60 +842,6 @@
       }
     },
     {
-      "name": "models.nano_status",
-      "summary": "Fun-ASR-Nano 精修通道就绪度：模型权重（走 models.download）+ 运行时二进制两段",
-      "params": {
-        "type": "object",
-        "properties": {}
-      },
-      "result": {
-        "type": "object",
-        "required": [
-          "model_ready",
-          "runtime_ready",
-          "ready",
-          "runtime_dir",
-          "size_label",
-          "ready_reason",
-          "tag",
-          "variant",
-          "files"
-        ],
-        "properties": {
-          "model_ready": {
-            "type": "boolean"
-          },
-          "runtime_ready": {
-            "type": "boolean"
-          },
-          "ready": {
-            "type": "boolean"
-          },
-          "runtime_dir": {
-            "type": "string"
-          },
-          "size_label": {
-            "type": "string"
-          },
-          "ready_reason": {
-            "type": "string"
-          },
-          "tag": {
-            "type": "string"
-          },
-          "variant": {
-            "type": "string"
-          },
-          "files": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "models.runtime_import_local",
       "summary": "从本地离线包导入 audio.cpp / llama.cpp 运行时（校验 manifest、字节数与 SHA256 后安装；variant 缺省按显卡自动选）",
       "params": {
@@ -1066,25 +885,6 @@
             "type": "string"
           },
           "variant_reason": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    {
-      "name": "models.nano_install",
-      "summary": "一键下载 Fun-ASR-Nano 运行时（约 10MB，AVX2+CPU 两变体；权重走 models.download；作业模式有进度可取消）",
-      "params": {
-        "type": "object",
-        "properties": {}
-      },
-      "result": {
-        "type": "object",
-        "required": [
-          "job_id"
-        ],
-        "properties": {
-          "job_id": {
             "type": "string"
           }
         }

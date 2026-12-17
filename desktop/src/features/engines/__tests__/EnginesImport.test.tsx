@@ -105,11 +105,11 @@ function page(tab = '/engines/asr'): void {
 }
 
 beforeEach(() => {
-  api.list.mockResolvedValue([model({ kind: 'asr', model_id: 'faster-whisper-small', engine: 'faster_whisper' })]);
+  api.list.mockResolvedValue([model({ kind: 'asr', model_id: 'audiocpp-moss-asr', engine: 'audiocpp' })]);
   api.verify.mockResolvedValue([]);
   api.importRecords.mockResolvedValue({ records: [asrExternal, ttsExternal], error: '' });
   api.forgetImport.mockResolvedValue({ ok: true, path: asrExternal.path });
-  api.inspect.mockResolvedValue(inspection());
+  api.inspect.mockResolvedValue(inspection({ model_id: 'audiocpp-moss-asr', engine: 'audiocpp', name: 'MOSS 识别' }));
   api.commit.mockResolvedValue({ job_id: 'j1' });
   api.job.mockResolvedValue({ job: importJob() });
   api.pick.mockResolvedValue(inspection().source_path);
@@ -184,32 +184,32 @@ describe('向导落位后由页面写设置', () => {
   it('落位一结束就刷新资产库，新行立刻看得见', async () => {
     api.list.mockResolvedValueOnce([]);
     api.list.mockResolvedValue([
-      model({ model_id: 'faster-whisper-medium', kind: 'asr', engine: 'faster_whisper', name: 'Whisper Medium 刚落位' }),
+      model({ model_id: 'audiocpp-moss-asr', kind: 'asr', engine: 'audiocpp', name: 'MOSS 识别刚落位' }),
     ]);
-    api.importRecords.mockResolvedValue({ records: [importRecord()], error: '' });
+    api.importRecords.mockResolvedValue({ records: [importRecord({ model_id: 'audiocpp-moss-asr', engine: 'audiocpp' })], error: '' });
     const dialog = await toDone();
 
-    expect(await screen.findByText('Whisper Medium 刚落位')).toBeTruthy();
+    expect(await screen.findByText('MOSS 识别刚落位')).toBeTruthy();
     expect(within(dialog).getByText(/已导入/)).toBeTruthy();
   });
 
   it('库里查得到这一行：向导只交 model_id，写回哪些键由资产库的判据定', async () => {
-    api.list.mockResolvedValue([model({ model_id: 'faster-whisper-medium', kind: 'asr', engine: 'faster_whisper' })]);
-    api.importRecords.mockResolvedValue({ records: [importRecord()], error: '' });
+    api.list.mockResolvedValue([model({ model_id: 'audiocpp-moss-asr', kind: 'asr', engine: 'audiocpp' })]);
+    api.importRecords.mockResolvedValue({ records: [importRecord({ model_id: 'audiocpp-moss-asr', engine: 'audiocpp' })], error: '' });
     const dialog = await toDone();
 
     fireEvent.click(within(dialog).getByRole('button', { name: '选为生效' }));
 
     await waitFor(() => {
       expect(api.rpc).toHaveBeenCalledWith('settings.update', {
-        values: { 'asr.engine': 'faster_whisper', 'asr.model': 'medium' },
+        values: { 'asr.engine': 'audiocpp' },
       });
     });
   });
 
   it('库里查不到这一行：不写设置，把原因说出来', async () => {
     api.list.mockResolvedValue([]);
-    api.importRecords.mockResolvedValue({ records: [importRecord()], error: '' });
+    api.importRecords.mockResolvedValue({ records: [importRecord({ model_id: 'audiocpp-moss-asr', engine: 'audiocpp' })], error: '' });
     const dialog = await toDone();
 
     fireEvent.click(within(dialog).getByRole('button', { name: '选为生效' }));

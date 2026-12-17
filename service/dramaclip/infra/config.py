@@ -30,19 +30,11 @@ DEFAULTS: dict[str, str] = {
     # OCR 长集资源预算：1fps 抽帧到 2h 帽即停；字符到帽停止后续帧，ASR 仍全量覆盖。
     "analysis.ocr_max_frames": "7200",
     "analysis.ocr_max_chars": "200000",
-    "asr.engine": "faster_whisper",
-    "asr.model": "small",  # paraformer 用户曾切；默认档见引擎页推荐卡
-    # 云端转写模型走专属键（P1-2）：asr.model 是 faster_whisper 的档位键，
-    # 曾被云端镜像覆写成 qwen 系名字——切回本地后 whisper 拿云名当档位直接炸
+    "asr.engine": "audiocpp",
+    # 云端转写模型走专属键：本地 audio.cpp 不读它，切回本地零影响。
     "asr.cloud_model": "",
-    # 设备选择：faster-whisper（auto=ctranslate2 按设备挑精度档）与 funasr 双引擎
-    # （auto=torch.cuda 探测，CUDA 初始化失败自动回退 CPU）共用这一个键
+    # 本地 audio.cpp 设备意图（auto / gpu / cpu），原样透传给 audio.cpp 选后端。
     "asr.device": "auto",
-    # auto = 把精度决定权交给 ctranslate2 按实际设备挑最快可用档（CPU→int8，
-    # CUDA→float16/float32），与 faster-whisper 上游默认一致。存量库已落 int8 的
-    # 不迁移（load 不覆盖显式值）——由 transcriber 的 _compute_for 映射兜底，
-    # 行为与 auto 等价，原因见该处 docstring。
-    "asr.compute_type": "auto",
     "asr.language": "zh",
     # 转写前人声分离（0.2.8 S 线）：短剧全程压 BGM，先剥人声再转写能少出幻觉字。
     # 默认关：CPU 上 RTF≈2，一集 3 分钟要多花约 6 分钟，必须用户自己开；
@@ -70,12 +62,9 @@ DEFAULTS: dict[str, str] = {
     # 云端 TTS 模型名：tts_cloud 域启用即由 engine_configs 镜像写入（同 llm.model）。
     # 不登记在这里，读它的地方就只能靠猜——工厂的 "cosyvoice-v2" 默认值会替业主选模型。
     "tts.model": "",
-    # 说话人分离三态：auto=有通道的引擎才做（paraformer、云端 qwen-audio-3.1 系），
-    # true=强制（做不到的引擎直接失败，不静默丢标签），其余=关。默认不能写 true：
-    # 默认引擎 faster_whisper 没有说话人通道，写成真是许一个必然落空的效果。
-    # num_speakers>0 经 preset_spk_num 指定人数，0 交给聚类自动估（1~15 人）。
+    # 说话人分离三态：auto=有通道的引擎才做（audio.cpp MOSS / 云端 qwen-audio-3.1 系），
+    # true=强制（做不到的引擎直接失败，不静默丢标签），其余=关。
     "asr.diarization": "auto",
-    "asr.num_speakers": "0",
     "subtitle.default_preset": "conflict-impact",
     "subtitle.smart_match": "true",
     "llm.base_url": "",

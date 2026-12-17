@@ -89,7 +89,7 @@ export function AsrTab({
   const recommendation = cloudRecommendation(
     machine.gpu,
     cloud.configs,
-    machine.caps?.faster_whisper_gpu?.ready === true || machine.caps?.funasr_gpu?.ready === true,
+    machine.gpu?.ready === true && machine.gpu.vendor !== 'none',
   );
   const domainModels = localDomainModels(models, 'asr');
   const active = activeAsset(models, 'asr', settings);

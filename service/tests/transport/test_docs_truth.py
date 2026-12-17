@@ -54,8 +54,9 @@ def test_mode_badge_matches_supported_mode_registry(repo_root: Path) -> None:
 
 def test_readme_asr_default_matches_runtime(repo_root: Path) -> None:
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
-    assert config.DEFAULTS["asr.engine"] == "faster_whisper"
-    assert "**ASR 转写**：faster-whisper" in readme
+    assert config.DEFAULTS["asr.engine"] == "audiocpp"
+    assert "audio.cpp" in readme
+    assert "**ASR 转写**：faster-whisper" not in readme
     assert "paraformer 逐段转写" not in readme
     assert "推荐 Paraformer-large" not in readme
     assert "**paraformer-large（funasr）** - 中文转写主通道" not in readme

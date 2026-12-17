@@ -24,15 +24,9 @@ from dramaclip.api.models_runtime import (
     _failure_with_origin,  # noqa: F401 - 测试与外部诊断经 models_api 访问
     audiocpp_install,
     audiocpp_status,
-    install_local_runtime,
-    install_runtime,
     llama_install,
     llama_status,
-    local_runtime_status,
-    nano_install,
-    nano_status,
     runtime_import_local,
-    runtime_status,
 )
 from dramaclip.engines import selftest as selftest_mod
 from dramaclip.infra import run_ledger
@@ -71,27 +65,16 @@ def register(router: Router, context: AppContext) -> None:
     router.register("models.clean_orphan", lambda params: clean_orphan(context, params))
     router.register("models.orphan_list", lambda params: orphan_list(context, params))
     router.register("models.verify", lambda params: verify(context, params))
-    router.register("models.relayout", lambda params: relayout(context, params))
     router.register("models.import_inspect", lambda params: import_inspect(context, params))
     router.register("models.import_commit", lambda params: import_commit(context, params))
     router.register("models.import_records", lambda params: import_records(context))
     router.register("models.import_forget", lambda params: import_forget(context, params))
-    router.register("models.runtime_status", lambda params: runtime_status(context, params))
     router.register("models.llama_status", lambda params: llama_status(context, params))
     router.register("models.llama_install", lambda params: llama_install(context, params))
     router.register("models.audiocpp_status", lambda params: audiocpp_status(context, params))
     router.register("models.audiocpp_install", lambda params: audiocpp_install(context, params))
     router.register(
         "models.runtime_import_local", lambda params: runtime_import_local(context, params)
-    )
-    router.register("models.nano_status", lambda params: nano_status(context, params))
-    router.register("models.nano_install", lambda params: nano_install(context, params))
-    router.register("models.install_runtime", lambda params: install_runtime(context, params))
-    router.register(
-        "models.local_runtime_status", lambda params: local_runtime_status(context, params)
-    )
-    router.register(
-        "models.install_local_runtime", lambda params: install_local_runtime(context, params)
     )
     router.register("models.delete", lambda params: delete(context, params))
 
@@ -151,27 +134,6 @@ def verify(context: AppContext, params: dict[str, Any]) -> list[dict[str, Any]]:
     return [registry.verify(models_dir, spec) for spec in specs]
 
 
-def relayout(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """whisper 存量 ``snapshots/main`` 就地迁移成提交号布局：改名 + 补 refs/trees，零重新下载。
-
-    同步短活（一次在线解析提交号 + 目录改名 + 逐文件哈希，秒级），不建作业；
-    解析不到提交号/目标修订已并存时把 ValueError 原文转域错误——那都是要业主
-    看见的诚实结论，不是可以吞掉的内部状态。
-    """
-    model_id = str(params.get("model_id") or "")
-    spec = downloader.spec_by_id(model_id)
-    if spec is None:
-        raise RpcDomainError(_ERR_MODEL_NOT_FOUND, f"未知模型: {model_id}")
-    try:
-        result = downloader.relayout_whisper_cache(
-            spec, context.data_dir / "models", endpoints(context)
-        )
-    except ValueError as exc:
-        raise RpcDomainError(_ERR_MODEL_STATE, str(exc)) from exc
-    if result["migrated"]:
-        context.notifier.log("info", f"{spec.name}：缓存布局已就地迁移到 {result['path']}")
-    registry.invalidate_model_caches(context.data_dir / "models")
-    return result
 
 
 def _watch_download(
@@ -370,12 +332,6 @@ def _retire_existing_assets(
     resolved = registry.find(spec, models_dir)
     if resolved is not None:
         target = resolved.resolve()
-        if spec.engine == "faster_whisper":
-            # HF 缓存布局：resolved 指向 snapshots/<rev>，退整个缓存根——只退快照
-            # 会留下 refs/trees/blobs 壳目录，与新下载的快照纠缠（与 delete 同口径）。
-            whole = registry.whisper_cache(models_dir / spec.placement, spec)
-            if whole is not None:
-                target = whole.resolve()
         root = models_dir.resolve()
         if root not in target.parents:
             raise RpcDomainError(_ERR_MODEL_STATE, "目标不在模型目录内，拒绝处置")
@@ -732,13 +688,6 @@ def delete(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         removed.append(str(path))
     if resolved is not None:
         target = resolved.resolve()
-        if spec.engine == "faster_whisper":
-            # HF 缓存布局：resolved 指向 snapshots/<rev>，只删它会留下 refs/trees/blobs
-            # 壳目录——壳里的旧 refs 还会与下一次下载的快照纠缠（对不上就报"修订不一致"）。
-            # 删整个缓存根才是「删除这一档」的完整语义。
-            whole = registry.whisper_cache(models_dir / spec.placement, spec)
-            if whole is not None:
-                target = whole.resolve()
         if root not in target.parents:
             raise RpcDomainError(_ERR_MODEL_STATE, "目标不在模型目录内，拒绝删除")
         shutil.rmtree(target, ignore_errors=True)

@@ -99,8 +99,8 @@ AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面�
 **逐集（阶段 B）**
 
 1. **停顿切分**：能量谷找句间停顿，先切片段再转写——跨停顿并句、句尾串音物理消失
-2. **ASR 转写**：faster-whisper 逐段转写（默认引擎，CPU/GPU 自动分档，词级时间戳）；可切换 Paraformer / SenseVoice（FunASR，字级时间戳与热词，Paraformer 支持说话人分离）、百炼 SDK 云端，或标准 OpenAI 兼容端点（Groq / 硅基 / OpenAI / 自建）
-3. **说话人分离**：CAM++ 声纹聚类自动分角色（可指定人数）
+2. **ASR 转写**：audio.cpp + MOSS Transcribe Diarize（本地默认，GGUF 模型，转写与说话人分离一体）；可切换百炼 SDK 云端，或标准 OpenAI 兼容端点（Groq / 硅基 / OpenAI / 自建）
+3. **说话人分离**：由本地 MOSS 模型随转写一并完成
 4. **场景检测 + 冲突评分与高光**：LLM 逐场景打分，高光窗口带时间窗、分数与理由
 5. **画面理解轨**（可选）：Qwen3-VL 逐集 16 帧，产出带时间戳的画面实据
 
@@ -268,11 +268,10 @@ AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面�
 ### GPU 支持
 按显卡厂商自动适配，能力面各不相同：
 
-- **NVIDIA**：全量加速——转写/音色克隆走 CUDA（安装运行环境时按显卡算力自动选轮），人声分离走 ONNX Runtime GPU，导出视频走 NVENC 硬编。
-- **AMD**：导出视频走 AMF 硬编（导出时真试编）；人声分离走 DirectML（安装运行环境时自动选轮）；转写/配音走 CPU。
-- **Intel**：导出视频走 QSV 硬编；人声分离走 DirectML；**Arc 独显与 Meteor Lake+ 核显可装 XPU 加速轮**——转写/音色克隆走 Intel XPU 后端（实验性：算子覆盖未经验证，首次真算失败会自动回退 CPU，也可在设置里显式选 CPU）。
-- **云端兜底**：没有 NVIDIA 独显时，界面会自动建议云端引擎（百炼 ASR/TTS），质量不受本机硬件限制。
-- 后续版本的本地推理引擎切换将覆盖 AMD/Intel 显卡的本地 AI 加速（Vulkan 后端），现阶段 AMD 显卡的转写/配音建议配合云端引擎使用。
+- **本地语音（audio.cpp）**：NVIDIA 走 CUDA；AMD / Intel 走 Vulkan（自动选择可用后端，无则回退 CPU）。
+- **本地视觉（llama.cpp）**：NVIDIA 走 CUDA；AMD / Intel 走 Vulkan；显存不足的档位自动禁用。
+- **导出视频**：NVIDIA 走 NVENC、AMD 走 AMF、Intel 走 QSV（导出时真试编，全不可用回退 libx264）。
+- **云端兜底**：无独立显卡时可使用百炼云端 ASR/TTS，质量不受本机硬件限制。
 
 ### 媒体管线
 - **FFmpeg 8.1.1（随包内置，免安装）** - 滤镜链编排、ASS 字幕烧录、libx264 / NVENC 编码
@@ -339,7 +338,7 @@ npm run dev
 
 首次启动按主区**首启三步**清单走（装 ASR 模型 → 配文案 LLM → 新增项目），每步带完成状态与直达入口，右栏「环境就绪度」同步显示全局状态：
 
-1. **装一个 ASR 模型**：默认推荐 faster-whisper Small（约 480MB，CPU/GPU 自动分档）；需要热词或说话人分离时可改装 Paraformer-large（约 910MB，含 FunASR 运行环境），装完才能分析
+1. **装一个 ASR 模型**：一键装齐 audio.cpp 语音运行时 + MOSS Transcribe Diarize 模型（约 1.7GB），装完才能分析
 2. **配文案 LLM**：填一个 OpenAI 兼容端点（跳过也能先用纯原片剪辑）
 3. **新增项目**：选素材所在文件夹，文件夹名就是剧名
 
@@ -356,16 +355,14 @@ npm run dev     # 一键完整开发栈：Vite 热更新 + Electron + Python 源
 ### 生产构建
 
 ```bash
-npm run dist:service              # 准备内置 uv/Python/源码 + PyInstaller sidecar
-node scripts/verify_sidecar.mjs   # sidecar 冒烟：握手/资源注入/内置运行时/预设/优雅退出
+npm run dist:service              # PyInstaller 打包本地 sidecar
+node scripts/verify_sidecar.mjs   # sidecar 冒烟：握手/资源注入/预设/优雅退出
 npm run dist                      # electron-builder → NSIS 安装包 + zip（desktop/release/）
 ```
 
-### 智能运行环境打包
+### 本地运行时打包
 
-安装包只内置**基础运行环境**（约 165MB）：`uv.exe`、Python 3.11、IndexTTS/CosyVoice/Matcha/ACE-Step 源码归档，统一放在 `resources/runtime-base/`。用户安装运行时不再访问 GitHub；PyPI 走清华镜像，模型走 ModelScope / HF 镜像。
-
-**不内置** torch、CUDA、XPU、AMD/Intel/NVIDIA 驱动或任何 GPU 变体；这些仍按机器型号单独下载。Vulkan 暂不接入：llama.cpp 有 Windows Vulkan 构建，但 PyTorch 在 Windows 没有官方 Vulkan 后端，无法统一承接当前 ASR/TTS 的 CUDA/XPU/CPU 路线。
+安装包只内置本地 sidecar 与 FFmpeg / 字体 / 预设等静态资源；旧 Python 智能运行环境（runtime-base）已退役。audio.cpp 与 llama.cpp 两个本地运行时由应用内「引擎中心 → 运行环境」按显卡下载或从离线包导入；本地 GGUF 模型同样按需下载（ModelScope 优先、HF 镜像兜底）或本地导入，不随安装包分发。
 
 ### 运行测试
 
@@ -430,7 +427,7 @@ refactor: 重构      test: 测试相关      chore: 构建/工具相关
 
 ## 📄 声明与许可
 
-**开源许可**：本项目代码以 [MIT License](LICENSE) 开源。随包分发的第三方组件（Electron / React / FFmpeg / 字体等）与运行时下载的模型权重（IndexTTS-2.5、CosyVoice、各类 ASR 模型等）依各自上游许可，本许可不覆盖；逐项结论与商业化重估条件见 [模型与运行时资产许可台账](docs/model_licenses.md)。
+**开源许可**：本项目代码以 [MIT License](LICENSE) 开源。随包分发的第三方组件（Electron / React / FFmpeg / 字体等）与运行时下载的模型权重（audio.cpp / llama.cpp 运行时、MOSS 转写、配音与视觉 GGUF 模型等）依各自上游许可，本许可不覆盖；逐项结论与商业化重估条件见 [模型与运行时资产许可台账](docs/model_licenses.md)。
 
 素材授权责任由使用者承担；本软件不代为取得或证明素材授权，亦不提供规避原创性检测的功能。视频文件永不离开本机，切分与渲染在本机完成；语音识别、配音、画面理解、配乐、文案可选用云端服务（引擎中心标注服务商与计费），启用时相应内容（文本 / 音频分片 / 画面帧 / 配乐风格描述）会发送至对应服务商。
 

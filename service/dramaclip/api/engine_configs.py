@@ -91,9 +91,7 @@ _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
         "asr.engine": asr_cloud_engine(str(cfg["base_url"])),
         "asr.base_url": str(cfg["base_url"]),
         "asr.api_key": str(cfg["api_key"]),
-        # 云模型走专属键：asr.model 是 faster_whisper 的档位键（small/medium…），
-        # 曾被镜像覆写成 qwen 系名字——切回本地后 whisper 拿云模型名当档位直接炸
-        # （P1-2 实锤）。云端不碰本地档位键，切回本地零损失。
+        # 云端不碰本地档位键，切回本地零损失。
         "asr.cloud_model": str(cfg["model"]),
     },
     "tts_cloud": lambda cfg: {
@@ -123,7 +121,7 @@ _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
 # 切回本地的恢复值 = 各域出厂本地档（_MIRROR 的逆）：引擎键回本地默认，
 # 云端专属键（api_key/cloud_model/vision.cloud*）清零。
 _LOCAL_RESTORE: dict[str, dict[str, str]] = {
-    "asr_cloud": {"asr.engine": "faster_whisper", "asr.api_key": "", "asr.base_url": ""},
+    "asr_cloud": {"asr.engine": "audiocpp", "asr.api_key": "", "asr.base_url": ""},
     "tts_cloud": {
         "tts.engine": "edge",
         "tts.base_url": "",
@@ -221,12 +219,6 @@ def enable(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         # dashscope_cloud——开关显示本地、计费与外发照旧）。恢复值 = 出厂
         # 本地档；界面在切回后紧接着显式选本地模型，会再覆盖一遍。
         restore = dict(_LOCAL_RESTORE.get(domain, {}))
-        # 旧库兼容：云端镜像曾把 whisper 档位覆写成 qwen 系名字——识别后
-        # 回出厂档（升级一次性自愈；新库走专属键后不再发生）
-        if domain == "asr_cloud" and str(context.settings.get("asr.model", "")).startswith(
-            "qwen-audio"
-        ):
-            restore["asr.model"] = str(config.DEFAULTS["asr.model"])
         for key, value in restore.items():
             _store_setting(context.conn, context.settings, key, value)
         return {"ok": True}

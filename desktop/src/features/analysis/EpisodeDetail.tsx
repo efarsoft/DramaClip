@@ -15,7 +15,6 @@ import { CurveCard } from './CurveCard';
 import { SpeakerMappingCard } from './SpeakerMappingCard';
 import { TranscriptCard } from './TranscriptCard';
 import { useEpisodeSeek } from './useEpisodeSeek';
-import { useRefineEpisode } from './useRefineEpisode';
 import { useResyncSemantic } from './useResyncSemantic';
 import { useTranscriptSave } from './useTranscriptSave';
 
@@ -45,7 +44,6 @@ export const EpisodeDetail = memo(function EpisodeDetail({
   };
   const { videoRef, seek } = useEpisodeSeek(activeEpisodeId);
   const resync = useResyncSemantic(projectId, activeEpisodeId ?? '', onReload);
-  const refine = useRefineEpisode(projectId, activeEpisodeId ?? '', onReload);
   const transcript = transcriptOf(results, activeEpisodeId);
   const saveEdit = useTranscriptSave(projectId, activeEpisodeId, transcript, onReload);
   const episode = episodes.find((item) => item.id === activeEpisodeId) ?? null;
@@ -102,14 +100,8 @@ export const EpisodeDetail = memo(function EpisodeDetail({
         transcript={transcript}
         cast={cast}
         resyncing={resync.running}
-        refining={refine.running}
         onSeek={seek}
         onSaveEdit={saveEdit}
-        onRefine={() => {
-          refine.run().catch((error: unknown) => {
-            notifyError(error instanceof Error ? error.message : String(error));
-          });
-        }}
         speakerLabels={speakerLabels}
         speakerMapping={speakerMapping}
         onSpeakerMapping={setSpeakerMapping}
@@ -131,10 +123,8 @@ interface BottomProps {
   transcript: readonly AsrSegment[];
   cast: readonly EpisodeCastMember[];
   resyncing: boolean;
-  refining: boolean;
   onSeek: (seconds: number) => void;
   onSaveEdit: (index: number, text: string) => void;
-  onRefine: () => void;
   speakerLabels: string[];
   speakerMapping: Record<string, string>;
   onSpeakerMapping: (next: Record<string, string>) => void;
@@ -162,11 +152,9 @@ function BottomCards(props: BottomProps): React.ReactElement {
       <TranscriptCard
         segments={props.transcript}
         resyncing={props.resyncing}
-        refining={props.refining}
         onSeek={props.onSeek}
         onSaveEdit={props.onSaveEdit}
         onResync={props.onRerun}
-        onRefine={props.onRefine}
         speakerMapping={props.speakerMapping}
         episodeNumber={props.episodeNumber}
       />

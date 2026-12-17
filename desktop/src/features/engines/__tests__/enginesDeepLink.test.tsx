@@ -160,10 +160,9 @@ describe('/engines/:tab 深链选 tab', () => {
     expect(screen.getByRole('button', { name: /play-circle 配乐 BGM/ })).toBeTruthy();
   });
 
-  it('runtime 深链落统一运行环境页，四类运行时同屏治理', async () => {
+  it('runtime 深链落统一运行环境页，语音与视觉运行时同屏治理', async () => {
     page('/engines/runtime');
     expect(await screen.findByText('基础运行环境')).toBeTruthy();
-    expect(screen.getAllByText('本地识别运行环境').length).toBeGreaterThan(0);
     expect(screen.getByText('视觉推理运行时')).toBeTruthy();
     expect(screen.getByText('语音运行时（audio.cpp）')).toBeTruthy();
     expect(screen.queryByText('配乐运行环境')).toBeNull();

@@ -8,7 +8,6 @@ DRAMACLIP_RESOURCES_DIR 注入该目录）。
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import shutil
@@ -44,13 +43,9 @@ _LAZY_ROOT_SKIP = ("dramaclip",)
 # 谁把这个假设打破谁就把 2.5GB+ 带回安装包（2026-10-16 cu126 事故包实测 4.8GB）。
 _BANNED_PREFIXES = ("torch", "transformers", "funasr", "kokoro", "misaki")
 
-# 重依赖随包清单（E-2 起 torch 系移出：funasr/kokoro 的 torch 依赖在本地智能
-# 运行环境 tts-venv 的 worker 进程里执行，主包零 torch）。懒加载可被字节码扫描
-# 发现——transcriber/kokoro 的进程内回退分支仍写着 import torch/funasr/kokoro，
-# 靠下方 EXCLUDES 压制（excludes 优先级高于扫描发现）。
+# 重依赖随包清单：torch 系已随旧 Python 语音运行时退役，主包零 torch；
+# 旧引擎的残留导入由下方 EXCLUDES 压制（excludes 优先级高于扫描发现）。
 HIDDEN_IMPORTS = [
-    "faster_whisper",
-    "ctranslate2",
     "scenedetect",
     "librosa",
     "soundfile",
@@ -100,27 +95,12 @@ raise SystemExit(main())
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == _CLOSURE_FLAG:
         return _dump_runtime_closure(sys.argv[2:])
-    parser = argparse.ArgumentParser(description="构建 DramaClip Python sidecar")
-    parser.add_argument(
-        "--cuda",
-        action="store_true",
-        help=(
-            "收集 NVIDIA CUDA 运行库（nvidia-cublas-cu12 / nvidia-cudnn-cu12，"
-            "需先在 venv 安装；体积 +~700MB）"
-        ),
-    )
-    args = parser.parse_args()
-
-    # E-2 起构建 venv 里有没有 torch、是什么变体都无关紧要（EXCLUDES 压制）——
-    # 旧的「禁 CUDA torch 预检」退役；发布守卫改由产物 PYZ 断言承担（见下方）。
+    # 旧 Python 语音运行时已退役；发布守卫由产物 PYZ/数据/懒加载依赖断言承担。
     rc = _require_dashscope()
     if rc != 0:
         return rc
-    rc = _assert_runtime_base_packaged()
-    if rc != 0:
-        return rc
     # 算力变体必须在打包前钉死：混装时谁生效取决于安装顺序，产物不可复现
-    rc = _assert_single_onnxruntime(cuda=args.cuda)
+    rc = _assert_single_onnxruntime()
     if rc != 0:
         return rc
 
@@ -129,7 +109,7 @@ def main() -> int:
     entry.write_text(ENTRY, encoding="utf-8")
 
     print("[build-service] PyInstaller 开始…")
-    cmd = [sys.executable, "-m", "PyInstaller", *_pyinstaller_args(cuda=args.cuda), str(entry)]
+    cmd = [sys.executable, "-m", "PyInstaller", *_pyinstaller_args(), str(entry)]
     result = subprocess.run(cmd, check=False)
     if result.returncode != 0:
         print("[build-service] PyInstaller 失败", file=sys.stderr)
@@ -139,9 +119,6 @@ def main() -> int:
     if rc != 0:
         return rc
     rc = _assert_dashscope_packaged()
-    if rc != 0:
-        return rc
-    rc = _assert_worker_sources_packaged()
     if rc != 0:
         return rc
     rc = _assert_rapidocr_packaged()
@@ -164,7 +141,7 @@ def main() -> int:
     return 0
 
 
-def _pyinstaller_args(*, cuda: bool) -> list[str]:
+def _pyinstaller_args() -> list[str]:
     """PyInstaller 的全部参数（入口脚本除外）。
 
     单列成函数是为了能被测试直接检查：哪些包内数据、哪些按路径执行的 worker 源码
@@ -191,20 +168,6 @@ def _pyinstaller_args(*, cuda: bool) -> list[str]:
         args += ["--exclude-module", module]
     # 汉化/音素化数据 + 包内迁移 SQL（PyInstaller 静态分析收不全）
     args += ["--collect-data", "dramaclip"]
-    # worker 源码：从未被 import 或只取 __file__（子进程按路径执行），静态分析不会收集。
-    # dramaclip 下每个 workers/ 目录整目录随包，落位 _internal/ 下同一相对路径——与
-    # 适配器 __file__ 相对寻址吻合。此前只写死 tts/workers：配乐 worker（music/workers）
-    # 没随包，安装包里装完配乐运行环境、下完模型点生成仍然失败（2026-12-08 导出打包
-    # 实锤；发版流水线用的也是这一份脚本）。
-    for workers_dir in sorted((SERVICE_DIR / "dramaclip").rglob("workers")):
-        if workers_dir.is_dir():
-            rel = workers_dir.relative_to(SERVICE_DIR).as_posix()
-            args += ["--add-data", f"{workers_dir};{rel}"]
-    # 说话人聚类算法是 worker 的兄弟模块；包源码不可 import 时按同目录加载，
-    # 必须作为数据显式复制，不能只依赖 PYZ。
-    clustering_src = SERVICE_DIR / "dramaclip" / "engines" / "analysis" / "clustering.py"
-    if clustering_src.is_file():
-        args += ["--add-data", f"{clustering_src};dramaclip/engines/tts/workers"]
     # jieba 词典数据：热词挖掘在主进程用（misaki/kokoro/num2words 已随 E-2 移出主包）
     args += ["--collect-data", "jieba"]
     # rapidocr 包内数据（config.yaml / default_models.yaml / models/*.onnx）：OCR 引擎按
@@ -215,45 +178,8 @@ def _pyinstaller_args(*, cuda: bool) -> list[str]:
     # dashscope 含 resources/qwen.tiktoken 等包内数据；只靠静态扫描会漏数据文件，
     # 云端多模态 ASR 会在运行时缺资源。整包收集（约 9MB），并显式 hidden import。
     args += ["--collect-all", "dashscope"]
-    # faster-whisper 包内资产（silero_vad_v6.onnx）：PyInstaller 静态分析不收包内
-    # 数据文件——装测实锤（2026-11-17）：缺它全量用户 faster-whisper 自检
-    # NO_SUCHFILE 必挂，还被 CUDA 归因壳包装成「算力不可用」。1MB 数据文件，
-    # 缺了就是发布阻断级（dev/CI 从源码跑探不到，只有装测产物才暴露）。
-    args += ["--collect-data", "faster_whisper"]
-    if cuda:
-        # CUDA 变体：运行库随包（用户只需 NVIDIA 驱动）；ctranslate2 自动启用 GPU
-        for module in ("nvidia.cublas", "nvidia.cudnn"):
-            args += ["--collect-all", module]
     return args
 
-
-def _assert_runtime_base_packaged() -> int:
-    """发布前置：基础运行资源必须由 prepare-runtime-base 准备好。
-
-    这里只认 uv/Python/源码归档与 manifest，明确拒绝 torch/CUDA/XPU 混进基础包。
-    """
-    root = REPO_ROOT / "resources" / "runtime-base"
-    required = [
-        root / "uv.exe",
-        root / "uv-LICENSE-MIT",
-        root / "uv-LICENSE-APACHE",
-        root / "manifest.json",
-        root / "archives" / "indextts-src.zip",
-    ]
-    python = list((root / "python").glob("*/python.exe")) or list((root / "python").glob("python.exe"))
-    missing = [str(path.relative_to(REPO_ROOT)) for path in required if not path.is_file()]
-    if not python:
-        missing.append("resources/runtime-base/python/**/python.exe")
-    forbidden = [name for name in ("torch", "CUDA", "cuda", "XPU", "xpu") if (root / name).exists()]
-    if missing or forbidden:
-        print(
-            f"[build-service] 拒绝构建：基础运行资源不完整或含 GPU 变体 "
-            f"（缺 {missing}，禁入 {forbidden}）——先运行 scripts/prepare-runtime-base.py",
-            file=sys.stderr,
-        )
-        return 2
-    print("[build-service] 基础运行资源断言通过：uv/Python/源码归档就位，GPU 变体未混入")
-    return 0
 
 
 def _require_dashscope() -> int:
@@ -338,28 +264,6 @@ def _assert_dashscope_packaged() -> int:
     return 0
 
 
-def _assert_worker_sources_packaged() -> int:
-    """产物断言：按路径执行的 worker 源码必须随包，落位与 __file__ 相对寻址一致。
-
-    worker 由独立运行时的解释器按文件路径执行，不走 import——少一个文件，装完运行
-    环境、下完模型点生成/合成照样失败，而 dev/CI 从源码跑探不到（配乐 worker 漏随包，
-    2026-12-08 导出打包实锤）。
-    """
-    missing = [
-        worker.relative_to(SERVICE_DIR).as_posix()
-        for worker in sorted((SERVICE_DIR / "dramaclip").rglob("workers/*.py"))
-        if not (DIST_DIR / "_internal" / worker.relative_to(SERVICE_DIR)).is_file()
-    ]
-    if missing:
-        print(
-            f"[build-service] 拒绝发布：按路径执行的 worker 源码没随包 {missing}——"
-            "检查 workers 目录的 add-data",
-            file=sys.stderr,
-        )
-        return 2
-    print("[build-service] worker 源码断言通过：workers 目录下的脚本全部随包")
-    return 0
-
 
 def _assert_rapidocr_packaged() -> int:
     """产物断言：OCR 引擎的包内数据必须在包里，缺了字幕 OCR 通道在冻结包里整体失效。"""
@@ -384,8 +288,8 @@ def _assert_rapidocr_packaged() -> int:
 _ORT_DISTS = ("onnxruntime", "onnxruntime-gpu", "onnxruntime-directml")
 
 
-def _assert_single_onnxruntime(*, cuda: bool) -> int:
-    """构建 venv 里 onnxruntime 只允许一份，且 --cuda 包必须真带 CUDA 执行提供器。
+def _assert_single_onnxruntime() -> int:
+    """构建 venv 里 onnxruntime 只允许一份。
 
     「谁生效看安装顺序」等于构建不可复现：同一个 commit 在不同构建机上打出的包，
     算力承诺可能不一样（这次是 GPU 那份赢，下次未必）。这条断言把状态钉成事实。
@@ -412,14 +316,6 @@ def _assert_single_onnxruntime(*, cuda: bool) -> int:
         f"[build-service] onnxruntime 变体唯一：{names[0]} {ort.__version__}，"
         f"providers={','.join(providers)}"
     )
-    if cuda and "CUDAExecutionProvider" not in providers:
-        print(
-            f"[build-service] 拒绝构建：--cuda 包要求 CUDAExecutionProvider，"
-            f"当前 {names[0]} 只提供 {providers}——这会打出一个「带 CUDA 运行库却是 CPU "
-            "推理」的包",
-            file=sys.stderr,
-        )
-        return 2
     return 0
 
 

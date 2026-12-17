@@ -48,7 +48,6 @@ def run_asr(
     spec: ModelSpec,
     *,
     device: str = "auto",
-    compute_type: str = "auto",
     data_dir: Path | None = None,
 ) -> dict[str, Any]:
     """ASR 自检：真加载、真转写。调用方保证模型已安装（缺模型是前置错误，不是自检结果）。"""
@@ -59,16 +58,13 @@ def run_asr(
     try:
         # 构建也在自检范围内：「加载成功」本身就是判据的一半（缺 cuDNN、权重损坏
         # 都在构建期炸），不许把加载失败抛成 RPC 内部错误冒充「自检没跑」。
-        engine = _build_asr(models_dir, spec, device, compute_type, data_dir)
+        engine = _build_asr(models_dir, spec, device, data_dir)
         segments = engine.transcribe(sample, "zh")
     except Exception as exc:  # noqa: BLE001 - 自检要的就是真异常原文，不包装不吞
         return _fail(f"加载/推理失败：{type(exc).__name__}: {exc}")
     elapsed = time.monotonic() - started
     text = "".join(segment.text for segment in segments).strip()
     if not text:
-        # 随包样例是真人语音（SenseVoice/Whisper 实测都能转出全文）：空结果 = 没跑通。
-        # 2026-09-24 实测教训：paraformer 原始输出缺 timestamp 时解析整条丢弃，
-        # chars=0 却 ok=true——加载成功 ≠ 出字，假绿比红更坏。
         return _fail(
             "转写结果为空——随包样例是真人语音，空结果说明引擎没真跑通"
             "（常见原因：输出解析丢字，或缺时间戳被整条丢弃）"
@@ -285,41 +281,19 @@ def _build_asr(
     models_dir: Path,
     spec: ModelSpec,
     device: str,
-    compute_type: str,
     data_dir: Path | None = None,
 ) -> Any:
     from dramaclip.engines.analysis.runtime import resolve_asr_device
-    from dramaclip.engines.analysis.transcriber import (
-        AudiocppAsrEngine,
-        FasterWhisperEngine,
-        ParaformerEngine,
-        SenseVoiceEngine,
-    )
+    from dramaclip.engines.analysis.transcriber import AudiocppAsrEngine
 
-    # 判据只有一份：自检调 runtime 的同一个解析函数，否则「自检能过、正式转写
-    # 却是另一条设备路」就是规格 §1 里那类假读数
-    device = resolve_asr_device(spec.engine, device, data_dir)
-    if spec.engine == "faster_whisper":
-        size = spec.model_id.removeprefix("faster-whisper-")
-        return FasterWhisperEngine(
-            size,
-            device=device,
-            models_dir=models_dir / "asr" / "faster-whisper",
-            compute_type=compute_type,
-        )
-    if spec.engine == "sensevoice":
-        return SenseVoiceEngine(models_dir=models_dir, device=device)
+    device = resolve_asr_device(device, data_dir)
     if spec.engine == "audiocpp":
         return AudiocppAsrEngine(
             models_dir=models_dir,
             data_dir=data_dir or models_dir.parent,
             device=device,
         )
-    if spec.engine == "paraformer":
-        # compute_type 是 whisper（ctranslate2）的概念，funasr 栈不认；device 则是
-        # funasr/torch 自己的设备语义，自检必须与正式转写同一条路径。
-        return ParaformerEngine(models_dir=models_dir, device=device)
-    raise ValueError(f"{spec.engine} 没有能力层自检实现（只有 ASR/TTS 有真推理可跑）")
+    raise ValueError(f"{spec.engine} 没有能力层自检实现（只有 audio.cpp / 云端 ASR 有真推理可跑）")
 
 
 def _fail(error: str) -> dict[str, Any]:

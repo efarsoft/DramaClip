@@ -39,7 +39,7 @@ from dramaclip.service_app import ServiceApp, _open_db, _open_read_db
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import RpcRequest
 
-_MODEL_ID = "faster-whisper-base"
+_MODEL_ID = "audiocpp-moss-asr"
 
 
 class _NoopDownload:

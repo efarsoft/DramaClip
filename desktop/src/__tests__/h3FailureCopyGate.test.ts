@@ -41,16 +41,6 @@ const REASON_LEDGER: readonly { readonly file: string; readonly visible: RegExp;
     why: '活动卡状态位复用同一条下载失败原话',
   },
   {
-    file: 'features/engines/LocalRuntimeSlot.tsx',
-    visible: /\{state\.installProblem\}/,
-    why: '运行环境槽的安装失败原话常驻',
-  },
-  {
-    file: 'features/engines/LocalRuntimeSlot.tsx',
-    visible: /探测失败（\$\{state\.probeProblem\}）/,
-    why: '探测取不到要说「状态未知 + 原话」',
-  },
-  {
     file: 'features/narration/ExportsCard.tsx',
     visible: /\{failureNote\}/,
     why: '出片行（含重试再失败）的原因常驻',
@@ -71,11 +61,6 @@ const REASON_LEDGER: readonly { readonly file: string; readonly visible: RegExp;
     why: '版本行取不到时的原因（同处给重试）',
   },
   {
-    file: 'features/home/EnvPanel.tsx',
-    visible: /探测失败：\$\{runtime\.problem\}/,
-    why: '环境行的探测失败原话',
-  },
-  {
     file: 'features/home/TodoList.tsx',
     visible: /\{detail\}/,
     why: '待办的作业失败原因原文常驻第二行',
@@ -89,8 +74,8 @@ const ELLIPSIS_LEDGER: readonly { readonly file: string; readonly count: number;
   { file: 'features/engines/MachinePanel.tsx', count: 2, guards: [/probing/] },
   {
     file: 'features/home/EnvPanel.tsx',
-    count: 2,
-    guards: [/models === null/, /runtime\.ok === null/],
+    count: 1,
+    guards: [/models === null/],
   },
   { file: 'features/narration/ProductionPage.tsx', count: 1, guards: [/projectName \?\?/] },
   { file: 'features/works/useWorkDetail.ts', count: 1, guards: [/useState\('…'\)/] },

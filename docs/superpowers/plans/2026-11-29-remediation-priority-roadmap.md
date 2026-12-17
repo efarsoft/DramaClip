@@ -128,7 +128,7 @@
 - [x] restore 失败必须显式失败并保留可诊断状态，不能只记日志后继续。
 - [x] 注入部分 promotion、verify false、新 child、restore 失败四类故障测试。
 
-验收证据：`tests/infra/model_manager/test_importer_commit.py` 新增四类故障注入；导入/修复/重排专项 68 项通过，Ruff/Mypy/行数棘轮通过，`npm run test:core` 7/7 全绿。
+验收证据：`tests/infra/model_manager/` 导入/修复专项测试新增四类故障注入；导入/修复/重排专项 68 项通过，Ruff/Mypy/行数棘轮通过，`npm run test:core` 7/7 全绿。
 
 **改动面：** `infra/model_manager/importer.py`、模型导入/修复/重排测试。
 

@@ -21,8 +21,6 @@ from dramaclip.infra.model_manager.registry import builtin_specs  # noqa: E402
 LEDGER = REPO / "docs" / "model_licenses.json"
 ROOT_LICENSE = REPO / "LICENSE"
 RUNTIME_ASSETS = {
-    "indextts-src",
-    "acestep-src",
     "audiocpp-src",
     "demucs-htdemucs",
     "uvr-mdxnet-kara-2",

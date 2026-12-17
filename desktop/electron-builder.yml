@@ -30,8 +30,7 @@ extraResources:
   - { from: ../resources/selftest, to: app-resources/selftest }
   - { from: ../resources/subtitle-presets, to: app-resources/subtitle-presets }
   - { from: ../resources/narration-styles, to: app-resources/narration-styles }
-  # 基础运行环境：uv + Python 3.11 + 源码归档；不含 torch/CUDA/XPU/显卡驱动
-  - { from: ../resources/runtime-base, to: app-resources/runtime-base }
+  # 本地语音/视觉运行时（audio.cpp / llama.cpp）改由引擎中心下载或本地离线包导入，不再随包。
   # CI 先跑 dist:service 产出到 resources/dramaclip-service（gitignored），此处随包
   - { from: ../resources/dramaclip-service, to: app-resources/dramaclip-service }
 win:

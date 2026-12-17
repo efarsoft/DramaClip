@@ -7,9 +7,9 @@ export const OPEN_SOURCE: readonly string[] = [
   'FFmpeg',
   'PySceneDetect',
   'OpenCV',
-  'faster-whisper',
+  'audio.cpp',
+  'llama.cpp',
   'edge-tts',
-  'Kokoro',
   // 两款界面字面随包分发，SIL OFL 1.1 要求许可文本随包——文本在 desktop/src/assets/fonts/OFL-*.txt
   'Inter（SIL OFL 1.1）',
   'Noto Sans SC 思源黑体（SIL OFL 1.1）',

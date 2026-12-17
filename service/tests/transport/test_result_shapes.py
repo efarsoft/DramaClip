@@ -32,7 +32,6 @@ _SCHEMAS = Path(__file__).resolve().parents[3] / "protocol" / "schemas"
 _UNMODELLED_FROZEN: frozenset[str] = frozenset(
     {
         "analysis.prescreen",
-        "analysis.refine_episode",
         "analysis.update_asr",
         "bgm.generate",
         "engine_configs.delete",
@@ -54,10 +53,6 @@ _UNMODELLED_FROZEN: frozenset[str] = frozenset(
         "models.import_forget",
         "models.import_records",
         "models.llama_status",
-        "models.local_runtime_status",
-        "models.nano_install",
-        "models.nano_status",
-        "models.runtime_status",
         "narration.draft_audio",
         "project.dashboard_summary",
         "project.ensure_covers",

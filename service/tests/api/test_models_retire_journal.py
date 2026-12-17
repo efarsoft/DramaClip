@@ -26,7 +26,7 @@ from dramaclip.infra.model_manager import downloader, importer
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import RpcDomainError
 
-_MODEL_ID = "faster-whisper-base"
+_MODEL_ID = "audiocpp-moss-asr"
 
 
 def _context(memory_db: sqlite3.Connection, tmp_path: Path) -> SimpleNamespace:
@@ -41,15 +41,12 @@ def _context(memory_db: sqlite3.Connection, tmp_path: Path) -> SimpleNamespace:
 
 
 def _install_old_assets(models_dir: Path) -> tuple[Path, bytes]:
-    """造一个 detect_status 认可的 whisper 资产（cache/snapshots/<hash>/model.bin）。"""
-    snapshot = (
-        models_dir
-        / "asr/faster-whisper/models--Systran--faster-whisper-base/snapshots/abc123"
-    )
-    snapshot.mkdir(parents=True)
+    """造一个 detect_status 认可的 audio.cpp GGUF 资产。"""
+    asset_dir = models_dir / "asr/audiocpp/moss_transcribe_diarize"
+    asset_dir.mkdir(parents=True)
     weights = b"old-weights"
-    (snapshot / "model.bin").write_bytes(weights)
-    return snapshot, weights
+    (asset_dir / "model.gguf").write_bytes(weights)
+    return asset_dir, weights
 
 
 def _journal(models_dir: Path) -> Path:
@@ -61,14 +58,14 @@ def _in_flight_state(models_dir: Path) -> tuple[Path, bytes, list[tuple[Path, Pa
 
     旧资产在暂存位、账已落、原位上是下载器写到一半的新资产。
     """
-    snapshot, weights = _install_old_assets(models_dir)
+    asset_dir, weights = _install_old_assets(models_dir)
     spec = downloader.spec_by_id(_MODEL_ID)
     assert spec is not None
     moves, _forget = models_api._retire_existing_assets(spec, models_dir)  # noqa: SLF001
     models_api._journal_write(models_dir, _MODEL_ID, moves)  # noqa: SLF001
-    snapshot.mkdir(parents=True)
-    (snapshot / "model.bin.incomplete").write_bytes(b"half-downloaded")
-    return snapshot, weights, moves
+    asset_dir.mkdir(parents=True)
+    (asset_dir / "model.gguf.incomplete").write_bytes(b"half-downloaded")
+    return asset_dir, weights, moves
 
 
 # ── ① 退位即落账 ─────────────────────────────────────────────────────────
@@ -114,10 +111,9 @@ def test_force_download_journals_exactly_what_it_retired(
 ) -> None:
     context = _context(memory_db, tmp_path)
     models_dir = tmp_path / "models"
-    snapshot, weights = _install_old_assets(models_dir)
-    cache_root = snapshot.parent.parent
-    # 导入覆盖留下的备份：业主要留的，和退位暂存同名——不许被记进退位账
-    imported_backup = cache_root.parent / "models--someone--else_backup_1"
+    asset_dir, weights = _install_old_assets(models_dir)
+    # 导入覆盖留下的备份：业主要留的，与退位暂存同名——不许被记进退位账
+    imported_backup = asset_dir.parent / "models--someone--else_backup_1"
     imported_backup.mkdir()
     (imported_backup / "keep.bin").write_bytes(b"mine")
 
@@ -127,7 +123,7 @@ def test_force_download_journals_exactly_what_it_retired(
     data = json.loads(_journal(models_dir).read_text(encoding="utf-8"))
     assert data["model_id"] == _MODEL_ID
     assert data["moves"] == [
-        [str(cache_root.parent / f"{cache_root.name}_backup_1"), str(cache_root)]
+        [str(asset_dir.parent / f"{asset_dir.name}_backup_1"), str(asset_dir)]
     ], "账上只有本次退位的那一项"
     assert (imported_backup / "keep.bin").read_bytes() == b"mine"
     assert weights  # 旧字节仍在暂存位（本用例只看账，还原由其余用例钉）
@@ -142,8 +138,7 @@ def test_failed_download_restores_then_clears_the_journal(
     """失败收尾走还原 + 销账：账留着会让下次启动去「还原」一份已经归位的资产。"""
     context = _context(memory_db, tmp_path)
     models_dir = tmp_path / "models"
-    snapshot, weights = _install_old_assets(models_dir)
-    cache_root = snapshot.parent.parent
+    asset_dir, weights = _install_old_assets(models_dir)
     watchdogs: list[threading.Thread] = []
 
     def finish_now(
@@ -166,9 +161,9 @@ def test_failed_download_restores_then_clears_the_journal(
     for thread in watchdogs:
         thread.join(5.0)
 
-    assert (snapshot / "model.bin").read_bytes() == weights
+    assert (asset_dir / "model.gguf").read_bytes() == weights
     assert not _journal(models_dir).exists()
-    assert not list(cache_root.parent.glob("models--*_backup_*"))
+    assert not list(asset_dir.parent.glob("*_backup_*"))
 
 
 # ── ③ 启动补做 ───────────────────────────────────────────────────────────
@@ -179,13 +174,13 @@ def test_startup_recovery_puts_old_assets_back_after_a_crash(
 ) -> None:
     """进程在强制重下中途被带走：按账把旧资产请回原位，半截新资产撤下，账销掉。"""
     models_dir = tmp_path / "models"
-    snapshot, weights, _moves = _in_flight_state(models_dir)
+    asset_dir, weights, _moves = _in_flight_state(models_dir)
 
     summary = models_api.recover_retired_assets(models_dir)
 
-    assert (snapshot / "model.bin").read_bytes() == weights, "旧资产必须回到原位且字节不变"
-    assert not (snapshot / "model.bin.incomplete").exists(), "半截新资产要撤下，不冒充已装"
-    assert not list(snapshot.parent.parent.parent.glob("models--*_backup_*"))
+    assert (asset_dir / "model.gguf").read_bytes() == weights, "旧资产必须回到原位且字节不变"
+    assert not (asset_dir / "model.gguf.incomplete").exists(), "半截新资产要撤下，不冒充已装"
+    assert not list(asset_dir.parent.glob("*_backup_*"))
     assert not _journal(models_dir).exists(), "还原干净就销账，下次启动不再动它"
     assert summary == {
         "model_id": _MODEL_ID,
@@ -198,14 +193,14 @@ def test_startup_recovery_puts_old_assets_back_after_a_crash(
 def test_recovery_without_a_journal_is_a_no_op(tmp_path: Path) -> None:
     models_dir = tmp_path / "models"
     models_dir.mkdir()
-    cache = models_dir / "asr/faster-whisper/models--Systran--faster-whisper-base_backup_1"
+    cache = models_dir / "asr/audiocpp/moss_transcribe_diarize_backup_1"
     cache.mkdir(parents=True)
-    (cache / "model.bin").write_bytes(b"import-backup")
+    (cache / "model.gguf").write_bytes(b"import-backup")
 
     summary = models_api.recover_retired_assets(models_dir)
 
     assert summary["restored"] == 0 and summary["pending"] == 0
-    assert (cache / "model.bin").read_bytes() == b"import-backup", (
+    assert (cache / "model.gguf").read_bytes() == b"import-backup", (
         "没有账就不许按名字动任何 *_backup_*：那可能是业主要留的导入备份"
     )
 
@@ -216,17 +211,17 @@ def test_recovery_never_touches_the_original_when_the_backup_is_gone(
     """暂存位已经不在（业主自己把文件放回去了）：原位上的东西一个字节都不能动——
     没有东西可还原时去「还原」，只剩把原位清掉这一种结果。"""
     models_dir = tmp_path / "models"
-    snapshot, _weights, moves = _in_flight_state(models_dir)
+    asset_dir, _weights, moves = _in_flight_state(models_dir)
     assert len(moves) == 1
-    original = snapshot.parent.parent  # 退位的是整个缓存根
+    original = asset_dir  # 退位的是整个 placement 目录
     # 业主自己善后：清掉半截新资产，再把暂存位改回原名
     shutil.rmtree(original)
     moves[0][0].rename(original)
-    assert (snapshot / "model.bin").is_file()
+    assert (asset_dir / "model.gguf").is_file()
 
     summary = models_api.recover_retired_assets(models_dir)
 
-    assert (snapshot / "model.bin").is_file(), "业主放回去的文件必须原样保留"
+    assert (asset_dir / "model.gguf").is_file(), "业主放回去的文件必须原样保留"
     assert not _journal(models_dir).exists(), "无从还原的账要销掉，不能每次启动空报"
     assert summary["restored"] == 0
     assert summary["unaccounted"] == len(moves)
@@ -237,7 +232,7 @@ def test_recovery_keeps_the_journal_when_a_restore_is_stuck(
 ) -> None:
     """还原没成（占用类失败）：账留着只记没归位的项，下次启动再试——不当成已恢复。"""
     models_dir = tmp_path / "models"
-    _snapshot, _weights, moves = _in_flight_state(models_dir)
+    _asset_dir, _weights, moves = _in_flight_state(models_dir)
     monkeypatch.setattr(
         importer, "restore_for_replace", lambda pending: [backup for backup, _o in pending]
     )
@@ -253,10 +248,10 @@ def test_recovery_keeps_the_journal_when_a_restore_is_stuck(
 def test_corrupt_journal_is_quarantined_without_guessing(tmp_path: Path) -> None:
     """账读不出来就无从还原：不猜、不动盘面，只把坏账挪开并如实报告。"""
     models_dir = tmp_path / "models"
-    snapshot, _weights, moves = _in_flight_state(models_dir)
+    asset_dir, _weights, moves = _in_flight_state(models_dir)
     _journal(models_dir).write_text("{not json", encoding="utf-8")
-    (snapshot / "model.bin.incomplete").unlink()
-    snapshot.rmdir()
+    (asset_dir / "model.gguf.incomplete").unlink()
+    asset_dir.rmdir()
 
     summary = models_api.recover_retired_assets(models_dir)
 
@@ -276,7 +271,7 @@ def test_download_start_failure_restores_and_clears_the_journal(
     """下载线程没起来：当场还原并收尾任务，不等下次启动。"""
     context = _context(memory_db, tmp_path)
     models_dir = tmp_path / "models"
-    snapshot, weights = _install_old_assets(models_dir)
+    asset_dir, weights = _install_old_assets(models_dir)
 
     def explode(*_args: Any, **_kwargs: Any) -> None:
         raise RuntimeError("can't start new thread")
@@ -286,7 +281,7 @@ def test_download_start_failure_restores_and_clears_the_journal(
     with pytest.raises(RuntimeError, match="can't start new thread"):
         models_api.download(context, {"model_id": _MODEL_ID, "force": True})
 
-    assert (snapshot / "model.bin").read_bytes() == weights
+    assert (asset_dir / "model.gguf").read_bytes() == weights
     assert not _journal(models_dir).exists()
     assert context.cancel_events == {}
     job = context.job_store.list_recent()[0]
@@ -299,7 +294,7 @@ def test_unwritable_journal_restores_before_any_download_starts(
     """退了位却记不了账：立刻请回原位再报错，不留一份谁也不认领的暂存位。"""
     context = _context(memory_db, tmp_path)
     models_dir = tmp_path / "models"
-    snapshot, weights = _install_old_assets(models_dir)
+    asset_dir, weights = _install_old_assets(models_dir)
     submitted: list[object] = []
     monkeypatch.setattr(downloader, "download_in_background", lambda *a, **k: submitted.append(a))
 
@@ -311,6 +306,6 @@ def test_unwritable_journal_restores_before_any_download_starts(
     with pytest.raises(RpcDomainError, match="已还原，未开始下载"):
         models_api.download(context, {"model_id": _MODEL_ID, "force": True})
 
-    assert (snapshot / "model.bin").read_bytes() == weights
+    assert (asset_dir / "model.gguf").read_bytes() == weights
     assert submitted == [], "账没落成就不许起下载"
     assert context.job_store.list_recent() == [], "也不留一条没有下载的任务"

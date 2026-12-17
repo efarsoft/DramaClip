@@ -45,8 +45,6 @@ WRITE_OR_HEAVY = frozenset(
         "analysis.story_bible",
         "analysis.rebuild_story_bible",
         "analysis.resync_semantic",
-        # 精修：抽音频（ffmpeg 子进程）+ 跑第二通道模型，几十秒级，工作池。
-        "analysis.refine_episode",
         # 角色名归一（0.2.8 F 线）：三条都要遍历全剧每集 asr_segments 数字数，
         # alias_table 带 aliases / rename_apply 还要写 project settings（一次原子双键）。
         "analysis.speaker_alias_table",
@@ -89,20 +87,14 @@ WRITE_OR_HEAVY = frozenset(
         # 探测型：起子进程 import torch/funasr（冷启动 20~115s，2026-12-05 实测）。
         # 留在只读小池会把 3 个工人全占死，project.list 跟着排队吃 -32090。
         "models.list",
-        "models.local_runtime_status",
-        "models.install_runtime",
-        "models.install_local_runtime",
         "models.llama_install",
         # 语音运行时安装：归档下载与解压落位（作业体在线程里跑，入口仍算写操作）。
         "models.audiocpp_install",
         # 离线包导入：逐个归档算 SHA256 + 解压，工作池。
         "models.runtime_import_local",
-        # 精修运行时安装：两包下载 + 解压落位（作业体在线程里跑，入口仍算写操作）。
-        "models.nano_install",
         "models.download",
         "models.clean_residue",
         "models.clean_orphan",
-        "models.relayout",
         "models.import_commit",
         "models.import_forget",
         "models.delete",
@@ -152,7 +144,8 @@ def _protocol_names() -> set[str]:
 
 
 def test_job_and_status_queries_are_light() -> None:
-    assert _is_light_query("models.runtime_status")
+    assert _is_light_query("models.audiocpp_status")
+    assert _is_light_query("models.llama_status")
     assert _is_light_query("jobs.list")
     assert _is_light_query("jobs.get")
     assert _is_light_query("analysis.status")
@@ -169,7 +162,7 @@ def test_write_methods_never_route_to_read_lane() -> None:
         "jobs.cancel",
         "jobs.clear_finished",
         "models.download",
-        "models.install_runtime",
+        "models.audiocpp_install",
         "models.import_commit",
         "export.import_settlement_csv",
         "export.set_publish_data",
@@ -182,7 +175,7 @@ def test_write_methods_never_route_to_read_lane() -> None:
 def test_probe_queries_stay_out_of_read_lane() -> None:
     """探测型查询（子进程/扫盘）不进只读小池：2026-12-05 项目列表被它饿死。"""
     assert not _is_light_query("models.list")
-    assert not _is_light_query("models.local_runtime_status")
+    assert not _is_light_query("models.audiocpp_install")
 
 
 def test_long_running_calls_stay_in_work_pool() -> None:
@@ -373,7 +366,7 @@ def test_real_router_write_methods_use_the_write_connection(
             "jsonrpc": "2.0",
             "id": "download",
             "method": "models.download",
-            "params": {"model_id": "faster-whisper-base"},
+            "params": {"model_id": "audiocpp-moss-asr"},
         },
         {
             "jsonrpc": "2.0",

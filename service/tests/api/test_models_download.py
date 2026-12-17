@@ -20,7 +20,7 @@ from dramaclip.infra import jobs as jobs_mod
 from dramaclip.infra.model_manager import downloader
 from dramaclip.transport.notify import Notifier
 
-_MODEL_ID = "faster-whisper-base"
+_MODEL_ID = "audiocpp-moss-asr"
 
 
 class _StubDownload:
@@ -222,7 +222,7 @@ def test_second_download_is_rejected_while_one_is_active(
     _download(context, stub_download)
 
     with pytest.raises(RpcDomainError, match="已有下载任务进行中"):
-        _download(context, stub_download, "faster-whisper-small")
+        _download(context, stub_download, "audiocpp-ace-step")
     assert len(stub_download.calls) == 1, "被闸住的那件不许起下载线程"
 
 
@@ -389,7 +389,8 @@ class _ForceDownload:
         """回报结局并放行看门狗；rebuild 指定路径时先模拟下载器把新资产写到原位。"""
         if rebuild is not None:
             rebuild.mkdir(parents=True, exist_ok=True)
-            (rebuild / "model.bin").write_bytes(b"new-weights")
+            (rebuild / "MOSS-Transcribe-Diarize-GGUF" / "moss-transcribe-diarize-bf16.gguf").parent.mkdir(parents=True, exist_ok=True)
+            (rebuild / "MOSS-Transcribe-Diarize-GGUF" / "moss-transcribe-diarize-bf16.gguf").write_bytes(b"new-weights")
         result = self.on_result
         assert callable(result)
         result(status, message)
@@ -404,16 +405,16 @@ def force_download(monkeypatch: pytest.MonkeyPatch) -> Iterator[_ForceDownload]:
     stub.on_done.set()
 
 
+_WEIGHTS = Path("MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf")
+
+
 def _install_old_assets(models_dir: Path) -> tuple[Path, bytes]:
-    """造一个 detect_status 认可的 whisper 资产（cache/snapshots/<hash>/model.bin）。"""
-    snapshot = (
-        models_dir
-        / "asr/faster-whisper/models--Systran--faster-whisper-base/snapshots/abc123"
-    )
-    snapshot.mkdir(parents=True)
+    """造一个 detect_status 认可的 audio.cpp GGUF 资产（placement 下有 GGUF 权重）。"""
+    base = models_dir / "asr/audiocpp/moss_transcribe_diarize"
+    (base / _WEIGHTS).parent.mkdir(parents=True)
     weights = b"old-weights"
-    (snapshot / "model.bin").write_bytes(weights)
-    return snapshot, weights
+    (base / _WEIGHTS).write_bytes(weights)
+    return base, weights
 
 
 def _force_download(context: SimpleNamespace, stub: _ForceDownload) -> str:
@@ -444,14 +445,14 @@ def test_force_never_deletes_old_assets_while_downloading(
     context = _context(memory_db, tmp_path)
     models_dir = tmp_path / "models"
     snapshot, weights = _install_old_assets(models_dir)
-    cache_root = snapshot.parent.parent
+    cache_root = snapshot
 
     job_id = _force_download(context, force_download)
     try:
         assert not snapshot.exists(), "退位后原路径应已让出给新下载"
-        backups = list(cache_root.parent.glob("models--*_backup_*"))
+        backups = list(cache_root.parent.glob("*_backup_*"))
         assert len(backups) == 1, "旧资产应恰有一份改名暂存"
-        assert (backups[0] / "snapshots/abc123/model.bin").read_bytes() == weights, (
+        assert (backups[0] / _WEIGHTS).read_bytes() == weights, (
             "暂存位必须是完整的旧资产字节"
         )
         job = context.job_store.get(job_id)
@@ -468,14 +469,14 @@ def test_force_download_failure_restores_previous_assets(
     context = _context(memory_db, tmp_path)
     models_dir = tmp_path / "models"
     snapshot, weights = _install_old_assets(models_dir)
-    cache_root = snapshot.parent.parent
+    cache_root = snapshot
 
     job_id = _force_download(context, force_download)
     force_download.finish("failed", "网络中断")
     _wait_watchdog(force_download)
 
-    assert (snapshot / "model.bin").read_bytes() == weights, "失败后旧资产必须回到原位"
-    assert not list(cache_root.parent.glob("models--*_backup_*")), "暂存位应已清空"
+    assert (snapshot / _WEIGHTS).read_bytes() == weights, "失败后旧资产必须回到原位"
+    assert not list(cache_root.parent.glob("*_backup_*")), "暂存位应已清空"
     job = context.job_store.get(job_id)
     assert job is not None and job["status"] == "failed"
 
@@ -492,7 +493,7 @@ def test_force_download_cancel_restores_previous_assets(
     force_download.finish("cancelled")
     _wait_watchdog(force_download)
 
-    assert (snapshot / "model.bin").read_bytes() == weights
+    assert (snapshot / _WEIGHTS).read_bytes() == weights
     job = context.job_store.get(job_id)
     assert job is not None and job["status"] == "cancelled"
 
@@ -509,14 +510,14 @@ def test_force_download_success_swaps_and_discards_backup(
     context = _context(memory_db, tmp_path)
     models_dir = tmp_path / "models"
     snapshot, _weights = _install_old_assets(models_dir)
-    cache_root = snapshot.parent.parent
+    cache_root = snapshot
 
     job_id = _force_download(context, force_download)
     force_download.finish("done", rebuild=snapshot)
     _wait_watchdog(force_download)
 
-    assert (snapshot / "model.bin").read_bytes() == b"new-weights", "新资产应已在原位"
-    assert not list(cache_root.parent.glob("models--*_backup_*")), (
+    assert (snapshot / _WEIGHTS).read_bytes() == b"new-weights", "新资产应已在原位"
+    assert not list(cache_root.parent.glob("*_backup_*")), (
         "成功收口后暂存位应已处置"
     )
     job = context.job_store.get(job_id)
@@ -535,7 +536,7 @@ def test_force_download_verification_failure_restores_previous_assets(
     context = _context(memory_db, tmp_path)
     models_dir = tmp_path / "models"
     snapshot, weights = _install_old_assets(models_dir)
-    cache_root = snapshot.parent.parent
+    cache_root = snapshot
 
     if failure_mode == "report":
         monkeypatch.setattr(
@@ -543,7 +544,7 @@ def test_force_download_verification_failure_restores_previous_assets(
             "verify",
             lambda *_args: {
                 "ok": False,
-                "checks": [{"name": "必需文件", "status": "fail", "detail": "缺 model.bin"}],
+                "checks": [{"name": "必需文件", "status": "fail", "detail": "缺 GGUF"}],
             },
         )
     else:
@@ -560,8 +561,8 @@ def test_force_download_verification_failure_restores_previous_assets(
     force_download.finish("done", rebuild=snapshot)
     _wait_watchdog(force_download)
 
-    assert (snapshot / "model.bin").read_bytes() == weights, "体检失败后旧资产必须回到原位"
-    assert not list(cache_root.parent.glob("models--*_backup_*")), "暂存位应已清空"
+    assert (snapshot / _WEIGHTS).read_bytes() == weights, "体检失败后旧资产必须回到原位"
+    assert not list(cache_root.parent.glob("*_backup_*")), "暂存位应已清空"
     assert selftests == [], "体检未通过不许跑真加载自检"
     job = context.job_store.get(job_id)
     assert job is not None and job["status"] == "failed"
@@ -583,7 +584,7 @@ def test_force_success_forgets_external_record_failure_keeps_it(
     monkeypatch.setattr(models_api, "_auto_selftest", lambda *_args: None)
     context = _context(memory_db, tmp_path)
     models_dir = tmp_path / "models"
-    external = tmp_path / "elsewhere" / "whisper-base"
+    external = tmp_path / "elsewhere" / "moss-asr"
     external.mkdir(parents=True)
     (external / "model.bin").write_bytes(b"external-old")
     importer._upsert_record(
@@ -591,7 +592,7 @@ def test_force_success_forgets_external_record_failure_keeps_it(
         {
             "model_id": _MODEL_ID,
             "kind": "asr",
-            "engine": "faster_whisper",
+            "engine": "audiocpp",
             "path": str(external),
             "mode": "register",
             "label": "旧导入",
@@ -631,14 +632,11 @@ def test_download_reads_installed_the_moment_the_job_leaves_running(
     """
     spec = downloader.spec_by_id(_MODEL_ID)
     assert spec is not None
-    landed = (
-        tmp_path / "models" / spec.placement
-        / "models--Systran--faster-whisper-base" / "snapshots" / "rev1"
-    )
+    landed = tmp_path / "models" / spec.placement / _WEIGHTS
 
     def _land(_context: object, _models_dir: Path, _spec: object) -> tuple[bool, str]:
-        landed.mkdir(parents=True, exist_ok=True)
-        (landed / "model.bin").write_bytes(b"x")
+        landed.parent.mkdir(parents=True, exist_ok=True)
+        landed.write_bytes(b"x")
         return True, ""
 
     selftest_running = threading.Event()

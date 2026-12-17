@@ -474,12 +474,8 @@ def test_music_cloud_enable_and_local_restore_mirror_bgm_keys(
 def test_enable_local_restores_local_engines_and_clears_cloud_keys(
     memory_db: sqlite3.Connection,
 ) -> None:
-    """切回本地 = 镜像的逆：引擎键回出厂本地档、云端专属键清零（P1-2 实锤修复）。
-
-    修复前只清启用不回写——asr.engine 仍 dashscope_cloud，素材照旧送云端
-    （计费与外发不受开关控制）。whisper 档位经云端往返必须原样保留。
-    """
-    settings: dict[str, str] = {"asr.model": "medium"}
+    """切回本地 = 镜像的逆：引擎键回出厂本地档、云端专属键清零。"""
+    settings: dict[str, str] = {}
     harness = Harness(memory_db, settings)
     asr_cfg = _create(harness, domain="asr_cloud", base_url="", model="qwen-audio-3.1-asr-flash")
     harness.rpc("engine_configs.enable", {"id": asr_cfg["id"]})
@@ -489,10 +485,9 @@ def test_enable_local_restores_local_engines_and_clears_cloud_keys(
     harness.rpc("engine_configs.enable", {"id": img_cfg["id"]})
 
     harness.rpc("engine_configs.enable", {"domain": "asr_cloud", "local": True})
-    assert settings["asr.engine"] == "faster_whisper"
+    assert settings["asr.engine"] == "audiocpp"
     assert settings["asr.api_key"] == ""
     assert settings["asr.base_url"] == ""
-    assert settings["asr.model"] == "medium", "whisper 档位经云端往返零损失"
 
     harness.rpc("engine_configs.enable", {"domain": "tts_cloud", "local": True})
     assert settings["tts.engine"] == "edge"
@@ -506,14 +501,6 @@ def test_enable_local_restores_local_engines_and_clears_cloud_keys(
         "SELECT COUNT(*) FROM engine_configs WHERE enabled = 1"
     ).fetchone()[0]
     assert enabled_rows == 0, "三域启用态应全部清零"
-
-
-def test_enable_local_heals_legacy_model_clobber(memory_db: sqlite3.Connection) -> None:
-    """旧库兼容：云端镜像曾把 whisper 档位覆写成 qwen 系名字——切本地一次性自愈回出厂档。"""
-    settings: dict[str, str] = {"asr.model": "qwen-audio-3.1-asr-flash"}
-    harness = Harness(memory_db, settings)
-    harness.rpc("engine_configs.enable", {"domain": "asr_cloud", "local": True})
-    assert settings["asr.model"] == "small"
 
 
 class _FakeVision(BaseHTTPRequestHandler):

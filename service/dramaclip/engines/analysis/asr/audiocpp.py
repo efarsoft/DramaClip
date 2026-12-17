@@ -167,7 +167,7 @@ class AudiocppAsrEngine:
     ) -> list[AsrSegment]:
         if hotwords.strip():
             raise ValueError(
-                "MOSS 转写不支持热词：请切换到 Paraformer 或 faster-whisper，或关闭热词后重试"
+                "MOSS 转写不支持热词：请关闭热词后重试"
             )
         backend, note = self._ensure_ready()
         host = audiocpp_runtime.acquire_host(

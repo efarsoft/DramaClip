@@ -21,14 +21,9 @@
 
 | 模型 | 许可 | 状态 | 依据/备注 |
 |---|---|---|---|
-| faster-whisper-base / small / medium / large-v3 | MIT | approved | [Systran HF 模型卡](https://huggingface.co/Systran/faster-whisper-base) |
-| SenseVoice-Small | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/SenseVoiceSmall) |
+| audio.cpp GGUF：MOSS-Transcribe-Diarize（ASR） | Apache-2.0 | approved | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) |
 | audio.cpp GGUF：IndexTTS-2.5 F16 | bilibili-model-license | restricted | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) 转换件，随上游权重许可，与 IndexTTS-2.5 同裁决 |
 | audio.cpp GGUF：Qwen3-TTS 1.7B Base / Kokoro 82M / CosyVoice3 | Apache-2.0 | approved | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) README 逐族标注原模型许可 |
-| Paraformer-large | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch) |
-| Fun-ASR-Nano-GGUF | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/FunAudioLLM/Fun-ASR-Nano-GGUF)、[上游 Fun-ASR](https://github.com/QwenAudio/Fun-ASR) |
-| FSMN-VAD | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_fsmn_vad_zh-cn-16k-common-pytorch) |
-| CAM++ SV | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common) |
 | Qwen3-VL 2B / 4B / 8B GGUF | Apache-2.0 | approved | [2B ModelScope](https://modelscope.cn/models/Qwen/Qwen3-VL-2B-Instruct-GGUF)、[4B HF](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF)、[8B HF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) |
 | ACE-Step v1.5 DiT / VAE / LM | MIT | approved | [ModelScope](https://modelscope.cn/models/ACE-Step/acestep-v15-sft) |
 | ACE-Step 文本编码器（Qwen3-Embedding-0.6B） | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/qwen/Qwen3-Embedding-0.6B) |
@@ -39,8 +34,6 @@
 
 | 资产 | 许可 | 状态 | 备注 |
 |---|---|---|---|
-| IndexTTS 源码 | bilibili-model-license | restricted | 与 IndexTTS-2.5 同裁决 |
-| ACE-Step 源码 | MIT | approved | 权重许可见对应模型条目 |
 | audio.cpp 运行时 | Apache-2.0 | approved | 官方 Windows 预编译包与源码同许可；权重按各自上游许可 |
 
 ## 5. 受限模型裁决与重估触发
@@ -64,3 +57,4 @@
 - 2026-12-07：补登记 Fun-ASR-Nano-GGUF 精修模型，上游 Fun-ASR 按 Apache-2.0 分发。
 - 2026-12-16：补登记 audio.cpp 运行时（Apache-2.0）与四款 GGUF 模型包（IndexTTS-2.5 受限、Qwen3-TTS / Kokoro / CosyVoice3 为 Apache-2.0）。
 - 2026-12-16：旧 PyTorch 配音模型 Kokoro-82M / IndexTTS-2.5 / Fun-CosyVoice3-0.5B / CosyVoice-300M 从清单与台账退役；受限裁决延续到 audiocpp-indextts2 与 indextts-src。
+- 2026-12-17：旧本地 ASR（faster-whisper / SenseVoice / Paraformer / Fun-ASR-Nano / FSMN-VAD / CAM++）与旧 Python 运行环境退役，台账移除对应条目；本地识别统一为 audio.cpp + MOSS-Transcribe-Diarize。

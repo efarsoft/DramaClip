@@ -433,9 +433,7 @@ class VisionSession:
         """按 vision.device 与设备清单定后端；cpu 直落，不跑探测。"""
         if self._requested == "cpu":
             return llama_device.Choice(None, "")
-        devices = llama_device.list_devices(
-            self._exe, env=llama_device.runtime_env(self._data_dir)
-        )
+        devices = llama_device.list_devices(self._exe)
         return llama_device.choose(
             devices, llama_device.required_mb(self._model, self._mmproj),
             explicit=self._requested == "gpu",
@@ -463,7 +461,6 @@ class VisionSession:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             text=True,
-            env=llama_device.runtime_env(self._data_dir),
         )
         # 生死归属：挂 kill-on-close 的 Job，服务端无论怎么退都不留孤儿
         # （2026-12-09：三个跨天孤儿占 5.85GB 显存，把本地克隆 TTS 挤死）。

@@ -13,98 +13,7 @@ _VL2B_FILES = ("Qwen3VL-2B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-2B-Instruct-Q8
 _VL4B_FILES = ("Qwen3VL-4B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf")
 _VL8B_FILES = ("Qwen3VL-8B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf")
 
-
-# whisper 四档挂 ModelScope 镜像（pengzhendong/faster-whisper-*）：hf-mirror.com
-# 在部分网络被 HTTPS 中间人拦截（真机 2026-11-13：CERTIFICATE_VERIFY_FAILED，
-# 同机 ModelScope 可达），只有 HF 系源的机器 ASR 模型完全装不了。镜像逐文件
-# 对账过（2026-11-14）：model.bin 的 MS Sha256 == HF lfs.oid（四档全同），
-# 小文件下载比对逐字节相同且 MS API Sha256 即内容哈希（download_file 校验
-# 直接可用）；MS 多一个平台自带的 configuration.json（56B，运行期不读，无害）。
-# ms 源无 git 提交号：走 snapshots/main 落盘 + 体检报「无从对账」（设计内，
-# 权重齐仍可用）。
 _SPECS: tuple[ModelSpec, ...] = (
-    ModelSpec(
-        model_id="faster-whisper-base",
-        kind="asr",
-        engine="faster_whisper",
-        repo_id="Systran/faster-whisper-base",
-        ms_repo="pengzhendong/faster-whisper-base",
-        placement="asr/faster-whisper",
-        name="Whisper Base（CPU 快速转写）",
-        required=True,
-        notes="目录形如 models--Systran--faster-whisper-base/snapshots/<hash>",
-        size_label="~145MB",
-        tier="fast",
-        speed=4,
-        quality=3,
-        desc="快速转写，日常够用",
-    ),
-    ModelSpec(
-        model_id="faster-whisper-small",
-        kind="asr",
-        engine="faster_whisper",
-        repo_id="Systran/faster-whisper-small",
-        ms_repo="pengzhendong/faster-whisper-small",
-        placement="asr/faster-whisper",
-        name="Whisper Small（更准，稍慢）",
-        notes="约 480MB",
-        size_label="~480MB",
-        tier="balanced",
-        speed=3,
-        quality=4,
-        desc="速度与准确度的平衡点",
-    ),
-    ModelSpec(
-        model_id="faster-whisper-medium",
-        kind="asr",
-        engine="faster_whisper",
-        repo_id="Systran/faster-whisper-medium",
-        ms_repo="pengzhendong/faster-whisper-medium",
-        placement="asr/faster-whisper",
-        name="Whisper Medium（高准确度）",
-        size_label="~1.5GB",
-        tier="accurate",
-        speed=2,
-        quality=4,
-        desc="更准，CPU 上较慢",
-    ),
-    ModelSpec(
-        model_id="faster-whisper-large-v3",
-        kind="asr",
-        engine="faster_whisper",
-        repo_id="Systran/faster-whisper-large-v3",
-        ms_repo="pengzhendong/faster-whisper-large-v3",
-        placement="asr/faster-whisper",
-        name="Whisper Large-v3（最高精度）",
-        size_label="~3GB",
-        tier="accurate",
-        speed=1,
-        quality=5,
-        desc="精度天花板，建议 GPU",
-        # 这一带的是 vocabulary.json，不是其余三档的 vocabulary.txt（2026-12-08 逐仓核对
-        # 官方仓与 ModelScope 镜像的文件清单，两源同形）。按引擎级判据一律要 .txt 时，
-        # 新用户下完 3GB 会被判「缺文件」：界面显示不完整、选不了生效，手动导入也识别不出。
-        required_files=("config.json", "model.bin", "tokenizer.json", "vocabulary.json"),
-    ),
-    # iic 系五模型（SenseVoice/Paraformer/VAD/CAM++/CosyVoice-300M）只挂 ModelScope
-    # 单源：它们在 HuggingFace 的仓库已私有/下架（匿名 API 回 401「Invalid username
-    # or password」，真机 2026-10-21 对照实证，公开仓同刻 200）——死链不入册，
-    # 下载气泡不再展示必失败选项。若上游恢复公开，登记回 repo_id 即恢复双源。
-    ModelSpec(
-        model_id="sensevoice-small",
-        kind="asr",
-        engine="sensevoice",
-        repo_id="",
-        ms_repo="iic/SenseVoiceSmall",
-        placement="asr/iic/SenseVoiceSmall",
-        name="SenseVoice Small（含情绪标签）",
-        notes="约 900MB；需安装 ml 依赖组（torch/funasr）",
-        size_label="~900MB",
-        tier="balanced",
-        speed=4,
-        quality=4,
-        desc="含情绪标签，需 ml 依赖组",
-    ),
     # audio.cpp 引擎（GGUF 单文件，运行时另由 audio_assets 管）：按家族各登记一款，目录名
     # 即家族名，引擎就地扫 tts/audiocpp/<family>/**/*.gguf。上游同仓几十个家族、每个家族
     # 多档量化，只按白名单拉目标文件。ModelScope 官方同名镜像与 HF 逐文件同大小同 sha256。
@@ -179,53 +88,6 @@ _SPECS: tuple[ModelSpec, ...] = (
         download_files=("CosyVoice3-GGUF/cosyvoice3-f32.gguf",),
     ),
     ModelSpec(
-        model_id="paraformer-large",
-        kind="asr",
-        engine="paraformer",
-        repo_id="",
-        ms_repo="iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-pytorch",
-        placement="asr/paraformer",
-        name="Paraformer-large（FunASR 旗舰）",
-        notes="约 880MB；funasr 同栈；CPU RTF ~0.3",
-        size_label="~880MB",
-        tier="balanced",
-        speed=4,
-        quality=4,
-        desc="阿里 FunASR 旗舰，中文准确率高、自带标点、CPU 友好",
-    ),
-    ModelSpec(
-        model_id="fsmn-vad",
-        kind="asr",
-        engine="paraformer",
-        repo_id="",
-        ms_repo="iic/speech_fsmn_vad_zh-cn-16k-common-pytorch",
-        placement="asr/fsmn-vad",
-        name="FSMN-VAD（语音活动检测）",
-        notes="约 1MB；说话人分离的前置（嵌入按语音区间提取，无 VAD 没有输入窗）",
-        size_label="~1MB",
-        tier="fast",
-        speed=5,
-        quality=4,
-        desc="切出有语音的区间；paraformer 说话人分离必需",
-        required_files=("config.yaml", "model.pt"),
-    ),
-    ModelSpec(
-        model_id="campplus-sv",
-        kind="asr",
-        engine="paraformer",
-        repo_id="",
-        ms_repo="iic/speech_campplus_sv_zh-cn_16k-common",
-        placement="asr/campplus",
-        name="CAM++（说话人分离/角色聚类）",
-        notes="约 28MB；funasr 内置聚类自动判人数（1~15），asr.num_speakers 可指定",
-        size_label="~28MB",
-        tier="fast",
-        speed=5,
-        quality=4,
-        desc="声纹嵌入+聚类，把台词按角色聚类并标注说话人（角色A/B…）",
-        required_files=("campplus_cn_common.bin",),
-    ),
-    ModelSpec(
         model_id="audiocpp-moss-asr",
         kind="asr",
         engine="audiocpp",
@@ -243,38 +105,6 @@ _SPECS: tuple[ModelSpec, ...] = (
         desc="audio.cpp 版 MOSS：50+ 语言，单模型同时输出文本、说话人与时间戳",
         required_files=("MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf",),
         download_files=("MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf",),
-    ),
-    # AC 形态（2026-12-07 决策）：Nano 不进主转写链路，只在业主手动点「精修本集」时
-    # 按需下载并跑一遍，只替换疑似串字符/幻听的段。实测干净段上它会把「到哪儿」抹成
-    # 「到哪」（LLM 解码偏书面化），全片替换是负收益；脏段上则明显更好。
-    # 源只有 ModelScope：HF 官方仓库匿名 API 不可用（2026-12-07 实测）。
-    ModelSpec(
-        model_id="fun-asr-nano-gguf",
-        kind="asr",
-        engine="fun_asr_nano",
-        repo_id="",
-        ms_repo="FunAudioLLM/Fun-ASR-Nano-GGUF",
-        placement="asr/fun-asr-nano",
-        name="Fun-ASR-Nano（转写脏段精修）",
-        notes="约 910MB；两段式：FunASR 编码器 + Qwen3-0.6B 主干；"
-        "不参与主转写，只在手动「精修本集」时按需下载并运行；"
-        "需配合 llama-funasr 运行时（约 10MB，另一个下载口）",
-        size_label="~910MB",
-        tier="accurate",
-        speed=3,
-        quality=5,
-        desc="LLM 式识别：串字符/幻听段清理明显更强；主转写仍走 Paraformer",
-        required_files=(
-            "funasr-encoder-f16.gguf",
-            "qwen3-0.6b-q4km.gguf",
-            "fsmn-vad.gguf",
-        ),
-        # 权重仓里只有编码器与 LLM 两类 GGUF（官方仓、ModelScope、HF 镜像三处文件表
-        # 一致，2026-12-08 核对）。VAD 不在其中：上游的下载脚本是从
-        # FunAudioLLM/fsmn-vad-GGUF 另行拉取的（约 1.7MB），所以登记成同址附件。
-        # 从前把它列进权重仓白名单：下载静默跳过它并报「完成」，精修一跑就报权重缺失。
-        download_files=("funasr-encoder-f16.gguf", "qwen3-0.6b-q4km.gguf"),
-        companions=(("FunAudioLLM/fsmn-vad-GGUF", ("fsmn-vad.gguf",)),),
     ),
     # ---- 视觉轨（vision）：Qwen3-VL 三档，GGUF+mmproj 双文件（运行时 = engines/vision 的
     # llama-server 会话；耗时数字是 2026-11-12 真机实测，只写量过的档）----

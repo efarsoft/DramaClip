@@ -6,7 +6,7 @@ import type {
   EngineConfig, EpisodeDetailResult, ExportJob, ExportSubmitResult, ExportTranscriptsResult, HealthResult, ImportInspection,
   ImportRecord, JobInfo, JobsListResult, LlmTraceListResult, ModeRecommendation, ModelInfo, NarrationMode,
   NarrationDraftResult, NarrationPlan, OrphanCopy, PingResult, PlanDetail, PlanTraceResult, PlanVariantsResult, PlatformPack, Project,
-  ProjectGetResult, PromptsListResult, PromoTask, RevealResult, RelayoutResult, SafeZoneMask, ScannedEpisode, SelftestResult,
+  ProjectGetResult, PromptsListResult, PromoTask, RevealResult, SafeZoneMask, ScannedEpisode, SelftestResult,
   ModesMetaListResult, ModesMetaUpdateParams,
   ModesVariantArchiveParams, ModesVariantCreateParams, ModesVariantCreatedResult, ModesVariantUpdateParams,
   RecheckResult,
@@ -240,14 +240,7 @@ export const analysisApi = {
       project_id: projectId,
       episode_id: episodeId,
     }),
-  /** 精修本集（Fun-ASR-Nano）：只清理疑似串字符/幻听的段，干净段保留原文。
-   *  资产没下齐时回 -32208，前端据此弹下载确认。 */
-  refineEpisode: (projectId: string, episodeId: string): Promise<{ job_id: string }> =>
-    rpc<{ job_id: string }>('analysis.refine_episode', {
-      project_id: projectId,
-      episode_id: episodeId,
-    }),
-  /** 角色术语表（F 线）：无 aliases=读表 + 全剧标签清单；带=**只存表、不动映射**
+    /** 角色术语表（F 线）：无 aliases=读表 + 全剧标签清单；带=**只存表、不动映射**
    *  （先勾名字存草稿，看清影响再 apply）。 */
   speakerAliasTable: (
     projectId: string,
@@ -439,40 +432,6 @@ export const titlesApi = {
     rpc<SetCtaResult>('narration.set_cta', { plan_id: planId, cta_id: ctaId }),
 } as const;
 
-export const runtimeApi = {
-  status: (): Promise<{ cublas: boolean; cudnn: boolean; installed: boolean }> =>
-    rpc<{ cublas: boolean; cudnn: boolean; installed: boolean }>('models.runtime_status', {}),
-  install: (): Promise<{ job_id: string }> =>
-    rpc<{ job_id: string }>('models.install_runtime', {}),
-} as const;
-
-/** 本地识别运行环境（funasr / 人声分离）：分组状态/一键安装。 */
-export const localRuntimeApi = {
-  status: (): Promise<{
-    installed: boolean;
-    dir: string;
-    torch_variant: string;
-    groups: Record<string, boolean>;
-    /** 人声分离 ORT 后端（安装期真实 session 探测）；旧服务端可能缺省。 */
-    ort_gpu?: {
-      variant: string;
-      gpu: boolean;
-      providers: string[];
-      version: string;
-      reason: string;
-    };
-  }> => rpc('models.local_runtime_status', {}),
-  /**
-   * ``repair=true``：环境看起来装好了也照跑。安装流程每步幂等（uv/venv 已在就跳过、
-   * 依赖按 pin 收敛），「重跑一遍」就是这条唯一的修复手段——不传时服务端在「已就绪」
-   * 会拒装，那条正常路径不该被修复入口覆盖。
-   */
-  install: (repair = false): Promise<{ job_id: string }> =>
-    rpc<{ job_id: string }>(
-      'models.install_local_runtime',
-      repair ? { repair: true } : {},
-    ),
-} as const;
 
 /** models.import_records 的返回：登记本 + 读坏了的原因原文——坏了不等于空。 */
 export interface ImportRecordsResult {
@@ -518,23 +477,6 @@ export interface RuntimeImportResult {
   variant_reason: string;
 }
 
-/** Fun-ASR-Nano 精修通道：模型权重（~910MB，走 models.download）+ 运行时（~10MB，本域）。 */
-export const nanoRuntimeApi = {
-  status: (): Promise<{
-    model_ready: boolean;
-    runtime_ready: boolean;
-    ready: boolean;
-    runtime_dir: string;
-    size_label: string;
-    ready_reason: string;
-    tag: string;
-    variant: string;
-    files: string[];
-  }> => rpc('models.nano_status', {}),
-  install: (): Promise<{ job_id: string }> => rpc<{ job_id: string }>('models.nano_install', {}),
-  /** 精修通道的模型 id：权重下载走既有链路（含进度与失败分类）。 */
-  modelId: 'fun-asr-nano-gguf',
-} as const;
 
 /** 配乐域（bgm）：ACE-Step 本地 BGM 生成 + 曲库清单/重扫。 */
 export const bgmApi = {
@@ -565,9 +507,6 @@ export const modelsApi = {
   /** 资产体检：给 id 报那一项，不给则批量报所有已落盘的（只读，不改文件）。 */
   verify: (modelId?: string): Promise<VerifyReport[]> =>
     rpc<VerifyReport[]>('models.verify', modelId === undefined ? {} : { model_id: modelId }),
-  /** whisper 存量 snapshots/main 就地迁移成提交号布局：零重新下载；失败原因在域错误原文里。 */
-  relayout: (modelId: string): Promise<RelayoutResult> =>
-    rpc<RelayoutResult>('models.relayout', { model_id: modelId }),
   remove: (modelId: string): Promise<{ ok: boolean }> =>
     rpc<{ ok: boolean }>('models.delete', { model_id: modelId }),
   /** 导入向导第 ② 步：只读识别与体检，不落盘也不写登记。 */

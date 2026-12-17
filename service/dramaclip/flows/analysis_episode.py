@@ -37,7 +37,6 @@ from dramaclip.flows.analysis_signatures import (
     _raw_matches,
 )
 from dramaclip.infra import config, metrics
-from dramaclip.infra.model_manager.worker_bridge import WorkerStartupError
 from dramaclip.infra.stage_clock import StageClock
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -305,22 +304,6 @@ def _record_episode_metrics(
     metrics.record(context.data_dir, event, **fields)
 
 
-def _fail_worker_startup(
-    context: AppContext,
-    job_id: str,
-    episode: dict[str, Any],
-    index: int,
-    total: int,
-    stored: EpisodeRawAnalysis | None,
-    clock: StageClock,
-    exc: WorkerStartupError,
-) -> None:
-    """worker 没起来不是单集内容错误：留一条失败账后立即上抛，整批停止。"""
-    _record_episode_metrics(context, index, total, stored, clock, error=exc)
-    episodes_repo.set_status(context.conn, str(episode["id"]), "failed")
-    label = f"第{episode['episode_number']}集"
-    context.job_store.append_detail(job_id, f"{label}: {exc}")
-    context.notifier.log("error", f"{label} 分析失败: {exc}")
 
 
 # 两段写入的取舍：第一层（转写/场景/音频/OCR）跑完立即落库、语义列显式清空，
@@ -512,9 +495,6 @@ def _analyze_one(
         episodes_repo.mark_done(context.conn, episode_id)
         _record_episode_metrics(context, index, total, stored, clock)
         return True
-    except WorkerStartupError as exc:
-        _fail_worker_startup(context, job_id, episode, index, total, stored, clock, exc)
-        raise
     except Exception as exc:
         _record_episode_metrics(context, index, total, stored, clock, error=exc)
         if cancel_event.is_set():

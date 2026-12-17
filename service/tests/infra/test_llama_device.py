@@ -133,17 +133,6 @@ def test_build_backend_is_file_presence(tmp_path: Path) -> None:
     )
 
 
-def test_runtime_env_prepends_existing_dirs(tmp_path: Path) -> None:
-    assert llama_device.runtime_env(None) is None
-    assert llama_device.runtime_env(tmp_path) is None, "目录不落位就别动环境"
-    for name in ("cublas", "cudart"):
-        (tmp_path / "models" / "cuda" / name).mkdir(parents=True)
-    env = llama_device.runtime_env(tmp_path)
-    assert env is not None
-    head = env["PATH"].split(os.pathsep)[:2]
-    assert head == [
-        str((tmp_path / "models" / "cuda" / name).resolve()) for name in ("cublas", "cudart")
-    ]
 
 
 def test_list_devices_swallows_probe_failures(

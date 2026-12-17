@@ -10,22 +10,17 @@ import { speakerNameOf } from './speakerKeys';
 export function TranscriptCard({
   segments,
   resyncing,
-  refining,
   onSeek,
   onSaveEdit,
   onResync,
-  onRefine,
   speakerMapping,
   episodeNumber,
 }: {
   segments: readonly AsrSegment[];
   resyncing: boolean;
-  /** 精修进行中（含首次下载模型的时长）。 */
-  refining: boolean;
   onSeek: (seconds: number) => void;
   onSaveEdit: (index: number, text: string) => void;
   onResync: () => void;
-  onRefine: () => void;
   /** 真名映射（2.2）：Chip 显示真名，颜色仍按原标签稳定散列。 */
   speakerMapping?: Record<string, string>;
   /** 当前集号：映射键按「集|标签」查（角色号是集内编号，跨集不可比）。 */
@@ -39,9 +34,6 @@ export function TranscriptCard({
       title="ASR 转写（点击文本修正：回车提交、Esc 取消、失焦提交改动；清空回车删除该段）"
       extra={
         <Space size={8}>
-          <Button size="small" loading={refining} disabled={segments.length === 0} onClick={onRefine}>
-            精修本集
-          </Button>
           <Button size="small" loading={resyncing} onClick={onResync}>
             重跑语义
           </Button>
@@ -170,7 +162,7 @@ function SegmentRow({
 }
 
 function formatClock(seconds: number): string {
-  // 负值钳 0：funasr 的 VAD 边界偶发 -0.09s 级微负，格式化成 "-1:-1" 纯属吓人
+  // 负值钳 0：识别结果的边界时间戳偶发微负，格式化成 "-1:-1" 纯属吓人
   const clamped = Math.max(0, seconds);
   return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(
     Math.floor(clamped % 60),

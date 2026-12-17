@@ -18,7 +18,6 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from dramaclip.infra.model_manager import cuda_runtime
 
 #: 后端 → 运行时 DLL（文件判据：有没有把该后端的算子库装进工具目录）
 BACKEND_DLLS: tuple[tuple[str, str], ...] = (
@@ -96,21 +95,6 @@ def parse_devices(text: str) -> list[GpuDevice]:
             )
         )
     return devices
-
-
-def runtime_env(data_dir: Path | None) -> dict[str, str] | None:
-    """带 CUDA 运行库目录的子进程环境；None = 原样继承。
-
-    llama.cpp 自带的 cudart 包就落在 exe 同目录（Windows 先搜 exe 目录），这里前置
-    的是共用 CUDA 运行库（ctranslate2/onnxruntime 那份）；服务启动时已注入过一次，
-    调用方不是服务进程（命令行/网关）时仍要靠它找到 DLL。
-    """
-    if data_dir is None:
-        return None
-    dirs = [str(d) for d in cuda_runtime.dll_dirs(data_dir)]
-    if not dirs:
-        return None
-    return {**os.environ, "PATH": os.pathsep.join([*dirs, os.environ.get("PATH", "")])}
 
 
 def list_devices(exe: Path, env: dict[str, str] | None = None) -> list[GpuDevice]:

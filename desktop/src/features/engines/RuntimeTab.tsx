@@ -7,7 +7,6 @@ import type { SettingsMap } from './EnginesPage';
 import { GpuCard } from './GpuCard';
 import { AudiocppRuntimeSlot } from './AudiocppRuntimeSlot';
 import { LlamaRuntimeSlot } from './LlamaRuntimeSlot';
-import { LocalRuntimeSlot } from './LocalRuntimeSlot';
 import { MachinePanel } from './MachinePanel';
 import { SectionCard } from './AssetKit';
 import { useGpuInfo } from './useGpuInfo';
@@ -47,15 +46,6 @@ export function RuntimeTab({
             本地配音、识别、人声分离与配乐统一依赖；N 卡 CUDA 档，AMD / Intel（含 Arc）/ 其他显卡 Vulkan 档，无独显 CPU 档，按显卡自动选择。
           </span>
           <AudiocppRuntimeSlot showInstalled />
-        </div>
-      </SectionCard>
-      <SectionCard>
-        <div style={{ display: 'grid', gap: tokens.spaceMd }}>
-          <strong style={{ color: tokens.textPrimary }}>本地识别运行环境</strong>
-          <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            本地 ASR 与人声分离共用；按依赖组判缺，装好后的修复也在这里。
-          </span>
-          <LocalRuntimeSlot scope="all" />
         </div>
       </SectionCard>
       <SectionCard>

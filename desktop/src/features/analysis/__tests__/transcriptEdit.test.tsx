@@ -17,11 +17,9 @@ function card(onSaveEdit = vi.fn()) {
     <TranscriptCard
       segments={SEGMENTS}
       resyncing={false}
-      refining={false}
       onSeek={vi.fn()}
       onSaveEdit={onSaveEdit}
       onResync={vi.fn()}
-      onRefine={vi.fn()}
     />,
   );
   return onSaveEdit;

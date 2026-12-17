@@ -10,7 +10,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from dramaclip.engines.tts.base import EngineCaps, TtsEngine
-from dramaclip.infra import device_resolve
 
 # 引擎 → 模型子目录（相对 models_dir）；None = 云端引擎，不需要本地模型。
 _MODEL_DIRS: dict[str, Path | None] = {
@@ -122,17 +121,9 @@ def capabilities(
 
 
 def _resolve_device(engine: str, device: str, data_dir: Path | None) -> str:
-    """TTS 侧的设备收口：与 `_build_transcriber` 同一套语义。
-
-    云端引擎（`_MODEL_DIRS` 里目录为 None）连本地设备概念都没有，不进解析表；
-    表外引擎没有能力判据，`resolve_engine` 返回 `None` 即透传——替它猜一个 cap
-    等于凭空宣布可用性。`data_dir is None` 同样透传：`resolve_data_dir()` 会
-    mkdir，不许藏在引擎构造里。
-    """
-    if data_dir is None or _MODEL_DIRS.get(engine) is None:
-        return device
-    resolution = device_resolve.resolve_engine("tts", engine, device, data_dir)
-    return resolution.device if resolution is not None else device
+    """TTS 侧设备意图原样透传：audio.cpp 自己按二进制与显卡选后端。"""
+    _ = (engine, data_dir)
+    return device
 
 
 def _local_dir(engine: str, models_dir: Path | None) -> Path:

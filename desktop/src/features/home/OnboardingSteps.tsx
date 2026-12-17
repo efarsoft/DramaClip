@@ -1,25 +1,21 @@
 /** 首启三步（规格 §4.2 剧库空态）：装 ASR 模型 → 配文案 LLM → 新增项目。
  *
  * 每步带完成状态与直达入口——就绪判定与右栏「环境就绪度」同一数据源（models.list
- * 的 ASR 档 + llmBaseUrl），两边不各算一份。第三步在空态里恒为当前步：
- * 建了剧整块引导就让位给工作台，不存在「三步全勾还停在空态」的形态。
+ * 的 ASR 模型 + llmBaseUrl），两边不各算一份。第三步在空态里恒为当前步。
  *
- * ASR 步双入口（业主拍板 2026-11-16 推荐档=Paraformer-large）：
- *   推荐档一键串装（运行环境 + Paraformer-large/fsmn-vad/campplus-sv 三包），
- *   快速档 Whisper Small 单包免环境——两个都是真一键，取舍亮给用户不代选。
+ * ASR 步一键串装：audio.cpp 语音运行时 + MOSS Transcribe Diarize 模型。
  * 清单缺席时回退「去下载」跳转。
  */
 import { CheckCircleFilled, DownloadOutlined } from '@ant-design/icons';
 import { App as AntdApp, Button, Progress } from 'antd';
-import { useEffect, useState, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ModelInfo } from '@dramaclip/protocol';
-import { localRuntimeApi } from '../../services/client';
 import { layout, tokens } from '../../styles/theme';
 import { useUiStore } from '../../stores/ui';
 import { downloadingLabel } from '../engines/downloadLabel';
 import { errorText } from '../engines/errorText';
-import { nextChainCandidate, pickQuickModel } from './onboardingModel';
+import { nextChainCandidate } from './onboardingModel';
 import { useOnboardingChain, type ChainPhase } from './useOnboardingChain';
 
 type StepAction =
@@ -44,49 +40,18 @@ export function OnboardingSteps({
   onModelsChanged: () => void;
 }): ReactElement {
   const navigate = useNavigate();
-  // 判据=任一 ASR 模型已装：装了推荐档或快速档任一都算这步完成。
+  // 判据=MOSS（或任一 ASR 本地模型）已装。
   const asrInstalled = (models ?? []).some((m) => m.kind === 'asr' && m.status === 'installed');
   const llmReady = llmBaseUrl !== '';
   const chainCandidate = asrInstalled ? null : nextChainCandidate(models);
-  const quickCandidate = asrInstalled ? null : pickQuickModel(models);
-  // E-2：本地识别跑在 tts-venv 的 worker 里——模型之前先有环境（funasr 组）；
-  // 探测未归零（null）时不进步骤表，避免闪一步假答案。Whisper 用户可跳过（免装）。
-  const [runtimeReady, setRuntimeReady] = useState<boolean | null>(null);
-  useEffect(() => {
-    // 测试态 bridge 未装配时 rpc 是同步抛错——effect 里必须连同步异常一起兜
-    try {
-      localRuntimeApi
-        .status()
-        .then((s) => {
-          setRuntimeReady(Boolean(s.groups.funasr));
-        })
-        .catch(() => {
-          setRuntimeReady(false);
-        });
-    } catch {
-      setRuntimeReady(false);
-    }
-  }, []);
   const steps: readonly Step[] = [
-    // 只在未就绪时出现：这一步的存在意义就是催安装，装完留着只是噪音。
-    // 推荐档链会顺手把环境装上——这步对选推荐档的用户自然消失，不再各走各的。
-    ...(runtimeReady === false
-      ? [
-          {
-            done: false,
-            label: '安装本地运行环境',
-            hint: '本地识别/配音共用的 torch 运行时（约 2~6GB 按需下载）；推荐档一键装齐会自动带上',
-            action: { kind: 'navigate', label: '去安装', path: '/engines/asr' } satisfies StepAction,
-          },
-        ]
-      : []),
     {
       done: asrInstalled,
       label: '装一个 ASR 模型',
-      hint: '推荐 Paraformer-large：中文最准、热词直灌、带说话人分离；赶时间选快速档（免装运行环境）',
+      hint: '本地识别统一走 audio.cpp（MOSS）：一键装齐语音运行时 + 识别模型',
       action: asrInstalled
         ? null
-        : chainCandidate !== null || quickCandidate !== null
+        : chainCandidate !== null
           ? { kind: 'asr-actions' }
           : { kind: 'navigate', label: '去下载', path: '/engines/asr' },
     },
@@ -113,7 +78,6 @@ export function OnboardingSteps({
           current={index === steps.length - 1}
           onGo={(path) => void navigate(path)}
           chainCandidate={step.action?.kind === 'asr-actions' ? chainCandidate : null}
-          quickCandidate={step.action?.kind === 'asr-actions' ? quickCandidate : null}
           onModelsChanged={onModelsChanged}
         />
       ))}
@@ -127,7 +91,6 @@ function StepRow({
   current,
   onGo,
   chainCandidate,
-  quickCandidate,
   onModelsChanged,
 }: {
   step: Step;
@@ -135,7 +98,6 @@ function StepRow({
   current: boolean;
   onGo: (path: string) => void;
   chainCandidate: ModelInfo | null;
-  quickCandidate: ModelInfo | null;
   onModelsChanged: () => void;
 }): ReactElement {
   // 跳转按钮先算好再进 JSX：闭包里窄化会丢，解构出 path 后回调直接用它
@@ -185,7 +147,7 @@ function StepRow({
           {step.hint}
         </div>
         {action?.kind === 'asr-actions' && (
-          <AsrStepActions chainCandidate={chainCandidate} quickCandidate={quickCandidate} onChanged={onModelsChanged} />
+          <AsrStepActions chainCandidate={chainCandidate} onChanged={onModelsChanged} />
         )}
       </div>
       {navigateButton}
@@ -193,19 +155,16 @@ function StepRow({
   );
 }
 
-/** ASR 步双入口：推荐档串装（环境+三包）/ 快速档单包，共用一条链状态机——
- *  任一进行中两入口同时锁（服务端环境 job 与下载串行闸都不允许并行）。 */
+/** ASR 步一键入口：audio.cpp 运行时 + MOSS 模型串装。 */
 function AsrStepActions({
   chainCandidate,
-  quickCandidate,
   onChanged,
 }: {
   chainCandidate: ModelInfo | null;
-  quickCandidate: ModelInfo | null;
   onChanged: () => void;
 }): ReactElement | null {
   const { message } = AntdApp.useApp();
-  const { phase, startRecommended, startQuick, cancel } = useOnboardingChain(onChanged);
+  const { phase, startRecommended, cancel } = useOnboardingChain(onChanged);
   const running = phase.kind === 'runtime' || phase.kind === 'download';
 
   const launch = (run: () => void): void => {
@@ -221,7 +180,7 @@ function AsrStepActions({
     return (
       <ActionBox>
         <span style={{ color: tokens.textSecondary }}>
-          {phase.stage !== '' ? phase.stage : '安装本地运行环境'} · {String(Math.round(phase.progress))}%
+          {phase.stage !== '' ? phase.stage : '安装 audio.cpp 语音运行时'} · {String(Math.round(phase.progress))}%
         </span>
         <Progress percent={Math.round(phase.progress)} size="small" showInfo={false} />
         <Button size="small" onClick={cancel}>
@@ -270,20 +229,7 @@ function AsrStepActions({
             launch(startRecommended);
           }}
         >
-          一键装齐推荐档（约 910MB + 运行环境）
-        </Button>
-      )}
-      {quickCandidate !== null && (
-        <Button
-          size="small"
-          disabled={running}
-          onClick={() => {
-            launch(() => {
-              startQuick(quickCandidate.model_id, quickCandidate.name);
-            });
-          }}
-        >
-          快速档：Whisper Small（约 480MB，免装运行环境）
+          一键装齐（audio.cpp + MOSS 识别模型）
         </Button>
       )}
     </ActionBox>

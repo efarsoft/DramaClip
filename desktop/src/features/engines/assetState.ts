@@ -368,20 +368,16 @@ export function attentionAssets(
 
 /**
  * 「选为生效」写回设置表的值——必须与 activeAsset 的查法严格互逆：
- * whisper 一个档位一项（存短名，后端直接喂给 faster-whisper），其余引擎一个引擎一项。
+ * 本地 ASR 已统一为 audio.cpp MOSS，一项资产对应一个引擎名。
  */
 export function activateSettings(model: ModelInfo): Record<string, string> {
-  const WHISPER = 'faster-whisper-';
   if (model.kind === 'asr') {
-    if (model.engine === 'faster_whisper' && model.model_id.startsWith(WHISPER)) {
-      return { 'asr.engine': 'faster_whisper', 'asr.model': model.model_id.slice(WHISPER.length) };
-    }
     return { 'asr.engine': model.engine };
   }
   return { 'tts.engine': model.engine };
 }
 
-/** 设置值 → 资产：既接受完整 model_id，也接受档位短名（small → faster-whisper-small）。 */
+/** 设置值 → 资产：既接受完整 model_id，也接受引擎名。 */
 function findAsset(
   models: readonly ModelInfo[],
   kind: string,
@@ -391,14 +387,11 @@ function findAsset(
   return models.find(
     (model) =>
       model.kind === kind &&
-      (model.model_id === value || model.model_id.endsWith(`-${value}`) || model.engine === value),
+      (model.model_id === value || model.engine === value),
   );
 }
 
 /**
- * 「当前生效」的那件资产：设置里存的只有引擎短名与档位短名，回到资产库里查。
- * faster-whisper 一档一项（按 asr.model 定位），其余引擎一个引擎一件（按引擎名定位）。
- */
 /** 域内**本地**模型：云端引擎（E-2 起 registry 如实标 cloud）不走本地资产库，
  * 它们的接入入口在「云端配置」域（engine_configs enable → 镜像生效设置键）。 */
 export function localDomainModels(
@@ -444,8 +437,7 @@ export function activeAsset(
     return findAsset(models, 'tts', engine);
   }
   const engine = settings['asr.engine'] ?? '';
-  if (engine !== '' && engine !== 'faster_whisper') return findAsset(models, 'asr', engine);
-  return findAsset(models, 'asr', settings['asr.model'] ?? '');
+  return findAsset(models, 'asr', engine);
 }
 
 /** 向导第 ④ 步交回的 model_id：库里查不到这一行就不给设置值，前端不猜。 */

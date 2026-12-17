@@ -10,10 +10,17 @@
       "params": {},
       "result": {
         "type": "object",
-        "required": ["service_version", "protocol_version"],
+        "required": [
+          "service_version",
+          "protocol_version"
+        ],
         "properties": {
-          "service_version": { "type": "string" },
-          "protocol_version": { "type": "integer" }
+          "service_version": {
+            "type": "string"
+          },
+          "protocol_version": {
+            "type": "integer"
+          }
         }
       }
     },
@@ -23,60 +30,103 @@
       "params": {
         "type": "object",
         "properties": {
-          "refresh": { "type": "boolean", "description": "强制重新探测 GPU 信息" }
+          "refresh": {
+            "type": "boolean",
+            "description": "强制重新探测 GPU 信息"
+          }
         }
       },
       "result": {
         "type": "object",
-        "required": ["status", "uptime_s", "ffmpeg_version"],
+        "required": [
+          "status",
+          "uptime_s",
+          "ffmpeg_version"
+        ],
         "properties": {
-          "status": { "type": "string" },
-          "uptime_s": { "type": "number" },
+          "status": {
+            "type": "string"
+          },
+          "uptime_s": {
+            "type": "number"
+          },
           "ffmpeg_version": {
             "type": "string",
             "description": "本机 ffmpeg 自述版本号；空串 = 渲染引擎不可用"
           },
-          "gpu": { "type": "string" },
+          "gpu": {
+            "type": "string"
+          },
           "gpu_info": {
             "type": "object",
-            "required": ["ready", "vendor", "name", "driver_version", "max_cuda_version"],
+            "required": [
+              "ready",
+              "vendor",
+              "name",
+              "driver_version",
+              "max_cuda_version"
+            ],
             "properties": {
-              "ready": { "type": "boolean" },
-              "vendor": { "type": "string" },
-              "name": { "type": "string" },
-              "driver_version": { "type": "string" },
-              "max_cuda_version": { "type": "string" }
+              "ready": {
+                "type": "boolean"
+              },
+              "vendor": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "driver_version": {
+                "type": "string"
+              },
+              "max_cuda_version": {
+                "type": "string"
+              }
             }
           },
-          "vram_free_mb": { "type": "integer" },
-          "disk_free_gb": { "type": "number" },
-          "ram_total_gb": { "type": "number" },
-          "ram_free_gb": { "type": "number" },
-          "models_ok": { "type": "boolean" }
+          "vram_free_mb": {
+            "type": "integer"
+          },
+          "disk_free_gb": {
+            "type": "number"
+          },
+          "ram_total_gb": {
+            "type": "number"
+          },
+          "ram_free_gb": {
+            "type": "number"
+          },
+          "models_ok": {
+            "type": "boolean"
+          }
         }
       }
     },
     {
       "name": "system.recheck",
-      "summary": "一次聚合同刻取本机健康 + CUDA 运行库 + 本地智能环境（重新检测单入口）",
+      "summary": "重新读取本机健康读数（GPU 快照与视觉后端）",
       "params": {
         "type": "object",
         "properties": {
-          "refresh": { "type": "boolean", "description": "强制重新探测 GPU 与运行库安装态" }
+          "refresh": {
+            "type": "boolean",
+            "description": "强制重新探测 GPU 与运行库安装态"
+          }
         }
       },
       "result": {
         "type": "object",
-        "required": ["health", "cuda", "local_runtime"],
+        "required": [
+          "health"
+        ],
         "properties": {
-          "health": { "type": "object", "required": ["status", "uptime_s", "ffmpeg_version"] },
-          "cuda": {
-            "type": ["object", "null"],
-            "description": "null = 本次探测失败（分源容错，不拖垮健康读数）"
-          },
-          "local_runtime": {
-            "type": ["object", "null"],
-            "description": "null = 本次探测失败（分源容错，不拖垮健康读数）"
+          "health": {
+            "type": "object",
+            "required": [
+              "status",
+              "uptime_s",
+              "ffmpeg_version"
+            ]
           }
         }
       }
@@ -85,7 +135,17 @@
       "name": "system.shutdown",
       "summary": "优雅退出",
       "params": {},
-      "result": { "type": "object", "required": ["ok"], "properties": { "ok": { "type": "boolean" } } }
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
     }
   ]
 }

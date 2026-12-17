@@ -31,7 +31,6 @@ _NOMINAL = re.compile(r"(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB)", re.IGNORECASE)
 _UNITS = {"kb": 1024.0, "mb": 1024.0**2, "gb": 1024.0**3, "tb": 1024.0**4}
 # 体积标签是人工写的近似值，留 10% 余量；再少就是真的少东西了。
 _SIZE_TOLERANCE = 0.9
-_HF_CACHE_PREFIX = "models--"
 
 
 class ImportRollbackError(RuntimeError):
@@ -67,7 +66,6 @@ def inspect(models_dir: Path, source: Path) -> dict[str, Any]:
 
     add("目录内容", "pass" if files else "fail", f"{len(files)} 个文件 · {human_bytes(total)}")
     missing = _requirements_check(match, add)
-    _cache_layout_check(match, add)
     _size_check(match, add)
     _residue_check(files, add)
     free = _free_bytes(models_dir)
@@ -119,23 +117,6 @@ def _requirements_check(match: _Match | None, add: Any) -> list[str]:
     return missing
 
 
-def _cache_layout_check(match: _Match | None, add: Any) -> None:
-    """faster-whisper 按 HF 缓存寻址：平铺目录引擎读不到，缺 refs/main 随时会少文件。"""
-    if match is None or match.spec.engine != "faster_whisper":
-        return
-    if match.cache is None:
-        add("缓存布局", "fail", "平铺目录不是 HF 缓存：请导入 models--<org>--<模型名> 整份缓存目录")
-        return
-    snapshot = registry.whisper_snapshot(match.cache)
-    if snapshot is None:
-        add("缓存布局", "fail", f"{match.cache.name} 下没有 snapshots/<提交号> 目录")
-        return
-    ref = match.cache / "refs" / "main"
-    content = ref.read_text(encoding="utf-8").strip() if ref.is_file() else ""
-    if content != snapshot.name:
-        add("缓存布局", "fail", f"refs/main={content!r} 与快照 {snapshot.name[:12]} 不一致")
-    else:
-        add("缓存布局", "pass", f"snapshots/{snapshot.name[:12]}")
 
 
 def _size_check(match: _Match | None, add: Any) -> None:
@@ -213,18 +194,6 @@ def _conflict(models_dir: Path, spec: ModelSpec) -> dict[str, Any] | None:
 
 
 def _identify(source: Path) -> _Match | None:
-    cache = _cache_root(source)
-    if cache is not None:
-        spec = _spec_by_repo(_repo_of_cache(cache.name))
-        if spec is not None:
-            snapshot = registry.whisper_snapshot(cache)
-            shown = snapshot.name[:12] if snapshot is not None else "未解析"
-            return _Match(
-                spec,
-                snapshot if snapshot is not None else cache,
-                cache,
-                f"依据：HF 缓存目录名 {cache.name} → 仓库 {spec.repo_id} · 快照 {shown}",
-            )
     hits = _signature_matches(source)
     if hits:
         preferred = _best_name_matches(source, [hit.spec for hit in hits])
@@ -248,11 +217,7 @@ def _by_directory_name(source: Path, spec: ModelSpec) -> _Match:
 
 
 def _best_name_matches(source: Path, specs: list[ModelSpec]) -> list[ModelSpec]:
-    """目录名命中多个内置模型时，只认最具体那一个。
-
-    为什么不能「命中即算」：四个 whisper 档位的 placement 尾巴都是 ``faster-whisper``，
-    按子串匹配会把 ``faster-whisper-medium`` 同时认成 base/small/large-v3。
-    """
+    """目录名命中多个内置模型时，只认最具体那一个。"""
     haystack = _haystack(source)
     scored = [(spec, _best_needle_score(spec, haystack)) for spec in specs]
     top = max((score for _spec, score in scored), default=0)
@@ -300,26 +265,10 @@ def _unrecognized_basis(source: Path) -> str:
     return f"未匹配到唯一的内置模型：文件特征同时命中 {names}，请改判或选能力登记为外部资产"
 
 
-def _cache_root(source: Path) -> Path | None:
-    if source.name.startswith(_HF_CACHE_PREFIX):
-        return source
-    children = [path for path in _subdirs(source) if path.name.startswith(_HF_CACHE_PREFIX)]
-    return children[0] if len(children) == 1 else None
-
-
 def _candidate_roots(source: Path) -> list[Path]:
     """模型可能在业主点的那一层、里面一层，或解压目录的外面一层。"""
     roots = [source.parent, source, *_subdirs(source)]
     return [root for root in roots if root.is_dir()]
-
-
-def _repo_of_cache(name: str) -> str:
-    """``models--Systran--faster-whisper-medium`` → ``Systran/faster-whisper-medium``。"""
-    return name.removeprefix(_HF_CACHE_PREFIX).replace("--", "/", 1)
-
-
-def _spec_by_repo(repo: str) -> ModelSpec | None:
-    return next((spec for spec in registry.builtin_specs() if spec.repo_id == repo), None)
 
 
 def _subdirs(source: Path) -> list[Path]:

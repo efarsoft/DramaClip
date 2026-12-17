@@ -99,7 +99,7 @@ def test_landing_layout_matches_engine_discovery(tmp_path: Path) -> None:
     models = tmp_path / "models"
     for model_id, (family, rel) in _EXPECTED.items():
         spec = _spec(model_id)
-        dest = downloader._dest(models, spec, rel, "main")
+        dest = downloader._dest(models, spec, rel)
         assert dest == models / spec.placement / rel
         assert dest.is_relative_to(models / "tts" / "audiocpp" / family)
         dest.parent.mkdir(parents=True)
@@ -113,7 +113,7 @@ def test_detect_status_and_verify_on_landed_file(tmp_path: Path) -> None:
     for model_id, (_family, rel) in _EXPECTED.items():
         spec = _spec(model_id)
         assert registry.detect_status(models, spec)["status"] == "not_installed"
-        dest = downloader._dest(models, spec, rel, "main")
+        dest = downloader._dest(models, spec, rel)
         dest.parent.mkdir(parents=True)
         dest.write_bytes(b"GGUF")
         assert registry.detect_status(models, spec)["status"] == "installed"

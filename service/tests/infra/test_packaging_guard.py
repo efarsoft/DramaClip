@@ -5,10 +5,12 @@ silero_vad_v6.onnx 没进包的实锤（2026-11-17）：dev/CI 从源码跑探�
 
 2026-12-08 导出打包又揭两处同类缺口（都只有冻结包里才出事）：
   - rapidocr 的配置与模型没随包 → OCR 字幕通道整体失效，分析静默降级成纯 ASR；
-  - 配乐 worker 源码没随包 → 装完配乐运行环境、下完模型点生成仍然失败。
+  - 按路径执行的 worker 源码没随包 → 装完配乐运行环境、下完模型点生成仍然失败。
+  旧 Python 语音运行时（faster-whisper / FunASR / worker / runtime-base）退役后，
+  对应条目一并删除，只留下主服务自身的打包守卫。
 2026-12-09 冻结包实测又揭一类：运行时才懒加载的依赖（librosa → … → unittest）没进包，
 曲库 BPM 与床曲首拍测量在安装包里全部静默降级。
-所以参数表与三条产物断言改成按行为验：直接调用脚本里的函数，对着临时目录断言。
+所以参数表与产物断言改成按行为验：直接调用脚本里的函数，对着临时目录断言。
 """
 
 from __future__ import annotations
@@ -37,59 +39,17 @@ def _build(repo_root: Path) -> ModuleType:
     return module
 
 
-def _data_sources(args: list[str]) -> dict[Path, str]:
-    """--add-data 的「源目录 → 包内落位」对照表。"""
-    pairs = [args[index + 1] for index, item in enumerate(args) if item == "--add-data"]
-    sources, dests = zip(*[pair.rsplit(";", 1) for pair in pairs], strict=True)
-    return dict(zip([Path(item) for item in sources], dests, strict=True))
-
-
-def test_faster_whisper_assets_are_collected(repo_root: Path) -> None:
+def test_legacy_python_voice_runtime_is_gone_from_packaging(repo_root: Path) -> None:
     src = _script(repo_root)
-    assert '"--collect-data", "faster_whisper"' in src, (
-        "faster_whisper 包内资产（silero VAD onnx）必须随包收集——缺了全量用户 "
-        "faster-whisper 自检 NO_SUCHFILE 必挂（装测 2026-11-17 实锤）"
-    )
-
-
-def test_worker_clustering_module_is_packaged(repo_root: Path) -> None:
-    src = _script(repo_root)
-    assert 'analysis" / "clustering.py"' in src
-    assert 'f"{clustering_src};dramaclip/engines/tts/workers"' in src
-
-
-def test_runtime_base_is_prepared_before_sidecar_build(repo_root: Path) -> None:
+    assert "faster_whisper" not in src
+    assert "ctranslate2" not in src
+    assert "_assert_runtime_base_packaged" not in src
+    assert "_assert_worker_sources_packaged" not in src
+    assert "cuda" not in src.lower()
     package = (repo_root / "package.json").read_text(encoding="utf-8")
-    assert "scripts/prepare-runtime-base.py" in package
-    assert package.index("prepare-runtime-base.py") < package.index("scripts/build-service.py")
-
-
-def test_electron_builder_carries_runtime_base(repo_root: Path) -> None:
+    assert "prepare-runtime-base.py" not in package
     config = (repo_root / "desktop" / "electron-builder.yml").read_text(encoding="utf-8")
-    assert "../resources/runtime-base" in config
-    assert "app-resources/runtime-base" in config
-
-
-def test_build_refuses_without_runtime_base(
-    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    build = _build(repo_root)
-    monkeypatch.setattr(build, "REPO_ROOT", tmp_path)
-    assert build._assert_runtime_base_packaged() == 2
-
-    root = tmp_path / "resources" / "runtime-base"
-    for name in (
-        "uv.exe", "uv-LICENSE-MIT", "uv-LICENSE-APACHE", "manifest.json",
-        "archives/indextts-src.zip",
-        "python/cpython-3.11/python.exe",
-    ):
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"")
-    assert build._assert_runtime_base_packaged() == 0
-
-    (root / "torch").mkdir()
-    assert build._assert_runtime_base_packaged() == 2, "基础包不许混入 torch/CUDA/XPU"
+    assert "runtime-base" not in config
 
 
 def test_existing_data_collections_intact(repo_root: Path) -> None:
@@ -98,56 +58,10 @@ def test_existing_data_collections_intact(repo_root: Path) -> None:
         assert key in src, f"既有数据收集不得回退：{key}"
 
 
-def test_every_workers_directory_ships_at_its_source_relative_path(repo_root: Path) -> None:
-    """按路径执行的 worker 不走 import：workers/ 目录必须整目录随包，落位与 __file__ 吻合。
-
-    守卫不点名哪个目录——源码树里每有一个 workers/ 目录，参数表里就得有它对应的一条。
-    """
-    build = _build(repo_root)
-    service = repo_root / "service"
-    shipped = _data_sources(build._pyinstaller_args(cuda=False))
-    workers_dirs = sorted(path.parent for path in (service / "dramaclip").rglob("workers/*.py"))
-    assert len(workers_dirs) >= 1, "源码树里应当至少有一处 workers 目录"
-    for folder in workers_dirs:
-        rel = folder.relative_to(service).as_posix()
-        assert shipped.get(folder) == rel, f"{rel} 没有按同一相对路径随包"
-
-
 def test_ocr_engine_package_data_is_collected(repo_root: Path) -> None:
     """rapidocr 按 __file__ 找 config.yaml / default_models.yaml / 模型，静态分析只收 .py。"""
-    args = _build(repo_root)._pyinstaller_args(cuda=False)
+    args = _build(repo_root)._pyinstaller_args()
     assert ("--collect-data", "rapidocr") in list(zip(args, args[1:], strict=False))
-
-
-def test_cuda_flag_only_adds_the_runtime_libraries(repo_root: Path) -> None:
-    """参数表单列出来后，两个变体只差 CUDA 运行库那两条——其余收集项不许分叉。"""
-    build = _build(repo_root)
-    plain = build._pyinstaller_args(cuda=False)
-    cuda = build._pyinstaller_args(cuda=True)
-    assert cuda[: len(plain)] == plain
-    assert cuda[len(plain) :] == [
-        "--collect-all", "nvidia.cublas", "--collect-all", "nvidia.cudnn",
-    ]
-
-
-def test_build_refuses_to_release_when_a_worker_script_did_not_ship(
-    repo_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    build = _build(repo_root)
-    service = tmp_path / "service"
-    folder = service / "dramaclip" / "engines" / "tts" / "workers"
-    folder.mkdir(parents=True)
-    (folder / "separation_worker.py").write_text("", encoding="utf-8")
-    dist = tmp_path / "dist"
-    monkeypatch.setattr(build, "SERVICE_DIR", service)
-    monkeypatch.setattr(build, "DIST_DIR", dist)
-
-    assert build._assert_worker_sources_packaged() == 2, "源码在、产物里没有：必须拒绝发布"
-
-    shipped = dist / "_internal" / "dramaclip" / "engines" / "tts" / "workers"
-    shipped.mkdir(parents=True)
-    (shipped / "separation_worker.py").write_text("", encoding="utf-8")
-    assert build._assert_worker_sources_packaged() == 0
 
 
 def test_build_refuses_to_release_without_ocr_engine_data(
@@ -178,8 +92,7 @@ def test_unittest_ships_because_the_lazy_audio_stack_needs_it(repo_root: Path) -
 
 
 def test_lazy_import_roots_are_the_third_party_modules_loaded_by_name(repo_root: Path) -> None:
-    """懒加载根从源码里扫出来：按字符串 import_module 的第三方模块一个不漏，我方自己的
-    与 worker 侧（配乐运行时的解释器里跑）不算。"""
+    """懒加载根从源码里扫出来：按字符串 import_module 的第三方模块一个不漏。"""
     build = _build(repo_root)
     roots = build._lazy_import_roots()
     assert {"librosa.beat", "librosa.core", "rapidocr"} <= set(roots)
@@ -249,42 +162,12 @@ def test_build_refuses_when_two_onnxruntime_distributions_are_installed(
         "distributions",
         lambda: [_Dist("onnxruntime"), _Dist("onnxruntime-gpu"), _Dist("numpy")],
     )
-    assert build._assert_single_onnxruntime(cuda=False) == 2
+    assert build._assert_single_onnxruntime() == 2
     err = capsys.readouterr().err
     assert "onnxruntime-gpu" in err and "2 份" in err
 
     monkeypatch.setattr(importlib.metadata, "distributions", lambda: [_Dist("onnxruntime-gpu")])
-    assert build._assert_single_onnxruntime(cuda=False) == 0
-
-
-@pytest.mark.parametrize(
-    ("providers", "cuda", "expected"),
-    [
-        (["CUDAExecutionProvider", "CPUExecutionProvider"], True, 0),
-        (["CPUExecutionProvider"], True, 2),
-        (["CPUExecutionProvider"], False, 0),
-    ],
-)
-def test_cuda_build_requires_cuda_execution_provider(
-    repo_root: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    providers: list[str],
-    cuda: bool,
-    expected: int,
-) -> None:
-    """--cuda 的包必须真带 CUDA EP：否则打出「带 CUDA 运行库却是 CPU 推理」的包。"""
-    import importlib.metadata
-
-    import onnxruntime
-
-    build = _build(repo_root)
-
-    class _Dist:
-        metadata = {"Name": "onnxruntime-gpu"}
-
-    monkeypatch.setattr(importlib.metadata, "distributions", lambda: [_Dist()])
-    monkeypatch.setattr(onnxruntime, "get_available_providers", lambda: providers)
-    assert build._assert_single_onnxruntime(cuda=cuda) == expected
+    assert build._assert_single_onnxruntime() == 0
 
 
 def test_payload_must_hold_exactly_one_onnxruntime_directory(

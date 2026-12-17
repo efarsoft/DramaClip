@@ -543,8 +543,6 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "analysis.rebuild_speakers": JobAcceptedResult,
     "models.list": ModelsListResult,
     "models.download": JobAcceptedResult,
-    "models.install_runtime": JobAcceptedResult,
-    "models.install_local_runtime": JobAcceptedResult,
     "models.llama_install": JobAcceptedResult,
     "models.audiocpp_install": JobAcceptedResult,
     "models.runtime_import_local": RuntimeImportResult,
