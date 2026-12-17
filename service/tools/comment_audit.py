@@ -120,7 +120,7 @@ def parse(source: str) -> ast.AST | None:
 
 _JUNK_PARTS = {".venv", "__pycache__", "node_modules"}
 # 调研脚本与文档附件不是产品代码，不计。
-_OUT_OF_SCOPE = ("tools/wemm/", "docs/")
+_OUT_OF_SCOPE = ("docs/",)
 
 
 def python_files() -> list[Path]:
