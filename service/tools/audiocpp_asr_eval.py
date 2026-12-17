@@ -9,6 +9,8 @@
     python -m tools.audiocpp_asr_eval --manifest manifest.json --data-dir data \\
         --models qwen3_asr,moss_transcribe_diarize --out result.json
 
+`--device` 取 cpu / gpu / auto（默认 cpu），按已安装 audio.cpp 变体解析实际后端。
+
 口径：字错率沿用 `tools.quality_eval.cer`，文本先做 NFKC 并只保留汉字与数字；
 MOSS 取解析后的分段文本，其余模型取 `text`；wall_s 含共享宿主换模型与冷加载耗时。
 """
@@ -70,12 +72,17 @@ def evaluate(
     data_dir: Path,
     *,
     language: str = "zh",
+    device: str = "cpu",
 ) -> dict[str, Any]:
-    summary: dict[str, Any] = {"samples": len(samples), "models": {}}
+    summary: dict[str, Any] = {"samples": len(samples), "device": device, "models": {}}
+    backend, reason = audiocpp_runtime.backend_for(data_dir, device)
+    summary["backend"] = backend
     for model in models:
         rows: list[dict[str, Any]] = []
         per_model: dict[str, Any] = {"samples": rows}
-        host = audiocpp_runtime.acquire_host(data_dir, "cpu")
+        host = audiocpp_runtime.acquire_host(
+            data_dir, backend, requested=device, reason=reason
+        )
         try:
             for sample in samples:
                 audio = Path(str(sample["audio"]))
@@ -121,6 +128,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--models", default=",".join(DEFAULT_MODELS))
     parser.add_argument("--language", default="zh")
+    parser.add_argument(
+        "--device", default="cpu", choices=("cpu", "gpu", "auto"), help="audio.cpp 后端意图"
+    )
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
 
@@ -129,7 +139,11 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(samples, list) or not samples:
         raise SystemExit("清单缺少 samples")
     result = evaluate(
-        samples, _parse_models(args.models), args.data_dir, language=args.language
+        samples,
+        _parse_models(args.models),
+        args.data_dir,
+        language=args.language,
+        device=args.device,
     )
     payload = json.dumps(result, ensure_ascii=False, indent=2)
     if args.out is not None:
