@@ -756,6 +756,10 @@
           "variant": {
             "type": "string"
           },
+          "recommended_variant": {
+            "type": "string",
+            "description": "当前显卡最合适的变体；应用未探测到显卡时为空串"
+          },
           "files": {
             "type": "array",
             "items": {
@@ -812,6 +816,10 @@
           },
           "variant": {
             "type": "string"
+          },
+          "recommended_variant": {
+            "type": "string",
+            "description": "当前显卡最合适的变体；应用未探测到显卡时为空串"
           },
           "files": {
             "type": "array",

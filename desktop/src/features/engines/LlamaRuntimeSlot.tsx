@@ -31,14 +31,42 @@ function variantLabel(variant: string): string {
 
 export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: boolean }): ReactElement | null {
   const state = useLlamaRuntime();
-  if (state.installed === true) {
-    return showInstalled ? (
+  if (state.jobId !== '') {
+    return (
       <div style={SLOT_BOX}>
-        <span style={{ color: tokens.colorSuccess }}>
-          {`视觉推理运行时已安装（llama.cpp · ${variantLabel(state.variant)}）`}
+        <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: layout.stack.tight }}>
+          <span style={{ color: tokens.textSecondary }}>{state.stage || '准备中…'}</span>
+          <Progress percent={Math.round(state.progress)} size="small" showInfo={false} />
         </span>
       </div>
-    ) : null;
+    );
+  }
+  if (state.installed === true) {
+    const canUpgrade =
+      state.variant === 'cpu' && state.recommendedVariant !== '' && state.recommendedVariant !== 'cpu';
+    if (!showInstalled && !canUpgrade) return null;
+    return (
+      <div style={SLOT_BOX}>
+        <span style={{ color: canUpgrade ? tokens.colorWarning : tokens.colorSuccess, flex: 1 }}>
+          {canUpgrade
+            ? `视觉推理运行时已安装（llama.cpp · 内置 CPU 基础版），可升级到 ${variantLabel(state.recommendedVariant)} 加速`
+            : `视觉推理运行时已安装（llama.cpp · ${variantLabel(state.variant)}）`}
+          {state.problem !== '' ? `；${state.problem}` : ''}
+        </span>
+        {canUpgrade && (
+          <Button
+            size="small"
+            type="primary"
+            icon={<DownloadOutlined />}
+            loading={state.busy}
+            disabled={state.importing}
+            onClick={state.install}
+          >
+            {`升级到 ${variantLabel(state.recommendedVariant)}`}
+          </Button>
+        )}
+      </div>
+    );
   }
   if (state.installed === null) {
     if (state.problem === '') return null;
@@ -50,16 +78,6 @@ export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: bo
         <Button size="small" style={{ marginLeft: 'auto' }} onClick={state.retryProbe}>
           重试探测
         </Button>
-      </div>
-    );
-  }
-  if (state.jobId !== '') {
-    return (
-      <div style={SLOT_BOX}>
-        <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: layout.stack.tight }}>
-          <span style={{ color: tokens.textSecondary }}>{state.stage || '准备中…'}</span>
-          <Progress percent={Math.round(state.progress)} size="small" showInfo={false} />
-        </span>
       </div>
     );
   }

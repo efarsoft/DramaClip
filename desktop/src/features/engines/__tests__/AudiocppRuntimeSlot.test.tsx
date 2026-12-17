@@ -88,4 +88,16 @@ describe('AudiocppRuntimeSlot', () => {
     });
     expect(screen.queryByRole('button', { name: /下载运行时/ })).toBeNull();
   });
+
+  it('内置 CPU 基础版在显卡机器上显示升级入口', async () => {
+    vi.mocked(audiocppRuntimeApi.status).mockResolvedValue({
+      installed: true, exe: 'D:/data/tools/audio.cpp/audiocpp_server.exe',
+      tag: 'v-test', variant: 'cpu', files: [], recommended_variant: 'cuda133',
+    });
+    render(<AudiocppRuntimeSlot showInstalled />);
+    const button = await screen.findByRole('button', { name: /升级到 CUDA 13.3/ });
+    expect(screen.getByText(/内置 CPU 基础版/)).toBeTruthy();
+    fireEvent.click(button);
+    expect(audiocppRuntimeApi.install).toHaveBeenCalledTimes(1);
+  });
 });

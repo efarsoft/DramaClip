@@ -303,12 +303,37 @@ class _Bootstrap:
     retired_state: dict[str, int]
 
 
+def _seed_bundled_runtimes(data_dir: Path) -> list[str]:
+    """把安装包随带的 CPU 基础版运行时落到数据目录；已装变体保持不动。
+
+    仅打包版（PyInstaller ``sys.frozen``）执行：源码/测试进程不消费
+    ``resources/runtimes``，避免临时数据目录被安装包归档污染或拖慢测试。
+    """
+    if not getattr(sys, "frozen", False):
+        return []
+    from dramaclip.infra.model_manager import runtime_manifest
+
+    seeded: list[str] = []
+    for component in runtime_manifest.COMPONENTS:
+        try:
+            result = runtime_manifest.ensure_bundled(data_dir, component)
+        except Exception as exc:  # noqa: BLE001 - 内置包损坏不阻塞启动，可在界面重装
+            print(f"[startup] 内置 {component} CPU 基础版落盘失败：{exc}")
+            continue
+        if result is not None:
+            seeded.append(f"{component}/{result['variant']}")
+    return seeded
+
+
 def _bootstrap_runtime(data_dir: Path, conn: sqlite3.Connection) -> _Bootstrap:
     """启动恢复与运行时装配；顺序与日志保持原 run() 语义。"""
     # 上次会话的视觉轨子进程若还活着，先收走再干活：孤儿会一直占着显存。
     reaped = process_guard.reap_orphans(llama_device.server_exe(data_dir))
     if reaped:
         print(f"[startup] 清扫上次会话残留的视觉轨进程：{reaped} 个")
+    seeded = _seed_bundled_runtimes(data_dir)
+    if seeded:
+        print(f"[startup] 已落盘安装包内置 CPU 运行时：{'、'.join(seeded)}")
     settings = config.load(conn)
     # 启用中云端配置重镜像到 settings，避免引擎中心与出片读取两本账。
     from dramaclip.api.engine_configs import remirror_enabled

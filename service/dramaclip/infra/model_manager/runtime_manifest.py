@@ -26,6 +26,8 @@ SCHEMA_VERSION = 1
 COMPONENT_AUDIO = "audio.cpp"
 COMPONENT_LLAMA = "llama.cpp"
 COMPONENTS: tuple[str, ...] = (COMPONENT_AUDIO, COMPONENT_LLAMA)
+#: 随安装包分发的基础变体；GPU 变体仍按显卡下载或离线导入。
+BUNDLED_VARIANT = "cpu"
 
 _CHUNK = 1 << 20
 
@@ -302,6 +304,46 @@ def _marker_name(component: str) -> str:
     return "audio.cpp.asset.json" if component == COMPONENT_AUDIO else "llama.cpp.asset.json"
 
 
+def bundled_source(resources_dir: Path, component: str) -> Path:
+    """安装包内置 CPU 基础版归档目录（resources/runtimes/<component>/）。"""
+    _module(component)
+    return Path(resources_dir) / "runtimes" / component
+
+
+def ensure_bundled(
+    data_dir: Path,
+    component: str,
+    *,
+    resources_dir: Path | None = None,
+) -> dict[str, Any] | None:
+    """首次启动时把安装包内置的 CPU 基础版解到工具目录。
+
+    已装任何变体（含用户下载的 GPU 版）不覆盖；资源目录没有内置包（开发环境未运行
+    打包准备脚本）时跳过。返回与离线导入一致的结果，未落盘返回 None。
+    """
+    module = _module(component)
+    expected_tag = manifest_for(component, BUNDLED_VARIANT)["version"]
+    if module.installed(data_dir):
+        state = module.marker_state(data_dir)
+        # 保留用户已装的 GPU/手动变体；只有旧版本内置 CPU 基础版随应用升级更新。
+        if state.get("variant") != BUNDLED_VARIANT or state.get("tag") == expected_tag:
+            return None
+    if resources_dir is None:
+        from dramaclip.infra import paths
+
+        resources_dir = paths.resolve_resources_dir()
+    source = bundled_source(resources_dir, component)
+    if not (source / "manifest.json").is_file():
+        return None
+    return install_local(
+        data_dir,
+        component=component,
+        variant=BUNDLED_VARIANT,
+        source=source,
+        variant_reason="使用安装包内置的 CPU 基础版",
+    )
+
+
 def _required_exes(component: str) -> tuple[str, ...]:
     if component == COMPONENT_AUDIO:
         return ("audiocpp_server.exe", "audiocpp_cli.exe")
@@ -315,6 +357,7 @@ def install_local(
     variant: str,
     source: Path,
     on_progress: Any | None = None,
+    variant_reason: str = "从本地离线包导入",
 ) -> dict[str, Any]:
     """从本地离线包导入运行时：先整包校验，再解压到暂存目录，成功后原子替换。"""
     expected = manifest_for(component, variant)
@@ -366,5 +409,5 @@ def install_local(
         "dir": str(dest),
         "variant": variant,
         "tag": expected["version"],
-        "variant_reason": "从本地离线包导入",
+        "variant_reason": variant_reason,
     }

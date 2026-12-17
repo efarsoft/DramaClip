@@ -10,6 +10,8 @@ export interface LlamaRuntimeState {
   readonly installed: boolean | null;
   /** 已安装时的变体；未安装或手动放置为空串。 */
   readonly variant: string;
+  /** 本机显卡对应的推荐变体；空串表示探测不到。 */
+  readonly recommendedVariant: string;
   readonly jobId: string;
   readonly progress: number;
   readonly stage: string;
@@ -26,6 +28,7 @@ export function useLlamaRuntime(): LlamaRuntimeState {
   const serviceState = useUiStore((state) => state.serviceState);
   const [installed, setInstalled] = useState<boolean | null>(null);
   const [variant, setVariant] = useState('');
+  const [recommendedVariant, setRecommendedVariant] = useState('');
   const [jobId, setJobId] = useState('');
   const [progress, setProgress] = useState(0);
   const [stage, setStage] = useState('');
@@ -37,6 +40,7 @@ export function useLlamaRuntime(): LlamaRuntimeState {
     const state = await llamaRuntimeApi.status();
     setInstalled(state.installed);
     setVariant(state.variant);
+    setRecommendedVariant(state.recommended_variant ?? '');
     setProblem('');
   }, []);
 
@@ -123,7 +127,7 @@ export function useLlamaRuntime(): LlamaRuntimeState {
   };
 
   return {
-    installed, variant, jobId, progress, stage, busy, importing, problem,
+    installed, variant, recommendedVariant, jobId, progress, stage, busy, importing, problem,
     install, importLocal, retryProbe,
   };
 }

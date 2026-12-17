@@ -242,3 +242,42 @@ def test_package_refuses_mismatch_without_writing(
     with pytest.raises(ValueError, match="字节数不匹配"):
         script.package(source, output, manifests=[manifest])
     assert not output.exists()
+
+def test_ensure_bundled_installs_cpu_base_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.infra.model_manager import audio_assets
+
+    manifest, source = _import_fixture(tmp_path)
+    monkeypatch.setattr(rm, "manifest_for", lambda _component, _variant: manifest)
+    resource_root = tmp_path / "resources"
+    bundled = rm.bundled_source(resource_root, "audio.cpp")
+    bundled.parent.mkdir(parents=True)
+    source.rename(bundled)
+
+    data_dir = tmp_path / "data"
+    result = rm.ensure_bundled(data_dir, "audio.cpp", resources_dir=resource_root)
+
+    assert result is not None and result["variant"] == rm.BUNDLED_VARIANT
+    assert "内置" in result["variant_reason"]
+    assert audio_assets.installed(data_dir)
+    assert rm.ensure_bundled(data_dir, "audio.cpp", resources_dir=resource_root) is None
+
+
+def test_ensure_bundled_does_not_overwrite_installed_variant(tmp_path: Path) -> None:
+    from dramaclip.infra.model_manager import audio_assets
+
+    data_dir = tmp_path / "data"
+    tool = audio_assets.tool_dir(data_dir)
+    tool.mkdir(parents=True)
+    (tool / "audiocpp_server.exe").write_bytes(b"MZ")
+    (tool / "audiocpp_cli.exe").write_bytes(b"MZ")
+    (tool / "audio.cpp.asset.json").write_text(
+        json.dumps({"tag": "v-test", "variant": "cuda124", "files": []}), encoding="utf-8"
+    )
+    resources = tmp_path / "resources"
+    (resources / "runtimes" / "audio.cpp").mkdir(parents=True)
+    (resources / "runtimes" / "audio.cpp" / "manifest.json").write_text("{}", encoding="utf-8")
+
+    assert rm.ensure_bundled(data_dir, "audio.cpp", resources_dir=resources) is None
+    assert audio_assets.marker_state(data_dir)["variant"] == "cuda124"

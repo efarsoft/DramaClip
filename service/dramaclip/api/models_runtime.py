@@ -13,6 +13,30 @@ from dramaclip.api.model_errors import _ERR_IMPORT_PARAM, _ERR_MODEL_STATE
 from dramaclip.transport.rpc import RpcDomainError
 
 
+def _recommended_variant(component: str) -> str:
+    """按已缓存显卡快照给出本机最合适的运行时变体；未就绪或探测失败返回空串。
+
+    status 查询走非阻塞缓存，不能为了推荐变体再跑一次最长 20 秒的同步探测。
+    """
+    from dramaclip.infra import gpu
+    from dramaclip.infra.model_manager import runtime_manifest
+
+    try:
+        snapshot = gpu.snapshot()
+        if not snapshot.get("ready"):
+            return ""
+        raw = snapshot.get("adapters") or []
+        adapters = [a for a in raw if isinstance(a, dict)] if isinstance(raw, list) else []
+        module = runtime_manifest._module(component)  # noqa: SLF001 - 与安装共用同一张变体表
+        return module.variant_for(
+            adapters,
+            str(snapshot.get("max_cuda_version") or ""),
+            str(snapshot.get("compute_cap") or ""),
+        )
+    except Exception:  # noqa: BLE001 - 状态查询不能因显卡探测失败而整体报错
+        return ""
+
+
 def llama_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
     """视觉推理运行时（llama.cpp）安装状态。"""
     from dramaclip.infra.model_manager import llama_assets
@@ -20,15 +44,20 @@ def llama_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]
     return {
         "installed": llama_assets.installed(context.data_dir),
         "exe": str(llama_assets.server_exe(context.data_dir)),
+        "recommended_variant": _recommended_variant("llama.cpp"),
         **llama_assets.marker_state(context.data_dir),
     }
 
 
 def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """一键下载 llama.cpp 视觉推理运行时。"""
-    from dramaclip.infra.model_manager import llama_assets
+    """一键下载 llama.cpp 视觉推理运行时（可从内置 CPU 基础版升级到显卡变体）。"""
+    from dramaclip.infra.model_manager import llama_assets, runtime_manifest
 
-    if llama_assets.installed(context.data_dir):
+    state = llama_assets.marker_state(context.data_dir)
+    desired = runtime_manifest.variant_for_machine("llama.cpp")
+    installed = llama_assets.installed(context.data_dir)
+    upgrade_from_bundled = state.get("variant") == runtime_manifest.BUNDLED_VARIANT and desired != runtime_manifest.BUNDLED_VARIANT
+    if installed and not upgrade_from_bundled:
         raise RpcDomainError(_ERR_MODEL_STATE, "llama.cpp 运行时已就绪")
     active = first_active_job(context, "llama_runtime")
     if active is not None:
@@ -65,15 +94,20 @@ def audiocpp_status(context: AppContext, _params: dict[str, Any]) -> dict[str, A
     return {
         "installed": audio_assets.installed(context.data_dir),
         "exe": str(audio_assets.server_exe(context.data_dir)),
+        "recommended_variant": _recommended_variant("audio.cpp"),
         **audio_assets.marker_state(context.data_dir),
     }
 
 
 def audiocpp_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """一键下载 audio.cpp 语音推理运行时（按显卡选变体，作业模式有进度可取消）。"""
-    from dramaclip.infra.model_manager import audio_assets
+    """一键下载 audio.cpp 语音推理运行时（按显卡选变体，可从内置 CPU 基础版升级）。"""
+    from dramaclip.infra.model_manager import audio_assets, runtime_manifest
 
-    if audio_assets.installed(context.data_dir):
+    state = audio_assets.marker_state(context.data_dir)
+    desired = runtime_manifest.variant_for_machine("audio.cpp")
+    installed = audio_assets.installed(context.data_dir)
+    upgrade_from_bundled = state.get("variant") == runtime_manifest.BUNDLED_VARIANT and desired != runtime_manifest.BUNDLED_VARIANT
+    if installed and not upgrade_from_bundled:
         raise RpcDomainError(_ERR_MODEL_STATE, "audio.cpp 运行时已就绪")
     active = first_active_job(context, "audiocpp_runtime")
     if active is not None:

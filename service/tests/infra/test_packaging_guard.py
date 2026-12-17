@@ -50,6 +50,8 @@ def test_legacy_python_voice_runtime_is_gone_from_packaging(repo_root: Path) -> 
     assert "prepare-runtime-base.py" not in package
     config = (repo_root / "desktop" / "electron-builder.yml").read_text(encoding="utf-8")
     assert "runtime-base" not in config
+    assert "app-resources/runtimes" in config
+    assert "prepare-bundled-runtimes.py" in package
 
 
 def test_existing_data_collections_intact(repo_root: Path) -> None:

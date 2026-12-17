@@ -53,6 +53,7 @@ tmp_w2_media/
 # ── sidecar 与基础运行环境构建产物（随安装包分发，不入库）──
 resources/dramaclip-service/
 resources/runtime-base/
+resources/runtimes/
 build/
 desktop/release/
 desktop/release2/

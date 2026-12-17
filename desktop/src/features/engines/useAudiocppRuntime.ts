@@ -9,6 +9,7 @@ export interface AudiocppRuntimeState {
   /** null 表示探测中或探测失败。 */
   readonly installed: boolean | null;
   readonly variant: string;
+  readonly recommendedVariant: string;
   readonly jobId: string;
   readonly progress: number;
   readonly stage: string;
@@ -25,6 +26,7 @@ export function useAudiocppRuntime(): AudiocppRuntimeState {
   const serviceState = useUiStore((state) => state.serviceState);
   const [installed, setInstalled] = useState<boolean | null>(null);
   const [variant, setVariant] = useState('');
+  const [recommendedVariant, setRecommendedVariant] = useState('');
   const [jobId, setJobId] = useState('');
   const [progress, setProgress] = useState(0);
   const [stage, setStage] = useState('');
@@ -36,6 +38,7 @@ export function useAudiocppRuntime(): AudiocppRuntimeState {
     const state = await audiocppRuntimeApi.status();
     setInstalled(state.installed);
     setVariant(state.variant);
+    setRecommendedVariant(state.recommended_variant ?? '');
     setProblem('');
   }, []);
 
@@ -122,7 +125,7 @@ export function useAudiocppRuntime(): AudiocppRuntimeState {
   };
 
   return {
-    installed, variant, jobId, progress, stage, busy, importing, problem,
+    installed, variant, recommendedVariant, jobId, progress, stage, busy, importing, problem,
     install, importLocal, retryProbe,
   };
 }

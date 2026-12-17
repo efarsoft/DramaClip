@@ -336,7 +336,7 @@ npm run dev
 
 首次启动按主区**首启三步**清单走（装 ASR 模型 → 配文案 LLM → 新增项目），每步带完成状态与直达入口，右栏「环境就绪度」同步显示全局状态：
 
-1. **装一个 ASR 模型**：一键装齐 audio.cpp 语音运行时 + MOSS Transcribe Diarize 模型（约 1.7GB），装完才能分析
+1. **装一个 ASR 模型**：首次使用一键下载 MOSS Transcribe Diarize 模型（约 1.7GB；audio.cpp 的 CPU 基础版已随安装包内置，有显卡可再升级 GPU 变体），装完才能分析
 2. **配文案 LLM**：填一个 OpenAI 兼容端点（跳过也能先用纯原片剪辑）
 3. **新增项目**：选素材所在文件夹，文件夹名就是剧名
 
@@ -360,7 +360,7 @@ npm run dist                      # electron-builder → NSIS 安装包 + zip（
 
 ### 本地运行时打包
 
-安装包只内置本地 sidecar 与 FFmpeg / 字体 / 预设等静态资源；旧 Python 智能运行环境（runtime-base）已退役。audio.cpp 与 llama.cpp 两个本地运行时由应用内「引擎中心 → 运行环境」按显卡下载或从离线包导入；本地 GGUF 模型同样按需下载（ModelScope 优先、HF 镜像兜底）或本地导入，不随安装包分发。
+旧 Python 智能运行环境（runtime-base）已退役。安装包内置本地 sidecar、FFmpeg / 字体 / 预设等静态资源，以及 audio.cpp 与 llama.cpp 的 CPU 基础版归档（`resources/runtimes/`，打包前由 `npm run dist:runtimes` 校验下载）；首次启动自动解到数据目录，离线也能跑通本地语音与视觉。GPU 变体（CUDA / Vulkan）仍由「引擎中心 → 运行环境」按显卡下载或从离线包导入，检测到显卡时可从内置 CPU 版一键升级；本地 GGUF 模型同样按需下载（ModelScope 优先、HF 镜像兜底）或本地导入，不随安装包分发。
 
 ### 运行测试
 

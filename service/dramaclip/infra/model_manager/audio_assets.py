@@ -9,7 +9,10 @@ model_specs/ 等目录结构，去掉压缩包自带的唯一顶层目录。
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 import threading
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -267,51 +270,75 @@ def install(
         vendor = ""
     assets = assets_for(variant)
     dest = tool_dir(data_dir)
-    dest.mkdir(parents=True, exist_ok=True)
-
-    archives: list[Path] = []
-    for name, size, sha in assets:
-        if cancel.is_set():
-            raise RuntimeError("已取消")
-        expected_sha = require_sha256(sha, label=name)
-        archive = dest / name
-        last: Exception | None = None
-        for url in _sources_for(name):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{dest.name}.install-", dir=str(dest.parent)))
+    backup: Path | None = None
+    try:
+        archives: list[Path] = []
+        for name, size, sha in assets:
             if cancel.is_set():
                 raise RuntimeError("已取消")
-            try:
-                download_file(url, archive, size, expected_sha256=expected_sha, cancel=cancel)
-                last = None
-                break
-            except Exception as exc:  # noqa: BLE001
-                last = exc
-        if last is not None:
+            expected_sha = require_sha256(sha, label=name)
+            archive = staging / name
+            last: Exception | None = None
+            for url in _sources_for(name):
+                if cancel.is_set():
+                    raise RuntimeError("已取消")
+                try:
+                    download_file(
+                        url, archive, size, expected_sha256=expected_sha, cancel=cancel
+                    )
+                    last = None
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    last = exc
+            if last is not None:
+                archive.unlink(missing_ok=True)
+                for done_archive in archives:
+                    done_archive.unlink(missing_ok=True)
+                raise RuntimeError(f"{name} 全部源下载失败: {last}") from last
+            archives.append(archive)
+            if on_progress is not None:
+                on_progress(min(80.0, len(archives) / len(assets) * 80), f"下载 {name}")
+
+        landed: list[str] = []
+        for index, archive in enumerate(archives):
+            if cancel.is_set():
+                raise RuntimeError("已取消")
+            with zipfile.ZipFile(archive) as zf:
+                for member in zf.infolist():
+                    if not member.is_dir():
+                        _member_parts(member.filename)
+            landed.extend(_extract_zip_tree(archive, staging))
             archive.unlink(missing_ok=True)
-            for done_archive in archives:
-                done_archive.unlink(missing_ok=True)
-            raise RuntimeError(f"{name} 全部源下载失败: {last}") from last
-        archives.append(archive)
-        if on_progress is not None:
-            on_progress(min(80.0, len(archives) / len(assets) * 80), f"下载 {name}")
+            if on_progress is not None:
+                on_progress(
+                    min(99.0, 80 + (index + 1) / len(archives) * 19),
+                    f"解压 {archive.name}",
+                )
 
-    landed: list[str] = []
-    for index, archive in enumerate(archives):
-        if cancel.is_set():
-            raise RuntimeError("已取消")
-        with zipfile.ZipFile(archive) as zf:
-            for member in zf.infolist():
-                if not member.is_dir():
-                    _member_parts(member.filename)
-        landed.extend(_extract_zip_tree(archive, dest))
-        archive.unlink(missing_ok=True)
-        if on_progress is not None:
-            on_progress(min(99.0, 80 + (index + 1) / len(archives) * 19), f"解压 {archive.name}")
+        if not (
+            (staging / "audiocpp_server.exe").is_file()
+            and (staging / "audiocpp_cli.exe").is_file()
+        ):
+            raise RuntimeError("解压后未找到 audiocpp_server.exe / audiocpp_cli.exe，请更新资产登记")
 
-    if not installed(data_dir):
-        raise RuntimeError("解压后未找到 audiocpp_server.exe / audiocpp_cli.exe，请更新资产登记")
-
-    marker = {"tag": AUDIOCPP_TAG, "variant": variant, "files": sorted(set(landed))}
-    (dest / _MARKER).write_text(json.dumps(marker, ensure_ascii=False, indent=1), encoding="utf-8")
+        marker = {"tag": AUDIOCPP_TAG, "variant": variant, "files": sorted(set(landed))}
+        (staging / _MARKER).write_text(
+            json.dumps(marker, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        if dest.exists():
+            backup = dest.parent / f".{dest.name}.backup-{uuid.uuid4().hex}"
+            dest.rename(backup)
+        staging.rename(dest)
+        if backup is not None:
+            shutil.rmtree(backup, ignore_errors=True)
+            backup = None
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        if backup is not None and backup.exists() and not dest.exists():
+            backup.rename(dest)
+        raise
     if on_progress is not None:
         on_progress(100.0, "完成")
     return {

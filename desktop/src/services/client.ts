@@ -447,6 +447,7 @@ export const audiocppRuntimeApi = {
     tag: string;
     variant: string;
     files: string[];
+    recommended_variant?: string;
   }> => rpc('models.audiocpp_status', {}),
   install: (): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('models.audiocpp_install', {}),
@@ -462,6 +463,7 @@ export const llamaRuntimeApi = {
     tag: string;
     variant: string;
     files: string[];
+    recommended_variant?: string;
   }> => rpc('models.llama_status', {}),
   install: (): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('models.llama_install', {}),

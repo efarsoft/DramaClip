@@ -316,3 +316,80 @@ def test_rpc_audiocpp_install_rejects_when_already_installed(
 
     response = router.dispatch(RpcRequest(id="t", method="models.audiocpp_install", params={}))
     assert response.error is not None and "已就绪" in response.error.message
+
+
+def test_rpc_audiocpp_install_allows_upgrade_from_bundled_cpu(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = _rpc_context(memory_db, tmp_path)
+    router = Router()
+    models_api.register(router, context)
+    root = tmp_path / "tools" / "audio.cpp"
+    root.mkdir(parents=True)
+    (root / "audiocpp_server.exe").write_bytes(b"MZ")
+    (root / "audiocpp_cli.exe").write_bytes(b"MZ")
+    (root / "audio.cpp.asset.json").write_text(
+        json.dumps({"tag": audio_assets.AUDIOCPP_TAG, "variant": "cpu", "files": []}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        gpu, "snapshot_sync",
+        lambda: {
+            "ready": True, "vendor": "nvidia", "adapters": [{"vendor": "nvidia"}],
+            "max_cuda_version": "13.3", "compute_cap": "8.9",
+        },
+    )
+    monkeypatch.setattr(
+        gpu, "snapshot",
+        lambda force=False: {
+            "ready": True, "vendor": "nvidia", "adapters": [{"vendor": "nvidia"}],
+            "max_cuda_version": "13.3", "compute_cap": "8.9",
+        },
+    )
+    monkeypatch.setattr(
+        audio_assets, "install",
+        lambda data_dir, cancel, on_progress, variant=None: {
+            "dir": str(data_dir), "variant": "cuda133", "tag": audio_assets.AUDIOCPP_TAG,
+        },
+    )
+
+    response = router.dispatch(RpcRequest(id="t", method="models.audiocpp_install", params={}))
+    assert response.error is None, response.error
+    status = router.dispatch(RpcRequest(id="t2", method="models.audiocpp_status", params={}))
+    assert status.result["recommended_variant"] == "cuda133"
+
+
+def test_install_upgrade_failure_keeps_existing_bundled_cpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_gpu: None
+) -> None:
+    root = tmp_path / "tools" / "audio.cpp"
+    root.mkdir(parents=True)
+    (root / "audiocpp_server.exe").write_bytes(b"MZ old server")
+    (root / "audiocpp_cli.exe").write_bytes(b"MZ old cli")
+    (root / "audio.cpp.asset.json").write_text(
+        json.dumps({"tag": audio_assets.AUDIOCPP_TAG, "variant": "cpu", "files": []}),
+        encoding="utf-8",
+    )
+    main = _zip_bytes()
+    monkeypatch.setitem(
+        audio_assets._VARIANTS,
+        "cuda124",
+        (
+            ("audio-cuda124.zip", len(main), hashlib.sha256(main).hexdigest()),
+            ("audio-cudart124.zip", 1, hashlib.sha256(b"x").hexdigest()),
+        ),
+    )
+
+    def fake_download(url: str, dest: Path, size: int, **_: Any) -> None:
+        if dest.name == "audio-cuda124.zip":
+            dest.write_bytes(main)
+            return
+        raise OSError("断线")
+
+    monkeypatch.setattr(audio_assets, "download_file", fake_download)
+    with pytest.raises(RuntimeError, match="audio-cudart124"):
+        audio_assets.install(tmp_path, cancel=threading.Event(), variant="cuda124")
+
+    assert audio_assets.installed(tmp_path)
+    assert audio_assets.marker_state(tmp_path)["variant"] == "cpu"
+    assert (root / "audiocpp_server.exe").read_bytes() == b"MZ old server"
