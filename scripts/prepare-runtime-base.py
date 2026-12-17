@@ -22,7 +22,7 @@ OUT = REPO_ROOT / "resources" / "runtime-base"
 LICENSES = REPO_ROOT / "scripts" / "runtime-base-licenses"
 sys.path.insert(0, str(SERVICE_DIR))
 
-from dramaclip.infra.model_manager import music_runtime, tts_runtime, uv_sources
+from dramaclip.infra.model_manager import tts_runtime, uv_sources
 
 _PYTHON_VERSION = "3.11.13"
 _UV_VERSION = "0.8.4"
@@ -115,7 +115,6 @@ def prepare(force: bool = False) -> None:
     _ensure_python(uv, force)
     archives = (
         ("indextts-src.zip", tts_runtime._INDEXTTS_SOURCES, tts_runtime._INDEXTTS_ZIP_SIZE, tts_runtime._INDEXTTS_ZIP_SHA256),
-        ("acestep-src.zip", music_runtime._ACESTEP_SOURCES, music_runtime._ACESTEP_ZIP_SIZE, music_runtime._ACESTEP_ZIP_SHA256),
     )
     for args in archives:
         _ensure_archive(*args)

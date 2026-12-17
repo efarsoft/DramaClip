@@ -94,7 +94,6 @@ WRITE_OR_HEAVY = frozenset(
         "models.install_runtime",
         "models.install_local_runtime",
         "models.install_indextts",
-        "models.install_music_runtime",
         "models.llama_install",
         # 语音运行时安装：归档下载与解压落位（作业体在线程里跑，入口仍算写操作）。
         "models.audiocpp_install",

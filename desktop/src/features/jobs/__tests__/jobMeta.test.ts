@@ -45,7 +45,6 @@ describe('类型词与路由', () => {
     'export_selfcheck',
     'narration',
     'narration_presynth',
-    'music_runtime',
     'bgm_generate',
     'model_download',
     'model_import',

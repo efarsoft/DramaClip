@@ -1,4 +1,4 @@
-"""模型运行时资产的安装/状态接口：CUDA、llama.cpp、Nano、本地智能与配乐环境。"""
+"""模型运行时资产的安装/状态接口：CUDA、llama.cpp、audio.cpp 与旧本地语音环境。"""
 
 from __future__ import annotations
 
@@ -236,39 +236,6 @@ def install_indextts(context: AppContext, _params: dict[str, Any]) -> dict[str, 
     前端逐步切到 install_local_runtime。
     """
     return _install_local_runtime(context, ready_label="IndexTTS 运行环境已就绪")
-
-
-def install_music_runtime(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """引导配乐生成运行环境（music-venv）安装：独立 venv（上游 torch 2.7.1 pin
-    与双栈 2.8.0 冲突，隔离是唯一稳妥解），流程 uv → venv → torch → acestep
-    源码包 → 自检。状态查询走 bgm.runtime_status（零探针文件判据）。"""
-    from dramaclip.infra.model_manager import music_runtime
-
-    if music_runtime.installed(context.data_dir):
-        raise RpcDomainError(_ERR_MODEL_STATE, "配乐运行环境已就绪")
-    active = first_active_job(context, "music_runtime")
-    if active is not None:
-        raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
-
-    def _install(job_id: str, cancel_event: threading.Event) -> str:
-        music_runtime.install(
-            context.data_dir,
-            cancel=cancel_event,
-            on_progress=lambda percent, stage: context.job_store.set_progress(
-                job_id, float(percent), stage
-            ),
-        )
-        return "配乐运行环境安装完成"
-
-    job_id = launch_threaded_job(
-        context,
-        job_type="music_runtime",
-        ref_id="music-runtime",
-        thread_prefix="music-runtime",
-        work=_install,
-        failure_message=_failure_with_origin,
-    )
-    return {"job_id": job_id}
 
 
 def _failure_with_origin(exc: Exception) -> str:

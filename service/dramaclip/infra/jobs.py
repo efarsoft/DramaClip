@@ -35,9 +35,9 @@ STATUS_RUNNING = "running"
 #: 可续传下载：全程走 fetch.download_file，``.incomplete`` 半成品按目标路径确定性
 #: 命名、跨任务保留（模型下载 / cuda 运行时 / llama 运行时三个安装器同一条链）。
 _RESUMABLE_DOWNLOAD_TYPES = ("model_download", "cuda_runtime", "llama_runtime")
-#: uv 安装的运行环境（tts_runtime / music_runtime）：已装好的步骤与包都留在盘上和
-#: venv 里，重试接着装；但下到一半的包 uv 不续传——所以不许说「断点续传」。
-_RESUMABLE_INSTALL_TYPES = ("indextts_runtime", "music_runtime")
+#: uv 安装的运行环境（tts_runtime）：已装好的步骤与包都留在盘上和 venv 里，
+#: 重试接着装；但下到一半的包 uv 不续传——所以不许说「断点续传」。
+_RESUMABLE_INSTALL_TYPES = ("indextts_runtime",)
 _INTERRUPTION_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
     (_RESUMABLE_DOWNLOAD_TYPES, "服务中断（下载断点已保留，重试将从断点续传）"),
     (_RESUMABLE_INSTALL_TYPES, "服务中断（运行环境没装完，已装好的部分保留，重试会接着装）"),

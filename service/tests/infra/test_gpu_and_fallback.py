@@ -446,7 +446,7 @@ def test_torch_variant_marker_roundtrip(tmp_path: Path) -> None:
 def test_torch_variant_trusts_the_installed_wheel_over_the_marker(tmp_path: Path) -> None:
     """盘上的轮子说了算：标记停在上一轮的值上时（torch 换了轮子、后续步骤失败/取消），
     以轮子自报的版本标签为准——真机 2026-11-12 标记 cuda、实装 +cpu。"""
-    from dramaclip.infra.model_manager import music_runtime, tts_runtime
+    from dramaclip.infra.model_manager import tts_runtime
 
     data = tmp_path / "data"
     marker = tts_runtime._variant_marker(data)
@@ -464,13 +464,6 @@ def test_torch_variant_trusts_the_installed_wheel_over_the_marker(tmp_path: Path
     assert wheel("+xpu") == "xpu"
     # 轮子不带本地标签（读得到但认不出）→ 落回标记
     assert wheel("") == "cuda"
-
-    # 配乐运行时同口径
-    music_py = music_runtime.venv_dir(data) / "Lib" / "site-packages" / "torch" / "version.py"
-    music_py.parent.mkdir(parents=True)
-    music_py.write_text("__version__ = '2.8.0+cpu'\n", encoding="utf-8")
-    music_runtime._variant_marker(data).write_text("cuda", encoding="utf-8")
-    assert music_runtime.torch_variant(data) == "cpu"
 
 
 def _nvidia_adapters(monkeypatch) -> None:

@@ -27,7 +27,6 @@ from dramaclip.api.models_runtime import (
     indextts_status,
     install_indextts,
     install_local_runtime,
-    install_music_runtime,
     install_runtime,
     llama_install,
     llama_status,
@@ -93,9 +92,6 @@ def register(router: Router, context: AppContext) -> None:
     )
     router.register(
         "models.install_local_runtime", lambda params: install_local_runtime(context, params)
-    )
-    router.register(
-        "models.install_music_runtime", lambda params: install_music_runtime(context, params)
     )
     router.register("models.delete", lambda params: delete(context, params))
 

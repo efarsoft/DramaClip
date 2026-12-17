@@ -150,7 +150,6 @@ def test_critical_write_methods_have_result_models() -> None:
         "models.download",
         "models.install_runtime",
         "models.install_local_runtime",
-        "models.install_music_runtime",
         "models.llama_install",
         "models.audiocpp_install",
         "project.delete",

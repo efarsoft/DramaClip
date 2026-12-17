@@ -80,7 +80,7 @@ def test_build_refuses_without_runtime_base(
     root = tmp_path / "resources" / "runtime-base"
     for name in (
         "uv.exe", "uv-LICENSE-MIT", "uv-LICENSE-APACHE", "manifest.json",
-        "archives/indextts-src.zip", "archives/acestep-src.zip",
+        "archives/indextts-src.zip",
         "python/cpython-3.11/python.exe",
     ):
         path = root / name
@@ -101,18 +101,16 @@ def test_existing_data_collections_intact(repo_root: Path) -> None:
 def test_every_workers_directory_ships_at_its_source_relative_path(repo_root: Path) -> None:
     """按路径执行的 worker 不走 import：workers/ 目录必须整目录随包，落位与 __file__ 吻合。
 
-    此前只写死 tts/workers，配乐 worker（music/workers）就这么漏掉。守卫不点名哪个
-    目录——源码树里每有一个 workers/ 目录，参数表里就得有它对应的一条。
+    守卫不点名哪个目录——源码树里每有一个 workers/ 目录，参数表里就得有它对应的一条。
     """
     build = _build(repo_root)
     service = repo_root / "service"
     shipped = _data_sources(build._pyinstaller_args(cuda=False))
     workers_dirs = sorted(path.parent for path in (service / "dramaclip").rglob("workers/*.py"))
-    assert len(workers_dirs) >= 2, "源码树里应当不止一处 workers 目录（tts 与 music）"
+    assert len(workers_dirs) >= 1, "源码树里应当至少有一处 workers 目录"
     for folder in workers_dirs:
         rel = folder.relative_to(service).as_posix()
         assert shipped.get(folder) == rel, f"{rel} 没有按同一相对路径随包"
-    assert (service / "dramaclip" / "engines" / "music" / "workers" / "acestep_worker.py").is_file()
 
 
 def test_ocr_engine_package_data_is_collected(repo_root: Path) -> None:
@@ -137,18 +135,18 @@ def test_build_refuses_to_release_when_a_worker_script_did_not_ship(
 ) -> None:
     build = _build(repo_root)
     service = tmp_path / "service"
-    folder = service / "dramaclip" / "engines" / "music" / "workers"
+    folder = service / "dramaclip" / "engines" / "tts" / "workers"
     folder.mkdir(parents=True)
-    (folder / "acestep_worker.py").write_text("", encoding="utf-8")
+    (folder / "separation_worker.py").write_text("", encoding="utf-8")
     dist = tmp_path / "dist"
     monkeypatch.setattr(build, "SERVICE_DIR", service)
     monkeypatch.setattr(build, "DIST_DIR", dist)
 
     assert build._assert_worker_sources_packaged() == 2, "源码在、产物里没有：必须拒绝发布"
 
-    shipped = dist / "_internal" / "dramaclip" / "engines" / "music" / "workers"
+    shipped = dist / "_internal" / "dramaclip" / "engines" / "tts" / "workers"
     shipped.mkdir(parents=True)
-    (shipped / "acestep_worker.py").write_text("", encoding="utf-8")
+    (shipped / "separation_worker.py").write_text("", encoding="utf-8")
     assert build._assert_worker_sources_packaged() == 0
 
 

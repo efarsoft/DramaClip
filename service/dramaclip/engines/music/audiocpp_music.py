@@ -110,7 +110,7 @@ def _is_backend_crash(exc: RuntimeError) -> bool:
 
 
 class AudiocppMusicEngine:
-    """audio.cpp ACE-Step 后端：接口对齐 AceStepEngine。"""
+    """audio.cpp ACE-Step 后端。"""
 
     is_cloud = False
 

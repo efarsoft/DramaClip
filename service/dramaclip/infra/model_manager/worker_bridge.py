@@ -75,11 +75,8 @@ def readline_with_watchdog(
 class RuntimeHome:
     """worker 归属的隔离运行环境：解释器怎么取、解释器不在时说什么。
 
-    缺省（不传）是配音/转写共用的 tts-venv。配乐是另一份 venv（music-venv，ACE-Step
-    只装在那里），由消费方自带取法——配乐 worker 此前走缺省取法，被 tts-venv 的解释器
-    拉起：没装配音运行环境时报「本地配音…去配音页修」，装了则因那里没有 acestep 而
-    启动失败，装完配乐运行环境、下完模型点生成照样出不了曲（2026-12-08 打桩截启动
-    参数实锤）。
+    缺省（不传）是配音/转写共用的 tts-venv；需要隔离运行环境时由消费方自带
+    RuntimeHome。配乐已迁至 audio.cpp，不再使用本桥。
     """
 
     python: Callable[[], Path]

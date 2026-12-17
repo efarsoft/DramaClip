@@ -208,23 +208,22 @@ def test_sweep_resume_hints_follow_each_kinds_real_retry_semantics(
 
     - cuda / llama 运行时与模型下载走同一条可续传下载（fetch.download_file）：
       「断点已保留」对它们同样是实话，此前却只给一句「服务中断」；
-    - uv 安装的运行环境（本地运行环境 / 配乐运行环境）：已装好的步骤与包都在，
-      但下到一半的包会重下——不许对它们说「断点续传」，那是假话。
+    - uv 安装的运行环境（本地运行环境）：已装好的步骤与包都在，但下到一半的包会重下
+      ——不许对它们说「断点续传」，那是假话。
     """
     store = JobStore(memory_db)
-    kinds = ("cuda_runtime", "llama_runtime", "indextts_runtime", "music_runtime", "analysis")
+    kinds = ("cuda_runtime", "llama_runtime", "indextts_runtime", "analysis")
     ids = {kind: store.create(kind) for kind in kinds}
     for job_id in ids.values():
         store.mark_running(job_id)
 
-    assert store.sweep_interrupted() == 5
+    assert store.sweep_interrupted() == 4
 
     errors = {kind: store.get(job_id)["error"] for kind, job_id in ids.items()}
     for kind in ("cuda_runtime", "llama_runtime"):
         assert "断点已保留" in errors[kind], f"{kind}: {errors[kind]}"
-    for kind in ("indextts_runtime", "music_runtime"):
-        assert "接着装" in errors[kind], f"{kind}: {errors[kind]}"
-        assert "断点" not in errors[kind], f"{kind} 走 uv 安装，半截的包并不续传"
+    assert "接着装" in errors["indextts_runtime"]
+    assert "断点" not in errors["indextts_runtime"], "uv 安装半截的包并不续传"
     assert errors["analysis"] == "服务中断"
 
 

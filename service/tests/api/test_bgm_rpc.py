@@ -404,28 +404,6 @@ def test_engine_passes_precision_to_audio_cpp_backend(tmp_path: Path) -> None:
     assert engine._precision == "bf16"  # noqa: SLF001
 
 
-def test_acestep_engine_uses_injected_data_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from dramaclip.engines.music import engine as music_engine
-
-    seen: list[Path] = []
-    monkeypatch.setattr(music_engine, "_acestep_importable", lambda: False)
-    monkeypatch.setattr(
-        music_engine.music_runtime,
-        "installed",
-        lambda data_dir: seen.append(data_dir) or False,
-    )
-    engine = music_engine.AceStepEngine(
-        tmp_path / "models", data_dir=tmp_path / "custom-data"
-    )
-
-    available, _reason = engine.is_available()
-
-    assert available is False
-    assert seen == [tmp_path / "custom-data"]
-
-
 def test_bgm_dirs_are_context_scoped(
     memory_db: sqlite3.Connection, tmp_path: Path
 ) -> None:

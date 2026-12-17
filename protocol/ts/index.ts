@@ -1522,7 +1522,6 @@ export const METHOD_NAMES = [
   'models.local_runtime_status',
   'models.install_local_runtime',
   'models.install_indextts',
-  'models.install_music_runtime',
   'models.llama_status',
   'models.llama_install',
   'models.audiocpp_status',

@@ -903,25 +903,6 @@
       }
     },
     {
-      "name": "models.install_music_runtime",
-      "summary": "引导配乐生成运行环境（music-venv：torch 2.7.1 + acestep，独立于双栈 venv）安装，作业模式有进度可取消",
-      "params": {
-        "type": "object",
-        "properties": {}
-      },
-      "result": {
-        "type": "object",
-        "required": [
-          "job_id"
-        ],
-        "properties": {
-          "job_id": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    {
       "name": "models.llama_status",
       "summary": "视觉推理运行时（llama.cpp）安装态：installed + tag/variant/文件清单（variant = cuda135 / cuda124 / vulkan / cpu）",
       "params": {

@@ -35,13 +35,11 @@ def test_prepare_writes_manifest_without_gpu_payload(
     script.prepare()
 
     manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
-    assert calls == ["uv", "python", "indextts-src.zip", "acestep-src.zip"]
+    assert calls == ["uv", "python", "indextts-src.zip"]
     assert (tmp_path / "uv-LICENSE-MIT").is_file()
     assert (tmp_path / "uv-LICENSE-APACHE").is_file()
     assert manifest["gpu_runtime"] == "separate-download"
-    assert set(manifest["archives"]) == {
-        "indextts-src.zip", "acestep-src.zip",
-    }
+    assert set(manifest["archives"]) == {"indextts-src.zip"}
 
 
 def test_ensure_archive_reuses_valid_file_and_replaces_bad_hash(

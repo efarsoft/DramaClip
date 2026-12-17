@@ -37,8 +37,8 @@ EXE = DIST_DIR / "dramaclip-service.exe"
 _CLOSURE_FLAG = "--runtime-closure"
 _CLOSURE_MARK = "RUNTIME_CLOSURE_JSON:"
 _LAZY_IMPORT = re.compile(r"""import_module\(\s*["']([\w.]+)["']""")
-# 我方自己的模块静态可达；worker 侧的 acestep 在配乐运行时的解释器里跑，不吃主包
-_LAZY_ROOT_SKIP = ("dramaclip", "acestep")
+# 我方自己的模块静态可达；worker 侧的第三方依赖在独立 venv 里跑，不吃主包
+_LAZY_ROOT_SKIP = ("dramaclip",)
 
 # PYZ 断言的禁入清单（E-2）：主包零 torch 是「本地智能运行环境按需装」的前提，
 # 谁把这个假设打破谁就把 2.5GB+ 带回安装包（2026-10-16 cu126 事故包实测 4.8GB）。
@@ -239,7 +239,6 @@ def _assert_runtime_base_packaged() -> int:
         root / "uv-LICENSE-APACHE",
         root / "manifest.json",
         root / "archives" / "indextts-src.zip",
-        root / "archives" / "acestep-src.zip",
     ]
     python = list((root / "python").glob("*/python.exe")) or list((root / "python").glob("python.exe"))
     missing = [str(path.relative_to(REPO_ROOT)) for path in required if not path.is_file()]
