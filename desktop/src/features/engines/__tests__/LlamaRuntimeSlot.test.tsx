@@ -23,10 +23,14 @@ const jobInfo = (over: Partial<JobInfo>): JobInfo => ({
 });
 
 vi.mock('../../../services/client', () => ({
+  pickFolder: vi.fn(() => Promise.resolve('D:/offline/llama.cpp')),
   jobsApi: { get: vi.fn(() => Promise.resolve({ job: jobInfo({}) })) },
   llamaRuntimeApi: {
     status: vi.fn(() => Promise.resolve({ installed: false, exe: '', tag: '', variant: '', files: [] })),
     install: vi.fn(() => Promise.resolve({ job_id: 'j-llama' })),
+    importLocal: vi.fn(() => Promise.resolve({
+      dir: 'D:/data/tools/llama.cpp', variant: 'cpu', tag: 'b-test', variant_reason: '从本地离线包导入',
+    })),
   },
 }));
 
@@ -81,6 +85,20 @@ describe('LlamaRuntimeSlot', () => {
     });
     expect(screen.queryByText(/安装失败/)).toBeNull();
     expect(screen.getByRole('button', { name: /重试下载/ })).toBeTruthy();
+  });
+
+  it('从本地离线包导入：选定目录后调 RPC，失败原话常驻', async () => {
+    render(<Harness />);
+    fireEvent.click(await screen.findByRole('button', { name: /从本地离线包导入/ }));
+    await waitFor(() => {
+      expect(llamaRuntimeApi.importLocal).toHaveBeenCalledWith('D:/offline/llama.cpp');
+    });
+    cleanup();
+    vi.mocked(llamaRuntimeApi.status).mockResolvedValue({ installed: false, exe: '', tag: '', variant: '', files: [] });
+    vi.mocked(llamaRuntimeApi.importLocal).mockRejectedValueOnce(new Error('缺少 manifest.json'));
+    render(<Harness />);
+    fireEvent.click(await screen.findByRole('button', { name: /从本地离线包导入/ }));
+    expect(await screen.findByText(/本地导入失败：缺少 manifest.json/)).toBeTruthy();
   });
 
   it('探测失败说状态未知，不冒充未安装', async () => {

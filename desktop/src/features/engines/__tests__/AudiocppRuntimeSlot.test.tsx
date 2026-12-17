@@ -18,10 +18,14 @@ const jobInfo = (over: Partial<JobInfo>): JobInfo => ({
 });
 
 vi.mock('../../../services/client', () => ({
+  pickFolder: vi.fn(() => Promise.resolve('D:/offline/audio.cpp')),
   jobsApi: { get: vi.fn(() => Promise.resolve({ job: jobInfo({}) })) },
   audiocppRuntimeApi: {
     status: vi.fn(() => Promise.resolve({ installed: false, exe: '', tag: '', variant: '', files: [] })),
     install: vi.fn(() => Promise.resolve({ job_id: 'j-audiocpp' })),
+    importLocal: vi.fn(() => Promise.resolve({
+      dir: 'D:/data/tools/audio.cpp', variant: 'cpu', tag: 'v-test', variant_reason: '从本地离线包导入',
+    })),
   },
 }));
 
@@ -60,6 +64,20 @@ describe('AudiocppRuntimeSlot', () => {
       { timeout: 4500 },
     );
     expect(screen.getByRole('button', { name: /重试下载/ })).toBeTruthy();
+  });
+
+  it('从本地离线包导入：选定目录后调 RPC，失败原话常驻', async () => {
+    render(<AudiocppRuntimeSlot />);
+    fireEvent.click(await screen.findByRole('button', { name: /从本地离线包导入/ }));
+    await waitFor(() => {
+      expect(audiocppRuntimeApi.importLocal).toHaveBeenCalledWith('D:/offline/audio.cpp');
+    });
+    cleanup();
+    vi.mocked(audiocppRuntimeApi.status).mockResolvedValue({ installed: false, exe: '', tag: '', variant: '', files: [] });
+    vi.mocked(audiocppRuntimeApi.importLocal).mockRejectedValueOnce(new Error('当前机器应使用 cpu，你选择的是 vulkan'));
+    render(<AudiocppRuntimeSlot />);
+    fireEvent.click(await screen.findByRole('button', { name: /从本地离线包导入/ }));
+    expect(await screen.findByText(/本地导入失败：当前机器应使用 cpu/)).toBeTruthy();
   });
 
   it('探测失败显示状态未知，不冒充未安装', async () => {

@@ -77,10 +77,19 @@ export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: bo
         type="primary"
         icon={<DownloadOutlined />}
         loading={state.busy}
+        disabled={state.importing}
         style={{ marginLeft: 'auto' }}
         onClick={state.install}
       >
         {state.problem === '' ? '下载运行时' : '重试下载'}
+      </Button>
+      <Button
+        size="small"
+        loading={state.importing}
+        disabled={state.busy}
+        onClick={state.importLocal}
+      >
+        从本地离线包导入
       </Button>
     </div>
   );

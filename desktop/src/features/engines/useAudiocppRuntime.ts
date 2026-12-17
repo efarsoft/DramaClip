@@ -1,7 +1,7 @@
 /** audio.cpp 运行时状态：查询安装状态、启动安装作业并轮询进度。 */
 import { App as AntdApp } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
-import { audiocppRuntimeApi, jobsApi } from '../../services/client';
+import { audiocppRuntimeApi, jobsApi, pickFolder } from '../../services/client';
 import { useUiStore } from '../../stores/ui';
 import { errorText } from './errorText';
 
@@ -13,8 +13,10 @@ export interface AudiocppRuntimeState {
   readonly progress: number;
   readonly stage: string;
   readonly busy: boolean;
+  readonly importing: boolean;
   readonly problem: string;
   readonly install: () => void;
+  readonly importLocal: () => void;
   readonly retryProbe: () => void;
 }
 
@@ -27,6 +29,7 @@ export function useAudiocppRuntime(): AudiocppRuntimeState {
   const [progress, setProgress] = useState(0);
   const [stage, setStage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [problem, setProblem] = useState('');
 
   const refresh = useCallback(async (): Promise<void> => {
@@ -90,11 +93,36 @@ export function useAudiocppRuntime(): AudiocppRuntimeState {
       });
   };
 
+  const importLocal = (): void => {
+    setProblem('');
+    pickFolder()
+      .then((folder) => {
+        if (folder === null) return undefined;
+        setImporting(true);
+        return audiocppRuntimeApi.importLocal(folder).then((result) => {
+          setInstalled(true);
+          setVariant(result.variant);
+          message.success(`audio.cpp 运行时就绪（${result.variant} · ${result.tag}）`);
+          void refresh().catch(() => undefined);
+          return undefined;
+        });
+      })
+      .catch((error: unknown) => {
+        setProblem(`本地导入失败：${errorText(error, '服务端未给出原因')}`);
+      })
+      .finally(() => {
+        setImporting(false);
+      });
+  };
+
   const retryProbe = (): void => {
     void refresh().catch((error: unknown) => {
       setProblem(errorText(error, '服务端未给出原因'));
     });
   };
 
-  return { installed, variant, jobId, progress, stage, busy, problem, install, retryProbe };
+  return {
+    installed, variant, jobId, progress, stage, busy, importing, problem,
+    install, importLocal, retryProbe,
+  };
 }
