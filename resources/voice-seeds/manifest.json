@@ -1,21 +1,21 @@
 {
-  "version": 1,
-  "updated": "2026-12-13",
-  "note": "内置音色卡清单（0.2.8 A-M4）。每张卡随包带一段 5 秒样本：它是这张卡的「耳朵证据」——用户在卡上试听、导出时带走、导入同样文件时按内容摘要复用它。声音本身来自 Kokoro-82M-v1.1-zh 模型自带的音色（.pt），所以形态是 preset.local（直用，不出模型、不复制样音）。绝不出现 preset.cloud：云端音色名会被供应商下线，而内置卡担保的正是「出厂即稳定」。",
+  "version": 2,
+  "updated": "2026-12-17",
+  "note": "内置音色卡清单：8 张卡分别对应 audio.cpp Kokoro GGUF 的 8 个中文预置音色；每张卡随包带一段中文试听样本，作为卡片的试听与内容复用凭据。",
   "license": {
-    "model": "Kokoro-82M-v1.1-zh",
+    "model": "Kokoro-82M-v1.1-zh (audio.cpp GGUF)",
     "license": "Apache-2.0",
     "url": "https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh",
-    "attribution": "样本由本机 Kokoro-82M-v1.1-zh 合成，模型权重按 Apache-2.0 分发；不含任何真人录音，无第三方表演者权利可授让。",
-    "checked_on": "2026-12-13"
+    "attribution": "样本由本机 Kokoro-82M-v1.1-zh 经 audio.cpp 合成，模型权重按 Apache-2.0 分发；不含任何真人录音，无第三方表演者权利可授让。",
+    "checked_on": "2026-12-17"
   },
   "presets": [
     {
       "id": "builtin-zf036",
       "name": "女声·标准解说",
-      "engine": "kokoro",
+      "engine": "audiocpp",
       "kind": "preset.local",
-      "voice": "zf_036",
+      "voice": "zf_xiaoxiao",
       "mode": "direct",
       "gender": "female",
       "tags": ["女声", "解说", "通用"],
@@ -24,9 +24,9 @@
     {
       "id": "builtin-zf023",
       "name": "女声·知性解说",
-      "engine": "kokoro",
+      "engine": "audiocpp",
       "kind": "preset.local",
-      "voice": "zf_023",
+      "voice": "zf_xiaoyi",
       "mode": "direct",
       "gender": "female",
       "tags": ["女声", "解说", "知性"],
@@ -35,9 +35,9 @@
     {
       "id": "builtin-zm034",
       "name": "男声·标准解说",
-      "engine": "kokoro",
+      "engine": "audiocpp",
       "kind": "preset.local",
-      "voice": "zm_034",
+      "voice": "zm_yunxi",
       "mode": "direct",
       "gender": "male",
       "tags": ["男声", "解说", "通用"],
@@ -46,9 +46,9 @@
     {
       "id": "builtin-zm055",
       "name": "男声·沉稳解说",
-      "engine": "kokoro",
+      "engine": "audiocpp",
       "kind": "preset.local",
-      "voice": "zm_055",
+      "voice": "zm_yunyang",
       "mode": "direct",
       "gender": "male",
       "tags": ["男声", "解说", "沉稳"],
@@ -57,9 +57,9 @@
     {
       "id": "builtin-zf026",
       "name": "温柔妈妈",
-      "engine": "kokoro",
+      "engine": "audiocpp",
       "kind": "preset.local",
-      "voice": "zf_026",
+      "voice": "zf_xiaobei",
       "mode": "direct",
       "gender": "female",
       "tags": ["女声", "温柔", "家庭"],
@@ -68,9 +68,9 @@
     {
       "id": "builtin-zm037",
       "name": "悬疑低感",
-      "engine": "kokoro",
+      "engine": "audiocpp",
       "kind": "preset.local",
-      "voice": "zm_037",
+      "voice": "zm_yunjian",
       "mode": "direct",
       "gender": "male",
       "tags": ["男声", "低沉", "悬疑"],
@@ -79,9 +79,9 @@
     {
       "id": "builtin-zm068",
       "name": "少年",
-      "engine": "kokoro",
+      "engine": "audiocpp",
       "kind": "preset.local",
-      "voice": "zm_068",
+      "voice": "zm_yunxia",
       "mode": "direct",
       "gender": "male",
       "tags": ["男声", "年轻", "校园"],
@@ -90,35 +90,13 @@
     {
       "id": "builtin-zf075",
       "name": "少女",
-      "engine": "kokoro",
+      "engine": "audiocpp",
       "kind": "preset.local",
-      "voice": "zf_075",
+      "voice": "zf_xiaoni",
       "mode": "direct",
       "gender": "female",
       "tags": ["女声", "年轻", "校园"],
       "seed": "zf075.wav"
-    },
-    {
-      "id": "builtin-zm057",
-      "name": "沧桑叙述",
-      "engine": "kokoro",
-      "kind": "preset.local",
-      "voice": "zm_057",
-      "mode": "direct",
-      "gender": "male",
-      "tags": ["男声", "年代", "叙述"],
-      "seed": "zm057.wav"
-    },
-    {
-      "id": "builtin-zf099",
-      "name": "新闻播报",
-      "engine": "kokoro",
-      "kind": "preset.local",
-      "voice": "zf_099",
-      "mode": "direct",
-      "gender": "female",
-      "tags": ["女声", "播报", "资讯"],
-      "seed": "zf099.wav"
     }
   ]
 }

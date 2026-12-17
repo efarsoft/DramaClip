@@ -12,12 +12,12 @@ const SLOT_HINT: Record<'a' | 'b', string> = {
   b: '未选择——对谈里 B 角会跟 A 角同色',
 };
 
-/** `slot` 给了就写 `tts.voice.indextts2.a/.b`：双人对谈两个角色各一条参考音。 */
+/** `slot` 给了就写 `tts.voice.audiocpp.a/.b`：双人对谈两个角色各一条参考音。 */
 export function RefVoiceSelect({
   settings,
   onSave,
   slot,
-  engine = 'indextts2',
+  engine = 'audiocpp',
 }: {
   settings: DomainTabProps['settings'];
   onSave: DomainTabProps['onSave'];

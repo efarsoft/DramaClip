@@ -725,7 +725,7 @@ def synthesize_narration_texts(
         # 一个人配两个角色听着就是自己跟自己对话：不拦片，但必须让人看得见
         _emit(
             log,
-            "双人对谈的两个角色还没分别配参考音（tts.voice.indextts2.a / .b），"
+            "双人对谈的两个角色还没分别配参考音（tts.voice.audiocpp.a / .b），"
             "这一稿两人同色；在引擎页各传一段参考音频就能分开",
             "warn",
         )

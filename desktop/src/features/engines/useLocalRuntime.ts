@@ -1,4 +1,4 @@
-/** 本地智能运行环境：分组状态/安装/进度（E-2；ASR 与配音两页槽位共用）。 */
+/** 本地识别运行环境：分组状态/安装/进度（ASR 与人声分离共用；TTS 已收口到 audio.cpp）。 */
 import { App as AntdApp } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { jobsApi, localRuntimeApi } from '../../services/client';
@@ -14,9 +14,9 @@ export interface OrtGpuState {
 }
 
 export interface LocalRuntimeState {
-  /** 双栈 TTS 基线（indextts+torch）——旧口径，前端既有判据零改动。 */
+  /** 是否满足本地识别/人声分离基线。 */
   readonly installed: boolean | null;
-  /** 按能力分组探针：indextts/funasr/kokoro/torch（升级补装按组判缺）。 */
+  /** 按能力分组探针：funasr / torch。 */
   readonly groups: Record<string, boolean>;
   /** 人声分离的 ORT 后端（安装期探测）；旧服务端无此字段时为 null。 */
   readonly ortGpu: OrtGpuState | null;

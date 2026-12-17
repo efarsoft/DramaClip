@@ -5,11 +5,10 @@ import { Button, Progress } from 'antd';
 import { tokens, layout } from '../../styles/theme';
 import { useLocalRuntime } from './useLocalRuntime';
 
-export type RuntimeScope = 'tts' | 'asr' | 'all';
+export type RuntimeScope = 'asr' | 'all';
 
-const SCOPE_GROUP: Record<Exclude<RuntimeScope, 'all'>, string> = { tts: 'kokoro', asr: 'funasr' };
+const SCOPE_GROUP: Record<Exclude<RuntimeScope, 'all'>, string> = { asr: 'funasr' };
 const SCOPE_GROUP_LABEL: Record<Exclude<RuntimeScope, 'all'>, string> = {
-  tts: 'kokoro（本地配音）',
   asr: 'funasr（本地识别）',
 };
 
@@ -22,14 +21,9 @@ export function LocalRuntimeSlot({ scope }: { scope: RuntimeScope }): ReactEleme
   }
   const groupMissing =
     scope === 'all'
-      ? !state.installed
-        || !state.groups.funasr
-        || !state.groups.kokoro
-        || !state.groups.indextts
-        || !state.groups.torch
+      ? !state.installed || !state.groups.funasr || !state.groups.torch
       : !state.groups[SCOPE_GROUP[scope]];
-  const doubleStackMissing = !state.installed; // 组件外层已拦探测中（null），此处 false=已装
-  const slotDue = scope === 'all' ? groupMissing : scope === 'asr' ? groupMissing : doubleStackMissing || groupMissing;
+  const slotDue = groupMissing;
   if (slotDue) return <SlotView state={state} scope={scope} />;
   // 装好了也留一扇门：失败文案让人去点「修复运行环境」，而安装槽装完就消失——
   // 只有文案没有门，等于没修（2026-12-08 真机六条出片全红就是撞在这）。
@@ -116,9 +110,9 @@ function SlotView({
     const upgrading = state.installed === true;
     const copy = upgrading
       ? scope === 'all'
-        ? '本地智能运行环境待更新：本地识别 / 配音 / 人声分离依赖组有待补装项'
-        : `本地智能运行环境待更新：本页依赖组 ${SCOPE_GROUP_LABEL[scope]} 待补装（约数百 MB，与已装内容共存）`
-      : '本地智能运行环境未安装（本地识别 / IndexTTS / CosyVoice / Kokoro / 人声分离共用；torch 等约 2~6GB，含独立 Python，与安装包分离按需下载）';
+        ? '本地识别环境待更新：本地识别相关依赖组有待补装项'
+        : `本地识别环境待更新：本页依赖组 ${SCOPE_GROUP_LABEL[scope]} 待补装（约数百 MB，与已装内容共存）`
+      : '本地识别运行环境未安装（本地 ASR 与人声分离共用；含独立 Python，与安装包分离按需下载）';
     return (
       <div style={SLOT_BOX}>
         <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: layout.stack.tight }}>

@@ -20,7 +20,7 @@ class _DummyEngine:
 
 def _pool(monkeypatch: pytest.MonkeyPatch) -> synthesis._EnginePool:
     monkeypatch.setattr(synthesis, "create_tts", lambda *a, **k: _DummyEngine())
-    return synthesis._EnginePool("indextts2", None, None)
+    return synthesis._EnginePool("audiocpp", None, None)
 
 
 def _ref(tmp_path: Path, name: str) -> str:
@@ -37,9 +37,9 @@ def test_dual_roles_read_their_own_reference(
     a = _ref(tmp_path, "a.wav")
     b = _ref(tmp_path, "b.wav")
     settings = {
-        "tts.voice.indextts2": main,
-        "tts.voice.indextts2.a": a,
-        "tts.voice.indextts2.b": b,
+        "tts.voice.audiocpp": main,
+        "tts.voice.audiocpp.a": a,
+        "tts.voice.audiocpp.b": b,
     }
     pool = _pool(monkeypatch)
 
@@ -59,7 +59,7 @@ def test_missing_pair_falls_back_to_the_main_reference_and_says_so(
 ) -> None:
     """只配了主参考音：两人同色可以出片，但必须留一条能看见的痕。"""
     main = _ref(tmp_path, "main.wav")
-    settings = {"tts.voice.indextts2": main}
+    settings = {"tts.voice.audiocpp": main}
     pool = _pool(monkeypatch)
     items = [
         NarrationText(id="x", voice="zh-CN-YunxiNeural"),

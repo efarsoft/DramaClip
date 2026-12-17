@@ -9,9 +9,8 @@
    把文件复制进 `data/voices/<id>/seed.wav` 并现算内容摘要。
 2. `tts.voice.<engine>.a/.b` 是**对谈两个声部**，**非空才建**——默认值就是空串，
    空值也建行只会在界面上多两张名叫「对谈 A/B」的空卡。
-3. 字符串音色（Kokoro 的 `.pt` 名、Edge/云端的音色名）→ `preset.local`（随模型目录
-   走，稳定）/ `preset.cloud`（供应商可下线，标 `volatile`）。**设置值一律不改写**：
-   旧链路照常读它，音色库只是同一段声音的另一个入口。
+3. 字符串音色（audio.cpp 的预置音色名、Edge/云端的音色名）→ `preset.local`（随模型
+   目录走，稳定）/ `preset.cloud`（供应商可下线，标 `volatile`）。**设置值一律不改写**。
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ MIGRATED_KEY = "voice.migrated_v1"
 #: 哪些引擎是「云端预设」：音色名由供应商说了算，随时可能下线。
 _CLOUD_ENGINES = frozenset({"edge", "dashscope", "cosyvoice_cloud", "openai_compat"})
 #: 哪些引擎的预设是本地文件（随模型目录走，稳定）。
-_LOCAL_PRESET_ENGINES = frozenset({"kokoro"})
+_LOCAL_PRESET_ENGINES = frozenset({"audiocpp"})
 
 #: QC 门槛（方案 §4.1，写死不上 UI）。
 _QC_MIN_S = 3.0
@@ -119,7 +118,7 @@ def qc_of(path: Path, *, speakers: int | None = None) -> dict[str, Any]:
 def measure_speakers(context: AppContext, path: Path) -> int | None:
     """这段参考音里有几个人在说话；量不到返回 `None`（没测就说没测）。
 
-    用分析链路**同一个** ASR 引擎的说话人标签（Paraformer 那条 CAM++ 通道），
+    用分析链路**同一个** ASR 引擎的说话人标签（audio.cpp MOSS Transcribe Diarize），
     不再单独引一个声纹模型：同一段音频被两套模型各判一次，吵起来没人说得清谁对，
     而且多一份权重就多一份「用户没下载就判不了」的失败面。
 
@@ -320,8 +319,7 @@ def extract_from_project(
     project = projects_repo.get(context.conn, project_id)
     if project is None:
         raise ValueError(f"项目不存在: {project_id}")
-    settings = settings_repo.get_all(context.conn)
-    used_engine = engine.strip() or str(settings.get("tts.engine") or "indextts2")
+    used_engine = "audiocpp"
     episode_rows = [
         {"id": row["id"], "source_path": row["source_path"]}
         for row in episodes_repo.list_by_project(context.conn, project_id)
@@ -353,7 +351,7 @@ def extract_from_project(
 
 
 def _engine_of_key(key: str) -> str:
-    """`tts.voice.indextts2.a` → `indextts2`；`tts.voice.kokoro` → `kokoro`。"""
+    """`tts.voice.audiocpp.a` → `audiocpp`；`tts.voice.edge` → `edge`。"""
     rest = key[len("tts.voice.") :]
     return rest.split(".", 1)[0]
 
@@ -367,7 +365,7 @@ def _preset_kind(engine: str) -> tuple[str, bool]:
 
 
 def _slot_of(key: str, engine: str) -> str:
-    """`tts.voice.indextts2.b` → `b`；没有声部后缀 → 空串。"""
+    """`tts.voice.audiocpp.b` → `b`；没有声部后缀 → 空串。"""
     suffix = key[len(f"tts.voice.{engine}.") :] if key.count(".") >= 3 else ""
     return suffix if suffix in ("a", "b") else ""
 

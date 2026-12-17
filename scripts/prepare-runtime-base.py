@@ -1,7 +1,7 @@
 """准备安装包内置的基础运行资源（无 GPU 驱动、无 torch 轮）。
 
 构建期下载并校验 uv、Python 3.11 与源码归档；用户安装时只访问国内 PyPI/ModelScope。
-产物：resources/runtime-base/{uv.exe,python/,archives/,manifest.json}。
+产物：resources/runtime-base/{uv.exe,python/,manifest.json}。
 """
 
 from __future__ import annotations
@@ -90,16 +90,6 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _ensure_archive(name: str, sources: list[str], size: int, sha256: str) -> None:
-    target = OUT / "archives" / name
-    if target.is_file() and target.stat().st_size == size and _sha256(target) == sha256:
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tts_runtime._fetch_first(
-        sources, target, size, threading.Event(), expected_sha256=sha256,
-    )
-
-
 def _ensure_licenses() -> None:
     for name in ("uv-LICENSE-MIT", "uv-LICENSE-APACHE"):
         shutil.copy2(LICENSES / name, OUT / name)
@@ -113,11 +103,7 @@ def prepare(force: bool = False) -> None:
     _ensure_uv(force)
     uv = OUT / "uv.exe"
     _ensure_python(uv, force)
-    archives = (
-        ("indextts-src.zip", tts_runtime._INDEXTTS_SOURCES, tts_runtime._INDEXTTS_ZIP_SIZE, tts_runtime._INDEXTTS_ZIP_SHA256),
-    )
-    for args in archives:
-        _ensure_archive(*args)
+    archives: tuple[tuple[str, list[str], int, str], ...] = ()
     _ensure_licenses()
     manifest = {
         "uv": _UV_VERSION,

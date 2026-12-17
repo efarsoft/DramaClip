@@ -24,26 +24,26 @@ def _prime_venv(tmp_path: Path) -> Path:
     return py
 
 
-def test_status_reports_groups_and_keeps_installed_semantics(
+def test_status_reports_groups_and_installed_semantics(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    """installed 维持双栈口径（前端判据零改动）；groups 按族如实上报。"""
+    """installed 看 funasr + torch；groups 按族如实上报。"""
     _prime_venv(tmp_path)
-    payload = {"indextts": True, "funasr": False, "kokoro": False, "torch": True}
+    payload = {"funasr": False, "torch": True}
 
     def fake_run(*_a: Any, **_k: Any) -> Any:
         return _FakeCompleted(0, json.dumps(payload))
 
     monkeypatch.setattr(tts_runtime.subprocess, "run", fake_run)
     state = tts_runtime.status(tmp_path)
-    assert state["installed"] is True, "双栈（indextts+torch）通过即 installed"
-    assert state["groups"] == payload, "funasr/kokoro 缺组如实上报（升级补装的判据）"
+    assert state["installed"] is False, "缺 funasr 不算装好"
+    assert state["groups"] == payload, "funasr 缺组如实上报（升级补装的判据）"
     assert state["torch_variant"] == "unknown"
 
 
 def test_status_all_groups_present(tmp_path: Path, monkeypatch: Any) -> None:
     _prime_venv(tmp_path)
-    payload = {"indextts": True, "funasr": True, "kokoro": True, "torch": True}
+    payload = {"funasr": True, "torch": True}
 
     def fake_run(*_a: Any, **_k: Any) -> Any:
         return _FakeCompleted(0, json.dumps(payload))
@@ -106,7 +106,7 @@ def test_ort_install_plan_three_way_by_vendor() -> None:
 def test_status_reports_ort_state(tmp_path: Path, monkeypatch: Any) -> None:
     _prime_venv(tmp_path)
     _write_ort_marker(tmp_path, {"variant": "cpu", "reason": "CUDA 运行库未安装"})
-    payload = {"indextts": True, "funasr": True, "kokoro": True, "torch": True}
+    payload = {"funasr": True, "torch": True}
     monkeypatch.setattr(
         tts_runtime.subprocess, "run", lambda *_a, **_k: _FakeCompleted(0, json.dumps(payload))
     )
@@ -195,12 +195,12 @@ def test_venv_imports_ok_requires_zero_exit(tmp_path: Path, monkeypatch: Any) ->
 
     def fake_run(cmd: list[str], **_k: Any) -> Any:
         seen.append(cmd)
-        return _FakeCompleted(0 if "kokoro" in cmd[-1] else 1)
+        return _FakeCompleted(0 if "funasr" in cmd[-1] else 1)
 
     monkeypatch.setattr(tts_runtime.subprocess, "run", fake_run)
-    assert tts_runtime._venv_imports_ok(py, ("kokoro",)) is True
-    assert tts_runtime._venv_imports_ok(py, ("funasr",)) is False
-    assert seen[0][-1] == "import kokoro", "探针按模块逐个 import"
+    assert tts_runtime._venv_imports_ok(py, ("funasr",)) is True
+    assert tts_runtime._venv_imports_ok(py, ("torch",)) is False
+    assert seen[0][-1] == "import funasr", "探针按模块逐个 import"
 
 
 def test_status_expired_serves_stale_then_refreshes_in_background(
@@ -219,10 +219,10 @@ def test_status_expired_serves_stale_then_refreshes_in_background(
     def fake_run(*_a: Any, **_k: Any) -> Any:
         calls.append(1)
         if len(calls) == 1:
-            return _FakeCompleted(0, json.dumps({"indextts": False, "torch": False}))
+            return _FakeCompleted(0, json.dumps({"funasr": False, "torch": True}))
         second_started.set()
         gate.wait(5)
-        return _FakeCompleted(0, json.dumps({"indextts": True, "torch": True}))
+        return _FakeCompleted(0, json.dumps({"funasr": True, "torch": True}))
 
     monkeypatch.setattr(tts_runtime.subprocess, "run", fake_run)
     clock = [1000.0]
@@ -246,7 +246,7 @@ def test_invalidate_status_forces_a_fresh_probe(
 ) -> None:
     """运行环境装完必须立刻反映：作废缓存后同步重探，不回装前的旧态。"""
     _prime_venv(tmp_path)
-    answers = iter([{"indextts": False, "torch": False}, {"indextts": True, "torch": True}])
+    answers = iter([{"funasr": False, "torch": True}, {"funasr": True, "torch": True}])
     monkeypatch.setattr(
         tts_runtime.subprocess,
         "run",

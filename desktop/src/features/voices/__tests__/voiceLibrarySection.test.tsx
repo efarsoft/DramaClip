@@ -42,7 +42,7 @@ function card(extra: Partial<VoiceProfileView> = {}): VoiceProfileView {
   return {
     id: 'vp_1',
     name: '林晚',
-    engine: 'indextts2',
+    engine: 'audiocpp',
     kind: 'reference',
     payload: 'voices/vp_1/seed.wav',
     fingerprint: 'a'.repeat(64),
@@ -84,7 +84,7 @@ function show(overrides: { engine?: string; lib?: VoiceLibrary } = {}): VoiceLib
   const lib = overrides.lib ?? library();
   render(
     <AntdApp>
-      <VoiceLibrarySection library={lib} engine={overrides.engine ?? 'indextts2'} />
+      <VoiceLibrarySection library={lib} engine={overrides.engine ?? 'audiocpp'} />
     </AntdApp>,
   );
   return lib;
@@ -128,33 +128,33 @@ describe('VoiceLibrarySection · 三种形态', () => {
 
   it('卡上写清来源·形态·引擎·时长与徽章', () => {
     show({ lib: library({ items: [card()] }) });
-    expect(screen.getByText('本剧提取 · 克隆 · IndexTTS2 · 12.4s')).toBeTruthy();
+    expect(screen.getByText('本剧提取 · 克隆 · audio.cpp · 12.4s')).toBeTruthy();
     expect(screen.getByText('可用')).toBeTruthy();
     expect(screen.getByTestId('voice-card-vp_1')).toBeTruthy();
   });
 
   it('内置卡把来路与许可印在卡上：换机器不会变声的凭据', () => {
     show({
-      engine: 'kokoro',
+      engine: 'audiocpp',
       lib: library({
         items: [
           card({
-            engine: 'kokoro',
+            engine: 'audiocpp',
             kind: 'preset.local',
             source: 'builtin',
             is_builtin: true,
-            origin_note: 'Kokoro-82M-v1.1-zh · Apache-2.0 · 直用（模型自带音色）',
+            origin_note: 'Kokoro-82M-GGUF · Apache-2.0 · 直用（模型自带音色）',
           }),
         ],
       }),
     });
-    expect(screen.getByText('内置 · 直用 · Kokoro · 12.4s')).toBeTruthy();
+    expect(screen.getByText('内置 · 直用 · audio.cpp · 12.4s')).toBeTruthy();
     expect(screen.getByTestId('voice-origin-vp_1').textContent).toContain('Apache-2.0');
   });
 
   it('引擎对不上时把原因常驻在卡上，而不是只做悬停提示', () => {
     show({ engine: 'edge', lib: library({ items: [card()] }) });
-    expect(screen.getByText(/这张卡属于 IndexTTS2/)).toBeTruthy();
+    expect(screen.getByText(/这张卡属于 audio.cpp/)).toBeTruthy();
   });
 });
 

@@ -272,7 +272,7 @@ def _voice_issue_or_none(
     settings = _effective_settings(context, project_id)
     engine = str(settings.get("tts.engine") or "edge").strip()
     if engine not in _VOICE_NEEDED_ENGINES:
-        return None  # edge/kokoro/auto 链首不需要参考音色
+        return None  # edge 云端 / auto 链首不需要参考音色
     if str(settings.get(f"tts.voice.{engine}") or "").strip():
         return None  # 已有参考音色
     episode_rows = [
@@ -286,7 +286,7 @@ def _voice_issue_or_none(
         return None  # 可自动提取：渲染启动时补齐
     return (
         "无法自动提取参考音色：本剧已完成分析的剧集中没有主角 4 秒以上的连续台词段。"
-        "请先完成剧集分析（含说话人），或把配音引擎切到 Edge（云端免费）/ Kokoro（本地）"
+        "请先完成剧集分析（含说话人），或把配音引擎切到 Edge（云端免费）/ audio.cpp 预置音色（本地）"
     )
 
 

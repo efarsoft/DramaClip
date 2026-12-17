@@ -11,7 +11,7 @@ const NOTICES: Readonly<Record<string, string>> = {
     + '切回本地模型或停用该配置即可关闭外发；本地替代为 Whisper / Paraformer / SenseVoice。',
   tts_cloud:
     '启用后，待合成文本与音色或克隆参考音频会上传至所选服务商，按字符或音频时长计费。'
-    + '切回本地引擎或停用该配置即可关闭外发；本地替代为 Kokoro / IndexTTS / CosyVoice。',
+    + '切回本地引擎或停用该配置即可关闭外发；本地替代为 audio.cpp（预置音色 / 克隆模型）。',
   image:
     '启用后，每集均匀采样的画面帧会上传至所选服务商，按 token 计费。'
     + '切回本地 Qwen3-VL、关闭视觉轨或停用该配置即可关闭外发；本地替代为 Qwen3-VL + llama.cpp。',

@@ -1,9 +1,8 @@
 """api/tts.preview：配音域的即时反馈——用当前引擎+音色合成一句短句给业主听。
 
-试听的全部价值在于「听到的就是选的那一件」。而引擎侧对不认识的音色是**静默回退**的
-（edge → Yunxi、kokoro → zf_001，见 engines/tts/engines/edge.py:28、kokoro.py:33），
-储备引擎（IndexTTS2 等）压根没接进工厂。所以本接口的首要职责是把这些情况挡下来并
-说清原因，而不是想办法出声。合成全程打桩：不触网、不加载真模型。
+试听的全部价值在于「听到的就是选的那一件」。引擎侧对不认识的音色可能静默回退
+（如 edge 的默认音色），所以本接口的首要职责是把这些情况挡下来并说清原因，
+而不是想办法出声。合成全程打桩：不触网、不加载真模型。
 """
 
 from __future__ import annotations
@@ -64,10 +63,8 @@ def _context(tmp_path: Path) -> SimpleNamespace:
     )
 
 
-def _install_kokoro_voice(models_dir: Path, voice: str) -> None:
-    base = factory.model_dir(models_dir, "kokoro")
-    (base / "voices").mkdir(parents=True, exist_ok=True)
-    (base / "voices" / f"{voice}.pt").write_bytes(b"\x00")
+def _install_audiocpp_model(models_dir: Path) -> None:
+    (factory.model_dir(models_dir, "audiocpp")).mkdir(parents=True, exist_ok=True)
 
 
 @pytest.fixture
@@ -180,19 +177,6 @@ def test_preview_rejects_unwired_engine_without_touching_factory(
     assert fake_engine.created == []
 
 
-def test_preview_rejects_voice_the_engine_would_swap_silently(
-    tmp_path: Path, fake_engine: FakeEngine
-) -> None:
-    """kokoro 拿到不存在的音色会换成 zf_001——业主听到的就不是他选的那把嗓子。"""
-    context = _context(tmp_path)
-    _install_kokoro_voice(context.data_dir / "models", "zf_001")
-
-    with pytest.raises(Exception, match="音色"):
-        tts_api.preview(context, {"engine": "kokoro", "voice": "zf_999"})
-
-    assert fake_engine.created == []
-
-
 def test_preview_rejects_edge_voice_the_engine_would_swap(
     tmp_path: Path, fake_engine: FakeEngine
 ) -> None:
@@ -209,7 +193,7 @@ def test_preview_rejects_missing_local_model(tmp_path: Path, fake_engine: FakeEn
     context = _context(tmp_path)
 
     with pytest.raises(Exception, match="未下载"):
-        tts_api.preview(context, {"engine": "kokoro", "voice": "zf_001"})
+        tts_api.preview(context, {"engine": "audiocpp", "voice": "zf_xiaoxiao"})
 
     assert fake_engine.created == []
 
@@ -299,15 +283,15 @@ def test_preview_caches_by_engine_voice_text(tmp_path: Path, fake_engine: FakeEn
 def test_preview_names_the_file_by_the_container_the_engine_wrote(
     tmp_path: Path, fake_engine: FakeEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """扩展名要按落盘字节真实的容器写：Kokoro 出的是 WAV，Edge 出的才是 MP3。
+    """扩展名要按落盘字节真实的容器写：audio.cpp 出的是 WAV，Edge 出的才是 MP3。
 
     浏览器只按 Content-Type（我们按扩展名给）决定能不能播，名字骗人等于点了没声。
     """
     context = _context(tmp_path)
-    _install_kokoro_voice(context.data_dir / "models", "zf_001")
+    _install_audiocpp_model(context.data_dir / "models")
     monkeypatch.setattr(tts_api, "audio_container", lambda _path: "wav")
 
-    result = tts_api.preview(context, {"engine": "kokoro", "voice": "zf_001"})
+    result = tts_api.preview(context, {"engine": "audiocpp", "voice": "zf_xiaoxiao"})
 
     assert Path(result["path"]).suffix == ".wav"
     assert list((context.work_dir / "tts-preview").iterdir()) == [Path(result["path"])]
@@ -317,11 +301,11 @@ def test_preview_reuses_the_cached_file_whatever_its_container(
     tmp_path: Path, fake_engine: FakeEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     context = _context(tmp_path)
-    _install_kokoro_voice(context.data_dir / "models", "zf_001")
+    _install_audiocpp_model(context.data_dir / "models")
     monkeypatch.setattr(tts_api, "audio_container", lambda _path: "wav")
 
-    first = tts_api.preview(context, {"engine": "kokoro", "voice": "zf_001"})
-    second = tts_api.preview(context, {"engine": "kokoro", "voice": "zf_001"})
+    first = tts_api.preview(context, {"engine": "audiocpp", "voice": "zf_xiaoxiao"})
+    second = tts_api.preview(context, {"engine": "audiocpp", "voice": "zf_xiaoxiao"})
 
     assert first["path"] == second["path"]
     assert len(fake_engine.calls) == 1
@@ -377,11 +361,11 @@ def test_preview_refuses_a_container_name_that_is_not_a_filename(
 ) -> None:
     """探测到的格式名会拼进文件名：非字母数字一律剔除，落点不得越出缓存目录。"""
     context = _context(tmp_path)
-    _install_kokoro_voice(context.data_dir / "models", "zf_001")
+    _install_audiocpp_model(context.data_dir / "models")
     monkeypatch.setattr(tts_api, "audio_container", lambda _path: "../../escape")
     root = context.work_dir / "tts-preview"
 
-    result = tts_api.preview(context, {"engine": "kokoro", "voice": "zf_001"})
+    result = tts_api.preview(context, {"engine": "audiocpp", "voice": "zf_xiaoxiao"})
 
     assert Path(result["path"]).parent == root
     assert Path(result["path"]).suffix == ".escape"

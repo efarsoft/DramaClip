@@ -212,7 +212,7 @@ def test_sweep_resume_hints_follow_each_kinds_real_retry_semantics(
       ——不许对它们说「断点续传」，那是假话。
     """
     store = JobStore(memory_db)
-    kinds = ("cuda_runtime", "llama_runtime", "indextts_runtime", "analysis")
+    kinds = ("cuda_runtime", "llama_runtime", "local_runtime", "analysis")
     ids = {kind: store.create(kind) for kind in kinds}
     for job_id in ids.values():
         store.mark_running(job_id)
@@ -222,8 +222,8 @@ def test_sweep_resume_hints_follow_each_kinds_real_retry_semantics(
     errors = {kind: store.get(job_id)["error"] for kind, job_id in ids.items()}
     for kind in ("cuda_runtime", "llama_runtime"):
         assert "断点已保留" in errors[kind], f"{kind}: {errors[kind]}"
-    assert "接着装" in errors["indextts_runtime"]
-    assert "断点" not in errors["indextts_runtime"], "uv 安装半截的包并不续传"
+    assert "接着装" in errors["local_runtime"]
+    assert "断点" not in errors["local_runtime"], "uv 安装半截的包并不续传"
     assert errors["analysis"] == "服务中断"
 
 

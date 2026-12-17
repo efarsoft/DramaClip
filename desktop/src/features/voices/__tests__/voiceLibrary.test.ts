@@ -16,7 +16,7 @@ function card(extra: Partial<VoiceProfileView> = {}): VoiceProfileView {
   return {
     id: 'vp_1',
     name: '林晚',
-    engine: 'indextts2',
+    engine: 'audiocpp',
     kind: 'reference',
     payload: 'voices/vp_1/seed.wav',
     fingerprint: 'a'.repeat(64),
@@ -69,16 +69,16 @@ describe('badgeOf · 四档状态', () => {
 
 describe('metaLine · 来源行', () => {
   it('来源·形态·引擎·时长四件事，时长一位小数', () => {
-    expect(metaLine(card())).toBe('本剧提取 · 克隆 · IndexTTS2 · 12.4s');
+    expect(metaLine(card())).toBe('本剧提取 · 克隆 · audio.cpp · 12.4s');
   });
 
   it('拿不到时长就省掉这一段，不写 0.0s', () => {
-    expect(metaLine(card({ qc: {} }))).toBe('本剧提取 · 克隆 · IndexTTS2');
+    expect(metaLine(card({ qc: {} }))).toBe('本剧提取 · 克隆 · audio.cpp');
   });
 
   it('内置直用卡：来源与形态一起说清「这是模型自带的声音」', () => {
-    const builtin = card({ source: 'builtin', kind: 'preset.local', engine: 'kokoro' });
-    expect(metaLine(builtin)).toBe('内置 · 直用 · Kokoro · 12.4s');
+    const builtin = card({ source: 'builtin', kind: 'preset.local', engine: 'audiocpp' });
+    expect(metaLine(builtin)).toBe('内置 · 直用 · audio.cpp · 12.4s');
   });
 
   it('云端预设的形态自己就带着代价：直用·云端', () => {
@@ -91,7 +91,7 @@ describe('metaLine · 来源行', () => {
 });
 
 describe('setVoiceBlocked · 不给点的原因', () => {
-  const ctx = { engine: 'indextts2', projectId: 'p1' };
+  const ctx = { engine: 'audiocpp', projectId: 'p1' };
 
   it('卡可用、项目已打开、引擎对得上 → 可点', () => {
     expect(setVoiceBlocked(card(), ctx)).toBe('');
@@ -102,7 +102,7 @@ describe('setVoiceBlocked · 不给点的原因', () => {
   });
 
   it('引擎不符 → 说明会把引擎一起切过去', () => {
-    expect(setVoiceBlocked(card({ engine: 'kokoro' }), ctx)).toContain('Kokoro');
+    expect(setVoiceBlocked(card({ engine: 'edge' }), ctx)).toContain('Edge');
   });
 
   it('归档的卡永远不给设', () => {

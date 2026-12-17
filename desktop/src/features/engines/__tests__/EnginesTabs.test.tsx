@@ -107,7 +107,7 @@ beforeAll(() => {
 function tts(
   models: readonly ModelInfo[],
   reports: Reports,
-  engine = 'kokoro',
+  engine = 'audiocpp',
   selftests?: SelftestResults,
 ): void {
   const base = {
@@ -135,7 +135,7 @@ describe('配音 TTS · 自检口径（§10.1：就绪 = 校验过 + 自检过�
   afterEach(cleanup);
 
   it('已装 + 校验通过 + 自检通过 → 就绪（两层都过才发绿灯）', () => {
-    tts([model()], reportsOf(report()), 'kokoro', { 'kokoro-82m': { ok: true, duration_s: 3.2 } });
+    tts([model()], reportsOf(report()), 'audiocpp', { 'audiocpp-kokoro': { ok: true, duration_s: 3.2 } });
     expect(screen.getAllByText('Kokoro 82M 中文').length).toBeGreaterThan(0);
     expect(screen.getAllByText('就绪').length).toBeGreaterThan(0);
     expect(screen.queryByText('缺模型')).toBeNull();

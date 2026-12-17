@@ -31,7 +31,7 @@ WHERE_ASR = "语音识别"
 _VERSION_LINE = re.compile(r"^version_info\s*=\s*(\S+)", re.MULTILINE)
 
 #: 两个域的「先绕过」建议——修环境要几分钟，出片不该为此停住。
-_FALLBACK_TTS = "或者先把配音引擎临时换成免安装的 Edge / Kokoro，把这一条出完再修"
+_FALLBACK_TTS = "或者先把配音引擎临时换成免安装的 Edge / audio.cpp 预置音色，把这一条出完再修"
 _FALLBACK_ASR = "或者先把识别引擎切到云端，把这一部过完再修"
 
 

@@ -18,7 +18,6 @@ _COMPONENTS = (
     "asr.faster_whisper",
     "asr.sensevoice",
     "asr.paraformer",
-    "tts.indextts2",
 )
 
 
@@ -64,15 +63,15 @@ def test_every_mapped_component_names_a_real_cap(component: str, fake_profile) -
 
 
 def test_auto_with_ready_cap_resolves_cuda(fake_profile) -> None:
-    fake_profile(_ready("indextts2_gpu"))
-    out = device_resolve.resolve("tts.indextts2", "auto", Path("data"))
+    fake_profile(_ready("funasr_gpu"))
+    out = device_resolve.resolve("asr.sensevoice", "auto", Path("data"))
     assert (out.resolved, out.actual, out.device) == ("cuda", "cuda", "cuda")
     assert out.reason == "" and out.downgraded is False
 
 
 def test_auto_with_unready_cap_goes_cpu_with_reason(fake_profile) -> None:
-    fake_profile(_not_ready("indextts2_gpu", ok=True, reason="本地运行环境的 torch 是 CPU 轮"))
-    out = device_resolve.resolve("tts.indextts2", "auto", Path("data"))
+    fake_profile(_not_ready("funasr_gpu", ok=True, reason="本地运行环境的 torch 是 CPU 轮"))
+    out = device_resolve.resolve("asr.sensevoice", "auto", Path("data"))
     assert (out.resolved, out.actual, out.device) == ("cpu", "cpu", "cpu")
     assert out.reason == "本地运行环境的 torch 是 CPU 轮"
     # ok=True 而 ready=False：硬件过关、运行时没装好——这才叫「本次被降级」
@@ -82,10 +81,10 @@ def test_auto_with_unready_cap_goes_cpu_with_reason(fake_profile) -> None:
 def test_auto_with_hardware_exclusion_is_not_a_downgrade(fake_profile) -> None:
     fake_profile(
         _not_ready(
-            "indextts2_gpu", ok=False, reason="算力 sm_6.1 低于 torch cu128 下界 sm_70"
+            "funasr_gpu", ok=False, reason="算力 sm_6.1 低于 torch cu128 下界 sm_70"
         )
     )
-    out = device_resolve.resolve("tts.indextts2", "auto", Path("data"))
+    out = device_resolve.resolve("asr.sensevoice", "auto", Path("data"))
     assert out.device == "cpu"
     assert out.downgraded is False, "永久下限不写成「降级」，否则每次日志都在喊降级"
 
@@ -100,12 +99,12 @@ def test_explicit_cpu_is_never_upgraded(fake_profile) -> None:
 def test_explicit_cuda_raises_before_the_engine_is_built(fake_profile) -> None:
     fake_profile(
         _not_ready(
-            "indextts2_gpu", ok=False, reason="算力 sm_6.1 低于 torch cu128 下界 sm_70"
+            "funasr_gpu", ok=False, reason="算力 sm_6.1 低于 torch cu128 下界 sm_70"
         )
     )
     with pytest.raises(compute.ComputeUnavailableError) as info:
-        device_resolve.resolve("tts.indextts2", "cuda", Path("data"))
-    assert "tts.indextts2" in str(info.value)
+        device_resolve.resolve("asr.sensevoice", "cuda", Path("data"))
+    assert "asr.sensevoice" in str(info.value)
     assert "算力 sm_6.1 低于 torch cu128 下界 sm_70" in str(info.value)
 
 
@@ -152,12 +151,12 @@ def test_separation_and_encode_are_not_resolvable(fake_profile) -> None:
 
 
 def test_resolve_engine_passes_through_engines_without_a_cap(fake_profile) -> None:
-    fake_profile(_ready("indextts2_gpu"))
+    fake_profile(_ready("funasr_gpu"))
     assert device_resolve.resolve_engine("tts", "edge", "cuda", Path("data")) is None
-    assert device_resolve.resolve_engine("tts", "kokoro", "cuda", Path("data")) is None
+    assert device_resolve.resolve_engine("tts", "audiocpp", "cuda", Path("data")) is None
     assert device_resolve.resolve_engine("asr", "dashscope_cloud", "cuda", Path("data")) is None
-    hit = device_resolve.resolve_engine("tts", "indextts2", "auto", Path("data"))
-    assert hit is not None and hit.component == "tts.indextts2"
+    hit = device_resolve.resolve_engine("asr", "faster_whisper", "auto", Path("data"))
+    assert hit is not None and hit.component == "asr.faster_whisper"
 
 
 def test_unknown_requested_value_is_a_param_error(fake_profile) -> None:

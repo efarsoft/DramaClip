@@ -21,23 +21,19 @@ from typing import Any
 from dramaclip.infra import compute, device_profile, gpu
 from dramaclip.infra.model_manager import cuda_runtime, tts_runtime
 
-#: 引擎 → component。云端引擎与 kokoro 不在此表：kokoro 没有对应的能力判据，
-#: 猜一个 cap 等于替它宣布可用性，原样透传设备串才是诚实的。
+#: 引擎 → component。云端引擎与本地 TTS 不在此表：audio.cpp 按自身二进制与
+#: GGUF 模型选后端，猜一个 cap 等于替它宣布可用性；原样透传设备串才是诚实的。
 ASR_ENGINES: dict[str, str] = {
     "faster_whisper": "asr.faster_whisper",
     "sensevoice": "asr.sensevoice",
     "paraformer": "asr.paraformer",
 }
-TTS_ENGINES: dict[str, str] = {
-    "indextts2": "tts.indextts2",
-}
-#: component → cap。torch cu128 那套运行时承担 indextts2，
-#: 共用 ``indextts2_gpu`` 这一个 cap（键名是历史名，实质是「torch 栈 GPU」）。
+TTS_ENGINES: dict[str, str] = {}
+#: component → cap（当前仅旧 ASR 本地栈；audio.cpp/llama.cpp 走各自后端探测）。
 _COMPONENT_CAPS: dict[str, str] = {
     "asr.faster_whisper": "faster_whisper_gpu",
     "asr.sensevoice": "funasr_gpu",
     "asr.paraformer": "funasr_gpu",
-    "tts.indextts2": "indextts2_gpu",
 }
 
 _PENDING_REASON = "显卡状态探测中，交给引擎自判"
@@ -114,7 +110,7 @@ def resolve(component: str, requested: str | None, data_dir: Path) -> DeviceReso
 def resolve_engine(
     kind: str, engine: str, requested: str | None, data_dir: Path
 ) -> DeviceResolution | None:
-    """按引擎名解析；``None`` = 该引擎没有能力判据（云端/kokoro），调用方原样透传。"""
+    """按引擎名解析；``None`` = 该引擎没有能力判据（云端/audio.cpp），调用方原样透传。"""
     table = ASR_ENGINES if kind == "asr" else TTS_ENGINES
     component = table.get(engine)
     if component is None:

@@ -341,7 +341,7 @@ def test_ledger_survives_reload_and_ignores_corruption(tmp_path: Path) -> None:
 class _FakeCloneEngine:
     """替身克隆引擎：capabilities 声明 supports_cloning，synth 写有效 wav。"""
 
-    name = "indextts2"
+    name = "audiocpp"
 
     def capabilities(self) -> SimpleNamespace:
         from dramaclip.engines.tts.base import EngineCaps

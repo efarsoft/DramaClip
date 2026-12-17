@@ -79,7 +79,7 @@ def test_create_reference_copies_seed_and_fingerprints(ctx: SimpleNamespace) -> 
     """①真源是 voices/<id>/seed.wav，不是用户给的原路径；内容摘要读得出来。"""
     src = _speech_like(ctx.data_dir.parent / "src.wav")
     view = voice_api.create(
-        ctx, {"name": "女主", "engine": "indextts2", "path": str(src)}
+        ctx, {"name": "女主", "engine": "audiocpp", "path": str(src)}
     )
     seed = voice_library.seed_path(ctx.data_dir, str(view["id"]))
     assert seed.is_file()
@@ -98,22 +98,22 @@ def test_create_rejects_bad_params(ctx: SimpleNamespace) -> None:
     src = _speech_like(ctx.data_dir.parent / "src.wav")
     with pytest.raises(RpcDomainError) as both:
         voice_api.create(
-            ctx, {"name": "x", "engine": "kokoro", "path": str(src), "payload": "zf_001"}
+            ctx, {"name": "x", "engine": "audiocpp", "path": str(src), "payload": "zf_xiaoxiao"}
         )
     assert both.value.code == voice_api._ERR_VOICE_INVALID
     with pytest.raises(RpcDomainError):
-        voice_api.create(ctx, {"name": "", "engine": "kokoro", "payload": "zf_001"})
+        voice_api.create(ctx, {"name": "", "engine": "audiocpp", "payload": "zf_xiaoxiao"})
     with pytest.raises(RpcDomainError):
-        voice_api.create(ctx, {"name": "x", "engine": "kokoro", "payload": "zf_001"})
+        voice_api.create(ctx, {"name": "x", "engine": "audiocpp", "payload": "zf_xiaoxiao"})
     with pytest.raises(RpcDomainError):
         voice_api.create(
-            ctx, {"name": "x", "engine": "kokoro", "payload": "zf_001", "kind": "reference"}
+            ctx, {"name": "x", "engine": "audiocpp", "payload": "zf_xiaoxiao", "kind": "reference"}
         )
 
 
 def test_create_source_file_missing_is_invalid(ctx: SimpleNamespace) -> None:
     with pytest.raises(RpcDomainError) as exc:
-        voice_api.create(ctx, {"name": "x", "engine": "indextts2", "path": "D:/nope.wav"})
+        voice_api.create(ctx, {"name": "x", "engine": "audiocpp", "path": "D:/nope.wav"})
     assert exc.value.code == voice_api._ERR_VOICE_INVALID
 
 
@@ -131,7 +131,7 @@ def test_create_preset_cloud_marks_volatile(ctx: SimpleNamespace) -> None:
     assert view["volatile"] is True
     assert view["usable"] is True
     local = voice_api.create(
-        ctx, {"name": "zf_001", "engine": "kokoro", "payload": "zf_001", "kind": "preset.local"}
+        ctx, {"name": "zf_xiaoxiao", "engine": "audiocpp", "payload": "zf_xiaoxiao", "kind": "preset.local"}
     )
     assert local["volatile"] is False
 
@@ -139,7 +139,7 @@ def test_create_preset_cloud_marks_volatile(ctx: SimpleNamespace) -> None:
 def test_silent_reference_is_unusable_with_reason(ctx: SimpleNamespace) -> None:
     """④静音参考音建得出来（用户有权建），但 usable=false 且带人话原因，绑定时拒绝。"""
     src = _silence(ctx.data_dir.parent / "silence.wav")
-    view = voice_api.create(ctx, {"name": "空轨", "engine": "indextts2", "path": str(src)})
+    view = voice_api.create(ctx, {"name": "空轨", "engine": "audiocpp", "path": str(src)})
     assert view["qc"]["usable"] is False
     assert "静音" in view["qc"]["reason"]
     assert view["usable"] is False
@@ -156,7 +156,7 @@ def test_silent_reference_is_unusable_with_reason(ctx: SimpleNamespace) -> None:
 def test_rename_keeps_fingerprint(ctx: SimpleNamespace) -> None:
     """②改名不动内容摘要：引用它的老项目声音不变。"""
     src = _speech_like(ctx.data_dir.parent / "src.wav")
-    created = voice_api.create(ctx, {"name": "女主", "engine": "indextts2", "path": str(src)})
+    created = voice_api.create(ctx, {"name": "女主", "engine": "audiocpp", "path": str(src)})
     renamed = voice_api.update(ctx, {"profile_id": created["id"], "name": "苏晚"})
     assert renamed["name"] == "苏晚"
     assert renamed["fingerprint"] == created["fingerprint"]
@@ -164,7 +164,7 @@ def test_rename_keeps_fingerprint(ctx: SimpleNamespace) -> None:
 
 def test_update_requires_something_and_known_id(ctx: SimpleNamespace) -> None:
     src = _speech_like(ctx.data_dir.parent / "src.wav")
-    created = voice_api.create(ctx, {"name": "女主", "engine": "indextts2", "path": str(src)})
+    created = voice_api.create(ctx, {"name": "女主", "engine": "audiocpp", "path": str(src)})
     with pytest.raises(RpcDomainError) as empty:
         voice_api.update(ctx, {"profile_id": created["id"]})
     assert empty.value.code == voice_api._ERR_VOICE_INVALID
@@ -176,7 +176,7 @@ def test_update_requires_something_and_known_id(ctx: SimpleNamespace) -> None:
 def test_archive_hides_card_but_counts_references(ctx: SimpleNamespace) -> None:
     """③归档软删：默认列表看不到，include_archived 看得到，回执说清还有几个项目绑着。"""
     src = _speech_like(ctx.data_dir.parent / "src.wav")
-    created = voice_api.create(ctx, {"name": "女主", "engine": "indextts2", "path": str(src)})
+    created = voice_api.create(ctx, {"name": "女主", "engine": "audiocpp", "path": str(src)})
     project_id = _project(ctx)
     voice_api.bind_project(ctx, {"project_id": project_id, "voice_profile_id": created["id"]})
     receipt = voice_api.archive(ctx, {"profile_id": created["id"]})
@@ -200,7 +200,7 @@ def test_archive_hides_card_but_counts_references(ctx: SimpleNamespace) -> None:
 def test_bind_and_unbind_project(ctx: SimpleNamespace) -> None:
     """④绑定写在 projects.voice_profile_id；解绑回空串=旧三级回退，不是「没声音」。"""
     src = _speech_like(ctx.data_dir.parent / "src.wav")
-    created = voice_api.create(ctx, {"name": "女主", "engine": "indextts2", "path": str(src)})
+    created = voice_api.create(ctx, {"name": "女主", "engine": "audiocpp", "path": str(src)})
     project_id = _project(ctx)
     bound = voice_api.bind_project(
         ctx, {"project_id": project_id, "voice_profile_id": created["id"]}
@@ -228,41 +228,40 @@ def test_bind_unknown_project_or_voice(ctx: SimpleNamespace) -> None:
 # --------------------------------------------------------- 旧设置回填
 
 
-def test_migrate_legacy_reads_all_four_shapes(ctx: SimpleNamespace) -> None:
-    """④四种旧值各回填成对应形态，且设置值原样不动。"""
+def test_migrate_legacy_reads_all_shapes(ctx: SimpleNamespace) -> None:
+    """旧设置值按形态回填：参考音建 reference、本地预置建 preset.local、云端建 preset.cloud；
+    空值不建卡，且设置值原样不动。"""
     cluster = _speech_like(ctx.data_dir.parent / "cluster.wav")
-    settings_repo.set_value(ctx.conn, "tts.voice.indextts2", str(cluster))
-    settings_repo.set_value(ctx.conn, "tts.voice.indextts2.a", str(cluster))
-    settings_repo.set_value(ctx.conn, "tts.voice.indextts2.b", "")
-    settings_repo.set_value(ctx.conn, "tts.voice.kokoro", "zf_001")
+    settings_repo.set_value(ctx.conn, "tts.voice.audiocpp", str(cluster))
+    settings_repo.set_value(ctx.conn, "tts.voice.audiocpp.a", "zf_xiaoxiao")
+    settings_repo.set_value(ctx.conn, "tts.voice.audiocpp.b", "")
     settings_repo.set_value(ctx.conn, "tts.voice.edge", "zh-CN-XiaoxiaoNeural")
 
     result = voice_library.migrate_legacy(ctx)
-    assert result == {"migrated": True, "created": 4, "skipped": ""}
+    assert result == {"migrated": True, "created": 3, "skipped": ""}
 
     cards = {item["name"]: item for item in voice_library.list_view(ctx)}
-    assert len(cards) == 4
-    cluster_card = cards["本剧自动提取 · indextts2"]
+    assert len(cards) == 3
+    cluster_card = cards["本剧自动提取 · audiocpp"]
     assert cluster_card["kind"] == "reference"
     assert cluster_card["source"] == "auto"
     assert cluster_card["fingerprint"]
-    # 非空的 .a 是对谈的一声部，建成自己的卡（换声互不影响）
-    assert cards["对谈 A · indextts2"]["kind"] == "reference"
+    # 非空的 .a 是对谈的一声部，预置音色建成自己的本地卡
+    assert cards["对谈 A · zf_xiaoxiao"]["kind"] == "preset.local"
+    assert cards["对谈 A · zf_xiaoxiao"]["volatile"] is False
     # 空的 .b 不建卡：默认值就是空串，建了只会多一张空卡
-    assert "对谈 B · indextts2" not in cards
-    assert cards["zf_001 · kokoro"]["kind"] == "preset.local"
-    assert cards["zf_001 · kokoro"]["volatile"] is False
+    assert "对谈 B · audiocpp" not in cards
     edge_card = cards["zh-CN-XiaoxiaoNeural · edge"]
     assert edge_card["kind"] == "preset.cloud"
     assert edge_card["volatile"] is True
 
     # 旧链路照常读设置：回填不是搬家
-    assert settings_repo.get_all(ctx.conn)["tts.voice.kokoro"] == "zf_001"
-    assert settings_repo.get_all(ctx.conn)["tts.voice.indextts2"] == str(cluster)
+    assert settings_repo.get_all(ctx.conn)["tts.voice.audiocpp.a"] == "zf_xiaoxiao"
+    assert settings_repo.get_all(ctx.conn)["tts.voice.audiocpp"] == str(cluster)
 
 
 def test_migrate_legacy_is_idempotent(ctx: SimpleNamespace) -> None:
-    settings_repo.set_value(ctx.conn, "tts.voice.kokoro", "zf_001")
+    settings_repo.set_value(ctx.conn, "tts.voice.audiocpp", "zf_xiaoxiao")
     assert voice_library.migrate_legacy(ctx)["created"] == 1
     second = voice_library.migrate_legacy(ctx)
     assert second == {"migrated": False, "created": 0, "skipped": "已回填过"}
@@ -276,7 +275,7 @@ def _profile(**over: object) -> dict[str, object]:
     base: dict[str, object] = {
         "id": "vp_0000aaaa",
         "name": "女主",
-        "engine": "indextts2",
+        "engine": "audiocpp",
         "kind": "reference",
         "payload": "data/voices/vp_0000aaaa/seed.wav",
         "fingerprint": "0123456789abcdef",
@@ -291,12 +290,12 @@ def _profile(**over: object) -> dict[str, object]:
 
 def test_resolve_order_explicit_then_profile_then_settings() -> None:
     """⑤顺序：显式 → 项目绑定 → tts.voice.<engine> → tts.voice。"""
-    settings = {"tts.voice.indextts2": "engine-level", "tts.voice": "legacy-level"}
-    explicit = voice_chain.resolve(engine="indextts2", settings=settings, explicit="line-level")
+    settings = {"tts.voice.audiocpp": "engine-level", "tts.voice": "legacy-level"}
+    explicit = voice_chain.resolve(engine="audiocpp", settings=settings, explicit="line-level")
     assert explicit.source == "explicit"
-    picked = voice_chain.resolve(engine="indextts2", settings=settings, profile=_profile())
+    picked = voice_chain.resolve(engine="audiocpp", settings=settings, profile=_profile())
     assert (picked.voice, picked.source) == ("data/voices/vp_0000aaaa/seed.wav", "profile")
-    assert voice_chain.resolve(engine="indextts2", settings=settings).source == "engine_key"
+    assert voice_chain.resolve(engine="audiocpp", settings=settings).source == "engine_key"
     assert voice_chain.resolve(engine="edge", settings=settings).voice == "legacy-level"
     assert voice_chain.resolve(engine="edge", settings={}).source == "none"
 
@@ -304,24 +303,24 @@ def test_resolve_order_explicit_then_profile_then_settings() -> None:
 def test_resolve_raises_instead_of_silently_switching(ctx: SimpleNamespace) -> None:
     """⑤三处静默换声一律报错：经归档、语种不符、引擎不符。"""
     with pytest.raises(voice_chain.VoiceUnavailable) as archived:
-        voice_chain.resolve(engine="indextts2", settings={}, profile=_profile(archived_at=1))
+        voice_chain.resolve(engine="audiocpp", settings={}, profile=_profile(archived_at=1))
     assert archived.value.code == voice_chain.ERR_VOICE_UNAVAILABLE
     with pytest.raises(voice_chain.VoiceUnavailable) as lang:
-        voice_chain.resolve(engine="indextts2", settings={}, profile=_profile(lang="en"))
+        voice_chain.resolve(engine="audiocpp", settings={}, profile=_profile(lang="en"))
     assert lang.value.code == voice_chain.ERR_VOICE_LANG
     with pytest.raises(voice_chain.VoiceUnavailable):
-        voice_chain.resolve(engine="kokoro", settings={}, profile=_profile())
+        voice_chain.resolve(engine="edge", settings={}, profile=_profile())
     # 旁白链路允许覆盖引擎（试听会真去用卡自己的引擎），但要如实回填 engine
     override = voice_chain.resolve(
-        engine="kokoro", settings={}, profile=_profile(), allow_engine_override=True
+        engine="edge", settings={}, profile=_profile(), allow_engine_override=True
     )
-    assert override.engine == "indextts2"
+    assert override.engine == "audiocpp"
 
 
 def test_cache_tag_only_when_profile_bound() -> None:
     """⑤缓存身份：没绑卡时键逐字节不变（历史缓存不作废），绑了才追加 id8@fp8。"""
     assert voice_chain.resolve(engine="edge", settings={}).cache_tag == ""
-    assert voice_chain.resolve(engine="indextts2", settings={}, profile=_profile()).cache_tag == (
+    assert voice_chain.resolve(engine="audiocpp", settings={}, profile=_profile()).cache_tag == (
         "vp_0000a@01234567"
     )
 

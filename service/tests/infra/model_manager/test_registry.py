@@ -96,7 +96,7 @@ def test_a_source_less_spec_offers_no_download_source() -> None:
     spec = ModelSpec(
         model_id="manual-only",
         kind="tts",
-        engine="kokoro",
+        engine="audiocpp",
         repo_id="",
         placement="tts/manual-only",
         name="只能手工导入的模型",

@@ -78,7 +78,7 @@ def _import(
         ctx,
         name=name,
         source_file=path,
-        engine="indextts2",
+        engine="audiocpp",
         speaker_probe=lambda _p: speakers,
     )
 
@@ -233,6 +233,6 @@ def test_rpc_translates_value_error(ctx: SimpleNamespace, tmp_path: Path) -> Non
     big = tmp_path / "big.wav"
     big.write_bytes(b"\0" * (voice_library.MAX_IMPORT_BYTES + 1))
     with pytest.raises(RpcDomainError) as info:
-        voice_api.import_reference(ctx, {"path": str(big), "engine": "indextts2"})
+        voice_api.import_reference(ctx, {"path": str(big), "engine": "audiocpp"})
     assert info.value.code == voice_api._ERR_VOICE_INVALID
     assert "8MB" in str(info.value)

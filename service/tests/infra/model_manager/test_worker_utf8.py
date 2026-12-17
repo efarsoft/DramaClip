@@ -1,20 +1,16 @@
 """worker 协议是 UTF-8：子进程必须按 UTF-8 解码 stdin，否则中文变鬼字。
 
 Windows 中文系统上子进程 stdin 默认走 GBK/surrogateescape，父进程写入的
-UTF-8 字节会被解成带孤立代理项的字符串，IndexTTS/Kokoro 会安静地合成鬼话。
+UTF-8 字节会被解成带孤立代理项的字符串，旧 ASR worker 会安静地识别成鬼话。
 """
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
-from dramaclip.engines.tts import local_bridge
-from dramaclip.engines.tts.engines import indextts2
 from dramaclip.infra.model_manager import tts_runtime, worker_bridge
 
 _STUB_WORKER = """\
@@ -60,34 +56,3 @@ def test_venv_worker_surfaces_stderr_when_startup_fails(
     worker = worker_bridge.VenvWorker(stub, {})
     with pytest.raises(RuntimeError, match="No module named 'funasr'"):
         worker.start()
-
-
-class _FakeProc:
-    def poll(self) -> None:
-        return None
-
-
-def _fake_subprocess(captured: dict[str, Any]) -> SimpleNamespace:
-    def popen(_cmd: list[str], **kwargs: Any) -> _FakeProc:
-        captured.update(kwargs)
-        return _FakeProc()
-
-    return SimpleNamespace(Popen=popen, PIPE=object(), CREATE_NO_WINDOW=0)
-
-
-def test_indextts_worker_is_launched_with_utf8_stdio(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    captured: dict[str, Any] = {}
-    monkeypatch.setattr(indextts2._BRIDGE, "_proc", None)
-    monkeypatch.setattr(indextts2._BRIDGE, "_proc_device", None)
-    monkeypatch.setattr(indextts2._BRIDGE, "_hello", {})
-    # 桥持有 venv_python 的构造期引用，pre_spawn（_ensure_aux_models）走引擎模块
-    # 的同名函数——两处都得钉，否则真装了 tts-venv 的机器会真跑辅助模型探针
-    monkeypatch.setattr(indextts2._BRIDGE, "_venv_python", lambda: tmp_path / "python.exe")
-    monkeypatch.setattr(indextts2, "_venv_python", lambda: tmp_path / "python.exe")
-    monkeypatch.setattr(indextts2, "_src_dir", lambda: tmp_path)
-    monkeypatch.setattr(local_bridge, "subprocess", _fake_subprocess(captured))
-
-    assert indextts2._ensure_worker(tmp_path, "cpu") is not None
-    assert captured["env"]["PYTHONIOENCODING"] == "utf-8"

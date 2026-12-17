@@ -17,7 +17,7 @@ from dramaclip.transport.rpc import RpcDomainError
 def _context(tmp_path: Path, conn: Any) -> Any:
     return SimpleNamespace(
         conn=conn,
-        settings={"tts.engine": "indextts2", "tts.voice": "zf_003"},
+        settings={"tts.engine": "audiocpp", "tts.voice": "zf_xiaoxiao"},
         work_dir=tmp_path / "work",
         data_dir=tmp_path / "data",
         notifier=SimpleNamespace(log=lambda *_args: None),
@@ -55,13 +55,13 @@ def test_draft_audio_passes_only_ids_and_engine_override(
 
     result = draft_api.draft_audio(
         _context(tmp_path, memory_db),
-        {"plan_id": "p1", "narration_ids": ["n1"], "engine": "kokoro"},
+        {"plan_id": "p1", "narration_ids": ["n1"], "engine": "audiocpp"},
     )
 
     assert result["engine"] == "edge"
     assert seen["ids"] == ["n0", "n1"]
     assert seen["only"] == ["n1"]
-    assert seen["engine"] == "kokoro"
+    assert seen["engine"] == "audiocpp"
     assert seen["work_dir"] == tmp_path / "work" / draft_api.DRAFT_DIR
 
 

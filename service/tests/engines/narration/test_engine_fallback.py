@@ -1,7 +1,7 @@
 """B1：显式引擎失败即抛绝不换引擎；未配置/auto 才允许回退，且回退必须留痕。
 
-纪律来源（JJYB）：用户显式选了克隆音色引擎（indextts2/kokoro），合成失败时静默
-落到 edge 默认音 = 人设声音变了还查不出来。所以：
+纪律来源（JJYB）：用户显式选了克隆音色引擎（audiocpp），合成失败时静默落到 edge
+默认音 = 人设声音变了还查不出来。所以：
 - `tts.engine` 是具体引擎名 → 失败直接抛（带引擎名与原因），不试别的引擎；
 - 未配置或 `auto` → 按固定顺序回退，每段留 engine_requested/engine_used/
   fallback_used/fallback_reason 的溯源日志（可选 log 回调 + 模块级 logger）。
@@ -96,11 +96,10 @@ def _run(
 def test_explicit_engine_failure_raises_without_trying_others(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """显式 edge 失败：错误必须带引擎名与原因，且 kokoro/indextts2 一次都不许被碰。"""
+    """显式 edge 失败：错误必须带引擎名与原因，且 audiocpp 一次都不许被碰。"""
     registry = {
         "edge": _CountingTts("edge", fail=True),
-        "kokoro": _CountingTts("kokoro"),
-        "indextts2": _CountingTts("indextts2"),
+        "audiocpp": _CountingTts("audiocpp"),
     }
     created: list[str] = []
     _install(monkeypatch, registry, created)
@@ -109,8 +108,7 @@ def test_explicit_engine_failure_raises_without_trying_others(
         _run(_plan("文案一"), {"tts.engine": "edge"}, tmp_path / "tts")
 
     assert created == ["edge"], f"显式引擎不许构造别的引擎，实得 {created}"
-    assert registry["kokoro"].calls == []
-    assert registry["indextts2"].calls == []
+    assert registry["audiocpp"].calls == []
     message = str(info.value)
     assert "engine=edge" in message
     assert "云端不可达" in message
@@ -119,21 +117,20 @@ def test_explicit_engine_failure_raises_without_trying_others(
 def test_explicit_clone_engine_failure_never_lands_on_edge(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """JJYB 的核心场景：显式 indextts2（克隆音色）失败绝不静默落到 edge 默认音。"""
+    """JJYB 的核心场景：显式 audiocpp（克隆音色）失败绝不静默落到 edge 默认音。"""
     registry = {
         "edge": _CountingTts("edge"),
-        "kokoro": _CountingTts("kokoro"),
-        "indextts2": _CountingTts("indextts2", fail=True),
+        "audiocpp": _CountingTts("audiocpp", fail=True),
     }
     created: list[str] = []
     _install(monkeypatch, registry, created)
 
     with pytest.raises(RuntimeError, match="合成失败") as info:
-        _run(_plan("文案"), {"tts.engine": "indextts2"}, tmp_path / "tts")
+        _run(_plan("文案"), {"tts.engine": "audiocpp"}, tmp_path / "tts")
 
-    assert created == ["indextts2"]
+    assert created == ["audiocpp"]
     assert registry["edge"].calls == []
-    assert "engine=indextts2" in str(info.value)
+    assert "engine=audiocpp" in str(info.value)
 
 
 def test_unknown_explicit_engine_raises_before_any_synthesis(
@@ -152,11 +149,10 @@ def test_unknown_explicit_engine_raises_before_any_synthesis(
 def test_auto_falls_back_and_leaves_trace(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """auto：edge 失败 → kokoro 成功；log 回调必须留下完整溯源四元组。"""
+    """auto：edge 失败 → audiocpp 成功；log 回调必须留下完整溯源四元组。"""
     registry = {
         "edge": _CountingTts("edge", fail=True),
-        "kokoro": _CountingTts("kokoro"),
-        "indextts2": _CountingTts("indextts2"),
+        "audiocpp": _CountingTts("audiocpp"),
     }
     created: list[str] = []
     _install(monkeypatch, registry, created)
@@ -169,14 +165,13 @@ def test_auto_falls_back_and_leaves_trace(
         log=lambda level, message: messages.append((level, message)),
     )
 
-    assert created[:2] == ["edge", "kokoro"]
-    assert registry["indextts2"].calls == [], "kokoro 成功后不该再碰 indextts2"
+    assert created[:2] == ["edge", "audiocpp"]
     audio = result.narration_texts[0]
     assert audio.audio_path is not None
     assert Path(audio.audio_path).read_text(encoding="utf-8") == "文案"
     joined = "\n".join(message for _, message in messages)
     assert "engine_requested=auto" in joined
-    assert "engine_used=kokoro" in joined
+    assert "engine_used=audiocpp" in joined
     assert "fallback_used=True" in joined
     assert "fallback_reason=" in joined
     assert "edge" in joined and "云端不可达" in joined
@@ -186,7 +181,7 @@ def test_missing_engine_setting_uses_auto_chain_without_fallback_trace(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """未配置 tts.engine：按 auto 处理；首个引擎成功时 fallback_used=False。"""
-    registry = {"edge": _CountingTts("edge"), "kokoro": _CountingTts("kokoro")}
+    registry = {"edge": _CountingTts("edge"), "audiocpp": _CountingTts("audiocpp")}
     created: list[str] = []
     _install(monkeypatch, registry, created)
     messages: list[tuple[str, str]] = []
@@ -210,8 +205,7 @@ def test_auto_all_engines_fail_raises_with_every_reason(
 ) -> None:
     registry = {
         "edge": _CountingTts("edge", fail=True),
-        "kokoro": _CountingTts("kokoro", fail=True),
-        "indextts2": _CountingTts("indextts2", fail=True),
+        "audiocpp": _CountingTts("audiocpp", fail=True),
     }
     created: list[str] = []
     _install(monkeypatch, registry, created)
@@ -219,9 +213,9 @@ def test_auto_all_engines_fail_raises_with_every_reason(
     with pytest.raises(RuntimeError, match="合成失败") as info:
         _run(_plan("文案"), {"tts.engine": "auto"}, tmp_path / "tts")
 
-    assert created == ["edge", "kokoro", "indextts2"]
+    assert created == ["edge", "audiocpp"]
     message = str(info.value)
-    for name in ("edge", "kokoro", "indextts2"):
+    for name in ("edge", "audiocpp"):
         assert name in message, f"回退链全员失败的原因必须逐个带出，缺 {name}"
 
 

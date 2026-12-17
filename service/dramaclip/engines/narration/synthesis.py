@@ -280,7 +280,7 @@ def _evict_cache(cache_dir: Path, max_bytes: int) -> None:
 
 # ---- B1 引擎解析：显式不回退，auto 才回退且留痕 ---------------------------
 # auto 链首是 edge：与历史默认 settings.get("tts.engine", "edge") 行为一致。
-_AUTO_CHAIN = ("edge", "kokoro", "indextts2")
+_AUTO_CHAIN = ("edge", "audiocpp")
 
 # 双人槽位（modes_p2 的 A/B）硬编码的 Edge 音色名 → 角色档。克隆引擎下按角色档
 # 读 `tts.voice.<引擎>.a` / `.b` 的第二条参考音：一个人的音色配两个角色，观众听到
@@ -651,7 +651,7 @@ class _EnginePool:
         `voice_pairs_unconfigured()` 里记一次，出片日志能看见。
         """
         voice = str(getattr(item, "voice", "") or "")
-        if self._requested == "indextts2":
+        if self._requested == "audiocpp":
             slot = _DUAL_SLOT_BY_EDGE_VOICE.get(voice)
             if slot:
                 configured = (settings.get(f"tts.voice.{self._setting}.{slot}") or "").strip()
@@ -669,7 +669,7 @@ class _EnginePool:
         self, items: list[Any], settings: dict[str, str]
     ) -> bool:
         """双人槽位要用两个音色、但克隆引擎只配了一个参考音时返回 True（供留痕）。"""
-        if self._requested != "indextts2":
+        if self._requested != "audiocpp":
             return False
         used = {
             _DUAL_SLOT_BY_EDGE_VOICE.get(str(getattr(item, "voice", "") or ""))
@@ -690,12 +690,12 @@ class _EnginePool:
     def accepts_voice(self, voice: str) -> bool:
         """段级音色对请求引擎是否有意义；克隆系引擎要求真实存在的音频文件。
 
-        双人对谈/内心独白模式在槽位里硬编码的是 Edge 音色名——引擎切到克隆系
-        （indextts2，音色=参考音频文件）时段级名字不再是文件，必须回退引擎默认
+        双人对谈/内心独白模式在槽位里硬编码的是 Edge 音色名——引擎切到 audio.cpp
+        参考音频模式（音色=参考音频文件）时段级名字不再是文件，必须回退引擎默认
         音色，否则克隆引擎拿 Edge 名当路径直接报错（真机：mono-1 合成失败）。
-        edge/kokoro 的音色名体系维持现状（非空即有效）。
+        edge 的音色名体系维持现状（非空即有效）。
         """
-        if self._requested != "indextts2":
+        if self._requested != "audiocpp":
             return True
         return bool(voice) and Path(voice).is_file()
 

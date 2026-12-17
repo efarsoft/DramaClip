@@ -22,7 +22,6 @@ from dramaclip.api.agent_gateway import AgentGateway
 from dramaclip.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis.runtime import AnalysisRuntime
-from dramaclip.engines.tts.engines import indextts2
 from dramaclip.flows import resume as resume_flow
 from dramaclip.infra import (
     config,
@@ -486,7 +485,6 @@ class ServiceApp:
         finally:
             rpc_executor.shutdown(wait=True)
             job_executor.shutdown(wait=True)
-            indextts2.shutdown_worker()
             from dramaclip.infra.model_manager import worker_bridge
 
             worker_bridge.shutdown_venv_workers()

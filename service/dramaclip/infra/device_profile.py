@@ -5,8 +5,7 @@
 cuda_runtime.status 提供，profile 里合成为 ready 结论。
 
 档位阈值按本项目各负载的实测显存需求定：whisper large-v3（fp16 ~5GB）、
-IndexTTS-2.5（registry notes 4GB+）、本地视觉轨三档（2B/4B/8B 权重
-fp16 估算 6/8/16GB，首跑以 verify 为准）。
+本地视觉轨三档（2B/4B/8B 权重 fp16 估算 6/8/16GB，首跑以 verify 为准）。
 """
 
 from __future__ import annotations
@@ -54,7 +53,6 @@ _VRAM_UNKNOWN_LABEL = "NVIDIA 显卡 · 显存信息不可读"
 CAPS = (
     "faster_whisper_gpu",
     "funasr_gpu",
-    "indextts2_gpu",
     "vocal_separation_gpu",
     "local_visual_2b",
     "local_visual_4b",
@@ -63,14 +61,12 @@ CAPS = (
 _PROBING_HINTS = {
     "faster_whisper_gpu": "显卡状态探测中：转写暂走 CPU",
     "funasr_gpu": "显卡状态探测中：转写暂走 CPU",
-    "indextts2_gpu": "显卡状态探测中：音色克隆暂走 CPU",
     "vocal_separation_gpu": "显卡状态探测中：人声分离暂走 CPU",
     "local_visual": "显卡状态探测中",
 }
 _NON_NVIDIA_HINTS = {
     "faster_whisper_gpu": "转写 GPU 加速需要 NVIDIA CUDA，当前走 CPU",
     "funasr_gpu": "转写 GPU 加速需要 NVIDIA CUDA，当前走 CPU",
-    "indextts2_gpu": "音色克隆 GPU 加速需要 NVIDIA CUDA，当前走 CPU",
     "vocal_separation_gpu": "人声分离 GPU 加速仅支持 NVIDIA CUDA，当前走 CPU",
     "local_visual": "本地视觉模型需要 GPU 运行时（N 卡 CUDA / AMD·Intel Vulkan），当前不可用",
 }
@@ -525,23 +521,6 @@ def profile(
         else:
             fw_hint, fw_reason = "", ""
 
-    tts_hint, tts_reason, tts_short = note("indextts2_gpu")
-    # IndexTTS-2.5 音色克隆（registry notes：4GB+ 显存）走 tts-venv 的 torch cu128：
-    # ready 由该变体决定——「装上了」不等于「在 GPU 上算」
-    indextts_ok = hardware_ok and not torch_blocked
-    indextts_ready = indextts_ok and variant == "cuda"
-    if not tts_short:
-        if not hardware_ok:
-            tts_hint, tts_reason = hw_hint, hw_reason
-        elif torch_blocked:
-            tts_hint = f"此卡算力 sm_{cc_raw} 低于 torch cu128 下界 sm_70，音色克隆走 CPU"
-            tts_reason = f"算力 sm_{cc_raw} 低于 torch cu128 下界 sm_70"
-        elif variant != "cuda":
-            tts_hint = "本地运行环境的 torch 是 CPU 轮：到配音页点「修复运行环境」可换装 GPU 轮"
-            tts_reason = _REASON_TORCH_CPU_WHEEL
-        else:
-            tts_hint, tts_reason = "", ""
-
     fa_hint, fa_reason, fa_short = note("funasr_gpu")
     # funasr 不写静态下限：它可能跑在打包态的 tts-venv（cu128）或 dev 态主进程 torch
     # （构建不同，sm_52 也能实跑在 GPU）——两种实况分别探测，静态线会造假阴性。
@@ -594,7 +573,6 @@ def profile(
 
     caps = {
         "faster_whisper_gpu": _cap(whisper_ok, whisper_ready, fw_hint, fw_reason),
-        "indextts2_gpu": _cap(indextts_ok, indextts_ready, tts_hint, tts_reason),
         "funasr_gpu": _cap(funasr_ok, funasr_ready, fa_hint, fa_reason),
         # 分离的 ok 就是硬件门禁：它没有静态算力下界（ORT 在 sm_52 实测可用，官方下限未核对）
         "vocal_separation_gpu": _cap(hardware_ok, separation_ready, sep_hint, sep_reason),
@@ -606,9 +584,8 @@ def profile(
         # worker auto 本就按 CUDA>DML>CPU 选路（separation_worker._provider_plan），
         # ORT DML 装好即点亮——此前徽标漏报 DML 实况（2026-11-19 Arc 130T 实测
         # --probe-dml 真算 PASS，徽标却写「仅支持 NVIDIA CUDA」）。
-        # 双实况门（2026-11-19 自检实锤）：funasr dev 态跑主进程 torch（PyPI 轮
-        # 无 XPU），indextts2 恒走 tts-venv worker（xpu 轮）——主进程
-        # torch 在场且探不出 XPU 时只熄 funasr 灯，TTS 灯与 torch_device 不动。
+        # 双实况门（2026-11-19 自检实锤）：funasr 在 dev 态跑主进程 torch（PyPI 轮无 XPU），
+        # 主进程 torch 在场且探不出 XPU 时熄 funasr 灯，torch_device 不动。
         funasr_xpu_dead = service_torch_present() and not service_torch_has_xpu()
         if funasr_xpu_dead:
             caps["funasr_gpu"] = _cap(
@@ -624,9 +601,6 @@ def profile(
                 "Intel XPU 后端可用（算子覆盖未经验证，首次真算以实况为准）",
                 "Intel XPU",
             )
-        caps["indextts2_gpu"] = _cap(
-            True, True, "Intel XPU 后端（算子覆盖未经验证）", "Intel XPU",
-        )
         if (separation_ort or {}).get("gpu") and (separation_ort or {}).get("backend") == "dml":
             caps["vocal_separation_gpu"] = _cap(
                 True, True,

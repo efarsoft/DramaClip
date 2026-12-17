@@ -163,7 +163,7 @@ describe('/engines/:tab 深链选 tab', () => {
   it('runtime 深链落统一运行环境页，四类运行时同屏治理', async () => {
     page('/engines/runtime');
     expect(await screen.findByText('基础运行环境')).toBeTruthy();
-    expect(screen.getAllByText('本地智能运行环境').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('本地识别运行环境').length).toBeGreaterThan(0);
     expect(screen.getByText('视觉推理运行时')).toBeTruthy();
     expect(screen.getByText('配乐运行环境')).toBeTruthy();
     expect(screen.queryByText('开工就绪度')).toBeNull();

@@ -73,7 +73,7 @@ def test_no_venv_python_means_no_version_segment_at_all() -> None:
 @pytest.mark.parametrize(
     ("where", "expected_tab", "expected_alternative"),
     [
-        (runtime_copy.WHERE_TTS, "引擎中心 · 运行环境", "Edge / Kokoro"),
+        (runtime_copy.WHERE_TTS, "引擎中心 · 运行环境", "Edge / audio.cpp 预置音色"),
         (runtime_copy.WHERE_ASR, "引擎中心 · 运行环境", "云端"),
     ],
 )

@@ -123,7 +123,7 @@ class SubtitlePreparer:
         ass_path = ass_dir / f"seg_{segment_index:03d}.ass"
         cap = line_char_cap(self.preset, self.canvas)
         # 词界 cue 优先（T1 字幕批）：段落配音旁有 .cues.json（edge stream 词界）
-        # 时按真实词时切行；无 cue（indextts2/kokoro 等引擎）回退按字数比例。
+        # 时按真实词时切行；无 cue（audio.cpp 等引擎）回退按字数比例。
         lines = _narration_lines(self.plan_data, segment_index, text, cap, duration_s)
 
         self.burned_lines[segment_index] = [

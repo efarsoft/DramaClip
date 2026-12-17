@@ -32,8 +32,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 const ENGINE_LABEL: Record<string, string> = {
-  indextts2: 'IndexTTS2',
-  kokoro: 'Kokoro',
+  audiocpp: 'audio.cpp',
   edge: 'Edge',
   dashscope: '百炼',
   cosyvoice_cloud: '百炼',
@@ -71,7 +70,7 @@ export function kindLabel(kind: string): string {
   return KIND_LABEL[kind] ?? kind;
 }
 
-/** 「内置 · 直用 · Kokoro · 5.0s」；时长取不到就省掉它，不写 0.0s。 */
+/** 「内置 · 直用 · audio.cpp · 5.0s」；时长取不到就省掉它，不写 0.0s。 */
 export function metaLine(profile: VoiceProfileView): string {
   const seconds = durationOf(profile);
   const parts = [sourceLabel(profile), kindLabel(profile.kind), engineLabel(profile.engine)];

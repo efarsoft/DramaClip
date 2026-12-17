@@ -27,7 +27,7 @@ def test_run_tts_explicit_cuda_actual_cpu_is_red(
     monkeypatch, tmp_path: Path
 ) -> None:
     report = compute.ComputeReport(
-        component="tts.kokoro", requested="cuda", resolved="cuda", actual="cpu",
+        component="tts.audiocpp", requested="cuda", resolved="cuda", actual="cpu",
         reason="静默回退",
     )
     engine = _Engine(report)
@@ -44,8 +44,8 @@ def test_preview_key_changes_with_device() -> None:
     from dramaclip.api import tts as tts_api
 
     assert tts_api._content_key(
-        "kokoro", "zf_001", "你好", "cpu", ""
-    ) != tts_api._content_key("kokoro", "zf_001", "你好", "cuda", "")
+        "audiocpp", "zf_xiaoxiao", "你好", "cpu", ""
+    ) != tts_api._content_key("audiocpp", "zf_xiaoxiao", "你好", "cuda", "")
 
 
 def test_preview_cache_hit_replays_the_receipt_from_its_sidecar(
@@ -55,7 +55,7 @@ def test_preview_cache_hit_replays_the_receipt_from_its_sidecar(
     from dramaclip.api import tts as tts_api
 
     report = compute.ComputeReport(
-        component="tts.kokoro", requested="cpu", resolved="cpu", actual="cpu"
+        component="tts.audiocpp", requested="cpu", resolved="cpu", actual="cpu"
     )
     engine = _Engine(report)
     calls: list[str] = []
@@ -75,8 +75,8 @@ def test_preview_cache_hit_replays_the_receipt_from_its_sidecar(
     )
     models_dir = tmp_path / "models"
 
-    first, first_report = tts_api._preview_audio(context, "kokoro", "zf_001", "你好", models_dir)
-    second, second_report = tts_api._preview_audio(context, "kokoro", "zf_001", "你好", models_dir)
+    first, first_report = tts_api._preview_audio(context, "audiocpp", "zf_xiaoxiao", "你好", models_dir)
+    second, second_report = tts_api._preview_audio(context, "audiocpp", "zf_xiaoxiao", "你好", models_dir)
 
     assert first == second
     assert len(calls) == 1, "同参数第二次必须命中缓存，不再推理"
@@ -85,5 +85,5 @@ def test_preview_cache_hit_replays_the_receipt_from_its_sidecar(
     sidecar = first.with_name(first.name + ".compute.json")
     assert sidecar.is_file()
     assert tts_api._find_cached(first.parent, tts_api._content_key(
-        "kokoro", "zf_001", "你好", "cpu", "m"
+        "audiocpp", "zf_xiaoxiao", "你好", "cpu", "m"
     )) == first, "sidecar 不得被当成可播放的缓存音频"

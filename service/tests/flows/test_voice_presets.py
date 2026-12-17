@@ -105,7 +105,7 @@ def fake_seeds(tmp_path: Path, voices: tuple[str, ...]) -> Path:
             {
                 "id": f"builtin-{voice.replace('_', '')}",
                 "name": f"测试·{voice}",
-                "engine": "kokoro",
+                "engine": "audiocpp",
                 "kind": "preset.local",
                 "voice": voice,
                 "mode": "direct",
@@ -177,7 +177,7 @@ def test_builtin_fingerprint_reuses_on_import(ctx: SimpleNamespace, tmp_path: Pa
     voice_presets.seed_builtins(ctx, root)
     sample = REAL_SEEDS / "zf036.wav"
     result = voice_library.import_reference(
-        ctx, name="我又传了一遍", source_file=sample, engine="kokoro"
+        ctx, name="我又传了一遍", source_file=sample, engine="audiocpp"
     )
     assert result["reused"] is True
     assert result["profile"]["id"] == "builtin-zf036"

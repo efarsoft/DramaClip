@@ -40,7 +40,7 @@ def _cues_path(audio_path: Path) -> Path:
 
 
 def _assert_edge_voice(voice: str) -> str:
-    """非 Edge 音色名（如旧库残留的 Kokoro 名）**报错不换声**：静默改用
+    """非 Edge 音色名（如旧设置残留）**报错不换声**：静默改用
     DEFAULT_VOICE 就是「挑了一张卡、听的是另一把嗓子」，查起来比失败难十倍。
     旧残留值应由音色库回填成一张卡再选。"""
     if voice.startswith("zh-"):

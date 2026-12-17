@@ -85,7 +85,7 @@ def test_clone_engine_with_usable_span_passes_preflight(
         scene_data="[]",
         audio_features="{}",
     )
-    context = _context(memory_db, _settings("indextts2"))
+    context = _context(memory_db, _settings("audiocpp"))
     episode_id = str(episodes_repo.list_by_project(memory_db, project_id)[0]["id"])
     analysis_repo.upsert(
         memory_db,
@@ -105,7 +105,7 @@ def test_clone_engine_without_speaker_analysis_is_rejected(
 ) -> None:
     """无带说话人的分析（自动提取不可行）→ 拒绝并指引。"""
     project_id, plan_id = _seed(memory_db, tmp_path)
-    context = _context(memory_db, _settings("indextts2"))
+    context = _context(memory_db, _settings("audiocpp"))
     plan_data = PlanData.model_validate(plans_repo.get(memory_db, plan_id)["plan_data"])
     issue = export_api._voice_issue_or_none(context, plan_data, project_id)
     assert issue is not None and "自动提取" in issue
@@ -147,29 +147,29 @@ def test_ensure_clone_voice_reuses_sibling_result(
     ) -> dict[str, Any]:
         calls.append(1)
         voice_path = str(data_dir / "voices" / "ref.wav")
-        settings_repo.set_value(memory_db, "tts.voice.indextts2", voice_path)
+        settings_repo.set_value(memory_db, "tts.voice.audiocpp", voice_path)
         return {"path": voice_path, "speaker": "角色A", "start": 0.0, "end": 8.0, "seconds": 8.0}
 
     monkeypatch.setattr(auto_voice, "extract_auto_voice", fake_extract)
     context = SimpleNamespace(conn=memory_db, data_dir=tmp_path, notifier=_log_only_notifier())
 
-    settings_first = _settings("indextts2")
+    settings_first = _settings("audiocpp")
     export_api._ensure_clone_voice(
         context, {}, project_id, episodes_repo, settings_first  # type: ignore[arg-type]
     )
-    settings_second = _settings("indextts2")
+    settings_second = _settings("audiocpp")
     export_api._ensure_clone_voice(
         context, {}, project_id, episodes_repo, settings_second  # type: ignore[arg-type]
     )
 
     assert len(calls) == 1, "第二次调用应复用兄弟任务刚落库的音色，不重复提取"
-    assert settings_second["tts.voice.indextts2"].endswith("ref.wav")
+    assert settings_second["tts.voice.audiocpp"].endswith("ref.wav")
 
 
-def test_ensure_clone_voice_writes_engine_specific_key(
+def test_ensure_clone_voice_writes_audiocpp_voice_key(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """audiocpp 提取的音色写 tts.voice.audiocpp，不许错写进 indextts2 的 key。"""
+    """audiocpp 提取的音色写 tts.voice.audiocpp，并持久化到设置。"""
     project_id, _ = _seed(memory_db, tmp_path)
     from dramaclip.engines.tts import auto_voice
     from dramaclip.infra.storage.repos import settings as settings_repo
@@ -189,9 +189,7 @@ def test_ensure_clone_voice_writes_engine_specific_key(
     )
 
     assert settings["tts.voice.audiocpp"].endswith("ref.wav")
-    assert settings_repo.get_all(memory_db).get("tts.voice.indextts2") in (None, ""), (
-        "audiocpp 的参考音色不得写进 indextts2 的 key"
-    )
+    assert str(settings_repo.get_all(memory_db).get("tts.voice.audiocpp") or "").endswith("ref.wav")
 
 
 def _separation_report() -> dict[str, Any]:
@@ -233,7 +231,7 @@ def _clone_setup(
     captured: dict[str, Any] = {}
     _stub_extract(monkeypatch, captured)
     context = SimpleNamespace(conn=memory_db, data_dir=tmp_path, notifier=_log_only_notifier())
-    settings = {**_settings("indextts2"), "tts.device": "cuda"}
+    settings = {**_settings("audiocpp"), "tts.device": "cuda"}
     return context, project_id, settings, captured
 
 

@@ -317,7 +317,7 @@ def test_profile_intel_xpu_separation_dml_lights_up(
     assert "DirectML" in sep["hint"]
     # 既有 XPU 点亮行为回归：torch 系两引擎不因分离改动受影响
     assert dml["caps"]["funasr_gpu"]["ready"] is True
-    assert dml["caps"]["indextts2_gpu"]["ready"] is True
+    assert "indextts2_gpu" not in dml["caps"]
 
 
 def test_profile_intel_xpu_dev_inproc_without_xpu_dims_funasr_only(
@@ -345,8 +345,7 @@ def test_profile_intel_xpu_dev_inproc_without_xpu_dims_funasr_only(
     )
     fa = prof["caps"]["funasr_gpu"]
     assert fa["ready"] is False and "主进程 torch 无 XPU" in fa["reason"]
-    assert prof["caps"]["indextts2_gpu"]["ready"] is True
-    assert prof["torch_device"] == "xpu"  # TTS 线照旧：worker 用的是 tts-venv 的 xpu 轮
+    assert prof["torch_device"] == "xpu"
     assert prof["caps"]["vocal_separation_gpu"]["ready"] is True  # DML 与 torch 构建无关
 
 

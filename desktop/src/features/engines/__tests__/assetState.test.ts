@@ -178,7 +178,7 @@ describe('partitionAssets', () => {
       model(),
       model({ model_id: 'indextts2', engine: 'indextts2', engine_ready: false }),
     ]);
-    expect(usable.map((m) => m.model_id)).toEqual(['kokoro-82m']);
+    expect(usable.map((m) => m.model_id)).toEqual(['audiocpp-kokoro']);
     expect(reserve.map((m) => m.model_id)).toEqual(['indextts2']);
   });
 
@@ -229,8 +229,8 @@ describe('activateSettings', () => {
   it('TTS 生效写回的是引擎名，并能用同一份设置找回这件资产', () => {
     const item = model({ kind: 'tts' });
     const values = activateSettings(item);
-    expect(values).toEqual({ 'tts.engine': 'kokoro' });
-    expect(activeAsset([item], 'tts', values)?.model_id).toBe('kokoro-82m');
+    expect(values).toEqual({ 'tts.engine': 'audiocpp' });
+    expect(activeAsset([item], 'tts', values)?.model_id).toBe('audiocpp-kokoro');
   });
 
   it('audio.cpp 按音色选择对应已装家族：预置音色取 Kokoro，参考音频取克隆家族', () => {
@@ -267,8 +267,8 @@ describe('本地导入的两种货：清单内多一个来源标记，清单外�
   });
 
   it('向导交回的 model_id 折算成设置值；库里查不到这一行就不猜', () => {
-    expect(activateById([model()], 'kokoro-82m')).toEqual({ 'tts.engine': 'kokoro' });
-    expect(activateById([], 'kokoro-82m')).toBeNull();
+    expect(activateById([model()], 'audiocpp-kokoro')).toEqual({ 'tts.engine': 'audiocpp' });
+    expect(activateById([], 'audiocpp-kokoro')).toBeNull();
   });
 });
 

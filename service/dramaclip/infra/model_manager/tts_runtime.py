@@ -1,14 +1,10 @@
-"""本地智能运行时引导：uv 拉起独立 venv（Python 3.11 + torch + TTS + funasr + kokoro）。
+"""本地识别运行时引导：uv 拉起独立 venv（Python 3.11 + torch + funasr）。
 
 主服务（Python 3.13）与各上游的约束不可调和——运行时是数据目录下的独立
 venv，由 uv 引导创建（uv 自动下载独立 CPython，用户机器零 Python 依赖）。
-三族能力**共用这一个 venv**（E-2 裁决：torch 单份不重复下载，存量已装机
-零迁移）：IndexTTS（本地 TTS）、funasr（本地 ASR）、kokoro（本地 TTS）。
-transformers 定 4.52.1（IndexTTS 的 vendored 内部 API 硬需要；kokoro 只用
-AlbertConfig 稳定 API，4.x 可用——自检兜底）。产物路径：
-  - engines/tts/engines/indextts2.py 探测 runtimes/tts-venv
-  - engines/analysis/transcriber.py 的 funasr worker 探测同一路径（E2-2）
-  - engines/tts/engines/kokoro.py 的 kokoro worker 探测同一路径（E2-3）
+当前只承载 funasr（本地 ASR）与人声分离 ORT；TTS 已收口到 audio.cpp 二进制，
+不再需要这份 venv。产物路径：
+  - engines/analysis/transcriber.py 的 funasr worker 探测 runtimes/tts-venv
 
 **3.11 语法契约**（2026-12-06 定）：这个 venv 的 Python 版本被上游依赖锁在
 3.11，而服务包声明 requires-python >=3.12——PEP 695 泛型、PEP 701 多行
@@ -21,10 +17,9 @@ infra.single_flight / narration.tts_scheduler 的服务模块；需要共享逻�
 导入闭包，不要求机器上真有 3.11 解释器）。
 
 流程（阶段→进度）：uv.exe 下载(0-5) → venv 创建含独立 Python(5-15) →
-torch(15-45, GPU 探测定 cu128/CPU 变体) → TTS 依赖(45-60) → 分析依赖组
-funasr(60-66) → kokoro 依赖组(66-70) → 人声分离 ORT(70-75，装后真探测) →
-源码 zip（IndexTTS）(75-95) → import 自检（三族各一遍）(95-100)。全程多镜像
-容错，可取消，可重入（已存在阶段跳过；新增依赖组按 import 探针补装）。
+torch(15-45, GPU 探测定 cu128/CPU 变体) → 基础依赖(45-60) → 分析依赖组
+funasr(60-66) → 人声分离 ORT(70-75，装后真探测) → import 自检（funasr）(95-100)。
+全程多镜像容错，可取消，可重入（已存在阶段跳过；新增依赖组按 import 探针补装）。
 """
 
 from __future__ import annotations
@@ -46,9 +41,6 @@ from dramaclip.infra.model_manager import (
     cuda_runtime,
     runtime_assets,
     runtime_groups,
-)
-from dramaclip.infra.model_manager.archive_utils import (
-    extract_zip_stripped as _extract_zip_stripped,
 )
 from dramaclip.infra.model_manager.fetch import download_file, require_sha256
 from dramaclip.infra.model_manager.uv_sources import _create_venv, _run_uv
@@ -106,29 +98,7 @@ _UV_ZIP_SIZE = 19103643  # uv 0.8.4 win-msvc.zip
 # 2026-11-30 逐件下载实量）。只比字节数的校验放得过「长度碰巧对、内容断了
 # 半截/被换包」的文件；哈希不符 fetch 会删半成品，多源循环顺位试下一镜像。
 _UV_ZIP_SHA256 = "817c50c80229f88de9699626ee3774c0cceed86099663e8fb00c5ffae7ea911c"
-# TTS 推理依赖并集（含 IndexTTS 基线与克隆/音频处理所需包）。
-_TTS_EXTRAS = [
-    "conformer==0.3.2",
-    "diffusers==0.39.0",
-    "hydra-core==1.3.6",
-    "HyperPyYAML==1.2.3",
-    "inflect==7.3.1",
-    "librosa==0.10.2",
-    "lightning==2.6.6",
-    "matplotlib==3.7.5",
-    "networkx==3.1",
-    "onnx==1.22.0",
-    "protobuf==5.29.6",  # onnx==1.22 要 >=4.25.1；抬升理由见上方注释（安全公告）
-    "pydantic==2.7.0",
-    "rich==13.7.1",
-    "soundfile==0.12.1",
-    "numpy==1.26.4",  # numba（IndexTTS 侧）与 librosa 共同的兼容锚点
-    "x-transformers==2.11.24",
-    "gdown==6.4.0",
-    "wget==3.2",
-    "pyarrow==25.0.1",
-]
-# 人声分离（参考音频清洗「彻底档」，vocal_separation.py）：MDX-Net 的 ORT
+# 人声分离的推理依赖（audio-separator / ORT）；保留给旧分离 worker 直到迁移完成。
 # 后端单独按 GPU/CPU 变体安装（_install_ort），不进本组以免解析器拉默认轮。
 # torch/torchvision 必须显式 pin——onnx2torch 的裸 torchvision 依赖会把 torch
 # 拉到 2.14（双栈全炸，2026-09-28 实测）；分离全程 onnxruntime，CPU 轮即可。
@@ -148,17 +118,9 @@ _SEPARATION_EXTRAS = [
     "samplerate==0.1.0",
     "scipy==1.13.1",
 ]
-# 分析与 kokoro 两个依赖组的清单位于 runtime_groups（连同跳过判据与结尾验收）。
-# openai-whisper 20231117 在构建期需要 pkg_resources（已废）：20250625 是
-# Windows 实测可构建版。
-# main 分支是移动目标：zip 字节数随上游推送变化，精确校验必碎——钉 commit。
-_INDEXTTS_REV = "ee40fa7d6c6b8a2c7f06105f9f1e65775b74868c"
-_INDEXTTS_SOURCES = [
-    f"https://gh-proxy.com/https://github.com/index-tts/index-tts/archive/{_INDEXTTS_REV}.zip",
-    f"https://github.com/index-tts/index-tts/archive/{_INDEXTTS_REV}.zip",
-]
-_INDEXTTS_ZIP_SIZE = 35993020
-_INDEXTTS_ZIP_SHA256 = "a0e2c53621b090e142faee23e6815b9074548cffca2ff13d036a7025f6285468"
+# 分析依赖组的清单位于 runtime_groups（连同跳过判据与结尾验收）。
+# 旧 ASR 路径仍依赖 openai-whisper 20250625 / funasr；待 ASR 全面迁移 audio.cpp
+# 后连同这份 venv 一起移除。
 
 
 def _gpu_variant() -> str:
@@ -507,11 +469,9 @@ def warm_status_cache(data_dir: Path) -> None:
 
 
 def status(data_dir: Path) -> dict[str, Any]:
-    """venv 安装态：installed = 双栈 TTS 基线（indextts+torch）通过；groups 按能力分族。
+    """venv 安装态：installed = funasr + torch 通过；groups 按能力分族。
 
-    目录在但坏=未装完，可重装修复。groups 是 E-2 扩容后的按族探针（一次子进程
-    逐个 __import__ 记成败）：indextts 需源码路径引入，funasr/kokoro 是纯 pip 组。
-    installed 维持旧口径（双栈 TTS）——前端既有判据零改动，新消费者读 groups。
+    目录在但坏=未装完，可重装修复。groups 是逐组 import 探针（一次子进程记成败）。
 
     探针冷启十几到四十秒，过期后同步等它会占住查询池的工人：缓存 60s，过期先
     回旧值、由单个后台线程刷新；装完由 install 作废缓存，下一次查询同步重探。
@@ -535,22 +495,15 @@ def _status_uncached(data_dir: Path) -> dict[str, Any]:
             "groups": {},
             "ort_gpu": ort_state(data_dir),
         }
-    src = data_dir / "runtimes" / "indextts-src"
     probe_code = (
-        "import json, sys\n"
-        f"sys.path.insert(0, r'{src}')\n"
+        "import json\n"
         "groups = {}\n"
-        "for name in ('indextts', 'funasr', 'kokoro'):\n"
+        "for name in ('funasr', 'torch'):\n"
         "    try:\n"
         "        __import__(name)\n"
         "        groups[name] = True\n"
         "    except Exception:\n"
         "        groups[name] = False\n"
-        "try:\n"
-        "    import torch\n"
-        "    groups['torch'] = True\n"
-        "except Exception:\n"
-        "    groups['torch'] = False\n"
         "print(json.dumps(groups))"
     )
     try:
@@ -565,7 +518,7 @@ def _status_uncached(data_dir: Path) -> dict[str, Any]:
             except ValueError:
                 groups = {}
         return {
-            "installed": bool(groups.get("indextts") and groups.get("torch")),
+            "installed": bool(groups.get("funasr") and groups.get("torch")),
             "dir": str(venv),
             "torch_variant": torch_variant(data_dir),
             "groups": groups,
@@ -659,14 +612,8 @@ def install(
     _variant_marker(data_dir).write_text(variant, encoding="utf-8")
     _check_cancel()
 
-    # ④ TTS 依赖（清华镜像；transformers 定 4.52.1 = IndexTTS 硬需要）。
-    # 无条件重跑：pin 收敛即修复语义，解析器对已满足的 pin 是快速空转。
-    _pct(45, "安装 TTS 推理依赖（transformers 4.52 等）")
-    # descript-audiotools 的教训（2026-09-29 真机实证）：它不是「上游搭车依赖」——
-    # indextts/s2mel/dac 有 4 处真实 import，剔除后 IndexTTS worker 必死在
-    # ModuleNotFoundError。但它的 protobuf<3.20 陈年 pin 与 onnx>=4.25 死锁是真，
-    # 所以必须 --no-deps 单独装（只取包本体），import 链上真正缺的 9 个子依赖
-    # 走常规批次（都是无恩怨的纯工具包）。
+    # ④ 基础依赖（清华镜像；旧 ASR funasr 路径保留的最小集合）。
+    _pct(45, "安装基础依赖（transformers 4.52 等）")
     _run_uv(uv, venv, "pip", "install",
             "transformers==4.52.1", "omegaconf", "accelerate", "munch", "einops",
             "json5", "wetext", "cn2an", "jieba", "numba",
@@ -674,7 +621,7 @@ def install(
             "g2p-en", "modelscope==1.27.0",
             "flatten-dict", "pysbd", "decorator", "ffmpy", "importlib-resources",
             "tensorboard", "randomname", "argbind", "docstring-parser",
-            *_TTS_EXTRAS, *_SEPARATION_EXTRAS, "--index-url", _PYPI_MIRROR)
+            *_SEPARATION_EXTRAS, "--index-url", _PYPI_MIRROR)
     _check_cancel()
     _run_uv(uv, venv, "pip", "install", "--no-deps", "descript-audiotools==0.7.2",
             "--index-url", _PYPI_MIRROR)
@@ -684,37 +631,21 @@ def install(
             "--index-url", _PYPI_MIRROR)
     _check_cancel()
 
-    # ④b/④c 分析与 kokoro 依赖组：安装与跳过判据都在 runtime_groups（单源，见那里
-    # 关于「标记会说谎、import 才是真相」的说明；kokoro 必须探到 misaki.zh，
-    # 2026-12-10 实锤：只探本体会让存量 venv 永远缺中文 g2p 的 ordered-set）。
+    # ④b 分析依赖组：安装与跳过判据都在 runtime_groups（单源，见那里关于
+    # 「标记会说谎、import 才是真相」的说明）。
     runtime_groups.install_groups(
         uv, venv, py, run_uv=_run_uv, check_cancel=_check_cancel, progress=_pct
     )
 
-    # ④d 人声分离 ORT：N 卡 + CUDA 运行库才装 GPU 轮，装完立刻真建 session 探测；
+    # ④c 人声分离 ORT：N 卡 + CUDA 运行库才装 GPU 轮，装完立刻真建 session 探测；
     # 探测失败回 CPU 轮并留原因——GPU 安装态不等于 GPU 可用。
     _install_ort(uv, venv, data_dir, check_cancel=_check_cancel, progress=_pct)
     _check_cancel()
 
-    # ⑤ 源码：IndexTTS zip（源码落位，运行时经 sys.path 引入）
-    src_root = runtimes / "indextts-src"
-    if not (src_root / "pyproject.toml").is_file():
-        _pct(75, "获取 IndexTTS 源码")
-        archive = runtime_assets.materialize_archive(
-            "indextts-src.zip", runtimes / "indextts-src.zip", _INDEXTTS_ZIP_SIZE,
-            _INDEXTTS_ZIP_SHA256, _INDEXTTS_SOURCES, cancel,
-        )
-        _extract_zip_stripped(archive, src_root)
-        if archive == runtimes / "indextts-src.zip":
-            archive.unlink(missing_ok=True)
-    # IndexTTS 上游 pyproject 用了 uv 专属 TOML 扩展写 optional-deps（PEP 517 解析
-    # 直接拒），不走 pip；worker 自举 sys.path。
-    _check_cancel()
-
-    # ⑥ 自检：三族各一遍
+    # ⑤ 自检：funasr + torch
     _pct(96, "自检（首次 import 较慢）")
     if not status(data_dir)["installed"]:
-        raise RuntimeError("自检失败：venv 已建但 indextts 导入异常，可重试修复")
+        raise RuntimeError("自检失败：venv 已建但 funasr 导入异常，可重试修复")
     runtime_groups.assert_groups_importable(py)
     invalidate_status(data_dir)  # 运行环境刚变：装前探到的旧态不许再回给界面
     _pct(100, "完成")

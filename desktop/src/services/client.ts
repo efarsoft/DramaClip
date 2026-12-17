@@ -332,7 +332,7 @@ export const narrationApi = {
       ...(excludePlanIds ? { exclude_plan_ids: excludePlanIds } : {}),
       ...(promoTasks && promoTasks.length > 0 ? { promo_tasks: promoTasks } : {}),
     }),
-  /** 草稿配音：调方案时用快引擎（edge/kokoro）秒级出音；不是成片音，出片仍走 indexTTS。
+  /** 草稿配音：调方案时用快引擎（edge / audio.cpp 预置音色）秒级出音；不是成片音，出片仍走 tts.engine。
    *  narrationIds 给了只做那几段（单句试听）。 */
   draftAudio: (
     planId: string,
@@ -445,7 +445,7 @@ export const runtimeApi = {
     rpc<{ job_id: string }>('models.install_runtime', {}),
 } as const;
 
-/** 本地智能运行环境（E-2：tts-venv 承载 funasr/kokoro）：分组状态/一键安装。 */
+/** 本地识别运行环境（funasr / 人声分离）：分组状态/一键安装。 */
 export const localRuntimeApi = {
   status: (): Promise<{
     installed: boolean;

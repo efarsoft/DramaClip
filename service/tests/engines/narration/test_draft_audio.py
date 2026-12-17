@@ -10,7 +10,10 @@ import pytest
 from dramaclip.engines.narration import draft
 from dramaclip.engines.narration.models import NarrationText, PlanData
 
-SETTINGS: dict[str, str] = {"tts.voice.edge": "zh-CN-XiaoxiaoNeural", "tts.voice": "zf_001"}
+SETTINGS: dict[str, str] = {
+    "tts.voice.edge": "zh-CN-XiaoxiaoNeural",
+    "tts.voice.audiocpp": "zf_xiaoxiao",
+}
 
 
 def _plan(*ids: str) -> PlanData:
@@ -67,28 +70,28 @@ def test_auto_chain_skips_engines_that_cannot_be_built(
     result = draft.synthesize_draft_audio(
         _plan("n0"), SETTINGS, tmp_path, pool_factory=factory
     )
-    assert built == ["edge", "kokoro"]
-    assert result["engine"] == "kokoro"
+    assert built == ["edge", "audiocpp"]
+    assert result["engine"] == "audiocpp"
     assert [item["narration_id"] for item in result["items"]] == ["n0"]
     assert result["items"][0]["duration_s"] == 1.75
-    assert result["items"][0]["voice"] == "zf_001"
+    assert result["items"][0]["voice"] == "zf_xiaoxiao"
 
 
 def test_explicit_draft_engine_never_falls_back(tmp_path: Path, fake_audio: None) -> None:
     def factory(name: str, *_args: Any, **_kwargs: Any) -> _FakePool:
         raise RuntimeError("模型未下载")
 
-    with pytest.raises(RuntimeError, match="草稿引擎 kokoro 不可用"):
+    with pytest.raises(RuntimeError, match="草稿引擎 audiocpp 不可用"):
         draft.synthesize_draft_audio(
             _plan("n0"),
-            {**SETTINGS, draft.DRAFT_ENGINE_SETTING: "kokoro"},
+            {**SETTINGS, draft.DRAFT_ENGINE_SETTING: "audiocpp"},
             tmp_path,
             pool_factory=factory,
         )
 
 
-def test_chain_never_reaches_clone_engine(tmp_path: Path, fake_audio: None) -> None:
-    assert "indextts2" not in draft.DRAFT_CHAIN
+def test_chain_never_reaches_other_engines(tmp_path: Path, fake_audio: None) -> None:
+    assert "cosyvoice_cloud" not in draft.DRAFT_CHAIN
     with pytest.raises(RuntimeError, match="快引擎全不可用"):
         draft.synthesize_draft_audio(
             _plan("n0"),

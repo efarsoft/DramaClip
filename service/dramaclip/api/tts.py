@@ -1,9 +1,7 @@
-"""tts 命名空间：试听——配音域的即时反馈，只读语义（不改设置、不下载模型）。
+"""tts 命名空间：试听、参考音自动提取与清洗（只读试听，不改设置、不下载模型）。
 
-试听的全部价值在于「听到的就是选的那一件」，而三个引擎对不认识的音色一律**静默回退**
-（`engines/tts/engines/edge.py:28` 非 zh- 开头改用 DEFAULT_VOICE，`kokoro.py:33` 找不到
-voices/<name>.pt 改用 zf_001）。出片路径保留这份宽容是为了兼容升级前的全局 tts.voice 键，
-但试听不能跟着宽容：静默换嗓子等于让人拿别人的声音做决定，故这里把回退说破。
+试听和出片共用 `voice_chain` 与 `factory`：不认识的引擎/音色直接报错，不做静默
+回退——静默换嗓子等于让人拿别人的声音做决定。
 """
 
 from __future__ import annotations
@@ -40,10 +38,6 @@ _ERR_VOICE_UNAVAILABLE = voice_chain.ERR_VOICE_UNAVAILABLE
 #: 卡不存在：前端据此提示「这张卡没了」而不是内部错误。
 _ERR_VOICE_NOT_FOUND = -32325
 
-_ERR_TTS_PARAM = -32320
-_ERR_TTS_SYNTH = -32321
-_ERR_TTS_CLEAN = -32322
-
 #: 试听短句：一句带停顿、转折和直接引语的台词，标点处理与语气一听便知差别。
 PREVIEW_TEXT = "她推开门就愣住了：三年没见的妹妹，张口还是那句「哥，我回来了」。"
 #: 上限按「几秒钟的样本」定：本地引擎一句长文可能占着执行池几十秒，那已经是出片不是试听。
@@ -59,11 +53,11 @@ def register(router: Router, context: AppContext) -> None:
 
 
 def auto_voice(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """从剧集自动提取主角参考音色：选段 → 抽音频 → 人声分离 → 设为 IndexTTS 参考。
+    """从剧集自动提取主角参考音色：选段 → 抽音频 → 人声分离 → 设为 audio.cpp 参考。
 
     剧集本身就是最好的音色库：分析数据里「谁在什么时候说了什么」都有——选台词量
-    最大的主角最清晰的 4~10 秒连续段。提取后直接写入 tts.voice.indextts2，
-    用户不再需要手动找一段 wav（2026-09-30 出片预检拦截「voice 为空」的根治）。
+    最大的主角最清晰的 4~10 秒连续段。提取后直接写入 tts.voice.audiocpp，
+    用户不再需要手动找一段 wav。
     """
     from dramaclip.engines.tts import auto_voice as auto_voice_mod
     from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -82,7 +76,7 @@ def auto_voice(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     context.job_store.mark_running(job_id)
     try:
         picked = auto_voice_mod.extract_auto_voice(analysis_by_id, context.data_dir, episode_rows)
-        settings_repo.set_value(context.conn, "tts.voice.indextts2", picked["path"])
+        settings_repo.set_value(context.conn, "tts.voice.audiocpp", picked["path"])
     except Exception as exc:  # noqa: BLE001 - 失败原因进任务行，界面才有的可看
         context.job_store.mark_failed(
             job_id, f"自动提取参考音色失败：{type(exc).__name__}: {exc}"
@@ -102,14 +96,14 @@ def auto_voice(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         "end": picked["end"],
         "seconds": picked["seconds"],
         "quality": quality.grade,
-        "voice_set": "tts.voice.indextts2",
+        "voice_set": "tts.voice.audiocpp",
         "cleaned_with": picked.get("cleaned_with"),
         "compute": picked.get("compute"),
         "clean_reason": picked.get("clean_reason"),
     }
 
 def clean_reference(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """参考音频清洗：mode=separate（MDX-Net 人声分离，默认）| fast（ffmpeg 滤镜链）。
+    """参考音频清洗：mode=separate（人声分离，默认）| fast（ffmpeg 滤镜链）。
 
     清洗是「改善参考」不是门禁：产物落 <stem>.cleaned.wav 与源同目录，返回产物
     质检报告由前端展示——用不用清洗产物仍由用户决定（B6 同款：报告不拦路）。
@@ -223,11 +217,11 @@ def _reference_quality(engine: str, voice: str) -> dict[str, Any] | None:
     result 的 schema 无 additionalProperties:false，contract_sync 只钉 required
     集合与方法名单——附加字段属开放集，不动 protocol/*（禁碰）也合法。
     """
-    if engine not in ("indextts2", "audiocpp"):
-        return None  # 固定音色表引擎（edge/kokoro）没有参考音频这一说
+    if engine != "audiocpp":
+        return None  # 固定音色表引擎（edge/云端）没有参考音频这一说
     ref = Path(voice)
     if voice == "" or not ref.is_file():
-        return None  # 不是文件路径无从质检；合成失败自有报错，这里不替引擎判死
+        return None  # 不是文件路径（audio.cpp 预置音色）无从质检
     quality = reference_qc.inspect_reference(ref)
     return {
         "grade": quality.grade,
@@ -287,7 +281,7 @@ def _resolve_choice(
         raise RpcDomainError(_ERR_VOICE_UNAVAILABLE, str(exc)) from exc
     used = choice.engine or engine
     _assert_model_present(used, models_dir)
-    _assert_voice_honest(used, choice.voice, models_dir)
+    _assert_voice_honest(used, choice.voice)
     return choice.voice, used
 
 
@@ -303,21 +297,13 @@ def _assert_model_present(engine: str, models_dir: Path) -> None:
         )
 
 
-def _assert_voice_honest(engine: str, voice: str, models_dir: Path) -> None:
+def _assert_voice_honest(engine: str, voice: str) -> None:
     if engine == "edge" and not voice.startswith("zh-"):
         raise RpcDomainError(
             _ERR_TTS_PARAM,
             f"Edge 没有音色「{voice or '未指定'}」——引擎会静默改用 {DEFAULT_VOICE}，"
             "那样听到的不是你要选的那把嗓子",
         )
-    if engine == "kokoro":
-        pt = factory.model_dir(models_dir, "kokoro") / "voices" / f"{voice}.pt"
-        if not pt.is_file():
-            raise RpcDomainError(
-                _ERR_TTS_PARAM,
-                f"Kokoro 没有音色「{voice or '未指定'}」（{pt.name} 不在模型的 voices/ 里）"
-                "——引擎会静默改用 zf_001，那已经不是你在挑的音色",
-            )
 
 
 def _preview_audio(

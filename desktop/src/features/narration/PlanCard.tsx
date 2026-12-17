@@ -377,8 +377,8 @@ function PlanCopyModal({ plan, open, onClose }: { plan: NarrationPlan; open: boo
   );
 }
 
-/** 草稿音试听：快引擎（edge/kokoro）即时出声，只回答「这句读着顺不顺、断句对不对」。
- *  音色不是克隆音、出片仍走 indexTTS，所以按钮写「草稿音」而不写「试听成片」——
+/** 草稿音试听：快引擎（edge / audio.cpp 预置音色）即时出声，只回答「这句读着顺不顺、断句对不对」。
+ *  音色不是克隆音、出片仍走 tts.engine，所以按钮写「草稿音」而不写「试听成片」——
  *  失败原因（模型缺、引擎不可用）原样摆在提示里，不换个引擎糊过去。 */
 function DraftPlayButton({
   planId,

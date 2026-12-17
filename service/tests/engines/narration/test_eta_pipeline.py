@@ -21,7 +21,7 @@ _SEGMENT_WALL_S = 0.55
 
 
 class _SlowTts:
-    name = "kokoro"
+    name = "audiocpp"
 
     def use_worker_slot(self, _slot: int) -> None:
         pass
@@ -63,7 +63,7 @@ def test_pipeline_reports_eta_after_first_segment(
 
     pipeline.synthesize_narration_texts(
         _plan(["一" * 10, "二" * 10, "三" * 10]),
-        {"tts.engine": "kokoro", "hardware.tts_parallel": "1"},
+        {"tts.engine": "audiocpp", "hardware.tts_parallel": "1"},
         tmp_path / "tts",
         source_durations=_SOURCE,
         on_eta=etas.append,

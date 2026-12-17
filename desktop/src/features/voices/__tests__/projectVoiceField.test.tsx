@@ -36,7 +36,7 @@ function card(extra: Partial<VoiceProfileView> = {}): VoiceProfileView {
   return {
     id: 'vp_1',
     name: '林晚',
-    engine: 'indextts2',
+    engine: 'audiocpp',
     kind: 'reference',
     payload: 'voices/vp_1/seed.wav',
     fingerprint: 'b'.repeat(64),
@@ -115,13 +115,13 @@ describe('ProjectVoiceSection · 现状', () => {
       state({
         voice_profile_id: 'vp_1',
         name: '林晚',
-        engine: 'indextts2',
+        engine: 'audiocpp',
         inherited: false,
         effective_voice: '林晚',
       }),
     );
     show();
-    expect(await screen.findByText('林晚 · IndexTTS2')).toBeTruthy();
+    expect(await screen.findByText('林晚 · audio.cpp')).toBeTruthy();
     expect(screen.getByText('试听')).toBeTruthy();
     expect(screen.getByText(/解\s*绑/)).toBeTruthy();
   });

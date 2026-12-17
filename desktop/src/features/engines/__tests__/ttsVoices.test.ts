@@ -17,12 +17,10 @@ import {
 } from '../ttsVoices';
 
 describe('配音引擎下拉与音色表', () => {
-  it('下拉里只有工厂真能创建的引擎：audio.cpp + kokoro + indextts2 本地，三云端在册', () => {
+  it('下拉里只有工厂真能创建的引擎：audio.cpp 本地 + 三云端在册', () => {
     expect([...TTS_ENGINES]).toEqual([
       'audiocpp',
-      'kokoro',
       'edge',
-      'indextts2',
       'cosyvoice_cloud',
       'openai_compat',
     ]);
@@ -45,9 +43,11 @@ describe('配音引擎下拉与音色表', () => {
     expect(ttsEngineLabel('audiocpp')).toBe('audio.cpp');
   });
 
-  it('indextts2 音色=参考音频不走下拉，标签如实', () => {
+  it('撤下的旧本地 TTS 引擎没有音色可给，标签原样回显', () => {
     expect(voiceOptions('indextts2')).toEqual([]);
-    expect(ttsEngineLabel('indextts2')).toBe('IndexTTS-2.5');
+    expect(voiceOptions('kokoro')).toEqual([]);
+    expect(ttsEngineLabel('indextts2')).toBe('indextts2');
+    expect(ttsEngineLabel('kokoro')).toBe('kokoro');
   });
 
   it('撤下的引擎既没有音色可给，也没有编出来的名字', () => {
@@ -56,13 +56,13 @@ describe('配音引擎下拉与音色表', () => {
   });
 
   it('对照：在册引擎两样都有（否则上一条是空转通过的）', () => {
-    expect(voiceOptions('kokoro').length).toBeGreaterThan(0);
-    expect(ttsEngineLabel('kokoro')).toBe('Kokoro 82M');
+    expect(voiceOptions('audiocpp').length).toBeGreaterThan(0);
+    expect(ttsEngineLabel('audiocpp')).toBe('audio.cpp');
   });
 
   it('只有云端引擎免装模型：本地引擎一律有「缺模型」这一态', () => {
     expect(isModelFreeEngine('edge')).toBe(true);
-    expect(isModelFreeEngine('kokoro')).toBe(false);
+    expect(isModelFreeEngine('audiocpp')).toBe(false);
   });
 
   it('cosyvoice 云端音色表对齐官方列表：性别分组修正、下架音色移除', () => {    const options = voiceOptions('cosyvoice_cloud');
@@ -79,9 +79,9 @@ describe('配音引擎下拉与音色表', () => {
   });
 
   it('双角色音色键与后端读的键一致：错一个字两人就同色', () => {
-    expect(voiceSlotKey('indextts2', 'a')).toBe('tts.voice.indextts2.a');
-    expect(voiceSlotKey('indextts2', 'b')).toBe('tts.voice.indextts2.b');
+    expect(voiceSlotKey('audiocpp', 'a')).toBe('tts.voice.audiocpp.a');
+    expect(voiceSlotKey('audiocpp', 'b')).toBe('tts.voice.audiocpp.b');
     // 主参考音的键不能被 A/B 顶掉（升级前只配了 `tts.voice` 的旧库靠它回落）
-    expect(voiceSettingKey('indextts2')).toBe('tts.voice.indextts2');
+    expect(voiceSettingKey('audiocpp')).toBe('tts.voice.audiocpp');
   });
 });

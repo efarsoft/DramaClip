@@ -29,7 +29,6 @@ import {
   useDomainTabState,
 } from './CloudDomainUI';
 import { ttsCloudEngineOf } from './cloudDomains';
-import { RuntimeNotice } from './RuntimeNotice';
 import { deviceSelectProps } from './deviceOptions';
 import type { MachineSpecs } from './machineFit';
 import { AutoVoiceButton } from './AutoVoiceButton';
@@ -42,7 +41,6 @@ import { useDownloadState } from './useDownloadProgress';
 import { AudiocppRuntimeSlot } from './AudiocppRuntimeSlot';
 import { CloudNudgeCard } from './CloudNudgeCard';
 import { cloudRecommendation } from './cloudRecommend';
-import { useLocalRuntime } from './useLocalRuntime';
 import {
   TTS_ENGINES,
   isAudiocppPresetVoice,
@@ -54,18 +52,14 @@ import {
 
 const ENGINE_KIND_LABEL: Record<string, string> = {
   audiocpp: '本地 · 免费离线（audio.cpp）',
-  kokoro: '本地 · 免费离线',
   edge: '云端 · 免费无需 API Key',
-  indextts2: '本地 · 音色克隆（N 卡实时 / CPU 预生成）',
   cosyvoice_cloud: '云端 · 百炼按量计费',
   openai_compat: '云端 · 兼容端点按服务商计费',
 };
 
 const VOICE_HINT: Record<string, string> = {
   audiocpp: '预置音色走 audio.cpp Kokoro；选择参考音频则用已安装的克隆模型（IndexTTS-2.5 / Qwen3-TTS / CosyVoice3）',
-  kokoro: 'Kokoro 提供 100 个中文音色（55 女 + 45 男），下拉可搜索',
   edge: '微软官方中文音色，覆盖普通话 / 东北 / 陕西 / 粤语 / 台湾',
-  indextts2: '零样本克隆：选一段 3~10 秒干净人声做音色（如剧集主角台词）；截自剧集的参考带 BGM，先点「人声分离」',
   cosyvoice_cloud: '百炼预置音色，下拉可换；克隆音色在百炼控制台创建后把 id 填进自定义',
   openai_compat: '兼容端点音色=「模型名:音色名」（SiliconFlow）或克隆 speech: uri；其他服务商按其体系填',
 };
@@ -85,11 +79,8 @@ export function TtsTab({
   onImport,
 }: DomainTabProps): ReactElement {
   const { cloud, pane, activeCloud, segment } = useDomainTabState('tts_cloud', onChanged);
-  const recommendation = cloudRecommendation(
-    machine.gpu,
-    cloud.configs,
-    machine.caps?.indextts2_gpu?.ready === true,
-  );
+  const localReady = models.some((model) => model.engine === 'audiocpp' && model.status === 'installed');
+  const recommendation = cloudRecommendation(machine.gpu, cloud.configs, localReady);
   const engine = settings['tts.engine'] ?? '';
   const domainModels = localDomainModels(models, 'tts');
   const active = isModelFreeEngine(engine) ? undefined : activeAsset(models, 'tts', settings);
@@ -134,12 +125,6 @@ export function TtsTab({
         />
       )}
       {engine === 'audiocpp' ? <AudiocppRuntimeSlot /> : null}
-      {/* IndexTTS 运行环境安装槽：配音页固定显示（业主裁决 2026-09-24）——入口可见性
-          不该押在「先切到 indextts2」上，资产库那行的试听/选为生效随时会撞上它。
-          判据是 models.local_runtime_status：装好后槽自己消失，不是常驻横幅。
-          2~6GB 的独立 Python + torch 不悄悄装——「选为生效」不代装，给显式一键引导，
-          试听/自检/导出的失败文案指的就是这扇门（曾经只有文案没有门）。 */}
-      <RuntimeNotice domain="配音 TTS" />
       <Alert
         type="info"
         showIcon
@@ -311,16 +296,14 @@ function ActiveCard({
           <VoiceRow engine={engine} voice={voice} state={state} settings={settings} onSave={onSave} />
         ),
       },
-      ...(engine === 'indextts2'
+      ...(engine === 'audiocpp' && voice !== '' && !isAudiocppPresetVoice(voice)
         ? [
-            { label: '人声分离', value: <SeparationBackendNote machine={machine} /> },
-            // 双人对谈模式要两个角色两把声音；留空就两人同色，出片时会提示
             {
               label: '对谈双角色',
               value: (
                 <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: tokens.spaceSm }}>
-                  <RefVoiceSelect settings={settings} onSave={onSave} slot="a" />
-                  <RefVoiceSelect settings={settings} onSave={onSave} slot="b" />
+                  <RefVoiceSelect engine="audiocpp" settings={settings} onSave={onSave} slot="a" />
+                  <RefVoiceSelect engine="audiocpp" settings={settings} onSave={onSave} slot="b" />
                 </span>
               ),
             },
@@ -350,64 +333,6 @@ function ActiveCard({
   return <ActiveEngineCard {...card} />;
 }
 
-/** 分离后端只报安装期探测到的事实；实际任务用哪条路由清洗回执再确认。 */
-export function SeparationBackendNote({ machine }: { machine: MachineSpecs }): ReactElement | null {
-  const { installed, ortGpu, install, probeProblem } = useLocalRuntime();
-  const style = { color: tokens.textSecondary, fontSize: tokens.text.meta.size };
-  if (installed === null) {
-    // 探测中不占位；探测取不到得说「未知」——静默吞掉这一行等于把它从账上抹了（规格 H3 §3.2.1）
-    return probeProblem === '' ? null : (
-      <span style={{ ...style, color: tokens.colorWarning }}>
-        {`运行环境状态未知：探测失败（${probeProblem}）——人声分离后端未确认`}
-      </span>
-    );
-  }
-  if (!installed) {
-    return <span style={style}>运行环境未安装——人声分离暂不可用</span>;
-  }
-  // 宿主事实决定「重跑安装」有没有意义：非 NVIDIA 主机装了也不会启用 CUDA EP。
-  const hostMayHaveCuda =
-    machine.gpu === undefined ||
-    !machine.gpu.ready ||
-    machine.gpu.vendor === 'nvidia' ||
-    machine.gpu.vendor === 'unknown';
-  const retry = ortGpu === null || (!ortGpu.gpu && hostMayHaveCuda);
-  const retryButton = retry ? (
-    <Button
-      size="small"
-      type="link"
-      style={{ padding: 0, height: 'auto' }}
-      onClick={() => {
-        install();
-      }}
-    >
-      重跑安装
-    </Button>
-  ) : null;
-  if (ortGpu === null) {
-    return (
-      <span style={style}>
-        ONNX Runtime 后端未探测：重跑本地运行环境安装
-        {retryButton}
-      </span>
-    );
-  }
-  if (ortGpu.gpu) {
-    const provider = ortGpu.providers[0] ?? 'CUDAExecutionProvider';
-    return (
-      <span style={style}>
-        {`GPU（${provider}${ortGpu.version === '' ? '' : `，ORT ${ortGpu.version}`}）`}
-      </span>
-    );
-  }
-  return (
-    <span style={style}>
-      {`CPU${ortGpu.reason === '' ? '' : ` · ${ortGpu.reason}`}`}
-      {retryButton}
-    </span>
-  );
-}
-
 /** 音色与试听同处一格：换音色必然要再听一次，分成两格等于让人自己记着去点。 */
 function VoiceRow({
   engine,
@@ -424,27 +349,6 @@ function VoiceRow({
 }): ReactElement {
   if (engine === 'audiocpp') {
     return <AudiocppVoiceRow voice={voice} state={state} settings={settings} onSave={onSave} />;
-  }
-  if (engine === 'indextts2') {
-    return (
-      <span style={{ display: 'inline-flex', alignItems: 'flex-start', gap: tokens.spaceSm }}>
-        <AutoVoiceButton
-          onSave={(voicePath) => {
-            onSave({ [voiceSettingKey(engine)]: voicePath });
-          }}
-        />
-        <RefVoiceSelect settings={settings} onSave={onSave} />
-        {voice !== '' && (
-          <RefCleanButton
-            path={voice}
-            onCleaned={(path) => {
-              onSave({ [voiceSettingKey(engine)]: path });
-            }}
-          />
-        )}
-        <TtsPreviewButton engine={engine} voice={voice} blocked={previewNotice({ engine, voice, state })} />
-      </span>
-    );
   }
   return (
     <span style={{ display: 'inline-flex', alignItems: 'flex-start', gap: tokens.spaceSm }}>
@@ -471,6 +375,11 @@ function AudiocppVoiceRow({
     return (
       <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: tokens.spaceSm }}>
         <RefVoiceSelect engine="audiocpp" settings={settings} onSave={onSave} />
+        <AutoVoiceButton
+          onSave={(voicePath) => {
+            onSave({ [key]: voicePath });
+          }}
+        />
         <Button
           size="small"
           onClick={() => {
@@ -502,6 +411,11 @@ function AudiocppVoiceRow({
       >
         选择参考音频
       </Button>
+      <AutoVoiceButton
+        onSave={(voicePath) => {
+          onSave({ [key]: voicePath });
+        }}
+      />
       <TtsPreviewButton engine="audiocpp" voice={voice} blocked={previewNotice({ engine: 'audiocpp', voice, state })} />
     </span>
   );
@@ -543,7 +457,7 @@ function VoiceSelect({
     <SettingSelect
       value={settings[key] ?? ''}
       options={voiceOptions(engine, model)}
-      searchable={engine === 'kokoro' || engine === 'audiocpp'}
+      searchable={engine === 'audiocpp'}
       onChange={(value: string) => {
         onSave({ [key]: value });
       }}

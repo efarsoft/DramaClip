@@ -24,8 +24,6 @@ from dramaclip.api.models_runtime import (
     _failure_with_origin,  # noqa: F401 - 测试与外部诊断经 models_api 访问
     audiocpp_install,
     audiocpp_status,
-    indextts_status,
-    install_indextts,
     install_local_runtime,
     install_runtime,
     llama_install,
@@ -85,8 +83,6 @@ def register(router: Router, context: AppContext) -> None:
     router.register("models.nano_status", lambda params: nano_status(context, params))
     router.register("models.nano_install", lambda params: nano_install(context, params))
     router.register("models.install_runtime", lambda params: install_runtime(context, params))
-    router.register("models.indextts_status", lambda params: indextts_status(context, params))
-    router.register("models.install_indextts", lambda params: install_indextts(context, params))
     router.register(
         "models.local_runtime_status", lambda params: local_runtime_status(context, params)
     )

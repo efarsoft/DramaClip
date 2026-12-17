@@ -1,25 +1,24 @@
 """草稿配音：调方案阶段用「快引擎」即时出音，定稿出片仍走 `tts.engine`。
 
 ## 为什么单独一条链
-IndexTTS2 在本机 CPU 档单段 2~3 分钟（实测 RTF 15.8），改一句文案听效果要等
-分钟级、整条方案要等半小时——「调方案」这件事在本地克隆音色上不可用。
-edge / kokoro 是逐句流式合成，单段零点几秒出声，拿来当**草稿音**刚好：判断文案
-顺不顺、断句对不对、节奏赶不赶，不需要克隆音色的音质。
+audio.cpp 克隆模型在 CPU 档单段仍比云端慢，改一句文案听效果不想等分钟级。
+edge 逐句流式合成、单段零点几秒出声；audio.cpp 预置音色在无网时做本地兜底。
+判断文案顺不顺、断句对不对、节奏赶不赶，不需要克隆音色的音质。
 
 所以草稿链的定位只有一条：**只在调方案时出声，绝不冒充成片音**。
 - 产物落在 `work_dir`（调用方给 `context.work_dir / "draft-tts"`），与出片
   `work_dir/tts` 的产物和 `cache` 完全隔离：内容寻址键虽然含引擎名，但把草稿
   音写进出片目录等于让一次「缓存命中」把草稿嗓子当成片嗓子用上；
-- 链上只放快引擎（`edge` → `kokoro`），**永不回落 indextts2**——回落到慢引擎
-  等于把「等半小时」披上草稿的外衣，比报错更糟；
+- 链上只放快引擎（`edge` → `audiocpp`），**永不回落克隆模型**——回落到慢模型
+  等于把「等分钟级」披上草稿的外衣，比报错更糟；
 - 不做干音电平规整（`normalize_level=False`）：loudnorm 每次 2~3 秒，那是出片
   混音的前提，不是草稿音的前提——真机上它一项就占了草稿总耗时的八成；
-- 云端引擎（edge）逐段是网络等待，多线程并发不抢算力；本地引擎（kokoro）吃满
-  CPU，并发只会互相踩踏，所以并发度按引擎给，不是一律开满。
+- 云端引擎（edge）逐段是网络等待，多线程并发不抢算力；本地 audio.cpp 吃 CPU，
+  并发只会互相踩踏，所以并发度按引擎给，不是一律开满；
 - 逐段失败只记日志不抛，一段都没出声才抛：草稿是加速层，不是正确性层。
 
 ## 引擎与音色的取值
-`tts.draft_engine`：空/auto = 按 `edge` → `kokoro` 顺序试；写具体名字 = 只此一个，
+`tts.draft_engine`：空/auto = 按 `edge` → `audiocpp` 顺序试；写具体名字 = 只此一个，
 构造失败当场报（与 `_EnginePool` 的显式引擎纪律一致：静默换引擎会让人以为
 「草稿音就是成片音」，而音色完全不是一把嗓子）。
 音色取 `tts.voice.<草稿引擎>` → `tts.voice`；段级 `item.voice` 只在它对这个引擎
@@ -44,8 +43,8 @@ from dramaclip.engines.tts import emotion
 LogFn = Callable[[str, str], None]
 BuildPool = Callable[[str], Any]
 
-# 草稿链：只放逐句流式、秒级出声的引擎；indextts2 故意缺席（见模块头）。
-DRAFT_CHAIN: tuple[str, ...] = ("edge", "kokoro")
+# 草稿链：只放逐句流式、秒级出声的引擎；克隆模型故意缺席（见模块头）。
+DRAFT_CHAIN: tuple[str, ...] = ("edge", "audiocpp")
 DRAFT_ENGINE_SETTING = "tts.draft_engine"
 # 单引擎并发度：云端逐段是网络等待，4 路就够；本地引擎吃满 CPU，恒 1 路。
 DRAFT_PARALLEL: dict[str, int] = {"edge": 4}
@@ -74,8 +73,6 @@ def _draft_voice(engine: str, item: NarrationText, pool: Any, settings: dict[str
         return fallback
     if engine == "edge":
         return item.voice if item.voice.startswith("zh-") else fallback
-    if engine == "kokoro":
-        return item.voice if not Path(item.voice).suffix else fallback
     return fallback
 
 

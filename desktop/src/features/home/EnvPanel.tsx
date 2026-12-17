@@ -27,9 +27,11 @@ export function EnvPanel({
 }): ReactElement {
   const navigate = useNavigate();
   const asr = (models ?? []).find((m) => m.required);
-  const kokoro = (models ?? []).find((m) => m.model_id.includes('kokoro'));
-  // 本地智能运行环境（E-2）：本地识别/克隆/kokoro 的共同地基，缺组=待更新；
-  // 探测取不到是终局无数，要说「探测失败 + 原话」，不许留成「还在探」的省略号（规格 H3 §3.3）
+  const audioCppReady = (models ?? []).some(
+    (m) => m.engine === 'audiocpp' && m.status === 'installed',
+  );
+  // 本地旧 ASR 运行环境：探测取不到是终局无数，要说「探测失败 + 原话」，
+  // 不许留成「还在探」的省略号（规格 H3 §3.3）。
   const [runtime, setRuntime] = useState<{ ok: boolean | null; ready: boolean; problem: string }>({
     ok: null,
     ready: false,
@@ -42,7 +44,7 @@ export function EnvPanel({
         .status()
         .then((s) => {
           const groups = s.groups;
-          const ready = Boolean(s.installed && groups.funasr && groups.kokoro);
+          const ready = Boolean(s.installed && groups.funasr);
           setRuntime({ ok: ready, ready, problem: '' });
         })
         .catch((error: unknown) => {
@@ -75,27 +77,27 @@ export function EnvPanel({
             status: '未安装',
             action: { label: '去下载', path: '/engines/asr' },
           },
-    ttsEngine === 'kokoro'
-      ? kokoro?.status === 'installed'
-        ? { name: 'TTS 配音', ok: true, status: 'Kokoro 本地 · 已就绪' }
+    ttsEngine === 'audiocpp'
+      ? audioCppReady
+        ? { name: 'TTS 配音', ok: true, status: 'audio.cpp 本地 · 已就绪' }
         : {
             name: 'TTS 配音',
             ok: false,
-            status: 'Kokoro 缺模型',
+            status: 'audio.cpp 缺模型',
             action: { label: '去下载', path: '/engines/tts' },
           }
       : { name: 'TTS 配音', ok: true, status: 'Edge 云端 · 已就绪' },
     runtime.problem !== ''
-      ? { name: '本地运行环境', ok: null, status: `探测失败：${runtime.problem}` }
+      ? { name: '本地识别环境', ok: null, status: `探测失败：${runtime.problem}` }
       : runtime.ok === null
-        ? { name: '本地运行环境', ok: null, status: '…' }
+        ? { name: '本地识别环境', ok: null, status: '…' }
         : runtime.ready
-          ? { name: '本地运行环境', ok: true, status: '已就绪 · 识别/克隆/Kokoro' }
+          ? { name: '本地识别环境', ok: true, status: '已就绪 · 本地识别' }
           : {
-              name: '本地运行环境',
+              name: '本地识别环境',
               ok: false,
               status: !runtime.ok ? '未安装' : '待更新（缺依赖组）',
-              action: { label: '去安装', path: '/engines/tts' },
+              action: { label: '去安装', path: '/engines/asr' },
             },
     { name: 'FFmpeg 编码', ok: true, status: '内置 · 就绪' },
   ];

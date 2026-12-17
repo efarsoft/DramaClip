@@ -420,12 +420,6 @@ _REQUIREMENTS: dict[str, tuple[str, ...]] = {
         "qwen3-0.6b-q4km.gguf",
         "fsmn-vad.gguf",
     ),
-    # 模型根 = tts/kokoro/Kokoro-82M-v1.1-zh（与 engines/tts/factory._local_dir 同址）：
-    # 权重、config 与 voices/ 都在这一层，别再写成子目录相对路径——placement 已带这一层。
-    "kokoro": ("config.json", "*.pth", "voices"),
-    # worker 加载三件套（engines/tts/workers/indextts_worker.py：cfg_path=config.yaml，
-    # IndexTTS2 按 config 再取 gpt/s2mel 权重）。bpe.model 官方 2.5 仓库不带，不列判据。
-    "indextts2": ("config.yaml", "gpt.pth", "s2mel.pth"),
     # audio.cpp：每族一个子目录（目录名=家族），任一份 GGUF 即视为有模型；
     # 二进制另由 audio_assets 管。
     "audiocpp": ("*/*.gguf",),

@@ -95,18 +95,18 @@ describe('TtsPreviewButton · 出声', () => {
   it('点击后按选定的引擎与音色合成，并把产物交给音频元素播放', async () => {
     vi.stubGlobal('Audio', FakeAudio);
     preview.mockResolvedValue({
-      path: 'D:\\data\\cache\\analysis\\tts-preview\\kokoro-abc123.mp3',
+      path: 'D:\\data\\cache\\analysis\\tts-preview\\audiocpp-abc123.mp3',
       duration_s: 2.4,
-      engine: 'kokoro',
-      voice: 'zf_009',
+      engine: 'audiocpp',
+      voice: 'zf_xiaoxiao',
       text: '她推开门就愣住了',
     } satisfies PreviewResult);
-    render(<TtsPreviewButton engine="kokoro" voice="zf_009" />);
+    render(<TtsPreviewButton engine="audiocpp" voice="zf_xiaoxiao" />);
 
     await clickPreview();
 
     await waitFor(() => {
-      expect(preview).toHaveBeenCalledWith('kokoro', 'zf_009');
+      expect(preview).toHaveBeenCalledWith('audiocpp', 'zf_xiaoxiao');
     });
     await waitFor(() => {
       expect(last().plays).toBe(1);
@@ -117,7 +117,7 @@ describe('TtsPreviewButton · 出声', () => {
   it('第二次试听会先停掉上一次的声，两段不叠成杂音', async () => {
     vi.stubGlobal('Audio', FakeAudio);
     preview.mockResolvedValue({ path: 'D:\\a.mp3' } satisfies PreviewResult);
-    render(<TtsPreviewButton engine="kokoro" voice="zf_001" />);
+    render(<TtsPreviewButton engine="audiocpp" voice="zf_xiaobei" />);
 
     await clickPreview();
     await waitFor(() => {
@@ -155,8 +155,8 @@ describe('TtsPreviewButton · 出声', () => {
 
 describe('TtsPreviewButton · 不出声的理由', () => {
   it('服务端拒绝时把原因原样摆在按钮旁，不改口说已播放', async () => {
-    preview.mockRejectedValue(new Error('Kokoro 没有音色「zf_999」——引擎会静默改用 zf_001'));
-    render(<TtsPreviewButton engine="kokoro" voice="zf_999" />);
+    preview.mockRejectedValue(new Error('audio.cpp 没有音色「zf_999」'));
+    render(<TtsPreviewButton engine="audiocpp" voice="zf_999" />);
 
     fireEvent.click(button());
 
@@ -167,8 +167,8 @@ describe('TtsPreviewButton · 不出声的理由', () => {
   it('给了不可试听的原因时按钮禁用，点击不发请求', () => {
     render(
       <TtsPreviewButton
-        engine="kokoro"
-        voice="zf_001"
+        engine="audiocpp"
+        voice="zf_xiaobei"
         blocked="模型未下载，先下载后再试听"
       />,
     );

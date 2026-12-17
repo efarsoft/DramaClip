@@ -22,8 +22,6 @@ def test_factory_supports_exactly_the_wired_engines() -> None:
     assert factory.supported() == frozenset(
         {
             "edge",
-            "kokoro",
-            "indextts2",
             "cosyvoice_cloud",
             "openai_compat",
             "audiocpp",
@@ -31,7 +29,9 @@ def test_factory_supports_exactly_the_wired_engines() -> None:
     )
 
 
-@pytest.mark.parametrize("engine", ["sherpa_melo", "cosyvoice", "cosyvoice3"])
+@pytest.mark.parametrize(
+    "engine", ["sherpa_melo", "cosyvoice", "cosyvoice3", "kokoro", "indextts2"]
+)
 def test_dropped_engine_is_refused_not_silently_swapped(
     engine: str, tmp_path: Path
 ) -> None:

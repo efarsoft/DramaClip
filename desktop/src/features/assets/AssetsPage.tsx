@@ -48,10 +48,10 @@ export function AssetsPage(): ReactElement {
 
 function VoicesTab(): ReactElement {
   const library = useVoiceLibrary();
-  const [engine, setEngine] = useState('indextts2');
+  const [engine, setEngine] = useState('audiocpp');
   useEffect(() => {
     void settingsApi.get().then((values) => {
-      setEngine(values['tts.engine'] ?? 'indextts2');
+      setEngine(values['tts.engine'] ?? 'audiocpp');
     }).catch(() => undefined);
   }, []);
   return <VoiceLibrarySection library={library} engine={engine} />;

@@ -11,10 +11,10 @@ import type {
 
 export function model(over: Partial<ModelInfo> = {}): ModelInfo {
   return {
-    model_id: 'kokoro-82m',
+    model_id: 'audiocpp-kokoro',
     kind: 'tts',
-    engine: 'kokoro',
-    repo_id: 'hexgrad/Kokoro-82M-v1.1-zh',
+    engine: 'audiocpp',
+    repo_id: 'audio-cpp/audio.cpp-GGUF',
     name: 'Kokoro 82M 中文',
     required: false,
     status: 'installed',
@@ -26,10 +26,10 @@ export function model(over: Partial<ModelInfo> = {}): ModelInfo {
 
 export function report(over: Partial<VerifyReport> = {}): VerifyReport {
   return {
-    model_id: 'kokoro-82m',
+    model_id: 'audiocpp-kokoro',
     name: 'Kokoro 82M 中文',
     kind: 'tts',
-    engine: 'kokoro',
+    engine: 'audiocpp',
     engine_ready: true,
     ok: true,
     checks: [{ name: '必需文件齐全', status: 'pass' }],

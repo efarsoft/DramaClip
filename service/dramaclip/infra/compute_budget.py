@@ -23,13 +23,11 @@ from __future__ import annotations
 import os
 
 #: 需要常驻模型进程的本地克隆系引擎：一个槽位 = 一个 worker 进程 = 一份模型内存
-_LOCAL_CLONE_ENGINES = frozenset({"indextts2", "audiocpp"})
+_LOCAL_CLONE_ENGINES = frozenset({"audiocpp"})
 
 _MAX_TTS_WORKERS = 4
-#: 每个本地克隆 worker 的常驻估算：取引擎卡上 IndexTTS-2.5 的模型体积 10.22GB 再加
-#: 运行开销。旧值 6.0 是 2026-12 初的粗估，比模型本身还小 4.2GB——真机后果：64GB
-#: 机器空闲 25.9GB 时算出 4 槽，4 个 worker 同时冷启把内存挤爆，某个 worker 600s
-#: 没回就绪被看门狗杀掉（「IndexTTS worker 就绪握手超时」）。
+#: 每个本地克隆 worker 的常驻估算：audio.cpp 克隆模型（6~10GB）再加运行开销；
+#: 上限取大值 10.5GB，避免按小模型估算导致多 worker 同时冷启把内存挤爆。
 _LOCAL_WORKER_RAM_GB = 10.5
 #: 云端/轻量引擎每槽只占一条连接，内存不是约束
 _CLOUD_WORKER_RAM_GB = 0.2

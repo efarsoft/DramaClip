@@ -129,14 +129,12 @@ def test_non_nvidia_caps_are_not_ready_with_vendor_hint(snap: dict[str, Any]) ->
     for key in (
         "faster_whisper_gpu",
         "funasr_gpu",
-        "indextts2_gpu",
         "vocal_separation_gpu",
     ):
         assert caps[key]["ok"] is False and caps[key]["ready"] is False, key
         assert caps[key]["reason"], key
     assert "NVIDIA CUDA" in caps["vocal_separation_gpu"]["hint"]
     assert "仅支持" in caps["vocal_separation_gpu"]["hint"]
-    assert "音色克隆" in caps["indextts2_gpu"]["hint"]
     # 本地视觉另有 Vulkan 线路：有显卡即硬件可行，运行时未装才不 ready
     visual = caps["local_visual_2b"]
     assert visual["ready"] is False
@@ -159,31 +157,30 @@ def test_every_cap_carries_reason_and_goes_through_the_same_shape() -> None:
         assert set(cap) == {"ok", "ready", "hint", "reason"}, key
         assert isinstance(cap["ok"], bool) and isinstance(cap["ready"], bool), key
     assert caps["faster_whisper_gpu"]["reason"] == ""
-    assert caps["indextts2_gpu"]["ready"] is True
+    assert caps["funasr_gpu"]["ready"] is True
 
 
-def test_indextts2_ready_follows_the_tts_venv_torch_variant() -> None:
-    """torch cu128 是 tts-venv 的事：变体 cpu 就不许亮 ready，变体 cuda 才 ready。"""
+def test_funasr_ready_follows_the_torch_variant() -> None:
+    """本地识别走 tts-venv 的 torch：变体 cpu 不亮 ready，变体 cuda 才 ready。"""
     cpu = _caps(_NVIDIA_OK, cuda_runtime_installed=True, torch_variant="cpu")
     cuda = _caps(_NVIDIA_OK, cuda_runtime_installed=True, torch_variant="cuda")
-    assert cpu["indextts2_gpu"]["ok"] is True
-    assert cpu["indextts2_gpu"]["ready"] is False
-    assert "CPU 轮" in cpu["indextts2_gpu"]["reason"]
-    assert cuda["indextts2_gpu"]["ready"] is True
-    assert cuda["indextts2_gpu"]["hint"] == ""
+    assert cpu["funasr_gpu"]["ok"] is True
+    assert cpu["funasr_gpu"]["ready"] is False
+    assert "CPU 轮" in cpu["funasr_gpu"]["reason"]
+    assert cuda["funasr_gpu"]["ready"] is True
+    assert cuda["funasr_gpu"]["hint"] == ""
 
 
 def test_gtx10_blocks_torch_stack_but_not_ct2_or_ort() -> None:
-    """§3.5 主验收：sm_61 上 whisper 可用、torch 音色克隆永久不可用、分离仍可用。"""
+    """sm_61 上 whisper 可用、分离可用；funasr 看运行时实况。"""
     caps = _caps(
         _GTX10, cuda_runtime_installed=True, torch_variant="cpu",
         separation_ort={"variant": "gpu", "gpu": True, "reason": ""},
     )
     assert caps["faster_whisper_gpu"]["ok"] is True
-    assert caps["indextts2_gpu"]["ok"] is False, "sm_61 低于 torch cu128 的 sm_70 下界"
-    assert "sm_70" in caps["indextts2_gpu"]["hint"]
     assert caps["vocal_separation_gpu"]["ready"] is True
     assert caps["funasr_gpu"]["ok"] is True, "funasr 不写静态下限（两套运行时实况不同）"
+    assert "indextts2_gpu" not in caps
 
 
 def test_funasr_has_no_static_floor_ready_follows_the_probe(

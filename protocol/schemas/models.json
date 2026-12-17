@@ -797,50 +797,8 @@
       }
     },
     {
-      "name": "models.indextts_status",
-      "summary": "IndexTTS 运行环境安装态（venv 存在且 import 自检通过）",
-      "params": {
-        "type": "object",
-        "properties": {}
-      },
-      "result": {
-        "type": "object",
-        "required": [
-          "installed",
-          "dir"
-        ],
-        "properties": {
-          "installed": {
-            "type": "boolean"
-          },
-          "dir": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    {
-      "name": "models.install_indextts",
-      "summary": "引导 IndexTTS 运行环境（uv→venv→torch→依赖→源码→自检），作业模式有进度可取消",
-      "params": {
-        "type": "object",
-        "properties": {}
-      },
-      "result": {
-        "type": "object",
-        "required": [
-          "job_id"
-        ],
-        "properties": {
-          "job_id": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    {
       "name": "models.local_runtime_status",
-      "summary": "本地智能运行环境安装态（E-2：双栈 TTS + funasr/kokoro 分组探针）",
+      "summary": "本地识别运行环境安装态（funasr / torch 分组探针）",
       "params": {
         "type": "object",
         "properties": {}
@@ -866,13 +824,7 @@
           "groups": {
             "type": "object",
             "properties": {
-              "indextts": {
-                "type": "boolean"
-              },
               "funasr": {
-                "type": "boolean"
-              },
-              "kokoro": {
                 "type": "boolean"
               },
               "torch": {
@@ -885,7 +837,7 @@
     },
     {
       "name": "models.install_local_runtime",
-      "summary": "引导本地智能运行环境安装（诚实命名入口，与 install_indextts 同一实现）",
+      "summary": "引导本地识别运行环境安装（uv→venv→torch→funasr→自检，作业模式）",
       "params": {
         "type": "object",
         "properties": {}

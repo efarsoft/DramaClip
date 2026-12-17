@@ -188,7 +188,7 @@ const ENV_DOT: Record<EnvStatus, string> = {
   unknown: tokens.textTertiary,
 };
 
-/** 运行环境两行：CUDA 运行库（转写加速）+ 本地智能运行环境（本地识别/克隆/kokoro）。
+/** 运行环境两行：CUDA 运行库（转写加速）+ 本地识别运行环境（funasr / 人声分离）。
  * 总览口径（规格 §2.3 改）：CUDA 的下载就在本行行内——设备钉在 CPU 时隔壁 GPU 卡不渲染
  * 下载行，原先那句「去 GPU 卡下载」指向的是不在场的按钮。本地运行环境是 2~6GB 的独立栈，
  * 进度与分组判缺在它自己的安装槽里（ASR / 配音 TTS 页），那一行仍只给落点。 */
@@ -271,8 +271,8 @@ function cudaText(status: EnvStatus, vendor: GpuVendor, installing: boolean): st
 function localRuntimeText(status: EnvStatus): string {
   if (status === 'loading') return '检测中…';
   if (status === 'unknown') return '状态未知 · 探测失败，稍后刷新页面重试';
-  if (status === 'installed') return '已安装 · 本地识别 / 音色克隆 / Kokoro 可用';
-  return '未装齐 · 本地识别与克隆配音不可用（约 2~6GB，独立 Python + torch）';
+  if (status === 'installed') return '已安装 · 本地识别与人声分离可用';
+  return '未装齐 · 本地识别与人声分离不可用（含独立 Python，与安装包分离按需下载）';
 }
 
 function EnvRow({
@@ -437,7 +437,7 @@ function TierLine({ profile }: { profile: DeviceProfile }): ReactElement {
   // 实际 funasr 正跑在 GPU 上、只有 whisper 加速永久不支持
   const blocked = Object.entries(caps).filter(([key, cap]) => {
     if (cap.ok || cap.hint === '') return false;
-    return key !== 'indextts2_gpu' && key !== 'funasr_gpu';
+    return key !== 'funasr_gpu' && key !== 'faster_whisper_gpu';
   });
   const blockedList = blocked.map(([key]) => CAP_LABEL[key] ?? key);
   const blockedHint = blocked
@@ -513,7 +513,6 @@ function TierLine({ profile }: { profile: DeviceProfile }): ReactElement {
 
 const CAP_LABEL: Record<string, string> = {
   faster_whisper_gpu: '转写加速',
-  indextts2_gpu: '音色克隆',
   funasr_gpu: '本地 ASR',
   vocal_separation_gpu: '人声分离',
   local_visual_2b: '视觉 2B',

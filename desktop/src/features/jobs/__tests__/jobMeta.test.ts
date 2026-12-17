@@ -49,7 +49,7 @@ describe('类型词与路由', () => {
     'model_download',
     'model_import',
     'cuda_runtime',
-    'indextts_runtime',
+    'local_runtime',
     'voice_clean',
     'tools_extract',
     'tools_asr',
@@ -57,7 +57,7 @@ describe('类型词与路由', () => {
 
   it('十三种线上类型都有中文词；未知类型原样透出', () => {
     expect(jobTypeLabel('prescreen')).toBe('预筛');
-    expect(jobTypeLabel('indextts_runtime')).toBe('配音环境安装');
+    expect(jobTypeLabel('local_runtime')).toBe('识别环境安装');
     expect(jobTypeLabel('something_new')).toBe('something_new');
   });
 

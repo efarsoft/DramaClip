@@ -4,7 +4,7 @@
 - `_build_transcriber` / `factory.create` 传给引擎的 `device` 来自解析结论，不是设置原值；
 - 显式 `cuda` 撞上不可用的 cap 时必须**在构造引擎之前**炸——模型加载、worker 拉起
   都不该发生（规格 §3.6：cuda 是承诺）；
-- 云端引擎与没有 cap 的引擎（kokoro）不进解析表：透传，不替它们宣布可用性。
+- 云端引擎与没有 cap 的本地 TTS（audiocpp）不进解析表：透传，不替它们宣布可用性。
 """
 
 from __future__ import annotations
@@ -18,18 +18,16 @@ from dramaclip.engines.analysis import runtime
 from dramaclip.engines.analysis import transcriber as asr_mod
 from dramaclip.engines.narration import synthesis as synthesis_mod
 from dramaclip.engines.tts import factory
-from dramaclip.engines.tts.engines import indextts2 as indextts2_mod
-from dramaclip.engines.tts.engines import kokoro as kokoro_mod
+from dramaclip.engines.tts.engines import audiocpp as audiocpp_mod
 from dramaclip.infra import compute, config, device_resolve
 from dramaclip.infra.model_manager import registry
 
 _LOCAL_ASR = ("faster_whisper", "sensevoice", "paraformer")
-_LOCAL_TTS = ("indextts2",)
+_LOCAL_TTS = ("audiocpp",)
 _CAP = {
     "asr.faster_whisper": "faster_whisper_gpu",
     "asr.sensevoice": "funasr_gpu",
     "asr.paraformer": "funasr_gpu",
-    "tts.indextts2": "indextts2_gpu",
 }
 
 
@@ -103,8 +101,7 @@ def asr_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def tts_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(indextts2_mod, "IndexTts2Engine", _StubEngine)
-    monkeypatch.setattr(kokoro_mod, "KokoroEngine", _StubEngine)
+    monkeypatch.setattr(audiocpp_mod, "AudiocppEngine", _StubEngine)
 
 
 def _settings(**overrides: str) -> config.Settings:
@@ -170,32 +167,14 @@ def test_asr_cloud_engine_is_never_resolved(
     assert resolver.calls == []
 
 
-def test_tts_local_engine_receives_resolved_device(
+def test_tts_local_engine_receives_requested_device_passthrough(
     tmp_path: Path, resolver: _Recorder, tts_stubs: None
 ) -> None:
-    resolver.device = "cpu"
+    """audiocpp 不在解析表（cap 由 audio.cpp 二进制自判）：设备意图原样透传。"""
     for engine in _LOCAL_TTS:
-        built = factory.create(engine, tmp_path, device="auto", data_dir=tmp_path / "data")
-        assert built.kwargs["device"] == "cpu"
+        built = factory.create(engine, tmp_path, device="cuda", data_dir=tmp_path / "data")
+        assert built.kwargs["device"] == "cuda"
         assert resolver.calls[-1]["engine"] == engine
-
-
-def test_tts_cuda_blocked_fails_before_construction(
-    tmp_path: Path, resolver: _Recorder, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(indextts2_mod, "IndexTts2Engine", _ExplodingEngine)
-    resolver.blocked = {"indextts2"}
-    with pytest.raises(compute.ComputeUnavailableError, match="测试原因"):
-        factory.create("indextts2", tmp_path, device="cuda", data_dir=tmp_path / "data")
-
-
-def test_kokoro_has_no_cap_so_device_passes_through(
-    tmp_path: Path, resolver: _Recorder, tts_stubs: None
-) -> None:
-    """kokoro 不在解析表：猜一个 cap 等于替它宣布可用性，透传才是诚实的。"""
-    built = factory.create("kokoro", tmp_path, device="cuda", data_dir=tmp_path / "data")
-    assert built.kwargs["device"] == "cuda"
-    assert resolver.calls[-1]["engine"] == "kokoro"
 
 
 def test_edge_is_never_resolved(tmp_path: Path, resolver: _Recorder) -> None:
@@ -209,9 +188,9 @@ def test_engine_pool_forwards_data_dir(
     """narration 池的显式引擎在构造时就得带上解析入口——解析本身在工厂里发生。"""
     monkeypatch.setattr(synthesis_mod, "create_tts", _StubEngine)
     pool = synthesis_mod._EnginePool(
-        "indextts2", tmp_path, None, device="auto", data_dir=tmp_path / "data"
+        "audiocpp", tmp_path, None, device="auto", data_dir=tmp_path / "data"
     )
-    built = pool._instances["indextts2"]
+    built = pool._instances["audiocpp"]
     assert built is not None
     assert built.kwargs["data_dir"] == tmp_path / "data"
 

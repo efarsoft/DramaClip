@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AssetsPage } from '../AssetsPage';
 
 vi.mock('../../../services/client', () => ({
-  settingsApi: { get: vi.fn(() => Promise.resolve({ 'tts.engine': 'indextts2' })) },
+  settingsApi: { get: vi.fn(() => Promise.resolve({ 'tts.engine': 'audiocpp' })) },
   voiceApi: { list: vi.fn(() => Promise.resolve([])) },
   bgmApi: { library: vi.fn(() => Promise.resolve({ groups: [], tracks: [] })) },
   mediaUrl: (path: string) => path,

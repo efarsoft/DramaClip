@@ -148,7 +148,7 @@ def test_engines_that_never_emit_cues_are_left_alone(
     audio = _legacy(tmp_path)
     engine = _Tts(cues=_CUES)
 
-    assert _run(engine, audio, tmp_path, name="kokoro") is False
+    assert _run(engine, audio, tmp_path, name="audiocpp") is False
 
     assert engine.calls == 0 and not _sidecar(audio).exists()
 

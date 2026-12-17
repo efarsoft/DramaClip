@@ -35,7 +35,7 @@ def _context(memory_db: sqlite3.Connection, tmp_path: Path) -> SimpleNamespace:
 @pytest.fixture
 def stub_run_tts(monkeypatch: pytest.MonkeyPatch) -> None:
     def _stub(*_a: Any, **_k: Any) -> dict[str, Any]:
-        return {"ok": True, "engine": "kokoro", "duration_s": 1.0}
+        return {"ok": True, "engine": "audiocpp", "duration_s": 1.0}
 
     monkeypatch.setattr(selftest_mod, "run_tts", _stub)
 

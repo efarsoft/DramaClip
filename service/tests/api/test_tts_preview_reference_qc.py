@@ -1,4 +1,4 @@
-"""B6 preview 接线：indextts2 克隆场景响应附 reference_quality 质检报告。
+"""B6 preview 接线：audiocpp 克隆场景响应附 reference_quality 质检报告。
 
 附加字段是开放集（protocol schema 的 result 无 additionalProperties:false，
 contract_sync 只钉 required 集合与方法名单），不动 protocol/* 也合法。
@@ -51,9 +51,9 @@ def _context(tmp_path: Path) -> SimpleNamespace:
     )
 
 
-def _indextts2_ready(tmp_path: Path) -> None:
-    """indextts2 的 _assert_model_present 要模型目录存在（试听前置门槛，与质检无关）。"""
-    factory.model_dir(tmp_path / "models", "indextts2").mkdir(parents=True, exist_ok=True)
+def _audiocpp_ready(tmp_path: Path) -> None:
+    """audiocpp 的 _assert_model_present 要模型目录存在（试听前置门槛，与质检无关）。"""
+    factory.model_dir(tmp_path / "models", "audiocpp").mkdir(parents=True, exist_ok=True)
 
 
 def _ref(tmp_path: Path, name: str, samples: np.typing.NDArray[np.float32]) -> Path:
@@ -71,12 +71,12 @@ def _voiced(seconds: float) -> np.typing.NDArray[np.float32]:
     return (0.3 * np.sin(2 * np.pi * 220.0 * t) * env * ramp).astype(np.float32)
 
 
-def test_preview_attaches_reference_quality_for_indextts2_clone(tmp_path: Path) -> None:
+def test_preview_attaches_reference_quality_for_audiocpp_clone(tmp_path: Path) -> None:
     context = _context(tmp_path)
-    _indextts2_ready(tmp_path)
+    _audiocpp_ready(tmp_path)
     ref = _ref(tmp_path, "ref.wav", _voiced(5.0))
 
-    result = tts_api.preview(context, {"engine": "indextts2", "voice": str(ref)})
+    result = tts_api.preview(context, {"engine": "audiocpp", "voice": str(ref)})
 
     quality = result["reference_quality"]
     assert quality["grade"] == "good"
@@ -87,10 +87,10 @@ def test_preview_attaches_reference_quality_for_indextts2_clone(tmp_path: Path) 
 def test_preview_reference_quality_reports_poor_but_does_not_block(tmp_path: Path) -> None:
     """poor 也照常返回 path：质检是报告不是门禁，拦死是假门禁。"""
     context = _context(tmp_path)
-    _indextts2_ready(tmp_path)
+    _audiocpp_ready(tmp_path)
     ref = _ref(tmp_path, "silent.wav", np.zeros(_SR * 5, dtype=np.float32))
 
-    result = tts_api.preview(context, {"engine": "indextts2", "voice": str(ref)})
+    result = tts_api.preview(context, {"engine": "audiocpp", "voice": str(ref)})
 
     quality = result["reference_quality"]
     assert quality["grade"] == "poor"
@@ -113,8 +113,8 @@ def test_preview_omits_reference_quality_for_other_engines(
 def test_preview_omits_reference_quality_when_voice_is_not_a_file(tmp_path: Path) -> None:
     """voice 不是文件路径时无从质检——不附字段，也不替引擎判死（合成失败自有报错）。"""
     context = _context(tmp_path)
-    _indextts2_ready(tmp_path)
+    _audiocpp_ready(tmp_path)
 
-    result = tts_api.preview(context, {"engine": "indextts2", "voice": "not-a-path"})
+    result = tts_api.preview(context, {"engine": "audiocpp", "voice": "not-a-path"})
 
     assert "reference_quality" not in result

@@ -92,7 +92,7 @@ describe('workReadiness · 配音环节', () => {
     const kokoro = workReadiness({
       models: [model({ status: 'not_installed', size_bytes: 0 })],
       reports: reportsOf(),
-      settings: { 'tts.engine': 'kokoro' },
+      settings: { 'tts.engine': 'audiocpp' },
       ffmpegVersion: '8.1.1',
     });
     expect(kokoro[2]?.ok).toBe(false);

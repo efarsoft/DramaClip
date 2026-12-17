@@ -46,7 +46,7 @@ def test_unsupported_is_not_a_fallback() -> None:
 
 def test_explicit_gpu_success_requires_a_gpu_line() -> None:
     bad = compute.ComputeReport(
-        component="tts.kokoro", requested="gpu", resolved="cuda", actual="cpu",
+        component="tts.audiocpp", requested="gpu", resolved="cuda", actual="cpu",
         reason="静默回退",
     )
     with pytest.raises(compute.ComputeUnavailableError):

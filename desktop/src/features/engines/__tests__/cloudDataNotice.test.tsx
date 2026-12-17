@@ -9,7 +9,7 @@ describe('CloudDataNotice', () => {
   it.each([
     ['llm', '台词摘录', 'token', '本地端点', 'Ollama'],
     ['asr_cloud', '音频切片', '音频时长', '本地模型', 'Whisper'],
-    ['tts_cloud', '克隆参考音频', '字符', '本地引擎', 'Kokoro'],
+    ['tts_cloud', '克隆参考音频', '字符', '本地引擎', 'audio.cpp'],
     ['image', '画面帧', 'token', '关闭视觉轨', 'llama.cpp'],
     ['music_cloud', '风格描述', '生成时长', '本地 ACE-Step', 'ACE-Step'],
   ])('%s 域告知完整', (domain, payload, billing, disable, local) => {

@@ -38,7 +38,7 @@ describe('LocalRuntimeSlot · 统一运行环境', () => {
   it('未安装时给一键安装入口', async () => {
     show();
     expect(await screen.findByRole('button', { name: /安装运行环境/ })).toBeTruthy();
-    expect(screen.getByText(/本地智能运行环境未安装/)).toBeTruthy();
+    expect(screen.getByText(/本地识别运行环境未安装/)).toBeTruthy();
   });
 
   it('依赖组齐全时只留修复入口，不常驻安装横幅', async () => {

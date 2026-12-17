@@ -20,7 +20,7 @@ export const JOB_TYPE_LABELS: Readonly<Record<string, string>> = {
   model_download: '模型下载',
   model_import: '模型导入',
   cuda_runtime: 'CUDA 环境安装',
-  indextts_runtime: '配音环境安装',
+  local_runtime: '识别环境安装',
   bgm_generate: '配乐生成',
   voice_clean: '参考清洗',
   tools_extract: '文案提取',
@@ -41,7 +41,7 @@ const ENGINE_TYPES: ReadonlySet<string> = new Set([
   'model_download',
   'model_import',
   'cuda_runtime',
-  'indextts_runtime',
+  'local_runtime',
   'voice_clean',
 ]);
 
@@ -92,7 +92,7 @@ export function jobSubject(job: JobInfo, names: JobSubjectNames): string {
   if (job.type === 'model_download') return names.models.get(ref) ?? `模型 ${shortId(ref)}`;
   if (job.type === 'model_import') return ref === '' ? '本地文件' : `导入 ${ref}`;
   if (job.type === 'cuda_runtime') return 'CUDA 运行环境';
-  if (job.type === 'indextts_runtime') return 'IndexTTS 配音环境';
+  if (job.type === 'local_runtime') return '本地识别运行环境';
   if (job.type === 'export_selfcheck') return '历史成片补测';
   if (job.type === 'semantic') return '单集语义重对齐';
   return shortId(ref);

@@ -228,9 +228,9 @@ def test_render_export_feeds_settings_loudness_target_to_phase_c(
 def test_monologue_edge_voice_falls_back_to_clone_reference(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """双人对谈/内心独白槽位硬编码的 Edge 音色名，在克隆引擎（indextts2）下必须
+    """双人对谈/内心独白槽位硬编码的 Edge 音色名，在克隆引擎（audiocpp）下必须
     回退引擎默认参考音频——段级名字不是音频文件，克隆引擎拿它当路径直接报错
-    （2026-10-13 真机：mono-1 合成失败 engine=indextts2 当前 voice 为空）。"""
+    （2026-10-13 真机：mono-1 合成失败 engine=audiocpp 当前 voice 为空）。"""
     from dramaclip.engines.narration.modes_p2 import build_monologue
 
     reference = tmp_path / "ref.wav"
@@ -258,7 +258,7 @@ def test_monologue_edge_voice_falls_back_to_clone_reference(
     })
     pipeline.synthesize_narration_texts(
         plan,
-        {"tts.engine": "indextts2", "tts.voice.indextts2": str(reference)},
+        {"tts.engine": "audiocpp", "tts.voice.audiocpp": str(reference)},
         tmp_path / "cache" / "tts",
         source_durations={"ep1": 120.0},
     )

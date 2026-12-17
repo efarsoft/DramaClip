@@ -111,6 +111,6 @@ describe('attentionAssets · 进清单的门槛与排序', () => {
       selftestsOf(['warn-tts', selftestOk()]),
     );
     expect(items.map((item) => item.severity)).toEqual(['fail', 'unconfirmed', 'warn']);
-    expect(items.map((item) => item.model.model_id)).toEqual(['broken-tts', 'kokoro-82m', 'warn-tts']);
+    expect(items.map((item) => item.model.model_id)).toEqual(['broken-tts', 'audiocpp-kokoro', 'warn-tts']);
   });
 });

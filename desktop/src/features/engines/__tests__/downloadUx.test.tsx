@@ -100,8 +100,8 @@ describe('subscribeModelDownloadProgress · 事件原话进 store', () => {
 
   it('缺字段不瞎猜：没有 speed/eta/message 就是空串，界面上才显示「—」', () => {
     subscribeModelDownloadProgress();
-    progressEvent({ model_id: 'kokoro-82m', percent: 1, status: 'downloading' });
-    expect(useUiStore.getState().modelDownloads['kokoro-82m']).toEqual({
+    progressEvent({ model_id: 'audiocpp-kokoro', percent: 1, status: 'downloading' });
+    expect(useUiStore.getState().modelDownloads['audiocpp-kokoro']).toEqual({
       percent: 1,
       status: 'downloading',
       speed: '',
@@ -129,7 +129,7 @@ describe('DownloadSourceButton · 三态渲染', () => {
   it('下载中 → 禁用按钮带三件套', () => {
     useUiStore
       .getState()
-      .setModelDownload('kokoro-82m', { percent: 45, status: 'downloading', speed: '3.2 MB/s', eta: '1分02秒', message: '' });
+      .setModelDownload('audiocpp-kokoro', { percent: 45, status: 'downloading', speed: '3.2 MB/s', eta: '1分02秒', message: '' });
     render(
       <AntdApp>
         <DownloadSourceButton model={model()} onChanged={() => undefined} />
@@ -143,18 +143,18 @@ describe('DownloadSourceButton · 三态渲染', () => {
   it('failed → 「重试」：名字与动作同权重，点了真发下载（附录 B② 的失败态从不可见到可见可修）', () => {
     useUiStore
       .getState()
-      .setModelDownload('kokoro-82m', { percent: 30, status: 'failed', speed: '', eta: '', message: '磁盘空间不足：标称 1.5GB，当前盘仅剩 200MB' });
+      .setModelDownload('audiocpp-kokoro', { percent: 30, status: 'failed', speed: '', eta: '', message: '磁盘空间不足：标称 1.5GB，当前盘仅剩 200MB' });
     render(
       <AntdApp>
         <DownloadSourceButton model={model()} onChanged={() => undefined} />
       </AntdApp>,
     );
     fireEvent.click(screen.getByRole('button', { name: /重试/ }));
-    expect(download).toHaveBeenCalledWith('kokoro-82m', undefined);
+    expect(download).toHaveBeenCalledWith('audiocpp-kokoro', undefined);
   });
 
   it('done 之后回到常态下载按钮（完成态不该一直挂着）', () => {
-    useUiStore.getState().setModelDownload('kokoro-82m', { percent: 100, status: 'done', speed: '', eta: '', message: '' });
+    useUiStore.getState().setModelDownload('audiocpp-kokoro', { percent: 100, status: 'done', speed: '', eta: '', message: '' });
     render(
       <AntdApp>
         <DownloadSourceButton model={model()} onChanged={() => undefined} />
@@ -177,7 +177,7 @@ describe('下载中的取消入口（规格 H3 §3.1.2）', () => {
   });
 
   function downloading(): void {
-    useUiStore.getState().setModelDownload('kokoro-82m', {
+    useUiStore.getState().setModelDownload('audiocpp-kokoro', {
       percent: 45,
       status: 'downloading',
       speed: '2 MB/s',
@@ -193,12 +193,12 @@ describe('下载中的取消入口（规格 H3 §3.1.2）', () => {
 
   it('下载中就有「取消」：按 ref_id 认领那一支 model_download，取消成功随即销账', async () => {
     downloading();
-    jobList.mockResolvedValueOnce({ jobs: [job('j7', 'other-model'), job('j8', 'kokoro-82m')], server_time_ms: 0 });
+    jobList.mockResolvedValueOnce({ jobs: [job('j7', 'other-model'), job('j8', 'audiocpp-kokoro')], server_time_ms: 0 });
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     await waitFor(() => {
       expect(jobCancel).toHaveBeenCalledWith('j8');
     });
-    expect(useUiStore.getState().modelDownloads['kokoro-82m']).toBeUndefined();
+    expect(useUiStore.getState().modelDownloads['audiocpp-kokoro']).toBeUndefined();
   });
 
   it('服务端查不到进行中的下载（刷新页面后的过期账）→ 一样销掉，不留着假「下载中」', async () => {
@@ -206,16 +206,16 @@ describe('下载中的取消入口（规格 H3 §3.1.2）', () => {
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     expect(await screen.findByText(/服务端已经没有进行中的下载任务/)).toBeTruthy();
     expect(jobCancel).not.toHaveBeenCalled();
-    expect(useUiStore.getState().modelDownloads['kokoro-82m']).toBeUndefined();
+    expect(useUiStore.getState().modelDownloads['audiocpp-kokoro']).toBeUndefined();
   });
 
   it('不可中断时如实回：原因进提示，进度账不动（绝不谎报「已取消」）', async () => {
     downloading();
-    jobList.mockResolvedValueOnce({ jobs: [job('j8', 'kokoro-82m')], server_time_ms: 0 });
+    jobList.mockResolvedValueOnce({ jobs: [job('j8', 'audiocpp-kokoro')], server_time_ms: 0 });
     jobCancel.mockResolvedValueOnce({ job_id: 'j8', cancelling: false, reason: '任务已终态' });
     fireEvent.click(screen.getByRole('button', { name: /取\s*消/ }));
     expect(await screen.findByText(/取消没生效：任务已终态/)).toBeTruthy();
-    expect(useUiStore.getState().modelDownloads['kokoro-82m']?.status).toBe('downloading');
+    expect(useUiStore.getState().modelDownloads['audiocpp-kokoro']?.status).toBe('downloading');
   });
 });
 

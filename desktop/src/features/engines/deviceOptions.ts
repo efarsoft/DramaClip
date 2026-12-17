@@ -3,7 +3,7 @@
  * GPU 是承诺（`device_resolve` 会拒绝不 ready 的 gpu），所以界面只提供会被接受的
  * 值。词汇是 auto/gpu/cpu（2026-11-19 裁决）：cuda/xpu/dml 都是厂商后端，
  * 用户词汇不区分，`actual` 回执里记厂商真值。两类缺席必须保留 GPU 而不是藏掉：
- * 显卡还在探测中、该引擎没有能力判据（kokoro 一类）——「不知道」渲染成
+ * 显卡还在探测中、该引擎没有能力判据（audio.cpp / 云端）——「不知道」渲染成
  * 「不可用」就是假阴性（`unknown ≠ ok`）。
  */
 import type { DeviceCaps, GpuInfo } from '@dramaclip/protocol';
@@ -16,14 +16,11 @@ export interface DeviceOption {
 }
 
 /** 引擎 → cap 名：与后端 `device_resolve._COMPONENT_CAPS` 同一批键。
- * cosyvoice 系与 indextts2 共用 `indextts2_gpu`——那个键实质是「torch cu128 栈」。 */
+ * 本地 TTS（audio.cpp）按自身二进制与模型选后端，不在此表；无 cap 时 GPU 选项放行给引擎自判。 */
 const ENGINE_CAP: Readonly<Record<string, string>> = {
   faster_whisper: 'faster_whisper_gpu',
   sensevoice: 'funasr_gpu',
   paraformer: 'funasr_gpu',
-  indextts2: 'indextts2_gpu',
-  cosyvoice: 'indextts2_gpu',
-  cosyvoice3: 'indextts2_gpu',
 };
 
 const GPU_LABEL = 'GPU 加速（自动选最优线路）';

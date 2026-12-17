@@ -15,13 +15,13 @@ const AMD_READY: GpuInfo = {
 type DeviceCap_ = DeviceCaps[string];
 
 function capsOf(entry: Partial<DeviceCap_>): DeviceCaps {
-  return { indextts2_gpu: { ok: true, ready: false, hint: '', reason: '', ...entry } };
+  return { funasr_gpu: { ok: true, ready: false, hint: '', reason: '', ...entry } };
 }
 
 describe('deviceOptions', () => {
   it('cap ready → 给可用的 GPU', () => {
     const options = deviceOptions({
-      engine: 'indextts2', saved: 'auto', gpu: NVIDIA_READY,
+      engine: 'sensevoice', saved: 'auto', gpu: NVIDIA_READY,
       caps: capsOf({ ready: true }),
     });
     expect(options.map((o) => o.value)).toEqual(['auto', 'cpu', 'gpu']);
@@ -31,7 +31,7 @@ describe('deviceOptions', () => {
   it('cap 不 ready → 不给 GPU（读 cap 不读厂商：AMD 与老 N 卡同走这支）', () => {
     for (const gpu of [AMD_READY, NVIDIA_READY]) {
       const options = deviceOptions({
-        engine: 'indextts2', saved: 'auto', gpu, caps: capsOf({ ready: false, ok: false }),
+        engine: 'sensevoice', saved: 'auto', gpu, caps: capsOf({ ready: false, ok: false }),
       });
       expect(options.map((o) => o.value)).toEqual(['auto', 'cpu']);
     }
@@ -39,7 +39,7 @@ describe('deviceOptions', () => {
 
   it('已保存 gpu 但本机不 ready → 该项仍在，disabled 且带原因', () => {
     const options = deviceOptions({
-      engine: 'indextts2', saved: 'gpu', gpu: AMD_READY,
+      engine: 'sensevoice', saved: 'gpu', gpu: AMD_READY,
       caps: capsOf({ ready: false, ok: false, reason: '转写加速仅支持 NVIDIA CUDA' }),
     });
     const gpu = options.find((o) => o.value === 'gpu');
@@ -49,7 +49,7 @@ describe('deviceOptions', () => {
 
   it('存量设置值 cuda 视同 gpu：陈旧提示同样可见', () => {
     const options = deviceOptions({
-      engine: 'indextts2', saved: 'cuda', gpu: AMD_READY,
+      engine: 'sensevoice', saved: 'cuda', gpu: AMD_READY,
       caps: capsOf({ ready: false, ok: false, reason: '原因 X' }),
     });
     const gpu = options.find((o) => o.value === 'gpu');
@@ -59,27 +59,27 @@ describe('deviceOptions', () => {
 
   it('原因缺失时不渲染空括号', () => {
     const options = deviceOptions({
-      engine: 'indextts2', saved: 'gpu', gpu: AMD_READY, caps: capsOf({ ready: false }),
+      engine: 'sensevoice', saved: 'gpu', gpu: AMD_READY, caps: capsOf({ ready: false }),
     });
     expect(options.find((o) => o.value === 'gpu')?.label).toBe('GPU（本机不可用）');
   });
 
   it('显卡待探测 → 保留 GPU：探测中不等于不可用', () => {
     const options = deviceOptions({
-      engine: 'indextts2', saved: 'auto', gpu: { ...NVIDIA_READY, ready: false },
+      engine: 'sensevoice', saved: 'auto', gpu: { ...NVIDIA_READY, ready: false },
       caps: capsOf({ ready: false }),
     });
     expect(options.some((o) => o.value === 'gpu')).toBe(true);
   });
 
   it('caps 缺失（旧服务）→ 保留 GPU，不做假阴性', () => {
-    const options = deviceOptions({ engine: 'indextts2', saved: 'auto', gpu: NVIDIA_READY });
+    const options = deviceOptions({ engine: 'sensevoice', saved: 'auto', gpu: NVIDIA_READY });
     expect(options.some((o) => o.value === 'gpu')).toBe(true);
   });
 
-  it('引擎没有 cap（kokoro / edge）→ 不替它宣布可用性，原样给三档', () => {
+  it('引擎没有 cap（audiocpp / edge）→ 不替它宣布可用性，原样给三档', () => {
     const options = deviceOptions({
-      engine: 'kokoro', saved: 'auto', gpu: AMD_READY, caps: capsOf({ ready: false }),
+      engine: 'audiocpp', saved: 'auto', gpu: AMD_READY, caps: capsOf({ ready: false }),
     });
     expect(options.map((o) => o.value)).toEqual(['auto', 'cpu', 'gpu']);
   });
@@ -87,7 +87,7 @@ describe('deviceOptions', () => {
   it('ASR 两个引擎读各自的 cap：funasr 与 whisper 下限不同', () => {
     const caps: DeviceCaps = {
       faster_whisper_gpu: { ok: false, ready: false, hint: '', reason: '算力低于 ctranslate2 下限' },
-      indextts2_gpu: { ok: true, ready: true, hint: '', reason: '' },
+      funasr_gpu: { ok: true, ready: true, hint: '', reason: '' },
     };
     expect(
       deviceOptions({ engine: 'faster_whisper', saved: 'auto', gpu: NVIDIA_READY, caps })

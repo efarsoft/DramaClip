@@ -52,9 +52,9 @@ export function RuntimeTab({
       </SectionCard>
       <SectionCard>
         <div style={{ display: 'grid', gap: tokens.spaceMd }}>
-          <strong style={{ color: tokens.textPrimary }}>本地智能运行环境</strong>
+          <strong style={{ color: tokens.textPrimary }}>本地识别运行环境</strong>
           <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            本地 ASR、IndexTTS / CosyVoice、Kokoro 与人声分离共用；按依赖组判缺，装好后的修复也在这里。
+            本地 ASR 与人声分离共用；按依赖组判缺，装好后的修复也在这里。
           </span>
           <LocalRuntimeSlot scope="all" />
         </div>

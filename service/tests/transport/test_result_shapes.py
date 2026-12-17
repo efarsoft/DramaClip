@@ -53,8 +53,6 @@ _UNMODELLED_FROZEN: frozenset[str] = frozenset(
         "models.import_commit",
         "models.import_forget",
         "models.import_records",
-        "models.indextts_status",
-        "models.install_indextts",
         "models.llama_status",
         "models.local_runtime_status",
         "models.nano_install",

@@ -17,7 +17,7 @@ _SOURCE = {"ep1": 300.0}
 class _SlotTts:
     """记录自己被绑到哪个槽位、合成过哪些文案的替身引擎。"""
 
-    name = "kokoro"
+    name = "audiocpp"
 
     def __init__(self) -> None:
         self.slot: int | None = None
@@ -57,7 +57,7 @@ def _plan(*texts: str) -> PlanData:
 
 def _install(monkeypatch: pytest.MonkeyPatch, made: list[_SlotTts]) -> None:
     def fake_create(engine: str, models_dir: Any = None, **kwargs: Any) -> Any:
-        assert engine == "kokoro"
+        assert engine == "audiocpp"
         one = _SlotTts()
         made.append(one)
         return one
@@ -72,7 +72,7 @@ def test_parallel_slots_get_distinct_engine_instances(
     made: list[_SlotTts] = []
     _install(monkeypatch, made)
     plan = _plan("一", "二", "三", "四")
-    settings = {"tts.engine": "kokoro", "hardware.tts_parallel": "2"}
+    settings = {"tts.engine": "audiocpp", "hardware.tts_parallel": "2"}
 
     laid = pipeline.synthesize_narration_texts(
         plan, settings, tmp_path / "tts", source_durations=_SOURCE
@@ -97,7 +97,7 @@ def test_single_slot_keeps_serial_shape(
 ) -> None:
     made: list[_SlotTts] = []
     _install(monkeypatch, made)
-    settings = {"tts.engine": "kokoro", "hardware.tts_parallel": "1"}
+    settings = {"tts.engine": "audiocpp", "hardware.tts_parallel": "1"}
 
     pipeline.synthesize_narration_texts(
         _plan("一", "二"), settings, tmp_path / "tts", source_durations=_SOURCE
@@ -114,6 +114,6 @@ def test_missing_setting_stays_serial(
     _install(monkeypatch, made)
     # 缺键当串行：手搭 settings 的脚本/测试不会因为「自动档」凭空多开 worker
     pipeline.synthesize_narration_texts(
-        _plan("一"), {"tts.engine": "kokoro"}, tmp_path / "tts", source_durations=_SOURCE
+        _plan("一"), {"tts.engine": "audiocpp"}, tmp_path / "tts", source_durations=_SOURCE
     )
     assert len(made) == 1

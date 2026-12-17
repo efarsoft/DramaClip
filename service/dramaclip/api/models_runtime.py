@@ -200,22 +200,15 @@ def install_runtime(context: AppContext, params: dict[str, Any]) -> dict[str, An
 
 
 
-def indextts_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """IndexTTS 运行环境安装态（引擎卡内联安装槽的判据）。"""
-    from dramaclip.infra.model_manager import tts_runtime
-
-    return tts_runtime.status(context.data_dir)
-
-
 def local_runtime_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """本地智能运行环境安装态（按能力分组：indextts/funasr/kokoro/torch）。"""
+    """本地识别运行环境安装态（按能力分组：funasr / torch）。"""
     from dramaclip.infra.model_manager import tts_runtime
 
     return tts_runtime.status(context.data_dir)
 
 
 def install_local_runtime(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """引导本地智能运行环境安装（诚实命名的入口，与 install_indextts 同一实现）。
+    """引导本地识别运行环境安装（诚实命名的入口）。
 
     ``repair=true``：环境看起来装好了也照跑。安装流程每一步都是幂等的（uv/venv 已在
     就跳过、依赖按 pin 收敛重装），所以「重跑一遍」就是可用的修复手段——此前那句
@@ -224,18 +217,9 @@ def install_local_runtime(context: AppContext, params: dict[str, Any]) -> dict[s
     """
     return _install_local_runtime(
         context,
-        ready_label="本地智能运行环境已就绪",
+        ready_label="本地识别运行环境已就绪",
         repair=bool(params.get("repair")),
     )
-
-
-def install_indextts(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """引导运行环境安装（作业模式：uv → venv → torch → 依赖 → 源码 → 自检）。
-
-    旧入口名保留：E-2 后 venv 承载的不止 IndexTTS（funasr/kokoro 并入），
-    前端逐步切到 install_local_runtime。
-    """
-    return _install_local_runtime(context, ready_label="IndexTTS 运行环境已就绪")
 
 
 def _failure_with_origin(exc: Exception) -> str:
@@ -265,9 +249,9 @@ def _install_local_runtime(
     # 拒装判据 = 全能力组齐备：存量已装用户（双栈 ok 但缺 E-2 新组）必须能触发
     # 补装，不能被旧的「双栈即 installed」口径挡在门外。repair 显式要求时不拒——
     # 「装好了但坏了」正是最需要重跑一遍的那一类，而安装流程每步幂等。
-    if not repair and state["installed"] and groups.get("funasr") and groups.get("kokoro"):
+    if not repair and state["installed"] and groups.get("funasr"):
         raise RpcDomainError(_ERR_MODEL_STATE, ready_label)
-    active = first_active_job(context, "indextts_runtime")
+    active = first_active_job(context, "local_runtime")
     if active is not None:
         raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
 
@@ -279,13 +263,13 @@ def _install_local_runtime(
                 job_id, float(percent), stage
             ),
         )
-        return "本地智能运行环境安装完成"
+        return "本地识别运行环境安装完成"
 
     job_id = launch_threaded_job(
         context,
-        job_type="indextts_runtime",
-        ref_id="indextts-runtime",
-        thread_prefix="indextts-runtime",
+        job_type="local_runtime",
+        ref_id="local-runtime",
+        thread_prefix="local-runtime",
         work=_install,
         failure_message=_failure_with_origin,
     )

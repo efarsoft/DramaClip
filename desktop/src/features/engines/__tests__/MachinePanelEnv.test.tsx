@@ -348,15 +348,15 @@ describe('总览页 · 设备档位行的 GPU 加速灯', () => {
   /** 灯只许读后端 ready：运行环境装没装是另一笔账，不许在这里覆盖算力结论。 */
   const profileWith = (cap: { ok: boolean; ready: boolean; reason: string }): HealthResult => ({
     ...NVIDIA_HEALTH,
-    device_profile: { ...NVIDIA_PROFILE, caps: { indextts2_gpu: { hint: '', ...cap } } },
+    device_profile: { ...NVIDIA_PROFILE, caps: { vocal_separation_gpu: { hint: '', ...cap } } },
   });
 
   it('运行环境已装但后端说 ready=false（torch 是 CPU 轮）→ 灯不亮', async () => {
     vi.mocked(localRuntimeApi.status).mockResolvedValue({
-      installed: true, dir: 'C:/rt', torch_variant: 'cpu', groups: { indextts: true },
+      installed: true, dir: 'C:/rt', torch_variant: 'cpu', groups: { funasr: true, torch: true },
     });
     renderPanel(profileWith({ ok: true, ready: false, reason: '本地运行环境的 torch 是 CPU 轮' }));
-    expect(await screen.findByText(/硬件满足但待运行时：音色克隆/)).toBeTruthy();
+    expect(await screen.findByText(/硬件满足但待运行时：人声分离/)).toBeTruthy();
     expect(screen.queryByText(/GPU 加速已生效/)).toBeNull();
   });
 
@@ -365,7 +365,7 @@ describe('总览页 · 设备档位行的 GPU 加速灯', () => {
       installed: false, dir: '', torch_variant: 'unknown', groups: {},
     });
     renderPanel(profileWith({ ok: true, ready: true, reason: '' }));
-    expect(await screen.findByText(/GPU 加速已生效：音色克隆/)).toBeTruthy();
+    expect(await screen.findByText(/GPU 加速已生效：人声分离/)).toBeTruthy();
   });
 });
 

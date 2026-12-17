@@ -96,8 +96,7 @@ DEFAULTS: dict[str, str] = {
     # 本地 TTS 设备：auto=能力+运行时都过才用 GPU，失败回退并记账；gpu=承诺走本机
     # 最优 GPU 线路（cuda/xpu/dml 择优），失败即报错；存量值 cuda 归一为 gpu
     "tts.device": "auto",
-    # 音色按引擎独立成键：两引擎音色体系互不相通（Kokoro 音色名 / 微软官方名）
-    "tts.voice.kokoro": "zf_001",
+    # 音色按引擎独立成键：两引擎音色体系互不相通（audio.cpp 音色名 / 微软官方名）
     "tts.voice.audiocpp": "zf_xiaobei",
     "tts.voice.edge": "zh-CN-XiaoxiaoNeural",
     # 语速（"1.1" 这类倍率字符串）：空 = 引擎默认。同 tts.model 的口径——
@@ -144,8 +143,8 @@ DEFAULTS: dict[str, str] = {
     # 预热大半白烧，且占着 GPU 不让位。关掉后出片照常真合成，功能不受影响。
     "narration.presynth_auto": "0",
     # 双人对谈两个角色的第二音色（克隆引擎专用）：空=两人同色，出片时留痕提示
-    "tts.voice.indextts2.a": "",
-    "tts.voice.indextts2.b": "",
+    "tts.voice.audiocpp.a": "",
+    "tts.voice.audiocpp.b": "",
     "download.hf_mirror": "https://hf-mirror.com",
     "download.ms_base": "https://modelscope.cn",
     # 成片响度目标（EBU R128）：Phase C 整片两遍 loudnorm 收口，见 engines/exporter/loudness.py

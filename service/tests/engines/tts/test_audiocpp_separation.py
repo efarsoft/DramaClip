@@ -185,6 +185,9 @@ def test_host_reuses_server_and_closes_after_last_release(
     data_dir = tmp_path / "data"
     _install_runtime(data_dir)
     _write_gguf(data_dir / "models/sep/audiocpp/htdemucs/m.gguf")
+    for host in list(audiocpp_runtime._HOSTS.values()):
+        host.close()
+    audiocpp_runtime._HOSTS.clear()
     _FakeServer.instances = []
     monkeypatch.setattr(audiocpp_runtime, "AudiocppServer", _FakeServer)
     try:

@@ -183,7 +183,7 @@ def test_voice_or_engine_change_never_reuses_the_old_audio(
 
     voice_a = _synthesize(_plan("同文"), tts_dir, {"tts.engine": "edge", "tts.voice": "甲"})
     voice_b = _synthesize(_plan("同文"), tts_dir, {"tts.engine": "edge", "tts.voice": "乙"})
-    engine_k = _synthesize(_plan("同文"), tts_dir, {"tts.engine": "kokoro", "tts.voice": "甲"})
+    engine_k = _synthesize(_plan("同文"), tts_dir, {"tts.engine": "audiocpp", "tts.voice": "甲"})
 
     first_paths = [t.audio_path for t in voice_a.narration_texts]
     assert [t.audio_path for t in voice_b.narration_texts] != first_paths, "换 voice 必须换文件"

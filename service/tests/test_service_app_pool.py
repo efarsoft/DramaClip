@@ -89,11 +89,9 @@ WRITE_OR_HEAVY = frozenset(
         # 探测型：起子进程 import torch/funasr（冷启动 20~115s，2026-12-05 实测）。
         # 留在只读小池会把 3 个工人全占死，project.list 跟着排队吃 -32090。
         "models.list",
-        "models.indextts_status",
         "models.local_runtime_status",
         "models.install_runtime",
         "models.install_local_runtime",
-        "models.install_indextts",
         "models.llama_install",
         # 语音运行时安装：归档下载与解压落位（作业体在线程里跑，入口仍算写操作）。
         "models.audiocpp_install",
@@ -183,7 +181,6 @@ def test_probe_queries_stay_out_of_read_lane() -> None:
     """探测型查询（子进程/扫盘）不进只读小池：2026-12-05 项目列表被它饿死。"""
     assert not _is_light_query("models.list")
     assert not _is_light_query("models.local_runtime_status")
-    assert not _is_light_query("models.indextts_status")
 
 
 def test_long_running_calls_stay_in_work_pool() -> None:

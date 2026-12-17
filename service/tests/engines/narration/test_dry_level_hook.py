@@ -36,7 +36,7 @@ def _render(out: Path, gain_db: float) -> None:
 
 
 def _dry(lufs: float) -> bytes:
-    """渲一段**集成响度已知**的干音字节，返回文件内容（indextts2 出厂同格式）。
+    """渲一段**集成响度已知**的干音字节，返回文件内容（audio.cpp 出厂同格式）。
 
     先量 0 dB 参考、再按差值加纯增益：写死 `volume=` 的数字会随 lavfi 版本漂，
     用例就会在「素材到底带外没有」这件事上假红。
@@ -51,7 +51,7 @@ def _dry(lufs: float) -> bytes:
 class _Engine:
     """把预置字节写到 out_path，模拟「引擎出厂就在带外」。"""
 
-    name = "kokoro"
+    name = "audiocpp"
 
     def __init__(self, payload: bytes) -> None:
         self._payload = payload
@@ -62,7 +62,7 @@ class _Engine:
 
     def compute(self):  # type: ignore[no-untyped-def]
         return compute.ComputeReport(
-            component="tts.kokoro", requested="cpu", resolved="cpu", actual="cpu",
+            component="tts.audiocpp", requested="cpu", resolved="cpu", actual="cpu",
         )
 
     def synthesize(self, _text: str, _voice: str, out: Path) -> Path:
@@ -75,8 +75,8 @@ def _pool(engine: _Engine, tmp_path: Path, lines: list[tuple[str, str]]) -> synt
     def log(level: str, msg: str) -> None:
         lines.append((level, msg))
 
-    pool = synthesis._EnginePool("kokoro", tmp_path, log, device="cpu")
-    pool._instances = {"kokoro": engine}  # noqa: SLF001 - 测试注入：绕开真模型
+    pool = synthesis._EnginePool("audiocpp", tmp_path, log, device="cpu")
+    pool._instances = {"audiocpp": engine}  # noqa: SLF001 - 测试注入：绕开真模型
     return pool
 
 
@@ -114,7 +114,7 @@ def test_cache_hit_is_brought_in_without_rewriting_the_cache(tmp_path: Path) -> 
     pool = _pool(engine, tmp_path, lines)
     # 缓存键带引擎身份（显式 device 进身份）：必须用同一个池的身份算键，
     # 否则写进去的条目落在旧命名空间，命中的不是它。
-    key = synthesis._cache_key("你好", "kokoro", "", "", pool._identity)  # noqa: SLF001
+    key = synthesis._cache_key("你好", "audiocpp", "", "", pool._identity)  # noqa: SLF001
     entry = cache / f"{key}.mp3"
     entry.write_bytes(loud)
 
