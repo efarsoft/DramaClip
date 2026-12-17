@@ -61,6 +61,7 @@ def rebuild(
     }
     transcriber = _transcriber(context)
     failed: list[int] = []
+    label_only = 0
     pending = [
         episode
         for episode in episodes
@@ -80,6 +81,10 @@ def rebuild(
             centroids = None
         if centroids:
             clusters_repo.replace_for_episode(context.conn, episode_id, project_id, centroids)
+        elif getattr(transcriber, "supports_diarization", False) and _labels_of(
+            context, episode_id
+        ):
+            label_only += 1
         else:
             failed.append(number)
         _progress(
@@ -110,6 +115,7 @@ def rebuild(
         "persons": persons,
         "skipped": len(episodes) - len(pending),
         "failed": failed,
+        "label_only": label_only,
         "characters": characters_count,
     }
 
@@ -169,6 +175,32 @@ def _spans_of(raw: str) -> list[tuple[float, float, str]]:
     return spans
 
 
+def _labels_of(context: Any, episode_id: str) -> list[dict[str, Any]]:
+    """从已存转写段落汇总本集的说话人标签（不依赖声纹质心）。"""
+    record = analysis_repo.get(context.conn, episode_id)
+    if record is None or not record["asr_segments"]:
+        return []
+    try:
+        segments = json.loads(record["asr_segments"])
+    except (TypeError, ValueError):
+        return []
+    stats: dict[str, dict[str, Any]] = {}
+    for item in segments:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("speaker") or "").strip()
+        if not label:
+            continue
+        try:
+            duration = max(0.0, float(item["end"]) - float(item["start"]))
+        except (KeyError, TypeError, ValueError):
+            duration = 0.0
+        entry = stats.setdefault(label, {"label": label, "seconds": 0.0, "seg_count": 0})
+        entry["seconds"] += duration
+        entry["seg_count"] += 1
+    return [stats[label] for label in sorted(stats)]
+
+
 def _texts_by_episode_label(context: Any, project_id: str) -> dict[str, list[str]]:
     """「集号|标签」→ 该角色在本集的台词（取名的证据来源）。"""
     out: dict[str, list[str]] = {}
@@ -195,6 +227,15 @@ def _texts_by_episode_label(context: Any, project_id: str) -> dict[str, list[str
 def _write_mapping(context: Any, project_id: str) -> dict[str, str]:
     """对齐 + 起名 → 写回 project.settings（保留人工建的裸标签键）。"""
     rows = clusters_repo.list_by_project(context.conn, project_id)
+    covered = {(str(row["episode_id"]), str(row["label"])) for row in rows}
+    for episode in episodes_repo.list_by_project(context.conn, project_id):
+        episode_id = str(episode["id"])
+        number = int(episode["episode_number"])
+        for item in _labels_of(context, episode_id):
+            label = str(item["label"])
+            if (episode_id, label) in covered:
+                continue
+            rows.append({**item, "episode_id": episode_id, "episode_number": number})
     if not rows:
         return {}
     texts = _texts_by_episode_label(context, project_id)

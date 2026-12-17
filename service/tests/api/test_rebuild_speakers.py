@@ -215,6 +215,31 @@ def test_rebuild_engine_without_speaker_centroids_degrades_silently(
     assert clusters_repo.list_by_project(memory_db, project_id) == []
 
 
+def test_rebuild_labels_only_engine_still_names_characters(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """MOSS 类引擎自带说话人标签但无声纹：人物表照常起名，只是不写质心。"""
+
+    class _DiarizeOnly:
+        supports_diarization = True
+
+    context = _context(memory_db, tmp_path, _DiarizeOnly())
+    project_id = _project(
+        memory_db,
+        tmp_path,
+        {1: [("角色A", "我叫石头，你记着。"), ("角色B", "石头：走吧。")]},
+    )
+
+    result = flow.rebuild(context, project_id)
+
+    assert result["failed"] == []
+    assert result["label_only"] == 1
+    assert clusters_repo.list_by_project(memory_db, project_id) == []
+    mapping = json.loads(projects_repo.get_settings(memory_db, project_id)["speaker.mapping"])
+    assert mapping["1|角色A"] == "石头"
+    assert result["characters"] == 1
+
+
 def test_rebuild_writes_characters_even_without_centroids(
     memory_db: sqlite3.Connection, tmp_path: Path
 ) -> None:
