@@ -239,6 +239,11 @@ def _extract_zip_flat(archive: Path, dest: Path) -> list[str]:
     return landed
 
 
+def extract_archive(archive: Path, dest: Path) -> list[str]:
+    """扁平解压一个已校验归档（离线导入复用）。"""
+    return _extract_zip_flat(archive, dest)
+
+
 def install(
     data_dir: Path,
     *,

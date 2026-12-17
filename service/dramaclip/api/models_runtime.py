@@ -9,7 +9,7 @@ from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.api.job_runner import first_active_job, launch_threaded_job
-from dramaclip.api.model_errors import _ERR_MODEL_STATE
+from dramaclip.api.model_errors import _ERR_IMPORT_PARAM, _ERR_MODEL_STATE
 from dramaclip.infra.model_manager import downloader, registry
 from dramaclip.transport.rpc import RpcDomainError
 
@@ -109,6 +109,33 @@ def audiocpp_install(context: AppContext, _params: dict[str, Any]) -> dict[str, 
         failure_message=_failure_with_origin,
     )
     return {"job_id": job_id}
+
+
+def runtime_import_local(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """从本地离线包导入 audio.cpp / llama.cpp 运行时（同步校验 + 解压安装）。"""
+    from dramaclip.infra.model_manager import runtime_manifest
+
+    component = str(params.get("component") or "").strip()
+    if component not in runtime_manifest.COMPONENTS:
+        raise RpcDomainError(
+            _ERR_IMPORT_PARAM,
+            f"未知运行时组件：{component or '(空)'}（可选：{'、'.join(runtime_manifest.COMPONENTS)}）",
+        )
+    raw_path = str(params.get("path") or "").strip()
+    if not raw_path:
+        raise RpcDomainError(_ERR_IMPORT_PARAM, "请选择本地离线包目录或归档文件")
+    variant = str(params.get("variant") or "").strip()
+    if not variant:
+        variant = runtime_manifest.variant_for_machine(component)
+    try:
+        return runtime_manifest.install_local(
+            context.data_dir,
+            component=component,
+            variant=variant,
+            source=Path(raw_path),
+        )
+    except ValueError as exc:
+        raise RpcDomainError(_ERR_IMPORT_PARAM, str(exc)) from exc
 
 
 def nano_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:

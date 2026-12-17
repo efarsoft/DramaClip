@@ -16,6 +16,10 @@ export interface RpcError {
 
 export type MethodName = (typeof METHOD_NAMES)[number];
 
+/** models.runtime_import_local 的组件名（契约取值，避免渲染层散落字面量）。 */
+export const RUNTIME_COMPONENT_AUDIO = 'audio.cpp';
+export const RUNTIME_COMPONENT_LLAMA = 'llama.cpp';
+
 export interface RpcRequest {
   readonly jsonrpc: JsonRpcVersion;
   readonly id: string;
@@ -1524,6 +1528,7 @@ export const METHOD_NAMES = [
   'models.llama_install',
   'models.audiocpp_status',
   'models.audiocpp_install',
+  'models.runtime_import_local',
   'models.nano_status',
   'models.nano_install',
   'bgm.generate',

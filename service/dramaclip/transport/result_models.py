@@ -402,6 +402,15 @@ class JobAcceptedResult(_WireModel):
     job_id: str
 
 
+class RuntimeImportResult(_WireModel):
+    """本地离线包导入运行时的回执：落位目录 + 变体 + 版本 + 选择原因。"""
+
+    dir: str
+    variant: str
+    tag: str
+    variant_reason: str
+
+
 class ExportSubmitEntry(_WireModel):
     """成功受理的一条方案。"""
 
@@ -538,6 +547,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "models.install_local_runtime": JobAcceptedResult,
     "models.llama_install": JobAcceptedResult,
     "models.audiocpp_install": JobAcceptedResult,
+    "models.runtime_import_local": RuntimeImportResult,
     "export.submit": ExportSubmitResult,
     "export.retry": ExportRetryResult,
     "export.list": ExportListResult,

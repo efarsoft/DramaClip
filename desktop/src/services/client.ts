@@ -1,4 +1,5 @@
 /** 渲染层唯一 IPC 出口（docs/desktop/01 §4）。组件禁止直接调 window.dramaclip。 */
+import { RUNTIME_COMPONENT_AUDIO, RUNTIME_COMPONENT_LLAMA } from '@dramaclip/protocol';
 import type {
   AbReport, AnalysisJobStatus, AnalysisResults, BgmGenerateRequest, BgmLibrary, BgmRescanResult,
   BgmRuntimeStatus, CopyFilesResult, DashboardSummary, DataPaths, DramaClipBridge,
@@ -490,6 +491,8 @@ export const audiocppRuntimeApi = {
   }> => rpc('models.audiocpp_status', {}),
   install: (): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('models.audiocpp_install', {}),
+  importLocal: (path: string): Promise<RuntimeImportResult> =>
+    rpc<RuntimeImportResult>('models.runtime_import_local', { component: RUNTIME_COMPONENT_AUDIO, path }),
 } as const;
 
 /** 视觉推理运行时（llama.cpp，0.2.5 主题一 1.1）：变体按显卡自动选，安装走作业模式。 */
@@ -503,7 +506,17 @@ export const llamaRuntimeApi = {
   }> => rpc('models.llama_status', {}),
   install: (): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('models.llama_install', {}),
+  importLocal: (path: string): Promise<RuntimeImportResult> =>
+    rpc<RuntimeImportResult>('models.runtime_import_local', { component: RUNTIME_COMPONENT_LLAMA, path }),
 } as const;
+
+/** 本地离线包导入结果（audio.cpp / llama.cpp 共用）。 */
+export interface RuntimeImportResult {
+  dir: string;
+  variant: string;
+  tag: string;
+  variant_reason: string;
+}
 
 /** Fun-ASR-Nano 精修通道：模型权重（~910MB，走 models.download）+ 运行时（~10MB，本域）。 */
 export const nanoRuntimeApi = {

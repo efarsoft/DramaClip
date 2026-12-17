@@ -95,6 +95,8 @@ WRITE_OR_HEAVY = frozenset(
         "models.llama_install",
         # 语音运行时安装：归档下载与解压落位（作业体在线程里跑，入口仍算写操作）。
         "models.audiocpp_install",
+        # 离线包导入：逐个归档算 SHA256 + 解压，工作池。
+        "models.runtime_import_local",
         # 精修运行时安装：两包下载 + 解压落位（作业体在线程里跑，入口仍算写操作）。
         "models.nano_install",
         "models.download",

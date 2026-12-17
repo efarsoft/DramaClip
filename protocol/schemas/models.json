@@ -1023,6 +1023,55 @@
       }
     },
     {
+      "name": "models.runtime_import_local",
+      "summary": "从本地离线包导入 audio.cpp / llama.cpp 运行时（校验 manifest、字节数与 SHA256 后安装；variant 缺省按显卡自动选）",
+      "params": {
+        "type": "object",
+        "required": [
+          "component",
+          "path"
+        ],
+        "properties": {
+          "component": {
+            "type": "string",
+            "enum": [
+              "audio.cpp",
+              "llama.cpp"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "dir",
+          "variant",
+          "tag",
+          "variant_reason"
+        ],
+        "properties": {
+          "dir": {
+            "type": "string"
+          },
+          "variant": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "variant_reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
       "name": "models.nano_install",
       "summary": "一键下载 Fun-ASR-Nano 运行时（约 10MB，AVX2+CPU 两变体；权重走 models.download；作业模式有进度可取消）",
       "params": {

@@ -260,6 +260,49 @@ def test_rpc_audiocpp_status_and_install(
     assert context.cancel_events == {}, "终态后取消事件要回收"
 
 
+def test_rpc_runtime_import_local_installs_from_directory(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """离线包 RPC：目录 manifest 对账通过后落位；组件名非法给清晰参数错误。"""
+    from dramaclip.infra.model_manager import runtime_manifest
+
+    context = _rpc_context(memory_db, tmp_path)
+    router = Router()
+    models_api.register(router, context)
+    source = tmp_path / "offline"
+    source.mkdir()
+    payload = _zip_bytes("pkg")
+    (source / "audio-cpu.zip").write_bytes(payload)
+    manifest = {
+        "schema_version": runtime_manifest.SCHEMA_VERSION,
+        "component": "audio.cpp",
+        "version": "v-test",
+        "variant": "cpu",
+        "requires": {},
+        "files": [{
+            "filename": "audio-cpu.zip",
+            "size": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+        }],
+    }
+    (source / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(runtime_manifest, "manifest_for", lambda _c, _v: manifest)
+
+    response = router.dispatch(RpcRequest(
+        id="t", method="models.runtime_import_local",
+        params={"component": "audio.cpp", "path": str(source), "variant": "cpu"},
+    ))
+    assert response.error is None, response.error
+    assert response.result["variant"] == "cpu"
+    assert audio_assets.installed(tmp_path)
+
+    bad = router.dispatch(RpcRequest(
+        id="t2", method="models.runtime_import_local",
+        params={"component": "rocket", "path": str(source)},
+    ))
+    assert bad.error is not None and "未知运行时组件" in bad.error.message
+
+
 def test_rpc_audiocpp_install_rejects_when_already_installed(
     memory_db: sqlite3.Connection, tmp_path: Path
 ) -> None:

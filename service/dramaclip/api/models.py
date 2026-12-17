@@ -31,6 +31,7 @@ from dramaclip.api.models_runtime import (
     local_runtime_status,
     nano_install,
     nano_status,
+    runtime_import_local,
     runtime_status,
 )
 from dramaclip.engines import selftest as selftest_mod
@@ -80,6 +81,9 @@ def register(router: Router, context: AppContext) -> None:
     router.register("models.llama_install", lambda params: llama_install(context, params))
     router.register("models.audiocpp_status", lambda params: audiocpp_status(context, params))
     router.register("models.audiocpp_install", lambda params: audiocpp_install(context, params))
+    router.register(
+        "models.runtime_import_local", lambda params: runtime_import_local(context, params)
+    )
     router.register("models.nano_status", lambda params: nano_status(context, params))
     router.register("models.nano_install", lambda params: nano_install(context, params))
     router.register("models.install_runtime", lambda params: install_runtime(context, params))

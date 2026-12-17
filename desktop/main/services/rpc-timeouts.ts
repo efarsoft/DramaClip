@@ -88,7 +88,8 @@ const METHOD_TIMEOUT_MS: Readonly<Record<string, number>> = {
   'models.download': 60_000,
   'models.install_runtime': 60_000,
   'models.install_local_runtime': 60_000,
-    'models.llama_install': 60_000,
+  'models.runtime_import_local': 300_000,
+  'models.llama_install': 60_000,
   'bgm.rescan': LONG,
   'bgm.generate': 60_000,
   // 设置：写 settings 会连带动 agent 网关热更新
