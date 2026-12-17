@@ -8,15 +8,23 @@
  */
 import { CheckCircleFilled, DownloadOutlined } from '@ant-design/icons';
 import { App as AntdApp, Button, Progress } from 'antd';
-import type { ReactElement } from 'react';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ModelInfo } from '@dramaclip/protocol';
 import { layout, tokens } from '../../styles/theme';
 import { useUiStore } from '../../stores/ui';
+import { audiocppRuntimeApi } from '../../services/client';
 import { downloadingLabel } from '../engines/downloadLabel';
 import { errorText } from '../engines/errorText';
 import { nextChainCandidate } from './onboardingModel';
 import { useOnboardingChain, type ChainPhase } from './useOnboardingChain';
+
+const VARIANT_LABELS: Record<string, string> = {
+  cuda133: 'CUDA 13.3',
+  cuda124: 'CUDA 12.4',
+  cuda135: 'CUDA 13.5',
+  vulkan: 'Vulkan',
+};
 
 type StepAction =
   | { readonly kind: 'navigate'; readonly label: string; readonly path: string }
@@ -25,7 +33,7 @@ type StepAction =
 interface Step {
   readonly done: boolean;
   readonly label: string;
-  readonly hint: string;
+  readonly hint: ReactNode;
   readonly action: StepAction | null;
 }
 
@@ -40,15 +48,44 @@ export function OnboardingSteps({
   onModelsChanged: () => void;
 }): ReactElement {
   const navigate = useNavigate();
+  const [upgradeVariant, setUpgradeVariant] = useState('');
   // 判据=MOSS（或任一 ASR 本地模型）已装。
   const asrInstalled = (models ?? []).some((m) => m.kind === 'asr' && m.status === 'installed');
   const llmReady = llmBaseUrl !== '';
   const chainCandidate = asrInstalled ? null : nextChainCandidate(models);
+  useEffect(() => {
+    let alive = true;
+    // 首页引导只做非阻塞提示；完整探测与升级进度仍在引擎中心「运行环境」页。
+    Promise.resolve(audiocppRuntimeApi.status())
+      .then((status) => {
+        if (!alive || !status?.installed || status.variant !== 'cpu') return;
+        const recommended = status.recommended_variant ?? '';
+        if (recommended !== '' && recommended !== 'cpu') setUpgradeVariant(recommended);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const asrHint =
+    asrInstalled && upgradeVariant !== '' ? (
+      <>
+        本地识别已就绪（audio.cpp + MOSS · 内置 CPU 基础版）
+        <span style={{ display: 'block', color: tokens.colorWarning }}>
+          检测到显卡，可升级到 {VARIANT_LABELS[upgradeVariant] ?? upgradeVariant} 加速 ·{' '}
+          <a href="#/engines/runtime">去运行环境升级</a>
+        </span>
+      </>
+    ) : asrInstalled ? (
+      '本地识别已就绪（audio.cpp + MOSS）'
+    ) : (
+      '本地识别统一走 audio.cpp（MOSS）：一键装齐语音运行时 + 识别模型'
+    );
   const steps: readonly Step[] = [
     {
       done: asrInstalled,
       label: '装一个 ASR 模型',
-      hint: '本地识别统一走 audio.cpp（MOSS）：一键装齐语音运行时 + 识别模型',
+      hint: asrHint,
       action: asrInstalled
         ? null
         : chainCandidate !== null

@@ -42,8 +42,8 @@ export function AudiocppRuntimeSlot({ showInstalled = false }: { showInstalled?:
   }
   if (state.installed === true) {
     const canUpgrade =
-      state.variant === 'cpu' && state.recommendedVariant !== '' && state.recommendedVariant !== 'cpu';
-    if (!showInstalled && !canUpgrade) return null;
+      showInstalled && state.variant === 'cpu' && state.recommendedVariant !== '' && state.recommendedVariant !== 'cpu';
+    if (!showInstalled) return null;
     return (
       <div style={SLOT_BOX}>
         <span style={{ color: canUpgrade ? tokens.colorWarning : tokens.colorSuccess, flex: 1 }}>

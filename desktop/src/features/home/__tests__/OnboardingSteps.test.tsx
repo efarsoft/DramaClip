@@ -94,4 +94,13 @@ describe('OnboardingSteps', () => {
     expect(screen.queryByText('去配置')).toBeNull();
     expect(screen.getByText('去下载')).toBeTruthy();
   });
+
+  it('已装内置 CPU 版且检测到显卡：首页引导只提示升级入口', async () => {
+    runtimeStatus.mockResolvedValue({
+      installed: true, variant: 'cpu', recommended_variant: 'cuda133',
+    });
+    renderSteps([model('audiocpp-moss-asr', 'installed')]);
+    expect(await screen.findByText(/检测到显卡/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: '去运行环境升级' })).toBeTruthy();
+  });
 });
