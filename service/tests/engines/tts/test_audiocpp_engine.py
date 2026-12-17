@@ -93,6 +93,40 @@ def test_config_payload_describes_models(tmp_path: Path) -> None:
     )
     assert "device" not in cpu.config_payload(18888)
 
+    named = audiocpp_runtime.AudiocppServer(
+        exe=tmp_path / "audiocpp_server.exe", data_dir=tmp_path, models=models,
+        backend="vulkan", device_name="Intel(R) Arc(TM) A770 Graphics",
+    )
+    named_cfg = named.config_payload(18888)
+    assert named_cfg["device_name"] == "Intel(R) Arc(TM) A770 Graphics"
+    assert "device" not in named_cfg
+
+
+def test_ensure_falls_back_to_device_zero_when_named_gpu_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _DeadProc:
+        def poll(self) -> int:
+            return 1
+
+    server = audiocpp_runtime.AudiocppServer(
+        exe=tmp_path / "audiocpp_server.exe", data_dir=tmp_path,
+        models={"kokoro_tts": tmp_path / "b.gguf"}, backend="vulkan",
+        device_name="Intel(R) Arc(TM) A770 Graphics",
+    )
+    seen: list[str] = []
+
+    def fake_start() -> None:
+        seen.append(server._device_name)  # noqa: SLF001
+        if len(seen) == 1:
+            server._proc = _DeadProc()  # type: ignore[assignment]  # noqa: SLF001
+            raise RuntimeError("audiocpp_server 提前退出，码 1")
+
+    monkeypatch.setattr(server, "_start", fake_start)
+    server.ensure()
+    assert seen == ["Intel(R) Arc(TM) A770 Graphics", ""]
+    assert server.config_payload(18888)["device"] == 0
+
 
 def test_ensure_reports_missing_exe_and_leaves_no_config(tmp_path: Path) -> None:
     server = audiocpp_runtime.AudiocppServer(

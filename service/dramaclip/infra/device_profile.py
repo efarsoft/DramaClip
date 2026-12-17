@@ -15,6 +15,8 @@ import contextlib
 from collections.abc import Callable
 from typing import Any
 
+from dramaclip.infra import gpu
+
 # cuda_runtime 钉 cu12：CUDA 12.x 官方矩阵的 Windows 最低驱动（551.61，取整 551）
 _MIN_DRIVER_MAJOR = 551
 _DRIVER_URL = "https://www.nvidia.cn/drivers/lookup/"
@@ -26,18 +28,22 @@ _TIER_LABELS = {
     "mid": "主力（12-19GB 显存）",
     "high": "高配（20GB+ 显存）",
 }
-# 非 NVIDIA 主机有卡是事实：标签说清「硬编可用、AI 走 CPU」，别再冒充「没有显卡」。
+# 非 NVIDIA 主机有卡是事实：视频硬编之外，0.3 起本地语音/视觉都有 Vulkan 线路。
 _VENDOR_TIER_LABELS = {
-    "amd": "AMD 显卡 · 视频硬编，AI 引擎走 CPU",
-    "intel": "Intel 显卡 · 视频硬编，AI 引擎走 CPU",
-    "other": "其他显卡 · AI 引擎走 CPU",
+    "amd": "AMD 显卡 · 视频硬编，本地语音/视觉可走 Vulkan",
+    "intel": "Intel 显卡 · 视频硬编，本地语音/视觉可走 Vulkan",
+    "other": "其他显卡 · 本地语音/视觉可走 Vulkan",
 }
+_INTEL_ARC_TIER_LABEL = "Intel Arc 显卡 · 视频硬编，本地语音/视觉可走 Vulkan"
 _VENDOR_RECOMMENDATIONS = {
     "amd": "视频导出可用本卡硬件编码（AMF，导出时真试编）；"
-    "ASR/TTS 加速需 NVIDIA CUDA，当前走 CPU，可改用云端引擎",
+    "本地语音/视觉可装 audio.cpp / llama.cpp 的 Vulkan 档，也可改用云端引擎；"
+    "旧版 torch 引擎仍走 CPU",
     "intel": "视频导出可用本卡硬件编码（QSV，导出时真试编）；"
-    "ASR/TTS 加速需 NVIDIA CUDA，当前走 CPU，可改用云端引擎",
-    "other": "视频导出会在真试编后选择硬编或 libx264；ASR/TTS 加速需 NVIDIA CUDA，当前走 CPU",
+    "本地语音/视觉可装 audio.cpp / llama.cpp 的 Vulkan 档"
+    "（Intel Arc 建议开启 ReBAR），也可改用云端引擎；旧版 torch 引擎需 Intel XPU 轮",
+    "other": "视频导出会在真试编后选择硬编或 libx264；"
+    "本地视觉可装 Vulkan 档，其他本地引擎当前走 CPU，可改用云端引擎",
 }
 _PENDING_LABEL = "显卡探测中…"
 _PENDING_RECOMMENDATION = "显卡状态探测中：本地引擎均可先用 CPU 运行"
@@ -212,25 +218,20 @@ def _tts_torch_variant(override: str | None) -> str:
 
 
 def _snapshot_intel_xpu_adapter(snapshot: dict[str, Any]) -> bool:
-    """快照里是否存在 Arc/Ultra 级 Intel 适配器（XPU 轮的可运行判据）。
-
-    名称 token 判代：Arc 独显与 Meteor Lake+ 核显的适配器名都带 arc/ultra；
-    老 Gen9.5 核显（如 UHD 630）无 XPU 后端，名称不含两者 → 不判真。
-    """
+    """快照里是否存在 Arc/Ultra 级 Intel 适配器（XPU 轮的可运行判据）。"""
     adapters = snapshot.get("adapters") or []
-    for adapter in adapters:
-        if not isinstance(adapter, dict):
-            continue
-        vendor_ok = (
-            str(adapter.get("vendor_id") or "") == "0x8086"
-            or str(adapter.get("vendor") or "") == "intel"
-        )
-        if not vendor_ok:
-            continue
-        name_l = str(adapter.get("name") or "").lower()
-        if "arc" in name_l or "ultra" in name_l:
-            return True
-    return False
+    return any(
+        isinstance(adapter, dict) and gpu.is_intel_arc(adapter) for adapter in adapters
+    )
+
+
+def _snapshot_intel_arc(snapshot: dict[str, Any], vendor: str, name: str) -> bool:
+    """主机是否有 Intel Arc 显卡（含多卡快照里的 Arc 副卡）。"""
+    if vendor != "intel":
+        return False
+    if _snapshot_intel_xpu_adapter(snapshot):
+        return True
+    return gpu.is_intel_arc({"vendor": vendor, "name": name})
 
 
 def _driver_facts(
@@ -447,6 +448,8 @@ def profile(
         tier_label = _TIER_LABELS[tier] if tier != "none" else _VRAM_UNKNOWN_LABEL
     elif intel_xpu:
         tier_label = "Intel 显卡 · XPU 加速（算子覆盖未经验证）"
+    elif _snapshot_intel_arc(snapshot, vendor, name):
+        tier_label = _INTEL_ARC_TIER_LABEL
     else:
         tier_label = _VENDOR_TIER_LABELS.get(vendor) or _TIER_LABELS["none"]
 

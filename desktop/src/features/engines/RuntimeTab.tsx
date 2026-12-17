@@ -45,7 +45,7 @@ export function RuntimeTab({
         <div style={{ display: 'grid', gap: tokens.spaceMd }}>
           <strong style={{ color: tokens.textPrimary }}>语音合成运行时</strong>
           <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            audio.cpp：本地配音 TTS 依赖；CUDA / Vulkan / CPU 变体按显卡自动选择。
+            audio.cpp：本地配音 TTS 依赖；N 卡 CUDA 档，AMD / Intel（含 Arc）/ 其他显卡 Vulkan 档，无独显 CPU 档，按显卡自动选择。
           </span>
           <AudiocppRuntimeSlot showInstalled />
         </div>

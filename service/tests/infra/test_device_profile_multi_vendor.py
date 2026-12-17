@@ -25,6 +25,18 @@ _AMD = {
     ],
 }
 _INTEL = {**_AMD, "vendor": "intel", "name": "Intel(R) UHD Graphics 770"}
+_INTEL_ARC = {
+    **_AMD,
+    "vendor": "intel",
+    "name": "Intel(R) Arc(TM) A770 Graphics",
+    "adapters": [
+        {
+            "name": "Intel(R) Arc(TM) A770 Graphics",
+            "vendor": "intel",
+            "driver_version": "31.0.101.6078",
+        }
+    ],
+}
 _OTHER = {**_AMD, "vendor": "other", "name": "USB 3D Controller"}
 _NONE = {**_AMD, "vendor": "none", "name": "", "driver_version": "", "adapters": []}
 _PENDING = {**_AMD, "ready": False, "vendor": "unknown", "name": "", "adapters": []}
@@ -74,9 +86,10 @@ def test_tier_of_requires_nvidia_and_readable_vram() -> None:
 @pytest.mark.parametrize(
     ("snap", "label"),
     [
-        (_AMD, "AMD 显卡 · 视频硬编，AI 引擎走 CPU"),
-        (_INTEL, "Intel 显卡 · 视频硬编，AI 引擎走 CPU"),
-        (_OTHER, "其他显卡 · AI 引擎走 CPU"),
+        (_AMD, "AMD 显卡 · 视频硬编，本地语音/视觉可走 Vulkan"),
+        (_INTEL, "Intel 显卡 · 视频硬编，本地语音/视觉可走 Vulkan"),
+        (_INTEL_ARC, "Intel Arc 显卡 · 视频硬编，本地语音/视觉可走 Vulkan"),
+        (_OTHER, "其他显卡 · 本地语音/视觉可走 Vulkan"),
         (_NONE, "未检测到独立显卡"),
         (_PENDING, "显卡探测中…"),
         (_NVIDIA_OK, "主力（12-19GB 显存）"),
@@ -92,10 +105,14 @@ def test_tier_label_names_the_host_fact(snap: dict[str, Any], label: str) -> Non
 def test_amd_host_recommends_amf_not_cloud() -> None:
     prof = device_profile.profile(_AMD, cuda_runtime_installed=False)
     assert "AMF" in prof["recommendation"]
-    assert "NVIDIA CUDA" in prof["recommendation"]
-    assert "云端" in prof["recommendation"], "AI 走 CPU 时仍要给出云端这条路"
+    assert "Vulkan" in prof["recommendation"]
+    assert "云端" in prof["recommendation"], "非 N 卡仍要给出云端这条路"
     prof_intel = device_profile.profile(_INTEL, cuda_runtime_installed=False)
     assert "QSV" in prof_intel["recommendation"]
+    assert "Vulkan" in prof_intel["recommendation"]
+    prof_arc = device_profile.profile(_INTEL_ARC, cuda_runtime_installed=True)
+    assert "QSV" in prof_arc["recommendation"] and "ReBAR" in prof_arc["recommendation"]
+    assert "NVIDIA CUDA" not in prof_arc["recommendation"]
     prof_other = device_profile.profile(_OTHER, cuda_runtime_installed=False)
     assert "真试编" in prof_other["recommendation"]
     assert device_profile.profile(_NONE, cuda_runtime_installed=False)[

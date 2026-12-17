@@ -68,6 +68,12 @@ def test_variant_for_nvidia_follows_arch_and_driver_cuda_line() -> None:
 def test_variant_for_non_nvidia_uses_vulkan_and_empty_uses_cpu() -> None:
     assert audio_assets.variant_for([{"vendor": "amd"}], "12.8") == "vulkan"
     assert audio_assets.variant_for([{"vendor": "intel"}], "") == "vulkan"
+    assert (
+        audio_assets.variant_for(
+            [{"vendor": "intel", "name": "Intel(R) Arc(TM) A770 Graphics"}], ""
+        )
+        == "vulkan"
+    )
     assert audio_assets.variant_for([{"vendor": "other"}], "") == "vulkan"
     assert audio_assets.variant_for([], "12.8") == "cpu"
     assert audio_assets.variant_for(None, "12.8") == "cpu"
@@ -78,6 +84,8 @@ def test_variant_reason_names_the_driver_fact() -> None:
     assert "12.4" in audio_assets.variant_reason("cuda124", "12.8", "8.6", "nvidia")
     amd = audio_assets.variant_reason("vulkan", "", "", "amd")
     assert "AMD" in amd and "Vulkan" in amd
+    intel = audio_assets.variant_reason("vulkan", "", "", "intel")
+    assert "Intel" in intel and "Arc" in intel and "Vulkan" in intel and "ReBAR" in intel
     old = audio_assets.variant_reason("vulkan", "11.8", "8.6", "nvidia")
     assert "11.8" in old
     assert "CPU" in audio_assets.variant_reason("cpu", "", "", "")

@@ -194,6 +194,11 @@ def variant_reason(
                 )
             return f"N 卡驱动 CUDA {max_cuda_version or '读不出'} 跑不了 CUDA 档：装 Vulkan 档兜底"
         label = _VENDOR_LABELS.get(vendor, "非 N 卡")
+        if vendor == "intel":
+            return (
+                "Intel 显卡（Arc 独显 / 核显）：装 Vulkan 档"
+                "（跨厂商 GPU 后端，约 87MB；Arc 建议开启 ReBAR）"
+            )
         return f"{label} 显卡：装 Vulkan 档（跨厂商 GPU 后端，约 87MB）"
     return "未检测到可用显卡：装 CPU 档"
 

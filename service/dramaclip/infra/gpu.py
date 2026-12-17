@@ -75,6 +75,17 @@ _VENDOR_MATCHES = (
     ("intel", ("intel",)),
 )
 _VENDOR_ORDER = ("nvidia", "amd", "intel", "other")
+_INTEL_ARC_TOKENS = ("arc", "ultra")
+_INTEL_VENDOR_ID = 0x8086
+
+
+def is_intel_arc(adapter: dict[str, object]) -> bool:
+    """Intel Arc 显卡：A/B 系独显与 Core Ultra 核显（适配器名带 arc/ultra）。"""
+    vendor = str(adapter.get("vendor") or "").lower()
+    if vendor != "intel" and _to_int_maybe(adapter.get("vendor_id")) != _INTEL_VENDOR_ID:
+        return False
+    name = str(adapter.get("name") or "").lower()
+    return any(token in name for token in _INTEL_ARC_TOKENS)
 
 
 def classify_vendor(name: str, vendor_id: int | None = None) -> str:
@@ -132,6 +143,34 @@ def choose_primary(adapters: list[dict[str, object]]) -> dict[str, object] | Non
             if adapter["vendor"] == vendor:
                 return adapter
     return None
+
+
+def preferred_adapter_name(snapshot: dict[str, object] | None, *, backend: str) -> str:
+    """多显卡时挑运行时优先使用的显卡名；只需单卡或后端不匹配时返回空串。
+
+    按 DXGI 专用显存降序，同显存优先 Intel Arc（独显/核显混合时避开 Iris Xe）。
+    CUDA 只在 NVIDIA 适配器里挑；Vulkan 不看厂商（可跨厂商枚举）。
+    """
+    if not isinstance(snapshot, dict):
+        return ""
+    raw = snapshot.get("adapters")
+    rows = (
+        [item for item in raw if isinstance(item, dict) and str(item.get("name") or "").strip()]
+        if isinstance(raw, list)
+        else []
+    )
+    if backend == "cuda":
+        rows = [item for item in rows if str(item.get("vendor") or "") == "nvidia"]
+    elif backend != "vulkan":
+        return ""
+    if len(rows) < 2:
+        return ""
+
+    def _score(adapter: dict[str, object]) -> tuple[int, int]:
+        mb = _to_int_maybe(adapter.get("dedicated_video_mb")) or 0
+        return (mb, 1 if is_intel_arc(adapter) else 0)
+
+    return str(max(rows, key=_score)["name"]).strip()
 
 
 _PENDING_FIELDS: dict[str, object] = {

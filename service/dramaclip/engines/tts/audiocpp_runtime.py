@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dramaclip.infra import compute, process_guard
+from dramaclip.infra import compute, gpu, process_guard
 from dramaclip.infra.model_manager import audio_assets
 
 #: TTS 目录名即 audio.cpp 家族名；每族一个子目录，放本链路要用的 GGUF
@@ -155,6 +155,7 @@ class AudiocppServer:
         models: dict[str, Path] | Sequence[AudiocppModel],
         backend: str,
         threads: int | None = None,
+        device_name: str = "",
     ) -> None:
         self._exe = exe
         self._data_dir = data_dir
@@ -163,6 +164,7 @@ class AudiocppServer:
         self._threads = (
             threads if threads is not None else min(8, max(2, (os.cpu_count() or 4) // 2))
         )
+        self._device_name = device_name.strip()
         self._proc: subprocess.Popen[str] | None = None
         self._port = 0
         self._config: Path | None = None
@@ -196,7 +198,10 @@ class AudiocppServer:
             "models": models,
         }
         if self._backend != "cpu":
-            payload["device"] = 0
+            if self._device_name:
+                payload["device_name"] = self._device_name
+            else:
+                payload["device"] = 0
         return payload
 
     def ensure(self) -> None:
@@ -204,6 +209,22 @@ class AudiocppServer:
             return
         if self._proc is not None:
             raise RuntimeError("audiocpp_server 进程已退出，无法继续请求")
+        attempts = [self._device_name, ""] if self._device_name else [""]
+        for index, device_name in enumerate(attempts):
+            self._device_name = device_name
+            try:
+                self._start()
+                return
+            except RuntimeError:
+                proc, self._proc = self._proc, None
+                exited = proc is not None and proc.poll() is not None
+                if proc is not None and not exited:
+                    process_guard.stop(proc, grace_s=_STOP_GRACE_S)
+                self._cleanup_config()
+                if index == len(attempts) - 1 or not exited:
+                    raise
+
+    def _start(self) -> None:
         port = _free_port()
         config_dir = self._data_dir / "cache" / "audiocpp"
         config_dir.mkdir(parents=True, exist_ok=True)
@@ -339,11 +360,17 @@ class AudiocppHost:
                 self._server = None
             if self._server is None:
                 self._signature = signature
+                device_name = (
+                    gpu.preferred_adapter_name(gpu.snapshot(), backend=self.backend)
+                    if self.backend != "cpu"
+                    else ""
+                )
                 self._server = AudiocppServer(
                     exe=audio_assets.server_exe(self.data_dir),
                     data_dir=self.data_dir,
                     models=models,
                     backend=self.backend,
+                    device_name=device_name,
                 )
             return self._server
 

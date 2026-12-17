@@ -74,6 +74,59 @@ def test_parse_cim_output_rejects_illegal_json() -> None:
         gpu.parse_cim_output("not json at all")
 
 
+def test_is_intel_arc_and_preferred_adapter_name() -> None:
+    assert gpu.is_intel_arc({"vendor": "intel", "name": "Intel(R) Arc(TM) A770 Graphics"})
+    assert gpu.is_intel_arc({"vendor": "intel", "name": "Intel(R) Arc(TM) Graphics"})
+    assert gpu.is_intel_arc({"vendor_id": "0x8086", "name": "Intel(R) Arc(TM) B580 Graphics"})
+    assert not gpu.is_intel_arc({"vendor": "intel", "name": "Intel(R) UHD Graphics 770"})
+    assert not gpu.is_intel_arc({"vendor": "amd", "name": "Radeon Arc"})
+
+    intel_mixed = {
+        "adapters": [
+            {"name": "Intel(R) Iris(R) Xe Graphics", "vendor": "intel", "dedicated_video_mb": 128},
+            {
+                "name": "Intel(R) Arc(TM) A550M Graphics",
+                "vendor": "intel",
+                "dedicated_video_mb": 4096,
+            },
+        ]
+    }
+    assert (
+        gpu.preferred_adapter_name(intel_mixed, backend="vulkan")
+        == "Intel(R) Arc(TM) A550M Graphics"
+    )
+    assert (
+        gpu.preferred_adapter_name({"adapters": [intel_mixed["adapters"][1]]}, backend="vulkan")
+        == ""
+    )
+    assert gpu.preferred_adapter_name(intel_mixed, backend="cpu") == ""
+
+    mixed = {
+        "adapters": [
+            {
+                "name": "Intel(R) Arc(TM) A770 Graphics",
+                "vendor": "intel",
+                "dedicated_video_mb": 16384,
+            },
+            {
+                "name": "NVIDIA GeForce RTX 3060",
+                "vendor": "nvidia",
+                "dedicated_video_mb": 12288,
+            },
+        ]
+    }
+    assert gpu.preferred_adapter_name(mixed, backend="cuda") == ""
+    assert gpu.preferred_adapter_name(mixed, backend="vulkan") == "Intel(R) Arc(TM) A770 Graphics"
+
+    two_nv = {
+        "adapters": [
+            {"name": "NVIDIA GeForce RTX 3060", "vendor": "nvidia", "dedicated_video_mb": 12288},
+            {"name": "NVIDIA GeForce RTX 4090", "vendor": "nvidia", "dedicated_video_mb": 24576},
+        ]
+    }
+    assert gpu.preferred_adapter_name(two_nv, backend="cuda") == "NVIDIA GeForce RTX 4090"
+
+
 def test_choose_primary_prefers_nvidia_then_amd_then_intel() -> None:
     adapters = [
         {"name": "Intel(R) UHD Graphics 770", "vendor": "intel", "driver_version": "31.0"},

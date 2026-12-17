@@ -185,6 +185,46 @@ def test_host_reuses_server_and_closes_after_last_release(
         audiocpp_runtime._HOSTS.clear()
 
 
+def test_host_prefers_intel_arc_when_multiple_vulkan_adapters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir, "vulkan")
+    _write_gguf(data_dir / "models/tts/audiocpp/kokoro_tts/k.gguf")
+    _FakeServer.instances = []
+    monkeypatch.setattr(audiocpp_runtime, "AudiocppServer", _FakeServer)
+    monkeypatch.setattr(
+        audiocpp_runtime.gpu,
+        "snapshot",
+        lambda: {
+            "adapters": [
+                {
+                    "name": "Intel(R) Iris(R) Xe Graphics",
+                    "vendor": "intel",
+                    "dedicated_video_mb": 128,
+                },
+                {
+                    "name": "Intel(R) Arc(TM) A550M Graphics",
+                    "vendor": "intel",
+                    "dedicated_video_mb": 4096,
+                },
+            ]
+        },
+    )
+    try:
+        host = audiocpp_runtime.acquire_host(data_dir, "vulkan")
+        host.request_speech({"model": "kokoro_tts", "input": "hi"})
+        assert (
+            _FakeServer.instances[0].kwargs["device_name"]
+            == "Intel(R) Arc(TM) A550M Graphics"
+        )
+        host.release()
+    finally:
+        for host in list(audiocpp_runtime._HOSTS.values()):
+            host.close()
+        audiocpp_runtime._HOSTS.clear()
+
+
 def test_host_refreshes_when_new_model_appears(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
