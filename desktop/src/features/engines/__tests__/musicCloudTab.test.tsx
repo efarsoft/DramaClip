@@ -21,7 +21,6 @@ vi.mock('../../../services/client', () => ({
     })),
   },
   mediaUrl: (path: string) => path,
-  musicRuntimeApi: { install: vi.fn(() => Promise.resolve({ job_id: 'job-2' })) },
   engineConfigsApi: {
     list: vi.fn(() => Promise.resolve({
       configs: [{
@@ -103,7 +102,7 @@ describe('配乐页的本地/云端切换', () => {
     await waitFor(() => {
       expect(screen.getByText(/云端模型：Fun-Music 云端/)).toBeTruthy();
     });
-    expect(screen.queryByText(/运行环境就绪（torch cpu）/)).toBeNull();
+    expect(screen.queryByText(/运行环境就绪（audio.cpp）/)).toBeNull();
     expect(screen.getByText('生成入库')).toBeTruthy();
     expect(screen.getByText(/云端只接收风格描述与纯器乐开关/)).toBeTruthy();
     expect(screen.getByText(/不上传剧集视频、音频或歌词/)).toBeTruthy();

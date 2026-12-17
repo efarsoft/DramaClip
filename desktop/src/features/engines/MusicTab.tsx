@@ -28,7 +28,7 @@ const errText = (exc: unknown): string => (exc instanceof Error ? exc.message : 
 
 export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
   const musicModels = domain.models.filter(
-    (model) => model.kind === 'music' && model.cloud !== true,
+    (model) => model.kind === 'music' && model.cloud !== true && model.engine === 'audiocpp',
   );
   const requiredModels = musicModels.filter((model) => model.required);
   const optionalModels = musicModels.filter((model) => !model.required);
@@ -301,7 +301,7 @@ function GenerateStatus({
   if (runtime.installed) {
     return (
       <span style={{ color: tokens.colorSuccess }}>
-        运行环境就绪（torch {runtime.torch_variant}）
+        运行环境就绪（audio.cpp）
       </span>
     );
   }
@@ -369,10 +369,8 @@ function roughSize(bytes: number): string {
 /**
  * 本地 BGM 就位清单：只在真缺东西时出现。
  *
- * 用户的困惑不是「模型太多」，而是「不知道要下哪几个、下完还差不差东西」：
- * 运行环境在生成面板里、四件模型在下面平铺，两处各说一半。这里把它们合成
- * 一条带顺序的动作 —— 先运行环境、再必需模型，装完横幅自己消失。
- * 可选件（LM 0.6B）只报状态，不进按钮。
+ * 运行环境由 audio.cpp 统一提供，模型只有一份 q8 GGUF。这里把缺件合成
+ * 一条带顺序的动作 —— 先运行时、再模型，装齐后横幅自己消失。
  */
 function SetupChecklist({
   models,
@@ -437,7 +435,7 @@ function SetupChecklist({
           ① 运行环境：
           {envMissing ? (
             <span>
-              未安装（首次约 3–6GB）· <a href="#/engines/runtime">去运行环境处理</a>
+              未安装（由 audio.cpp 提供，模型另下）· <a href="#/engines/runtime">去运行环境处理</a>
             </span>
           ) : '已就绪'}
         </div>

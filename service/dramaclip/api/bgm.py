@@ -14,11 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.bgm import library as bgm_library
-from dramaclip.engines.music import audiocpp_music
 from dramaclip.engines.music import generator as music_generator
 from dramaclip.engines.music.audiocpp_music import AudiocppMusicEngine
 from dramaclip.engines.music.cloud import FunMusicEngine
-from dramaclip.engines.music.engine import AceStepEngine
 from dramaclip.infra.ffmpeg.binaries import resolve_ffmpeg
 from dramaclip.infra.storage.repos import bgm as bgm_repo
 
@@ -42,9 +40,8 @@ def _bgm_dir(context: Any) -> Path:
     return bgm_dir
 
 
-def _engine(context: Any) -> AceStepEngine | AudiocppMusicEngine | FunMusicEngine:
-    """生成引擎：云端配置启用时走 Fun-Music，否则优先 audio.cpp ACE-Step，
-    新链路尚未就绪时回退旧的 music-venv ACE-Step。
+def _engine(context: Any) -> AudiocppMusicEngine | FunMusicEngine:
+    """生成引擎：云端配置启用时走 Fun-Music，否则固定走 audio.cpp ACE-Step。
 
     `bgm.engine` 是 engine_configs.music_cloud 域的镜像键（启用即写、切回本地
     即还原）。云端密钥只在本进程内传给引擎，不进 job payload / 日志。
@@ -56,9 +53,7 @@ def _engine(context: Any) -> AceStepEngine | AudiocppMusicEngine | FunMusicEngin
             base_url=str(context.settings.get("bgm.base_url", "")),
         )
     models_dir = context.data_dir / "models"
-    if audiocpp_music.available(models_dir):
-        return AudiocppMusicEngine(models_dir, data_dir=context.data_dir)
-    return AceStepEngine(models_dir, data_dir=context.data_dir)
+    return AudiocppMusicEngine(models_dir, data_dir=context.data_dir)
 
 
 def _next_index(directory: Path, prefix: str) -> int:
@@ -333,16 +328,13 @@ def register(router: Any, context: Any) -> None:
         return {"groups": groups, "tracks": rows}
 
     def bgm_runtime_status(_params: dict[str, Any]) -> dict[str, Any]:
-        from dramaclip.infra.model_manager import audio_assets, music_runtime
+        from dramaclip.infra.model_manager import audio_assets
 
-        state = music_runtime.status(context.data_dir)
-        if not state["installed"] and audiocpp_music.available(context.data_dir / "models"):
-            state = {
-                "installed": True,
-                "dir": str(audio_assets.tool_dir(context.data_dir)),
-                "torch_variant": "audio.cpp",
-            }
-        return state
+        return {
+            "installed": audio_assets.installed(context.data_dir),
+            "dir": str(audio_assets.tool_dir(context.data_dir)),
+            "torch_variant": "audio.cpp",
+        }
 
     router.register("bgm.generate", bgm_generate)
     router.register("bgm.rescan", bgm_rescan)

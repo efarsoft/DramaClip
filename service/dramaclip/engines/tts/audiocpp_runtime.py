@@ -42,6 +42,8 @@ TASK_FAMILIES: dict[str, tuple[str, ...]] = {
 }
 #: 模型目录按能力命名；audio.cpp server 的音乐生成任务名是 gen。
 _SERVER_TASKS = {"music": "gen"}
+#: 同一家族同时留多档权重时，ACE-Step 默认用已验证的 q8 档。
+_FAMILY_MODEL_TOKENS = {"ace_step": ("q8_0", "bf16")}
 
 _HEALTH_TIMEOUT_S = 60.0
 _STOP_GRACE_S = 10.0
@@ -77,8 +79,14 @@ def discover_models(
         if not folder.is_dir():
             continue
         ggufs = sorted(p for p in folder.rglob("*.gguf") if p.is_file())
-        if ggufs:
-            found[family] = ggufs[0]
+        if not ggufs:
+            continue
+        found[family] = ggufs[0]
+        for token in _FAMILY_MODEL_TOKENS.get(family, ()):
+            preferred = next((p for p in ggufs if token in p.name.lower()), None)
+            if preferred is not None:
+                found[family] = preferred
+                break
     return found
 
 

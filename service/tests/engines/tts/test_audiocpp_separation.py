@@ -78,6 +78,21 @@ def test_discover_host_models_combines_tts_and_sep(tmp_path: Path) -> None:
     assert entries["ace_step"]["path"] == str(music_path.resolve())
 
 
+def test_discover_models_prefers_q8_for_ace_step(tmp_path: Path) -> None:
+    folder = tmp_path / "models/music/audiocpp/ace_step/ACE-Step1.5-GGUF/turbo"
+    folder.mkdir(parents=True)
+    bf16 = folder / "ace-step-1.5-turbo-bf16.gguf"
+    q8 = folder / "ace-step-1.5-turbo-q8_0.gguf"
+    bf16.write_bytes(b"BF16")
+    q8.write_bytes(b"Q8")
+
+    found = audiocpp_runtime.discover_models(
+        tmp_path / "models/music/audiocpp", families=("ace_step",)
+    )
+
+    assert found == {"ace_step": q8}
+
+
 class _TaskHandler(BaseHTTPRequestHandler):
     calls: list[tuple[str, dict[str, Any]]] = []
     status = 200
@@ -318,7 +333,7 @@ def test_clean_reference_writes_vocals_and_compute_report(
     assert result.compute.resolved == "cpu"
 
 
-def test_vocal_separation_routes_to_audiocpp_and_falls_back(
+def test_vocal_separation_routes_to_audiocpp_without_legacy_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     models_dir = tmp_path / "models"
@@ -326,7 +341,7 @@ def test_vocal_separation_routes_to_audiocpp_and_falls_back(
     src.write_bytes(b"RIFF")
     fake_py = tmp_path / "python.exe"
     fake_py.write_bytes(b"")
-    monkeypatch.setattr(vocal_separation, "_venv_python", lambda: fake_py)
+    monkeypatch.setattr(vocal_separation, "_venv_python", lambda: fake_py, raising=False)
     monkeypatch.setattr(audiocpp_separation, "available", lambda _m: True)
 
     fake_result = audiocpp_separation.SeparationResult(
@@ -344,27 +359,8 @@ def test_vocal_separation_routes_to_audiocpp_and_falls_back(
         raise RuntimeError("audio.cpp 崩了")
 
     monkeypatch.setattr(audiocpp_separation, "clean_reference", fail)
-    monkeypatch.setattr(vocal_separation, "ensure_model", lambda _m: None)
-    out = tmp_path / "src.cleaned.wav"
-    out.write_bytes(b"old-vocals")
-
-    def fake_run(*_a: object, **_k: object) -> Any:
-        import subprocess
-
-        payload = {
-            "ok": True,
-            "out": str(out),
-            "requested": "auto",
-            "resolved": "cpu",
-            "actual": "cpu",
-            "fallback": False,
-            "reason": "",
-            "providers": ["CPUExecutionProvider"],
-        }
-        return subprocess.CompletedProcess([], 0, json.dumps(payload), "")
-
-    monkeypatch.setattr(vocal_separation.subprocess, "run", fake_run)
-    assert vocal_separation.clean_reference(models_dir, src).compute.actual == "cpu"
+    with pytest.raises(RuntimeError, match="audio.cpp 崩了"):
+        vocal_separation.clean_reference(models_dir, src)
 
 
 def test_ensure_model_tries_modelscope_first_and_checks_sha(

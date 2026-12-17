@@ -354,15 +354,15 @@ def test_library_groups_cover_five_emotions(
 def test_runtime_status_uses_context_data_dir(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dramaclip.infra.model_manager import music_runtime
+    from dramaclip.infra.model_manager import audio_assets
 
     seen: list[Path] = []
 
-    def status(data_dir: Path) -> dict[str, Any]:
+    def installed(data_dir: Path) -> bool:
         seen.append(data_dir)
-        return {"installed": False, "dir": str(data_dir), "torch_variant": "unknown"}
+        return False
 
-    monkeypatch.setattr(music_runtime, "status", status)
+    monkeypatch.setattr(audio_assets, "installed", installed)
     context = _context(memory_db, tmp_path, FakeEngine())
     context.data_dir = tmp_path / "custom-data"
     router = _router(memory_db)
@@ -371,7 +371,25 @@ def test_runtime_status_uses_context_data_dir(
     result = router.dispatch(RpcRequest(id=1, method="bgm.runtime_status", params={})).result
 
     assert seen == [context.data_dir]
-    assert result["dir"] == str(context.data_dir)
+    assert result == {
+        "installed": False,
+        "dir": str(audio_assets.tool_dir(context.data_dir)),
+        "torch_variant": "audio.cpp",
+    }
+
+
+def test_local_engine_never_falls_back_to_music_venv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.engines.music import audiocpp_music
+    from dramaclip.engines.music.audiocpp_music import AudiocppMusicEngine
+
+    monkeypatch.setattr(audiocpp_music, "available", lambda _models: False)
+    context = SimpleNamespace(settings={}, data_dir=tmp_path)
+
+    engine = bgm_api._engine(context)
+
+    assert isinstance(engine, AudiocppMusicEngine)
 
 
 def test_acestep_engine_uses_injected_data_dir(

@@ -399,7 +399,7 @@ def engine_ready(spec: ModelSpec) -> bool:
         return True
     elif spec.kind == "music":
         # 配乐运行时（engines/music）已接线：生成是引擎中心的显式动作，资产的实
-        # gate 是三件套文件在场（体检 ok）+ music 运行环境安装（music_runtime）。
+        # gate 是 audio.cpp 运行时与 GGUF 模型在场；旧 music-venv 不再参与解析。
         return True
     if spec.kind not in ("tts", "asr"):
         return False

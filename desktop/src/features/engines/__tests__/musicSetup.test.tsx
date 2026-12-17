@@ -1,12 +1,5 @@
 // @vitest-environment jsdom
-/**
- * 配乐页必须自己回答「我该下哪几个」：ACE-Step 四件套分成必需/可选，
- * 缺件时给一条带顺序的动作（先运行环境、再必需模型），装齐后横幅消失。
- *
- * 背景：四行模型平铺了几个月，每行都只有一个下载按钮，用户进来先问的就是
- * 「这些是不是都要下」。清单里只有 acestep-lm-06b 是可选件，靠名字里的
- * 「（可选）」暗示——界面不能把这件事交给用户去读名字。
- */
+/** 配乐页只列 audio.cpp q8 模型；缺运行时或模型时给一条可执行补齐动作。 */
 import { App as AntdApp } from 'antd';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -16,7 +9,6 @@ import { MusicTab } from '../MusicTab';
 import type { DomainTabProps } from '../EnginesPage';
 
 const mocks = vi.hoisted(() => ({
-  install: vi.fn(() => Promise.resolve({ job_id: 'job-env' })),
   download: vi.fn((modelId: string) => Promise.resolve({ job_id: `job-${modelId}` })),
   runtimeInstalled: { value: false },
 }));
@@ -28,12 +20,11 @@ vi.mock('../../../services/client', () => ({
     library: vi.fn(() => Promise.resolve({ groups: [], tracks: [] })),
     runtimeStatus: vi.fn(() => Promise.resolve({
       installed: mocks.runtimeInstalled.value,
-      dir: 'D:/models/music',
-      torch_variant: 'cpu',
+      dir: 'D:/tools/audio.cpp',
+      torch_variant: 'audio.cpp',
     })),
   },
   mediaUrl: (path: string) => path,
-  musicRuntimeApi: { install: () => mocks.install() },
   modelsApi: {
     sources: vi.fn(() => Promise.resolve([])),
     download: (modelId: string) => mocks.download(modelId),
@@ -43,7 +34,7 @@ vi.mock('../../../services/client', () => ({
     create: vi.fn(() => Promise.resolve({})),
     update: vi.fn(() => Promise.resolve({})),
     remove: vi.fn(() => Promise.resolve({ ok: true })),
-    enable: vi.fn(() => Promise.resolve({})),
+    enable: vi.fn(() => Promise.resolve({ ok: true })),
     enableLocal: vi.fn(() => Promise.resolve({ ok: true })),
     test: vi.fn(() => Promise.resolve({ ok: true, latency_s: 0.1, error: null })),
   },
@@ -82,47 +73,18 @@ const noop = (): void => {
 
 function musicModel(over: Partial<ModelInfo>): ModelInfo {
   return {
-    model_id: 'm',
+    model_id: 'audiocpp-ace-step',
     kind: 'music',
-    engine: 'acestep',
+    engine: 'audiocpp',
     repo_id: '',
-    name: 'm',
-    required: false,
+    name: 'ACE-Step 1.5 Turbo Q8 GGUF（audio.cpp 配乐）',
+    required: true,
     status: 'not_installed',
     engine_ready: true,
+    size_label: '~5.8GB',
     ...over,
   };
 }
-
-const REQUIRED_THREE = [
-  musicModel({
-    model_id: 'acestep-v15',
-    name: 'ACE-Step v1.5 DiT（BGM 生成主模型）',
-    required: true,
-    size_label: '~4.8GB',
-    status: 'not_installed',
-  }),
-  musicModel({
-    model_id: 'acestep-v15-vae',
-    name: 'ACE-Step v1.5 VAE（音频解码器）',
-    required: true,
-    size_label: '~337MB',
-    status: 'installed',
-  }),
-  musicModel({
-    model_id: 'acestep-text-encoder',
-    name: 'ACE-Step 文本编码器（Qwen3-Embedding 0.6B）',
-    required: true,
-    size_label: '~1.2GB',
-    status: 'not_installed',
-  }),
-];
-
-const OPTIONAL_LM = musicModel({
-  model_id: 'acestep-lm-06b',
-  name: 'ACE-Step LM 0.6B（生成质量增强，可选）',
-  size_label: '~1.4GB',
-});
 
 function domainWith(models: readonly ModelInfo[]): DomainTabProps {
   return {
@@ -147,58 +109,45 @@ function wrapper({ children }: { children: ReactNode }): ReactNode {
 describe('配乐页的就位清单', () => {
   afterEach(() => {
     cleanup();
-    mocks.install.mockClear();
     mocks.download.mockClear();
   });
 
-  it('缺运行环境时只给统一落点，模型下载仍可独立提交', async () => {
+  it('缺运行环境和 q8 模型时给统一落点，模型下载仍可独立提交', async () => {
     mocks.runtimeInstalled.value = false;
-    render(<MusicTab domain={domainWith([...REQUIRED_THREE, OPTIONAL_LM])} />, { wrapper });
+    render(<MusicTab domain={domainWith([musicModel({})])} />, { wrapper });
 
     await waitFor(() => {
-      expect(screen.getByText(/本地 BGM 还差 3 项，补齐即可生成/)).toBeTruthy();
+      expect(screen.getByText(/本地 BGM 还差 2 项，补齐即可生成/)).toBeTruthy();
     });
-    expect(screen.getByText('必需（3 件）')).toBeTruthy();
-    expect(screen.getByText('可选增强')).toBeTruthy();
-    expect(screen.getByText(/② 必需模型：1\/3 件已装/)).toBeTruthy();
-    expect(screen.getByText(/③ 可选增强：0\/1 件（不装也能生成）/)).toBeTruthy();
-    expect(screen.getByText(/约 6\.0GB/)).toBeTruthy();
+    expect(screen.getByText('必需（1 件）')).toBeTruthy();
+    expect(screen.getByText(/② 必需模型：0\/1 件已装/)).toBeTruthy();
+    expect(screen.getByText(/约 5\.8GB/)).toBeTruthy();
     expect(screen.getByRole('link', { name: '去运行环境处理' })).toBeTruthy();
 
     fireEvent.click(screen.getByText('下载缺的模型'));
 
     await waitFor(() => {
-      expect(mocks.download).toHaveBeenCalledTimes(2);
+      expect(mocks.download).toHaveBeenCalledTimes(1);
     });
-    expect(mocks.install).not.toHaveBeenCalled();
-    expect(mocks.download.mock.calls.map((call) => call[0])).toEqual([
-      'acestep-v15',
-      'acestep-text-encoder',
-    ]);
-    expect(await screen.findByText(/已提交 2 个安装任务/)).toBeTruthy();
+    expect(mocks.download).toHaveBeenCalledWith('audiocpp-ace-step');
   });
 
-  it('运行环境就绪时只报模型缺项，按钮只说下载', async () => {
+  it('运行环境就绪时只报 q8 模型缺项', async () => {
     mocks.runtimeInstalled.value = true;
-    render(<MusicTab domain={domainWith(REQUIRED_THREE)} />, { wrapper });
+    render(<MusicTab domain={domainWith([musicModel({})])} />, { wrapper });
 
     await waitFor(() => {
-      expect(screen.getByText(/本地 BGM 还差 2 项/)).toBeTruthy();
+      expect(screen.getByText(/本地 BGM 还差 1 项/)).toBeTruthy();
     });
     expect(screen.getByText(/① 运行环境：已就绪/)).toBeTruthy();
-    expect(screen.getByText('下载缺的模型')).toBeTruthy();
   });
 
-  it('全部装齐后清单消失，只剩必需/可选两组资产', async () => {
+  it('全部装齐后清单消失，只留 q8 资产', async () => {
     mocks.runtimeInstalled.value = true;
-    const installed = [...REQUIRED_THREE, OPTIONAL_LM].map((model) => ({
-      ...model,
-      status: 'installed',
-    }));
-    render(<MusicTab domain={domainWith(installed)} />, { wrapper });
+    render(<MusicTab domain={domainWith([musicModel({ status: 'installed' })])} />, { wrapper });
 
     await waitFor(() => {
-      expect(screen.getByText('必需（3 件）')).toBeTruthy();
+      expect(screen.getByText('必需（1 件）')).toBeTruthy();
     });
     expect(screen.queryByText(/本地 BGM 还差/)).toBeNull();
     expect(screen.queryByText('下载缺的模型')).toBeNull();

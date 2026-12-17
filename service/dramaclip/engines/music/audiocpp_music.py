@@ -15,9 +15,9 @@ from dramaclip.infra import compute
 from dramaclip.infra.model_manager import audio_assets
 
 FAMILY = "ace_step"
-_MODEL_REL = Path("ACE-Step1.5-GGUF") / "turbo" / "ace-step-1.5-turbo-bf16.gguf"
-MODEL_SIZE = 10_090_406_336
-MODEL_SHA256 = "7aa8cc911bb7e47647bba619cf25afc22a42e35c568a102cd9a3b28a54b94013"
+_MODEL_REL = Path("ACE-Step1.5-GGUF") / "turbo" / "ace-step-1.5-turbo-q8_0.gguf"
+MODEL_SIZE = 6_185_468_096
+MODEL_SHA256 = "1f0015f81c10a1182531e6207c7aeaa060b8cad3470a2f88daa3cb74ed636e63"
 _GENERATION_TIMEOUT_S = 3600.0
 _COMPONENT = "music.acestep"
 
@@ -74,6 +74,11 @@ def _extract_wav(result: dict[str, Any]) -> bytes:
     return wav
 
 
+def _is_backend_crash(exc: RuntimeError) -> bool:
+    text = str(exc)
+    return "10054" in text or "提前退出" in text or "连接被重置" in text
+
+
 class AudiocppMusicEngine:
     """audio.cpp ACE-Step 后端：接口对齐 AceStepEngine。"""
 
@@ -114,6 +119,31 @@ class AudiocppMusicEngine:
         if not available_now:
             raise RuntimeError(reason)
         backend, note = audiocpp_runtime.backend_for(self._data_dir, self._device)
+        try:
+            return self._synthesize_backend(request, out_dir, backend, note)
+        except RuntimeError as exc:
+            if backend == "cpu" or self._device != "auto" or not _is_backend_crash(exc):
+                raise
+            fallback_note = f"{backend} 生成失败，回退 audio.cpp CPU：{exc}"
+            return self._synthesize_backend(
+                request,
+                out_dir,
+                "cpu",
+                fallback_note,
+                fallback=True,
+                resolved=backend,
+            )
+
+    def _synthesize_backend(
+        self,
+        request: GenerateRequest,
+        out_dir: Path,
+        backend: str,
+        note: str,
+        *,
+        fallback: bool = False,
+        resolved: str | None = None,
+    ) -> Path:
         host = audiocpp_runtime.acquire_host(
             self._data_dir, backend, requested=self._device, reason=note
         )
@@ -133,9 +163,9 @@ class AudiocppMusicEngine:
             self._report = compute.ComputeReport(
                 component=_COMPONENT,
                 requested=self._device,
-                resolved=backend,
+                resolved=resolved or backend,
                 actual=backend,
-                fallback=False,
+                fallback=fallback,
                 reason=note if backend == "cpu" else "",
                 device=backend,
             )

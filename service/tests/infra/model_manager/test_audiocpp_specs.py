@@ -40,7 +40,7 @@ def test_four_tts_families_registered_under_audiocpp() -> None:
 def test_ace_step_registered_under_music() -> None:
     spec = _spec("audiocpp-ace-step")
     assert spec.kind == "music" and spec.engine == "audiocpp" and spec.required is True
-    rel = "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-bf16.gguf"
+    rel = "ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-q8_0.gguf"
     assert spec.placement == "music/audiocpp/ace_step"
     assert spec.download_files == (rel,)
     assert spec.required_files == (rel,)
