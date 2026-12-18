@@ -94,12 +94,12 @@ export function ProjectsPage() {
   return (
     <PageShell>
       <PageHeader
-        title="项目管理"
-        desc="素材已在本地：选文件夹建剧，分析完成后进入出片"
+        title="剧库"
+        desc="素材已在本地：建剧导入视频，分析完成后进入改写与出片"
         actions={
           isEmpty ? undefined : (
             <Button type="primary" icon={<FolderAddOutlined />} onClick={openCreate}>
-              新建项目
+              新建剧
             </Button>
           )
         }

@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import { tokens } from '../../styles/theme';
 
 const STEPS: readonly { numeral: string; title: string; desc: string }[] = [
-  { numeral: '①', title: '新建项目', desc: '选中剧集所在文件夹，选好即建' },
+  { numeral: '①', title: '新建剧', desc: '选中剧集所在文件夹，选好即建' },
   { numeral: '②', title: '自动扫描素材', desc: '识别剧集文件并排好集数，不用手动整理' },
   { numeral: '③', title: '分析后出片', desc: '转写与规划跑完，选方案渲染成片' },
 ];
@@ -51,7 +51,7 @@ export function FirstRunEmpty({ onCreate }: { onCreate: () => void }): ReactElem
         ))}
       </div>
       <Button type="primary" icon={<FolderAddOutlined />} onClick={onCreate}>
-        新建项目
+        新建剧
       </Button>
     </div>
   );

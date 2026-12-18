@@ -124,7 +124,7 @@ export function CreateProjectModal({
 
   return (
     <Modal
-      title="新建项目"
+      title="新建剧"
       open={open}
       width={layout.overlay.width}
       onOk={() => void onSubmit()}

@@ -7,6 +7,7 @@ import { countByFilter, type MatrixFilter, type MatrixRow } from '../home/matrix
 import { DramaCard } from './DramaCard';
 import { FirstRunEmpty } from './FirstRunEmpty';
 import { LibraryList } from './LibraryList';
+import { LibraryOverview } from './LibraryOverview';
 import { applyQuery, buildLibraryRows, type LibraryQuery } from './libraryRows';
 import { LibraryToolbar } from './LibraryToolbar';
 import type { LibraryFacts } from './useLibraryFacts';
@@ -101,10 +102,21 @@ function LibraryBody({
     failed: countByFilter(rows, 'failed'),
     shipped: countByFilter(rows, 'shipped'),
   } satisfies Record<MatrixFilter, number>;
+  const totalEpisodes = projects.reduce((sum, project) => sum + project.episode_count, 0);
+  const totalWorks = factsMissing ? null : rows.reduce((sum, row) => sum + row.workCount, 0);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
       {banner}
       {facts.factsError !== null && <FactsBanner error={facts.factsError} onRetry={onRetryFacts} />}
+      <LibraryOverview
+        dramaCount={projects.length}
+        episodeCount={totalEpisodes}
+        workCount={totalWorks}
+        failedCount={counts.failed}
+        onShowFailed={() => {
+          setQuery({ ...query, filter: 'failed' });
+        }}
+      />
       <LibraryToolbar query={query} counts={counts} density={density} onChange={setQuery} onDensityChange={onDensityChange} />
       <RowsArea
         density={density}
@@ -173,6 +185,7 @@ function RowsArea(props: RowsAreaProps): React.ReactElement {
     <CardGrid
       rows={props.rows}
       factsMissing={props.factsMissing}
+      serverTimeMs={props.serverTimeMs}
       onOpen={props.onOpen}
       onGoto={props.onGoto}
       onRename={props.onRename}
@@ -185,6 +198,7 @@ function RowsArea(props: RowsAreaProps): React.ReactElement {
 function CardGrid({
   rows,
   factsMissing,
+  serverTimeMs,
   onOpen,
   onGoto,
   onRename,
@@ -193,6 +207,7 @@ function CardGrid({
 }: {
   rows: readonly MatrixRow[];
   factsMissing: boolean;
+  serverTimeMs: number | null;
   onOpen: (project: Project) => void;
   onGoto: (route: string, project: Project) => void;
   onRename: (project: Project) => void;
@@ -200,12 +215,13 @@ function CardGrid({
   onDelete: (project: Project) => void;
 }): React.ReactElement {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(236px, 1fr))', gap: tokens.spaceLg }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(224px, 1fr))', gap: tokens.spaceLg, alignItems: 'stretch' }}>
       {rows.map((row) => (
         <DramaCard
           key={row.project.id}
           row={row}
           factsMissing={factsMissing}
+          serverTimeMs={serverTimeMs}
           onOpen={onOpen}
           onGoto={onGoto}
           onRename={onRename}

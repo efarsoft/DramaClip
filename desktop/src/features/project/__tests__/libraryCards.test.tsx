@@ -4,7 +4,7 @@
  * 封面+剧名+阶段灯+卡点句+meta 行齐活；聚合芯片即筛选器；缺账时灯灰、成品数「—」。
  */
 import { App as AntdApp } from 'antd';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project, WorkItem } from '@dramaclip/protocol';
@@ -126,15 +126,16 @@ describe('剧库页渲染', () => {
     expect(screen.getByText('自动扫描素材')).toBeTruthy();
     expect(screen.getByText('分析后出片')).toBeTruthy();
     // 步骤①的标题与按钮同词：数按钮即可——空态下 header 的 primary 已让位，全屏唯一
-    expect(screen.getAllByRole('button', { name: /新建项目/ }).length).toBe(1);
+    expect(screen.getAllByRole('button', { name: /新建剧/ }).length).toBe(1);
   });
 
   it('五要素卡：剧名 + 阶段灯 + 卡点原文 + meta 行', async () => {
     page();
     expect(await screen.findByText('替嫁新娘')).toBeTruthy();
-    expect(screen.getByText('32 集 · 1 部成品')).toBeTruthy();
+    expect(screen.getByText(/32 集 · 1 部成品/)).toBeTruthy();
     expect(screen.getByText('卡在分析：Whisper 缺模型：转写无法开始')).toBeTruthy();
-    expect(screen.getAllByText('② 分析 —').length).toBe(2);
+    // 单行步骤轨：缺聚合计数时分析段是「未知」，全称与状态走 title
+    expect(screen.getAllByTitle('分析：状态未知').length).toBe(2);
     expect(screen.getByRole('button', { name: /去处理/ })).toBeTruthy();
   });
 
@@ -142,6 +143,18 @@ describe('剧库页渲染', () => {
     page();
     await screen.findByText('替嫁新娘');
     fireEvent.click(screen.getByRole('button', { name: '待处理 1' }));
+    expect(screen.getByText('替嫁新娘')).toBeTruthy();
+    expect(screen.queryByText('赘婿归来')).toBeNull();
+  });
+
+  it('概览条汇总集数与成片，失败提醒一键收窄到待处理', async () => {
+    page();
+    await screen.findByText('替嫁新娘');
+    const bar = screen.getByTestId('library-overview');
+    expect(bar.textContent).toContain('64');
+    expect(bar.textContent).toContain('部成片');
+    expect(bar.textContent).toContain('1 部剧有失败任务');
+    fireEvent.click(within(bar).getByRole('button', { name: '查看' }));
     expect(screen.getByText('替嫁新娘')).toBeTruthy();
     expect(screen.queryByText('赘婿归来')).toBeNull();
   });
@@ -169,7 +182,7 @@ describe('剧库页渲染', () => {
     expect(await screen.findByText(/成品与任务账取不到/)).toBeTruthy();
     expect(screen.getByText(/成品账：管道断开/)).toBeTruthy();
     expect(screen.getAllByText('32 集 · — 部成品').length).toBe(2);
-    expect(screen.getAllByText('② 分析 —').length).toBe(2);
+    expect(screen.getAllByTitle('分析：状态未知').length).toBe(2);
     expect(screen.queryByText(/卡在分析/)).toBeNull();
   });
 });
@@ -178,7 +191,7 @@ describe('密度档（卷二 P-E）：同一份数据源两种排版，海报墙
   it('默认海报墙：卡片在场，工具条有档位切换', async () => {
     page();
     expect(await screen.findByText('替嫁新娘')).toBeTruthy();
-    expect(screen.getByText('海报墙')).toBeTruthy();
+    expect(screen.getByText('海报')).toBeTruthy();
     expect(screen.getByText('列表')).toBeTruthy();
   });
 
@@ -188,7 +201,8 @@ describe('密度档（卷二 P-E）：同一份数据源两种排版，海报墙
     fireEvent.click(screen.getByText('列表'));
     expect(screen.getByText('32 集 · 1 部成品 · 刚刚')).toBeTruthy();
     expect(screen.getByText('卡在分析：Whisper 缺模型：转写无法开始')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: /继续分析/ }).length).toBeGreaterThan(0);
+    // 有失败卡点时行尾只有一个主动作「去处理」，不再与「继续分析」并排重复
+    expect(screen.getAllByRole('button', { name: '去处理' }).length).toBeGreaterThan(0);
     // 管理菜单不随密度档阉割
     const menuButton = screen.getAllByRole('button', { name: '⋯' })[0];
     if (menuButton === undefined) throw new Error('列表档缺管理菜单按钮');

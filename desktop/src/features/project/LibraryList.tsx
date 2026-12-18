@@ -1,19 +1,20 @@
-/** 剧库列表档（卷二 P-E 密度档）：同一部剧压成一行——小封面 + 剧名/meta +
- * 四阶段灯 + 卡点句 + 继续 + 管理菜单。
+/** 剧库列表档（密度档 list）：同一部剧压成一行——小封面 + 剧名/meta +
+ * 单行步骤轨 + 卡点句 + 唯一主动作 + 管理菜单。
  *
- * 与卡档、工作台矩阵共词汇（卷三意见 07）：StageMicro / BlockNoteLine /
- * CoverThumb / menuFor 全部复用原件，不造第三套说法；管理菜单（重命名/复制/
- * 删除）与卡档同一份，列表档不阉割功能。
+ * 与海报卡、工作台矩阵共用 stageState 的数据与文案（共词汇不共组件）：
+ * 列表行用 DramaStepRail 排版；主动作遵循「有卡点去处理卡点，否则继续」，
+ * 不再同时摆两个去向相同的按钮。管理菜单（重命名/复制/删除）不阉割。
  */
-import { Button, Dropdown } from 'antd';
+import { Dropdown } from 'antd';
 import type { CSSProperties, ReactElement } from 'react';
 import type { Project } from '@dramaclip/protocol';
 import { tokens } from '../../styles/theme';
 import { CoverThumb } from '../home/DramaMatrix';
 import type { MatrixRow } from '../home/matrixRows';
 import { whenLabel } from '../home/relativeTime';
-import type { BlockNote } from '../stages/stageState';
-import { BlockNoteLine, StageMicro } from '../stages/StageMicro';
+import { TONE_META } from '../stages/stageColors';
+import { DramaActionButton } from './DramaActionButton';
+import { DramaStepRail } from './DramaStepRail';
 import { menuFor, type MenuHandlers } from './dramaMenuItems';
 import { MoreButton } from './MoreButton';
 
@@ -84,6 +85,9 @@ function ListRow({ row, factsMissing, serverTimeMs, onOpen, onGoto, handlers }: 
     padding: `${tokens.spaceSm} ${tokens.spaceLg}`,
     cursor: 'pointer',
   };
+  const actionRoute = note !== null ? note.route : row.cont.route;
+  const actionLabel = note !== null ? note.actionLabel : row.cont.label;
+  const actionTone = note !== null ? note.tone : 'default';
   return (
     <li
       style={style}
@@ -92,21 +96,58 @@ function ListRow({ row, factsMissing, serverTimeMs, onOpen, onGoto, handlers }: 
       }}
     >
       <CoverThumb cover={project.cover_path} />
-      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs, minWidth: 0, flex: 1 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, flex: 1 }}>
         <TitleLine row={row} factsMissing={factsMissing} serverTimeMs={serverTimeMs} />
-        <StageMicro stages={row.stages} note={note} />
-        {note !== null && <NoteSlot note={note} project={project} onGoto={onGoto} />}
+        <DramaStepRail stages={row.stages} note={note} />
+        {note !== null && (
+          <span
+            title={note.text}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 7,
+              minWidth: 0,
+              color: TONE_META[note.tone].color,
+              fontSize: tokens.text.badge.size,
+              lineHeight: tokens.text.badge.leading,
+            }}
+          >
+            <span
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: tokens.radiusChip,
+                background: TONE_META[note.tone].color,
+                flex: 'none',
+              }}
+            />
+            <span
+              style={{
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {note.text}
+            </span>
+          </span>
+        )}
       </div>
-      <Button
-        size="small"
+      <span
         style={{ flexShrink: 0 }}
         onClick={(event) => {
           event.stopPropagation();
-          onGoto(row.cont.route, project);
         }}
       >
-        {row.cont.label}
-      </Button>
+        <DramaActionButton
+          tone={actionTone}
+          onClick={() => {
+            onGoto(actionRoute, project);
+          }}
+        >
+          {actionLabel}
+        </DramaActionButton>
+      </span>
       <span
         style={{ flexShrink: 0 }}
         onClick={(event) => {
@@ -140,7 +181,7 @@ function TitleLine({
         style={{
           fontSize: tokens.text.body.size,
           lineHeight: tokens.text.body.leading,
-          fontWeight: 600,
+          fontWeight: 700,
           color: tokens.textPrimary,
           overflow: 'hidden',
           textOverflow: 'ellipsis',
@@ -157,37 +198,11 @@ function TitleLine({
           fontSize: tokens.text.meta.size,
           lineHeight: tokens.text.meta.leading,
           color: tokens.textTertiary,
+          fontFamily: tokens.fontFamilyMono,
         }}
       >
         {`${String(project.episode_count)} 集 · ${works} 部成品 · ${time}`}
       </span>
     </div>
-  );
-}
-
-/** 卡点行动作与整行点击分开走：拦 bubbling，动作按钮去自己的路由（卡档同款）。 */
-function NoteSlot({
-  note,
-  project,
-  onGoto,
-}: {
-  note: BlockNote;
-  project: Project;
-  onGoto: (route: string, project: Project) => void;
-}): ReactElement {
-  return (
-    <span
-      style={{ display: 'flex', minWidth: 0 }}
-      onClick={(event) => {
-        event.stopPropagation();
-      }}
-    >
-      <BlockNoteLine
-        note={note}
-        onAction={(route) => {
-          onGoto(route, project);
-        }}
-      />
-    </span>
   );
 }
