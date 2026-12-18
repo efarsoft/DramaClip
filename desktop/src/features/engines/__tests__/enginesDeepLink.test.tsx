@@ -152,19 +152,25 @@ describe('/engines/:tab 深链选 tab', () => {
     expect(screen.getByText('可选 · 本地 ACE-Step 或云端 Fun-Music')).toBeTruthy();
   });
 
-  it('引擎中心不再包含文案 tab：文案已抽为一级页面', async () => {
+  it('左栏保留各能力域，文案模型是引擎原生 tab（不再埋在文案中心）', async () => {
     page('/engines');
     await screen.findByText('开工就绪度');
-    expect(screen.queryByRole('button', { name: /edit 文案/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /message 文案模型\s*LLM/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /audio 语音识别 ASR/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /play-circle 配乐 BGM/ })).toBeTruthy();
+  });
+
+  it('llm 深链直接落文案模型端点配置页', async () => {
+    page('/engines/llm');
+    expect(await screen.findByText('云端 / 本地端点（OpenAI 兼容）')).toBeTruthy();
+    expect(screen.getByText('本地大模型')).toBeTruthy();
   });
 
   it('runtime 深链落统一运行环境页，语音与视觉运行时同屏治理', async () => {
     page('/engines/runtime');
     expect(await screen.findByText('基础运行环境')).toBeTruthy();
     expect(screen.getByText('视觉推理运行时')).toBeTruthy();
-    expect(screen.getByText('语音运行时（audio.cpp）')).toBeTruthy();
+    expect(screen.getByText('语音运行时')).toBeTruthy();
     expect(screen.queryByText('配乐运行环境')).toBeNull();
     expect(screen.queryByText('开工就绪度')).toBeNull();
   });

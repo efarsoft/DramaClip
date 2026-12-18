@@ -1,12 +1,10 @@
-/** 提示词 tab：左列表 + 右详情 + 行级 diff（0.2.8 C 线）。
+/** 提示词 tab：左列表 + 右详情 + 行级 diff（0.2.8 C 线，0.3.0 紧凑主从改版）。
  *
- * 0.2.7 把卡面从 prompt 原文换成人话摘要，解决「看到什么」；这一刀解决「找得到 + 看得出改了什么」：
- * 十张卡竖排没有过滤，改过的散在中间；想知道改成什么只能打开编辑框用默认值肉眼比。
- * 不新路由、不新导航项：仍在引擎中心同一个 tab 里左右分栏。
+ * 不新路由、不新导航项：仍在文案中心的一个 tab 里左右分栏。列表负责「找哪条」，
+ * 详情负责「读正文 / 看差异 / 编辑 / 重置」；保存与重置动作都在 usePrompts。
  */
 import type { ReactElement } from 'react';
 import { useMemo, useState } from 'react';
-import type { PromptInfo } from '@dramaclip/protocol';
 import { PageSection } from '../../components/layout/PageKit';
 import { tokens } from '../../styles/theme';
 import { filterPrompts } from './promptCatalog';
@@ -20,15 +18,25 @@ export function PromptsTab(): ReactElement {
   const [query, setQuery] = useState('');
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const visible = useMemo(
-    () => filterPrompts(prompts ?? [], query, onlyChanged),
-    [prompts, query, onlyChanged],
+
+  // 搜索与「只看已改」分两层：分段计数只受搜索影响，不受当前分段自身过滤。
+  const searched = useMemo(
+    () => filterPrompts(prompts ?? [], query, false),
+    [prompts, query],
   );
+  const visible = useMemo(
+    () => (onlyChanged ? searched.filter((info) => info.overridden) : searched),
+    [searched, onlyChanged],
+  );
+  const changedCount = useMemo(
+    () => searched.filter((info) => info.overridden).length,
+    [searched],
+  );
+
   // 选中项从「当前可见列表」派生：过滤把选中项滤掉时右栏跟着换，不会留上一条的内容
   const active = visible.find((info) => info.key === activeKey) ?? visible[0] ?? null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
-      <Hint />
       {prompts === null ? (
         <PageSection>加载中…</PageSection>
       ) : (
@@ -38,12 +46,24 @@ export function PromptsTab(): ReactElement {
             activeKey={active === null ? null : active.key}
             query={query}
             onlyChanged={onlyChanged}
+            totalCount={searched.length}
+            changedCount={changedCount}
             onQuery={setQuery}
             onOnlyChanged={setOnlyChanged}
             onPick={setActiveKey}
           />
           <PageSection style={{ flex: 1, minWidth: 0 }}>
-            {active === null ? <NoMatch /> : <Detail info={active} onEdit={openEdit} onReset={reset} />}
+            {active === null ? (
+              <NoMatch />
+            ) : (
+              // key 随条目变化：详情内的「当前/差异」分段与展开状态按条目重置。
+              <PromptDetail
+                key={active.key}
+                info={active}
+                onEdit={openEdit}
+                onReset={reset}
+              />
+            )}
           </PageSection>
         </div>
       )}
@@ -60,19 +80,6 @@ export function PromptsTab(): ReactElement {
       />
     </div>
   );
-}
-
-/** 右栏只做一次转发：拆出来是为了让容器函数留在 120 行帽内。 */
-function Detail({
-  info,
-  onEdit,
-  onReset,
-}: {
-  info: PromptInfo;
-  onEdit: (info: PromptInfo) => void;
-  onReset: (info: PromptInfo) => void;
-}): ReactElement {
-  return <PromptDetail info={info} onEdit={onEdit} onReset={onReset} />;
 }
 
 /** 搜不到时的右栏：明写怎么退出这个空态，而不是留一片空白让用户以为加载失败了。 */
@@ -95,18 +102,8 @@ function NoMatch(): ReactElement {
           color: tokens.textTertiary,
         }}
       >
-        清空搜索框，或关掉左边「只看已修改」。
+        清空搜索框，或切回「全部」分段。
       </span>
-    </div>
-  );
-}
-
-/** tab 顶部使用说明。 */
-function Hint(): ReactElement {
-  return (
-    <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-      这些指令喂给出片链路里的每一次 LLM 调用。改坏了一条，点「重置」立即回代码默认；
-      保存后下一次出片生效，不影响已生成的成片。
     </div>
   );
 }

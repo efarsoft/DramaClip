@@ -41,7 +41,7 @@ export function RuntimeTab({
       </div>
       <SectionCard>
         <div style={{ display: 'grid', gap: tokens.spaceMd }}>
-          <strong style={{ color: tokens.textPrimary }}>语音运行时（audio.cpp）</strong>
+          <strong style={{ color: tokens.textPrimary }}>语音运行时</strong>
           <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
             本地识别、配音、人声分离与配乐统一依赖；安装包已内置 CPU 基础版，检测到可用显卡时可下载 CUDA / Vulkan 加速档。
           </span>
@@ -52,7 +52,7 @@ export function RuntimeTab({
         <div style={{ display: 'grid', gap: tokens.spaceMd }}>
           <strong style={{ color: tokens.textPrimary }}>视觉推理运行时</strong>
           <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            llama.cpp：本地画面理解档位依赖；安装包已内置 CPU 基础版，检测到可用显卡时可下载 CUDA / Vulkan 加速档。
+            本地画面理解档位依赖此运行时；安装包已内置 CPU 基础版，检测到可用显卡时可下载 CUDA / Vulkan 加速档。
           </span>
           <LlamaRuntimeSlot showInstalled />
         </div>

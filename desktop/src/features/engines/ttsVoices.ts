@@ -16,7 +16,7 @@ export const TTS_MODEL_FREE_ENGINES: readonly TtsEngineName[] = ['edge'];
 
 /** 引擎短名 → 展示名（设置值只有短名，UI 上说短名等于让人猜）。 */
 export const TTS_ENGINE_LABEL: Record<TtsEngineName, string> = {
-  audiocpp: 'audio.cpp',
+  audiocpp: '本地配音',
   edge: 'Edge',
   cosyvoice_cloud: 'CosyVoice 云端',
   openai_compat: '兼容端点 TTS',

@@ -61,7 +61,7 @@ export function useAudiocppRuntime(): AudiocppRuntimeState {
           setStage(job.label ?? '');
           if (job.status === 'completed') {
             setJobId('');
-            message.success('audio.cpp 运行时就绪');
+            message.success('语音运行时就绪');
             void refresh();
           } else if (job.status === 'failed') {
             setJobId('');
@@ -105,7 +105,7 @@ export function useAudiocppRuntime(): AudiocppRuntimeState {
         return audiocppRuntimeApi.importLocal(folder).then((result) => {
           setInstalled(true);
           setVariant(result.variant);
-          message.success(`audio.cpp 运行时就绪（${result.variant} · ${result.tag}）`);
+          message.success(`语音运行时就绪（${result.variant} · ${result.tag}）`);
           void refresh().catch(() => undefined);
           return undefined;
         });

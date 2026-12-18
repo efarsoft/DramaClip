@@ -48,8 +48,8 @@ export function AudiocppRuntimeSlot({ showInstalled = false }: { showInstalled?:
       <div style={SLOT_BOX}>
         <span style={{ color: canUpgrade ? tokens.colorWarning : tokens.colorSuccess, flex: 1 }}>
           {canUpgrade
-            ? `语音运行时已安装（audio.cpp · 内置 CPU 基础版），可升级到 ${variantLabel(state.recommendedVariant)} 加速`
-            : `语音运行时已安装（audio.cpp · ${variantLabel(state.variant)}）`}
+            ? `语音运行时已安装（内置 CPU 基础版），可升级到 ${variantLabel(state.recommendedVariant)} 加速`
+            : `语音运行时已安装（${variantLabel(state.variant)}）`}
           {state.problem !== '' ? `；${state.problem}` : ''}
         </span>
         {canUpgrade && (
@@ -84,7 +84,7 @@ export function AudiocppRuntimeSlot({ showInstalled = false }: { showInstalled?:
     <div style={SLOT_BOX}>
       <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: layout.stack.tight }}>
         <span style={{ color: tokens.colorWarning }}>
-          语音运行时缺失（audio.cpp；安装包已内置 CPU 基础版，如被移除可重新下载：有显卡时下载 CUDA / Vulkan 加速档）
+          语音运行时缺失（安装包已内置 CPU 基础版，如被移除可重新下载：有显卡时下载 CUDA / Vulkan 加速档）
         </span>
         {state.problem !== '' && <span style={{ color: tokens.errorText }}>{state.problem}</span>}
       </span>

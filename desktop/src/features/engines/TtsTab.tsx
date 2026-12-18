@@ -51,14 +51,14 @@ import {
 } from './ttsVoices';
 
 const ENGINE_KIND_LABEL: Record<string, string> = {
-  audiocpp: '本地 · 免费离线（audio.cpp）',
+  audiocpp: '本地 · 免费离线',
   edge: '云端 · 免费无需 API Key',
   cosyvoice_cloud: '云端 · 百炼按量计费',
   openai_compat: '云端 · 兼容端点按服务商计费',
 };
 
 const VOICE_HINT: Record<string, string> = {
-  audiocpp: '预置音色走 audio.cpp Kokoro；选择参考音频则用已安装的克隆模型（IndexTTS-2.5 / Qwen3-TTS / CosyVoice3）',
+  audiocpp: '预置音色使用本地 Kokoro 模型；选择参考音频则用已安装的克隆模型（IndexTTS-2.5 / Qwen3-TTS / CosyVoice3）',
   edge: '微软官方中文音色，覆盖普通话 / 东北 / 陕西 / 粤语 / 台湾',
   cosyvoice_cloud: '百炼预置音色，下拉可换；克隆音色在百炼控制台创建后把 id 填进自定义',
   openai_compat: '兼容端点音色=「模型名:音色名」（SiliconFlow）或克隆 speech: uri；其他服务商按其体系填',

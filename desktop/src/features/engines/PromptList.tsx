@@ -1,22 +1,26 @@
-/** 提示词左栏：按链路分组，一行一条 = 标题 + 状态点 + 字数。
+/** 提示词左栏：搜索 + 全部/已改筛选 + 可折叠阶段分组，一行一条只保留挑选所需信息。
  *
- * 为什么不是十张卡竖排：卡面 100–140px，一屏 3 张，找一条要滚三屏，改过的还散在中间。
- * 这里只保留「挑哪条」需要的信息，正文交给右栏。
+ * 字数对「挑哪条」没有帮助（同阶段提示词长短差异主要来自模板本身），已移到右栏详情；
+ * 列表里唯一需要强调的状态是「这条被改过」——用文字徽标而不是含义模糊的小圆点。
  */
-import { SearchOutlined } from '@ant-design/icons';
-import { Input, Switch } from 'antd';
-import type { ReactElement } from 'react';
+import { DownOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons';
+import { Input, Segmented } from 'antd';
+import { useState, type ReactElement } from 'react';
 import type { PromptInfo } from '@dramaclip/protocol';
 import { mixins } from '../../styles/mixins';
 import { layout, tokens } from '../../styles/theme';
 import { groupPrompts } from './promptCatalog';
 
 export interface PromptListProps {
-  /** 已过滤的列表（过滤在容器里做，左栏只负责画）。 */
+  /** 经搜索与「只看已改」过滤后、实际要渲染的列表。 */
   readonly prompts: readonly PromptInfo[];
   readonly activeKey: string | null;
   readonly query: string;
   readonly onlyChanged: boolean;
+  /** 仅按搜索（未叠加已改筛选）命中的总数，给「全部」分段计数。 */
+  readonly totalCount: number;
+  /** 搜索命中集合中被改过的条数，给「已修改」分段计数。 */
+  readonly changedCount: number;
   readonly onQuery: (text: string) => void;
   readonly onOnlyChanged: (value: boolean) => void;
   readonly onPick: (key: string) => void;
@@ -24,6 +28,17 @@ export interface PromptListProps {
 
 export function PromptList(props: PromptListProps): ReactElement {
   const groups = groupPrompts(props.prompts);
+  // 折叠是纯浏览偏好：搜索或只看已改时强制展开，否则命中项可能藏在收起的组里。
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const forceExpand = props.query.trim() !== '' || props.onlyChanged;
+  const toggle = (stage: string): void => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(stage)) next.delete(stage);
+      else next.add(stage);
+      return next;
+    });
+  };
   return (
     <div
       style={{
@@ -48,29 +63,24 @@ export function PromptList(props: PromptListProps): ReactElement {
           size="small"
           allowClear
           prefix={<SearchOutlined />}
-          placeholder="搜标题、说明或键"
+          placeholder="搜标题、说明、正文或键"
           value={props.query}
           onChange={(event) => {
             props.onQuery(event.target.value);
           }}
         />
-        <label
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: tokens.spaceXs,
-            fontSize: tokens.text.badge.size,
-            lineHeight: tokens.text.badge.leading,
-            color: tokens.textTertiary,
+        <Segmented
+          size="small"
+          block
+          value={props.onlyChanged ? 'changed' : 'all'}
+          onChange={(value) => {
+            props.onOnlyChanged(value === 'changed');
           }}
-        >
-          <Switch
-            size="small"
-            checked={props.onlyChanged}
-            onChange={props.onOnlyChanged}
-          />
-          只看已修改
-        </label>
+          options={[
+            { label: `全部 ${String(props.totalCount)}`, value: 'all' },
+            { label: `已修改 ${String(props.changedCount)}`, value: 'changed' },
+          ]}
+        />
       </div>
       {groups.length === 0 ? (
         <div
@@ -84,61 +94,88 @@ export function PromptList(props: PromptListProps): ReactElement {
           没有匹配的提示词
         </div>
       ) : (
-        groups.map((group) => (
-          <div key={group.stage}>
-            <GroupHeader label={group.label} count={group.items.length} />
-            {group.items.map((info) => (
-              <PromptRow
-                key={info.key}
-                info={info}
-                active={info.key === props.activeKey}
-                onPick={props.onPick}
+        groups.map((group) => {
+          const isCollapsed = !forceExpand && collapsed.has(group.stage);
+          const changedInGroup = group.items.filter((item) => item.overridden).length;
+          return (
+            <div key={group.stage}>
+              <GroupHeader
+                label={group.label}
+                count={group.items.length}
+                changedCount={changedInGroup}
+                collapsed={isCollapsed}
+                onToggle={() => {
+                  toggle(group.stage);
+                }}
               />
-            ))}
-          </div>
-        ))
+              {!isCollapsed &&
+                group.items.map((info) => (
+                  <PromptRow
+                    key={info.key}
+                    info={info}
+                    active={info.key === props.activeKey}
+                    onPick={props.onPick}
+                  />
+                ))}
+            </div>
+          );
+        })
       )}
     </div>
   );
 }
 
-/** 组头：中文组名 + 条数（条数走 mono，中文留在界面字体里）。 */
-function GroupHeader({ label, count }: { label: string; count: number }): ReactElement {
+/** 组头：折叠箭头 + 中文组名 + 已改数/总数；整行是按钮，点击折叠。 */
+function GroupHeader({
+  label,
+  count,
+  changedCount,
+  collapsed,
+  onToggle,
+}: {
+  label: string;
+  count: number;
+  changedCount: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}): ReactElement {
   return (
-    <div
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={!collapsed}
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: tokens.spaceSm,
+        gap: tokens.spaceXs,
+        width: '100%',
         padding: `${tokens.spaceXs} ${tokens.spaceMd}`,
         background: tokens.bgLayout,
+        border: 'none',
+        cursor: 'pointer',
+        textAlign: 'left',
+        fontSize: tokens.text.badge.size,
+        lineHeight: tokens.text.badge.leading,
+        color: tokens.textTertiary,
       }}
     >
-      <span
-        style={{
-          fontSize: tokens.text.badge.size,
-          lineHeight: tokens.text.badge.leading,
-          color: tokens.textTertiary,
-        }}
-      >
-        {label}
+      {collapsed ? (
+        <RightOutlined style={{ fontSize: tokens.glyph.icon }} />
+      ) : (
+        <DownOutlined style={{ fontSize: tokens.glyph.icon }} />
+      )}
+      <span>{label}</span>
+      <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: tokens.spaceSm }}>
+        {changedCount > 0 && (
+          <span style={{ color: tokens.colorWarning }}>{changedCount} 改</span>
+        )}
+        <span style={{ fontFamily: tokens.fontFamilyMono }}>{String(count)}</span>
       </span>
-      <span
-        style={{
-          fontFamily: tokens.fontFamilyMono,
-          fontSize: tokens.text.badge.size,
-          lineHeight: tokens.text.badge.leading,
-          color: tokens.textTertiary,
-          marginLeft: 'auto',
-        }}
-      >
-        {String(count)}
-      </span>
-    </div>
+    </button>
   );
 }
 
-/** 一行：标题（省略号）+ 状态点 + 字数。 */
+/** 一行：标题（省略号）+ 仅在被覆盖时出现的「已改」徽标。 */
 function PromptRow({
   info,
   active,
@@ -174,31 +211,21 @@ function PromptRow({
       >
         {info.title}
       </span>
-      <span
-        style={mixins.statusDot(info.overridden ? tokens.colorWarning : tokens.textTertiary)}
-        title={info.overridden ? '已修改' : '默认'}
-      />
-      <span style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: tokens.spaceXs }}>
+      {info.overridden && (
         <span
           style={{
-            fontFamily: tokens.fontFamilyMono,
+            flexShrink: 0,
+            padding: `0 ${tokens.spaceXs}`,
+            borderRadius: tokens.radiusDot,
+            background: tokens.warningSoft,
+            color: tokens.colorWarning,
             fontSize: tokens.text.badge.size,
             lineHeight: tokens.text.badge.leading,
-            color: tokens.textTertiary,
           }}
         >
-          {String(info.current.length)}
+          已改
         </span>
-        <span
-          style={{
-            fontSize: tokens.text.badge.size,
-            lineHeight: tokens.text.badge.leading,
-            color: tokens.textTertiary,
-          }}
-        >
-          字
-        </span>
-      </span>
+      )}
     </div>
   );
 }

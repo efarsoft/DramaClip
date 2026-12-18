@@ -49,8 +49,8 @@ export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: bo
       <div style={SLOT_BOX}>
         <span style={{ color: canUpgrade ? tokens.colorWarning : tokens.colorSuccess, flex: 1 }}>
           {canUpgrade
-            ? `视觉推理运行时已安装（llama.cpp · 内置 CPU 基础版），可升级到 ${variantLabel(state.recommendedVariant)} 加速`
-            : `视觉推理运行时已安装（llama.cpp · ${variantLabel(state.variant)}）`}
+            ? `视觉推理运行时已安装（内置 CPU 基础版），可升级到 ${variantLabel(state.recommendedVariant)} 加速`
+            : `视觉推理运行时已安装（${variantLabel(state.variant)}）`}
           {state.problem !== '' ? `；${state.problem}` : ''}
         </span>
         {canUpgrade && (
@@ -85,7 +85,7 @@ export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: bo
     <div style={SLOT_BOX}>
       <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: layout.stack.tight }}>
         <span style={{ color: tokens.colorWarning }}>
-          视觉推理运行时缺失（llama.cpp，画面理解本地档依赖；安装包已内置 CPU 基础版，如被移除可重新下载：有显卡时下载 CUDA / Vulkan 加速档）
+          视觉推理运行时缺失（画面理解本地档依赖；安装包已内置 CPU 基础版，如被移除可重新下载：有显卡时下载 CUDA / Vulkan 加速档）
         </span>
         {state.problem !== '' && <span style={{ color: tokens.errorText }}>{state.problem}</span>}
       </span>

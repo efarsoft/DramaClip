@@ -1,6 +1,6 @@
 /**
- * 引擎中心：总览 / 运行环境 / ASR / TTS / 画面理解 / 配乐，数据一次拉齐后各 tab 共用。
- * `/engines/:tab` 深链选 tab；运行环境统一承载 GPU、CUDA、本地智能运行时、llama.cpp 与 ACE-Step。
+ * 引擎中心：总览 / 运行环境 / 文案模型 / ASR / TTS / 画面理解 / 配乐，数据一次拉齐后各 tab 共用。
+ * `/engines/:tab` 深链选 tab；运行环境统一承载 GPU、CUDA、本地智能运行时、视觉推理运行时与 ACE-Step。
  */
 import type { ReactElement } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -13,6 +13,7 @@ import { TtsTab } from './TtsTab';
 import { VisionTab } from './VisionTab';
 import { MusicTab } from './MusicTab';
 import { RuntimeTab } from './RuntimeTab';
+import { LlmTab } from './LlmTab';
 import { EngineTabNav } from './EngineTabNav';
 import { ImportModelModal } from './ImportModelModal';
 import type { Reports } from './assetState';
@@ -21,7 +22,7 @@ import { type EnginesData, useEnginesData } from './useEnginesData';
 import { useModelImport } from './useModelImport';
 
 export type SettingsMap = Record<string, string>;
-export type EngineTabKey = 'overview' | 'runtime' | 'asr' | 'tts' | 'vision' | 'music';
+export type EngineTabKey = 'overview' | 'runtime' | 'llm' | 'asr' | 'tts' | 'vision' | 'music';
 
 /** ASR / TTS 两域同构：同一份数据、同一批回调（切骨架不切数据流，P3）。 */
 export interface DomainTabProps {
@@ -133,6 +134,8 @@ function TabBody({
   if (tab === 'runtime') {
     return <RuntimeTab models={data.models} settings={data.settings} ffmpegVersion={data.ffmpegVersion} />;
   }
+  // 文案模型端点自包含拉取/增删/测连，只在启用态变化时轻刷总览就绪度。
+  if (tab === 'llm') return <LlmTab onChanged={domain.onChanged} />;
   if (tab === 'asr') return <AsrTab {...domain} />;
   if (tab === 'tts') return <TtsTab {...domain} />;
   if (tab === 'vision') return <VisionTab {...domain} />;
@@ -152,6 +155,6 @@ function TabBody({
 }
 
 function tabFromPath(pathname: string): EngineTabKey {
-  const match = /\/engines\/(runtime|asr|tts|vision|music)/.exec(pathname);
+  const match = /\/engines\/(runtime|llm|asr|tts|vision|music)/.exec(pathname);
   return (match?.[1] as EngineTabKey | undefined) ?? 'overview';
 }

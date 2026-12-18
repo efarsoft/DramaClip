@@ -40,7 +40,7 @@ describe('配音引擎下拉与音色表', () => {
     expect(values.has('zf_001')).toBe(false);
     expect(isAudiocppPresetVoice('zf_xiaobei')).toBe(true);
     expect(isAudiocppPresetVoice('C:/voice/ref.wav')).toBe(false);
-    expect(ttsEngineLabel('audiocpp')).toBe('audio.cpp');
+    expect(ttsEngineLabel('audiocpp')).toBe('本地配音');
   });
 
   it('撤下的旧本地 TTS 引擎没有音色可给，标签原样回显', () => {
@@ -57,7 +57,7 @@ describe('配音引擎下拉与音色表', () => {
 
   it('对照：在册引擎两样都有（否则上一条是空转通过的）', () => {
     expect(voiceOptions('audiocpp').length).toBeGreaterThan(0);
-    expect(ttsEngineLabel('audiocpp')).toBe('audio.cpp');
+    expect(ttsEngineLabel('audiocpp')).toBe('本地配音');
   });
 
   it('只有云端引擎免装模型：本地引擎一律有「缺模型」这一态', () => {

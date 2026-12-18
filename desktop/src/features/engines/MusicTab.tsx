@@ -350,7 +350,7 @@ function GenerateStatus({
   if (runtime.installed) {
     return (
       <span style={{ color: tokens.colorSuccess }}>
-        运行环境就绪（audio.cpp）
+        运行环境就绪
       </span>
     );
   }
@@ -484,7 +484,7 @@ function SetupChecklist({
           ① 运行环境：
           {envMissing ? (
             <span>
-              未安装（由 audio.cpp 提供，模型另下）· <a href="#/engines/runtime">去运行环境处理</a>
+              未安装（运行时缺失，模型另下）· <a href="#/engines/runtime">去运行环境处理</a>
             </span>
           ) : '已就绪'}
         </div>

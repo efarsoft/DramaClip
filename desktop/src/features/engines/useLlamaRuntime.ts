@@ -63,7 +63,7 @@ export function useLlamaRuntime(): LlamaRuntimeState {
           setStage(job.label ?? '');
           if (job.status === 'completed') {
             setJobId('');
-            message.success('llama.cpp 运行时就绪');
+            message.success('视觉运行时就绪');
             void refresh();
           } else if (job.status === 'failed') {
             setJobId('');
@@ -107,7 +107,7 @@ export function useLlamaRuntime(): LlamaRuntimeState {
         return llamaRuntimeApi.importLocal(folder).then((result) => {
           setInstalled(true);
           setVariant(result.variant);
-          message.success(`llama.cpp 运行时就绪（${result.variant} · ${result.tag}）`);
+          message.success(`视觉运行时就绪（${result.variant} · ${result.tag}）`);
           void refresh().catch(() => undefined);
           return undefined;
         });

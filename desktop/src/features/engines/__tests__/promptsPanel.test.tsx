@@ -87,15 +87,22 @@ describe('PromptsTab', () => {
 
   it('搜索无命中时右栏明说没有匹配，不保留上一条内容', async () => {
     await renderLoaded();
-    const box = screen.getByPlaceholderText('搜标题、说明或键');
+    const box = screen.getByPlaceholderText('搜标题、说明、正文或键');
     fireEvent.change(box, { target: { value: '完全搜不到' } });
     expect(document.body.textContent).toContain('没有匹配的提示词');
     expect(screen.queryByText(ROWS[0]?.description ?? '')).toBeNull();
   });
 
-  it('只看已修改：列表只剩覆盖过的那条', async () => {
+  it('搜索命中正文也能找到对应条目', async () => {
     await renderLoaded();
-    fireEvent.click(screen.getByRole('switch'));
+    const box = screen.getByPlaceholderText('搜标题、说明、正文或键');
+    fireEvent.change(box, { target: { value: '我改过的标题指令' } });
+    expect(screen.getAllByText('候选标题').length).toBeGreaterThan(0);
+  });
+
+  it('切到「已修改」分段：列表只剩覆盖过的那条', async () => {
+    await renderLoaded();
+    fireEvent.click(screen.getByText('已修改 1'));
     expect(screen.queryAllByText('题材分类')).toHaveLength(0);
     expect(screen.getAllByText('候选标题').length).toBeGreaterThan(0);
     expect(screen.getByText(ROWS[2]?.description ?? '')).not.toBeNull();

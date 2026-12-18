@@ -26,7 +26,7 @@ describe('GpuCard 厂商分支', () => {
 
   it('amd → 说清 audio.cpp 走 Vulkan，视频导出可用 AMF', () => {
     card('amd', 'Radeon RX 6600');
-    expect(screen.getByText(/升级 audio\.cpp \/ llama\.cpp 到 Vulkan 加速档/)).toBeTruthy();
+    expect(screen.getByText(/升级语音 \/ 视觉运行时到 Vulkan 加速档/)).toBeTruthy();
     expect(
       screen.getByText(/Radeon RX 6600 · 驱动 31\.0\.1 · 视频导出可用 AMD 硬件编码（AMF，导出时真试编）/),
     ).toBeTruthy();
@@ -50,7 +50,7 @@ describe('GpuCard 厂商分支', () => {
 
   it('nvidia → 提示升级 audio.cpp / llama.cpp 到 CUDA', () => {
     card('nvidia', 'RTX 4060');
-    expect(screen.getByText(/升级 audio\.cpp \/ llama\.cpp 到 CUDA 加速档/)).toBeTruthy();
+    expect(screen.getByText(/升级语音 \/ 视觉运行时到 CUDA 加速档/)).toBeTruthy();
     expect(screen.getByText(/RTX 4060/)).toBeTruthy();
   });
 

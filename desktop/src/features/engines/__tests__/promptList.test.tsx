@@ -1,8 +1,23 @@
-/** 左栏：一行一条读得出「哪条、改没改、多大」，点一行就换右栏。 */
+/** 左栏：分组、已改徽标、计数分段、折叠与点选；字数已移到右栏，列表不再显示。 */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PromptInfo } from '@dramaclip/protocol';
 import { PromptList } from '../PromptList';
+
+beforeAll(() => {
+  class NoResizeObserver {
+    observe(): void {
+      // jsdom 不做布局
+    }
+    unobserve(): void {
+      // 同上
+    }
+    disconnect(): void {
+      // 同上
+    }
+  }
+  globalThis.ResizeObserver = NoResizeObserver;
+});
 
 afterEach(cleanup);
 
@@ -34,6 +49,8 @@ function renderList(overrides: Partial<Parameters<typeof PromptList>[0]> = {}): 
       activeKey="prompt.genre_system"
       query=""
       onlyChanged={false}
+      totalCount={2}
+      changedCount={1}
       onQuery={() => undefined}
       onOnlyChanged={() => undefined}
       onPick={() => undefined}
@@ -50,25 +67,20 @@ describe('PromptList', () => {
     expect(screen.getByText('题材分类')).not.toBeNull();
   });
 
-  it('每行带字数：判断这条有多臃肿的客观依据', () => {
+  it('列表不再显示字数，避免与挑选无关的噪音', () => {
     renderList();
-    expect(document.body.textContent).toContain('7字');
+    expect(document.body.textContent).not.toContain('字');
   });
 
-  it('改过的行带状态点，默认行不带', () => {
-    const { container } = render(
-      <PromptList
-        prompts={ROWS}
-        activeKey={null}
-        query=""
-        onlyChanged={false}
-        onQuery={() => undefined}
-        onOnlyChanged={() => undefined}
-        onPick={() => undefined}
-      />,
-    );
-    expect(container.querySelectorAll('[title="已修改"]')).toHaveLength(1);
-    expect(container.querySelectorAll('[title="默认"]')).toHaveLength(1);
+  it('改过的行显示「已改」徽标，默认行不显示', () => {
+    renderList();
+    expect(screen.getAllByText('已改')).toHaveLength(1);
+  });
+
+  it('组头显示该组已改数与总数', () => {
+    renderList();
+    // 包装组里有一条已改：「1 改」+ 总数 1
+    expect(screen.getByText('1 改')).not.toBeNull();
   });
 
   it('点一行把 key 交给容器；键盘回车同样生效', () => {
@@ -80,8 +92,26 @@ describe('PromptList', () => {
     expect(onPick).toHaveBeenCalledWith('prompt.genre_system');
   });
 
+  it('全部/已修改分段带计数，切换交给容器', () => {
+    const onOnlyChanged = vi.fn();
+    renderList({ onOnlyChanged });
+    expect(screen.getByText('全部 2')).not.toBeNull();
+    expect(screen.getByText('已修改 1')).not.toBeNull();
+    fireEvent.click(screen.getByText('已修改 1'));
+    expect(onOnlyChanged).toHaveBeenCalledWith(true);
+  });
+
+  it('点组头折叠/展开该组条目', () => {
+    renderList();
+    expect(screen.getByText('题材分类')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /分析/ }));
+    expect(screen.queryByText('题材分类')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /分析/ }));
+    expect(screen.getByText('题材分类')).not.toBeNull();
+  });
+
   it('过滤后没有条目时明说没有匹配，不留空壳', () => {
-    renderList({ prompts: [] });
+    renderList({ prompts: [], totalCount: 0, changedCount: 0 });
     expect(screen.getByText('没有匹配的提示词')).not.toBeNull();
   });
 });

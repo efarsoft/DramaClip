@@ -122,7 +122,7 @@ function RuntimeEntryCard({ onGo }: { onGo: () => void }): ReactElement {
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: tokens.text.body.size, fontWeight: 600, color: tokens.textPrimary }}>运行环境</div>
           <div style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            GPU / CUDA、本地智能运行时、视觉 llama.cpp、配乐 ACE-Step 统一检测、安装与修复。
+            GPU / CUDA、语音运行时、视觉运行时、配乐 ACE-Step 统一检测、安装与修复。
           </div>
         </div>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceXs, color: tokens.colorPrimary }}>

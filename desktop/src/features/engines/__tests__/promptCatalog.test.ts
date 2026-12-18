@@ -52,7 +52,7 @@ describe('groupPrompts', () => {
 });
 
 describe('filterPrompts', () => {
-  it('标题、说明、键三处任一命中即留', () => {
+  it('标题、说明、键任一命中即留', () => {
     const rows = [
       info({ key: 'prompt.genre_system', title: '题材分类', description: '判定主导题材' }),
       info({ key: 'prompt.titles_system', title: '候选标题', description: '生成标题与话题' }),
@@ -60,6 +60,16 @@ describe('filterPrompts', () => {
     expect(filterPrompts(rows, '题材', false).map((row) => row.key)).toEqual(['prompt.genre_system']);
     expect(filterPrompts(rows, '话题', false).map((row) => row.key)).toEqual(['prompt.titles_system']);
     expect(filterPrompts(rows, 'titles', false).map((row) => row.key)).toEqual(['prompt.titles_system']);
+  });
+
+  it('当前正文与内置默认正文也参与搜索', () => {
+    const rows = [
+      info({ key: 'a', current: '把冲突按场景打分' }),
+      info({ key: 'b', default: '内置的悬念开场指令' }),
+      info({ key: 'c', current: '无关内容' }),
+    ];
+    expect(filterPrompts(rows, '冲突按场景', false).map((row) => row.key)).toEqual(['a']);
+    expect(filterPrompts(rows, '悬念开场', false).map((row) => row.key)).toEqual(['b']);
   });
 
   it('只看已修改：只留覆盖过的条目', () => {

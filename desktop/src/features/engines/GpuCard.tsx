@@ -20,9 +20,9 @@ function statusOf(info: GpuInfo | null, device: string): { text: string; color: 
     };
   }
   if (info.vendor === 'nvidia') {
-    return { text: '显卡在位 · 可在下方升级 audio.cpp / llama.cpp 到 CUDA 加速档', color: tokens.colorSuccess };
+    return { text: '显卡在位 · 可在下方升级语音 / 视觉运行时到 CUDA 加速档', color: tokens.colorSuccess };
   }
-  return { text: '显卡在位 · 可在下方升级 audio.cpp / llama.cpp 到 Vulkan 加速档', color: tokens.colorSuccess };
+  return { text: '显卡在位 · 可在下方升级语音 / 视觉运行时到 Vulkan 加速档', color: tokens.colorSuccess };
 }
 
 /** 硬编口径按厂商点名：视频导出由导出时真试编决定。 */

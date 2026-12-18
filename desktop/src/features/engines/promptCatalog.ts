@@ -52,7 +52,7 @@ export function groupPrompts(items: readonly PromptInfo[]): PromptGroup[] {
   return groups;
 }
 
-/** 本地过滤：标题 / 说明 / 键三处命中，任一即留；不触发 RPC。 */
+/** 本地过滤：标题 / 说明 / 键 / 正文（当前值与内置默认）命中，任一即留；不触发 RPC。 */
 export function filterPrompts(
   items: readonly PromptInfo[],
   query: string,
@@ -62,6 +62,7 @@ export function filterPrompts(
   return items.filter((item) => {
     if (onlyChanged && !item.overridden) return false;
     if (needle === '') return true;
-    return [item.title, item.description, item.key].some((field) => field.toLowerCase().includes(needle));
+    return [item.title, item.description, item.key, item.current, item.default]
+      .some((field) => field.toLowerCase().includes(needle));
   });
 }

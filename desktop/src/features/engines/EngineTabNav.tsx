@@ -4,6 +4,7 @@ import {
   CustomerServiceOutlined,
   DashboardOutlined,
   EyeOutlined,
+  MessageOutlined,
   PlayCircleOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
@@ -15,6 +16,7 @@ import type { EngineTabKey } from './EnginesPage';
 const TAB_ICONS: Record<EngineTabKey, typeof DashboardOutlined> = {
   overview: DashboardOutlined,
   runtime: ToolOutlined,
+  llm: MessageOutlined,
   asr: AudioOutlined,
   tts: CustomerServiceOutlined,
   vision: EyeOutlined,
@@ -24,6 +26,7 @@ const TAB_ICONS: Record<EngineTabKey, typeof DashboardOutlined> = {
 const TAB_LABELS: Record<EngineTabKey, string> = {
   overview: '总览',
   runtime: '运行环境',
+  llm: '文案模型 LLM',
   asr: '语音识别 ASR',
   tts: '配音 TTS',
   vision: '画面理解 VL',
@@ -33,6 +36,7 @@ const TAB_LABELS: Record<EngineTabKey, string> = {
 const TAB_ORDER: readonly EngineTabKey[] = [
   'overview',
   'runtime',
+  'llm',
   'asr',
   'tts',
   'vision',
