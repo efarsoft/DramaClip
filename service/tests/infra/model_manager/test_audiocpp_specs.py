@@ -17,6 +17,16 @@ _EXPECTED = {
     ),
     "audiocpp-kokoro": ("kokoro_tts", "Kokoro-82M-GGUF/kokoro-82m-bf16.gguf"),
     "audiocpp-cosyvoice3": ("cosyvoice3", "CosyVoice3-GGUF/cosyvoice3-f32.gguf"),
+    "audiocpp-ming3-tts": ("ming3_tts", "ming-3.0-tts-0.5b-bf16.gguf"),
+    "audiocpp-voxcpm2": ("voxcpm2", "VoxCPM2-GGUF/voxcpm2-q8_0.gguf"),
+    "audiocpp-moss-tts-local": (
+        "moss_tts_local",
+        "MOSS-TTS-Local-v1.5-GGUF/moss-tts-local-v1.5-q8_0.gguf",
+    ),
+    "audiocpp-fireredtts3": (
+        "fireredtts3",
+        "FireRedTTS3-Instruct-GGUF/fireredtts3-instruct-q8_0.gguf",
+    ),
 }
 
 
@@ -26,7 +36,7 @@ def _spec(model_id: str) -> ModelSpec:
     return found[0]
 
 
-def test_four_tts_families_registered_under_audiocpp() -> None:
+def test_all_tts_families_registered_under_audiocpp() -> None:
     specs = [s for s in builtin_specs() if s.engine == "audiocpp" and s.kind == "tts"]
     assert {s.model_id for s in specs} == set(_EXPECTED)
     assert all(not s.required for s in specs)
@@ -70,10 +80,11 @@ def test_dual_source_modelscope_first() -> None:
     for model_id in _EXPECTED:
         spec = _spec(model_id)
         assert spec.sources() == [
-            ("modelscope", "audio-cpp/audio.cpp-gguf"),
-            ("hf_mirror", "audio-cpp/audio.cpp-gguf"),
-            ("huggingface", "audio-cpp/audio.cpp-gguf"),
+            ("modelscope", spec.ms_repo),
+            ("hf_mirror", spec.repo_id),
+            ("huggingface", spec.repo_id),
         ], model_id
+        assert spec.ms_repo == spec.repo_id, model_id
 
 
 def test_allowlist_only_keeps_registered_gguf() -> None:

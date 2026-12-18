@@ -87,13 +87,16 @@ export function TtsTab({
   const pickCloud = (config: EngineConfig): void => {
     cloud.enable(config);
   };
-  const pickLocalEngine = (name: string): void => {
+  const pickLocal = (values: Record<string, string>): void => {
     cloud
       .enableLocal()
       .catch(() => undefined)
       .finally(() => {
-        onSave({ 'tts.engine': name });
+        onSave(values);
       });
+  };
+  const pickLocalEngine = (name: string): void => {
+    pickLocal({ 'tts.engine': name });
   };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
@@ -149,7 +152,7 @@ export function TtsTab({
             specs={machine}
             activeModelId={active?.model_id}
             onActivate={(model) => {
-              pickLocalEngine(activateSettings(model)['tts.engine'] ?? model.engine);
+              pickLocal(activateSettings(model));
             }}
             onChanged={onChanged}
             onVerify={onVerify}

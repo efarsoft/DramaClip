@@ -325,7 +325,7 @@ def _preview_audio(
     device = str(context.settings.get("tts.device") or "auto")
     # 模型名同样取自设置（云端配置启用时由 engine_configs 镜像写入）：漏了它
     # 等于让工厂的默认值替业主选模型——选的是 v3、试听的却是 v2
-    model = str(context.settings.get("tts.model", ""))
+    model = factory.model_for_settings(context.settings, engine)
     # 云端引擎的服务身份是 api_key（换账号/轮换密钥 = 换服务，P1-10 邻域实测
     # 口径）：键里不身份化，旧音频会冒充新服务的结果。明文不进文件名——只进
     # 哈希；本地引擎该键常态为空，缓存键不变。

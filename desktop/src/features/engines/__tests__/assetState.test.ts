@@ -211,11 +211,28 @@ describe('activateSettings', () => {
     expect(activeAsset([item], 'asr', { 'asr.engine': 'audiocpp' })?.model_id).toBe('audiocpp-moss-asr');
   });
 
-  it('TTS 生效写回的是引擎名，并能用同一份设置找回这件资产', () => {
+  it('TTS 生效写回引擎名与具体候选，并能用同一份设置找回这件资产', () => {
     const item = model({ kind: 'tts' });
     const values = activateSettings(item);
-    expect(values).toEqual({ 'tts.engine': 'audiocpp' });
+    expect(values).toEqual({ 'tts.engine': 'audiocpp', 'tts.audiocpp_model': 'audiocpp-kokoro' });
     expect(activeAsset([item], 'tts', values)?.model_id).toBe('audiocpp-kokoro');
+  });
+
+  it('选了配音候选就按候选找资产，没选（老库）仍按音色类型猜家族', () => {
+    const models = [
+      model({ model_id: 'audiocpp-indextts2', kind: 'tts', engine: 'audiocpp', status: 'installed' }),
+      model({ model_id: 'audiocpp-ming3-tts', kind: 'tts', engine: 'audiocpp', status: 'installed' }),
+    ];
+    expect(
+      activeAsset(models, 'tts', {
+        'tts.engine': 'audiocpp',
+        'tts.audiocpp_model': 'audiocpp-ming3-tts',
+        'tts.voice.audiocpp': 'C:/ref.wav',
+      })?.model_id,
+    ).toBe('audiocpp-ming3-tts');
+    expect(
+      activeAsset(models, 'tts', { 'tts.engine': 'audiocpp', 'tts.voice.audiocpp': 'C:/ref.wav' })?.model_id,
+    ).toBe('audiocpp-indextts2');
   });
 
   it('audio.cpp 按音色选择对应已装家族：预置音色取 Kokoro，参考音频取克隆家族', () => {
@@ -252,7 +269,10 @@ describe('本地导入的两种货：清单内多一个来源标记，清单外�
   });
 
   it('向导交回的 model_id 折算成设置值；库里查不到这一行就不猜', () => {
-    expect(activateById([model()], 'audiocpp-kokoro')).toEqual({ 'tts.engine': 'audiocpp' });
+    expect(activateById([model()], 'audiocpp-kokoro')).toEqual({
+      'tts.engine': 'audiocpp',
+      'tts.audiocpp_model': 'audiocpp-kokoro',
+    });
     expect(activateById([], 'audiocpp-kokoro')).toBeNull();
   });
 });

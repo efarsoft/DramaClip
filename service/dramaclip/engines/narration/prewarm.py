@@ -27,6 +27,7 @@ from dramaclip.engines.narration.synthesis import (
     _evict_cache,
 )
 from dramaclip.engines.tts import emotion
+from dramaclip.engines.tts.factory import model_for_settings as model_for_tts_settings
 
 
 def presynthesize_plan_audio(
@@ -62,7 +63,7 @@ def presynthesize_plan_audio(
         models_dir,
         log,
         api_key=settings.get("tts.api_key", ""),
-        model=settings.get("tts.model", ""),
+        model=model_for_tts_settings(settings),
         base_url=settings.get("tts.base_url", ""),
         device=str(settings.get("tts.device") or "auto"),
         data_dir=data_dir,

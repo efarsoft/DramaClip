@@ -21,7 +21,16 @@ from dramaclip.infra.model_manager import audio_assets
 from dramaclip.infra.openai_http import json_body
 
 #: TTS 目录名即 audio.cpp 家族名；每族一个子目录，放本链路要用的 GGUF
-FAMILIES: tuple[str, ...] = ("index_tts2", "qwen3_tts", "kokoro_tts", "cosyvoice3")
+FAMILIES: tuple[str, ...] = (
+    "index_tts2",
+    "qwen3_tts",
+    "kokoro_tts",
+    "cosyvoice3",
+    "ming3_tts",
+    "voxcpm2",
+    "moss_tts_local",
+    "fireredtts3",
+)
 #: 人声分离候选家族，目录同样按家族名组织
 SEP_FAMILIES: tuple[str, ...] = (
     "htdemucs",

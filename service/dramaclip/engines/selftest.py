@@ -104,7 +104,13 @@ def run_tts(
         engine_dir = None  # 云端引擎（edge）：没有本地模型这一说
     if engine_dir is not None and not engine_dir.is_dir():
         return _fail(f"模型未下载：{engine_dir}——先下载或导入再自检")
-    engine = factory.create(spec.engine, models_dir, device=device, data_dir=data_dir)
+    engine = factory.create(
+        spec.engine,
+        models_dir,
+        device=device,
+        data_dir=data_dir,
+        model=spec.model_id if spec.engine == "audiocpp" else "",
+    )
     if voice == "" and engine.capabilities().supports_cloning:
         # 克隆引擎没有「默认嗓音」可回退：业主未选参考时用随包样例顶上，
         # 让「引擎能不能出声」与「业主配没配过音色」两件事分开。

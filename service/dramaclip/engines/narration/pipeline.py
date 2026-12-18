@@ -57,6 +57,7 @@ from dramaclip.engines.narration.tts_scheduler import SlotRunner
 from dramaclip.engines.semantic.models import HighlightSegment
 from dramaclip.engines.tts import base as tts_base
 from dramaclip.engines.tts import emotion
+from dramaclip.engines.tts.factory import model_for_settings as model_for_tts_settings
 from dramaclip.infra import compute_budget
 
 # 标签默认值单源在 mode_meta（A 批模式配置化起）：用户改过名后，进 prompt 与
@@ -530,7 +531,7 @@ def _build_tts_pools(
                 models_dir,
                 log,
                 api_key=settings.get("tts.api_key", ""),
-                model=settings.get("tts.model", ""),
+                model=model_for_tts_settings(settings),
                 base_url=settings.get("tts.base_url", ""),
                 device=str(settings.get("tts.device") or "auto"),
                 data_dir=data_dir,
@@ -725,7 +726,7 @@ def synthesize_narration_texts(
         models_dir,
         log,
         api_key=settings.get("tts.api_key", ""),
-        model=settings.get("tts.model", ""),
+        model=model_for_tts_settings(settings),
         base_url=settings.get("tts.base_url", ""),
         device=str(settings.get("tts.device") or "auto"),
         data_dir=data_dir,

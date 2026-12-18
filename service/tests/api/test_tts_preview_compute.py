@@ -71,7 +71,7 @@ def test_preview_cache_hit_replays_the_receipt_from_its_sidecar(
     context = SimpleNamespace(
         data_dir=tmp_path,
         work_dir=tmp_path,
-        settings={"tts.device": "cpu", "tts.model": "m", "tts.api_key": ""},
+        settings={"tts.device": "cpu", "tts.audiocpp_model": "m", "tts.api_key": ""},
     )
     models_dir = tmp_path / "models"
 

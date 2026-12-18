@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from dramaclip.engines.tts.base import EngineCaps, TtsEngine
 
@@ -34,6 +35,11 @@ _ENGINE_ALIASES: dict[str, str] = {
     "qwen3tts": "audiocpp",
     "qwen3_tts": "audiocpp",
     "cosyvoice3": "audiocpp",
+    "ming3tts": "audiocpp",
+    "ming3_tts": "audiocpp",
+    "voxcpm2": "audiocpp",
+    "moss_tts_local": "audiocpp",
+    "fireredtts3": "audiocpp",
     # 百炼 TTS 的旧工厂 id（注意与 ASR 的 ``dashscope_cloud`` 是不同命名空间，
     # 这里精确匹配，不会波及后者）。
     "dashscope": "cosyvoice_cloud",
@@ -44,6 +50,25 @@ def canonical_engine(engine: str | None) -> str:
     """把旧家族/旧引擎 id 归一到当前工厂 id；未知值原样返回（交由 supported 拒绝）。"""
     name = str(engine or "").strip()
     return _ENGINE_ALIASES.get(name, name)
+
+
+def model_for_settings(settings: Any, engine: str | None = None) -> str:
+    """当前 TTS 引擎该带的模型名：本地 audio.cpp 取候选 id（tts.audiocpp_model），云端取 tts.model。
+
+    选引擎又不选模型，等于让默认值替所选引擎兜底：本地 `tts.audiocpp_model` 就是「选为生效」落账的键。
+    """
+    name = canonical_engine(
+        str(engine).strip() if engine is not None else settings.get("tts.engine")
+    )
+    if name == "audiocpp":
+        return str(settings.get("tts.audiocpp_model", "") or "")
+    if name in ("", "auto"):
+        return str(
+            settings.get("tts.audiocpp_model", "")
+            or settings.get("tts.model", "")
+            or ""
+        )
+    return str(settings.get("tts.model", "") or "")
 
 
 def supported() -> frozenset[str]:
@@ -125,7 +150,12 @@ def _create_engine(
     if engine == "audiocpp":
         from dramaclip.engines.tts.engines.audiocpp import AudiocppEngine
 
-        return AudiocppEngine(_local_dir(engine, models_dir), device=device, data_dir=data_dir)
+        return AudiocppEngine(
+            _local_dir(engine, models_dir),
+            device=device,
+            data_dir=data_dir,
+            model=model,
+        )
     available = " / ".join(sorted(supported()))
     raise ValueError(f"未知 TTS 引擎: {engine}（可用: {available}）")
 

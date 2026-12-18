@@ -220,6 +220,7 @@ class _FakeAudiocppServer:
 def fake_server(monkeypatch: pytest.MonkeyPatch) -> type[_FakeAudiocppServer]:
     _FakeAudiocppServer.instances = []
     _FakeAudiocppServer.fail = None
+    _FakeAudiocppServer.reply = b"RIFF-audio"
     monkeypatch.setattr(audiocpp_runtime, "AudiocppServer", _FakeAudiocppServer)
     return _FakeAudiocppServer
 
@@ -622,3 +623,100 @@ def test_non_gpu_crash_does_not_record_breaker(
         assert not audiocpp_runtime.gpu_disabled_reason(tmp_path, "cuda")
     finally:
         audiocpp_runtime.reset_gpu_compatibility(tmp_path)
+
+
+def test_selected_candidate_overrides_default_clone_family(
+    tmp_path: Path, fake_server: Any
+) -> None:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir, "cpu")
+    models_dir = data_dir / "models"
+    _write_model(models_dir, "index_tts2")
+    _write_model(models_dir, "ming3_tts")
+    ref = tmp_path / "seed.wav"
+    ref.write_bytes(b"RIFF")
+
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"),
+        device="cpu",
+        data_dir=data_dir,
+        model="audiocpp-ming3-tts",
+    )
+    out = tmp_path / "out.wav"
+    engine.synthesize("你好。", str(ref), out)
+    assert fake_server.instances[-1].payloads[-1] == {
+        "model": "ming3_tts",
+        "input": "你好。",
+        "voice_ref": str(ref.resolve()),
+    }
+    engine.release_worker()
+
+
+def test_selected_candidate_missing_fails_loud(tmp_path: Path, fake_server: Any) -> None:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir, "cpu")
+    models_dir = data_dir / "models"
+    _write_model(models_dir, "index_tts2")
+    ref = tmp_path / "seed.wav"
+    ref.write_bytes(b"RIFF")
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"),
+        device="cpu",
+        data_dir=data_dir,
+        model="audiocpp-ming3-tts",
+    )
+    with pytest.raises(ValueError, match="还没下载"):
+        engine.synthesize("你好。", str(ref), tmp_path / "out.wav")
+
+
+def test_selected_clone_candidate_cannot_take_preset_voice(
+    tmp_path: Path, fake_server: Any
+) -> None:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir, "cpu")
+    models_dir = data_dir / "models"
+    _write_model(models_dir, "kokoro_tts")
+    _write_model(models_dir, "voxcpm2")
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"),
+        device="cpu",
+        data_dir=data_dir,
+        model="audiocpp-voxcpm2",
+    )
+    with pytest.raises(ValueError, match="预置音色"):
+        engine.synthesize("你好。", "zf_001", tmp_path / "out.wav")
+
+
+def test_selected_kokoro_keeps_preset_routing(tmp_path: Path, fake_server: Any) -> None:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir, "cpu")
+    models_dir = data_dir / "models"
+    _write_model(models_dir, "kokoro_tts")
+    _write_model(models_dir, "index_tts2")
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"),
+        device="cpu",
+        data_dir=data_dir,
+        model="audiocpp-kokoro",
+    )
+    out = tmp_path / "out.wav"
+    engine.synthesize("你好。", "zf_001", out)
+    assert fake_server.instances[-1].payloads[-1] == {
+        "model": "kokoro_tts",
+        "input": "你好。",
+        "voice": "zf_001",
+    }
+    engine.release_worker()
+
+
+def test_model_for_settings_prefers_local_candidate_only_for_audiocpp() -> None:
+    settings = {
+        "tts.engine": "audiocpp",
+        "tts.model": "cosyvoice-v2",
+        "tts.audiocpp_model": "audiocpp-ming3-tts",
+    }
+    assert factory.model_for_settings(settings) == "audiocpp-ming3-tts"
+    assert factory.model_for_settings(settings, "cosyvoice_cloud") == "cosyvoice-v2"
+    assert factory.model_for_settings({"tts.engine": "edge"}) == ""
+    auto = {"tts.engine": "auto", "tts.audiocpp_model": "", "tts.model": "m"}
+    assert factory.model_for_settings(auto) == "m"

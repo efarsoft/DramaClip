@@ -65,6 +65,9 @@ DEFAULTS: dict[str, str] = {
     # 云端 TTS 模型名：tts_cloud 域启用即由 engine_configs 镜像写入（同 llm.model）。
     # 不登记在这里，读它的地方就只能靠猜——工厂的 "cosyvoice-v2" 默认值会替业主选模型。
     "tts.model": "",
+    # 本地 audio.cpp 配音候选（kind=tts、engine=audiocpp 的 model_id）；空 = 按音色类型
+    # 与安装顺序自动选家族（旧行为）。引擎中心「选为生效」写这个键。
+    "tts.audiocpp_model": "",
     # 说话人分离三态：auto=有通道的引擎才做（audio.cpp MOSS / 云端 qwen-audio-3.1 系），
     # true=强制（做不到的引擎直接失败，不静默丢标签），其余=关。
     "asr.diarization": "auto",

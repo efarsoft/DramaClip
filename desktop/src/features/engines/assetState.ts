@@ -375,6 +375,10 @@ export function activateSettings(model: ModelInfo): Record<string, string> {
     // 候选是组合（转写 + 伴随模型）：引擎名只决定走哪条构建分支，生效必须由具体候选落账。
     return { 'asr.engine': model.engine, 'asr.model': model.model_id };
   }
+  if (model.engine === 'audiocpp') {
+    // 配音候选是同一引擎下的不同模型家族：引擎名只决定构建分支，生效落到具体候选。
+    return { 'tts.engine': model.engine, 'tts.audiocpp_model': model.model_id };
+  }
   return { 'tts.engine': model.engine };
 }
 
@@ -403,7 +407,15 @@ export function localDomainModels(
 }
 
 const AUDIOCPP_PRESET_MODEL = 'audiocpp-kokoro';
-const AUDIOCPP_CLONE_MODELS = ['audiocpp-indextts2', 'audiocpp-qwen3-tts', 'audiocpp-cosyvoice3'];
+const AUDIOCPP_CLONE_MODELS = [
+  'audiocpp-indextts2',
+  'audiocpp-qwen3-tts',
+  'audiocpp-cosyvoice3',
+  'audiocpp-ming3-tts',
+  'audiocpp-voxcpm2',
+  'audiocpp-moss-tts-local',
+  'audiocpp-fireredtts3',
+];
 
 function audiocppActiveAsset(
   models: readonly ModelInfo[],
@@ -434,7 +446,16 @@ export function activeAsset(
 ): ModelInfo | undefined {
   if (kind === 'tts') {
     const engine = settings['tts.engine'] ?? '';
-    if (engine === 'audiocpp') return audiocppActiveAsset(models, settings);
+    if (engine === 'audiocpp') {
+      const modelId = settings['tts.audiocpp_model'] ?? '';
+      // 选了具体配音候选就按候选找回；没选（老库/旧流程）仍按音色类型猜家族。
+      const chosen = models.find(
+        (model) =>
+          model.kind === 'tts' && model.engine === 'audiocpp' && model.model_id === modelId,
+      );
+      if (chosen !== undefined) return chosen;
+      return audiocppActiveAsset(models, settings);
+    }
     return findAsset(models, 'tts', engine);
   }
   const modelId = settings['asr.model'] ?? '';

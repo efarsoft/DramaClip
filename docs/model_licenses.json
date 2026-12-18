@@ -61,6 +61,57 @@
       ],
       "notes": "audio.cpp-gguf README 标注 CosyVoice3-GGUF 原模型许可 Apache-2.0；GGUF 转换件继承上游许可。"
     },
+    "audiocpp-ming3-tts": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://www.modelscope.cn/models/audio-cpp/Ming-3.0-TTS-0.5B-GGUF",
+        "https://huggingface.co/audio-cpp/Ming-3.0-TTS-0.5B-GGUF"
+      ],
+      "notes": "仓库 README 与 ModelScope 元数据均标 license: mit；基于 inclusionAI/Ming-3.0-tts-0.5B 构建，GGUF 转换件继承上游 MIT。"
+    },
+    "audiocpp-voxcpm2": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "https://huggingface.co/OpenBMB/VoxCPM2"
+      ],
+      "notes": "audio.cpp-gguf README 标注 VoxCPM2-GGUF 原模型许可 Apache-2.0；GGUF 转换件继承上游许可。"
+    },
+    "audiocpp-moss-tts-local": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5"
+      ],
+      "notes": "audio.cpp-gguf README 标注 MOSS-TTS-Local-v1.5-GGUF 原模型许可 Apache-2.0；GGUF 转换件继承上游许可。"
+    },
+    "audiocpp-fireredtts3": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf"
+      ],
+      "notes": "audio.cpp-gguf README 标注 FireRedTTS3-Instruct-GGUF 原模型许可 Apache-2.0；GGUF 转换件继承上游许可。"
+    },
     "audiocpp-src": {
       "asset_type": "runtime",
       "license": "Apache-2.0",

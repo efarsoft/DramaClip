@@ -39,6 +39,7 @@ from dramaclip.engines.narration import synthesis
 from dramaclip.engines.narration.models import NarrationText, PlanData
 from dramaclip.engines.tts import base as tts_base
 from dramaclip.engines.tts import emotion
+from dramaclip.engines.tts.factory import model_for_settings as model_for_tts_settings
 
 LogFn = Callable[[str, str], None]
 BuildPool = Callable[[str], Any]
@@ -192,7 +193,7 @@ def synthesize_draft_audio(
             models_dir,
             log,
             api_key=settings.get("tts.api_key", ""),
-            model=settings.get("tts.model", ""),
+            model=model_for_tts_settings(settings),
             base_url=settings.get("tts.base_url", ""),
             device=str(settings.get("tts.device") or "auto"),
             data_dir=data_dir,
