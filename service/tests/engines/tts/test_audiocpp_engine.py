@@ -322,3 +322,303 @@ def test_engine_reports_empty_audio(tmp_path: Path, fake_server: Any) -> None:
     engine = AudiocppEngine(factory.model_dir(models_dir, "audiocpp"), data_dir=data_dir)
     with pytest.raises(RuntimeError, match="空音频"):
         engine.synthesize("你好。", "zf_001", tmp_path / "out.wav")
+
+
+class _ExitedProc:
+    def __init__(self, code: int = 1) -> None:
+        self._code = code
+
+    def poll(self) -> int:
+        return self._code
+
+
+def _make_server(tmp_path: Path) -> audiocpp_runtime.AudiocppServer:
+    return audiocpp_runtime.AudiocppServer(
+        exe=tmp_path / "audiocpp_server.exe",
+        data_dir=tmp_path,
+        models={"kokoro_tts": tmp_path / "b.gguf"},
+        backend="cpu",
+    )
+
+
+def test_espeak_paths_prefer_tool_dir_then_loader(tmp_path: Path) -> None:
+    lib_name = audiocpp_runtime._espeak_library_name()  # noqa: SLF001
+    tool_dir = audio_assets.tool_dir(tmp_path)
+    (tool_dir / "espeak-ng-data").mkdir(parents=True)
+    tool_lib = tool_dir / lib_name
+    tool_lib.write_bytes(b"DLL")
+
+    loader_lib = tmp_path / "loader.dll"
+    loader_data = tmp_path / "loader-data"
+    loader_data.mkdir()
+    lib, data = audiocpp_runtime.espeak_native_paths(
+        tmp_path, loader_paths=lambda: (loader_lib, loader_data)
+    )
+    assert lib == tool_lib and data == tool_dir / "espeak-ng-data"
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    lib, data = audiocpp_runtime.espeak_native_paths(
+        empty, loader_paths=lambda: (loader_lib, loader_data)
+    )
+    assert lib == loader_lib and data == loader_data
+
+
+def test_apply_espeak_env_sets_and_respects_existing(tmp_path: Path) -> None:
+    lib = tmp_path / "espeak-ng.dll"
+    data = tmp_path / "espeak-ng-data"
+    env = audiocpp_runtime.apply_espeak_env({}, tmp_path, paths=(lib, data))
+    assert env["AUDIOCPP_ESPEAK_LIBRARY"] == str(lib)
+    assert env["AUDIOCPP_ESPEAK_DATA"] == str(data)
+
+    kept = audiocpp_runtime.apply_espeak_env(
+        {"AUDIOCPP_ESPEAK_LIBRARY": "custom.dll"},
+        tmp_path,
+        paths=(lib, data),
+    )
+    assert kept["AUDIOCPP_ESPEAK_LIBRARY"] == "custom.dll"
+    assert kept["AUDIOCPP_ESPEAK_DATA"] == str(data)
+
+
+def test_format_exit_includes_code_hint_log_path_and_tail(tmp_path: Path) -> None:
+    log_path = tmp_path / "audiocpp-server-1.log"
+    log_path.write_text(
+        "some prior line\nCUDA error: no kernel image is available for execution\n",
+        encoding="utf-8",
+    )
+    tail = log_path.read_text(encoding="utf-8")
+    message = audiocpp_runtime.format_server_exit("启动后提前退出", 3, log_path, tail)
+    assert "退出码 3" in message
+    assert "no kernel image" in message
+    assert "计算设备」改为 CPU" in message
+    assert str(log_path) in message
+
+
+def test_wait_healthy_reports_log_tail_on_early_exit(tmp_path: Path) -> None:
+    server = _make_server(tmp_path)
+    log_path = tmp_path / "server.log"
+    log_path.write_text("ggml_cuda_compute_forward failed\nno kernel image\n", encoding="utf-8")
+    server._log_path = log_path  # noqa: SLF001
+    server._proc = _ExitedProc(7)  # type: ignore[assignment]  # noqa: SLF001
+
+    with pytest.raises(RuntimeError) as excinfo:
+        server._wait_healthy()  # noqa: SLF001
+    message = str(excinfo.value)
+    assert "退出码 7" in message and "no kernel image" in message
+    assert server._log_handle is None  # noqa: SLF001
+
+
+def test_request_io_message_reaps_dead_proc_with_log(tmp_path: Path) -> None:
+    server = _make_server(tmp_path)
+    log_path = tmp_path / "server.log"
+    log_path.write_text("CUDA error: no kernel image\n", encoding="utf-8")
+    server._log_path = log_path  # noqa: SLF001
+    server._proc = _ExitedProc(10054)  # type: ignore[assignment]  # noqa: SLF001
+
+    message = server._request_io_message("语音请求", ConnectionError("reset"))  # noqa: SLF001
+    assert "进程退出" in message and "no kernel image" in message
+    assert server._proc is None  # noqa: SLF001
+
+
+def test_request_io_message_keeps_alive_proc_network_error(tmp_path: Path) -> None:
+    server = _make_server(tmp_path)
+    server._proc = _FakeProc()  # type: ignore[assignment]
+    message = server._request_io_message("语音请求", OSError("boom"))  # noqa: SLF001
+    assert "语音请求失败" in message and "boom" in message
+    assert server._proc is not None  # noqa: SLF001
+
+
+def test_ensure_restarts_after_runtime_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _make_server(tmp_path)
+    server._proc = _ExitedProc(1)  # type: ignore[assignment]  # noqa: SLF001
+    started: list[int] = []
+
+    def fake_start() -> None:
+        started.append(1)
+        server._proc = _FakeProc()  # type: ignore[assignment]  # noqa: SLF001
+
+    monkeypatch.setattr(server, "_start", fake_start)
+    server.ensure()
+    assert started == [1]
+    assert server._proc is not None
+
+
+_GPU_CRASH = (
+    "audiocpp_server 语音请求过程中进程退出，退出码 1\n"
+    "CUDA error: no kernel image is available for execution on the device"
+)
+_ESPEAK_ERROR = (
+    "audio.cpp 合成失败（HTTP 500）：Could not load eSpeak-ng; "
+    "install the shared library or provide its path"
+)
+
+
+def test_cpu_fallback_contract_distinguishes_errors_and_intent() -> None:
+    assert audiocpp_runtime.cpu_fallback_allowed(
+        _GPU_CRASH, requested="auto", backend="cuda"
+    )
+    assert audiocpp_runtime.cpu_fallback_allowed(
+        OSError("[WinError 10054] 远程主机强迫关闭了一个现有的连接。"),
+        requested="auto",
+        backend="vulkan",
+    )
+    # 显式 gpu 是承诺，不静默改道；CPU 已无更低档；业务错误换后端也会复现。
+    assert not audiocpp_runtime.cpu_fallback_allowed(
+        _GPU_CRASH, requested="gpu", backend="cuda"
+    )
+    assert not audiocpp_runtime.cpu_fallback_allowed(
+        _GPU_CRASH, requested="auto", backend="cpu"
+    )
+    assert not audiocpp_runtime.cpu_fallback_allowed(
+        _ESPEAK_ERROR, requested="auto", backend="cuda"
+    )
+    # 模型权重损坏/缺失与设备无关，进程虽退出也不应熔断 GPU。
+    assert not audiocpp_runtime.cpu_fallback_allowed(
+        "audiocpp_server 启动后提前退出，退出码 1\nfailed to load model: invalid magic",
+        requested="auto",
+        backend="cuda",
+    )
+    assert not audiocpp_runtime.is_gpu_backend_failure("音色不存在")
+
+
+def test_circuit_breaker_makes_backend_for_resolve_cpu(tmp_path: Path) -> None:
+    _install_runtime(tmp_path, "cuda124")
+    try:
+        assert audiocpp_runtime.backend_for(tmp_path, "auto")[0] == "cuda"
+        audiocpp_runtime.mark_gpu_incompatible(tmp_path, "cuda", "no kernel image")
+        backend, note = audiocpp_runtime.backend_for(tmp_path, "auto")
+        assert backend == "cpu" and "自动降级" in note
+        # 显式 gpu 不被熔断改写（承诺语义），仍返回 cuda。
+        assert audiocpp_runtime.backend_for(tmp_path, "gpu")[0] == "cuda"
+    finally:
+        audiocpp_runtime.reset_gpu_compatibility(tmp_path)
+    assert audiocpp_runtime.backend_for(tmp_path, "auto")[0] == "cuda"
+
+
+class _BackendAwareServer:
+    instances: list[_BackendAwareServer] = []
+    cuda_error: BaseException = RuntimeError(_GPU_CRASH)
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+        self.backend = kwargs.get("backend")
+        self.closed = False
+        self.calls = 0
+        type(self).instances.append(self)
+
+    def request_speech(self, payload: dict[str, Any], *, timeout: float = 0.0) -> bytes:
+        self.calls += 1
+        if self.backend != "cpu":
+            raise type(self).cuda_error
+        return b"RIFF-cpu-audio"
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def backend_servers(monkeypatch: pytest.MonkeyPatch):
+    _BackendAwareServer.instances = []
+    _BackendAwareServer.cuda_error = RuntimeError(_GPU_CRASH)
+    monkeypatch.setattr(audiocpp_runtime, "AudiocppServer", _BackendAwareServer)
+    yield _BackendAwareServer
+    audiocpp_runtime.reset_gpu_compatibility()
+
+
+def _cuda_kokoro_engine(tmp_path: Path, device: str = "auto") -> tuple[AudiocppEngine, Path]:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir, "cuda124")
+    models_dir = data_dir / "models"
+    _write_model(models_dir, "kokoro_tts")
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"), device=device, data_dir=data_dir
+    )
+    return engine, data_dir
+
+
+def test_synthesize_retries_on_cpu_after_gpu_crash(
+    tmp_path: Path, backend_servers: type[_BackendAwareServer]
+) -> None:
+    engine, data_dir = _cuda_kokoro_engine(tmp_path)
+    out = tmp_path / "out.wav"
+    try:
+        engine.synthesize("你好。", "zf_001", out)
+    finally:
+        engine.release_worker()
+
+    assert out.read_bytes() == b"RIFF-cpu-audio"
+    cuda_servers = [s for s in backend_servers.instances if s.backend != "cpu"]
+    cpu_servers = [s for s in backend_servers.instances if s.backend == "cpu"]
+    assert len(cuda_servers) == 1 and cuda_servers[0].closed is True
+    assert len(cpu_servers) == 1 and cpu_servers[0].calls == 1
+
+    report = engine.compute()
+    assert report is not None and report.fallback is True
+    assert report.requested == "auto" and report.resolved == "cuda"
+    assert report.actual == "cpu" and "自动改用 CPU" in report.reason
+    assert audiocpp_runtime.gpu_disabled_reason(data_dir, "cuda")
+
+
+def test_explicit_gpu_does_not_fallback(
+    tmp_path: Path, backend_servers: type[_BackendAwareServer]
+) -> None:
+    engine, _ = _cuda_kokoro_engine(tmp_path, device="gpu")
+    try:
+        with pytest.raises(RuntimeError, match="no kernel image"):
+            engine.synthesize("你好。", "zf_001", tmp_path / "out.wav")
+    finally:
+        engine.release_worker()
+    assert len(backend_servers.instances) == 1
+    assert backend_servers.instances[0].backend != "cpu"
+
+
+def test_business_error_does_not_retry_on_cpu(
+    tmp_path: Path, backend_servers: type[_BackendAwareServer]
+) -> None:
+    backend_servers.cuda_error = RuntimeError(_ESPEAK_ERROR)
+    engine, _ = _cuda_kokoro_engine(tmp_path)
+    try:
+        with pytest.raises(RuntimeError, match="eSpeak"):
+            engine.synthesize("你好。", "zf_001", tmp_path / "out.wav")
+    finally:
+        engine.release_worker()
+    assert len(backend_servers.instances) == 1
+    assert all(s.backend != "cpu" for s in backend_servers.instances)
+
+
+def _crashed_gpu_server(tmp_path: Path, tail: str, monkeypatch: pytest.MonkeyPatch):
+    server = audiocpp_runtime.AudiocppServer(
+        exe=tmp_path / "audiocpp_server.exe",
+        data_dir=tmp_path,
+        models={"kokoro_tts": tmp_path / "b.gguf"},
+        backend="cuda",
+    )
+    server._proc = _ExitedProc(1)  # type: ignore[assignment]  # noqa: SLF001
+    monkeypatch.setattr(server, "close", lambda: None)
+    monkeypatch.setattr(server, "_log_tail", lambda: tail)
+    return server
+
+
+def test_request_crash_records_gpu_breaker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _crashed_gpu_server(tmp_path, "CUDA error: no kernel image", monkeypatch)
+    try:
+        message = server._request_io_message("语音请求", OSError("reset"))  # noqa: SLF001
+        assert "no kernel image" in message
+        assert audiocpp_runtime.gpu_disabled_reason(tmp_path, "cuda")
+    finally:
+        audiocpp_runtime.reset_gpu_compatibility(tmp_path)
+
+
+def test_non_gpu_crash_does_not_record_breaker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _crashed_gpu_server(tmp_path, "Could not load eSpeak-ng", monkeypatch)
+    try:
+        server._request_io_message("语音请求", OSError("reset"))  # noqa: SLF001
+        assert not audiocpp_runtime.gpu_disabled_reason(tmp_path, "cuda")
+    finally:
+        audiocpp_runtime.reset_gpu_compatibility(tmp_path)

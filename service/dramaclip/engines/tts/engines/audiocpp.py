@@ -38,7 +38,7 @@ class AudiocppEngine:
     def is_available(self) -> tuple[bool, str]:
         data = self._data()
         if not audio_assets.installed(data):
-            return False, "audio.cpp 运行时未安装（缺 audiocpp_server.exe）"
+            return False, "语音运行时未安装（缺主程序 audiocpp_server.exe）"
         if not self._models:
             return False, (
                 f"缺模型：{self._model_dir} 下没有 "
@@ -154,6 +154,43 @@ class AudiocppEngine:
         return server
 
     def synthesize(
+        self,
+        text: str,
+        voice: str,
+        out_path: Path,
+        *,
+        emo: str = "",
+        duration_factor: float | None = None,
+    ) -> Path:
+        try:
+            return self._synthesize_once(
+                text, voice, out_path, emo=emo, duration_factor=duration_factor
+            )
+        except Exception as exc:  # noqa: BLE001 - 仅在降级合同内换 CPU 重试，其余原样抛
+            data = self._data()
+            gpu_backend = self._report.resolved if self._report is not None else ""
+            if not audiocpp_runtime.cpu_fallback_allowed(
+                exc, requested=self._device, backend=gpu_backend
+            ):
+                raise
+            # 标记后释放可能已崩溃的 GPU 宿主；下一次 backend_for 直接解析到 CPU。
+            audiocpp_runtime.mark_gpu_incompatible(data, gpu_backend, str(exc))
+            self.release_worker()
+            result = self._synthesize_once(
+                text, voice, out_path, emo=emo, duration_factor=duration_factor
+            )
+            self._report = compute.ComputeReport(
+                component=_COMPONENT,
+                requested=self._device,
+                resolved=gpu_backend,
+                actual="cpu",
+                fallback=True,
+                reason=f"GPU 合成失败，已自动改用 CPU 重试：{str(exc)[:200]}",
+                device="cpu",
+            )
+            return result
+
+    def _synthesize_once(
         self,
         text: str,
         voice: str,
