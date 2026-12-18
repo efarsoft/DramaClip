@@ -32,6 +32,7 @@ vi.mock('electron', () => ({
 }));
 
 vi.mock('../services/storage', () => ({
+  dataDirLockReason: vi.fn(() => null),
   freeBytes: vi.fn(() => Promise.resolve(1 << 30)),
   loadAppConfig: vi.fn(() => ({})),
   lowDiskHintActive: vi.fn(() => false),
@@ -64,6 +65,7 @@ const context = {
   restartService: vi.fn(),
   appVersion: () => '0.2.5',
   dataPaths: () => resolveDataPaths(dataRoot),
+  defaultDataDir: () => path.join(dataRoot, 'default-data'),
   windows: () => registeredWindows as unknown as BrowserWindow[],
   isTrustedFrameUrl: (url: string) => url === TRUSTED_FRAME_URL,
 };
@@ -89,6 +91,12 @@ describe('resolveDataPaths', () => {
       expect(paths[key].startsWith('C:\\data')).toBe(true);
     }
   });
+
+  it('显式传入的外部导出根覆盖默认 data/outputs（成片与可清理数据分离）', () => {
+    const paths = resolveDataPaths('C:\\data', 'D:\\Documents\\DramaClip\\outputs');
+    expect(paths.outputs).toBe('D:\\Documents\\DramaClip\\outputs');
+    expect(paths.models).toBe('C:\\data\\models');
+  });
 });
 
 describe('通道登记清单', () => {
@@ -103,6 +111,8 @@ describe('通道登记清单', () => {
       'dialog:pickVideoFile',
       'dialog:pickAudioFile',
       'dialog:saveTextFile',
+      'dialog:saveJson',
+      'dialog:pickJson',
       'shell:reveal',
       'shell:copyFiles',
       'service:restart',
@@ -230,6 +240,29 @@ describe('shell:copyFiles 撞名后缀', () => {
       fs.rmSync(outside, { recursive: true, force: true });
     }
   });
+
+  it('默认成片导出目录在数据目录外时，其中成片允许复制', async () => {
+    const exportsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-exports-'));
+    try {
+      const film = path.join(exportsDir, 'film.mp4');
+      fs.writeFileSync(film, 'binary');
+      const destDir = path.join(dataRoot, 'dest-exports');
+      const externalContext = {
+        ...context,
+        dataPaths: () => ({ ...resolveDataPaths(dataRoot), outputs: exportsDir }),
+      };
+      registerIpc(externalContext);
+      const handler = handles.get('shell:copyFiles');
+      const result = (await handler?.(trustedEvent, [film], destDir)) as {
+        copied: string[];
+        failed: unknown[];
+      };
+      expect(result.failed).toEqual([]);
+      expect(fs.existsSync(path.join(destDir, 'film.mp4'))).toBe(true);
+    } finally {
+      fs.rmSync(exportsDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('shell:reveal 路径范围', () => {
@@ -244,6 +277,27 @@ describe('shell:reveal 路径范围', () => {
       expect(result.reason).toContain('数据目录');
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('默认成片导出目录在数据目录外时放行，且不额外查询自定义导出设置', async () => {
+    const exportsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-reveal-exports-'));
+    const settingsRpc = vi.fn(() => Promise.resolve({}));
+    try {
+      const film = path.join(exportsDir, 'film.mp4');
+      fs.writeFileSync(film, 'x');
+      const externalContext = {
+        ...context,
+        rpc: settingsRpc,
+        dataPaths: () => ({ ...resolveDataPaths(dataRoot), outputs: exportsDir }),
+      };
+      registerIpc(externalContext);
+      const handler = handles.get('shell:reveal');
+      const result = (await handler?.(trustedEvent, film)) as { ok: boolean };
+      expect(result.ok).toBe(true);
+      expect(settingsRpc).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(exportsDir, { recursive: true, force: true });
     }
   });
 });

@@ -13,6 +13,7 @@ import {
   type StorageInfo,
 } from '@dramaclip/protocol';
 import {
+  dataDirLockReason,
   freeBytes,
   loadAppConfig,
   lowDiskHintActive,
@@ -20,7 +21,7 @@ import {
   saveAppConfig,
   storageUsage,
 } from './services/storage';
-import { pickAudioFile, pickFolder, pickVideoFile, saveTextFile } from './services/dialog';
+import { pickAudioFile, pickFolder, pickJsonFile, pickVideoFile, saveJsonFile, saveTextFile } from './services/dialog';
 import { timeoutFor } from './services/rpc-timeouts';
 
 export interface IpcContext {
@@ -30,21 +31,61 @@ export interface IpcContext {
   appVersion(): string;
   /** 本地数据目录锚点（关于页「本地数据」）。 */
   dataPaths(): DataPaths;
+  /** 当前发行形态的默认数据目录候选（安装目录 data，只读/临时运行回退用户目录）。 */
+  defaultDataDir(): string;
   /** 事件广播目标窗口集合（App 启动后传入 getter，避免持有过期引用）。 */
   windows(): BrowserWindow[];
   /** 当前帧 URL 是否属于本应用（开发态同源 / 打包态 index.html）。 */
   isTrustedFrameUrl(url: string): boolean;
 }
 
-/** 数据目录 = 服务端 paths._SUBDIRS 的同名约定，锚点唯一（ADR-009）。 */
-export function resolveDataPaths(dataDir: string): DataPaths {
+/** 数据目录锚点（models/logs/trash 与服务端 paths._SUBDIRS 同名约定，ADR-009）。
+ * outputs 是成片交付根，可被发行层放到数据目录之外（安装目录旁 outputs），由调用方显式传入；
+ * 不传时回退 <dataDir>/outputs（脱离 Electron 注入的兜底/单测）。 */
+export function resolveDataPaths(dataDir: string, outputsDir?: string): DataPaths {
   return {
     root: dataDir,
-    outputs: path.join(dataDir, 'outputs'),
+    outputs: outputsDir ?? path.join(dataDir, 'outputs'),
     models: path.join(dataDir, 'models'),
     logs: path.join(dataDir, 'logs'),
     trash: path.join(dataDir, '.trash'),
   };
+}
+
+/** storage:migrate 编排：参数/环境锁定校验 → 空闲检查 → 复制校验写配置（实现见 storage.ts）。 */
+async function migrateStorageDir(context: IpcContext, target: unknown): Promise<MigrationResult> {
+  if (typeof target !== 'string' || target.length === 0) {
+    return { ok: false, reason: '目标目录参数不合法' };
+  }
+  const lockReason = dataDirLockReason({
+    packaged: app.isPackaged,
+    envOverride: process.env.DRAMACLIP_DATA_DIR,
+  });
+  if (lockReason !== null) return { ok: false, reason: lockReason };
+
+  const ensureIdle = async (): Promise<boolean> => {
+    try {
+      const result = (await context.rpc('jobs.list', {}, 10_000)) as {
+        jobs?: { status?: string }[];
+      };
+      const active = (result.jobs ?? []).filter(
+        (job) => job.status === 'pending' || job.status === 'running',
+      );
+      return active.length === 0;
+    } catch {
+      return false; // 服务无响应时不迁移（宁可拒绝不可带任务搬家）
+    }
+  };
+
+  const migrated = await migrateDataDir(
+    app.getPath('userData'),
+    context.dataPaths().root,
+    target,
+    { ensureIdle },
+  );
+  return migrated.ok
+    ? { ok: true, backupDir: migrated.backupDir }
+    : { ok: false, reason: migrated.reason };
 }
 
 /** 复制目标不覆盖同名文件：撞名加 -1、-2…后缀（回收站同款「不吞别人东西」规矩）。 */
@@ -58,12 +99,12 @@ function uniqueDest(destDir: string, fileName: string): string {
   return candidate;
 }
 
-/** 目标是否真的落在数据目录内（先解析 symlink 再比，词法前缀挡不住目录联接）。
+/** 目标是否真的落在给定根目录内（先解析 symlink 再比，词法前缀挡不住目录联接）。
  * 只用于「把本机文件交出去」的读路径（reveal / copyFiles 的源）：写目标由用户在
  * 原生目录选择器里定，不受数据目录限制。 */
-function isWithinDataDir(dataDir: string, target: string): boolean {
+function isWithinRoot(root: string, target: string): boolean {
   try {
-    const realRoot = fs.realpathSync(dataDir);
+    const realRoot = fs.realpathSync(root);
     const realTarget = fs.realpathSync(target);
     const rel = path.relative(realRoot, realTarget);
     return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
@@ -72,10 +113,15 @@ function isWithinDataDir(dataDir: string, target: string): boolean {
   }
 }
 
+/** 本机文件可读根判定：目标落在任一允许根内（realpath 解析，挡目录联接逃逸）。 */
+function isWithinAnyRoot(roots: readonly string[], target: string): boolean {
+  return roots.some((root) => isWithinRoot(root, target));
+}
+
 async function copyFiles(
   files: readonly string[],
   destDir: string,
-  dataDir: string,
+  allowedRoots: readonly string[],
 ): Promise<CopyFilesResult> {
   const copied: string[] = [];
   const failed: { path: string; reason: string }[] = [];
@@ -84,8 +130,8 @@ async function copyFiles(
   }
   await fsp.mkdir(destDir, { recursive: true });
   for (const file of files) {
-    if (!isWithinDataDir(dataDir, file)) {
-      failed.push({ path: file, reason: '源文件不在数据目录内' });
+    if (!isWithinAnyRoot(allowedRoots, file)) {
+      failed.push({ path: file, reason: '源文件不在数据目录或成片目录内' });
       continue;
     }
     try {
@@ -155,6 +201,38 @@ function registerTrustedHandler<TArgs extends unknown[]>(
   return guarded;
 }
 
+/**
+ * 「在文件夹中显示」围栏：默认放行数据目录与生效默认成片导出目录（后者可能在
+ * 数据目录外，如安装目录旁 outputs）；用户显式配置的自定义成片导出目录（export.output_dir）
+ * 也是合法目标。每次点击向服务端取当前设置，不持久化第二份路径真相。
+ */
+async function revealInAllowedRoots(context: IpcContext, targetPath: unknown): Promise<RevealResult> {
+  if (typeof targetPath !== 'string' || targetPath.length === 0) {
+    return { ok: false, reason: '路径为空' };
+  }
+  if (!fs.existsSync(targetPath)) {
+    return { ok: false, reason: '路径不存在（可能已被移动或删除）' };
+  }
+  const paths = context.dataPaths();
+  let allowed = isWithinAnyRoot([paths.root, paths.outputs], targetPath);
+  if (!allowed) {
+    try {
+      const settings = (await context.rpc('settings.get', {}, 10_000)) as Record<string, unknown>;
+      const exportRoot = settings['export.output_dir'];
+      if (typeof exportRoot === 'string' && exportRoot.trim() !== '') {
+        allowed = isWithinRoot(exportRoot.trim(), targetPath);
+      }
+    } catch {
+      allowed = false; // 服务不可达时不放开数据目录之外的定位
+    }
+  }
+  if (!allowed) {
+    return { ok: false, reason: '路径不在数据目录、默认成片目录或自定义成片目录内' };
+  }
+  shell.showItemInFolder(targetPath);
+  return { ok: true };
+}
+
 export function registerIpc(context: IpcContext): void {
   registerTrustedHandler(context, 'rpc', (_event, method: unknown, params: unknown) =>
     forwardRpc(context, method, params),
@@ -174,19 +252,18 @@ export function registerIpc(context: IpcContext): void {
     }
     return saveTextFile(BrowserWindow.fromWebContents(_event.sender), defaultName, content);
   });
-  registerTrustedHandler(context, 'shell:reveal', (_event, targetPath: unknown): RevealResult => {
-    if (typeof targetPath !== 'string' || targetPath.length === 0) {
-      return { ok: false, reason: '路径为空' };
+  registerTrustedHandler(context, 'dialog:saveJson', (_event, defaultName: unknown, content: unknown) => {
+    if (typeof defaultName !== 'string' || defaultName.length === 0 || typeof content !== 'string') {
+      return Promise.reject(new Error('saveJsonFile 参数不合法'));
     }
-    if (!fs.existsSync(targetPath)) {
-      return { ok: false, reason: '路径不存在（可能已被移动或删除）' };
-    }
-    if (!isWithinDataDir(context.dataPaths().root, targetPath)) {
-      return { ok: false, reason: '路径不在数据目录内' };
-    }
-    shell.showItemInFolder(targetPath);
-    return { ok: true };
+    return saveJsonFile(BrowserWindow.fromWebContents(_event.sender), defaultName, content);
   });
+  registerTrustedHandler(context, 'dialog:pickJson', (event) =>
+    pickJsonFile(BrowserWindow.fromWebContents(event.sender)),
+  );
+  registerTrustedHandler(context, 'shell:reveal', (_event, targetPath: unknown) =>
+    revealInAllowedRoots(context, targetPath),
+  );
   registerTrustedHandler(context, 'shell:copyFiles', async (_event, files: unknown, destDir: unknown) => {
     if (
       !Array.isArray(files) ||
@@ -196,7 +273,8 @@ export function registerIpc(context: IpcContext): void {
     ) {
       return Promise.reject(new Error('copyFiles 参数不合法'));
     }
-    return copyFiles(files as string[], destDir, context.dataPaths().root);
+    const paths = context.dataPaths();
+    return copyFiles(files as string[], destDir, [...new Set([paths.root, paths.outputs])]);
   });
   registerTrustedHandler(context, 'service:restart', () => {
     context.restartService();
@@ -205,15 +283,21 @@ export function registerIpc(context: IpcContext): void {
   registerTrustedHandler(context, 'storage:info', async (): Promise<StorageInfo> => {
     const dataDir = context.dataPaths().root;
     const config = loadAppConfig(app.getPath('userData'));
-    const defaultDataDir = path.join(app.getPath('userData'), 'data');
+    const defaultDataDir = context.defaultDataDir();
     const customized = config.dataDir !== undefined && config.dataDir === dataDir;
     const free = await freeBytes(dataDir);
+    // 仅环境变量显式锁定（开发态自动化）时不可迁移；普通开发态与打包态都可迁移。
+    const lockReason = dataDirLockReason({
+      packaged: app.isPackaged,
+      envOverride: process.env.DRAMACLIP_DATA_DIR,
+    });
     return {
       dataDir,
       defaultDataDir,
       customized,
-      // 开发态数据目录由 DRAMACLIP_DATA_DIR 决定，配置重定向不参与：迁移不可用
-      migrationAvailable: app.isPackaged,
+      packaged: app.isPackaged,
+      migrationAvailable: lockReason === null,
+      ...(lockReason !== null ? { unavailableReason: lockReason } : {}),
       usage: await storageUsage(dataDir),
       freeBytes: free ?? 0,
       lowDiskHint: lowDiskHintActive(
@@ -224,33 +308,11 @@ export function registerIpc(context: IpcContext): void {
       ),
     };
   });
-  registerTrustedHandler(context, 'storage:migrate', async (_event, target: unknown): Promise<MigrationResult> => {
-    if (typeof target !== 'string' || target.length === 0) {
-      return { ok: false, reason: '目标目录参数不合法' };
-    }
-    const ensureIdle = async (): Promise<boolean> => {
-      try {
-        const result = (await context.rpc('jobs.list', {}, 10_000)) as {
-          jobs?: { status?: string }[];
-        };
-        const active = (result.jobs ?? []).filter(
-          (job) => job.status === 'pending' || job.status === 'running',
-        );
-        return active.length === 0;
-      } catch {
-        return false; // 服务无响应时不迁移（宁可拒绝不可带任务搬家）
-      }
-    };
-    const migrated = await migrateDataDir(
-      app.getPath('userData'),
-      context.dataPaths().root,
-      target,
-      { ensureIdle },
-    );
-    return migrated.ok
-      ? { ok: true, backupDir: migrated.backupDir }
-      : { ok: false, reason: migrated.reason };
-  });
+  registerTrustedHandler(
+    context,
+    'storage:migrate',
+    (_event, target: unknown): Promise<MigrationResult> => migrateStorageDir(context, target),
+  );
   registerTrustedHandler(context, 'storage:dismissHint', async () => {
     const config = loadAppConfig(app.getPath('userData'));
     await saveAppConfig(app.getPath('userData'), { ...config, storageHintDismissed: true });

@@ -11,7 +11,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 
 export interface AppConfig {
-  /** 自定义数据目录（绝对路径）；缺省 = userData/data。 */
+  /** 自定义数据目录（绝对路径）；缺省 = 安装目录 data，只读/临时运行时回退 userData/data。 */
   dataDir?: string;
   /** C 盘低空间首启引导「不再提醒」。 */
   storageHintDismissed?: boolean;
@@ -72,6 +72,86 @@ export function resolveDataDir(
     console.warn(`[storage] 配置的数据目录不存在，回退默认：${config.dataDir}`);
   }
   return { dataDir: defaultDataDir, customized: false };
+}
+
+/**
+ * 数据目录是否被外部锚点锁定、不能在界面迁移。
+ *
+ * 打包态不认 DRAMACLIP_DATA_DIR（默认安装目录 data + app-config 迁移），恒可迁移；
+ * 开发态仅在显式设置了 DRAMACLIP_DATA_DIR（seed/规模测试/自动化）时锁定——
+ * 那种运行由环境变量指定目录，写 app-config 也会被环境变量盖过，迁移只会造成
+ * “复制了却不生效”。未设环境变量的开发态与打包态一样允许 app-config 重定向。
+ */
+export function dataDirLockReason(args: {
+  packaged: boolean;
+  envOverride: string | undefined;
+}): string | null {
+  if (args.packaged) return null;
+  const override = (args.envOverride ?? '').trim();
+  if (override === '') return null;
+  return (
+    '当前数据目录由环境变量 DRAMACLIP_DATA_DIR 指定（自动化或规模测试运行），' +
+    '请移除该环境变量后再在设置中迁移。'
+  );
+}
+
+/** 词法判定 target 是否位于 root 内（不触盘；入参均为绝对路径）。 */
+export function isUnderDirectory(target: string, root: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(target));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/** 目录能否作为数据根：可创建并写入探针文件。Program Files 等只读位置返回 false。 */
+export function isWritableDataDir(dir: string): boolean {
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const probe = path.join(dir, `.write-probe-${String(process.pid)}`);
+    fs.writeFileSync(probe, 'ok');
+    fs.rmSync(probe, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 打包态默认数据目录（破坏性版本：不继承旧版 userData/data，旧目录由用户自行处置）。
+ *
+ * 1. 绿色 zip 解压目录 / NSIS 按用户安装目录下的 ``data``：exe 同级、可创建可写，
+ *    且 exe 不在系统临时目录——在压缩软件里直接双击会解压到 Temp，数据落那里会被清理；
+ * 2. 装到 Program Files 等只读目录，或从临时目录直接运行：回退 ``userData/data``。
+ *
+ * 用户显式迁移写入的 app-config.dataDir 由 {@link resolveDataDir} 另行优先，不在此处理。
+ */
+export function defaultPackagedDataDir(args: {
+  exePath: string;
+  userData: string;
+  tempDir: string;
+  /** 可写性探测注入（测试不触真实文件系统）；缺省用探针文件实测。 */
+  isWritable?: (dir: string) => boolean;
+}): string {
+  const writable = args.isWritable ?? isWritableDataDir;
+  const exeDir = path.dirname(args.exePath);
+  const portableDir = path.join(exeDir, 'data');
+  const ephemeral = isUnderDirectory(exeDir, args.tempDir);
+  if (!ephemeral && writable(portableDir)) return portableDir;
+  return path.join(args.userData, 'data');
+}
+
+/**
+ * 打包态默认成片导出根：与默认数据目录同级的 ``outputs``。
+ *
+ * - 绿色 zip / 可写的按用户安装：``<安装或解压目录>/outputs``，与 ``data`` 平级；
+ * - 只读安装（Program Files）或压缩包临时目录运行：默认数据目录已回退
+ *   ``userData/data``，这里对应回退为 ``userData/outputs``，保证可写。
+ *
+ * 刻意放在 ``data`` 内之外：清理/重置可重建数据（模型、缓存、破坏性版本重跑）时
+ * 不连带成片；同时仍在安装目录（或回退的用户数据根）内，符合绿色版「一个文件夹装全部」。
+ * 不跟随用户迁移的自定义 ``dataDir``——导出是独立交付目录；用户显式设置的
+ * ``export.output_dir`` 在 Python 侧始终优先，本值只是缺省锚点。
+ */
+export function defaultPackagedOutputsDir(defaultDataDir: string): string {
+  return path.join(path.dirname(defaultDataDir), 'outputs');
 }
 
 /** 递归求目录字节数；不可读子项跳过（统计不因单点权限失败整盘报错）。 */

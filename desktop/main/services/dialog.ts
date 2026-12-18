@@ -13,6 +13,8 @@ const AUDIO_FILTERS = [
 
 const TEXT_FILTERS = [{ name: '文本文件', extensions: ['srt', 'txt', 'lrc'] }];
 
+const JSON_FILTERS = [{ name: 'JSON 文件', extensions: ['json'] }];
+
 export function pickAudioFile(window: BaseWindow | null): Promise<string | null> {
   const options = { properties: ['openFile' as const], filters: AUDIO_FILTERS };
   const result = window === null ? dialog.showOpenDialogSync(options) : dialog.showOpenDialogSync(window, options);
@@ -47,4 +49,33 @@ export function saveTextFile(
   return import('node:fs/promises')
     .then((fs) => fs.writeFile(result, content, 'utf8'))
     .then(() => result);
+}
+
+/** 保存 JSON 备份：过滤器固定 .json，避免保存框给文本过滤器追加 .txt。 */
+export function saveJsonFile(
+  window: BaseWindow | null,
+  defaultName: string,
+  content: string,
+): Promise<string | null> {
+  const options = { defaultPath: defaultName, filters: JSON_FILTERS };
+  const result = window === null ? dialog.showSaveDialogSync(options) : dialog.showSaveDialogSync(window, options);
+  if (!result) {
+    return Promise.resolve(null);
+  }
+  return import('node:fs/promises')
+    .then((fs) => fs.writeFile(result, content, 'utf8'))
+    .then(() => result);
+}
+
+/** 选择并读取 JSON 文件（设置备份导入）；用户取消为 null，读盘/编码错误向上抛。 */
+export async function pickJsonFile(
+  window: BaseWindow | null,
+): Promise<{ path: string; content: string } | null> {
+  const options = { properties: ['openFile' as const], filters: JSON_FILTERS };
+  const result = window === null ? dialog.showOpenDialogSync(options) : dialog.showOpenDialogSync(window, options);
+  const filePath = result?.[0];
+  if (!filePath) return null;
+  const fs = await import('node:fs/promises');
+  const content = await fs.readFile(filePath, 'utf8');
+  return { path: filePath, content };
 }

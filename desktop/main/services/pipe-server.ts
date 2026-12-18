@@ -5,7 +5,7 @@
  * 为何非命名管道：Python CRT 管道句柄并发读写会死锁写方（详见 docs/00 ADR-002）。
  */
 import net from 'node:net';
-import { createLineDecoder } from './ndjson';
+import { createLineDecoder, LineBufferOverflowError } from './ndjson';
 
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 const HELLO_TIMEOUT_MS = 10_000;
@@ -100,14 +100,28 @@ class PipeServerImpl implements PipeServer {
     }
     this.socket = client;
     this.authed = false;
-    // 分帧器跟着连接走：上一条连接的残帧不许混进新连接的第一个请求
-    const decode = createLineDecoder();
+    // 分帧器跟着连接走：上一条连接的残帧不许混进新连接的第一个请求。
+    // 上限取 MAX_LINE_BYTES，与 service 出站整行判据同口径：connection.py::send 规定
+    // 「正文+换行 ≤ 16MB」才可发出（超出即 service 侧先拒），故不存在「正文恰好 16MB」
+    // 的合法行——解码器含换行记账取 MAX，能收下的最大正文即 MAX-1 字节，不放宽到 +1。
+    const decode = createLineDecoder(MAX_LINE_BYTES);
     client.setEncoding('utf8');
     this.helloTimer = setTimeout(() => {
       this.rejectClient(client, '握手超时（10s 内未收到 hello）');
     }, HELLO_TIMEOUT_MS);
     client.on('data', (chunk: string) => {
-      for (const line of decode(chunk)) this.handleLine(line, client);
+      let lines: string[];
+      try {
+        lines = decode(chunk);
+      } catch (error: unknown) {
+        // 残帧超上限即断连：缓冲已被分帧器清空，这条连接后续字节不可信
+        if (error instanceof LineBufferOverflowError) {
+          this.rejectClient(client, '消息超长（未完成行超过缓冲上限）');
+          return;
+        }
+        throw error;
+      }
+      for (const line of lines) this.handleLine(line, client);
     });
     client.on('close', () => {
       this.handleDisconnect(client);
@@ -115,8 +129,9 @@ class PipeServerImpl implements PipeServer {
   }
 
   private handleLine(line: string, client: net.Socket): void {
-    if (line.length > MAX_LINE_BYTES) {
-      this.rejectClient(client, '握手消息超长');
+    // utf8 多字节下字符数恒 ≤ 字节数，判长度必须按字节，否则上限形同虚设
+    if (Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) {
+      this.rejectClient(client, '消息超长');
       return;
     }
     let parsed: unknown;

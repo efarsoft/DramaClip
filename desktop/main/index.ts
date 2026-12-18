@@ -5,7 +5,12 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { isAllowedExternalUrl, isAllowedNavigation } from './security';
 import { registerIpc, broadcastEvent, resolveDataPaths, type IpcContext } from './ipc';
-import { loadAppConfig, resolveDataDir } from './services/storage';
+import {
+  defaultPackagedDataDir,
+  defaultPackagedOutputsDir,
+  loadAppConfig,
+  resolveDataDir,
+} from './services/storage';
 import { registerDataDirForUninstaller } from './uninstaller-reg';
 import { createPreviewHandler, createPreviewRoots } from './services/preview-protocol';
 import { ServiceManager, type ServiceManagerOptions } from './services/service-manager';
@@ -108,31 +113,73 @@ function createMainWindow(): void {
   }
 }
 
-/** 开发态数据目录：默认仓库 data/；DRAMACLIP_DATA_DIR 可重定向——
- * scripts/seed_scale_data.py 印的实跑步骤靠它成立（规模实测不碰真实数据）。
- * 打包态不认环境变量：产品数据永远落 userData/data。 */
-function devDataDir(): string {
-  const override = (process.env.DRAMACLIP_DATA_DIR ?? '').trim();
-  return override === '' ? path.join(REPO_ROOT, 'data') : override;
+/** 目录解析优先级（开发态与打包态共用同一套 app-config 迁移记账）：
+ * - 打包态：不认 DRAMACLIP_DATA_DIR；默认随安装/解压目录的 data（只读或临时目录
+ *   回退 userData/data），用户迁移写入的 app-config.dataDir 最高优先。
+ * - 开发态：DRAMACLIP_DATA_DIR 显式指定时最高优先（scripts/seed_scale_data.py 的
+ *   规模实测靠它不碰真实数据，且设置页迁移在该模式下锁定）；未指定时默认仓库 data/，
+ *   同样允许 app-config.dataDir 重定向，方便在开发态验证迁移。 */
+
+interface ResolvedDirs {
+  /** 生效数据根（注入 Python、IPC 围栏、卸载登记）。 */
+  dataDir: string;
+  /** 打包态默认候选（设置页/诊断展示用）；dev 态等同 dataDir。 */
+  defaultDataDir: string;
+  /** 生效默认成片导出根（注入 Python；用户 export.output_dir 优先）。 */
+  outputsDir: string;
 }
 
-/** 生效数据目录唯一求值点：打包态读 app-config.json 重定向（存储迁移），dev 态不变。
+let dirsCache: ResolvedDirs | null = null;
+
+/** 生效数据目录唯一求值点，启动后缓存：可写探测有建目录/写探针副作用，不能按事件重复跑。
  * 迁移成功后整应用 relaunch——dataDir 锚点分散在 preview 协议/服务 spawn/IPC 三处，
  * 只重启 Python 服务会让 Electron 侧锚点滞留旧目录。 */
-function effectiveDataDir(): string {
-  if (!app.isPackaged) return devDataDir();
+function resolveDirs(): ResolvedDirs {
+  if (dirsCache !== null) return dirsCache;
   const userData = app.getPath('userData');
-  const defaultDir = path.join(userData, 'data');
-  return resolveDataDir(userData, defaultDir, loadAppConfig(userData)).dataDir;
+  if (!app.isPackaged) {
+    const devDefault = path.join(REPO_ROOT, 'data');
+    const envOverride = (process.env.DRAMACLIP_DATA_DIR ?? '').trim();
+    if (envOverride !== '') {
+      // 环境变量锁定（seed/规模实测）：不读 app-config，设置页迁移同步禁用。
+      dirsCache = {
+        dataDir: envOverride,
+        defaultDataDir: envOverride,
+        outputsDir: path.join(envOverride, 'outputs'),
+      };
+      return dirsCache;
+    }
+    // 无环境变量的开发态：默认仓库 data，也允许迁移写入的 app-config.dataDir。
+    // 成片仍锚定开发默认 data/outputs，不随迁移的数据根走（导出目录独立）。
+    const dataDir = resolveDataDir(userData, devDefault, loadAppConfig(userData)).dataDir;
+    dirsCache = {
+      dataDir,
+      defaultDataDir: devDefault,
+      outputsDir: path.join(devDefault, 'outputs'),
+    };
+    return dirsCache;
+  }
+  const defaultDataDir = defaultPackagedDataDir({
+    exePath: app.getPath('exe'),
+    userData,
+    tempDir: app.getPath('temp'),
+  });
+  const dataDir = resolveDataDir(userData, defaultDataDir, loadAppConfig(userData)).dataDir;
+  // 与默认 data 同级的 outputs（安装目录旁；只读/临时运行时随默认 data 回退用户目录），
+  // 不跟随自定义迁移的 dataDir；用户 export.output_dir 仍最高优先。
+  const outputsDir = defaultPackagedOutputsDir(defaultDataDir);
+  dirsCache = { dataDir, defaultDataDir, outputsDir };
+  return dirsCache;
 }
 
 function buildIpcContext(managerInstance: ServiceManager): IpcContext {
-  const dataDir = effectiveDataDir();
+  const { dataDir, defaultDataDir, outputsDir } = resolveDirs();
   return {
     rpc: (method, params) => managerInstance.rpc(method, params),
     restartService: () => { managerInstance.restart(); },
     appVersion: () => app.getVersion(),
-    dataPaths: () => resolveDataPaths(dataDir),
+    dataPaths: () => resolveDataPaths(dataDir, outputsDir),
+    defaultDataDir: () => defaultDataDir,
     windows: () => (mainWindow === null ? [] : [mainWindow]),
     isTrustedFrameUrl: (url) => isAllowedNavigation(url, DEV_SERVER_URL, APP_INDEX),
   };
@@ -140,7 +187,7 @@ function buildIpcContext(managerInstance: ServiceManager): IpcContext {
 
 async function bootstrap(): Promise<void> {
   nativeTheme.themeSource = 'dark';
-  registerDataDirForUninstaller(effectiveDataDir(), app.isPackaged, process.platform, spawn);
+  registerDataDirForUninstaller(resolveDirs().dataDir, app.isPackaged, process.platform, spawn);
   // 打包模式：extraResources 落在 process.resourcesPath/app-resources；
   // 开发模式：仓库根 resources/
   const resourcesDir = app.isPackaged
@@ -150,7 +197,8 @@ async function bootstrap(): Promise<void> {
     repoRoot: REPO_ROOT,
     resourcesDir,
     cwd: app.isPackaged ? process.resourcesPath : REPO_ROOT,
-    dataDir: effectiveDataDir(),
+    dataDir: resolveDirs().dataDir,
+    outputsDir: resolveDirs().outputsDir,
     appVersion: app.getVersion(),
     isPackaged: app.isPackaged,
     onStateChange: (state) => { console.log(`[ServiceManager] state=${state}`); },
@@ -169,7 +217,7 @@ void app.whenReady().then(() => {
   if (!isPrimaryInstance) return;
   // 本地媒体预览协议：dramaclip://local/<encodeURIComponent(绝对路径)>
   // video 元素要求 Range/206 分段响应；路径/类型/内存三重围栏见 preview-protocol.ts
-  const previewDataRoot = effectiveDataDir();
+  const previewDirs = resolveDirs();
   const getPreviewRoots = createPreviewRoots(async () => {
     if (manager === null) return [];
     const projects = (await manager.rpc('project.list', {})) as readonly {
@@ -178,7 +226,7 @@ void app.whenReady().then(() => {
     return projects
       .map((project) => project.source_path)
       .filter((value): value is string => typeof value === 'string' && value !== '');
-  }, previewDataRoot);
+  }, previewDirs.dataDir, [previewDirs.outputsDir]);
   protocol.handle('dramaclip', createPreviewHandler(getPreviewRoots));
   void bootstrap();
   app.on('activate', () => {

@@ -23,6 +23,10 @@ const api = {
     ipcRenderer.invoke('dialog:pickAudioFile') as Promise<string | null>,
   saveTextFile: (defaultName: string, content: string): Promise<string | null> =>
     ipcRenderer.invoke('dialog:saveTextFile', defaultName, content) as Promise<string | null>,
+  saveJsonFile: (defaultName: string, content: string): Promise<string | null> =>
+    ipcRenderer.invoke('dialog:saveJson', defaultName, content) as Promise<string | null>,
+  pickJsonFile: (): Promise<{ path: string; content: string } | null> =>
+    ipcRenderer.invoke('dialog:pickJson') as Promise<{ path: string; content: string } | null>,
   revealInFolder: (path: string): Promise<RevealResult> =>
     ipcRenderer.invoke('shell:reveal', path) as Promise<RevealResult>,
   copyFiles: (files: readonly string[], destDir: string): Promise<CopyFilesResult> =>

@@ -86,6 +86,17 @@ describe('createPreviewRoots', () => {
     expect(after).toContain('D:/mat-2'); // 失败保留旧围栏
     expect(after).toContain('D:/data');
   });
+
+  it('数据目录外的额外恒定根（安装目录旁导出目录）在取素材失败时也保留', async () => {
+    const get = createPreviewRoots(
+      () => Promise.reject(new Error('服务未连上')),
+      'D:/data',
+      ['D:/Documents/DramaClip/outputs'],
+    );
+    const roots = await get(true);
+    expect(roots).toContain('D:/data');
+    expect(roots).toContain('D:/Documents/DramaClip/outputs');
+  });
 });
 
 describe('createPreviewHandler 端到端（真实临时文件）', () => {

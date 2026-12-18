@@ -27,6 +27,8 @@ export interface ServiceManagerOptions {
   /** 服务进程工作目录。 */
   readonly cwd: string;
   readonly dataDir: string;
+  /** 默认成片导出根（安装目录旁 outputs 等 data 外位置）；注入 DRAMACLIP_OUTPUTS_DIR，空则服务端回退。 */
+  readonly outputsDir?: string;
   readonly appVersion: string;
   readonly isPackaged: boolean;
   /** 测试注入：spawn 目标（缺省按 isPackaged 解析 venv/sidecar）。 */
@@ -186,6 +188,7 @@ export class ServiceManager {
       DRAMACLIP_SERVICE_ADDRESS: this.pipeServer?.address ?? '',
       DRAMACLIP_AUTH_TOKEN: this.token,
       DRAMACLIP_DATA_DIR: this.options.dataDir,
+      DRAMACLIP_OUTPUTS_DIR: this.options.outputsDir ?? '',
       DRAMACLIP_RESOURCES_DIR: this.options.resourcesDir,
       PYTHONUNBUFFERED: '1',
     };

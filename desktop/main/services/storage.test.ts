@@ -6,8 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  dataDirLockReason,
+  defaultPackagedDataDir,
+  defaultPackagedOutputsDir,
   dirBytes,
   freeBytes,
+  isUnderDirectory,
   loadAppConfig,
   lowDiskHintActive,
   migrateDataDir,
@@ -21,6 +25,92 @@ const dir = (name: string): string => path.join(TMP_ROOT, name);
 
 afterAll(async () => {
   await fsp.rm(TMP_ROOT, { recursive: true, force: true });
+});
+
+describe('dataDirLockReason：仅开发态被环境变量显式锚定时锁定', () => {
+  it('打包态恒可迁移（不认 DRAMACLIP_DATA_DIR）', () => {
+    expect(dataDirLockReason({ packaged: true, envOverride: 'D:\\seed-data' })).toBeNull();
+  });
+
+  it('开发态未设环境变量：允许 app-config 迁移', () => {
+    expect(dataDirLockReason({ packaged: false, envOverride: undefined })).toBeNull();
+    expect(dataDirLockReason({ packaged: false, envOverride: '   ' })).toBeNull();
+  });
+
+  it('开发态显式设置环境变量：锁定并给出含变量名的原因', () => {
+    const reason = dataDirLockReason({ packaged: false, envOverride: 'D:\\seed-data' });
+    expect(reason).toMatch(/DRAMACLIP_DATA_DIR/);
+  });
+});
+
+describe('defaultPackagedDataDir：安装目录 data 优先，只读/临时运行回退', () => {
+  const root = path.parse(os.tmpdir()).root;
+  const userData = path.join(root, 'Users', 'tester', 'AppData', 'Roaming', 'DramaClip');
+  const tempDir = os.tmpdir();
+
+  it('绿色包/按用户安装且目录可写：落在 exe 同级 data', () => {
+    const exePath = path.join(root, 'Apps', 'DramaClip', 'DramaClip.exe');
+    const result = defaultPackagedDataDir({
+      exePath,
+      userData,
+      tempDir,
+      isWritable: () => true,
+    });
+    expect(result).toBe(path.join(root, 'Apps', 'DramaClip', 'data'));
+  });
+
+  it('装到 Program Files 等不可写目录：回退 userData/data，不硬写安装目录', () => {
+    const exePath = path.join(root, 'Program Files', 'DramaClip', 'DramaClip.exe');
+    const result = defaultPackagedDataDir({
+      exePath,
+      userData,
+      tempDir,
+      isWritable: () => false,
+    });
+    expect(result).toBe(path.join(userData, 'data'));
+  });
+
+  it('从系统临时目录直接运行（压缩包内双击）：即使可写也回退，避免数据随临时目录被清', () => {
+    const exePath = path.join(tempDir, 'dc-unzip-xyz', 'DramaClip.exe');
+    const result = defaultPackagedDataDir({
+      exePath,
+      userData,
+      tempDir,
+      isWritable: () => true,
+    });
+    expect(result).toBe(path.join(userData, 'data'));
+  });
+
+  it('isUnderDirectory 按目录段判定，同名前缀目录不算包含', () => {
+    expect(isUnderDirectory(path.join(root, 'a', 'b', 'c'), path.join(root, 'a', 'b'))).toBe(true);
+    expect(isUnderDirectory(path.join(root, 'a', 'bc'), path.join(root, 'a', 'b'))).toBe(false);
+  });
+});
+
+describe('defaultPackagedOutputsDir：成片目录与默认 data 平级（data 外、安装根内）', () => {
+  const root = path.parse(os.tmpdir()).root;
+
+  it('便携/可写安装：落在安装目录 outputs，而不是 data/outputs', () => {
+    const defaultDataDir = path.join(root, 'Apps', 'DramaClip', 'data');
+    expect(defaultPackagedOutputsDir(defaultDataDir)).toBe(
+      path.join(root, 'Apps', 'DramaClip', 'outputs'),
+    );
+  });
+
+  it('只读/临时运行回退用户目录时：落在 userData/outputs，而非 userData/data/outputs', () => {
+    const defaultDataDir = path.join(
+      root,
+      'Users',
+      'tester',
+      'AppData',
+      'Roaming',
+      'DramaClip',
+      'data',
+    );
+    expect(defaultPackagedOutputsDir(defaultDataDir)).toBe(
+      path.join(root, 'Users', 'tester', 'AppData', 'Roaming', 'DramaClip', 'outputs'),
+    );
+  });
 });
 
 describe('app-config 往返与容错', () => {

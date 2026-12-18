@@ -89,12 +89,15 @@ export function parseRange(
   return { start, end: Math.min(requested, start + maxChunkBytes - 1) };
 }
 
-/** 素材根供给：dataDir 恒在；source_path 族经 RPC 取，60s TTL + 失败退回 dataDir 围栏。 */
+/** 素材根供给：dataDir 与额外恒定根（如数据目录外的默认成片导出目录）恒在；
+ * source_path 族经 RPC 取，60s TTL + 失败退回上一份缓存围栏。 */
 export function createPreviewRoots(
   fetchSourceRoots: () => Promise<readonly string[]>,
   dataDir: string,
+  extraRoots: readonly string[] = [],
 ): PreviewRootsGetter {
-  let cached: readonly string[] = [dataDir];
+  const baseRoots = [...new Set([dataDir, ...extraRoots])];
+  let cached: readonly string[] = baseRoots;
   let fetchedAt = 0;
   let inflight: Promise<readonly string[]> | null = null;
   return (forceRefresh: boolean) => {
@@ -102,9 +105,9 @@ export function createPreviewRoots(
     if (inflight !== null) return inflight;
     inflight = (async () => {
       try {
-        cached = [dataDir, ...new Set(await fetchSourceRoots())];
+        cached = [...new Set([...baseRoots, ...(await fetchSourceRoots())])];
       } catch {
-        // 服务未连上/未就绪：退回 dataDir 围栏，成品与封面仍可预览，素材根等下一轮
+        // 服务未连上/未就绪：退回上一份围栏（首次为基础根），成品与封面仍可预览，素材根等下一轮
       }
       fetchedAt = Date.now();
       return cached;
