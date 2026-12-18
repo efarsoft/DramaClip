@@ -40,6 +40,56 @@ const ENGINE_LABEL: Record<string, string> = {
   openai_compat: '兼容端点',
 };
 
+/**
+ * 旧引擎/模型家族名 → 当前工厂引擎（与后端 factory._ENGINE_ALIASES 同一份口径）。
+ * kokoro/indextts2 是本地配音运行时内部的模型家族，不是独立引擎；旧音色卡的
+ * `engine` 字段仍可能写着这些名字，展示与分组前先归一，避免把它们误判成云端。
+ */
+const ENGINE_ALIASES: Record<string, string> = {
+  kokoro: 'audiocpp',
+  kokoro_tts: 'audiocpp',
+  indextts2: 'audiocpp',
+  index_tts2: 'audiocpp',
+  qwen3tts: 'audiocpp',
+  qwen3_tts: 'audiocpp',
+  cosyvoice3: 'audiocpp',
+  dashscope: 'cosyvoice_cloud',
+};
+
+const CLOUD_ENGINES = new Set(['edge', 'cosyvoice_cloud', 'openai_compat']);
+
+export function canonicalEngine(engine: string): string {
+  const name = engine.trim();
+  return ENGINE_ALIASES[name] ?? name;
+}
+
+export type VoiceGroupKey = 'local' | 'clone' | 'cloud';
+
+export const VOICE_GROUP_LABELS: Record<VoiceGroupKey, string> = {
+  local: '本地音色',
+  clone: '我的克隆',
+  cloud: '云端音色',
+};
+
+/**
+ * 资源库分组：克隆（导入/本剧提取的参考音）优先；本地运行时自带的预设归「本地」；
+ * 供应商在线音色归「云端」。旧 kokoro 预设可能被回填逻辑误标成 preset.cloud，
+ * 这里按归一后的引擎纠正——本地引擎的预设不是会下线的云端音色。
+ */
+export function voiceGroup(profile: VoiceProfileView): VoiceGroupKey {
+  if (profile.kind === 'reference') return 'clone';
+  const engine = canonicalEngine(profile.engine);
+  if (engine === 'audiocpp') return 'local';
+  if (
+    CLOUD_ENGINES.has(engine) ||
+    profile.kind === 'preset.cloud' ||
+    profile.kind === 'cloud_live'
+  ) {
+    return 'cloud';
+  }
+  return 'local';
+}
+
 function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -63,7 +113,8 @@ export function sourceLabel(profile: VoiceProfileView): string {
 }
 
 export function engineLabel(engine: string): string {
-  return ENGINE_LABEL[engine] ?? (engine === '' ? '未选引擎' : engine);
+  const canonical = canonicalEngine(engine);
+  return ENGINE_LABEL[canonical] ?? (canonical === '' ? '未选引擎' : canonical);
 }
 
 /** 「直用」/「克隆」：一句话说清这张卡会不会随模型走、会不会变声。 */
@@ -112,7 +163,21 @@ export function nameFromPath(path: string): string {
 
 /** 这张卡是不是属于当前生效引擎——不属于也能用（解析链允许显式点名），但要提示代价。 */
 export function suitsEngine(profile: VoiceProfileView, engine: string): boolean {
-  return engine === '' || profile.engine === engine;
+  if (engine === '') return true;
+  return canonicalEngine(profile.engine) === canonicalEngine(engine);
+}
+
+/** 与具体剧集无关的「这张卡本身能不能设」：归档/质检/引擎形态。缺项目是可选剧解决的导航问题，不算卡禁用。 */
+export function profileUnavailableReason(
+  profile: VoiceProfileView,
+  engine: string,
+): string {
+  if (profile.archived_at !== null) return '这张卡已归档';
+  if (!profile.usable) return qcReason(profile) || '参考音质检没过';
+  if (!suitsEngine(profile, engine)) {
+    return `这张卡属于 ${engineLabel(profile.engine)}：设为旁白会把配音引擎一起切过去`;
+  }
+  return '';
 }
 
 /** 「设为旁白」不给点的原因；空串=可点。项目没打开时是「没项目可绑」，不是卡的问题。 */

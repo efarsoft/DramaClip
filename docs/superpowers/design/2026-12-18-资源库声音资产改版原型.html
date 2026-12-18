@@ -1,0 +1,639 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1440, initial-scale=1" />
+<title>DramaClip · 资源库改版原型 2026-12-18</title>
+<style>
+  :root{
+    --primary:#7C9CFF; --primary-h:#93AEFF; --primary-a:#6A8AE8; --accent:#9B7BFF;
+    --success:#34D399; --warning:#FBBF24; --error:#F87171; --info:#60A5FA;
+    --bg-rail:#0A0F1E; --bg:#0F1526; --container:#161E33; --elevated:#1C2540; --input:#131A2E;
+    --border:#2A3550; --border-2:#1F2942;
+    --primary-soft:rgba(124,156,255,.12); --checked-soft:rgba(124,156,255,.07);
+    --success-soft:rgba(52,211,153,.12); --warning-soft:rgba(251,191,36,.12); --error-soft:rgba(248,113,113,.12);
+    --t1:#F0F4FF; --t2:#A8B4CE; --t3:#8291B2; --t4:#5E6C8C;
+    --r-card:14px; --r-ctl:10px; --r-chip:999px;
+    --shadow-card:0 6px 20px rgba(4,8,20,.35); --shadow-pop:0 12px 32px rgba(0,0,0,.45);
+    --grad-primary:linear-gradient(135deg,#7C9CFF 0%,#9B7BFF 100%);
+    --font:'Inter','DramaClip SC','Segoe UI','PingFang SC','Microsoft YaHei',system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font-family:var(--font);background:var(--bg);color:var(--t1);font-size:14px;line-height:22px;overflow:hidden}
+  button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#262F47;border-radius:8px;border:2px solid var(--bg)}
+  .app{display:grid;grid-template-columns:236px minmax(0,1fr);height:100vh}
+
+  /* ============ 左导航（复刻应用外壳） ============ */
+  .rail{background:var(--bg-rail);border-right:1px solid var(--border-2);display:flex;flex-direction:column;padding:14px 12px;gap:14px}
+  .brand{display:flex;align-items:center;gap:10px;padding:4px 8px}
+  .brand .logo{width:30px;height:30px;border-radius:9px;background:var(--grad-primary);display:grid;place-items:center;font-weight:700;color:#0B1020}
+  .brand b{font-size:15px;letter-spacing:.3px}.brand small{display:block;color:var(--t4);font-size:10px;letter-spacing:2px;line-height:12px}
+  .new-drama{width:100%;height:38px;border-radius:var(--r-ctl);background:var(--grad-primary);color:#0B1020;font-weight:600;box-shadow:0 2px 8px rgba(124,156,255,.28)}
+  .nav-group{display:flex;flex-direction:column;gap:2px}
+  .nav-label{font-size:11px;color:var(--t4);padding:10px 10px 6px;letter-spacing:1px}
+  .nav-item{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:var(--r-ctl);color:var(--t2);font-weight:400;width:100%;text-align:left}
+  .nav-item svg{width:18px;height:18px;flex:none}
+  .nav-item:hover{background:rgba(255,255,255,.04);color:var(--t1)}
+  .nav-item.active{background:var(--primary-soft);color:var(--primary);font-weight:600}
+  .nav-item .count{margin-left:auto;font-size:11px;color:var(--t3)}
+  .rail-spacer{flex:1}
+  .rail-foot{font-size:12px;color:var(--t3);padding:8px 10px;display:flex;gap:8px;align-items:center}
+
+  /* ============ 主区域 ============ */
+  .main{display:flex;flex-direction:column;min-width:0;height:100vh}
+  .topbar{height:52px;flex:none;display:flex;align-items:center;gap:14px;padding:0 24px;border-bottom:1px solid var(--border-2);background:rgba(15,21,38,.85)}
+  .crumb{color:var(--t3);font-size:13px}.crumb b{color:var(--t1);font-weight:600}
+  .global-search{margin-left:12px;width:300px;height:32px;border-radius:var(--r-ctl);background:var(--input);border:1px solid var(--border-2);display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--t4)}
+  .global-search input{background:none;border:none;outline:none;color:var(--t2);font-size:13px;width:100%}
+  .topbar-right{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--t3);font-size:12px}
+  .dot-live{width:7px;height:7px;border-radius:50%;background:var(--success);box-shadow:0 0 0 3px var(--success-soft)}
+
+  .content{overflow-y:auto;padding:26px 30px 60px}
+  .page-head{margin-bottom:18px}
+  .page-head h1{font-size:28px;line-height:36px;font-weight:600;letter-spacing:.2px}
+  .page-head p{color:var(--t3);margin-top:4px;font-size:13px}
+
+  /* 上下文剧集条 */
+  .context-bar{background:var(--container);border:1px solid var(--border);border-radius:var(--r-card);padding:12px 14px;display:flex;align-items:center;gap:14px;margin-bottom:16px;flex-wrap:wrap}
+  .ctx-label{font-size:12px;color:var(--t3);display:flex;align-items:center;gap:7px}
+  .ctx-label svg{width:15px;height:15px;color:var(--primary)}
+  .project-select{height:34px;min-width:210px;padding:0 12px;border-radius:var(--r-ctl);background:var(--input);border:1px solid var(--border);color:var(--t1);display:flex;align-items:center;gap:9px;font-weight:600;font-size:13px}
+  .project-select .meta{color:var(--t4);font-weight:400;font-size:11px}
+  .ctx-hint{font-size:12px;color:var(--t3);display:flex;gap:7px;align-items:center}
+  .ctx-hint.info{color:var(--info)}
+  .ctx-actions{margin-left:auto;display:flex;gap:9px}
+
+  .btn{height:32px;padding:0 14px;border-radius:var(--r-ctl);font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:7px;border:1px solid transparent;white-space:nowrap}
+  .btn svg{width:14px;height:14px}
+  .btn.primary{background:var(--grad-primary);color:#0B1020;box-shadow:var(--shadow-primary,0 2px 8px rgba(124,156,255,.28))}
+  .btn.ghost{background:var(--elevated);border-color:var(--border);color:var(--t2)}
+  .btn.ghost:hover{color:var(--t1);border-color:#3A486B}
+  .btn.subtle{background:transparent;border-color:var(--border);color:var(--t3)}
+  .btn.sm{height:28px;padding:0 12px;font-size:12px}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn.danger-text{color:var(--error)}
+
+  /* tabs + 工具行 */
+  .tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border-2)}
+  .tab{padding:10px 16px;color:var(--t3);font-weight:600;font-size:14px;border-bottom:2px solid transparent;margin-bottom:-1px;display:flex;gap:8px;align-items:center}
+  .tab svg{width:16px;height:16px}
+  .tab.active{color:var(--primary);border-bottom-color:var(--primary)}
+  .tab .n{font-size:11px;background:var(--elevated);border:1px solid var(--border-2);border-radius:var(--r-chip);padding:0 7px;color:var(--t3)}
+
+  .toolbar{display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap}
+  .chips{display:flex;gap:7px}
+  .chip{height:28px;padding:0 13px;border-radius:var(--r-chip);background:var(--input);border:1px solid var(--border-2);color:var(--t3);font-size:12px;font-weight:600}
+  .chip.active{background:var(--primary-soft);border-color:rgba(124,156,255,.4);color:var(--primary)}
+  .search{margin-left:auto;width:230px;height:32px;border-radius:var(--r-ctl);background:var(--input);border:1px solid var(--border-2);display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--t4)}
+  .search input{background:none;border:none;outline:none;color:var(--t2);font-size:13px;width:100%}
+
+  .group{margin-bottom:22px}
+  .group-head{display:flex;align-items:baseline;gap:10px;margin:0 2px 9px}
+  .group-head h3{font-size:13px;font-weight:600;color:var(--t2);letter-spacing:.3px}
+  .group-head .cnt{font-size:11px;color:var(--t4)}
+  .group-head .line{flex:1;height:1px;background:var(--border-2)}
+  .group-head .tip{font-size:11px;color:var(--t4)}
+
+  .list{background:var(--container);border:1px solid var(--border-2);border-radius:var(--r-card);overflow:hidden}
+  .row{display:grid;grid-template-columns:44px minmax(190px,1.5fr) 132px 118px minmax(150px,1.1fr) auto 34px;gap:14px;align-items:center;padding:11px 16px;border-bottom:1px solid var(--border-2);transition:background .12s}
+  .row:last-child{border-bottom:none}
+  .row:hover{background:rgba(255,255,255,.025)}
+  .row.is-current{background:var(--checked-soft)}
+  .play{width:38px;height:38px;border-radius:50%;background:var(--primary-soft);color:var(--primary);display:grid;place-items:center;flex:none}
+  .play:hover{background:rgba(124,156,255,.22)}
+  .play svg{width:16px;height:16px}
+  .play.playing{background:var(--grad-primary);color:#0B1020}
+  .name{min-width:0}
+  .name .title{font-weight:600;font-size:13.5px;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .name .sub{font-size:11.5px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .wave{display:flex;align-items:center;gap:2.5px;height:30px;opacity:.7}
+  .wave i{width:3px;border-radius:2px;background:var(--t4);height:var(--h,10px);display:block}
+  .row:hover .wave i{background:var(--t3)}
+  .play.playing ~ .wave i,.wave.live i{background:var(--primary)}
+  .wave.live i{animation:eq 1s ease-in-out infinite}
+  @keyframes eq{0%,100%{transform:scaleY(.5)}50%{transform:scaleY(1)}}
+  .badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:3px 9px;border-radius:var(--r-chip);width:fit-content}
+  .badge svg{width:11px;height:11px}
+  .b-ok{background:var(--success-soft);color:var(--success)}
+  .b-warn{background:var(--warning-soft);color:var(--warning)}
+  .b-err{background:var(--error-soft);color:var(--error)}
+  .b-info{background:rgba(96,165,250,.12);color:var(--info)}
+  .b-cloud{background:rgba(155,123,255,.14);color:var(--accent)}
+  .src{font-size:11.5px;color:var(--t3);display:flex;flex-direction:column;gap:1px;min-width:0}
+  .src span:first-child{color:var(--t2)}
+  .actions{display:flex;gap:8px;justify-content:flex-end;align-items:center}
+  .icon-btn{width:30px;height:30px;border-radius:var(--r-ctl);color:var(--t3);display:grid;place-items:center}
+  .icon-btn:hover{background:var(--elevated);color:var(--t1)}
+  .icon-btn svg{width:15px;height:15px}
+  .inline-alert{grid-column:1/-1;margin:2px 0 4px;padding:9px 12px;border-radius:var(--r-ctl);background:var(--warning-soft);border:1px solid rgba(251,191,36,.25);color:#F4D58A;font-size:12px;display:flex;align-items:center;gap:10px}
+  .inline-alert.error{background:var(--error-soft);border-color:rgba(248,113,113,.25);color:#FCA5A5}
+  .inline-alert .btn{margin-left:auto}
+
+  /* BGM 表 */
+  .table-head{display:grid;grid-template-columns:44px minmax(220px,2fr) 110px 90px 90px minmax(160px,1.2fr) 120px;gap:14px;padding:8px 16px;font-size:11px;color:var(--t4);text-transform:none;border-bottom:1px solid var(--border-2)}
+  .bgm-row{display:grid;grid-template-columns:44px minmax(220px,2fr) 110px 90px 90px minmax(160px,1.2fr) 120px;gap:14px;align-items:center;padding:11px 16px;border-bottom:1px solid var(--border-2)}
+  .bgm-row:last-child{border-bottom:none}
+  .bgm-row:hover{background:rgba(255,255,255,.025)}
+  .emotion{font-size:11px;padding:3px 10px;border-radius:var(--r-chip);background:var(--elevated);border:1px solid var(--border-2);color:var(--t2);width:fit-content}
+  .license{font-size:11.5px;color:var(--t3)}
+  .empty-bgm{padding:34px 24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}
+  .empty-bgm .glyph{width:56px;height:56px;border-radius:16px;background:var(--primary-soft);color:var(--primary);display:grid;place-items:center}
+  .empty-bgm .glyph svg{width:26px;height:26px}
+  .empty-bgm h4{font-size:15px}.empty-bgm p{color:var(--t3);font-size:12.5px;max-width:520px}
+  .empty-actions{display:flex;gap:10px;margin-top:4px}
+  details.manual{margin-top:6px;font-size:12px;color:var(--t3)}
+  details.manual summary{cursor:pointer;color:var(--t4)}
+  details.manual code{background:var(--input);padding:1px 6px;border-radius:6px;font-family:Consolas,monospace;font-size:11px}
+
+  /* 抽屉 */
+  .scrim{position:fixed;inset:0;background:rgba(4,8,20,.55);opacity:0;pointer-events:none;transition:opacity .18s;z-index:40}
+  .scrim.open{opacity:1;pointer-events:auto}
+  .drawer{position:fixed;top:0;right:0;height:100vh;width:420px;background:var(--container);border-left:1px solid var(--border);box-shadow:var(--shadow-pop);transform:translateX(100%);transition:transform .22s cubic-bezier(.2,0,0,1);z-index:41;display:flex;flex-direction:column}
+  .drawer.open{transform:none}
+  .drawer-head{padding:18px 20px;border-bottom:1px solid var(--border-2);display:flex;align-items:flex-start;gap:12px}
+  .drawer-head h3{font-size:17px;line-height:24px}
+  .drawer-head .sub{color:var(--t3);font-size:12px;margin-top:2px}
+  .drawer-body{padding:18px 20px;overflow-y:auto;display:flex;flex-direction:column;gap:18px}
+  .drawer-foot{padding:14px 20px;border-top:1px solid var(--border-2);display:flex;gap:10px;justify-content:flex-end}
+  .qc-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+  .qc{background:var(--input);border:1px solid var(--border-2);border-radius:var(--r-ctl);padding:10px 12px}
+  .qc .k{font-size:11px;color:var(--t4)}.qc .v{font-size:15px;font-weight:600;margin-top:2px}
+  .kv{display:flex;flex-direction:column;gap:5px;font-size:12.5px}
+  .kv .k{color:var(--t4);font-size:11px}
+  .notice{border-radius:var(--r-ctl);padding:10px 12px;font-size:12px;display:flex;gap:9px}
+  .notice.warn{background:var(--warning-soft);color:#F4D58A}
+  .notice.info{background:rgba(96,165,250,.1);color:#BFD8FF}
+
+  /* 选剧 modal */
+  .modal-wrap{position:fixed;inset:0;display:grid;place-items:center;z-index:50;opacity:0;pointer-events:none;transition:opacity .16s}
+  .modal-wrap.open{opacity:1;pointer-events:auto}
+  .modal{width:440px;background:var(--container);border:1px solid var(--border);border-radius:var(--r-card);box-shadow:var(--shadow-pop);padding:20px}
+  .modal h3{font-size:17px;margin-bottom:4px}.modal .desc{color:var(--t3);font-size:12.5px;margin-bottom:14px}
+  .proj-option{display:flex;align-items:center;gap:12px;padding:11px 12px;border:1px solid var(--border-2);border-radius:var(--r-ctl);margin-bottom:8px;cursor:pointer;background:var(--input)}
+  .proj-option:hover{border-color:rgba(124,156,255,.45);background:var(--checked-soft)}
+  .proj-option .fi{width:34px;height:34px;border-radius:9px;background:var(--primary-soft);color:var(--primary);display:grid;place-items:center;flex:none}
+  .proj-option .fi svg{width:17px;height:17px}
+  .proj-option b{font-size:13.5px}.proj-option .m{font-size:11.5px;color:var(--t3)}
+  .modal-foot{display:flex;justify-content:flex-end;gap:9px;margin-top:14px}
+
+  /* toast */
+  .toasts{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:60;display:flex;flex-direction:column;gap:8px;align-items:center}
+  .toast{background:var(--elevated);border:1px solid var(--border);box-shadow:var(--shadow-pop);border-radius:var(--r-chip);padding:9px 16px;font-size:12.5px;color:var(--t1);display:flex;gap:8px;align-items:center;animation:up .2s ease}
+  .toast svg{width:14px;height:14px;color:var(--success)}
+  @keyframes up{from{transform:translateY(8px);opacity:0}to{transform:none;opacity:1}}
+
+  /* 原型演示开关 */
+  .proto-switch{position:fixed;left:250px;bottom:16px;z-index:30;background:rgba(10,15,30,.92);border:1px dashed #3A486B;border-radius:12px;padding:9px 12px;font-size:11.5px;color:var(--t3);display:flex;gap:14px;align-items:center;backdrop-filter:blur(6px)}
+  .proto-switch b{color:var(--warning);font-weight:600}
+  .seg{display:inline-flex;background:var(--input);border:1px solid var(--border-2);border-radius:var(--r-chip);overflow:hidden}
+  .seg button{padding:3px 10px;color:var(--t3);font-size:11px}
+  .seg button.on{background:var(--primary-soft);color:var(--primary);font-weight:600}
+</style>
+</head>
+<body>
+<!-- 图标库 -->
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-voice" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.52.86l10-6.5a1 1 0 0 0 0-1.72l-10-6.5A1 1 0 0 0 8 5.5Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-drama" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3Z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></symbol>
+</svg>
+
+<div class="app">
+  <!-- 左导航 -->
+  <aside class="rail">
+    <div class="brand"><span class="logo">D</span><span><b>DramaClip</b><small>DRAMA STUDIO</small></span></div>
+    <button class="new-drama">＋ 新建剧</button>
+    <div class="nav-group">
+      <div class="nav-label">创作空间</div>
+      <button class="nav-item"><svg><use href="#i-spark"/></svg>工作台</button>
+      <button class="nav-item"><svg><use href="#i-folder"/></svg>剧库<span class="count">4</span></button>
+      <button class="nav-item"><svg><use href="#i-play"/></svg>成片库<span class="count">16</span></button>
+      <button class="nav-item"><svg><use href="#i-music"/></svg>工具箱</button>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">资产与引擎</div>
+      <button class="nav-item active"><svg><use href="#i-voice"/></svg>资源库</button>
+      <button class="nav-item"><svg><use href="#i-edit"/></svg>文案中心</button>
+      <button class="nav-item"><svg><use href="#i-spark"/></svg>引擎</button>
+      <button class="nav-item"><svg><use href="#i-info"/></svg>设置</button>
+    </div>
+    <div class="rail-spacer"></div>
+    <div class="rail-foot"><span class="dot-live"></span>Python 服务 · 运行中</div>
+  </aside>
+
+  <!-- 主区 -->
+  <main class="main">
+    <header class="topbar">
+      <span class="crumb">DramaClip / <b>资源库</b></span>
+      <div class="global-search"><svg width="14" height="14"><use href="#i-search"/></svg><input placeholder="搜索剧、音色、曲目…" /></div>
+      <div class="topbar-right"><span class="dot-live"></span>GPU 自动降级已就绪</div>
+    </header>
+
+    <div class="content">
+      <div class="page-head">
+        <h1>资源库</h1>
+        <p>声音与配乐是可复用的内容资产；引擎、模型与运行环境请在「引擎」中管理。</p>
+      </div>
+
+      <!-- 上下文剧集条 -->
+      <div class="context-bar" id="contextBar"></div>
+
+      <!-- Tabs -->
+      <div class="tabs">
+        <button class="tab active" data-tab="voice"><svg><use href="#i-voice"/></svg>声音库 <span class="n" id="voiceCount"></span></button>
+        <button class="tab" data-tab="bgm"><svg><use href="#i-music"/></svg>BGM 曲库 <span class="n" id="bgmCount"></span></button>
+      </div>
+
+      <!-- 声音视图 -->
+      <section id="voiceView">
+        <div class="toolbar">
+          <div class="chips" id="filterChips">
+            <button class="chip active" data-filter="all">全部</button>
+            <button class="chip" data-filter="local">本地音色</button>
+            <button class="chip" data-filter="clone">我的克隆</button>
+            <button class="chip" data-filter="cloud">云端</button>
+          </div>
+          <label class="search"><svg width="14" height="14"><use href="#i-search"/></svg><input id="voiceQuery" placeholder="搜索音色名 / 来源" /></label>
+        </div>
+        <div id="voiceGroups"></div>
+      </section>
+
+      <!-- BGM 视图 -->
+      <section id="bgmView" hidden>
+        <div class="toolbar">
+          <div class="chips" id="bgmChips">
+            <button class="chip active" data-emotion="all">全部</button>
+            <button class="chip" data-emotion="舒缓">舒缓</button>
+            <button class="chip" data-emotion="紧张">紧张</button>
+            <button class="chip" data-emotion="欢快">欢快</button>
+            <button class="chip" data-emotion="悲伤">悲伤</button>
+          </div>
+          <label class="search"><svg width="14" height="14"><use href="#i-search"/></svg><input id="bgmQuery" placeholder="搜索曲目" /></label>
+          <div class="ctx-actions" style="margin-left:auto">
+            <button class="btn ghost sm"><svg><use href="#i-folder"/></svg>导入文件夹</button>
+            <button class="btn ghost sm"><svg><use href="#i-refresh"/></svg>重扫</button>
+            <button class="btn primary sm"><svg><use href="#i-spark"/></svg>去生成配乐</button>
+          </div>
+        </div>
+        <div class="list" id="bgmList"></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- 详情抽屉 -->
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <button class="play" id="dPlay" style="width:42px;height:42px"><svg><use href="#i-play"/></svg></button>
+    <div style="flex:1;min-width:0">
+      <h3 id="dName">音色详情</h3>
+      <div class="sub" id="dSub"></div>
+    </div>
+    <button class="icon-btn" id="dClose"><svg><use href="#i-close"/></svg></button>
+  </div>
+  <div class="drawer-body" id="dBody"></div>
+  <div class="drawer-foot">
+    <button class="btn ghost" id="dArchive"><svg><use href="#i-trash"/></svg>归档</button>
+    <button class="btn primary" id="dUse">用于本剧</button>
+  </div>
+</aside>
+
+<!-- 选剧 modal -->
+<div class="modal-wrap" id="pickModal">
+  <div class="modal">
+    <h3>选择要设置旁白的剧集</h3>
+    <div class="desc">资源库是全局资产；选定一部剧后即可把这把声音绑定为该剧旁白，之后可在生产页更换。</div>
+    <div id="projectOptions"></div>
+    <div class="modal-foot">
+      <button class="btn ghost" id="pickCancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<!-- 原型演示开关（非真实 UI） -->
+<div class="proto-switch">
+  <b>原型演示状态</b>
+  <span>剧集
+    <span class="seg" id="segProject"><button data-v="yes" class="on">已打开</button><button data-v="no">未选择</button></span>
+  </span>
+  <span>模型
+    <span class="seg" id="segModel"><button data-v="ready" class="on">就绪</button><button data-v="missing">缺失</button></span>
+  </span>
+</div>
+
+<script>
+/* ============ 示例数据（内联，仅原型） ============ */
+const PROJECTS = [
+  {id:'p1', name:'加班', meta:'4 集 · 都市短剧'},
+  {id:'p2', name:'深夜食堂', meta:'12 集 · 治愈'},
+  {id:'p3', name:'未命名项目', meta:'1 集'}
+];
+
+// group: local 本地自带 | clone 我的克隆 | cloud 云端
+const VOICES = [
+  {id:'v1', group:'local', name:'知夏', tech:'zf_001', sub:'普通话 · 自然叙述 · 5.0s', dur:5.0, status:'current', origin:'Kokoro-82M-v1.1-zh · Apache-2.0（模型自带音色）', refs:0, wave:[10,16,22,14,26,18,12,20,28,16,10,18,24,14,9]},
+  {id:'v2', group:'local', name:'新闻播报', tech:'news', sub:'普通话 · 专业播报 · 5.0s', dur:5.0, status:'ready', origin:'Kokoro-82M-v1.1-zh · Apache-2.0', refs:1, wave:[14,20,12,24,18,28,16,10,22,26,14,18,12,20,16]},
+  {id:'v3', group:'local', name:'沧桑叙述', tech:'narrator-old', sub:'普通话 · 低沉叙事 · 5.0s', dur:5.0, status:'needModel', origin:'Kokoro-82M-v1.1-zh · Apache-2.0', refs:0, wave:[8,14,20,12,18,24,14,10,20,16,9,14,22,12,8]},
+  {id:'v4', group:'local', name:'少女', tech:'young-female', sub:'普通话 · 清亮年轻 · 5.0s', dur:5.0, status:'ready', origin:'Kokoro-82M-v1.1-zh · Apache-2.0', refs:2, wave:[16,22,14,26,18,12,24,20,14,28,16,10,18,22,14]},
+  {id:'v5', group:'local', name:'少年', tech:'young-male', sub:'普通话 · 少年音 · 5.0s', dur:5.0, status:'ready', origin:'Kokoro-82M-v1.1-zh · Apache-2.0', refs:0, wave:[12,18,24,14,20,26,16,10,22,14,18,24,12,16,20]},
+  {id:'v6', group:'local', name:'温柔妈妈', tech:'warm-mom', sub:'普通话 · 温柔亲和 · 5.0s', dur:5.0, status:'ready', origin:'Kokoro-82M-v1.1-zh · Apache-2.0', refs:1, wave:[10,16,20,14,24,18,12,20,26,14,9,16,22,12,10]},
+
+  {id:'c1', group:'clone', name:'加班 · 主角（自动提取）', tech:'indextts2 克隆', sub:'本剧提取 · 6.8s 干净人声', dur:6.8, status:'ready', source:'本剧提取 ·《加班》', qc:'清晰', origin:'从剧集对白自动提取并做人声分离', refs:1, wave:[18,24,14,28,20,12,26,18,22,14,28,16,10,20,24]},
+  {id:'c2', group:'clone', name:'女主旁白参考（导入）', tech:'indextts2 克隆', sub:'导入参考音 · 32s', dur:32, status:'needClean', source:'导入 · 女主旁白.wav', qc:'建议清洗', origin:'用户导入；检测到背景配乐与轻度削波', refs:0, wave:[22,16,28,12,24,18,30,14,20,26,12,18,24,16,28]},
+
+  {id:'e1', group:'cloud', name:'晓晓', tech:'zh-CN-XiaoxiaoNeural', sub:'云端 · Edge 在线音色', status:'volatile', source:'云端预设 · Edge', origin:'依赖在线服务，供应商调整可能改变声音', refs:3, wave:[14,20,16,24,18,12,22,26,14,18,24,12,20,16,10]},
+  {id:'e2', group:'cloud', name:'知性女声（百炼）', tech:'cosyvoice', sub:'云端 · 需配置服务密钥', status:'needConfig', source:'云端预设 · 百炼', origin:'需在引擎中心配置文案/配音服务密钥', refs:0, wave:[12,18,22,14,20,26,16,10,22,14,18,24,12,16,20]}
+];
+
+const BGM = [
+  {id:'b1', title:'深夜通勤的风', emotion:'舒缓', dur:132, bpm:82, source:'本地投放', license:'CC0 · Kevin MacLeod'},
+  {id:'b2', title:'倒计时之前', emotion:'紧张', dur:98, bpm:124, source:'ACE-Step 生成', license:'本项目生成'},
+  {id:'b3', title:'周末序曲', emotion:'欢快', dur:156, bpm:118, source:'本地投放', license:'CC0'},
+  {id:'b4', title:'未说出口的话', emotion:'悲伤', dur:174, bpm:68, source:'ACE-Step 生成', license:'本项目生成'},
+  {id:'b5', title:'城市全景', emotion:'舒缓', dur:210, bpm:90, source:'本地投放', license:'自备素材'}
+];
+
+const state = {
+  tab:'voice', filter:'all', query:'', emotion:'all', bgmQuery:'',
+  hasProject:true, projectId:'p1', modelReady:true,
+  currentVoice:'v1', playing:null, detail:null, pickVoice:null, pendingAction:null
+};
+
+const $ = (s,el=document)=>el.querySelector(s);
+const $$ = (s,el=document)=>[...el.querySelectorAll(s)];
+const project = ()=>PROJECTS.find(p=>p.id===state.projectId) || null;
+
+function toast(msg){
+  const t=document.createElement('div');t.className='toast';
+  t.innerHTML=`<svg><use href="#i-check"/></svg><span>${msg}</span>`;
+  $('#toasts').appendChild(t);
+  setTimeout(()=>{t.style.opacity='0';t.style.transition='opacity .3s';setTimeout(()=>t.remove(),300)},2200);
+}
+function waveBars(w, live){
+  return `<span class="wave ${live?'live':''}" aria-hidden="true">${w.map(h=>`<i style="--h:${h}px"></i>`).join('')}</span>`;
+}
+function badge(v){
+  if(v.status==='current') return `<span class="badge b-ok"><svg><use href="#i-check"/></svg>当前旁白</span>`;
+  if(v.status==='needClean') return `<span class="badge b-warn"><svg><use href="#i-warn"/></svg>建议清洗</span>`;
+  if(v.status==='needModel') return `<span class="badge b-warn"><svg><use href="#i-download"/></svg>模型未就绪</span>`;
+  if(v.status==='needConfig') return `<span class="badge b-cloud"><svg><use href="#i-info"/></svg>需配置</span>`;
+  if(v.status==='volatile') return `<span class="badge b-cloud"><svg><use href="#i-info"/></svg>云端可能变化</span>`;
+  if(v.qc==='清晰') return `<span class="badge b-ok">质检清晰</span>`;
+  return `<span class="badge b-ok">可用</span>`;
+}
+
+/* ============ 上下文条 ============ */
+function renderContext(){
+  const bar=$('#contextBar');
+  if(state.hasProject){
+    const p=project();
+    bar.innerHTML=`
+      <span class="ctx-label"><svg><use href="#i-drama"/></svg>用于本剧</span>
+      <button class="project-select" id="projectBtn">${p.name}<span class="meta">${p.meta}</span>
+        <svg width="12" height="12" style="margin-left:auto;color:var(--t4)"><use href="#i-refresh"/></svg>
+      </button>
+      <span class="ctx-hint">音色绑定到该剧，生产页可随时更换</span>
+      <div class="ctx-actions">
+        <button class="btn ghost sm" id="btnImport"><svg><use href="#i-import"/></svg>导入参考音</button>
+        <button class="btn primary sm" id="btnExtract"><svg><use href="#i-spark"/></svg>从本剧提取</button>
+      </div>`;
+  }else{
+    bar.innerHTML=`
+      <span class="ctx-label info"><svg><use href="#i-info"/></svg>未选择剧集：可自由试听与整理；选定剧集后即可把声音设为旁白。</span>
+      <div class="ctx-actions">
+        <button class="btn ghost sm" id="btnImport"><svg><use href="#i-import"/></svg>导入参考音</button>
+        <button class="btn primary sm" id="btnPickProject"><svg><use href="#i-drama"/></svg>选择剧集并提取</button>
+      </div>`;
+  }
+}
+
+/* ============ 声音列表 ============ */
+function actionButton(v){
+  if(v.id===state.currentVoice && state.hasProject)
+    return `<button class="btn sm" disabled style="background:var(--success-soft);color:var(--success)"><svg><use href="#i-check"/></svg>当前旁白</button>`;
+  if(v.status==='needClean')
+    return `<button class="btn sm ghost" disabled title="先清洗或确认仍要使用">需清洗后使用</button>`;
+  if(v.status==='needConfig')
+    return `<button class="btn sm ghost" data-detail="${v.id}">去配置</button>`;
+  const label = state.hasProject ? '用于本剧' : '选用到剧集';
+  return `<button class="btn sm primary" data-use="${v.id}">${label}</button>`;
+}
+function voiceRow(v){
+  const playing = state.playing===v.id;
+  const alert = (v.status==='needModel' && !state.modelReady) ? `
+    <div class="inline-alert">
+      <svg width="15" height="15"><use href="#i-download"/></svg>
+      <span>这把本地音色所需的语音模型尚未下载完成；可先试听其它音色，或前往引擎中心下载后重试。</span>
+      <button class="btn sm ghost" data-goto-engine>去引擎下载</button>
+    </div>` : '';
+  const cleanAlert = v.status==='needClean' ? `
+    <div class="inline-alert">
+      <svg width="15" height="15"><use href="#i-warn"/></svg>
+      <span>参考音含背景声与轻度削波，可能影响克隆稳定性。建议先做人声分离清洗（不阻断，可在详情中强制使用）。</span>
+      <button class="btn sm ghost" data-clean="${v.id}">清洗参考音</button>
+    </div>` : '';
+  return `
+   <div class="row ${v.id===state.currentVoice?'is-current':''}" data-row="${v.id}">
+     <button class="play ${playing?'playing':''}" data-play="${v.id}" aria-label="试听">
+       <svg><use href="#${playing?'i-pause':'i-play'}"/></svg>
+     </button>
+     <div class="name">
+       <div class="title"><span>${v.name}</span><span style="color:var(--t4);font-weight:400;font-size:11px">${v.tech}</span></div>
+       <div class="sub">${v.sub}</div>
+     </div>
+     ${waveBars(v.wave, playing)}
+     ${badge(v)}
+     <div class="src"><span>${v.source||'模型自带'}</span><span>${v.dur?('样本 '+v.dur.toFixed(1)+'s'):v.origin.slice(0,18)}</span></div>
+     <div class="actions">
+       ${actionButton(v)}
+       <button class="icon-btn" data-detail="${v.id}" aria-label="详情"><svg><use href="#i-info"/></svg></button>
+     </div>
+     ${alert}${cleanAlert}
+   </div>`;
+}
+function renderVoices(){
+  const q=state.query.trim().toLowerCase();
+  const match=v=>(state.filter==='all'||v.group===state.filter) &&
+    (!q || (v.name+' '+v.tech+' '+v.sub+' '+(v.source||'')).toLowerCase().includes(q));
+  const groups=[
+    {key:'local',title:'本地音色',tip:'随模型提供，离线可用'},
+    {key:'clone',title:'我的克隆',tip:'导入或从剧集提取的参考音'},
+    {key:'cloud',title:'云端音色',tip:'依赖在线服务，可能变化'}
+  ];
+  let total=0;
+  $('#voiceGroups').innerHTML = groups.map(g=>{
+    const items=VOICES.filter(v=>v.group===g.key && match(v));
+    total+=items.length;
+    if(!items.length) return '';
+    return `<div class="group">
+      <div class="group-head"><h3>${g.title}</h3><span class="cnt">${items.length}</span><span class="line"></span><span class="tip">${g.tip}</span></div>
+      <div class="list">${items.map(voiceRow).join('')}</div>
+    </div>`;
+  }).join('') || `<div class="list"><div class="empty-bgm"><p>没有匹配的音色</p></div></div>`;
+  $('#voiceCount').textContent=VOICES.length;
+}
+
+/* ============ BGM ============ */
+function renderBgm(){
+  const q=state.bgmQuery.trim().toLowerCase();
+  const items=BGM.filter(b=>(state.emotion==='all'||b.emotion===state.emotion)&&(!q||b.title.toLowerCase().includes(q)));
+  $('#bgmCount').textContent=BGM.length;
+  const head=`
+    <div class="table-head">
+      <span></span><span>曲目</span><span>情绪</span><span>时长</span><span>BPM</span><span>来源</span><span></span>
+    </div>`;
+  const rows=items.map(b=>{
+    const playing=state.playing===b.id;
+    return `<div class="bgm-row">
+      <button class="play ${playing?'playing':''}" data-play="${b.id}"><svg><use href="#${playing?'i-pause':'i-play'}"/></svg></button>
+      <div class="name"><div class="title">${b.title}</div><div class="sub">${b.license}</div></div>
+      <span class="emotion">${b.emotion}</span>
+      <span class="license">${Math.round(b.dur/60)}:${String(Math.round(b.dur%60)).padStart(2,'0')}</span>
+      <span class="license">${b.bpm||'—'}</span>
+      <span class="license">${b.source}</span>
+      <div class="actions"><button class="btn ghost sm" data-folder>所在目录</button></div>
+    </div>`;
+  }).join('');
+  const empty = BGM.length===0 ? `
+    <div class="empty-bgm">
+      <span class="glyph"><svg><use href="#i-music"/></svg></span>
+      <h4>曲库还是空的</h4>
+      <p>把自备音乐按情绪分文件夹投放，或在引擎中心生成配乐后自动入库。支持 mp3 / wav / flac。</p>
+      <div class="empty-actions">
+        <button class="btn primary"><svg><use href="#i-folder"/></svg>选择音乐文件夹</button>
+        <button class="btn ghost"><svg><use href="#i-spark"/></svg>去生成配乐</button>
+      </div>
+      <details class="manual"><summary>手动投放目录说明</summary>
+        <p>将文件放入数据目录 <code>bgm/&lt;情绪&gt;/</code>，回到本页点「重扫」。情绪文件夹：舒缓 / 紧张 / 欢快 / 悲伤。</p>
+      </details>
+    </div>` : (items.length? head+rows : `<div class="empty-bgm"><p>该筛选下没有曲目</p></div>`);
+  $('#bgmList').innerHTML = BGM.length? `<div style="padding:4px 0">${empty}</div>` : empty;
+}
+
+/* ============ 抽屉 ============ */
+function openDetail(id){
+  const v=VOICES.find(x=>x.id===id); if(!v) return;
+  state.detail=id;
+  $('#dName').textContent=v.name;
+  $('#dSub').textContent=`${v.tech} · ${v.sub}`;
+  const qc = v.group==='clone' ? `
+    <div class="qc-grid">
+      <div class="qc"><div class="k">样本时长</div><div class="v">${v.dur}s</div></div>
+      <div class="qc"><div class="k">质检</div><div class="v" style="color:${v.status==='needClean'?'var(--warning)':'var(--success)'}">${v.qc||'清晰'}</div></div>
+      <div class="qc"><div class="k">人声分离</div><div class="v">${v.status==='needClean'?'建议清洗':'已分离'}</div></div>
+      <div class="qc"><div class="k">单说话人</div><div class="v">是</div></div>
+    </div>` : `
+    <div class="qc-grid">
+      <div class="qc"><div class="k">形态</div><div class="v">${v.group==='cloud'?'云端预设':'模型自带'}</div></div>
+      <div class="qc"><div class="k">时长样本</div><div class="v">${v.dur?v.dur.toFixed(1)+'s':'—'}</div></div>
+    </div>`;
+  $('#dBody').innerHTML=`
+    ${v.status==='needClean'?`<div class="notice warn"><svg width="15" height="15"><use href="#i-warn"/></svg><span>参考音含背景声/削波，建议清洗后再用于克隆。</span></div>`:''}
+    ${v.status==='volatile'?`<div class="notice info"><svg width="15" height="15"><use href="#i-info"/></svg><span>云端音色由供应商提供，可能下架或变化，成片前建议重新试听。</span></div>`:''}
+    <div class="kv"><span class="k">来源与许可</span><span>${v.origin||v.source||'—'}</span></div>
+    <div class="kv"><span class="k">被项目引用</span><span>${v.refs} 个项目${v.refs?'（归档后这些项目下次出片会提示音色已归档）':''}</span></div>
+    <div class="kv"><span class="k">技术标识</span><span style="font-family:Consolas,monospace;font-size:11.5px;color:var(--t3)">engine=audiocpp · family=${v.tech}</span></div>
+    ${qc}
+    ${v.group==='clone'?`<button class="btn ghost" style="justify-content:center"><svg><use href="#i-spark"/></svg>清洗参考音并生成新版本</button>`:''}
+  `;
+  $('#dUse').textContent = state.hasProject ? (v.id===state.currentVoice?'当前旁白':'用于本剧') : '选用到剧集';
+  $('#drawer').classList.add('open');$('#scrim').classList.add('open');
+}
+function closeDetail(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open');state.detail=null}
+
+/* ============ 选剧 modal ============ */
+function openPick(voiceId){
+  state.pickVoice=voiceId;
+  $('#projectOptions').innerHTML=PROJECTS.map(p=>`
+    <div class="proj-option" data-pick="${p.id}">
+      <span class="fi"><svg><use href="#i-drama"/></svg></span>
+      <span style="flex:1"><b>${p.name}</b><div class="m">${p.meta}</div></span>
+    </div>`).join('');
+  $('#pickModal').classList.add('open');
+}
+function closePick(){$('#pickModal').classList.remove('open');state.pickVoice=null;state.pendingAction=null}
+function bindVoice(voiceId, projectId){
+  state.projectId=projectId; state.hasProject=true; state.currentVoice=voiceId;
+  const v=VOICES.find(x=>x.id===voiceId), p=project();
+  closePick(); renderAll();
+  toast(`已将「${v.name}」设为《${p.name}》旁白`);
+}
+
+function renderAll(){renderContext();renderVoices();renderBgm()}
+
+/* ============ 事件 ============ */
+document.addEventListener('click',e=>{
+  const play=e.target.closest('[data-play]');
+  if(play){const id=play.dataset.play;state.playing=state.playing===id?null:id;renderVoices();renderBgm();return}
+  const use=e.target.closest('[data-use]');
+  if(use){const id=use.dataset.use;
+    if(!state.hasProject){openPick(id)}else{state.currentVoice=id;renderVoices();toast(`已设为《${project().name}》旁白`)}
+    return}
+  const det=e.target.closest('[data-detail]');
+  if(det){openDetail(det.dataset.detail);return}
+  if(e.target.closest('#dClose')||e.target.id==='scrim'){closeDetail();return}
+  if(e.target.closest('#btnPickProject')){state.pendingAction='pickOnly';openPick(state.currentVoice||VOICES[0].id);return}
+  if(e.target.closest('#pickCancel')){closePick();return}
+  const po=e.target.closest('[data-pick]');
+  if(po){const pid=po.dataset.pick;
+    if(state.pickVoice){bindVoice(state.pickVoice,pid)}else{state.projectId=pid;state.hasProject=true;closePick();renderAll();toast(`已切换到《${project().name}》`)}
+    return}
+  if(e.target.closest('#projectBtn')){openPick('__switch__');state.pickVoice=null;return}
+  if(e.target.closest('[data-clean]')){toast('已提交参考音清洗任务（原型演示）');return}
+  if(e.target.closest('[data-goto-engine]')){toast('正式版将跳转「引擎 · 配音」并定位模型下载');return}
+  if(e.target.closest('#btnExtract')){
+    if(!state.hasProject){openPick(state.currentVoice||VOICES[0].id)}else{toast('开始从《'+project().name+'》提取主角音色（原型演示）')}
+    return}
+  if(e.target.closest('#btnImport')){toast('打开系统文件选择框导入参考音（原型演示）');return}
+  if(e.target.closest('#dArchive')){closeDetail();toast('已归档（原型演示）');return}
+  if(e.target.closest('#dUse') && state.detail){
+    const id=state.detail;closeDetail();
+    if(!state.hasProject) openPick(id); else {state.currentVoice=id;renderAll();toast(`已设为《${project().name}》旁白`)}
+    return}
+  if(e.target.closest('[data-folder]')){toast('在文件管理器中打开曲目目录（原型演示）');return}
+});
+
+// tabs
+$$('.tab').forEach(t=>t.addEventListener('click',()=>{
+  state.tab=t.dataset.tab;
+  $$('.tab').forEach(x=>x.classList.toggle('active',x===t));
+  $('#voiceView').hidden=state.tab!=='voice';
+  $('#bgmView').hidden=state.tab!=='bgm';
+}));
+// filters
+$('#filterChips').addEventListener('click',e=>{const c=e.target.closest('[data-filter]');if(!c)return;
+  state.filter=c.dataset.filter;$$('#filterChips .chip').forEach(x=>x.classList.toggle('active',x===c));renderVoices()});
+$('#bgmChips').addEventListener('click',e=>{const c=e.target.closest('[data-emotion]');if(!c)return;
+  state.emotion=c.dataset.emotion;$$('#bgmChips .chip').forEach(x=>x.classList.toggle('active',x===c));renderBgm()});
+$('#voiceQuery').addEventListener('input',e=>{state.query=e.target.value;renderVoices()});
+$('#bgmQuery').addEventListener('input',e=>{state.bgmQuery=e.target.value;renderBgm()});
+// 原型开关
+$('#segProject').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  state.hasProject=b.dataset.v==='yes';$$('#segProject button').forEach(x=>x.classList.toggle('on',x===b));renderAll()});
+$('#segModel').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  state.modelReady=b.dataset.v==='ready';$$('#segModel button').forEach(x=>x.classList.toggle('on',x===b));renderVoices()});
+
+renderAll();
+</script>
+</body>
+</html>

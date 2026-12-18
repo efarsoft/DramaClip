@@ -259,7 +259,9 @@ def tts(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     text = str(params.get("text", "")).strip()
     if text == "":
         raise RpcDomainError(_ERR_BAD_PARAM, "文案不能为空")
-    engine = str(params.get("engine") or context.settings.get("tts.engine") or "").strip()
+    engine = factory.canonical_engine(
+        str(params.get("engine") or context.settings.get("tts.engine") or "")
+    )
     if engine not in factory.supported():
         raise RpcDomainError(_ERR_BAD_PARAM, f"配音引擎「{engine or '未指定'}」未接入合成工厂")
     models_dir = context.data_dir / "models"

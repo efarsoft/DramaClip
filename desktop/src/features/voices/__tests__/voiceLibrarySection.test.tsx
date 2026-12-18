@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** 引擎页音色库分区：空态/错误态/卡片三种形态，动作真的发到 RPC 上。 */
 import { App as AntdApp } from 'antd';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ProjectVoiceState,
@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   extract: vi.fn<(id: string) => Promise<VoiceProfileView>>(),
   state: vi.fn<(id: string) => Promise<ProjectVoiceState>>(),
   setVoice: vi.fn<(id: string, profileId: string | null) => Promise<VoiceBindResult>>(),
+  projectList: vi.fn<() => Promise<{ id: string; name: string }[]>>(),
   preview: vi.fn<(engine: string, voice: string, profileId: string) => Promise<TtsPreviewResult>>(),
 }));
 
@@ -33,7 +34,10 @@ vi.mock('../../../services/client', () => ({
     extractFromProject: (id: string) => api.extract(id),
     projectState: (id: string) => api.state(id),
   },
-  projectApi: { setVoice: (id: string, profileId: string | null) => api.setVoice(id, profileId) },
+  projectApi: {
+    setVoice: (id: string, profileId: string | null) => api.setVoice(id, profileId),
+    list: () => api.projectList(),
+  },
   ttsApi: { preview: (engine: string, voice: string, profileId: string) => api.preview(engine, voice, profileId) },
   mediaUrl: (path: string): string => `dramaclip://local/${path}`,
 }));
@@ -68,6 +72,7 @@ function library(extra: Partial<VoiceLibrary> = {}): VoiceLibrary {
     items: [],
     error: '',
     failed: '',
+    cardErrors: {},
     busy: '',
     reload: vi.fn(() => Promise.resolve()),
     extract: vi.fn(() => Promise.resolve(null)),
@@ -92,6 +97,8 @@ function show(overrides: { engine?: string; lib?: VoiceLibrary } = {}): VoiceLib
 
 beforeEach(() => {
   useUiStore.setState({ currentProjectId: 'p1' });
+  api.projectList.mockResolvedValue([]);
+  api.state.mockResolvedValue({ voice_profile_id: '' } as ProjectVoiceState);
 });
 
 afterEach(() => {
@@ -187,11 +194,37 @@ describe('VoiceLibrarySection · 动作派发', () => {
   it('改名提交后带新名字调用（不传音频参数）', async () => {
     const lib = show({ lib: library({ items: [card()] }) });
     fireEvent.click(screen.getByRole('button', { name: '改名' }));
-    const input = await screen.findByRole('textbox');
+    const dialog = await screen.findByRole('dialog');
+    const input = within(dialog).getByRole('textbox');
     fireEvent.change(input, { target: { value: '林晚·温柔' } });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
     await waitFor(() => {
       expect(lib.rename).toHaveBeenCalledWith('vp_1', '林晚·温柔');
     });
+  });
+
+  it('试听错误只显示在对应那张卡上，不广播到整屏', () => {
+    show({
+      lib: library({
+        items: [card({ id: 'vp_1' }), card({ id: 'vp_2', name: '林二' })],
+        cardErrors: { vp_1: '合成失败：配音引擎未就绪' },
+      }),
+    });
+    expect(screen.getByTestId('voice-error-vp_1').textContent).toContain('合成失败');
+    expect(screen.queryByTestId('voice-error-vp_2')).toBeNull();
+  });
+
+  it('没打开剧时点「选用到剧集」，选剧后绑定并把该剧设为当前剧', async () => {
+    useUiStore.setState({ currentProjectId: null });
+    api.projectList.mockResolvedValue([{ id: 'p9', name: '深夜食堂' }]);
+    const lib = show({ lib: library({ items: [card()] }) });
+
+    fireEvent.click(screen.getByRole('button', { name: '选用到剧集' }));
+    fireEvent.click(await screen.findByRole('button', { name: '深夜食堂' }));
+
+    await waitFor(() => {
+      expect(lib.bind).toHaveBeenCalledWith('p9', 'vp_1');
+    });
+    expect(useUiStore.getState().currentProjectId).toBe('p9');
   });
 });

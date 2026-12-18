@@ -515,6 +515,128 @@ def test_cancel_during_transcode_kills_process_and_cleans_partial(
     assert not list((tmp_path / "bgm" / "suspense").glob("*.ogg"))
 
 
+def _write_wav(path: Path, seconds: float = 1.0, rate: int = 8000) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frames = int(rate * seconds)
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(b"\x00\x00" * frames)
+    return path
+
+
+def _import_router(memory_db: sqlite3.Connection, tmp_path: Path) -> Any:
+    context = _context(memory_db, tmp_path, FakeEngine())
+    router = _router(memory_db)
+    bgm_api.register(router, context)
+    return router
+
+
+def test_import_copies_folder_recursively_and_registers(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dramaclip.engines.bgm.library._measure_bpm", lambda _p: None)
+    incoming = tmp_path / "incoming"
+    first = _write_wav(incoming / "a.wav")
+    second = _write_wav(incoming / "sub" / "b.wav")
+
+    router = _import_router(memory_db, tmp_path)
+    result = router.dispatch(RpcRequest(id=1, method="bgm.import", params={
+        "paths": [str(incoming)], "emotion": "suspense",
+    })).result
+
+    assert result["total"] == 2
+    assert {item["name"] for item in result["imported"]} == {
+        "suspense_01.wav", "suspense_02.wav",
+    }
+    target_dir = tmp_path / "bgm" / "suspense"
+    assert sorted(p.name for p in target_dir.glob("*.wav")) == [
+        "suspense_01.wav", "suspense_02.wav",
+    ]
+    # 复制不是移动：源文件保留
+    assert first.is_file() and second.is_file()
+    rows = bgm_repo.list_all(memory_db)
+    assert len(rows) == 2
+    assert {r["emotion"] for r in rows} == {"suspense"}
+    assert all(float(r["duration_s"]) > 0 for r in rows)
+    # 版权不虚构：本地导入与手工投放同口径，留空由前端显示「手工投放」
+    assert all(r["license"] == "" for r in rows)
+
+
+def test_import_continues_sequence_after_existing(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dramaclip.engines.bgm.library._measure_bpm", lambda _p: None)
+    target_dir = tmp_path / "bgm" / "triumph"
+    target_dir.mkdir(parents=True)
+    (target_dir / "triumph_01.wav").write_bytes(b"placeholder")
+    incoming = _write_wav(tmp_path / "dl" / "song.wav")
+
+    router = _import_router(memory_db, tmp_path)
+    result = router.dispatch(RpcRequest(id=1, method="bgm.import", params={
+        "paths": [str(incoming)], "emotion": "triumph",
+    })).result
+
+    assert result["imported"][0]["name"] == "triumph_02.wav"
+    assert (target_dir / "triumph_02.wav").is_file()
+
+
+def test_import_reports_missing_unsupported_and_bad_audio(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dramaclip.engines.bgm.library._measure_bpm", lambda _p: None)
+    text_file = tmp_path / "note.txt"
+    text_file.write_text("not audio", encoding="utf-8")
+    bad_audio = tmp_path / "broken.wav"
+    bad_audio.write_bytes(b"this is not a wav")
+
+    router = _import_router(memory_db, tmp_path)
+    result = router.dispatch(RpcRequest(id=1, method="bgm.import", params={
+        "paths": [str(tmp_path / "missing.wav"), str(text_file), str(bad_audio)],
+        "emotion": "sadness",
+    })).result
+
+    assert result["total"] == 0
+    reasons = " ".join(item["reason"] for item in result["skipped"])
+    assert "不存在" in reasons
+    assert "不支持" in reasons
+    assert "测量失败" in reasons
+    # 坏文件复制出的半成品副本必须清掉，不留静音文件
+    assert not list((tmp_path / "bgm" / "sadness").glob("*.wav"))
+    assert bgm_repo.list_all(memory_db) == []
+
+
+def test_import_refuses_sources_already_inside_library(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("dramaclip.engines.bgm.library._measure_bpm", lambda _p: None)
+    inside = _write_wav(tmp_path / "bgm" / "default" / "default_01.wav")
+
+    router = _import_router(memory_db, tmp_path)
+    result = router.dispatch(RpcRequest(id=1, method="bgm.import", params={
+        "paths": [str(inside)], "emotion": "default",
+    })).result
+
+    assert result["total"] == 0
+    assert "已在曲库目录" in result["skipped"][0]["reason"]
+    assert bgm_repo.list_all(memory_db) == []
+
+
+def test_import_rejects_bad_params(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
+    router = _import_router(memory_db, tmp_path)
+
+    def error_of(params: dict[str, Any]) -> str:
+        response = router.dispatch(RpcRequest(id=1, method="bgm.import", params=params))
+        assert response.error is not None
+        return response.error.message
+
+    assert "emotion" in error_of({"paths": ["x.wav"], "emotion": "nope"})
+    assert "paths" in error_of({"paths": [], "emotion": "default"})
+    assert "paths" in error_of({"paths": "x.wav", "emotion": "default"})
+    assert "paths" in error_of({"paths": ["  "], "emotion": "default"})
+
+
 def test_generate_cancelled_lands_cancelled_not_failed(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

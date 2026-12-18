@@ -14,7 +14,10 @@ export interface VoiceLibrary {
   /** null = 还没读到（首次加载）；[] = 确实一张都没有。 */
   items: VoiceProfileView[] | null;
   error: string;
+  /** 全局动作（导入/提取/改名/归档/绑定）最近一次失败；在页顶统一展示，不广播到每张卡。 */
   failed: string;
+  /** 按音色卡隔离的试听错误：只在对应卡内显示，避免一张卡失败铺满整屏。 */
+  cardErrors: Record<string, string>;
   /** 正在跑的动作：'extract' / 'import' / 卡 id；同一时刻只允许一个，避免重复建卡。 */
   busy: string;
   reload: () => Promise<void>;
@@ -59,6 +62,8 @@ export function useVoiceLibrary(): VoiceLibrary {
   const { message } = AntdApp.useApp();
   const store = useVoiceStore();
   const { reload, patch } = store;
+  // 试听错误按卡隔离：key=profile.id。单卡失败不写进全局 failed，避免整屏同一句报错。
+  const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
 
   /** 单个动作的统一壳：置忙 → 执行 → 重读列表 → 提示；失败把原话留在 `failed`。 */
   const mutate = useCallback(
@@ -152,11 +157,15 @@ export function useVoiceLibrary(): VoiceLibrary {
   const preview = useCallback(
     async (profile: VoiceProfileView): Promise<void> => {
       patch({ busy: profile.id, failed: '' });
+      setCardErrors((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([key]) => key !== profile.id)),
+      );
       try {
         await playProfilePreview(profile);
       } catch (err: unknown) {
-        patch({ failed: err instanceof Error ? err.message : String(err) });
-        message.error('试听没成：见卡片上的原因');
+        const text = err instanceof Error ? err.message : String(err);
+        setCardErrors((prev) => ({ ...prev, [profile.id]: text }));
+        message.error('试听没成：见该音色卡上的原因');
       } finally {
         patch({ busy: '' });
       }
@@ -168,6 +177,7 @@ export function useVoiceLibrary(): VoiceLibrary {
     items: store.items,
     error: store.error,
     failed: store.failed,
+    cardErrors,
     busy: store.busy,
     reload,
     extract,

@@ -60,6 +60,8 @@ def _context(tmp_path: Path) -> SimpleNamespace:
         data_dir=tmp_path,
         work_dir=tmp_path / "cache" / "analysis",
         settings=dict(config.DEFAULTS),
+        # 音色卡仓储在测试里被 monkeypatch；context.conn 仅需存在以便参数求值。
+        conn=None,
     )
 
 
@@ -392,3 +394,74 @@ def test_preview_params_declared_in_schema(repo_root: Path) -> None:
     # profile_id 是 0.2.8 音色库加的第四个别名：按卡试听（试听与出片同一把嗓子）
     assert set(method["params"]["properties"]) == {"engine", "voice", "text", "profile_id"}
     assert method["params"]["properties"]["text"]["maxLength"] == tts_api.MAX_PREVIEW_CHARS
+
+
+def test_preview_canonicalizes_legacy_family_engine(
+    tmp_path: Path, fake_engine: FakeEngine
+) -> None:
+    """旧设置/旧调用直接传 kokoro 家族名时，按 audiocpp 工厂合成而不是报「未接入」。"""
+    context = _context(tmp_path)
+    _install_audiocpp_model(context.data_dir / "models")
+
+    result = tts_api.preview(
+        context, {"engine": "kokoro", "voice": "zf_001", "text": "试听一句。"}
+    )
+
+    assert fake_engine.created == ["audiocpp"]
+    assert result["engine"] == "audiocpp"
+    assert result["voice"] == "zf_001"
+
+
+def test_preview_canonicalizes_engine_stored_on_voice_profile(
+    tmp_path: Path, fake_engine: FakeEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """音色卡 engine 存的是家族名（kokoro/indextts2）时，卡自带引擎覆盖后仍能试听。
+
+    这是资源库每张卡都报「配音引擎 kokoro 未接入合成工厂」的回归用例：
+    归一必须发生在 profile 引擎覆盖之后的最终校验，而不只是入口参数。
+    """
+    context = _context(tmp_path)
+    _install_audiocpp_model(context.data_dir / "models")
+    profile = {
+        "id": "vp_kokoro_seed",
+        "engine": "kokoro",
+        "kind": "preset.local",
+        "payload": "zf_001",
+        "lang": "zh",
+        "archived_at": None,
+        "name": "知夏",
+    }
+    monkeypatch.setattr(
+        tts_api.profiles_repo, "get", lambda _conn, pid: profile if pid == profile["id"] else None
+    )
+
+    result = tts_api.preview(context, {"profile_id": profile["id"], "text": "试听一句。"})
+
+    assert fake_engine.created == ["audiocpp"]
+    assert result["engine"] == "audiocpp"
+    assert result["voice"] == "zf_001"
+    assert result["voice_profile_id"] == profile["id"]
+
+
+def test_preview_still_rejects_unknown_engine_after_profile_override(
+    tmp_path: Path, fake_engine: FakeEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """归一不洗白真正不存在的引擎：卡指向未知引擎时仍报「未接入」，且不触达工厂。"""
+    context = _context(tmp_path)
+    profile = {
+        "id": "vp_gone",
+        "engine": "sherpa_melo",
+        "kind": "preset.local",
+        "payload": "x",
+        "lang": "zh",
+        "archived_at": None,
+        "name": "已撤引擎卡",
+    }
+    monkeypatch.setattr(
+        tts_api.profiles_repo, "get", lambda _conn, pid: profile if pid == profile["id"] else None
+    )
+
+    with pytest.raises(Exception, match="未接入"):
+        tts_api.preview(context, {"profile_id": profile["id"]})
+
+    assert fake_engine.created == []

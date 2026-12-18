@@ -22,6 +22,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from dramaclip.engines.tts.factory import canonical_engine
+
 #: 音色在当前引擎上不可用（形态/引擎不匹配、卡不存在、designed 还没落种子）。
 ERR_VOICE_UNAVAILABLE = -32323
 #: 音色语种与链路语种不符（本版链路恒为 zh）。
@@ -82,6 +84,8 @@ def resolve(
     allow_engine_override: bool = False,
 ) -> VoiceChoice:
     """按固定顺序取一把嗓子；取不到就返回空 voice（由调用方按自己的场景报错）。"""
+    # 旧设置/调用方可能传家族名（kokoro/indextts2），统一成工厂引擎再选音色键。
+    engine = canonical_engine(engine)
     explicit = str(explicit or "").strip()
     if explicit:
         return VoiceChoice(voice=explicit, engine=engine, source="explicit")
@@ -111,7 +115,7 @@ def _from_profile(
             f"「{name}」是 {lang} 音色，而本条链路的配音语种是 {_LANG}——换一张同语种的卡",
             code=ERR_VOICE_LANG,
         )
-    profile_engine = str(profile.get("engine") or "").strip()
+    profile_engine = canonical_engine(str(profile.get("engine") or "").strip())
     if profile_engine and profile_engine != engine:
         if not allow_engine_override:
             raise VoiceUnavailable(

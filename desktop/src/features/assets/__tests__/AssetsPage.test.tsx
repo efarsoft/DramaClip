@@ -8,8 +8,18 @@ import { AssetsPage } from '../AssetsPage';
 
 vi.mock('../../../services/client', () => ({
   settingsApi: { get: vi.fn(() => Promise.resolve({ 'tts.engine': 'audiocpp' })) },
-  voiceApi: { list: vi.fn(() => Promise.resolve([])) },
-  bgmApi: { library: vi.fn(() => Promise.resolve({ groups: [], tracks: [] })) },
+  voiceApi: {
+    list: vi.fn(() => Promise.resolve([])),
+    projectState: vi.fn(() => Promise.resolve({ voice_profile_id: '' })),
+  },
+  projectApi: { list: vi.fn(() => Promise.resolve([])) },
+  bgmApi: {
+    library: vi.fn(() => Promise.resolve({ groups: [], tracks: [] })),
+    rescan: vi.fn(() => Promise.resolve({ tracks: 0, skipped: [] })),
+    importTracks: vi.fn(() => Promise.resolve({ total: 0, imported: [], skipped: [] })),
+  },
+  pickFolder: vi.fn(() => Promise.resolve(null)),
+  pickAudioFiles: vi.fn(() => Promise.resolve([])),
   mediaUrl: (path: string) => path,
 }));
 

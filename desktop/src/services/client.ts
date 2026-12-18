@@ -1,7 +1,7 @@
 /** 渲染层唯一 IPC 出口（docs/desktop/01 §4）。组件禁止直接调 window.dramaclip。 */
 import { RUNTIME_COMPONENT_AUDIO, RUNTIME_COMPONENT_LLAMA } from '@dramaclip/protocol';
 import type {
-  AbReport, AnalysisJobStatus, AnalysisResults, BgmGenerateRequest, BgmLibrary, BgmRescanResult,
+  AbReport, AnalysisJobStatus, AnalysisResults, BgmGenerateRequest, BgmImportRequest, BgmImportResult, BgmLibrary, BgmRescanResult,
   BgmRuntimeStatus, CopyFilesResult, DashboardSummary, DataPaths, DramaClipBridge,
   EngineConfig, EpisodeDetailResult, ExportJob, ExportSubmitResult, ExportTranscriptsResult, HealthResult, ImportInspection,
   ImportRecord, JobInfo, JobsListResult, LlmTraceListResult, ModeRecommendation, ModelInfo, NarrationMode,
@@ -172,6 +172,10 @@ export function pickFolder(): Promise<string | null> {
 
 export function pickAudioFile(): Promise<string | null> {
   return bridge().pickAudioFile();
+}
+
+export function pickAudioFiles(): Promise<string[]> {
+  return bridge().pickAudioFiles();
 }
 
 export function pickVideoFile(): Promise<string | null> {
@@ -602,6 +606,8 @@ export const bgmApi = {
   generate: (req: BgmGenerateRequest): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('bgm.generate', req as unknown as Record<string, unknown>),
   rescan: (): Promise<BgmRescanResult> => rpc<BgmRescanResult>('bgm.rescan', {}),
+  importTracks: (req: BgmImportRequest): Promise<BgmImportResult> =>
+    rpc<BgmImportResult>('bgm.import', req as unknown as Record<string, unknown>),
   library: (): Promise<BgmLibrary> => rpc<BgmLibrary>('bgm.library', {}),
   runtimeStatus: (): Promise<BgmRuntimeStatus> => rpc<BgmRuntimeStatus>('bgm.runtime_status', {}),
 } as const;

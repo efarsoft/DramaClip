@@ -21,6 +21,16 @@ export function pickAudioFile(window: BaseWindow | null): Promise<string | null>
   return Promise.resolve(result?.[0] ?? null);
 }
 
+/** 多选音频文件（BGM 批量导入）；取消返回空数组，与单选的 null 区分。 */
+export function pickAudioFiles(window: BaseWindow | null): Promise<string[]> {
+  const options = {
+    properties: ['openFile' as const, 'multiSelections' as const],
+    filters: AUDIO_FILTERS,
+  };
+  const result = window === null ? dialog.showOpenDialogSync(options) : dialog.showOpenDialogSync(window, options);
+  return Promise.resolve(result ?? []);
+}
+
 export function pickFolder(window: BaseWindow | null): Promise<string | null> {
   const result =
     window === null

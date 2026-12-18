@@ -221,3 +221,62 @@ def scan_library(bgm_dir: Path) -> ScanResult:
             )
         )
     return ScanResult(tracks=tracks, skipped=skipped)
+
+
+@dataclass(frozen=True)
+class ImportSources:
+    """导入前展开的外部音频：去重后的文件 + (原始路径, 原因) 跳过留痕。"""
+
+    files: list[Path]
+    skipped: list[tuple[str, str]]
+
+
+def expand_import_sources(raw_paths: list[str], bgm_dir: Path) -> ImportSources:
+    """把 RPC 传入的文件/目录路径展开成待复制的外部音频清单。
+
+    - 目录递归收音频后缀（与扫描同一后缀集合），显式文件按后缀校验；
+    - 按 resolve 去重，文件不存在/格式不支持/路径在曲库目录内都进 skipped，不抛异常；
+    - 曲库内部文件不复制：它们已在库里，重复导入只会造副本，应走「重扫目录」。
+    """
+    root = bgm_dir.resolve()
+    files: list[Path] = []
+    skipped: list[tuple[str, str]] = []
+    seen: set[Path] = set()
+
+    def add(path: Path, *, check_suffix: bool) -> None:
+        try:
+            resolved = path.resolve(strict=False)
+        except OSError:
+            skipped.append((str(path), "路径无法解析"))
+            return
+        if resolved in seen:
+            return
+        seen.add(resolved)
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            inside = False
+        else:
+            inside = True
+        if inside:
+            skipped.append((str(path), "文件已在曲库目录内，直接用「重扫目录」即可"))
+            return
+        if not resolved.is_file():
+            skipped.append((str(path), "文件不存在"))
+            return
+        if check_suffix and resolved.suffix.lower() not in _AUDIO_SUFFIXES:
+            skipped.append((str(path), "不支持的音频格式"))
+            return
+        files.append(resolved)
+
+    for raw in raw_paths:
+        path = Path(raw)
+        if path.is_dir():
+            for child in sorted(path.rglob("*")):
+                if child.is_file() and child.suffix.lower() in _AUDIO_SUFFIXES:
+                    add(child, check_suffix=False)
+        elif path.is_file():
+            add(path, check_suffix=True)
+        else:
+            skipped.append((raw, "路径不存在"))
+    return ImportSources(files=files, skipped=skipped)

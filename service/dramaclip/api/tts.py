@@ -157,13 +157,11 @@ def preview(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     失败一律抛 `RpcDomainError` 并带上原因——包括「换个引擎就能出声」的那几种：
     出声的若不是用户选的那件，比不出声更糟。
     """
-    engine = str(params.get("engine") or context.settings.get("tts.engine") or "").strip()
-    if engine not in factory.supported():
-        raise RpcDomainError(
-            _ERR_TTS_PARAM,
-            f"配音引擎「{engine or '未指定'}」未接入合成工厂，不能试听"
-            "（储备资产即便下载也还不能生效）",
-        )
+    # 旧设置/旧音色卡可能写着 kokoro/indextts2 这类模型家族名，先归一成工厂引擎；
+    # 是否真的接入在音色解析（可能被卡自带引擎覆盖）之后再判，见 _resolve_choice。
+    engine = factory.canonical_engine(
+        str(params.get("engine") or context.settings.get("tts.engine") or "")
+    )
     text = str(params.get("text") or PREVIEW_TEXT).strip()
     if text == "":
         raise RpcDomainError(_ERR_TTS_PARAM, "试听文案不能为空")
@@ -279,7 +277,13 @@ def _resolve_choice(
         )
     except voice_chain.VoiceUnavailable as exc:
         raise RpcDomainError(_ERR_VOICE_UNAVAILABLE, str(exc)) from exc
-    used = choice.engine or engine
+    used = factory.canonical_engine(choice.engine or engine)
+    if used not in factory.supported():
+        raise RpcDomainError(
+            _ERR_TTS_PARAM,
+            f"配音引擎「{used or '未指定'}」未接入合成工厂，不能试听"
+            "（储备资产即便下载也还不能生效）",
+        )
     _assert_model_present(used, models_dir)
     _assert_voice_honest(used, choice.voice)
     return choice.voice, used

@@ -4,12 +4,14 @@ import { describe, expect, it } from 'vitest';
 import type { VoiceProfileView } from '@dramaclip/protocol';
 import {
   badgeOf,
+  canonicalEngine,
   engineLabel,
   kindLabel,
   metaLine,
   setVoiceBlocked,
   sortCards,
   suitsEngine,
+  voiceGroup,
 } from '../voiceLibrary';
 
 function card(extra: Partial<VoiceProfileView> = {}): VoiceProfileView {
@@ -121,5 +123,43 @@ describe('suitsEngine / sortCards', () => {
     const fresh = card({ id: 'b', created_at: 200 });
     const old = card({ id: 'c', created_at: 100 });
     expect(sortCards([bad, old, fresh]).map((item) => item.id)).toEqual(['b', 'c', 'a']);
+  });
+});
+
+describe('canonicalEngine · 旧家族名归一', () => {
+  it('kokoro/indextts2 等家族名归到本地配音引擎', () => {
+    expect(canonicalEngine('kokoro')).toBe('audiocpp');
+    expect(canonicalEngine('indextts2')).toBe('audiocpp');
+    expect(canonicalEngine('index_tts2')).toBe('audiocpp');
+    expect(engineLabel('kokoro')).toBe('本地配音');
+  });
+
+  it('未知引擎原样保留，不猜不换', () => {
+    expect(canonicalEngine('some_new_engine')).toBe('some_new_engine');
+  });
+});
+
+describe('voiceGroup · 资源库分组', () => {
+  it('参考音（导入/本剧提取）归「我的克隆」', () => {
+    expect(voiceGroup(card({ kind: 'reference', source: 'auto' }))).toBe('clone');
+  });
+
+  it('本地引擎预设归「本地音色」', () => {
+    expect(voiceGroup(card({ kind: 'preset.local', source: 'builtin' }))).toBe('local');
+  });
+
+  it('旧 kokoro 预设即使被回填误标成云端，也按归一引擎归本地', () => {
+    const legacy = card({
+      engine: 'kokoro',
+      kind: 'preset.cloud',
+      source: 'auto',
+      volatile: true,
+    });
+    expect(voiceGroup(legacy)).toBe('local');
+  });
+
+  it('Edge/百炼等在线预设归「云端音色」', () => {
+    expect(voiceGroup(card({ engine: 'edge', kind: 'preset.cloud' }))).toBe('cloud');
+    expect(voiceGroup(card({ engine: 'cosyvoice_cloud', kind: 'preset.cloud' }))).toBe('cloud');
   });
 });

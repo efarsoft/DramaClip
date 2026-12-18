@@ -19,6 +19,32 @@ _MODEL_DIRS: dict[str, Path | None] = {
     "audiocpp": Path("tts") / "audiocpp",
 }
 
+# 旧引擎/模型家族名 → 工厂引擎名。
+# 统一运行时（audio.cpp）把多个本地 TTS 家族收进同一个工厂引擎：``kokoro``、
+# ``index_tts2`` 这些是 ``audiocpp`` 内部按音色 payload 自动选择的**模型家族**，
+# 不是可独立实例化的引擎。但旧音色卡的 ``engine`` 字段与旧 ``tts.engine`` 设置里
+# 仍可能写着家族名（甚至旧云端 id ``dashscope``）；在工厂校验/实例化前归一，
+# 否则试听会被「未接入合成工厂」误拦。归一不换嗓子：具体模型家族由 voice 内容
+# （预置音色名 vs 参考音频路径）在 audiocpp 引擎内部判定，payload 原样透传。
+_ENGINE_ALIASES: dict[str, str] = {
+    "kokoro": "audiocpp",
+    "kokoro_tts": "audiocpp",
+    "indextts2": "audiocpp",
+    "index_tts2": "audiocpp",
+    "qwen3tts": "audiocpp",
+    "qwen3_tts": "audiocpp",
+    "cosyvoice3": "audiocpp",
+    # 百炼 TTS 的旧工厂 id（注意与 ASR 的 ``dashscope_cloud`` 是不同命名空间，
+    # 这里精确匹配，不会波及后者）。
+    "dashscope": "cosyvoice_cloud",
+}
+
+
+def canonical_engine(engine: str | None) -> str:
+    """把旧家族/旧引擎 id 归一到当前工厂 id；未知值原样返回（交由 supported 拒绝）。"""
+    name = str(engine or "").strip()
+    return _ENGINE_ALIASES.get(name, name)
+
 
 def supported() -> frozenset[str]:
     """本工厂真能实例化出来的引擎名。"""
@@ -30,6 +56,7 @@ def model_dir(models_dir: Path, engine: str) -> Path:
 
     没有默认引擎：默认值等于替调用方回答「用哪个引擎」，漏传参数会安静地读错目录。
     """
+    engine = canonical_engine(engine)
     relative = _MODEL_DIRS[engine]
     if relative is None:
         raise ValueError(f"{engine} 是云端引擎，没有本地模型目录")
@@ -58,6 +85,7 @@ def create(
 ) -> TtsEngine:
     from dramaclip.engines.tts.pause import PauseTagEngine
 
+    engine = canonical_engine(engine)
     return PauseTagEngine(
         _create_engine(
             engine,

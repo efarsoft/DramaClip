@@ -1,14 +1,21 @@
 /** BGM 曲库：资源库中的内容资产页，与引擎中心的生成/模型配置分开。 */
 import {
+  FolderOpenOutlined,
+  ImportOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Table, Tabs } from 'antd';
+import { Alert, Button, Modal, Select, Space, Table, Tabs } from 'antd';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import type { BgmLibrary as BgmLibraryData, BgmTrackRow } from '@dramaclip/protocol';
+import type {
+  BgmEmotion,
+  BgmImportResult,
+  BgmLibrary as BgmLibraryData,
+  BgmTrackRow,
+} from '@dramaclip/protocol';
 import { PageSection } from '../../components/layout/PageKit';
-import { bgmApi, mediaUrl } from '../../services/client';
+import { bgmApi, mediaUrl, pickAudioFiles, pickFolder } from '../../services/client';
 import { tokens } from '../../styles/theme';
 import { BGM_EMOTIONS } from './bgmEmotions';
 
@@ -107,6 +114,7 @@ function LibraryCard({
 }): ReactElement {
   const { playingPath, toggle } = useBgmPlayer(setNotice);
   const [filter, setFilter] = useState<string>('all');
+  const [importOpen, setImportOpen] = useState(false);
   const rescan = async (): Promise<void> => {
     setNotice('');
     try {
@@ -125,12 +133,23 @@ function LibraryCard({
     .filter((track) => filter === 'all' || track.emotion === filter)
     .sort((a, b) => a.emotion.localeCompare(b.emotion) || a.file_path.localeCompare(b.file_path));
   return (
+    <>
     <PageSection
       title="BGM 曲库"
       extra={
-        <Button size="small" icon={<ReloadOutlined />} onClick={() => { void rescan(); }}>
-          重扫目录
-        </Button>
+        <Space size="small">
+          <Button
+            size="small"
+            type="primary"
+            icon={<ImportOutlined />}
+            onClick={() => { setImportOpen(true); }}
+          >
+            导入音乐
+          </Button>
+          <Button size="small" icon={<ReloadOutlined />} onClick={() => { void rescan(); }}>
+            重扫目录
+          </Button>
+        </Space>
       }
     >
       <Tabs
@@ -145,7 +164,9 @@ function LibraryCard({
           }),
         ]}
       />
-      {lib !== null && lib.tracks.length === 0 && <EmptyLibraryGuide />}
+      {lib !== null && lib.tracks.length === 0 && (
+        <EmptyLibraryGuide onImport={() => { setImportOpen(true); }} />
+      )}
       <Table
         size="small"
         rowKey="id"
@@ -183,6 +204,12 @@ function LibraryCard({
         ]}
       />
     </PageSection>
+    <BgmImportModal
+      open={importOpen}
+      onClose={() => { setImportOpen(false); }}
+      onImported={onChanged}
+    />
+    </>
   );
 }
 
@@ -207,7 +234,7 @@ function PlayButton({
   );
 }
 
-function EmptyLibraryGuide(): ReactElement {
+function EmptyLibraryGuide({ onImport }: { onImport: () => void }): ReactElement {
   return (
     <Alert
       type="info"
@@ -215,11 +242,296 @@ function EmptyLibraryGuide(): ReactElement {
       title="曲库为空——三种就位方式"
       description={
         <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
-          <span>① 自备 CC0 素材：在 数据目录 的 bgm 文件夹下按情绪建子目录，把音频文件放进去后点「重扫目录」</span>
+          <span>
+            ① 已有音乐文件：
+            <Button type="link" size="small" icon={<ImportOutlined />} onClick={onImport}>
+              选择文件或文件夹导入
+            </Button>
+            自动归入所选情绪；也可手动放进 数据目录 的 bgm 文件夹后点「重扫目录」
+          </span>
           <span>② 可信来源：archive.org 的 Kevin MacLeod 集合（CC0/PDM 1.0）</span>
           <span>③ 去引擎中心 → 配乐 BGM 安装 ACE-Step 后生成，产物自动入库</span>
         </div>
       }
     />
+  );
+}
+
+const baseName = (path: string): string => path.replaceAll('\\', '/').split('/').filter(Boolean).pop() ?? path;
+
+function BgmImportModal({
+  open,
+  onClose,
+  onImported,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onImported: () => void;
+}): ReactElement {
+  const [emotion, setEmotion] = useState<BgmEmotion>('default');
+  const [paths, setPaths] = useState<string[]>([]);
+  const [picking, setPicking] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [result, setResult] = useState<BgmImportResult | null>(null);
+  const [failed, setFailed] = useState('');
+
+  const reset = (): void => {
+    setEmotion('default');
+    setPaths([]);
+    setResult(null);
+    setFailed('');
+  };
+  const close = (): void => {
+    if (importing) return;
+    reset();
+    onClose();
+  };
+
+  const chooseFiles = async (): Promise<void> => {
+    setPicking(true);
+    setFailed('');
+    try {
+      const picked = await pickAudioFiles();
+      if (picked.length > 0) {
+        setPaths(picked);
+        setResult(null);
+      }
+    } catch (exc) {
+      setFailed(errText(exc));
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  const chooseFolder = async (): Promise<void> => {
+    setPicking(true);
+    setFailed('');
+    try {
+      const folder = await pickFolder();
+      if (folder !== null) {
+        setPaths([folder]);
+        setResult(null);
+      }
+    } catch (exc) {
+      setFailed(errText(exc));
+    } finally {
+      setPicking(false);
+    }
+  };
+
+  const start = async (): Promise<void> => {
+    if (paths.length === 0 || importing) return;
+    setImporting(true);
+    setFailed('');
+    setResult(null);
+    try {
+      const imported = await bgmApi.importTracks({ paths, emotion });
+      setResult(imported);
+      if (imported.total > 0) onImported();
+    } catch (exc) {
+      setFailed(`导入失败：${errText(exc)}`);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title="导入音乐到曲库"
+      onCancel={close}
+      width={560}
+      destroyOnHidden
+      footer={
+        <ImportFooter
+          hasResult={result !== null}
+          importing={importing}
+          canStart={paths.length > 0}
+          onClose={close}
+          onStart={() => { void start(); }}
+        />
+      }
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceMd }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
+          <span style={{ fontSize: tokens.text.meta.size, color: tokens.textSecondary }}>归入情绪</span>
+          <Select
+            size="small"
+            style={{ width: 160 }}
+            value={emotion}
+            disabled={importing || result !== null}
+            options={BGM_EMOTIONS.map((item) => ({ value: item.key, label: item.label }))}
+            onChange={(value: BgmEmotion) => { setEmotion(value); }}
+          />
+        </div>
+
+        {result === null && (
+          <SourcePicker
+            picking={picking}
+            importing={importing}
+            paths={paths}
+            onPickFiles={() => { void chooseFiles(); }}
+            onPickFolder={() => { void chooseFolder(); }}
+          />
+        )}
+
+        {failed !== '' && <Alert type="error" showIcon title={failed} />}
+        {result !== null && <ImportResultView result={result} />}
+      </div>
+    </Modal>
+  );
+}
+
+function ImportFooter({
+  hasResult,
+  importing,
+  canStart,
+  onClose,
+  onStart,
+}: {
+  hasResult: boolean;
+  importing: boolean;
+  canStart: boolean;
+  onClose: () => void;
+  onStart: () => void;
+}): ReactElement {
+  if (hasResult) {
+    return <Button type="primary" onClick={onClose}>完成</Button>;
+  }
+  return (
+    <Space>
+      <Button onClick={onClose} disabled={importing}>取消</Button>
+      <Button type="primary" loading={importing} disabled={!canStart} onClick={onStart}>
+        开始导入
+      </Button>
+    </Space>
+  );
+}
+
+function SourcePicker({
+  picking,
+  importing,
+  paths,
+  onPickFiles,
+  onPickFolder,
+}: {
+  picking: boolean;
+  importing: boolean;
+  paths: string[];
+  onPickFiles: () => void;
+  onPickFolder: () => void;
+}): ReactElement {
+  return (
+    <>
+      <Space>
+        <Button
+          size="small"
+          icon={<ImportOutlined />}
+          loading={picking}
+          disabled={importing}
+          onClick={onPickFiles}
+        >
+          选择音频文件
+        </Button>
+        <Button
+          size="small"
+          icon={<FolderOpenOutlined />}
+          loading={picking}
+          disabled={importing}
+          onClick={onPickFolder}
+        >
+          选择文件夹
+        </Button>
+      </Space>
+      <SelectedSources paths={paths} />
+      {importing && (
+        <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>
+          正在复制并测量时长，文件较多时需要一些时间…
+        </span>
+      )}
+    </>
+  );
+}
+
+function SelectedSources({ paths }: { paths: string[] }): ReactElement {
+  if (paths.length === 0) {
+    return (
+      <div style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>
+        支持 mp3 / wav / m4a / flac / ogg；文件夹会递归收集，源文件保留不移动。
+      </div>
+    );
+  }
+  const shown = paths.slice(0, 6);
+  return (
+    <div
+      style={{
+        background: tokens.bgInput,
+        border: `1px solid ${tokens.borderSecondary}`,
+        borderRadius: tokens.radiusControl,
+        padding: `${tokens.spaceSm} ${tokens.spaceMd}`,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 2,
+        maxHeight: 160,
+        overflow: 'auto',
+      }}
+    >
+      <span style={{ fontSize: tokens.text.badge.size, color: tokens.textSecondary, marginBottom: 4 }}>
+        已选 {paths.length} 项
+      </span>
+      {shown.map((path) => (
+        <span
+          key={path}
+          title={path}
+          style={{
+            fontSize: tokens.text.badge.size,
+            color: tokens.textSecondary,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          {baseName(path)}
+        </span>
+      ))}
+      {paths.length > shown.length && (
+        <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>
+          另有 {paths.length - shown.length} 项…
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ImportResultView({ result }: { result: BgmImportResult }): ReactElement {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm }}>
+      <Alert
+        type={result.total > 0 ? 'success' : 'warning'}
+        showIcon
+        title={result.total > 0 ? `成功导入 ${String(result.total)} 首` : '没有文件被导入'}
+      />
+      {result.skipped.length > 0 && (
+        <div
+          style={{
+            maxHeight: 200,
+            overflow: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          }}
+        >
+          {result.skipped.map((item, index) => (
+            <div
+              key={`${item.source}-${String(index)}`}
+              style={{ fontSize: tokens.text.badge.size, color: tokens.textSecondary }}
+            >
+              <span style={{ color: tokens.textPrimary }}>{baseName(item.source)}</span>
+              <span style={{ color: tokens.textTertiary }}> — {item.reason}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

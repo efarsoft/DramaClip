@@ -21,7 +21,7 @@ import {
   saveAppConfig,
   storageUsage,
 } from './services/storage';
-import { pickAudioFile, pickFolder, pickJsonFile, pickVideoFile, saveJsonFile, saveTextFile } from './services/dialog';
+import { pickAudioFile, pickAudioFiles, pickFolder, pickJsonFile, pickVideoFile, saveJsonFile, saveTextFile } from './services/dialog';
 import { timeoutFor } from './services/rpc-timeouts';
 
 export interface IpcContext {
@@ -245,6 +245,9 @@ export function registerIpc(context: IpcContext): void {
   );
   registerTrustedHandler(context, 'dialog:pickAudioFile', (event) =>
     pickAudioFile(BrowserWindow.fromWebContents(event.sender)),
+  );
+  registerTrustedHandler(context, 'dialog:pickAudioFiles', (event) =>
+    pickAudioFiles(BrowserWindow.fromWebContents(event.sender)),
   );
   registerTrustedHandler(context, 'dialog:saveTextFile', (_event, defaultName: unknown, content: unknown) => {
     if (typeof defaultName !== 'string' || defaultName.length === 0 || typeof content !== 'string') {

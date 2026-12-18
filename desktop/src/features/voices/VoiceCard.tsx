@@ -1,9 +1,11 @@
-/** 一张音色卡（规格 05 §1）：试听块 + 名字 + 来源行 + 徽章 + 三个动作。
+/** 一张音色卡：试听块 + 名字 + 来源行 + 徽章 + 动作。
  *
- *  唯一 primary 是「设为旁白」；不可点时**仍然可点**——点了给出原因与下一步
- *  （去下载模型 / 先打开一部剧），不是灰色死按钮。
+ *  主操作随剧集上下文变化：
+ *  - 已打开剧：可用卡可「设为旁白」，当前绑定卡显示「当前旁白」；
+ *  - 未打开剧：按钮是「选用到剧集」，点击先选剧再绑定（而不是整排禁用 + 重复提示）。
+ *  单卡试听/合成错误只通过 `error` 显示在本卡内，不由父级广播。
  */
-import { DeleteOutlined, EditOutlined, SoundOutlined } from '@ant-design/icons';
+import { CheckOutlined, DeleteOutlined, EditOutlined, InfoCircleOutlined, SoundOutlined } from '@ant-design/icons';
 import { Button, Popconfirm, Tooltip } from 'antd';
 import type { ReactElement } from 'react';
 import type { VoiceProfileView } from '@dramaclip/protocol';
@@ -19,10 +21,12 @@ export function VoiceCard({
   engine,
   projectId,
   busy,
-  failed,
+  error,
+  bound,
   renaming,
   onPreview,
   onSetVoice,
+  onPickProject,
   onRename,
   onArchive,
   onOpenRename,
@@ -30,17 +34,23 @@ export function VoiceCard({
   profile: VoiceProfileView;
   engine: string;
   projectId: string | null;
+  /** 全局动作忙锁（任一动作进行中时禁用主按钮，避免并发建卡/绑定）。 */
   busy: string;
-  failed: string;
+  /** 仅属于这张卡的错误（试听/合成）；空串=无。 */
+  error: string;
+  /** 是否为当前剧集显式绑定的旁白。 */
+  bound: boolean;
   renaming: boolean;
   onPreview: (profile: VoiceProfileView) => void;
   onSetVoice: (profile: VoiceProfileView) => void;
+  onPickProject: (profile: VoiceProfileView) => void;
   onRename: (profile: VoiceProfileView, name: string) => void;
   onArchive: (profileId: string) => void;
   onOpenRename: (profileId: string | null) => void;
 }): ReactElement {
   const badge = badgeOf(profile);
-  const blocked = setVoiceBlocked(profile, { engine, projectId });
+  // 缺剧集不算卡的问题：无剧时改走选剧流程，不在每张卡重复「先打开一部剧」。
+  const blocked = projectId === null ? '' : setVoiceBlocked(profile, { engine, projectId });
   const mine = busy === profile.id;
 
   return (
@@ -50,11 +60,11 @@ export function VoiceCard({
         display: 'flex',
         flexDirection: 'column',
         gap: tokens.spaceSm,
-        minWidth: 320,
-        flex: '1 1 320px',
+        minWidth: 300,
+        flex: '1 1 300px',
         padding: tokens.spaceMd,
-        background: tokens.bgElevated,
-        border: `1px solid ${tokens.border}`,
+        background: bound ? tokens.accentSoft : tokens.bgElevated,
+        border: `1px solid ${bound ? tokens.colorPrimary : tokens.border}`,
         borderRadius: tokens.radiusCard,
       }}
     >
@@ -67,9 +77,22 @@ export function VoiceCard({
       />
       <span style={NOTE}>{metaLine(profile)}</span>
       {profile.origin_note !== '' && (
-        <Tooltip title="来源与许可是内置卡的凭据：这张卡的声音来自模型自带音色，换机器不会变">
-          <span style={NOTE} data-testid={`voice-origin-${profile.id}`}>
-            {profile.origin_note}
+        <Tooltip title={`来源与许可：${profile.origin_note}`}>
+          <span
+            data-testid={`voice-origin-${profile.id}`}
+            style={{
+              ...NOTE,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              cursor: 'help',
+            }}
+          >
+            <InfoCircleOutlined style={{ flex: 'none' }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{profile.origin_note}</span>
           </span>
         </Tooltip>
       )}
@@ -78,21 +101,24 @@ export function VoiceCard({
           {badge.label}
         </StatusChip>
         <span style={{ flex: 1 }} />
-        <Button
-          size="small"
-          type="primary"
-          disabled={profile.archived_at !== null || busy !== ''}
-          title={blocked}
-          onClick={() => {
-            onSetVoice(profile);
-          }}
-        >
-          设为旁白
-        </Button>
+        <MainAction
+          profile={profile}
+          projectId={projectId}
+          busy={busy !== ''}
+          bound={bound}
+          blocked={blocked}
+          onSetVoice={onSetVoice}
+          onPickProject={onPickProject}
+        />
       </div>
       {blocked !== '' && <span style={NOTE}>{blocked}</span>}
-      {failed !== '' && (
-        <span style={{ ...NOTE, color: tokens.colorError }}>{failed}</span>
+      {error !== '' && (
+        <span
+          data-testid={`voice-error-${profile.id}`}
+          style={{ ...NOTE, color: tokens.colorError, wordBreak: 'break-word' }}
+        >
+          {error}
+        </span>
       )}
       <RenameModal
         open={renaming}
@@ -106,6 +132,69 @@ export function VoiceCard({
         }}
       />
     </div>
+  );
+}
+
+function MainAction({
+  profile,
+  projectId,
+  busy,
+  bound,
+  blocked,
+  onSetVoice,
+  onPickProject,
+}: {
+  profile: VoiceProfileView;
+  projectId: string | null;
+  busy: boolean;
+  bound: boolean;
+  blocked: string;
+  onSetVoice: (profile: VoiceProfileView) => void;
+  onPickProject: (profile: VoiceProfileView) => void;
+}): ReactElement {
+  if (bound && projectId !== null) {
+    return (
+      <Button
+        size="small"
+        disabled
+        icon={<CheckOutlined />}
+        style={{
+          background: tokens.successSoft,
+          borderColor: 'transparent',
+          color: tokens.colorSuccess,
+          fontWeight: 600,
+        }}
+      >
+        当前旁白
+      </Button>
+    );
+  }
+  if (projectId === null) {
+    return (
+      <Button
+        size="small"
+        type="primary"
+        disabled={profile.archived_at !== null || busy}
+        onClick={() => {
+          onPickProject(profile);
+        }}
+      >
+        选用到剧集
+      </Button>
+    );
+  }
+  return (
+    <Button
+      size="small"
+      type="primary"
+      disabled={profile.archived_at !== null || busy}
+      title={blocked}
+      onClick={() => {
+        onSetVoice(profile);
+      }}
+    >
+      设为旁白
+    </Button>
   );
 }
 

@@ -1414,6 +1414,8 @@ export interface DramaClipBridge {
   /** 原生视频文件选择；用户取消返回 null。 */
   pickVideoFile(): Promise<string | null>;
   pickAudioFile(): Promise<string | null>;
+  /** 原生多选音频文件（BGM 批量导入）；用户取消返回空数组。 */
+  pickAudioFiles(): Promise<string[]>;
   /** 保存文本内容到用户选定路径（原生保存框，默认文件名）；取消返回 null。 */
   saveTextFile(defaultName: string, content: string): Promise<string | null>;
   /** 保存 JSON 备份到用户选定路径（.json 过滤器）；取消返回 null。 */
@@ -1803,6 +1805,31 @@ export interface BgmLibrary {
 export interface BgmRescanResult {
   readonly tracks: number;
   readonly skipped?: ReadonlyArray<{ readonly file: string; readonly reason: string }>;
+}
+
+export interface BgmImportRequest {
+  /** 音频文件或文件夹的绝对路径（文件夹递归收集）。 */
+  readonly paths: readonly string[];
+  readonly emotion: BgmEmotion;
+}
+
+export interface BgmImportedTrack {
+  readonly file: string;
+  readonly name: string;
+  readonly duration_s: number;
+  readonly bpm?: number | null;
+}
+
+export interface BgmImportSkipped {
+  readonly source: string;
+  readonly reason: string;
+}
+
+export interface BgmImportResult {
+  readonly emotion: BgmEmotion;
+  readonly total: number;
+  readonly imported: readonly BgmImportedTrack[];
+  readonly skipped: readonly BgmImportSkipped[];
 }
 
 export interface BgmRuntimeStatus {

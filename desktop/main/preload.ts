@@ -21,6 +21,8 @@ const api = {
     ipcRenderer.invoke('dialog:pickVideoFile') as Promise<string | null>,
   pickAudioFile: (): Promise<string | null> =>
     ipcRenderer.invoke('dialog:pickAudioFile') as Promise<string | null>,
+  pickAudioFiles: (): Promise<string[]> =>
+    ipcRenderer.invoke('dialog:pickAudioFiles') as Promise<string[]>,
   saveTextFile: (defaultName: string, content: string): Promise<string | null> =>
     ipcRenderer.invoke('dialog:saveTextFile', defaultName, content) as Promise<string | null>,
   saveJsonFile: (defaultName: string, content: string): Promise<string | null> =>
