@@ -134,9 +134,8 @@ function LibraryCard({
     .sort((a, b) => a.emotion.localeCompare(b.emotion) || a.file_path.localeCompare(b.file_path));
   return (
     <>
-    <PageSection
-      title="BGM 曲库"
-      extra={
+    <PageSection>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: tokens.spaceXs }}>
         <Space size="small">
           <Button
             size="small"
@@ -150,8 +149,7 @@ function LibraryCard({
             重扫目录
           </Button>
         </Space>
-      }
-    >
+      </div>
       <Tabs
         size="small"
         activeKey={filter}

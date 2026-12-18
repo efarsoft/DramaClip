@@ -5,13 +5,15 @@ import type { VoiceProfileView } from '@dramaclip/protocol';
 import {
   badgeOf,
   canonicalEngine,
+  descLine,
   engineLabel,
   kindLabel,
-  metaLine,
   setVoiceBlocked,
   sortCards,
+  sourceLines,
   suitsEngine,
   voiceGroup,
+  waveBars,
 } from '../voiceLibrary';
 
 function card(extra: Partial<VoiceProfileView> = {}): VoiceProfileView {
@@ -69,21 +71,33 @@ describe('badgeOf · 四档状态', () => {
   });
 });
 
-describe('metaLine · 列表副标题', () => {
-  it('克隆行只留来源与时长（分组已表达「克隆/本地」，不重复堆引擎大类）', () => {
-    expect(metaLine(card())).toBe('本剧提取 · 12.4s');
+describe('descLine / sourceLines · 列表副标题与来源列', () => {
+  it('优质克隆：副标题给质量结论，来源列给来路与样本时长', () => {
+    const profile = card();
+    expect(descLine(profile)).toBe('干净参考音');
+    expect(sourceLines(profile)).toEqual({ primary: '本剧提取', secondary: '样本 12.4s' });
   });
 
-  it('拿不到时长就省掉这一段，不写 0.0s', () => {
-    expect(metaLine(card({ qc: {} }))).toBe('本剧提取');
+  it('拿不到时长时来源列退化为「参考音频」，不写 0.0s', () => {
+    const profile = card({ qc: {} });
+    expect(sourceLines(profile).secondary).toBe('参考音频');
   });
 
-  it('内置本地预设：说清是模型自带音色并带时长', () => {
+  it('质检没过的克隆：副标题提示待整理，具体原因留给徽章与详情', () => {
+    const profile = card({
+      usable: false,
+      qc: { grade: 'fair', usable: false, reason: '底噪偏大' },
+    });
+    expect(descLine(profile)).toBe('参考音待整理');
+  });
+
+  it('内置本地预设：副标题与来源分工，不重复堆引擎大类', () => {
     const builtin = card({ source: 'builtin', kind: 'preset.local', engine: 'audiocpp' });
-    expect(metaLine(builtin)).toBe('模型自带音色 · 12.4s');
+    expect(descLine(builtin)).toBe('模型自带音色');
+    expect(sourceLines(builtin)).toEqual({ primary: '模型自带', secondary: '样本 12.4s' });
   });
 
-  it('云端预设：标成在线音色而不是本地时长', () => {
+  it('云端预设：副标题是在线音色，来源列写供应商与在线代价', () => {
     const cloud = card({
       source: 'cloud_seed',
       kind: 'preset.cloud',
@@ -91,7 +105,20 @@ describe('metaLine · 列表副标题', () => {
       qc: {},
       volatile: true,
     });
-    expect(metaLine(cloud)).toBe('Edge在线音色');
+    expect(descLine(cloud)).toBe('Edge在线音色');
+    expect(sourceLines(cloud)).toEqual({
+      primary: '云端预设 · Edge',
+      secondary: '供应商可能调整或下架',
+    });
+  });
+
+  it('波形条由 id 确定性生成：同 id 同形状、数量固定且高度在区间内', () => {
+    const a = waveBars('vp_1');
+    const b = waveBars('vp_1');
+    expect(a).toEqual(b);
+    expect(a).toHaveLength(16);
+    expect(a.every((h) => h >= 8 && h <= 27)).toBe(true);
+    expect(waveBars('vp_2')).not.toEqual(a);
   });
 
   it('云端预设的形态自己就带着代价：直用·云端', () => {

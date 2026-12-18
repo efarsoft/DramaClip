@@ -130,28 +130,68 @@ export function kindLabel(kind: string): string {
 }
 
 /**
- * 列表行的一句话副标题。分组标题已经说清「本地 / 克隆 / 云端」，这里不再把
- * 形态和引擎大类重复堆一遍，只留这一条声音具体从哪来、样本多长：
- * - 克隆：`本剧提取 · 6.8s` / `导入 · 12.4s`；
- * - 本地预设：`模型自带音色 · 5.0s`；
- * - 云端：`Edge 在线音色`（通常没有本地样本时长）。
- * 时长取不到就省掉，不写 0.0s。
+ * 名称下方的一句话副标题：只讲这把嗓子的形态 / 质检状态；来源与样本时长
+ * 交给列表右侧的「来源列」，避免同一行把「本剧提取 · 克隆 · 本地 · 时长」重复堆四遍。
  */
-export function metaLine(profile: VoiceProfileView): string {
-  const seconds = durationOf(profile);
-  const withDuration = (base: string): string =>
-    seconds !== null ? `${base} · ${seconds.toFixed(1)}s` : base;
-
+export function descLine(profile: VoiceProfileView): string {
   const group = voiceGroup(profile);
-  if (group === 'cloud') return withDuration(`${engineLabel(profile.engine)}在线音色`);
-  if (group === 'clone') return withDuration(sourceLabel(profile));
-  const base =
-    profile.kind === 'preset.local'
-      ? profile.source === 'builtin'
-        ? '模型自带音色'
-        : '本地预设'
-      : sourceLabel(profile);
-  return withDuration(base);
+  if (group === 'cloud') return `${engineLabel(profile.engine)}在线音色`;
+  if (group === 'local') return '模型自带音色';
+  if (profile.archived_at !== null) return '参考音克隆';
+  if (!profile.usable) return '参考音待整理';
+  return gradeOf(profile) === 'good' ? '干净参考音' : '参考音克隆';
+}
+
+export interface SourceLines {
+  /** 来源列第一行（较亮）：归属。 */
+  primary: string;
+  /** 来源列第二行（较弱）：样本时长或云端代价提示。 */
+  secondary: string;
+}
+
+/**
+ * 列表右侧的双行来源：本地=模型自带/样本时长；克隆=来路/样本时长；
+ * 云端=供应商预设/在线代价。剧名与原始文件名服务端未登记时不编造。
+ */
+export function sourceLines(profile: VoiceProfileView): SourceLines {
+  const seconds = durationOf(profile);
+  const sample = seconds === null ? '参考音频' : `样本 ${seconds.toFixed(1)}s`;
+  const group = voiceGroup(profile);
+  if (group === 'cloud') {
+    return {
+      primary: `云端预设 · ${engineLabel(profile.engine)}`,
+      secondary: profile.volatile ? '供应商可能调整或下架' : '需在引擎中心配置服务',
+    };
+  }
+  if (group === 'local') {
+    return {
+      primary: '模型自带',
+      secondary: seconds === null ? '随模型安装' : `样本 ${seconds.toFixed(1)}s`,
+    };
+  }
+  return { primary: sourceLabel(profile), secondary: sample };
+}
+
+/**
+ * 波形装饰条的确定性高度（8–27px）。真实峰值没有随音色登记，这里只做**纯装饰**：
+ * 用音色 id 做种子，同一行每次渲染形状稳定，不随刷新跳动，也不冒充音频分析结果。
+ */
+export function waveBars(seed: string, count = 16): number[] {
+  let hash = 1;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  let state = hash || 1;
+  const bars: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    // xorshift32：轻量确定性伪随机，足够生成不重复的高低轮廓。
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    state >>>= 0;
+    bars.push(8 + (state % 20));
+  }
+  return bars;
 }
 
 export function badgeOf(profile: VoiceProfileView): VoiceBadge {

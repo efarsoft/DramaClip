@@ -133,14 +133,16 @@ describe('VoiceLibrarySection · 三种形态', () => {
     expect(screen.getByText('读取中…')).toBeTruthy();
   });
 
-  it('行内写清来源与时长，并显示状态徽章', () => {
+  it('行内用副标题与右侧来源列分别表达质量、来路和时长，并显示徽章', () => {
     show({ lib: library({ items: [card()] }) });
-    expect(screen.getByText('本剧提取 · 12.4s')).toBeTruthy();
+    expect(screen.getByText('干净参考音')).toBeTruthy();
+    expect(screen.getByText('本剧提取')).toBeTruthy();
+    expect(screen.getByText('样本 12.4s')).toBeTruthy();
     expect(screen.getByText('可用')).toBeTruthy();
     expect(screen.getByTestId('voice-card-vp_1')).toBeTruthy();
   });
 
-  it('内置行副标题说清模型自带；许可长串收进末尾来源信息', () => {
+  it('内置行许可长串收进详情抽屉，主行只留模型自带与样本时长', async () => {
     show({
       engine: 'audiocpp',
       lib: library({
@@ -155,9 +157,14 @@ describe('VoiceLibrarySection · 三种形态', () => {
         ],
       }),
     });
-    expect(screen.getByText('模型自带音色 · 12.4s')).toBeTruthy();
-    const info = screen.getByTestId('voice-origin-vp_1');
-    expect(info.getAttribute('data-origin') ?? '').toContain('Apache-2.0');
+    expect(screen.getByText('模型自带音色')).toBeTruthy();
+    expect(screen.getByText('模型自带')).toBeTruthy();
+    expect(screen.getByText('样本 12.4s')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '详情' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Apache-2.0/)).toBeTruthy();
+    expect(within(dialog).getByText(/engine=audiocpp/)).toBeTruthy();
   });
 
   it('引擎对不上时把原因常驻在卡上，而不是只做悬停提示', () => {
@@ -167,9 +174,9 @@ describe('VoiceLibrarySection · 三种形态', () => {
 });
 
 describe('VoiceLibrarySection · 动作派发', () => {
-  it('「设为旁白」绑到当前项目', async () => {
+  it('「用于本剧」绑到当前项目', async () => {
     const lib = show({ lib: library({ items: [card()] }) });
-    fireEvent.click(screen.getByRole('button', { name: '设为旁白' }));
+    fireEvent.click(screen.getByRole('button', { name: '用于本剧' }));
     await waitFor(() => {
       expect(lib.bind).toHaveBeenCalledWith('p1', 'vp_1');
     });
@@ -192,13 +199,17 @@ describe('VoiceLibrarySection · 动作派发', () => {
     });
   });
 
-  it('改名提交后带新名字调用（不传音频参数）', async () => {
+  it('改名收在详情抽屉里：提交后带新名字调用（不传音频参数）', async () => {
     const lib = show({ lib: library({ items: [card()] }) });
+    fireEvent.click(screen.getByRole('button', { name: '详情' }));
+    await screen.findByRole('dialog');
     fireEvent.click(screen.getByRole('button', { name: '改名' }));
-    const dialog = await screen.findByRole('dialog');
-    const input = within(dialog).getByRole('textbox');
+    const dialogs = await screen.findAllByRole('dialog');
+    const renameDialog = dialogs[dialogs.length - 1];
+    if (!renameDialog) throw new Error('改名弹窗未打开');
+    const input = within(renameDialog).getByRole('textbox');
     fireEvent.change(input, { target: { value: '林晚·温柔' } });
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    fireEvent.click(within(renameDialog).getByRole('button', { name: /保\s*存/ }));
     await waitFor(() => {
       expect(lib.rename).toHaveBeenCalledWith('vp_1', '林晚·温柔');
     });

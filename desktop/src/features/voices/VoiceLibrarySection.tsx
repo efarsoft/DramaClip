@@ -1,25 +1,27 @@
-/** 资源库 · 声音库：上下文剧集条 + 分组音色网格。
+/** 资源库 · 声音库：上下文剧集条 + 筛选工具行 + 分组列表 + 详情抽屉。
  *
- *  全局页不再强绑「当前打开的剧」：没选剧时可以试听、导入、整理，点「选用到剧集」
- *  先选剧再绑定。试听错误按卡隔离（`library.cardErrors[id]`），全局动作错误在页顶。
+ *  全局页不强绑「当前打开的剧」：没选剧时可以试听、导入、整理，点「选用到剧集」
+ *  先选剧再绑定。试听错误按行隔离（`library.cardErrors[id]`），全局动作错误在页顶。
  *  剧内生产页的旁白选择仍在 `ProjectVoiceField`，绑定走同一个 `project.set_voice`。
  */
 import {
   AudioOutlined,
   ImportOutlined,
+  InfoCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
+  VideoCameraOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Input, Modal, Select, Tooltip } from 'antd';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import type { VoiceProfileView } from '@dramaclip/protocol';
-import { PageSection } from '../../components/layout/PageKit';
 import { SkeletonLines } from '../../components/SkeletonLines';
 import { projectApi, voiceApi } from '../../services/client';
 import { useUiStore } from '../../stores/ui';
 import { tokens } from '../../styles/theme';
 import { VoiceCard } from './VoiceCard';
+import { VoiceDetailDrawer } from './VoiceDetailDrawer';
 import type { VoiceLibrary } from './useVoiceLibrary';
 import { VOICE_GROUP_LABELS, VOICE_GROUP_TIPS, voiceGroup, type VoiceGroupKey } from './voiceLibrary';
 
@@ -28,9 +30,9 @@ type FilterKey = 'all' | VoiceGroupKey;
 
 const FILTERS: readonly { key: FilterKey; label: string }[] = [
   { key: 'all', label: '全部' },
-  { key: 'local', label: VOICE_GROUP_LABELS.local },
-  { key: 'clone', label: VOICE_GROUP_LABELS.clone },
-  { key: 'cloud', label: VOICE_GROUP_LABELS.cloud },
+  { key: 'local', label: '本地音色' },
+  { key: 'clone', label: '我的克隆' },
+  { key: 'cloud', label: '云端' },
 ];
 
 export function VoiceLibrarySection({
@@ -79,45 +81,23 @@ export function VoiceLibrarySection({
       />
 
       {library.failed !== '' && (
-        <Alert
-          key={library.failed}
-          type="error"
-          showIcon
-          closable
-          title={library.failed}
-        />
+        <Alert key={library.failed} type="error" showIcon closable title={library.failed} />
       )}
 
-      <PageSection
-        title="声音库"
-        subtitle="试听、导入与整理可直接进行；绑定旁白需要先选定一部剧"
-        extra={
-          <Button
-            size="small"
-            icon={<ReloadOutlined />}
-            onClick={() => {
-              void library.reload();
-            }}
-          >
-            刷新
-          </Button>
-        }
-      >
-        <Body
-          library={library}
-          engine={engine}
-          projectId={projectId}
-          boundProfileId={boundProfileId}
-          onExtract={extract}
-          onPickProject={(profileId) => {
-            setPickerProfile(profileId);
-            setPickerOpen(true);
-          }}
-          onBoundChanged={() => {
-            void reloadBound(projectId);
-          }}
-        />
-      </PageSection>
+      <Body
+        library={library}
+        engine={engine}
+        projectId={projectId}
+        boundProfileId={boundProfileId}
+        onExtract={extract}
+        onPickProject={(profileId) => {
+          setPickerProfile(profileId);
+          setPickerOpen(true);
+        }}
+        onBoundChanged={() => {
+          void reloadBound(projectId);
+        }}
+      />
 
       <ProjectPickerModal
         open={pickerOpen}
@@ -201,16 +181,27 @@ function ContextBar({
         background: tokens.bgContainer,
         border: `1px solid ${tokens.border}`,
         borderRadius: tokens.radiusCard,
-        padding: '10px 16px',
+        padding: '12px 14px',
         display: 'flex',
         alignItems: 'center',
         gap: tokens.spaceMd,
         flexWrap: 'wrap',
       }}
     >
-      <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>用于本剧</span>
+      <span
+        style={{
+          fontSize: tokens.text.meta.size,
+          color: projectId === null ? tokens.colorInfo : tokens.textTertiary,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 7,
+        }}
+      >
+        {projectId === null ? <InfoCircleOutlined /> : <VideoCameraOutlined style={{ color: tokens.colorPrimary }} />}
+        用于本剧
+      </span>
       <Select
-        size="small"
+        size="middle"
         style={{ minWidth: 220 }}
         placeholder="未选择剧集（仅试听与整理）"
         value={projectId ?? undefined}
@@ -220,9 +211,13 @@ function ContextBar({
           onSelectProject(value ?? null);
         }}
       />
-      {projectId === null && (
+      {projectId === null ? (
         <span style={{ fontSize: tokens.text.badge.size, color: tokens.colorInfo }}>
-          选定剧集后，即可把声音设为该剧旁白
+          可自由试听与整理；选定剧集后即可把声音设为旁白
+        </span>
+      ) : (
+        <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>
+          音色绑定到该剧，生产页可随时更换
         </span>
       )}
       <span style={{ flex: 1 }} />
@@ -248,62 +243,75 @@ function ContextBar({
 function Toolbar({
   query,
   filter,
-  counts,
   onQuery,
   onFilter,
+  onReload,
 }: {
   query: string;
   filter: FilterKey;
-  counts: Record<FilterKey, number>;
   onQuery: (value: string) => void;
   onFilter: (value: FilterKey) => void;
+  onReload: () => void;
 }): ReactElement {
   return (
     <div
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: tokens.spaceSm,
+        gap: 10,
         flexWrap: 'wrap',
         marginBottom: tokens.spaceMd,
       }}
     >
-      {FILTERS.map((item) => {
-        const active = filter === item.key;
-        return (
-          <button
-            key={item.key}
-            type="button"
-            onClick={() => {
-              onFilter(item.key);
-            }}
-            style={{
-              height: 28,
-              padding: '0 13px',
-              borderRadius: tokens.radiusChip,
-              border: `1px solid ${active ? tokens.colorPrimary : tokens.borderSecondary}`,
-              background: active ? tokens.accentSoft : tokens.bgInput,
-              color: active ? tokens.colorPrimary : tokens.textTertiary,
-              fontSize: tokens.text.badge.size,
-              fontWeight: active ? 600 : 400,
-              cursor: 'pointer',
-            }}
-          >
-            {item.label}（{counts[item.key]}）
-          </button>
-        );
-      })}
+      <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+        {FILTERS.map((item) => {
+          const active = filter === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => {
+                onFilter(item.key);
+              }}
+              style={{
+                height: 28,
+                padding: '0 13px',
+                borderRadius: tokens.radiusChip,
+                border: `1px solid ${active ? 'rgba(124,156,255,.4)' : tokens.borderSecondary}`,
+                background: active ? tokens.accentSoft : tokens.bgInput,
+                color: active ? tokens.colorPrimary : tokens.textTertiary,
+                fontSize: tokens.text.control.size,
+                fontWeight: active ? 600 : 500,
+                cursor: 'pointer',
+              }}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+      <span style={{ flex: 1 }} />
       <Input
         size="small"
         allowClear
         prefix={<SearchOutlined style={{ color: tokens.textTertiary }} />}
-        placeholder="搜索音色…"
+        placeholder="搜索音色名 / 来源"
         value={query}
         onChange={(e) => {
           onQuery(e.target.value);
         }}
-        style={{ width: 220, marginLeft: 'auto' }}
+        style={{ width: 230 }}
       />
+      <Tooltip title="刷新">
+        <Button
+          size="small"
+          type="text"
+          icon={<ReloadOutlined />}
+          aria-label="刷新音色列表"
+          onClick={onReload}
+          style={{ color: tokens.textTertiary }}
+        />
+      </Tooltip>
     </div>
   );
 }
@@ -343,7 +351,7 @@ function ProjectPickerModal({
               }}
               style={{
                 textAlign: 'left',
-                padding: '10px 12px',
+                padding: '11px 12px',
                 borderRadius: tokens.radiusControl,
                 border: `1px solid ${tokens.borderSecondary}`,
                 background: tokens.bgInput,
@@ -380,9 +388,9 @@ function Body(props: {
     onBoundChanged,
   } = props;
   const note = { fontSize: tokens.text.badge.size, color: tokens.textTertiary };
-  const [renaming, setRenaming] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [detailId, setDetailId] = useState<string | null>(null);
 
   if (library.error !== '') {
     return (
@@ -417,34 +425,65 @@ function Body(props: {
     if (keyword === '') return true;
     return `${profile.name} ${profile.payload} ${profile.origin_note}`.toLowerCase().includes(keyword);
   });
-  const counts: Record<FilterKey, number> = {
-    all: library.items.length,
-    local: 0,
-    clone: 0,
-    cloud: 0,
-  };
-  for (const profile of library.items) counts[voiceGroup(profile)] += 1;
+  const detailProfile = detailId === null ? null : library.items.find((p) => p.id === detailId) ?? null;
 
   return (
     <>
-      <Toolbar query={query} filter={filter} counts={counts} onQuery={setQuery} onFilter={setFilter} />
+      <Toolbar
+        query={query}
+        filter={filter}
+        onQuery={setQuery}
+        onFilter={setFilter}
+        onReload={() => {
+          void library.reload();
+        }}
+      />
       {visible.length === 0 ? (
-        <div style={{ padding: tokens.spaceLg, textAlign: 'center', color: tokens.textTertiary, fontSize: tokens.text.meta.size }}>
+        <div
+          style={{
+            padding: tokens.spaceLg,
+            textAlign: 'center',
+            color: tokens.textTertiary,
+            fontSize: tokens.text.meta.size,
+          }}
+        >
           没有匹配的音色
         </div>
       ) : (
         <VoiceGroups
           items={visible}
-          renamingId={renaming}
-          onRenameOpen={setRenaming}
           library={library}
           engine={engine}
           projectId={projectId}
           boundProfileId={boundProfileId}
           onPickProject={onPickProject}
           onBoundChanged={onBoundChanged}
+          onDetail={setDetailId}
         />
       )}
+      <VoiceDetailDrawer
+        profile={detailProfile}
+        projectId={projectId}
+        busy={library.busy}
+        bound={projectId !== null && boundProfileId === detailProfile?.id}
+        onClose={() => { setDetailId(null); }}
+        onPreview={(item) => {
+          void library.preview(item);
+        }}
+        onSetVoice={(item) => {
+          if (projectId === null) return;
+          void library.bind(projectId, item.id).then(onBoundChanged);
+        }}
+        onPickProject={(item) => {
+          onPickProject(item.id);
+        }}
+        onArchive={(id) => {
+          void library.archive(id);
+        }}
+        onRename={(item, name) => {
+          void library.rename(item.id, name);
+        }}
+      />
     </>
   );
 }
@@ -494,30 +533,17 @@ function GroupHeader({
     <div
       style={{
         display: 'flex',
-        alignItems: 'center',
-        gap: tokens.spaceSm,
+        alignItems: 'baseline',
+        gap: 10,
+        margin: '0 2px 9px',
         flexWrap: 'wrap',
-        marginBottom: tokens.spaceSm,
       }}
     >
-      <span style={{ fontSize: tokens.text.meta.size, fontWeight: 600, color: tokens.textSecondary }}>
+      <h3 style={{ margin: 0, fontSize: tokens.text.meta.size, fontWeight: 600, color: tokens.textSecondary, letterSpacing: 0.3 }}>
         {label}
-      </span>
-      <span
-        style={{
-          minWidth: 20,
-          padding: '0 7px',
-          borderRadius: tokens.radiusChip,
-          background: tokens.bgInput,
-          color: tokens.textTertiary,
-          fontSize: tokens.text.badge.size,
-          lineHeight: '18px',
-          textAlign: 'center',
-        }}
-      >
-        {count}
-      </span>
-      <span style={{ flex: '1 1 120px', height: 1, background: tokens.borderSecondary }} />
+      </h3>
+      <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>{count}</span>
+      <span style={{ flex: 1, height: 1, background: tokens.borderSecondary, minWidth: 80 }} />
       <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>{tip}</span>
     </div>
   );
@@ -525,19 +551,23 @@ function GroupHeader({
 
 function VoiceGroups({
   items,
-  renamingId,
-  onRenameOpen,
   library,
   engine,
   projectId,
   boundProfileId,
   onPickProject,
   onBoundChanged,
+  onDetail,
 }: {
   items: VoiceProfileView[];
-  renamingId: string | null;
-  onRenameOpen: (id: string | null) => void;
-} & Omit<BodyProps, 'onExtract'>): ReactElement {
+  library: VoiceLibrary;
+  engine: string;
+  projectId: string | null;
+  boundProfileId: string | null;
+  onPickProject: (profileId: string) => void;
+  onBoundChanged: () => void;
+  onDetail: (profileId: string) => void;
+}): ReactElement {
   const groups: { key: VoiceGroupKey; items: VoiceProfileView[] }[] = [
     { key: 'local', items: [] },
     { key: 'clone', items: [] },
@@ -547,7 +577,7 @@ function VoiceGroups({
     groups.find((g) => g.key === voiceGroup(profile))?.items.push(profile);
   }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
       {groups
         .filter((g) => g.items.length > 0)
         .map((group) => (
@@ -560,7 +590,7 @@ function VoiceGroups({
             <div
               style={{
                 background: tokens.bgContainer,
-                border: `1px solid ${tokens.border}`,
+                border: `1px solid ${tokens.borderSecondary}`,
                 borderRadius: tokens.radiusCard,
                 overflow: 'hidden',
               }}
@@ -581,8 +611,6 @@ function VoiceGroups({
                     busy={library.busy}
                     error={library.cardErrors[profile.id] ?? ''}
                     bound={projectId !== null && boundProfileId === profile.id}
-                    renaming={renamingId === profile.id}
-                    onOpenRename={onRenameOpen}
                     onPreview={(item) => {
                       void library.preview(item);
                     }}
@@ -593,11 +621,8 @@ function VoiceGroups({
                     onPickProject={(item) => {
                       onPickProject(item.id);
                     }}
-                    onRename={(item, name) => {
-                      void library.rename(item.id, name);
-                    }}
-                    onArchive={(id) => {
-                      void library.archive(id);
+                    onDetail={(item) => {
+                      onDetail(item.id);
                     }}
                   />
                 </div>
@@ -608,5 +633,3 @@ function VoiceGroups({
     </div>
   );
 }
-
-type BodyProps = Parameters<typeof Body>[0];

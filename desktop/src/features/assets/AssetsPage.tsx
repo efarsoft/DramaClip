@@ -1,14 +1,14 @@
-/** 资源库：可复用的内容资产（音色 / BGM），与引擎中心分工。
+/** 资源库：可复用的内容资产（声音 / BGM），与引擎中心分工。
  *
- * 引擎中心只回答“用哪个引擎、模型装没装”；资源库回答“有哪些嗓子、哪些曲子”。
- * 项目内选音色/选 BGM 仍读同一份服务端数据，这里不建第二份资产真相。
+ *  引擎中心只回答“用哪个引擎、模型装没装”；资源库回答“有哪些嗓子、哪些曲子”。
+ *  页内用顶部下划线 Tabs 在声音库 / BGM 曲库间切换，并与 `/assets/:tab` 路由同步。
+ *  项目内选音色/选 BGM 仍读同一份服务端数据，这里不建第二份资产真相。
  */
 import { AudioOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { useEffect, useState, type ReactElement } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { PageHeader, PageShell } from '../../components/layout/PageKit';
 import { settingsApi } from '../../services/client';
-import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
 import { useVoiceLibrary } from '../voices/useVoiceLibrary';
 import { VoiceLibrarySection } from '../voices/VoiceLibrarySection';
@@ -17,7 +17,7 @@ import { BgmLibrary } from './BgmLibrary';
 type AssetTabKey = 'voices' | 'bgm';
 
 const TABS: readonly { key: AssetTabKey; label: string; icon: typeof AudioOutlined }[] = [
-  { key: 'voices', label: '音色库', icon: AudioOutlined },
+  { key: 'voices', label: '声音库', icon: AudioOutlined },
   { key: 'bgm', label: 'BGM 曲库', icon: PlayCircleOutlined },
 ];
 
@@ -29,19 +29,15 @@ export function AssetsPage(): ReactElement {
     <PageShell>
       <PageHeader
         title="资源库"
-        desc="音色与配乐是可复用内容资产；引擎、模型和运行环境请去引擎中心管理"
+        desc="声音与配乐是可复用的内容资产；引擎、模型与运行环境请在「引擎」中管理。"
       />
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '216px minmax(0,1fr)',
-          gap: tokens.spaceLg,
-          alignItems: 'start',
+      <AssetTabs
+        tab={tab}
+        onPick={(key) => {
+          void navigate(`/assets/${key}`);
         }}
-      >
-        <AssetTabNav tab={tab} onPick={(key) => { void navigate(`/assets/${key}`); }} />
-        {tab === 'voices' ? <VoicesTab /> : <BgmLibrary />}
-      </div>
+      />
+      {tab === 'voices' ? <VoicesTab /> : <BgmLibrary />}
     </PageShell>
   );
 }
@@ -50,27 +46,25 @@ function VoicesTab(): ReactElement {
   const library = useVoiceLibrary();
   const [engine, setEngine] = useState('audiocpp');
   useEffect(() => {
-    void settingsApi.get().then((values) => {
-      setEngine(values['tts.engine'] ?? 'audiocpp');
-    }).catch(() => undefined);
+    void settingsApi
+      .get()
+      .then((values) => {
+        setEngine(values['tts.engine'] ?? 'audiocpp');
+      })
+      .catch(() => undefined);
   }, []);
   return <VoiceLibrarySection library={library} engine={engine} />;
 }
 
-function AssetTabNav({
-  tab,
-  onPick,
-}: {
-  tab: AssetTabKey;
-  onPick: (key: AssetTabKey) => void;
-}): ReactElement {
+/** 顶部下划线 Tabs：对照资源库原型，替代旧的左侧二级卡片导航。 */
+function AssetTabs({ tab, onPick }: { tab: AssetTabKey; onPick: (key: AssetTabKey) => void }): ReactElement {
   return (
-    <nav
+    <div
       style={{
-        background: tokens.bgContainer,
-        border: `1px solid ${tokens.borderSecondary}`,
-        borderRadius: tokens.radiusCard,
-        padding: tokens.spaceSm,
+        display: 'flex',
+        gap: 4,
+        marginBottom: tokens.spaceMd,
+        borderBottom: `1px solid ${tokens.borderSecondary}`,
       }}
     >
       {TABS.map((item) => {
@@ -80,35 +74,31 @@ function AssetTabNav({
           <button
             key={item.key}
             type="button"
-            onClick={() => { onPick(item.key); }}
+            aria-pressed={active}
+            onClick={() => {
+              onPick(item.key);
+            }}
             style={{
-              ...mixins.listRow({ active }),
-              width: '100%',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '10px 16px',
+              marginBottom: -1,
               border: 'none',
-              borderRadius: tokens.radiusControl,
-              color: active ? tokens.colorPrimary : tokens.textSecondary,
+              borderBottom: `2px solid ${active ? tokens.colorPrimary : 'transparent'}`,
+              background: 'transparent',
+              color: active ? tokens.colorPrimary : tokens.textTertiary,
               fontSize: tokens.text.body.size,
-              lineHeight: tokens.text.body.leading,
-              fontWeight: active ? tokens.text.body.weightActive : tokens.text.body.weight,
+              fontWeight: 600,
               cursor: 'pointer',
             }}
           >
-            <Icon style={{ fontSize: tokens.glyph.iconMd }} />
+            <Icon style={{ fontSize: tokens.text.cardTitle.size }} />
             {item.label}
           </button>
         );
       })}
-      <div
-        style={{
-          padding: `${tokens.spaceSm} ${tokens.spaceMd}`,
-          fontSize: tokens.text.badge.size,
-          lineHeight: tokens.text.badge.leading,
-          color: tokens.textTertiary,
-        }}
-      >
-        项目内直接选用，不重复导入
-      </div>
-    </nav>
+    </div>
   );
 }
 

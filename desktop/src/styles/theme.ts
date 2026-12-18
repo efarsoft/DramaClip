@@ -104,7 +104,11 @@ export const tokens = {
     // weightActive 给 §3.2 的「当前查看」通道：名称用主色并 600，与 badge 的选中档同源。
     body: { size: '14px', leading: '22px', weight: 400, weightLatin: 400, weightActive: 600 },
     meta: { size: '13px', leading: '18px', weight: 400, weightLatin: 400 },
+    // 高密度列表的双行来源、筛选 chips 等紧凑控件文字（原型 12px）。
+    control: { size: '12px', leading: '17px', weight: 400, weightLatin: 400, weightActive: 600 },
     badge: { size: '11px', leading: '14px', weight: 400, weightLatin: 400, weightActive: 600 },
+    // 详情抽屉 QC 网格里的读数（15px/600），介于卡片标题与正文之间。
+    metric: { size: '15px', leading: '20px', weight: 600, weightLatin: 600 },
   },
 
   // ---- 图形尺寸（§1.3：图标与内容尺寸不占字号命名空间） ----
