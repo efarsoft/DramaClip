@@ -1,11 +1,20 @@
-/** 一张音色卡：试听块 + 名字 + 来源行 + 徽章 + 动作。
+/** 声音库的一行：圆形试听钮 + 名称/来源副标题 + 状态徽章 + 主动作与整理操作。
+ *
+ *  资源库按原型用「分组容器 + 列表行」，而不是卡片网格：同一屏能扫过更多嗓子，
+ *  技术标识（模型包、引擎家族、许可长串）不占主行，收进末尾的来源信息提示。
  *
  *  主操作随剧集上下文变化：
- *  - 已打开剧：可用卡可「设为旁白」，当前绑定卡显示「当前旁白」；
+ *  - 已打开剧：可用行可「设为旁白」，当前绑定行显示绿色禁用的「当前旁白」；
  *  - 未打开剧：按钮是「选用到剧集」，点击先选剧再绑定（而不是整排禁用 + 重复提示）。
- *  单卡试听/合成错误只通过 `error` 显示在本卡内，不由父级广播。
+ *  单行试听/合成错误只通过 `error` 显示在本行内，不由父级广播。
  */
-import { CheckOutlined, DeleteOutlined, EditOutlined, InfoCircleOutlined, SoundOutlined } from '@ant-design/icons';
+import {
+  CheckOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  InfoCircleOutlined,
+  SoundOutlined,
+} from '@ant-design/icons';
 import { Button, Popconfirm, Tooltip } from 'antd';
 import type { ReactElement } from 'react';
 import type { VoiceProfileView } from '@dramaclip/protocol';
@@ -14,7 +23,7 @@ import { tokens } from '../../styles/theme';
 import { badgeOf, metaLine, setVoiceBlocked } from './voiceLibrary';
 import { RenameModal } from './RenameModal';
 
-const NOTE = { fontSize: tokens.text.badge.size, color: tokens.textTertiary } as const;
+const SUB = { fontSize: tokens.text.badge.size, color: tokens.textTertiary } as const;
 
 export function VoiceCard({
   profile,
@@ -36,7 +45,7 @@ export function VoiceCard({
   projectId: string | null;
   /** 全局动作忙锁（任一动作进行中时禁用主按钮，避免并发建卡/绑定）。 */
   busy: string;
-  /** 仅属于这张卡的错误（试听/合成）；空串=无。 */
+  /** 仅属于这一行的错误（试听/合成）；空串=无。 */
   error: string;
   /** 是否为当前剧集显式绑定的旁白。 */
   bound: boolean;
@@ -49,58 +58,50 @@ export function VoiceCard({
   onOpenRename: (profileId: string | null) => void;
 }): ReactElement {
   const badge = badgeOf(profile);
-  // 缺剧集不算卡的问题：无剧时改走选剧流程，不在每张卡重复「先打开一部剧」。
+  // 缺剧集不算这张卡的问题：无剧时改走选剧流程，不在每行重复「先打开一部剧」。
   const blocked = projectId === null ? '' : setVoiceBlocked(profile, { engine, projectId });
+  // 质检/归档原因已经由状态徽章表达，副标题下只补徽章没说的「引擎会被切换」这类提示。
+  const hint = badge.label === '可用' ? blocked : '';
   const mine = busy === profile.id;
 
   return (
     <div
       data-testid={`voice-card-${profile.id}`}
       style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: tokens.spaceSm,
-        minWidth: 300,
-        flex: '1 1 300px',
-        padding: tokens.spaceMd,
-        background: bound ? tokens.accentSoft : tokens.bgElevated,
-        border: `1px solid ${bound ? tokens.colorPrimary : tokens.border}`,
-        borderRadius: tokens.radiusCard,
+        display: 'grid',
+        gridTemplateColumns: '38px minmax(0, 1fr) auto auto',
+        alignItems: 'center',
+        gap: tokens.spaceMd,
+        padding: '10px 16px',
+        background: bound ? tokens.accentSoft : 'transparent',
+        boxShadow: bound ? `inset 3px 0 0 ${tokens.colorPrimary}` : 'inset 3px 0 0 transparent',
       }}
     >
-      <Head
-        profile={profile}
-        busy={mine}
-        onPreview={onPreview}
-        onArchive={onArchive}
-        onOpenRename={onOpenRename}
+      <Button
+        shape="circle"
+        icon={<SoundOutlined />}
+        loading={mine}
+        aria-label={`试听 ${profile.name}`}
+        onClick={() => {
+          onPreview(profile);
+        }}
+        style={{
+          width: 38,
+          height: 38,
+          flex: 'none',
+          background: bound ? tokens.checkedSoft : tokens.bgInput,
+          border: `1px solid ${bound ? tokens.colorPrimary : tokens.borderSecondary}`,
+          color: bound ? tokens.colorPrimary : tokens.textSecondary,
+        }}
       />
-      <span style={NOTE}>{metaLine(profile)}</span>
-      {profile.origin_note !== '' && (
-        <Tooltip title={`来源与许可：${profile.origin_note}`}>
-          <span
-            data-testid={`voice-origin-${profile.id}`}
-            style={{
-              ...NOTE,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              cursor: 'help',
-            }}
-          >
-            <InfoCircleOutlined style={{ flex: 'none' }} />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{profile.origin_note}</span>
-          </span>
-        </Tooltip>
-      )}
-      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
-        <StatusChip tone={badge.tone} hint={badge.why}>
-          {badge.label}
-        </StatusChip>
-        <span style={{ flex: 1 }} />
+
+      <VoiceText profile={profile} bound={bound} hint={hint} error={error} />
+
+      <StatusChip tone={badge.tone} hint={badge.why}>
+        {badge.label}
+      </StatusChip>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 'none' }}>
         <MainAction
           profile={profile}
           projectId={projectId}
@@ -110,16 +111,36 @@ export function VoiceCard({
           onSetVoice={onSetVoice}
           onPickProject={onPickProject}
         />
-      </div>
-      {blocked !== '' && <span style={NOTE}>{blocked}</span>}
-      {error !== '' && (
-        <span
-          data-testid={`voice-error-${profile.id}`}
-          style={{ ...NOTE, color: tokens.colorError, wordBreak: 'break-word' }}
+        <IconButton
+          label="改名"
+          onClick={() => {
+            onOpenRename(profile.id);
+          }}
         >
-          {error}
-        </span>
-      )}
+          <EditOutlined />
+        </IconButton>
+        <ArchiveButton profile={profile} onArchive={onArchive} />
+        {profile.origin_note !== '' && (
+          <Tooltip title={`来源与许可：${profile.origin_note}`}>
+            <span
+              data-testid={`voice-origin-${profile.id}`}
+              data-origin={profile.origin_note}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 28,
+                height: 28,
+                color: tokens.textTertiary,
+                cursor: 'help',
+              }}
+            >
+              <InfoCircleOutlined />
+            </span>
+          </Tooltip>
+        )}
+      </div>
+
       <RenameModal
         open={renaming}
         name={profile.name}
@@ -132,6 +153,67 @@ export function VoiceCard({
         }}
       />
     </div>
+  );
+}
+
+function VoiceText({
+  profile,
+  bound,
+  hint,
+  error,
+}: {
+  profile: VoiceProfileView;
+  bound: boolean;
+  hint: string;
+  error: string;
+}): ReactElement {
+  return (
+    <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <span
+        style={{
+          fontSize: tokens.text.body.size,
+          fontWeight: bound ? 600 : 500,
+          color: tokens.textPrimary,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {profile.name}
+      </span>
+      <span style={SUB}>{metaLine(profile)}</span>
+      {hint !== '' && <span style={{ ...SUB, color: tokens.colorWarning }}>{hint}</span>}
+      {error !== '' && (
+        <span
+          data-testid={`voice-error-${profile.id}`}
+          style={{ ...SUB, color: tokens.colorError, wordBreak: 'break-word' }}
+        >
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function IconButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactElement;
+}): ReactElement {
+  return (
+    <Button
+      type="text"
+      size="small"
+      aria-label={label}
+      onClick={onClick}
+      style={{ color: tokens.textTertiary }}
+    >
+      {children}
+    </Button>
   );
 }
 
@@ -198,49 +280,6 @@ function MainAction({
   );
 }
 
-function Head({
-  profile,
-  busy,
-  onPreview,
-  onArchive,
-  onOpenRename,
-}: {
-  profile: VoiceProfileView;
-  busy: boolean;
-  onPreview: (profile: VoiceProfileView) => void;
-  onArchive: (profileId: string) => void;
-  onOpenRename: (profileId: string | null) => void;
-}): ReactElement {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
-      <Button
-        size="small"
-        shape="square"
-        icon={<SoundOutlined />}
-        loading={busy}
-        aria-label={`试听 ${profile.name}`}
-        onClick={() => {
-          onPreview(profile);
-        }}
-        style={{ width: 40, height: 40, background: tokens.accentSoft, border: 'none' }}
-      />
-      <span style={{ flex: 1, minWidth: 0, fontSize: tokens.text.body.size, color: tokens.textPrimary }}>
-        {profile.name}
-      </span>
-      <Button
-        type="text"
-        size="small"
-        icon={<EditOutlined />}
-        aria-label="改名"
-        onClick={() => {
-          onOpenRename(profile.id);
-        }}
-      />
-      <ArchiveButton profile={profile} onArchive={onArchive} />
-    </div>
-  );
-}
-
 function ArchiveButton({
   profile,
   onArchive,
@@ -262,7 +301,13 @@ function ArchiveButton({
         onArchive(profile.id);
       }}
     >
-      <Button type="text" size="small" icon={<DeleteOutlined />} aria-label="归档" />
+      <Button
+        type="text"
+        size="small"
+        icon={<DeleteOutlined />}
+        aria-label="归档"
+        style={{ color: tokens.textTertiary }}
+      />
     </Popconfirm>
   );
 }

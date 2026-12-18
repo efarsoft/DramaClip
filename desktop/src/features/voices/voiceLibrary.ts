@@ -71,6 +71,13 @@ export const VOICE_GROUP_LABELS: Record<VoiceGroupKey, string> = {
   cloud: '云端音色',
 };
 
+/** 组标题右侧那句解释：分组已经表达了来源，就不在每行重复同一串词。 */
+export const VOICE_GROUP_TIPS: Record<VoiceGroupKey, string> = {
+  local: '随本地配音模型提供，离线可用',
+  clone: '导入或从剧集提取的参考音，用同一把嗓子复刻',
+  cloud: '由在线服务提供，音色可能随供应商调整',
+};
+
 /**
  * 资源库分组：克隆（导入/本剧提取的参考音）优先；本地运行时自带的预设归「本地」；
  * 供应商在线音色归「云端」。旧 kokoro 预设可能被回填逻辑误标成 preset.cloud，
@@ -122,12 +129,29 @@ export function kindLabel(kind: string): string {
   return KIND_LABEL[kind] ?? kind;
 }
 
-/** 「内置 · 直用 · 本地 · 5.0s」；时长取不到就省掉它，不写 0.0s。 */
+/**
+ * 列表行的一句话副标题。分组标题已经说清「本地 / 克隆 / 云端」，这里不再把
+ * 形态和引擎大类重复堆一遍，只留这一条声音具体从哪来、样本多长：
+ * - 克隆：`本剧提取 · 6.8s` / `导入 · 12.4s`；
+ * - 本地预设：`模型自带音色 · 5.0s`；
+ * - 云端：`Edge 在线音色`（通常没有本地样本时长）。
+ * 时长取不到就省掉，不写 0.0s。
+ */
 export function metaLine(profile: VoiceProfileView): string {
   const seconds = durationOf(profile);
-  const parts = [sourceLabel(profile), kindLabel(profile.kind), engineLabel(profile.engine)];
-  if (seconds !== null) parts.push(`${seconds.toFixed(1)}s`);
-  return parts.join(' · ');
+  const withDuration = (base: string): string =>
+    seconds !== null ? `${base} · ${seconds.toFixed(1)}s` : base;
+
+  const group = voiceGroup(profile);
+  if (group === 'cloud') return withDuration(`${engineLabel(profile.engine)}在线音色`);
+  if (group === 'clone') return withDuration(sourceLabel(profile));
+  const base =
+    profile.kind === 'preset.local'
+      ? profile.source === 'builtin'
+        ? '模型自带音色'
+        : '本地预设'
+      : sourceLabel(profile);
+  return withDuration(base);
 }
 
 export function badgeOf(profile: VoiceProfileView): VoiceBadge {

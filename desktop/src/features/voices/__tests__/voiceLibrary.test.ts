@@ -69,18 +69,29 @@ describe('badgeOf · 四档状态', () => {
   });
 });
 
-describe('metaLine · 来源行', () => {
-  it('来源·形态·引擎·时长四件事，时长一位小数', () => {
-    expect(metaLine(card())).toBe('本剧提取 · 克隆 · 本地配音 · 12.4s');
+describe('metaLine · 列表副标题', () => {
+  it('克隆行只留来源与时长（分组已表达「克隆/本地」，不重复堆引擎大类）', () => {
+    expect(metaLine(card())).toBe('本剧提取 · 12.4s');
   });
 
   it('拿不到时长就省掉这一段，不写 0.0s', () => {
-    expect(metaLine(card({ qc: {} }))).toBe('本剧提取 · 克隆 · 本地配音');
+    expect(metaLine(card({ qc: {} }))).toBe('本剧提取');
   });
 
-  it('内置直用卡：来源与形态一起说清「这是模型自带的声音」', () => {
+  it('内置本地预设：说清是模型自带音色并带时长', () => {
     const builtin = card({ source: 'builtin', kind: 'preset.local', engine: 'audiocpp' });
-    expect(metaLine(builtin)).toBe('内置 · 直用 · 本地配音 · 12.4s');
+    expect(metaLine(builtin)).toBe('模型自带音色 · 12.4s');
+  });
+
+  it('云端预设：标成在线音色而不是本地时长', () => {
+    const cloud = card({
+      source: 'cloud_seed',
+      kind: 'preset.cloud',
+      engine: 'edge',
+      qc: {},
+      volatile: true,
+    });
+    expect(metaLine(cloud)).toBe('Edge在线音色');
   });
 
   it('云端预设的形态自己就带着代价：直用·云端', () => {

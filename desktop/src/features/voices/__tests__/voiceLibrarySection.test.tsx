@@ -133,14 +133,14 @@ describe('VoiceLibrarySection · 三种形态', () => {
     expect(screen.getByText('读取中…')).toBeTruthy();
   });
 
-  it('卡上写清来源·形态·引擎·时长与徽章', () => {
+  it('行内写清来源与时长，并显示状态徽章', () => {
     show({ lib: library({ items: [card()] }) });
-    expect(screen.getByText('本剧提取 · 克隆 · 本地配音 · 12.4s')).toBeTruthy();
+    expect(screen.getByText('本剧提取 · 12.4s')).toBeTruthy();
     expect(screen.getByText('可用')).toBeTruthy();
     expect(screen.getByTestId('voice-card-vp_1')).toBeTruthy();
   });
 
-  it('内置卡把来路与许可印在卡上：换机器不会变声的凭据', () => {
+  it('内置行副标题说清模型自带；许可长串收进末尾来源信息', () => {
     show({
       engine: 'audiocpp',
       lib: library({
@@ -155,8 +155,9 @@ describe('VoiceLibrarySection · 三种形态', () => {
         ],
       }),
     });
-    expect(screen.getByText('内置 · 直用 · 本地配音 · 12.4s')).toBeTruthy();
-    expect(screen.getByTestId('voice-origin-vp_1').textContent).toContain('Apache-2.0');
+    expect(screen.getByText('模型自带音色 · 12.4s')).toBeTruthy();
+    const info = screen.getByTestId('voice-origin-vp_1');
+    expect(info.getAttribute('data-origin') ?? '').toContain('Apache-2.0');
   });
 
   it('引擎对不上时把原因常驻在卡上，而不是只做悬停提示', () => {

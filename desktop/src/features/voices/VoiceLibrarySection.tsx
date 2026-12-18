@@ -21,7 +21,7 @@ import { useUiStore } from '../../stores/ui';
 import { tokens } from '../../styles/theme';
 import { VoiceCard } from './VoiceCard';
 import type { VoiceLibrary } from './useVoiceLibrary';
-import { VOICE_GROUP_LABELS, voiceGroup, type VoiceGroupKey } from './voiceLibrary';
+import { VOICE_GROUP_LABELS, VOICE_GROUP_TIPS, voiceGroup, type VoiceGroupKey } from './voiceLibrary';
 
 type ProjectOption = Awaited<ReturnType<typeof projectApi.list>>[number];
 type FilterKey = 'all' | VoiceGroupKey;
@@ -297,7 +297,7 @@ function Toolbar({
         size="small"
         allowClear
         prefix={<SearchOutlined style={{ color: tokens.textTertiary }} />}
-        placeholder="搜索音色名 / 来源"
+        placeholder="搜索音色…"
         value={query}
         onChange={(e) => {
           onQuery(e.target.value);
@@ -481,6 +481,48 @@ function EmptyState({
   );
 }
 
+function GroupHeader({
+  label,
+  count,
+  tip,
+}: {
+  label: string;
+  count: number;
+  tip: string;
+}): ReactElement {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: tokens.spaceSm,
+        flexWrap: 'wrap',
+        marginBottom: tokens.spaceSm,
+      }}
+    >
+      <span style={{ fontSize: tokens.text.meta.size, fontWeight: 600, color: tokens.textSecondary }}>
+        {label}
+      </span>
+      <span
+        style={{
+          minWidth: 20,
+          padding: '0 7px',
+          borderRadius: tokens.radiusChip,
+          background: tokens.bgInput,
+          color: tokens.textTertiary,
+          fontSize: tokens.text.badge.size,
+          lineHeight: '18px',
+          textAlign: 'center',
+        }}
+      >
+        {count}
+      </span>
+      <span style={{ flex: '1 1 120px', height: 1, background: tokens.borderSecondary }} />
+      <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>{tip}</span>
+    </div>
+  );
+}
+
 function VoiceGroups({
   items,
   renamingId,
@@ -510,51 +552,55 @@ function VoiceGroups({
         .filter((g) => g.items.length > 0)
         .map((group) => (
           <div key={group.key}>
+            <GroupHeader
+              label={VOICE_GROUP_LABELS[group.key]}
+              count={group.items.length}
+              tip={VOICE_GROUP_TIPS[group.key]}
+            />
             <div
               style={{
-                display: 'flex',
-                alignItems: 'baseline',
-                gap: tokens.spaceSm,
-                marginBottom: tokens.spaceSm,
+                background: tokens.bgContainer,
+                border: `1px solid ${tokens.border}`,
+                borderRadius: tokens.radiusCard,
+                overflow: 'hidden',
               }}
             >
-              <span style={{ fontSize: tokens.text.meta.size, fontWeight: 600, color: tokens.textSecondary }}>
-                {VOICE_GROUP_LABELS[group.key]}
-              </span>
-              <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>
-                {group.items.length}
-              </span>
-              <span style={{ flex: 1, height: 1, background: tokens.borderSecondary }} />
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spaceMd }}>
-              {group.items.map((profile) => (
-                <VoiceCard
+              {group.items.map((profile, index) => (
+                <div
                   key={profile.id}
-                  profile={profile}
-                  engine={engine}
-                  projectId={projectId}
-                  busy={library.busy}
-                  error={library.cardErrors[profile.id] ?? ''}
-                  bound={projectId !== null && boundProfileId === profile.id}
-                  renaming={renamingId === profile.id}
-                  onOpenRename={onRenameOpen}
-                  onPreview={(item) => {
-                    void library.preview(item);
-                  }}
-                  onSetVoice={(item) => {
-                    if (projectId === null) return;
-                    void library.bind(projectId, item.id).then(onBoundChanged);
-                  }}
-                  onPickProject={(item) => {
-                    onPickProject(item.id);
-                  }}
-                  onRename={(item, name) => {
-                    void library.rename(item.id, name);
-                  }}
-                  onArchive={(id) => {
-                    void library.archive(id);
-                  }}
-                />
+                  style={
+                    index < group.items.length - 1
+                      ? { borderBottom: `1px solid ${tokens.borderSecondary}` }
+                      : undefined
+                  }
+                >
+                  <VoiceCard
+                    profile={profile}
+                    engine={engine}
+                    projectId={projectId}
+                    busy={library.busy}
+                    error={library.cardErrors[profile.id] ?? ''}
+                    bound={projectId !== null && boundProfileId === profile.id}
+                    renaming={renamingId === profile.id}
+                    onOpenRename={onRenameOpen}
+                    onPreview={(item) => {
+                      void library.preview(item);
+                    }}
+                    onSetVoice={(item) => {
+                      if (projectId === null) return;
+                      void library.bind(projectId, item.id).then(onBoundChanged);
+                    }}
+                    onPickProject={(item) => {
+                      onPickProject(item.id);
+                    }}
+                    onRename={(item, name) => {
+                      void library.rename(item.id, name);
+                    }}
+                    onArchive={(id) => {
+                      void library.archive(id);
+                    }}
+                  />
+                </div>
               ))}
             </div>
           </div>
