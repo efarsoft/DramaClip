@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DramaClip · 项目工作区</title>
+<style>
+  :root{
+    --page:#0d1018;
+    --bg:#141925;
+    --bg-2:#181f2e;
+    --panel:#171e2c;
+    --panel-2:#20293b;
+    --panel-3:#283349;
+    --line:rgba(226,232,255,.08);
+    --line-strong:rgba(226,232,255,.14);
+    --ink:#f2f5ff;
+    --ink-2:#b9c2d8;
+    --ink-3:#7f8aa5;
+    --accent:#8b83ff;
+    --accent-2:#55d6c2;
+    --accent-soft:rgba(139,131,255,.15);
+    --warn:#e8b14a;
+    --warn-soft:rgba(232,177,74,.13);
+    --ok:#48d497;
+    --danger:#ff7b88;
+    --r-lg:14px;
+    --r-md:10px;
+    --r-sm:7px;
+    --shadow:0 18px 50px -24px rgba(0,0,0,.72), inset 0 1px 0 rgba(255,255,255,.04);
+    --font:"Microsoft YaHei UI","PingFang SC","Segoe UI",sans-serif;
+    --mono:"Cascadia Code","SFMono-Regular",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--page);color:var(--ink);font-family:var(--font);font-size:13px;overflow:hidden}
+  button,input,select{font:inherit}
+  button{color:inherit;border:1px solid var(--line-strong);background:var(--panel-2);border-radius:var(--r-sm);padding:7px 11px;cursor:pointer;white-space:nowrap}
+  button:hover{border-color:rgba(139,131,255,.55);background:var(--panel-3)}
+  button.primary{background:linear-gradient(135deg,#8178ff,#685ce8);border-color:rgba(180,174,255,.35);color:white;box-shadow:0 10px 26px -14px rgba(129,120,255,.9)}
+  button.ghost{background:transparent}
+  button.danger{color:#ffd2d7;border-color:rgba(255,123,136,.3);background:rgba(255,123,136,.1)}
+  button:disabled{opacity:.42;cursor:not-allowed}
+  .app{display:grid;grid-template-columns:64px 1fr;grid-template-rows:56px 54px minmax(0,1fr);height:100vh}
+  .rail{grid-row:1/4;background:#0a0d14;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:8px}
+  .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(145deg,#8b83ff,#4fd6c2);display:grid;place-items:center;font-weight:900;color:#0b0e16;margin-bottom:10px}
+  .nav{width:44px;height:44px;border-radius:11px;display:grid;place-items:center;color:var(--ink-3);font-size:11px;line-height:1.1;text-align:center}
+  .nav.active{color:var(--ink);background:var(--accent-soft);box-shadow:inset 0 0 0 1px rgba(139,131,255,.28)}
+  .nav span{display:block}
+  .rail .spacer{flex:1}
+  .topbar{grid-column:2;grid-row:1;display:flex;align-items:center;gap:14px;padding:0 18px;border-bottom:1px solid var(--line);background:rgba(13,16,24,.92)}
+  .back{color:var(--ink-2);font-size:12px}
+  .crumb{display:flex;align-items:baseline;gap:10px;min-width:0}
+  .crumb h1{font-size:17px;line-height:1;margin:0;font-weight:700;letter-spacing:.01em}
+  .crumb .sub{color:var(--ink-3);font-size:12px}
+  .top-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .status-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px rgba(72,212,151,.1)}
+  .service{color:var(--ink-3);font-size:11px;display:flex;gap:7px;align-items:center}
+  .stagebar{grid-column:2;grid-row:2;height:54px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px 18px 0;background:var(--page)}
+  .stage{border:1px solid var(--line);border-bottom:0;border-radius:12px 12px 0 0;background:#111622;color:var(--ink-3);display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;position:relative}
+  .stage .num{width:19px;height:19px;border-radius:50%;display:grid;place-items:center;font-size:11px;background:var(--panel-3);color:var(--ink-2)}
+  .stage.done{color:var(--ink-2)}
+  .stage.done .num{background:rgba(72,212,151,.16);color:var(--ok)}
+  .stage.active{color:var(--ink);background:linear-gradient(180deg,var(--bg-2),var(--panel));border-color:var(--line-strong)}
+  .stage.active:after{content:"";position:absolute;left:18px;right:18px;bottom:-1px;height:2px;background:var(--accent);border-radius:2px}
+  .main{grid-column:2;grid-row:3;min-height:0;background:var(--page);padding:14px 18px 16px;overflow:hidden}
+  .page{display:none;height:100%;min-height:0}
+  .page.active{display:grid}
+  .card{background:linear-gradient(180deg,rgba(255,255,255,.025),rgba(255,255,255,0)),var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow)}
+  .card-h{display:flex;align-items:center;gap:10px;padding:13px 15px;border-bottom:1px solid var(--line)}
+  .card-h h2{font-size:13px;margin:0;font-weight:700}
+  .card-h .hint{color:var(--ink-3);font-size:11px}
+  .card-h .right{margin-left:auto;display:flex;gap:7px;align-items:center}
+  .card-b{padding:14px 15px}
+  .tag{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:var(--panel-2);color:var(--ink-2);border-radius:6px;padding:3px 7px;font-size:11px;white-space:nowrap}
+  .tag.ok{color:#9af0c9;border-color:rgba(72,212,151,.24);background:rgba(72,212,151,.1)}
+  .tag.warn{color:#ffd98a;border-color:rgba(232,177,74,.28);background:var(--warn-soft)}
+  .tag.accent{color:#d4d1ff;border-color:rgba(139,131,255,.3);background:var(--accent-soft)}
+  .muted{color:var(--ink-3)}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .progress{height:6px;border-radius:99px;background:var(--panel-3);overflow:hidden}
+  .progress i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));border-radius:inherit}
+
+  /* Overview */
+  #page-overview.active{display:flex;flex-direction:column;gap:13px;overflow:auto}
+  .hero{display:grid;grid-template-columns:1.55fr 1fr;gap:13px}
+  .hero-main{padding:18px 19px;position:relative;overflow:hidden}
+  .hero-main:before{content:"";position:absolute;right:-80px;top:-110px;width:330px;height:330px;border-radius:50%;background:radial-gradient(circle,rgba(139,131,255,.22),transparent 68%)}
+  .hero h2{margin:0 0 8px;font-size:22px;letter-spacing:.01em}
+  .hero p{margin:0;color:var(--ink-2);line-height:1.7;max-width:760px}
+  .hero-actions{margin-top:16px;display:flex;gap:9px;align-items:center}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:13px}
+  .kpi{padding:14px 15px}
+  .kpi .label{color:var(--ink-3);font-size:11px;margin-bottom:8px}
+  .kpi .value{font-size:22px;font-weight:750;letter-spacing:-.02em}
+  .kpi .value small{font-size:12px;color:var(--ink-3);font-weight:500;margin-left:3px}
+  .overview-grid{display:grid;grid-template-columns:1.45fr 1fr;gap:13px;min-height:0}
+  .story-row{display:grid;grid-template-columns:82px 1fr;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .story-row:last-child{border-bottom:0}
+  .story-row .k{color:var(--ink-3);padding-top:2px}
+  .story-row .v{color:var(--ink-2);line-height:1.65}
+  .next-item{display:flex;gap:11px;padding:11px 0;border-bottom:1px solid var(--line)}
+  .next-item:last-child{border:0}
+  .step-dot{width:24px;height:24px;border-radius:8px;background:var(--panel-3);display:grid;place-items:center;color:var(--ink-2);flex:none;font-size:11px}
+  .next-item strong{display:block;margin-bottom:3px}
+  .next-item p{margin:0;color:var(--ink-3);line-height:1.55}
+
+  /* Analysis workspace */
+  #page-analysis{grid-template-rows:auto 1fr;gap:11px}
+  .workbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .segmented{display:inline-flex;padding:3px;background:var(--panel);border:1px solid var(--line);border-radius:9px;gap:2px}
+  .segmented button{border:0;background:transparent;padding:6px 10px;color:var(--ink-3)}
+  .segmented button.on{background:var(--panel-3);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+  .workspace{display:grid;grid-template-columns:272px minmax(420px,1fr) 322px;gap:11px;min-height:0}
+  .episode-list,.inspector,.center-col{min-height:0;display:flex;flex-direction:column}
+  .list-scroll,.inspector-scroll,.center-scroll{overflow:auto;min-height:0}
+  .ep{display:grid;grid-template-columns:18px 42px 1fr auto;gap:9px;align-items:center;padding:9px 11px;border-bottom:1px solid var(--line);cursor:pointer}
+  .ep:hover,.ep.active{background:rgba(139,131,255,.09)}
+  .ep.active{box-shadow:inset 3px 0 0 var(--accent)}
+  .thumb{width:42px;height:54px;border-radius:7px;background:linear-gradient(155deg,#3a435d,#111725);position:relative;overflow:hidden}
+  .thumb:after{content:"";position:absolute;inset:auto -8px -16px -8px;height:34px;background:linear-gradient(90deg,transparent,rgba(255,92,122,.55),transparent);transform:rotate(-12deg)}
+  .ep .title{font-weight:650;margin-bottom:4px}.ep .meta{display:flex;gap:6px;flex-wrap:wrap;color:var(--ink-3);font-size:11px}
+  .score{font-family:var(--mono);color:var(--warn);font-size:11px}
+  .video{aspect-ratio:16/9;background:#05070b;border-radius:var(--r-md);position:relative;overflow:hidden;border:1px solid var(--line)}
+  .scene{position:absolute;inset:0;background:
+    radial-gradient(circle at 72% 38%,rgba(255,70,105,.34),transparent 18%),
+    linear-gradient(105deg,#111827 0%,#1b2638 42%,#090b10 100%)}
+  .neon{position:absolute;right:18%;top:18%;width:74px;height:118px;border:2px solid rgba(255,91,126,.8);box-shadow:0 0 24px rgba(255,70,105,.55);border-radius:4px;display:grid;place-items:center;color:#ff8aa0;font-weight:800;writing-mode:vertical-rl;letter-spacing:.18em}
+  .pole{position:absolute;right:13%;bottom:0;width:13px;height:72%;background:repeating-linear-gradient(0deg,#e8edf8 0 10px,#e45570 10px 20px,#7bd8ff 20px 30px)}
+  .play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:54px;height:54px;border-radius:50%;background:rgba(8,10,16,.62);border:1px solid rgba(255,255,255,.25);display:grid;place-items:center;font-size:18px}
+  .vbottom{position:absolute;left:0;right:0;bottom:0;padding:10px 13px;background:linear-gradient(transparent,rgba(0,0,0,.78));display:flex;align-items:center;gap:10px;color:#d8deef;font-size:11px}
+  .timeline{height:4px;flex:1;background:rgba(255,255,255,.22);border-radius:99px}.timeline i{display:block;width:18%;height:100%;background:var(--accent-2);border-radius:inherit}
+  .transcript{margin-top:11px;display:flex;flex-direction:column;gap:2px}
+  .line{display:grid;grid-template-columns:86px 54px 1fr;gap:9px;padding:8px 9px;border-radius:8px;line-height:1.55}
+  .line:hover{background:var(--panel-2)}
+  .line .time{color:var(--ink-3);font-family:var(--mono);font-size:11px;padding-top:2px}
+  .speaker{color:#b9d7ff;font-size:11px;border:1px solid rgba(123,168,255,.22);background:rgba(123,168,255,.1);border-radius:6px;height:22px;display:grid;place-items:center}
+  .line p{margin:0;color:var(--ink-2)}
+  .hl{display:grid;grid-template-columns:1fr auto;gap:8px;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
+  .hl:last-child{border:0}.hl:hover .t{color:var(--ink)}
+  .hl .t{color:var(--ink-2);font-family:var(--mono);font-size:11px}.hl .s{color:var(--warn);font-family:var(--mono)}
+  .action-box{margin-top:11px;padding:11px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--bg-2)}
+  .action-box p{margin:6px 0 10px;color:var(--ink-3);line-height:1.55}
+  .bottombar{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid var(--line);background:rgba(20,25,37,.96)}
+  .bottombar .center{margin:auto;text-align:center;color:var(--ink-3)}
+  .bottombar .center strong{color:var(--ink-2)}
+
+  /* Planning */
+  #page-plan{grid-template-columns:318px minmax(480px,1fr) 300px}
+  #page-plan,#page-review{grid-template-rows:minmax(0,1fr);gap:11px;min-height:0}
+  .settings,.queue{min-height:0;display:flex;flex-direction:column}
+  .settings-scroll,.queue-scroll{overflow:auto;padding:12px;display:flex;flex-direction:column;gap:11px}
+  .field{display:flex;flex-direction:column;gap:7px}
+  .field label{color:var(--ink-3);font-size:11px}
+  select,input[type=number]{width:100%;background:var(--panel-2);border:1px solid var(--line-strong);color:var(--ink);border-radius:var(--r-sm);padding:8px 9px;outline:none}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .check{display:flex;gap:8px;align-items:flex-start;color:var(--ink-2);line-height:1.5;cursor:pointer}
+  .check input{accent-color:var(--accent);margin-top:2px}
+  .explain{color:var(--ink-3);font-size:11px;line-height:1.55}
+  .mode-scroll{flex:1;min-height:0;overflow:auto;padding:13px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-content:start}
+  .mode{text-align:left;padding:13px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,255,255,.025),transparent),var(--panel);border-radius:12px;min-height:112px;cursor:pointer;position:relative}
+  .mode:hover{border-color:rgba(139,131,255,.45);transform:translateY(-1px)}
+  .mode.on{border-color:rgba(139,131,255,.72);background:linear-gradient(180deg,rgba(139,131,255,.16),rgba(139,131,255,.045)),var(--panel);box-shadow:inset 0 0 0 1px rgba(139,131,255,.22)}
+  .mode h3{margin:0 0 7px;font-size:13px;display:flex;align-items:center;gap:7px}
+  .mode p{margin:0;color:var(--ink-3);line-height:1.55;font-size:11px}
+  .mode .badges{position:absolute;right:10px;top:10px;display:flex;gap:4px}
+  .mode .tick{width:18px;height:18px;border-radius:6px;border:1px solid var(--line-strong);display:grid;place-items:center;color:transparent;font-size:11px}
+  .mode.on .tick{background:var(--accent);border-color:var(--accent);color:white}
+  .genbar{display:flex;align-items:center;gap:12px;padding:11px 14px;border-top:1px solid var(--line);background:rgba(20,25,37,.97)}
+  .genbar .summary{color:var(--ink-3)}.genbar .summary strong{color:var(--ink)}
+  .queue-item{padding:10px;border:1px solid var(--line);border-radius:var(--r-md);margin-bottom:8px;background:var(--bg-2)}
+  .queue-item .top{display:flex;justify-content:space-between;gap:8px;margin-bottom:7px}.queue-item .name{font-weight:650}.queue-item .msg{color:var(--ink-3);font-size:11px;line-height:1.5}
+  .voice-warning{border:1px solid rgba(232,177,74,.28);background:var(--warn-soft);color:#f3d591;border-radius:var(--r-md);padding:9px 10px;line-height:1.55;font-size:11px}
+
+  /* Review */
+  #page-review{grid-template-columns:300px minmax(430px,1fr) 318px;gap:11px;min-height:0}
+  .plan-list .plan{padding:12px;border-bottom:1px solid var(--line);cursor:pointer}.plan.active{background:rgba(139,131,255,.1);box-shadow:inset 3px 0 0 var(--accent)}
+  .plan .top{display:flex;justify-content:space-between;gap:8px;margin-bottom:6px}.plan .title{font-weight:700}.plan .meta{color:var(--ink-3);font-size:11px;line-height:1.55}
+  .script-line{display:grid;grid-template-columns:72px 1fr;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .script-line .slot{color:var(--accent-2);font-size:11px;padding-top:2px}.script-line p{margin:0;line-height:1.75;color:var(--ink-2)}
+  .source-window{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);color:var(--ink-2);font-family:var(--mono);font-size:11px}
+  .check-row{display:flex;gap:8px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line);color:var(--ink-2);line-height:1.55}
+  .check-row:last-child{border:0}.check-dot{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:10px}
+  .ok-dot{background:rgba(72,212,151,.15);color:var(--ok)}.warn-dot{background:var(--warn-soft);color:var(--warn)}
+  .export-main{padding:15px}.export-main h3{margin:0 0 6px}.export-main p{color:var(--ink-3);line-height:1.6;margin:0 0 14px}
+  .big-export{width:100%;padding:12px;font-size:14px;margin-top:10px}
+  .toast{position:fixed;right:24px;bottom:22px;background:#20293b;border:1px solid var(--line-strong);box-shadow:var(--shadow);border-radius:10px;padding:11px 14px;color:var(--ink-2);opacity:0;transform:translateY(8px);transition:.18s;pointer-events:none}
+  .toast.show{opacity:1;transform:none}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="logo">D</div>
+    <div class="nav"><span>工作台</span></div>
+    <div class="nav active"><span>剧库</span></div>
+    <div class="nav"><span>成品</span></div>
+    <div class="nav"><span>工具</span></div>
+    <div class="spacer"></div>
+    <div class="nav"><span>资源库</span></div>
+    <div class="nav"><span>文案</span></div>
+    <div class="nav"><span>引擎</span></div>
+    <div class="nav"><span>设置</span></div>
+  </aside>
+
+  <header class="topbar">
+    <button class="back">← 项目</button>
+    <div class="crumb">
+      <h1>莞城那条街</h1>
+      <span class="sub">共 20 集 · 已分析 20/20</span>
+      <span class="tag ok">档案已齐</span>
+    </div>
+    <div class="top-actions">
+      <span class="service"><i class="status-dot"></i> Python 运行中 · FFmpeg 内置 · Quadro M4000</span>
+      <button>导出转写</button>
+      <button class="primary" data-jump="plan">继续出片</button>
+    </div>
+  </header>
+
+  <nav class="stagebar">
+    <div class="stage done" data-tab="overview"><span class="num">✓</span>概览</div>
+    <div class="stage active" data-tab="analysis"><span class="num">1</span>素材与分析</div>
+    <div class="stage" data-tab="plan"><span class="num">2</span>规划生成</div>
+    <div class="stage" data-tab="review"><span class="num">3</span>审查与导出</div>
+  </nav>
+
+  <main class="main">
+    <!-- OVERVIEW -->
+    <section class="page" id="page-overview">
+      <div class="hero">
+        <div class="card hero-main">
+          <h2>莞城那条街 · 逆袭爽剧</h2>
+          <p>已完成 20 集分析，人物、题材、高光与转写档案均已齐。当前已有 25 条规划方案，其中 18 条通过结构审查，可进入成片审查与导出。</p>
+          <div class="hero-actions">
+            <button class="primary" data-jump="analysis">校对第 16 集</button>
+            <button data-jump="plan">去选择出片模式</button>
+            <button class="ghost" data-toast="梗概生成任务已加入队列">重新生成一句话梗概</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h2>下一步</h2><span class="right tag accent">智能推荐</span></div>
+          <div class="card-b">
+            <div class="next-item"><div class="step-dot">1</div><div><strong>补齐最后 5 集精转</strong><p>当前为预筛放行 15/20；若要全剧选题，建议切到“全部精转”。</p></div></div>
+            <div class="next-item"><div class="step-dot">2</div><div><strong>审查 3 条高匹配方案</strong><p>剧情解说与交叉解说已生成，可直接检查文案和取材窗口。</p></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="kpis">
+        <div class="card kpi"><div class="label">分析覆盖</div><div class="value">20<small>/20 集</small></div><div class="progress" style="margin-top:10px"><i style="width:100%"></i></div></div>
+        <div class="card kpi"><div class="label">可用方案</div><div class="value">18<small>条 ready</small></div><div class="muted" style="margin-top:8px">7 条草稿或审查未过</div></div>
+        <div class="card kpi"><div class="label">成片导出</div><div class="value">4<small>条完成</small></div><div class="muted" style="margin-top:8px">最近导出：9 分钟前</div></div>
+        <div class="card kpi"><div class="label">素材重复风险</div><div class="value" style="color:var(--warn)">中</div><div class="muted" style="margin-top:8px">3 个高光窗被多条方案复用</div></div>
+      </div>
+
+      <div class="overview-grid">
+        <div class="card">
+          <div class="card-h"><h2>故事档案</h2><span class="hint">由已分析集自动沉淀，可在分析页修正</span></div>
+          <div class="card-b">
+            <div class="story-row"><div class="k">一句话</div><div class="v">还没有梗概：可基于 20 集转写生成一句稳定卖点。</div></div>
+            <div class="story-row"><div class="k">关键人物</div><div class="v">石头、理发店老板、追债人；人物表随分析结果更新。</div></div>
+            <div class="story-row"><div class="k">题材</div><div class="v">逆袭爽剧 · 已影响选题重点、模式推荐与文案风格。</div></div>
+            <div class="story-row"><div class="k">热词</div><div class="v">石头、临沂、理发店、追债；保存后对下一次转写生效。</div></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h2>最近方案</h2><button class="ghost" data-jump="review">全部进入审查</button></div>
+          <div class="card-b">
+            <div class="next-item"><div class="step-dot">解</div><div><strong>剧情解说 · 第 3 版</strong><p>取材 8 集 · 文案完整 · 配音引擎匹配</p></div></div>
+            <div class="next-item"><div class="step-dot">原</div><div><strong>纯原片 · 60 秒高光</strong><p>跨集优先 · 已避开 12 个历史窗口</p></div></div>
+            <div class="next-item"><div class="step-dot">交</div><div><strong>交叉解说 · 第 2 版</strong><p>存在 1 个句界风险，建议审查后导出</p></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ANALYSIS -->
+    <section class="page active" id="page-analysis">
+      <div class="card workbar">
+        <button class="ghost">← 项目</button>
+        <strong>莞城那条街</strong>
+        <span class="tag">共 20 集</span>
+        <span class="tag ok">已分析 20/20</span>
+        <div class="segmented" id="tierSwitch">
+          <button class="on">全部精转</button>
+          <button>预筛推荐</button>
+          <button>仅前 N 集</button>
+        </div>
+        <span class="muted">已选 0/20 集</span>
+        <span style="margin-left:auto;display:flex;gap:8px">
+          <button>导出转写</button>
+          <button>分析所选集</button>
+          <button class="primary" data-toast="重转写任务需要二次确认，原型中仅展示入口">重转写所选</button>
+        </span>
+      </div>
+
+      <div class="workspace">
+        <div class="card episode-list">
+          <div class="card-h"><h2>剧集素材</h2><span class="right hint">拖拽排序</span></div>
+          <div class="list-scroll" id="episodeList">
+            <!-- filled by JS -->
+          </div>
+        </div>
+
+        <div class="center-col">
+          <div class="card" style="flex:1;min-height:0;display:flex;flex-direction:column">
+            <div class="card-h">
+              <h2 id="activeEpTitle">第 1 集 · 189s</h2>
+              <div class="right segmented">
+                <button class="on">转写校对</button><button>高光</button><button>操作</button>
+              </div>
+            </div>
+            <div class="center-scroll card-b" style="padding-top:12px">
+              <div class="video">
+                <div class="scene"></div><div class="neon">东莞理发</div><div class="pole"></div>
+                <div class="play">▶</div>
+                <div class="vbottom"><span>0:00 / 2:59</span><div class="timeline"><i></i></div><span>1.0x</span></div>
+              </div>
+              <div class="transcript">
+                <div class="line"><span class="time">00:05–00:07</span><span class="speaker">石头</span><p>大哥：洗头不？</p></div>
+                <div class="line"><span class="time">00:07–00:08</span><span class="speaker">老板</span><p>进来坐嘛。</p></div>
+                <div class="line"><span class="time">00:08–00:09</span><span class="speaker">石头</span><p>我叫石头。</p></div>
+                <div class="line"><span class="time">00:09–00:11</span><span class="speaker">石头</span><p>山东临沂人。</p></div>
+                <div class="line"><span class="time">00:12–00:16</span><span class="speaker">老板</span><p>先坐，热水马上来。</p></div>
+              </div>
+            </div>
+          </div>
+          <div class="bottombar card" style="border-radius:var(--r-lg)">
+            <button>上一步</button>
+            <div class="center"><strong>已完成 20 集</strong> · 可进入规划；未完成集不会进入出片取材范围</div>
+            <button class="primary" data-jump="plan">下一步：选择出片模式 →</button>
+          </div>
+        </div>
+
+        <div class="inspector">
+          <div class="card" style="flex:1;min-height:0;display:flex;flex-direction:column">
+            <div class="card-h"><h2>高光片段</h2><span class="hint">点击定位</span></div>
+            <div class="inspector-scroll card-b" style="padding-top:4px">
+              <div class="hl"><span class="t">11–18s</span><span class="s">66</span></div>
+              <div class="hl"><span class="t">81–83s</span><span class="s">65</span></div>
+              <div class="hl"><span class="t">173–177s</span><span class="s">64</span></div>
+              <div class="hl"><span class="t">151–158s</span><span class="s">59</span></div>
+              <div class="hl"><span class="t">50–54s</span><span class="s">57</span></div>
+              <div class="hl"><span class="t">177–180s</span><span class="s">55</span></div>
+            </div>
+          </div>
+          <div class="action-box">
+            <strong>本集操作</strong>
+            <p>修正转写后先“重跑语义”刷新高光；重分析会覆盖本集转写。</p>
+            <div style="display:flex;gap:8px"><button>重跑语义</button><button class="danger">重分析本集</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLAN -->
+    <section class="page" id="page-plan">
+      <aside class="card settings">
+        <div class="card-h"><h2>生成设置</h2><span class="hint">只作用本次规划</span></div>
+        <div class="settings-scroll">
+          <div class="field">
+            <label>取材范围</label>
+            <select id="scopeSelect">
+              <option>全部已分析集 · 20 集</option><option>前 N 集</option><option>最近 N 集</option><option>指定区间</option><option>手动勾选</option>
+            </select>
+            <span class="explain">选集是出片取材范围，不与分析页勾选混用。</span>
+          </div>
+
+          <div class="field">
+            <label>解说风格</label>
+            <select><option>自动匹配（推荐）</option><option>悬疑反转</option><option>逆袭爽感</option><option>温情叙事</option></select>
+          </div>
+
+          <div class="action-box" style="margin:0">
+            <strong>纯原片取材</strong>
+            <div class="field" style="margin-top:9px">
+              <label>目标时长（软目标）</label>
+              <select id="durationSelect"><option>不设时长目标</option><option>约 30 秒</option><option selected>约 1 分钟</option><option>约 1 分 30 秒</option><option>自定义</option></select>
+            </div>
+            <div class="row2" style="margin-top:9px">
+              <div class="field"><label>取材偏好</label><select><option>自动混剪</option><option>优先跨集</option><option>优先单集高光</option></select></div>
+              <div class="field"><label>历史避重</label><select><option>已采用方案</option><option>不避重</option></select></div>
+            </div>
+            <label class="check" style="margin-top:9px"><input type="checkbox" checked />避开 ready / 已导出方案的重复窗口；失败草稿不永久占用素材。</label>
+            <span class="explain">台词完整优先，句界和因果扩窗可能让成片略超目标。</span>
+          </div>
+
+          <div class="action-box" style="margin:0">
+            <strong>旁白音色</strong>
+            <div class="voice-warning" style="margin:9px 0">当前音色是给 kokoro 用的，引擎为 indextts2。生成方案不会偷换声音，导出前需换音色或引擎。</div>
+            <select><option>女声·标准解说 · kokoro</option><option>沉稳男声 · indextts2</option></select>
+            <div style="display:flex;gap:8px;margin-top:9px"><button>试听</button><button>解绑回全局</button></div>
+          </div>
+        </div>
+      </aside>
+
+      <section class="card" style="min-height:0;display:flex;flex-direction:column">
+        <div class="card-h">
+          <h2>选择出片模式</h2>
+          <span class="hint">常用模式在前，高级玩法收进“更多玩法”</span>
+          <div class="right segmented"><button class="on">常用</button><button>更多玩法</button></div>
+        </div>
+        <div class="mode-scroll" id="modeGrid">
+          <!-- modes -->
+        </div>
+        <div class="genbar">
+          <div class="summary">已选 <strong id="modeCount">3</strong> 种模式 × 每种 <strong>1</strong> 条 · 本次将出 <strong id="planCount">3</strong> 条方案</div>
+          <span style="margin-left:auto;display:flex;gap:8px">
+            <button>AI 推荐重算</button>
+            <button class="primary" id="generateBtn">生成方案</button>
+          </span>
+        </div>
+      </section>
+
+      <aside class="card queue">
+        <div class="card-h"><h2>规划队列</h2><span class="tag accent">K=1</span></div>
+        <div class="queue-scroll">
+          <div class="queue-item"><div class="top"><span class="name">剧情解说</span><span class="tag ok">完成</span></div><div class="msg">第 3 版已落库，取材 8 集，可进入审查。</div></div>
+          <div class="queue-item"><div class="top"><span class="name">纯原片</span><span class="tag ok">完成</span></div><div class="msg">60 秒软目标，实际 64.8 秒；避开 12 个历史窗口。</div></div>
+          <div class="queue-item"><div class="top"><span class="name">交叉解说</span><span class="tag warn">待审查</span></div><div class="msg">存在句界扩窗提示，文案已生成，未自动配音。</div></div>
+          <div class="action-box">
+            <strong>生成前说明</strong>
+            <p>规划阶段不自动配音；选中方案并导出时才合成，避免批量方案产生无效 TTS 费用。</p>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- REVIEW -->
+    <section class="page" id="page-review">
+      <aside class="card plan-list">
+        <div class="card-h"><h2>本批方案</h2><span class="hint">3 条</span></div>
+        <div class="list-scroll">
+          <div class="plan active"><div class="top"><span class="title">剧情解说 · 01</span><span class="tag ok">ready</span></div><div class="meta">8 集 · 文案完整 · 配音匹配</div></div>
+          <div class="plan"><div class="top"><span class="title">纯原片 · 02</span><span class="tag ok">ready</span></div><div class="meta">64.8s · 跨集混剪 · 低重复</div></div>
+          <div class="plan"><div class="top"><span class="title">交叉解说 · 03</span><span class="tag warn">1 提示</span></div><div class="meta">6 集 · 句界风险 · 可人工确认</div></div>
+        </div>
+      </aside>
+
+      <section class="card" style="min-height:0;display:flex;flex-direction:column">
+        <div class="card-h"><h2>剧情解说 · 第 3 版</h2><span class="tag accent">逆袭爽感</span><div class="right"><button>重掷此条</button><button>编辑文案</button></div></div>
+        <div class="center-scroll card-b">
+          <div class="script-line"><span class="slot">钩子</span><p>洗头店里的老板还不知道，眼前这个年轻人，马上要让整条街的债主闭嘴。</p></div>
+          <div class="script-line"><span class="slot">铺垫</span><p>石头刚从临沂来，身上没多少钱，却偏偏撞上了店里最不讲理的一场催债。</p></div>
+          <div class="script-line"><span class="slot">推进</span><p>他没有急着动手，而是用一句句看似普通的对话，把对方的破绽逼到台面上。</p></div>
+          <div class="script-line"><span class="slot">收尾</span><p>真正的反击不是声音大，而是让所有人都听见事实。</p></div>
+          <h3 style="margin:18px 0 4px;font-size:13px">取材窗口</h3>
+          <div class="source-window"><span>EP01 00:05–00:16</span><span>11s</span></div>
+          <div class="source-window"><span>EP03 00:42–01:08</span><span>26s</span></div>
+          <div class="source-window"><span>EP08 01:12–01:47</span><span>35s</span></div>
+        </div>
+      </section>
+
+      <aside class="card">
+        <div class="card-h"><h2>导出检查</h2></div>
+        <div class="card-b">
+          <div class="check-row"><span class="check-dot ok-dot">✓</span><span>时间轴无重叠，素材均来自已分析集。</span></div>
+          <div class="check-row"><span class="check-dot ok-dot">✓</span><span>旁白音色与 indextts2 引擎匹配。</span></div>
+          <div class="check-row"><span class="check-dot warn-dot">!</span><span>有 2 个窗口接近句尾，导出时保留完整台词。</span></div>
+          <div class="export-main" style="padding:14px 0 0">
+            <h3>导出设置</h3>
+            <p>1080P · 原片字幕 · 自动响度统一；导出后进入作品库。</p>
+            <select><option>导出选中方案</option><option>批量导出 ready 方案</option></select>
+            <button class="primary big-export" data-toast="已加入导出队列（原型演示）">导出此方案</button>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+  const episodes = [
+    [1,'189s',12,41],[2,'73s',5,46],[3,'166s',3,45],[4,'55s',4,46],[5,'52s',3,44],[6,'52s',2,43],
+    [7,'61s',4,42],[8,'49s',3,41],[9,'58s',5,40],[10,'70s',6,39],[11,'64s',4,38],[12,'53s',3,37]
+  ];
+  const list = document.getElementById('episodeList');
+  list.innerHTML = episodes.map(([n,d,h,p],i)=>`
+    <div class="ep ${i===0?'active':''}" data-ep="${n}">
+      <input type="checkbox" />
+      <div class="thumb"></div>
+      <div><div class="title">第 ${n} 集</div><div class="meta"><span>${d}</span><span class="tag ok">已转写</span><span>高光 ${h}</span></div></div>
+      <div class="score">${p}</div>
+    </div>`).join('');
+  list.querySelectorAll('.ep').forEach(row=>row.onclick=(e)=>{
+    if(e.target.tagName==='INPUT')return;
+    list.querySelectorAll('.ep').forEach(x=>x.classList.remove('active'));
+    row.classList.add('active');
+    document.getElementById('activeEpTitle').textContent = `第 ${row.dataset.ep} 集`;
+  });
+
+  const modes = [
+    ['剧情解说','AI 文案与旁白，适合完整故事线',true],
+    ['交叉解说','原声对白与解说交替，保留表演节奏',true],
+    ['纯原片','原声高光合集，可设软时长与跨集策略',true],
+    ['片头解说','强钩子开场，快速抛出核心冲突',false],
+    ['超短钩子','高密度冲突片段，适合短视频引流',false],
+    ['对话解说','围绕关键对白组织解说与原片',false],
+    ['双主持聊天','双人反应式串联，语气更轻松',false],
+    ['内心独白','以主角心理线重组素材',false],
+    ['长剧情','连续块叙事，适合多集剧情梳理',false]
+  ];
+  const grid=document.getElementById('modeGrid');
+  function renderModes(){
+    grid.innerHTML=modes.map(([name,desc,on],i)=>`
+      <button class="mode ${on?'on':''}" data-i="${i}">
+        <span class="badges"><span class="tick">✓</span></span>
+        <h3>${name}</h3><p>${desc}</p>
+      </button>`).join('');
+    grid.querySelectorAll('.mode').forEach(card=>card.onclick=()=>{
+      const i=Number(card.dataset.i); modes[i][2]=!modes[i][2]; renderModes(); updateCount();
+    });
+  }
+  function updateCount(){
+    const n=modes.filter(m=>m[2]).length;
+    document.getElementById('modeCount').textContent=n;
+    document.getElementById('planCount').textContent=n;
+  }
+  renderModes();
+
+  const tabs=document.querySelectorAll('.stage');
+  const pages=document.querySelectorAll('.page');
+  function go(tab){
+    tabs.forEach(t=>{
+      const on=t.dataset.tab===tab;
+      t.classList.toggle('active',on);
+      t.classList.toggle('done',!on && (tab==='plan'||tab==='review' || t.dataset.tab==='overview'));
+    });
+    pages.forEach(p=>p.classList.toggle('active',p.id===`page-${tab}`));
+  }
+  tabs.forEach(t=>t.onclick=()=>{
+    const tab=t.dataset.tab;
+    history.replaceState(null,'',`#${tab}`);
+    go(tab);
+  });
+  document.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{
+    const tab=b.dataset.jump;
+    history.replaceState(null,'',`#${tab}`);
+    go(tab);
+  });
+  if(location.hash.slice(1)) go(location.hash.slice(1));
+
+  document.querySelectorAll('.segmented').forEach(seg=>{
+    seg.querySelectorAll('button').forEach(btn=>btn.onclick=()=>{
+      seg.querySelectorAll('button').forEach(x=>x.classList.remove('on'));
+      btn.classList.add('on');
+    });
+  });
+
+  let toastTimer;
+  const toast=document.getElementById('toast');
+  document.querySelectorAll('[data-toast]').forEach(b=>b.onclick=()=>{
+    toast.textContent=b.dataset.toast; toast.classList.add('show');
+    clearTimeout(toastTimer); toastTimer=setTimeout(()=>toast.classList.remove('show'),2200);
+  });
+  document.getElementById('generateBtn').onclick=()=>{
+    toast.textContent='已按当前取材范围、纯原片偏好和音色设置提交规划（原型演示）';
+    toast.classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>toast.classList.remove('show'),2600);
+  };
+</script>
+</body>
+</html>
