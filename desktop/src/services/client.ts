@@ -672,7 +672,12 @@ export const toolsApi = {
     rpc<ToolsExtractStartResult>('tools.asr_start', { media_path: audioPath }),
   rewrite: (text: string, style: 'paraphrase' | 'card'): Promise<ToolsRewriteResult> =>
     rpc<ToolsRewriteResult>('tools.rewrite', { text, style }),
-  tts: (text: string): Promise<ToolsTtsResult> => rpc<ToolsTtsResult>('tools.tts', { text }),
+  /** 长文合成；profileId 非空时按资源库音色卡出声（服务端解析链与试听/出片同源）。 */
+  tts: (text: string, opts?: { profileId?: string }): Promise<ToolsTtsResult> =>
+    rpc<ToolsTtsResult>('tools.tts', {
+      text,
+      ...(opts?.profileId ? { profile_id: opts.profileId } : {}),
+    }),
   usage: (): Promise<ToolsUsageResult> => rpc<ToolsUsageResult>('tools.usage'),
   cleanup: (): Promise<ToolsCleanupResult> => rpc<ToolsCleanupResult>('tools.cleanup'),
 } as const;

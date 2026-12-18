@@ -3,6 +3,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
+import { MemoryRouter } from 'react-router-dom';
 import { ToolsPage } from '../ToolsPage';
 
 beforeAll(() => {
@@ -29,6 +30,10 @@ const api = vi.hoisted(() => ({
   asrStart: vi.fn(),
   rewrite: vi.fn(),
   tts: vi.fn(),
+  usage: vi.fn(),
+  cleanup: vi.fn(),
+  voiceList: vi.fn(),
+  preview: vi.fn(),
   pickVideoFile: vi.fn(),
   pickAudioFile: vi.fn(),
   revealInFolder: vi.fn(),
@@ -42,7 +47,11 @@ vi.mock('../../../services/client', () => ({
     asrStart: api.asrStart,
     rewrite: api.rewrite,
     tts: api.tts,
+    usage: api.usage,
+    cleanup: api.cleanup,
   },
+  voiceApi: { list: api.voiceList },
+  ttsApi: { preview: api.preview },
   pickVideoFile: api.pickVideoFile,
   pickAudioFile: api.pickAudioFile,
   revealInFolder: api.revealInFolder,
@@ -62,9 +71,11 @@ const RESULT = {
 
 function page(): void {
   render(
-    <AntdApp>
-      <ToolsPage />
-    </AntdApp>,
+    <MemoryRouter>
+      <AntdApp>
+        <ToolsPage />
+      </AntdApp>
+    </MemoryRouter>,
   );
 }
 
@@ -123,6 +134,27 @@ beforeEach(() => {
   vi.mocked(api.pickVideoFile).mockResolvedValue('D:/in/ep1.mp4');
   vi.mocked(api.pickAudioFile).mockResolvedValue('D:/in/voice.mp3');
   vi.mocked(api.revealInFolder).mockResolvedValue({ ok: true });
+  vi.mocked(api.usage).mockResolvedValue({
+    bytes: 1024,
+    job_dirs: 1,
+    capacity_bytes: 2 * 1024 * 1024 * 1024,
+    over_capacity: false,
+  });
+  vi.mocked(api.cleanup).mockResolvedValue({
+    removed: 0,
+    freed_bytes: 0,
+    remaining_bytes: 1024,
+    capacity_bytes: 2 * 1024 * 1024 * 1024,
+    over_capacity: false,
+  });
+  vi.mocked(api.voiceList).mockResolvedValue([]);
+  vi.mocked(api.preview).mockResolvedValue({
+    path: 'D:/data/preview.wav',
+    duration_s: 1,
+    engine: 'kokoro',
+    voice: 'default',
+    text: '',
+  });
 });
 
 afterEach(() => {
@@ -186,8 +218,9 @@ describe('工具箱页（Tabs）', () => {
     // 选风格 + 点改写
     fireEvent.mouseDown(screen.getByRole('combobox'));
     fireEvent.click(await screen.findByText(/按文风卡重写/));
-    // antd 对两字按钮自动插空格：「改写」渲染成「改 写」
-    fireEvent.click(screen.getByRole('button', { name: /改\s*写/ }));
+    // antd 对两字按钮自动插空格：「改写」渲染成「改 写」；锚定完整按钮名，
+    // 避免命中顶部流程轨的「校对改写」步骤。
+    fireEvent.click(screen.getByRole('button', { name: /^改\s*写$/ }));
     expect(
       await screen.findByDisplayValue('按文风卡重写的稿子', {}, { timeout: 10000 }),
     ).toBeTruthy();
@@ -244,6 +277,52 @@ describe('工具箱页（Tabs）', () => {
       expect(api.tts).toHaveBeenCalledWith('测试文案');
     });
     expect(screen.queryByRole('button', { name: /播放/ })).toBeNull();
+  });
+
+});
+
+describe('工具箱：音色选择与用量清理', () => {
+  it('选定音色卡后合成：tts 第二参带 profileId，产物进入本次记录', async () => {
+    api.voiceList.mockResolvedValue([
+      {
+        id: 'v1',
+        name: '知性女声',
+        engine: 'kokoro',
+        kind: 'builtin',
+        lang: 'zh',
+        origin_note: '',
+        usable: true,
+        archived_at: null,
+        is_builtin: true,
+        referenced_by: [],
+      },
+    ]);
+    api.tts.mockResolvedValue({ path: 'D:/data/tools/tts/a.wav', engine: 'kokoro', voice: 'v1', chars: 2 });
+    page();
+    switchTab(/文字转语音/);
+
+    const card = await screen.findByRole('radio', { name: /知性女声/ });
+    fireEvent.click(card);
+    fireEvent.change(screen.getByPlaceholderText(/粘贴文案全文/), { target: { value: '你好' } });
+    fireEvent.click(screen.getByRole('button', { name: /合成语音/ }));
+
+    await waitFor(() => {
+      expect(api.tts).toHaveBeenCalledWith('你好', { profileId: 'v1' });
+    });
+    // 合成成功后本次产物区出现可播放行（antd 两字按钮会插空格；结果卡圆形键名为“播放合成音频”，故锚定全名）
+    expect(await screen.findByRole('button', { name: /^播\s*放$/ })).toBeTruthy();
+  });
+
+  it('底部展示服务端用量，清理后调用 cleanup 并刷新用量', async () => {
+    page();
+    expect(await screen.findByText(/1\.0 KB/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /清理过期产物/ }));
+    await waitFor(() => {
+      expect(api.cleanup).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(api.usage).toHaveBeenCalledTimes(2);
+    });
   });
 });
 

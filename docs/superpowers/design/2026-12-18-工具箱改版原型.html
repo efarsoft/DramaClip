@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>工具箱改版原型 · DramaClip</title>
+<style>
+  :root{
+    --bg:#0B1020; --sidebar:#0D1426; --elevated:#1C2540; --input:#131A2E; --container:#141C33;
+    --border:#1F2942; --border-2:#283453;
+    --t1:#F0F4FF; --t2:#B7C0D8; --t3:#8A94B2; --t4:#66708F;
+    --primary:#7C9CFF; --primary-soft:rgba(124,156,255,.14);
+    --success:#34D399; --success-soft:rgba(52,211,153,.13);
+    --warning:#FBBF24; --warning-soft:rgba(251,191,36,.13);
+    --error:#F87171;   --error-soft:rgba(248,113,113,.13);
+    --info:#60A5FA;    --info-soft:rgba(96,165,250,.14);
+    --r-card:14px; --r-ctl:10px; --r-thumb:6px; --r-chip:999px;
+    --shadow-pop:0 12px 32px rgba(0,0,0,.45);
+    --mono:"Cascadia Code","SFMono-Regular",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--t1);
+    font-family:"PingFang SC","Microsoft YaHei","Segoe UI",system-ui,sans-serif;font-size:13px;line-height:1.5}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#232e4d;border-radius:8px;border:2px solid var(--bg)}
+
+  .app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+
+  /* ===== 侧栏 ===== */
+  .side{background:var(--sidebar);border-right:1px solid var(--border);padding:14px 12px 12px;
+    display:flex;flex-direction:column;gap:14px;position:sticky;top:0;height:100vh}
+  .brand{display:flex;align-items:center;gap:9px;padding:2px 6px}
+  .logo{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#7C9CFF,#5B7BE0);
+    display:grid;place-items:center;font-weight:800;color:#0B1020;font-size:15px}
+  .brand b{font-size:14px;letter-spacing:.3px}
+  .brand small{display:block;color:var(--t4);font-size:9px;letter-spacing:1.6px}
+  .new-drama{width:100%;padding:10px;border-radius:var(--r-ctl);background:linear-gradient(135deg,#8AA6FF,#6E8BF5);
+    color:#0B1020;font-weight:700;display:flex;align-items:center;justify-content:center;gap:7px}
+  .nav-group{display:flex;flex-direction:column;gap:2px}
+  .nav-cap{color:var(--t4);font-size:11px;padding:6px 10px 4px}
+  .nav-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:var(--r-ctl);
+    color:var(--t2);white-space:nowrap}
+  .nav-item .ic{width:16px;text-align:center;opacity:.85}
+  .nav-item .badge{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--t3);
+    background:var(--elevated);border:1px solid var(--border);border-radius:var(--r-chip);padding:0 7px}
+  .nav-item.active{background:var(--primary-soft);color:var(--primary);font-weight:600}
+  .nav-item.active .badge{background:rgba(124,156,255,.18);border-color:transparent;color:var(--primary)}
+  .side-foot{margin-top:auto;color:var(--t3);font-size:12px;padding:8px 10px;border-top:1px solid var(--border)}
+
+  /* ===== 主区 ===== */
+  .main{min-width:0;display:flex;flex-direction:column}
+  .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;
+    padding:12px 28px;background:rgba(11,16,32,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+  .crumb{color:var(--t3);font-size:12px;white-space:nowrap}
+  .crumb b{color:var(--t1);font-weight:600}
+  .global-search{margin-left:18px;flex:1;max-width:420px;display:flex;align-items:center;gap:8px;
+    background:var(--input);border:1px solid var(--border);border-radius:var(--r-ctl);padding:7px 12px;color:var(--t4)}
+  .global-search input{background:none;border:0;outline:none;color:var(--t2);width:100%;font-size:12px}
+  .global-search kbd{margin-left:auto;font-family:var(--mono);font-size:10px;border:1px solid var(--border-2);
+    border-radius:5px;padding:1px 5px;color:var(--t4)}
+
+  .content{padding:24px 28px 48px;display:flex;flex-direction:column;gap:16px;min-width:0}
+  .page-head{display:flex;align-items:flex-start;gap:16px}
+  .page-head h1{margin:0;font-size:24px;line-height:32px;font-weight:700}
+  .page-head p{margin:5px 0 0;color:var(--t3);font-size:13px;max-width:760px}
+  .head-actions{margin-left:auto;display:flex;gap:9px;flex-shrink:0}
+  .btn{display:inline-flex;align-items:center;gap:7px;padding:8px 15px;border-radius:var(--r-ctl);
+    border:1px solid var(--border-2);background:var(--elevated);color:var(--t2);font-size:13px;font-weight:600;
+    transition:.12s;white-space:nowrap}
+  .btn:hover{border-color:#3A486B;color:var(--t1)}
+  .btn.primary{background:linear-gradient(135deg,#8AA6FF,#6E8BF5);border-color:transparent;color:#0B1020}
+  .btn.primary:hover{filter:brightness(1.06)}
+  .btn.sm{padding:5px 12px;font-size:12px;border-radius:8px}
+  .btn.ghost{background:transparent;border-color:transparent;color:var(--t3)}
+  .btn.ghost:hover{background:var(--elevated);color:var(--t1)}
+  .btn.soft-primary{color:var(--primary);background:var(--primary-soft);border-color:rgba(124,156,255,.35)}
+  .btn.soft-primary:hover{filter:brightness(1.1)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+
+  /* 顶部工具 Tabs */
+  .tabs{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--border);margin-top:2px}
+  .tab{position:relative;display:inline-flex;align-items:center;gap:8px;padding:10px 16px;color:var(--t3);
+    font-size:13.5px;font-weight:600;border-radius:10px 10px 0 0}
+  .tab .tic{opacity:.85}
+  .tab:hover{color:var(--t1)}
+  .tab.on{color:var(--primary)}
+  .tab.on::after{content:"";position:absolute;left:14px;right:14px;bottom:-1px;height:2px;border-radius:2px;background:var(--primary)}
+  .tab .tag-soon{font-size:10px;color:var(--t4);border:1px solid var(--border-2);border-radius:var(--r-chip);padding:0 6px;font-weight:500}
+
+  /* 流程轨 */
+  .flow{display:flex;align-items:center;gap:0;border:1px solid var(--border);
+    background:linear-gradient(180deg,var(--container),#11192F);border-radius:var(--r-card);padding:13px 18px}
+  .fstep{display:flex;align-items:center;gap:10px;cursor:pointer;padding:2px 4px;border-radius:8px}
+  .fstep:hover .fname{color:var(--t1)}
+  .fnum{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;flex:none;
+    font-family:var(--mono);font-size:12px;font-weight:700;border:1.5px solid var(--border-2);color:var(--t4);background:var(--input)}
+  .ftext{display:flex;flex-direction:column;line-height:1.25}
+  .fname{font-size:12.5px;font-weight:600;color:var(--t3)}
+  .fsub{font-size:11px;color:var(--t4)}
+  .fstep.done .fnum{background:var(--success-soft);border-color:var(--success);color:var(--success)}
+  .fstep.done .fname{color:var(--t2)}
+  .fstep.active .fnum{background:var(--primary);border-color:var(--primary);color:#0B1020;
+    box-shadow:0 0 0 4px var(--primary-soft)}
+  .fstep.active .fname{color:var(--primary)}
+  .fline{flex:1;height:1.5px;min-width:26px;background:var(--border-2);margin:0 12px;border-radius:2px}
+  .fline.done{background:rgba(52,211,153,.55)}
+  .flow-hint{margin-left:auto;font-size:11.5px;color:var(--t4);white-space:nowrap;padding-left:14px}
+
+  /* 面板与栅格 */
+  .cols{display:grid;gap:16px;align-items:start}
+  .cols.media{grid-template-columns:minmax(320px,420px) minmax(0,1fr)}
+  .cols.tts{grid-template-columns:minmax(0,1fr) 350px}
+  .panel{background:var(--container);border:1px solid var(--border);border-radius:var(--r-card);padding:16px}
+  .panel + .panel{margin-top:16px}
+  .panel-h{display:flex;align-items:center;gap:9px;margin-bottom:13px}
+  .panel-h h3{margin:0;font-size:14.5px;font-weight:700}
+  .panel-h .hic{color:var(--t4)}
+  .panel-h .hact{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .hint{font-size:12px;color:var(--t4)}
+
+  .src-row{display:flex;gap:9px;align-items:center}
+  .path-input{flex:1;min-width:0;background:var(--input);border:1px solid var(--border);border-radius:var(--r-ctl);
+    padding:8px 12px;color:var(--t2);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fmt{margin-top:9px;font-size:11.5px;color:var(--t4)}
+  .progress-line{margin-top:14px;display:flex;flex-direction:column;gap:7px}
+  .progress-line .pl-top{display:flex;justify-content:space-between;font-size:12px;color:var(--t3)}
+  .bar{height:6px;border-radius:var(--r-chip);background:var(--input);overflow:hidden}
+  .bar i{display:block;height:100%;background:linear-gradient(90deg,#8AA6FF,#6E8BF5);border-radius:var(--r-chip)}
+  .status-msg{margin-top:11px;display:flex;gap:8px;align-items:flex-start;font-size:12px;color:var(--t3)}
+  .spin{width:13px;height:13px;border-radius:50%;border:2px solid var(--border-2);border-top-color:var(--primary);
+    animation:rot .8s linear infinite;flex:none;margin-top:2px}
+  @keyframes rot{to{transform:rotate(360deg)}}
+
+  .player{margin-top:14px;aspect-ratio:16/9;border-radius:var(--r-ctl);background:#070B18;
+    border:1px solid var(--border);display:grid;place-items:center;position:relative;overflow:hidden}
+  .player .play{width:52px;height:52px;border-radius:50%;background:rgba(124,156,255,.92);color:#0B1020;
+    display:grid;place-items:center;font-size:20px;padding-left:3px;box-shadow:0 8px 26px rgba(124,156,255,.4)}
+  .player .ptime{position:absolute;left:11px;bottom:9px;font-family:var(--mono);font-size:11px;color:rgba(255,255,255,.78);
+    background:rgba(5,8,18,.6);padding:2px 8px;border-radius:var(--r-thumb)}
+  .player .track{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.16)}
+  .player .track i{display:block;width:34%;height:100%;background:var(--primary)}
+  .wave{margin-top:14px;height:96px;border-radius:var(--r-ctl);background:var(--input);border:1px solid var(--border);
+    display:flex;align-items:center;gap:3px;padding:0 16px;overflow:hidden}
+  .wave i{flex:1;background:linear-gradient(180deg,#5B7BE0,#33406e);border-radius:2px;min-width:2px}
+
+  /* 结果 meta + 视图切换 */
+  .meta-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:11px}
+  .meta{font-family:var(--mono);font-size:11.5px;color:var(--t3)}
+  .seg{display:inline-flex;background:var(--input);border:1px solid var(--border);border-radius:var(--r-ctl);padding:2px}
+  .seg button{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:8px;color:var(--t3);font-size:12px}
+  .seg button.on{background:var(--elevated);color:var(--t1);font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+  .meta-row .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+
+  .cues{max-height:330px;overflow:auto;border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--input)}
+  .cue{display:flex;gap:13px;padding:9px 14px;border-bottom:1px solid rgba(31,41,66,.6);cursor:pointer;align-items:baseline}
+  .cue:last-child{border-bottom:0}
+  .cue:hover{background:rgba(124,156,255,.07)}
+  .cue.active{background:var(--primary-soft)}
+  .cue .tc{font-family:var(--mono);font-size:11px;color:var(--primary);flex:none;width:42px;padding-top:1px}
+  .cue .tx{color:var(--t2);font-size:13px}
+  .cue.active .tx{color:var(--t1)}
+  .fulltext{width:100%;min-height:220px;resize:vertical;background:var(--input);border:1px solid var(--border);
+    border-radius:var(--r-ctl);color:var(--t2);padding:11px 13px;font-size:13px;line-height:1.7;font-family:inherit}
+
+  .action-bar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:13px;padding-top:13px;border-top:1px solid var(--border)}
+  .action-bar .spacer{margin-left:auto;display:flex;gap:9px}
+
+  /* 改写 */
+  .rewrite{margin-top:15px;border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--input);padding:13px}
+  .rewrite-h{display:flex;align-items:center;gap:9px;margin-bottom:10px}
+  .rewrite-h b{font-size:13px}
+  .select{position:relative}
+  .select select{appearance:none;background:var(--elevated);border:1px solid var(--border-2);color:var(--t2);
+    border-radius:8px;padding:6px 30px 6px 11px;font-size:12px;outline:none;cursor:pointer}
+  .select::after{content:"▾";position:absolute;right:10px;top:50%;transform:translateY(-50%);color:var(--t4);pointer-events:none;font-size:10px}
+  .rewrite textarea{width:100%;min-height:96px;background:var(--container);border:1px solid var(--border);
+    border-radius:8px;color:var(--t2);padding:10px 12px;font-size:13px;line-height:1.7;font-family:inherit;resize:vertical}
+  .notes{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+  .notes li{display:flex;gap:8px;font-size:12px;color:var(--warning);background:var(--warning-soft);
+    border:1px solid rgba(251,191,36,.22);border-radius:8px;padding:7px 10px}
+  .rewrite-foot{display:flex;gap:9px;margin-top:11px;align-items:center}
+
+  /* 来源稿 chip */
+  .source-chip{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--info);
+    background:var(--info-soft);border:1px solid rgba(96,165,250,.28);border-radius:var(--r-chip);padding:4px 8px 4px 12px}
+  .source-chip button{color:var(--info);opacity:.8;padding:0 4px;font-size:13px;line-height:1}
+  .source-chip button:hover{opacity:1}
+
+  /* 音色 */
+  .voice-list{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+  .voice{display:flex;align-items:center;gap:11px;padding:10px 12px;border:1px solid var(--border);
+    border-radius:var(--r-ctl);background:var(--input);cursor:pointer}
+  .voice:hover{border-color:#3A486B}
+  .voice.on{border-color:var(--primary);background:var(--primary-soft)}
+  .vradio{width:15px;height:15px;border-radius:50%;border:2px solid var(--border-2);flex:none;position:relative}
+  .voice.on .vradio{border-color:var(--primary)}
+  .voice.on .vradio::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--primary)}
+  .vmain{min-width:0;flex:1}
+  .vname{font-size:13px;font-weight:600;color:var(--t1);display:flex;align-items:center;gap:8px}
+  .vsub{font-size:11.5px;color:var(--t4);margin-top:2px}
+  .vplay{width:30px;height:30px;border-radius:8px;border:1px solid var(--border-2);color:var(--t2);
+    display:grid;place-items:center;flex:none;background:var(--elevated)}
+  .vplay:hover{color:var(--primary);border-color:var(--primary)}
+  .engine-badge{font-size:10.5px;color:var(--t3);border:1px solid var(--border-2);border-radius:var(--r-chip);padding:1px 7px;font-weight:500}
+
+  .synth-result{display:flex;flex-direction:column;gap:12px}
+  .audio-box{border:1px solid var(--border);background:var(--input);border-radius:var(--r-ctl);padding:13px}
+  .audio-top{display:flex;align-items:center;gap:11px}
+  .big-play{width:40px;height:40px;border-radius:50%;background:var(--primary);color:#0B1020;display:grid;place-items:center;font-size:15px;padding-left:2px;flex:none}
+  .audio-name{font-size:13px;font-weight:600}
+  .audio-meta{font-family:var(--mono);font-size:11px;color:var(--t4);margin-top:2px}
+  .audio-track{margin-top:12px;height:5px;border-radius:var(--r-chip);background:var(--elevated);overflow:hidden}
+  .audio-track i{display:block;width:0;height:100%;background:var(--primary)}
+  .kv{display:flex;justify-content:space-between;font-size:12px;color:var(--t3);gap:12px}
+  .kv b{color:var(--t2);font-weight:600;font-family:var(--mono)}
+  .empty-soft{border:1px dashed var(--border-2);border-radius:var(--r-ctl);padding:30px 18px;text-align:center;color:var(--t4);font-size:12.5px}
+
+  /* 产物表 */
+  table{width:100%;border-collapse:collapse}
+  th{text-align:left;font-size:11.5px;font-weight:600;color:var(--t4);padding:8px 12px;border-bottom:1px solid var(--border)}
+  td{padding:11px 12px;border-bottom:1px solid rgba(31,41,66,.55);font-size:12.5px;color:var(--t2);vertical-align:middle}
+  tr:last-child td{border-bottom:0}
+  tr:hover td{background:rgba(124,156,255,.04)}
+  .fname-cell{display:flex;align-items:center;gap:10px;min-width:0}
+  .ficon{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;flex:none;font-size:14px;
+    background:var(--elevated);border:1px solid var(--border)}
+  .fname-cell .nm{font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
+  .fname-cell .sub{font-size:11px;color:var(--t4);font-family:var(--mono)}
+  .type-tag{display:inline-flex;align-items:center;gap:6px;font-size:11px;border-radius:var(--r-chip);padding:2px 9px;font-weight:600}
+  .type-tag.video{color:var(--info);background:var(--info-soft)}
+  .type-tag.audio{color:var(--success);background:var(--success-soft)}
+  .type-tag.tts{color:var(--primary);background:var(--primary-soft)}
+  .row-actions{display:flex;gap:6px;justify-content:flex-end}
+  .icon-btn{width:28px;height:28px;border-radius:7px;color:var(--t3);border:1px solid transparent;display:grid;place-items:center}
+  .icon-btn:hover{background:var(--elevated);border-color:var(--border-2);color:var(--t1)}
+  .mono{font-family:var(--mono);color:var(--t3);font-size:11.5px;white-space:nowrap}
+
+  .usage{display:flex;align-items:center;gap:14px;min-width:280px}
+  .usage .bar{width:150px}
+  .usage .utxt{font-size:11.5px;color:var(--t3);white-space:nowrap}
+
+  /* 试跑 modal */
+  .mask{position:fixed;inset:0;background:rgba(4,8,20,.58);display:none;align-items:center;justify-content:center;z-index:60}
+  .mask.open{display:flex}
+  .modal{width:440px;background:var(--elevated);border:1px solid var(--border-2);border-radius:var(--r-card);
+    box-shadow:var(--shadow-pop);padding:22px}
+  .modal h3{margin:0 0 6px;font-size:16px}
+  .modal p{margin:0 0 16px;color:var(--t3);font-size:12.5px;line-height:1.7}
+  .modal .foot{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+  .phase{display:flex;flex-direction:column;gap:7px;margin-top:12px}
+  .phase .pl{font-size:12px;color:var(--t2)}
+
+  /* toast */
+  .toast{position:fixed;left:50%;bottom:34px;transform:translateX(-50%) translateY(12px);z-index:80;
+    background:var(--elevated);border:1px solid var(--border-2);color:var(--t1);font-size:12.5px;
+    padding:9px 16px;border-radius:var(--r-chip);box-shadow:var(--shadow-pop);opacity:0;pointer-events:none;transition:.18s}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  .view{display:none}
+  .view.on{display:block}
+  .stack{display:flex;flex-direction:column;gap:16px}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 侧栏 -->
+  <aside class="side">
+    <div class="brand"><span class="logo">D</span><span><b>DramaClip</b><small>DRAMA STUDIO</small></span></div>
+    <button class="new-drama">＋ 新建剧</button>
+    <nav class="nav-group">
+      <div class="nav-cap">创作空间</div>
+      <div class="nav-item"><span class="ic">◈</span>工作台</div>
+      <div class="nav-item"><span class="ic">▣</span>剧库<span class="badge">8</span></div>
+      <div class="nav-item"><span class="ic">▶</span>成片库<span class="badge">16</span></div>
+      <div class="nav-item active"><span class="ic">🛠</span>工具箱</div>
+      <div class="nav-cap">资产与引擎</div>
+      <div class="nav-item"><span class="ic">▤</span>资源库</div>
+      <div class="nav-item"><span class="ic">✎</span>文案中心</div>
+      <div class="nav-item"><span class="ic">⚙</span>引擎</div>
+      <div class="nav-item"><span class="ic">⚙</span>设置</div>
+    </nav>
+    <div class="side-foot">帮助与关于</div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <span class="crumb">DramaClip / <b>工具箱</b></span>
+      <label class="global-search"><span>⌕</span><input placeholder="搜索并跳转…" /><kbd>Ctrl K</kbd></label>
+    </div>
+
+    <div class="content">
+      <!-- 页头 -->
+      <div class="page-head">
+        <div>
+          <h1>工具箱</h1>
+          <p>不依赖具体剧的独立小工具：本地视频/音频提取文案、语音转文字、文字转语音；文案可改写后直接送配音，产物统一留存 14 天。</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn" id="openTrial"><span>🚀</span>试跑一条成片</button>
+        </div>
+      </div>
+
+      <!-- 工具 Tabs -->
+      <div class="tabs" id="tabs">
+        <button class="tab on" data-view="extract"><span class="tic">🎬</span>视频文案提取</button>
+        <button class="tab" data-view="asr"><span class="tic">🎙</span>语音转文字</button>
+        <button class="tab" data-view="tts"><span class="tic">🔊</span>文字转语音</button>
+      </div>
+
+      <!-- 流程轨：随当前稿件进度点亮，节点可跳转 -->
+      <div class="flow" id="flow">
+        <div class="fstep done" data-goto="extract">
+          <span class="fnum">✓</span>
+          <span class="ftext"><span class="fname">提取 / 转写</span><span class="fsub">ASR × 硬字幕</span></span>
+        </div>
+        <span class="fline done"></span>
+        <div class="fstep active" data-goto="extract">
+          <span class="fnum">2</span>
+          <span class="ftext"><span class="fname">校对改写</span><span class="fsub">逐句核对 · 改文风</span></span>
+        </div>
+        <span class="fline"></span>
+        <div class="fstep" data-goto="tts">
+          <span class="fnum">3</span>
+          <span class="ftext"><span class="fname">配音合成</span><span class="fsub">选音色 · 长文分块</span></span>
+        </div>
+        <span class="fline"></span>
+        <div class="fstep" data-goto="files">
+          <span class="fnum">4</span>
+          <span class="ftext"><span class="fname">导出 / 复用</span><span class="fsub">SRT · 音频 · 再配音</span></span>
+        </div>
+        <span class="flow-hint">每个工具也可单独使用，文案会自动带到下一步</span>
+      </div>
+
+      <!-- ============ 视频文案提取 ============ -->
+      <section class="view on" id="view-extract">
+        <div class="cols media">
+          <!-- 左：来源与播放 -->
+          <div class="panel">
+            <div class="panel-h"><h3>视频来源</h3><span class="hic">🎞</span></div>
+            <div class="src-row">
+              <div class="path-input" title="D:/in/皇后变卖首饰_ep1.mp4">D:/in/皇后变卖首饰_ep1.mp4</div>
+              <button class="btn sm">选择视频</button>
+            </div>
+            <div class="fmt">支持 mp4/mkv/mov 等常见格式；自动识别语音与硬字幕，输出全文与 SRT。</div>
+
+            <div class="progress-line">
+              <div class="pl-top"><span>提取完成</span><span class="mono">100%</span></div>
+              <div class="bar"><i style="width:100%"></i></div>
+            </div>
+
+            <div class="player">
+              <span class="play">▶</span>
+              <span class="ptime">01:10 / 02:18</span>
+              <span class="track"><i></i></span>
+            </div>
+            <div class="fmt" style="margin-top:10px">点击右侧任意一句，画面会跳到对应时间点。</div>
+          </div>
+
+          <!-- 右：文案结果 + 改写 -->
+          <div class="panel">
+            <div class="panel-h">
+              <h3>提取文案</h3>
+              <span class="hic">📝</span>
+              <div class="hact">
+                <div class="seg" id="extractSeg">
+                  <button class="on" data-cue="cues">逐句时间轴</button>
+                  <button data-cue="full">全文</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="meta-row">
+              <span class="meta">312 字 · 18 行 · 视频 138.2 秒</span>
+              <div class="right">
+                <button class="btn sm" data-toast="SRT 保存框（原型演示）">⬇ 保存 SRT</button>
+                <button class="btn sm" data-toast="全文已复制">⧉ 复制全文</button>
+              </div>
+            </div>
+
+            <div class="cues" id="cueBox">
+              <div class="cue"><span class="tc">0:01</span><span class="tx">皇后变卖首饰，才凑出五千两。</span></div>
+              <div class="cue"><span class="tc">0:08</span><span class="tx">她原以为，这点钱能撑过这个冬天。</span></div>
+              <div class="cue active"><span class="tc">1:10</span><span class="tx">可城外的兵，已经到了三十里铺。</span></div>
+              <div class="cue"><span class="tc">1:16</span><span class="tx">消息传进宫里时，她正把最后一支金簪塞进匣子。</span></div>
+              <div class="cue"><span class="tc">1:24</span><span class="tx">宫女劝她逃，她却只是摇头。</span></div>
+              <div class="cue"><span class="tc">1:31</span><span class="tx">“城在，我在。”</span></div>
+            </div>
+            <textarea class="fulltext" id="fullBox" style="display:none">皇后变卖首饰，才凑出五千两。
+她原以为，这点钱能撑过这个冬天。
+可城外的兵，已经到了三十里铺。
+消息传进宫里时，她正把最后一支金簪塞进匣子。
+宫女劝她逃，她却只是摇头。
+“城在，我在。”</textarea>
+
+            <div class="action-bar">
+              <button class="btn primary" id="sendExtractTts">🔊 送文字转语音</button>
+              <button class="btn" data-goto-rewrite>✎ 改写文案</button>
+              <span class="spacer">
+                <button class="btn ghost sm" data-toast="已在文件夹中定位（原型演示）">📂 打开所在位置</button>
+              </span>
+            </div>
+
+            <!-- 改写 -->
+            <div class="rewrite" id="rewriteBox">
+              <div class="rewrite-h">
+                <b>改写加工</b>
+                <div class="select">
+                  <select>
+                    <option>原文复述（换说法不换事实）</option>
+                    <option>按文风卡重写（对齐解说文风）</option>
+                  </select>
+                </div>
+                <button class="btn sm soft-primary" data-toast="改写完成（原型演示）">改写</button>
+              </div>
+              <textarea>她把首饰一件件当掉，也只凑了五千两。本想着好歹能熬过冬天，谁料兵马已扎到三十里铺。</textarea>
+              <ul class="notes">
+                <li>⚠ 含「镜头/素材」式元叙述或「关注/点赞」引导词时会在此提示，仅标注不自动改写。</li>
+              </ul>
+              <div class="rewrite-foot">
+                <button class="btn sm" data-toast="改写稿已复制">⧉ 复制改写稿</button>
+                <button class="btn sm primary" id="sendRewriteTts">🔊 送改写稿配音</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 语音转文字 ============ -->
+      <section class="view" id="view-asr">
+        <div class="cols media">
+          <div class="panel">
+            <div class="panel-h"><h3>音频来源</h3><span class="hic">🎙</span></div>
+            <div class="src-row">
+              <div class="path-input" title="D:/in/interview.mp3">D:/in/采访录音.mp3</div>
+              <button class="btn sm">选择音频</button>
+            </div>
+            <div class="fmt">支持 mp3/wav/m4a/aac/flac/ogg，纯语音转写（不做画面 OCR）。</div>
+            <div class="wave">
+              <i style="height:34%"></i><i style="height:58%"></i><i style="height:72%"></i><i style="height:46%"></i>
+              <i style="height:80%"></i><i style="height:62%"></i><i style="height:38%"></i><i style="height:66%"></i>
+              <i style="height:88%"></i><i style="height:52%"></i><i style="height:30%"></i><i style="height:70%"></i>
+              <i style="height:44%"></i><i style="height:60%"></i><i style="height:82%"></i><i style="height:36%"></i>
+              <i style="height:54%"></i><i style="height:74%"></i><i style="height:40%"></i><i style="height:64%"></i>
+              <i style="height:48%"></i><i style="height:28%"></i><i style="height:58%"></i><i style="height:76%"></i>
+            </div>
+            <div class="progress-line">
+              <div class="pl-top"><span>转写中 · ASR</span><span class="mono">64%</span></div>
+              <div class="bar"><i style="width:64%"></i></div>
+            </div>
+            <div class="status-msg"><span class="spin"></span><span>转写耗时与音频时长成正比，完成后文案出现在右侧。</span></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-h">
+              <h3>转写结果</h3>
+              <div class="hact">
+                <div class="seg"><button class="on">逐句时间轴</button><button>全文</button></div>
+              </div>
+            </div>
+            <div class="empty-soft" style="padding:44px 18px">
+              转写完成后，逐句文案与时间轴出现在这里；音频没有画面，时间戳仅作只读定位，不提供播放器跳转。
+            </div>
+            <div class="action-bar">
+              <button class="btn primary" disabled>🔊 送文字转语音</button>
+              <span class="spacer"><button class="btn sm" disabled>⬇ 保存 SRT</button></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 文字转语音 ============ -->
+      <section class="view" id="view-tts">
+        <div class="cols tts">
+          <div class="stack">
+            <div class="panel">
+              <div class="panel-h">
+                <h3>合成文案</h3>
+                <span class="hic">🔊</span>
+                <div class="hact">
+                  <span class="source-chip" id="ttsSource" style="display:none">
+                    <span id="ttsSourceName">来自提取文案</span>
+                    <button id="clearTtsSource" title="移除来源标记">✕</button>
+                  </span>
+                  <span class="meta" id="ttsCount">0 字</span>
+                </div>
+              </div>
+              <textarea class="fulltext" id="ttsText" style="min-height:190px"
+                placeholder="粘贴文案全文，或在「视频文案提取 / 语音转文字」结果里点「送配音」。长文由引擎自动分块逐段合成。"></textarea>
+              <div class="action-bar">
+                <button class="btn primary" id="synthBtn">合成语音</button>
+                <button class="btn" data-toast="已开始试听当前音色（原型演示）">▶ 试听音色</button>
+                <span class="spacer"><span class="hint">当前为本地长文合成，产物自动缓存，重复文案不重复计费/计算。</span></span>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-h">
+                <h3>配音音色</h3>
+                <span class="hic">🎚</span>
+                <div class="hact"><button class="btn sm ghost" data-toast="跳转资源库 · 声音资产（原型演示）">管理音色 →</button></div>
+              </div>
+              <div class="voice-list" id="voiceList">
+                <div class="voice on">
+                  <span class="vradio"></span>
+                  <span class="vmain">
+                    <span class="vname">解说男声 · 沉稳叙事 <span class="engine-badge">本地引擎</span></span>
+                    <span class="vsub">低音、语速中等 · 适合悬疑/剧情解说</span>
+                  </span>
+                  <button class="vplay" data-toast="试听：解说男声">▶</button>
+                </div>
+                <div class="voice">
+                  <span class="vradio"></span>
+                  <span class="vmain">
+                    <span class="vname">解说女声 · 清亮快节奏 <span class="engine-badge">本地引擎</span></span>
+                    <span class="vsub">高音、语速偏快 · 适合爽点密集剪辑</span>
+                  </span>
+                  <button class="vplay" data-toast="试听：解说女声">▶</button>
+                </div>
+                <div class="voice">
+                  <span class="vradio"></span>
+                  <span class="vmain">
+                    <span class="vname">皇后 · 角色音 <span class="engine-badge">音色卡</span></span>
+                    <span class="vsub">绑定自《宫墙柳》角色 · 仅本工具选用，不影响剧内配音配置</span>
+                  </span>
+                  <button class="vplay" data-toast="试听：皇后">▶</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右：本次合成结果 -->
+          <div class="panel">
+            <div class="panel-h"><h3>合成结果</h3><span class="hic">🎧</span></div>
+            <div class="synth-result" id="synthEmpty">
+              <div class="empty-soft">还没有合成音频。<br />选好音色、粘贴文案后点「合成语音」。</div>
+            </div>
+            <div class="synth-result" id="synthDone" style="display:none">
+              <div class="audio-box">
+                <div class="audio-top">
+                  <span class="big-play">▶</span>
+                  <div style="min-width:0">
+                    <div class="audio-name">皇后变卖首饰_配音.wav</div>
+                    <div class="audio-meta">02:31 · 48 kHz · 3.6 MB</div>
+                  </div>
+                </div>
+                <div class="audio-track"><i id="playProg"></i></div>
+              </div>
+              <div class="kv"><span>音色</span><b>解说男声 · 沉稳叙事</b></div>
+              <div class="kv"><span>引擎</span><b>audiocpp</b></div>
+              <div class="kv"><span>字数</span><b>312</b></div>
+              <div class="action-bar" style="border-top:0;padding-top:0;margin-top:2px">
+                <button class="btn sm primary" data-toast="已在文件夹中定位（原型演示）">📂 打开目录</button>
+                <button class="btn sm" data-toast="另存为（原型演示）">⬇ 另存为</button>
+                <button class="btn sm ghost" data-toast="已用相同文案重新合成">↻ 重新合成</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ 最近产物 + 用量 ============ -->
+      <div class="panel" id="files">
+        <div class="panel-h">
+          <h3>最近产物</h3>
+          <span class="hint">提取文案、SRT 与配音文件统一保存在 data/tools，按保留策略自动清理</span>
+          <div class="hact">
+            <div class="usage">
+              <span class="utxt">1.2 / 2.0 GB</span>
+              <span class="bar"><i style="width:60%"></i></span>
+              <button class="btn sm ghost" data-toast="已按 14 天 / 200 个任务策略清理（原型演示）">立即清理</button>
+            </div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>文件</th><th>类型</th><th>产物</th><th>大小</th><th>时间</th><th style="text-align:right">操作</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><div class="fname-cell"><span class="ficon">🎞</span><span style="min-width:0"><div class="nm">皇后变卖首饰_ep1.mp4</div><div class="sub">D:/in · 02:18</div></span></div></td>
+              <td><span class="type-tag video">视频提取</span></td>
+              <td class="mono">copy.txt · copy.srt</td>
+              <td class="mono">2.4 MB</td>
+              <td class="mono">12 分钟前</td>
+              <td><div class="row-actions">
+                <button class="icon-btn" title="打开目录" data-toast="打开目录">📂</button>
+                <button class="icon-btn" title="保存 SRT" data-toast="保存 SRT">⬇</button>
+                <button class="icon-btn" title="送配音" data-goto="tts">🔊</button>
+              </div></td>
+            </tr>
+            <tr>
+              <td><div class="fname-cell"><span class="ficon">🎙</span><span style="min-width:0"><div class="nm">采访录音.mp3</div><div class="sub">D:/in · 36:04</div></span></div></td>
+              <td><span class="type-tag audio">语音转文字</span></td>
+              <td class="mono">copy.txt · copy.srt</td>
+              <td class="mono">1.1 MB</td>
+              <td class="mono">昨天 21:08</td>
+              <td><div class="row-actions">
+                <button class="icon-btn" title="打开目录" data-toast="打开目录">📂</button>
+                <button class="icon-btn" title="保存 SRT" data-toast="保存 SRT">⬇</button>
+                <button class="icon-btn" title="送配音" data-goto="tts">🔊</button>
+              </div></td>
+            </tr>
+            <tr>
+              <td><div class="fname-cell"><span class="ficon">🔊</span><span style="min-width:0"><div class="nm">解说稿-v3.wav</div><div class="sub">解说男声 · 312 字</div></span></div></td>
+              <td><span class="type-tag tts">文字转语音</span></td>
+              <td class="mono">tts/9f3a….wav</td>
+              <td class="mono">3.6 MB</td>
+              <td class="mono">昨天 18:42</td>
+              <td><div class="row-actions">
+                <button class="icon-btn" title="播放" data-toast="播放音频">▶</button>
+                <button class="icon-btn" title="打开目录" data-toast="打开目录">📂</button>
+                <button class="icon-btn" title="另存为" data-toast="另存为">⬇</button>
+              </div></td>
+            </tr>
+            <tr>
+              <td><div class="fname-cell"><span class="ficon">🎞</span><span style="min-width:0"><div class="nm">第三集_高能片段.mkv</div><div class="sub">D:/in · 01:52</div></span></div></td>
+              <td><span class="type-tag video">视频提取</span></td>
+              <td class="mono">copy.txt · copy.srt</td>
+              <td class="mono">1.8 MB</td>
+              <td class="mono">3 天前</td>
+              <td><div class="row-actions">
+                <button class="icon-btn" title="打开目录" data-toast="打开目录">📂</button>
+                <button class="icon-btn" title="保存 SRT" data-toast="保存 SRT">⬇</button>
+                <button class="icon-btn" title="送配音" data-goto="tts">🔊</button>
+              </div></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="fmt" style="margin-top:11px">
+          「最近产物」需要后端补一个 tools 产物列表查询（当前文件已落盘，但刷新页面后前端不保留历史）；用量与清理接口已存在，可直接接通。
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- 试跑 modal -->
+<div class="mask" id="trialMask">
+  <div class="modal">
+    <h3>试跑一条（免文案模式）</h3>
+    <p>选一部还没出过片的剧，用第一集素材、纯原片剪辑模式快速出第一条成片；不依赖文案模型，首次会先做单集分析。</p>
+    <div class="select" style="width:100%">
+      <select style="width:100%"><option>宫墙柳</option><option>深夜食堂</option></select>
+    </div>
+    <div class="phase">
+      <div class="pl">① 单集分析 · 62%</div>
+      <div class="bar"><i style="width:62%"></i></div>
+      <div class="pl" style="color:var(--t4)">分析约 3–8 分钟，完成后自动挑选高冲突片段并合成。</div>
+    </div>
+    <div class="foot">
+      <button class="btn" id="closeTrial">收起</button>
+      <button class="btn primary" data-toast="原型演示：实际将启动试跑作业">开始试跑</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  var toastEl=document.getElementById('toast'), toastTimer=null;
+  function toast(msg){
+    toastEl.textContent=msg; toastEl.classList.add('show');
+    clearTimeout(toastTimer); toastTimer=setTimeout(function(){toastEl.classList.remove('show')},1800);
+  }
+  document.addEventListener('click',function(e){
+    var t=e.target.closest('[data-toast]');
+    if(t){ toast(t.getAttribute('data-toast')); }
+  });
+
+  // Tabs
+  var tabs=document.querySelectorAll('#tabs .tab');
+  function go(view){
+    tabs.forEach(function(b){b.classList.toggle('on',b.dataset.view===view)});
+    document.querySelectorAll('.view').forEach(function(v){v.classList.toggle('on',v.id==='view-'+view)});
+  }
+  tabs.forEach(function(b){b.addEventListener('click',function(){go(b.dataset.view)});});
+  document.querySelectorAll('[data-goto="tts"]').forEach(function(b){
+    b.addEventListener('click',function(){go('tts')});
+  });
+
+  // 流程轨跳转
+  document.querySelectorAll('.fstep').forEach(function(s){
+    s.addEventListener('click',function(){
+      var g=s.dataset.goto;
+      if(g==='files'){document.getElementById('files').scrollIntoView({behavior:'smooth'});}
+      else{go(g);}
+    });
+  });
+
+  // 逐句 / 全文
+  var seg=document.getElementById('extractSeg');
+  var cueBox=document.getElementById('cueBox'), fullBox=document.getElementById('fullBox');
+  seg.querySelectorAll('button').forEach(function(b){
+    b.addEventListener('click',function(){
+      seg.querySelectorAll('button').forEach(function(x){x.classList.remove('on')});
+      b.classList.add('on');
+      var cue=b.dataset.cue==='cues';
+      cueBox.style.display=cue?'block':'none';
+      fullBox.style.display=cue?'none':'block';
+    });
+  });
+  cueBox.querySelectorAll('.cue').forEach(function(row){
+    row.addEventListener('click',function(){
+      cueBox.querySelectorAll('.cue').forEach(function(x){x.classList.remove('active')});
+      row.classList.add('active');
+    });
+  });
+
+  // 送配音
+  var ttsText=document.getElementById('ttsText'), ttsCount=document.getElementById('ttsCount');
+  var sourceChip=document.getElementById('ttsSource'), sourceName=document.getElementById('ttsSourceName');
+  function sendToTts(text,name){
+    ttsText.value=text; ttsCount.textContent=text.replace(/\s/g,'').length+' 字';
+    if(name){sourceName.textContent='来自：'+name; sourceChip.style.display='inline-flex';}
+    go('tts'); toast('文案已带入文字转语音');
+  }
+  document.getElementById('sendExtractTts').addEventListener('click',function(){
+    sendToTts(fullBox.value,'视频提取文案');
+  });
+  document.getElementById('sendRewriteTts').addEventListener('click',function(){
+    var rw=document.querySelector('#rewriteBox textarea').value;
+    sendToTts(rw,'改写稿');
+  });
+  document.getElementById('clearTtsSource').addEventListener('click',function(){
+    sourceChip.style.display='none';
+  });
+  ttsText.addEventListener('input',function(){
+    ttsCount.textContent=ttsText.value.replace(/\s/g,'').length+' 字';
+  });
+
+  // 音色选择
+  document.querySelectorAll('#voiceList .voice').forEach(function(v){
+    v.addEventListener('click',function(e){
+      if(e.target.closest('.vplay'))return;
+      document.querySelectorAll('#voiceList .voice').forEach(function(x){x.classList.remove('on')});
+      v.classList.add('on');
+    });
+  });
+
+  // 合成结果（原型假进度）
+  document.getElementById('synthBtn').addEventListener('click',function(){
+    if(!ttsText.value.trim()){toast('先粘贴文案');return;}
+    var btn=this; btn.disabled=true; btn.textContent='合成中…';
+    setTimeout(function(){
+      btn.disabled=false; btn.textContent='合成语音';
+      document.getElementById('synthEmpty').style.display='none';
+      document.getElementById('synthDone').style.display='flex';
+      toast('合成完成（312 字 · audiocpp）');
+    },900);
+  });
+
+  // 试跑 modal
+  var mask=document.getElementById('trialMask');
+  document.getElementById('openTrial').addEventListener('click',function(){mask.classList.add('open')});
+  document.getElementById('closeTrial').addEventListener('click',function(){mask.classList.remove('open')});
+  mask.addEventListener('click',function(e){if(e.target===mask)mask.classList.remove('open')});
+})();
+</script>
+</body>
+</html>
