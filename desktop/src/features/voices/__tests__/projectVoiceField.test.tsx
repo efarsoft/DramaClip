@@ -121,7 +121,7 @@ describe('ProjectVoiceSection · 现状', () => {
       }),
     );
     show();
-    expect(await screen.findByText('林晚 · audio.cpp')).toBeTruthy();
+    expect(await screen.findByText('林晚 · 本地配音')).toBeTruthy();
     expect(screen.getByText('试听')).toBeTruthy();
     expect(screen.getByText(/解\s*绑/)).toBeTruthy();
   });

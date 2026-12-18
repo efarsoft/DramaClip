@@ -35,7 +35,7 @@ const idleQueue: ExportQueue = {
   submitting: false,
   rejected: [],
   error: '',
-  run: vi.fn(resolved),
+  run: vi.fn(() => Promise.resolve(true)),
 };
 
 /** 一条最小方案：文案只有一句拐点钩子，够 PlanPickList 画出勾选行。 */
@@ -185,11 +185,11 @@ describe('选模式底栏：目标多选与条数', () => {
         avgBytes={null}
       />,
     );
-    // 默认每模式勾 2 条（不用盲选），所以要把这两条点掉才落到「已选 0」
-    fireEvent.click(await screen.findByText('第 p1 条的钩子。'));
-    fireEvent.click(await screen.findByText('第 p2 条的钩子。'));
+    // 默认每模式勾 2 条（不用盲选）；三栏审查页里中栏是详情，勾选操作走左栏方案卡。
+    fireEvent.click(await screen.findByRole('button', { name: '取消选择方案：角度 p1' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消选择方案：角度 p2' }));
     expect(await screen.findByText('已选 0 / 2 条方案')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /开始出片/ }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: /生成成片/ }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByText('先勾选至少一条方案')).toBeTruthy();
   });
 });

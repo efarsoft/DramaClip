@@ -57,7 +57,14 @@ it('坏方案缺 plan_data 时仍可重掷，并默认按拉新目标排除原�
     await result.current(broken);
   });
 
-  expect(planVariants).toHaveBeenCalledWith('proj', ['full_narration'], 1, ['broken'], ['pull_new']);
+  expect(planVariants).toHaveBeenCalledWith(
+    'proj',
+    ['full_narration'],
+    1,
+    ['broken'],
+    ['pull_new'],
+    { episodeIds: ['ep1'] },
+  );
   expect(setError).toHaveBeenCalledWith('');
   expect(setError.mock.calls.every(([reason]) => reason === '')).toBe(true);
   expect(jobIdRef.current).toBeNull();

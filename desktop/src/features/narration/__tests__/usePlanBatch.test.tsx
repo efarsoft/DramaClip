@@ -23,9 +23,11 @@ vi.mock('../../../services/client', () => ({
       projectId: string,
       modes: string[],
       k: number,
-      _exclude?: string[],
+      excludePlanIds?: string[],
       promoTasks?: string[],
-    ): unknown => planVariants(projectId, modes, k, promoTasks),
+      options?: { episodeIds?: readonly string[] | null },
+    ): unknown =>
+      planVariants(projectId, modes, k, excludePlanIds, promoTasks, options),
     listPlans: (projectId: string, batchId?: string): unknown => listPlans(projectId, batchId),
   },
   analysisApi: { status: (jobId: string): unknown => status(jobId) },
@@ -64,11 +66,87 @@ it('规划走 narration.plan_variants，并按本次批次取回方案', async (
     await result.current.run(['full_narration'], 3, ['pull_new', 'follow_next']);
   });
 
-  expect(planVariants).toHaveBeenCalledWith('p1', ['full_narration'], 3, ['pull_new', 'follow_next']);
+  expect(planVariants).toHaveBeenCalledWith(
+    'p1',
+    ['full_narration'],
+    3,
+    undefined,
+    ['pull_new', 'follow_next'],
+    {
+      episodeIds: null,
+      rawOptions: {
+        target_duration_s: null,
+        source_mode: 'auto',
+        avoid_history: true,
+      },
+    },
+  );
   expect(result.current.spec?.promoTasks).toEqual(['pull_new', 'follow_next']);
+  expect(result.current.spec?.episodeIds).toBeNull();
   expect(listPlans).toHaveBeenCalledWith('p1', 'job-1');
   expect(result.current.plans).toEqual([PLAN]);
   expect(result.current.planning).toBe(false);
+});
+
+it('显式取材范围随规划请求和批次规格一起保存', async () => {
+  planVariants.mockResolvedValue({ job_id: 'job-scope', k: 1, batch_id: 'job-scope' });
+  status.mockResolvedValue({ status: 'completed', progress: 100, message: '完成' });
+  listPlans.mockResolvedValue([]);
+
+  const { result } = renderHook(() => usePlanBatch('p1'), { wrapper });
+  await act(async () => {
+    await result.current.run(['raw_clip'], 1, ['pull_new'], ['e2', 'e1']);
+  });
+
+  expect(planVariants).toHaveBeenCalledWith(
+    'p1',
+    ['raw_clip'],
+    1,
+    undefined,
+    ['pull_new'],
+    {
+      episodeIds: ['e2', 'e1'],
+      rawOptions: {
+        target_duration_s: null,
+        source_mode: 'auto',
+        avoid_history: true,
+      },
+    },
+  );
+  expect(result.current.spec?.episodeIds).toEqual(['e2', 'e1']);
+});
+
+it('纯原片时长、取材方式和历史避重参数随请求保存', async () => {
+  planVariants.mockResolvedValue({ job_id: 'job-raw', k: 1, batch_id: 'job-raw' });
+  status.mockResolvedValue({ status: 'completed', progress: 100, message: '完成' });
+  listPlans.mockResolvedValue([]);
+
+  const { result } = renderHook(() => usePlanBatch('p1'), { wrapper });
+  const rawOptions = {
+    targetDurationS: 60,
+    sourceMode: 'cross' as const,
+    avoidHistory: false,
+  };
+  await act(async () => {
+    await result.current.run(['raw_clip'], 1, ['pull_new'], null, rawOptions);
+  });
+
+  expect(planVariants).toHaveBeenCalledWith(
+    'p1',
+    ['raw_clip'],
+    1,
+    undefined,
+    ['pull_new'],
+    {
+      episodeIds: null,
+      rawOptions: {
+        target_duration_s: 60,
+        source_mode: 'cross',
+        avoid_history: false,
+      },
+    },
+  );
+  expect(result.current.spec?.rawOptions).toEqual(rawOptions);
 });
 
 it('作业失败时说出原因，同时取回已落库的部分方案（规划队列逐条点亮）', async () => {

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { NarrationPlan } from '@dramaclip/protocol';
-import { HOOK_MAX, planCardView } from '../planCards';
+import { groupPlansByMode, planCardView, selectionStateOf, HOOK_MAX } from '../planCards';
 
 function plan(over: Partial<NarrationPlan>): NarrationPlan {
   return {
@@ -29,6 +29,13 @@ function withTexts(...texts: string[]): NarrationPlan {
       narration_texts: texts.map((text, i) => ({ id: `n${String(i)}`, text })),
     },
   });
+}
+
+/** noUncheckedIndexedAccess 下取定长数组元素：测试里缺元素直接抛，不用非空断言。 */
+function at<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new Error(`测试数组缺少下标 ${String(index)} 的元素`);
+  return item;
 }
 
 describe('钩子首句', () => {
@@ -258,5 +265,85 @@ describe('转化门禁', () => {
     expect(card.hook).toBe('');
     expect(card.pickable).toBe(false);
     expect(card.gate).toBe('方案数据损坏');
+  });
+});
+
+describe('批量选择三态', () => {
+  it('候选为空按未选，不显示成全选', () => {
+    expect(selectionStateOf([], [])).toBe('none');
+    expect(selectionStateOf(['x'], [])).toBe('none');
+  });
+
+  it('按候选集合判定 none/some/all，忽略候选外的已选 id', () => {
+    const candidates = ['a', 'b', 'c'];
+    expect(selectionStateOf([], candidates)).toBe('none');
+    expect(selectionStateOf(['a'], candidates)).toBe('some');
+    expect(selectionStateOf(['a', 'b', 'c', 'ghost'], candidates)).toBe('all');
+  });
+});
+
+describe('按解说模式分组', () => {
+  function modePlan(id: string, narration_mode: NarrationPlan['narration_mode'], over: Partial<NarrationPlan> = {}) {
+    return plan({ id, narration_mode, ...over });
+  }
+
+  it('按给定模式顺序排列，未知模式垫后并保持首次出现顺序', () => {
+    const groups = groupPlansByMode(
+      [
+        modePlan('u1', 'inner_monologue'),
+        modePlan('c1', 'cross_narration'),
+        modePlan('u2', 'dual_host_chat'),
+        modePlan('f1', 'full_narration'),
+      ],
+      ['full_narration', 'cross_narration'],
+    );
+    expect(groups.map((g) => g.mode)).toEqual([
+      'full_narration',
+      'cross_narration',
+      'inner_monologue',
+      'dual_host_chat',
+    ]);
+    expect(at(groups, 1).plans.map((p) => p.id)).toEqual(['c1']);
+  });
+
+  it('selectableIds 排除过不了门禁的方案，issueCount 只数文案体检结论', () => {
+    const groups = groupPlansByMode([
+      modePlan('ok', 'cross_narration', { status: 'ready' }),
+      modePlan('blocked', 'cross_narration', { status: 'ready', block_reason: '数据损坏' }),
+      modePlan('copy-issue', 'cross_narration', {
+        status: 'ready',
+        defects: [
+          {
+            target: 'copy',
+            rule_id: 'COPY_SENTENCE_LENGTH',
+            layer: 'copy',
+            severity: 'soft',
+            location: 'n0',
+            message: '句子太长',
+            fix_hint: '',
+            needs_human: true,
+          },
+        ],
+      }),
+      modePlan('script-issue', 'cross_narration', {
+        status: 'ready',
+        defects: [
+          {
+            target: 'script',
+            rule_id: 'SCRIPT_GAP',
+            layer: 'script',
+            severity: 'hard',
+            location: 'n0',
+            message: '取材窗口接不上',
+            fix_hint: '',
+            needs_human: false,
+          },
+        ],
+      }),
+    ]);
+    expect(groups).toHaveLength(1);
+    const only = at(groups, 0);
+    expect(only.selectableIds).toEqual(['ok', 'copy-issue', 'script-issue']);
+    expect(only.issueCount).toBe(1);
   });
 });

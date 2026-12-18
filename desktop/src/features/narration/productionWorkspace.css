@@ -1,0 +1,67 @@
+.dc-pr-plan {
+  display: grid;
+  grid-template-columns: 320px minmax(420px, 1fr) 320px;
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+
+.dc-pr-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dc-pr-queue-col {
+  position: sticky;
+  top: 0;
+}
+
+.dc-pr-plan .ant-card,
+.dc-pr-queue-box {
+  border-radius: 14px;
+}
+
+.dc-pr-queue-box {
+  padding: 14px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0)),
+    #171e2c;
+  border: 1px solid rgba(226, 232, 255, 0.08);
+  box-shadow: 0 18px 50px -28px rgba(0, 0, 0, 0.72);
+}
+
+.dc-pr-queue-box h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f2f5ff;
+}
+
+.dc-pr-queue-box p {
+  margin: 8px 0 0;
+  color: #7f8aa5;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.dc-pr-queue-box .ant-alert {
+  margin-top: 10px;
+}
+
+@media (max-width: 1500px) {
+  .dc-pr-plan {
+    grid-template-columns: 292px minmax(380px, 1fr) 292px;
+  }
+}
+
+@media (max-width: 1280px) {
+  .dc-pr-plan {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dc-pr-queue-col {
+    position: static;
+  }
+}

@@ -49,6 +49,7 @@ export function PlanCard({
   episodeCovers = {},
   onReroll,
   rerolling = false,
+  compact = false,
 }: {
   plan: NarrationPlan;
   checked: boolean;
@@ -58,6 +59,8 @@ export function PlanCard({
   /** 重掷此条（规格 §1.3 补救入口）：提供才显示按钮——详情页等只读场合不传。 */
   onReroll?: () => void;
   rerolling?: boolean;
+  /** 审查左栏的紧凑密度：更小内边距与行距；信息行不删（删行会丢服务端结论）。 */
+  compact?: boolean;
 }) {
   const card = planCardView(plan);
   // 取材集如实展示全集分布（真机误读修正）；封面缩略图已移除——业主裁决：
@@ -82,7 +85,12 @@ export function PlanCard({
       // Card 根节点不要设 display:flex：antd 的 `.ant-card-body` 会变成 flex item，
       // 默认 min-width:auto 不允许收缩到内容最小宽度，卡内的单行截断文本（nowrap）
       // 就会把 body 撑得比卡片还宽，文字直接压到相邻的卡上（1696×1058 实机复现）。
-      styles={{ body: { minWidth: 0 } }}
+      styles={{
+        body: {
+          minWidth: 0,
+          ...(compact ? { padding: '8px 10px' } : null),
+        },
+      }}
       style={{
         borderColor: checked ? tokens.colorPrimary : tokens.border,
         background: checked ? tokens.accentSoft : undefined,
@@ -90,7 +98,16 @@ export function PlanCard({
         cursor: card.pickable ? 'pointer' : 'not-allowed',
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm, minHeight: 130, flex: 1, minWidth: 0 }}>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: compact ? 5 : tokens.spaceSm,
+          minHeight: compact ? 0 : 130,
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
         <CardHeader
           card={card}
           recommended={recommended}
@@ -104,12 +121,14 @@ export function PlanCard({
             {card.hook}
           </span>
         )}
-        {card.reason !== '' && (
+        {/* 紧凑密度下理由/关系证据移到中栏详情，左栏只留钩子与体检结论；
+            规划队列等非 compact 复用方仍在卡内展示。 */}
+        {!compact && card.reason !== '' && (
           <span style={clampLine(tokens.text.body.size, tokens.text.body.leading, tokens.textSecondary)} title={card.reason}>
             {card.reason}
           </span>
         )}
-        {card.assets !== '' && (
+        {!compact && card.assets !== '' && (
           <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.textSecondary)} title={card.assets}>
             {card.assets}
           </span>
@@ -257,7 +276,7 @@ function clampLine(
 }
 
 /** 文案全文查看：旁白逐段拼读（段 id 只给运维对账用，正文不打扰阅读）。 */
-function PlanCopyButton({ plan }: { plan: NarrationPlan }): ReactElement {
+export function PlanCopyButton({ plan }: { plan: NarrationPlan }): ReactElement {
   const [open, setOpen] = useState(false);
   return (
     <>

@@ -12,7 +12,8 @@ function card(mode: string, extra: Partial<ModeCardMeta> = {}): ModeCardMeta {
     hidden: false,
     order: 0,
     overridden: false,
-    variant_of: null,
+    params: {},
+    template_of: null,
     mode,
     ...extra,
   };
@@ -64,6 +65,20 @@ describe('changedPatches', () => {
 
   it('没动就不出补丁（保存钮因此可判空转）', () => {
     expect(changedPatches(SERVER, draftRows(SERVER))).toEqual([]);
+  });
+
+  it('内置卡改了出片参数才进补丁（与自定义模板行为对称）', () => {
+    const rows = draftRows(SERVER).map((row) =>
+      row.mode === 'intro_narration' ? { ...row, params: { 'export.bgm': 'false' } } : row,
+    );
+    expect(changedPatches(SERVER, rows)).toEqual([
+      { mode: 'intro_narration', params: { 'export.bgm': 'false' } },
+    ]);
+  });
+
+  it('draftRows 带出服务端已绑的 params', () => {
+    const withP = [card('intro_narration', { params: { 'narration.variants_per_mode': '5' } })];
+    expect(draftRows(withP)[0]?.params).toEqual({ 'narration.variants_per_mode': '5' });
   });
 
   it('稀疏 order 是合法展示值，不编辑时不该被归一成补丁', () => {

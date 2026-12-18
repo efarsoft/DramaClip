@@ -4,7 +4,7 @@
 import { App as AntdApp } from 'antd';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ModeCardMeta, ModesMetaListResult, ModeVariantView, VariantBaseInfo } from '@dramaclip/protocol';
+import type { ModeCardMeta, ModesMetaListResult, ModeTemplateView, TemplateBaseInfo } from '@dramaclip/protocol';
 import { useModeMetaStore } from '../../../components/modeMeta';
 import { ModeManageModal } from '../ModeManageModal';
 
@@ -22,7 +22,7 @@ vi.mock('../../../services/client', () => ({
     update: (patch: unknown) => api.update(patch),
     reset: (mode: string) => api.reset(mode),
   },
-  modesVariantApi: {
+  modesTemplateApi: {
     create: (params: unknown) => api.create(params),
     update: (params: unknown) => api.update(params),
     archive: (params: unknown) => api.archive(params),
@@ -37,7 +37,8 @@ function card(mode: string, label: string, extra: Partial<ModeCardMeta> = {}): M
     hidden: false,
     order: 0,
     overridden: false,
-    variant_of: null,
+    params: {},
+    template_of: null,
     ...extra,
     mode,
     label,
@@ -48,19 +49,21 @@ const RAW_CARD = card('raw_clip', '纯原片剪辑', { needs: [], order: 0 });
 const INTRO_CARD = card('intro_narration', '片头解说', { order: 1, overridden: true });
 const SERVER_CARDS = [RAW_CARD, INTRO_CARD];
 
-const BASE: VariantBaseInfo = {
+const BASE: TemplateBaseInfo = {
   mode: 'intro_narration',
   brief_keys: ['brief.intro_hook', 'brief.cta_intro'],
   brief_defaults: { 'brief.intro_hook': '出厂钩子', 'brief.cta_intro': '出厂收尾' },
   brief_titles: { 'brief.intro_hook': '片头钩子', 'brief.cta_intro': '片头解说·收尾' },
 };
 
-const VARIANT: ModeVariantView = {
-  mode: 'v_0a1b2c3d',
+const VARIANT: ModeTemplateView = {
+  mode: 't_0a1b2c3d',
   base: 'intro_narration',
   label: '片头·悬念加强版',
   desc: '钩子更狠',
   briefs: { 'brief.intro_hook': '第一句必须是悬念问句' },
+  params: {},
+  promo_tasks: [],
   brief_defaults: BASE.brief_defaults,
   archived: false,
 };
@@ -68,7 +71,7 @@ const VARIANT: ModeVariantView = {
 const WITH_VARIANT = [
   RAW_CARD,
   INTRO_CARD,
-  card('v_0a1b2c3d', '片头·悬念加强版', { order: 1, overridden: true, variant_of: 'intro_narration' }),
+  card('t_0a1b2c3d', '片头·悬念加强版', { order: 1, overridden: true, template_of: 'intro_narration' }),
   card('cross_narration', '交叉解说', { order: 2 }),
 ];
 
@@ -81,7 +84,7 @@ function Harness(): React.ReactElement {
 }
 
 beforeEach(() => {
-  useModeMetaStore.setState({ cards: SERVER_CARDS, variants: [], variantBases: [], settled: true });
+  useModeMetaStore.setState({ cards: SERVER_CARDS, templates: [], templateBases: [], settled: true });
 });
 
 afterEach(() => {
@@ -99,11 +102,11 @@ describe('ModeManageModal', () => {
 
   it('变体卡不进内置行：只在内置卡里排序，位次不被变体顶偏', async () => {
     api.update.mockResolvedValue({ ok: true });
-    api.list.mockResolvedValue({ modes: WITH_VARIANT, variants: [VARIANT], variant_bases: [BASE] });
+    api.list.mockResolvedValue({ modes: WITH_VARIANT, templates: [VARIANT], template_bases: [BASE] });
     useModeMetaStore.setState({
       cards: WITH_VARIANT,
-      variants: [VARIANT],
-      variantBases: [BASE],
+      templates: [VARIANT],
+      templateBases: [BASE],
     });
     render(<Harness />);
     // 变体的名字只是清单里的一行文字，不是可编辑的内置卡输入框
@@ -123,14 +126,14 @@ describe('ModeManageModal', () => {
     ]);
   });
 
-  it('归档走 variants.archive 并刷新合并视图', async () => {
+  it('归档走 templates.archive 并刷新合并视图', async () => {
     api.archive.mockResolvedValue({ ok: true });
-    api.list.mockResolvedValue({ modes: WITH_VARIANT, variants: [VARIANT], variant_bases: [BASE] });
-    useModeMetaStore.setState({ cards: WITH_VARIANT, variants: [VARIANT], variantBases: [BASE] });
+    api.list.mockResolvedValue({ modes: WITH_VARIANT, templates: [VARIANT], template_bases: [BASE] });
+    useModeMetaStore.setState({ cards: WITH_VARIANT, templates: [VARIANT], templateBases: [BASE] });
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: '归档' }));
     await waitFor(() => {
-      expect(api.archive).toHaveBeenCalledWith({ mode: 'v_0a1b2c3d', archived: true });
+      expect(api.archive).toHaveBeenCalledWith({ mode: 't_0a1b2c3d', archived: true });
     });
     await waitFor(() => {
       expect(api.list).toHaveBeenCalled();
@@ -139,7 +142,7 @@ describe('ModeManageModal', () => {
 
   it('改名后保存只发改动过的卡，并刷新合并视图', async () => {
     api.update.mockResolvedValue({ ok: true });
-    api.list.mockResolvedValue({ modes: SERVER_CARDS, variants: [], variant_bases: [] });
+    api.list.mockResolvedValue({ modes: SERVER_CARDS, templates: [], template_bases: [] });
     render(<Harness />);
     const input = screen.getByDisplayValue('片头解说');
     fireEvent.change(input, { target: { value: '开场炸点' } });
@@ -155,7 +158,7 @@ describe('ModeManageModal', () => {
 
   it('重排后两张卡都发 order', async () => {
     api.update.mockResolvedValue({ ok: true });
-    api.list.mockResolvedValue({ modes: SERVER_CARDS, variants: [], variant_bases: [] });
+    api.list.mockResolvedValue({ modes: SERVER_CARDS, templates: [], template_bases: [] });
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: '上移 片头解说' }));
     fireEvent.click(screen.getByRole('button', { name: /保存/ }));
@@ -168,7 +171,7 @@ describe('ModeManageModal', () => {
 
   it('恢复默认发 reset 并回读', async () => {
     api.reset.mockResolvedValue({ ok: true });
-    api.list.mockResolvedValue({ modes: SERVER_CARDS, variants: [], variant_bases: [] });
+    api.list.mockResolvedValue({ modes: SERVER_CARDS, templates: [], template_bases: [] });
     render(<Harness />);
     // 两行都有恢复默认钮，只有带覆盖的「片头解说」可点
     const enabled = screen

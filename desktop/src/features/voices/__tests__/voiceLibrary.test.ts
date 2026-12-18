@@ -69,16 +69,16 @@ describe('badgeOf · 四档状态', () => {
 
 describe('metaLine · 来源行', () => {
   it('来源·形态·引擎·时长四件事，时长一位小数', () => {
-    expect(metaLine(card())).toBe('本剧提取 · 克隆 · audio.cpp · 12.4s');
+    expect(metaLine(card())).toBe('本剧提取 · 克隆 · 本地配音 · 12.4s');
   });
 
   it('拿不到时长就省掉这一段，不写 0.0s', () => {
-    expect(metaLine(card({ qc: {} }))).toBe('本剧提取 · 克隆 · audio.cpp');
+    expect(metaLine(card({ qc: {} }))).toBe('本剧提取 · 克隆 · 本地配音');
   });
 
   it('内置直用卡：来源与形态一起说清「这是模型自带的声音」', () => {
     const builtin = card({ source: 'builtin', kind: 'preset.local', engine: 'audiocpp' });
-    expect(metaLine(builtin)).toBe('内置 · 直用 · audio.cpp · 12.4s');
+    expect(metaLine(builtin)).toBe('内置 · 直用 · 本地配音 · 12.4s');
   });
 
   it('云端预设的形态自己就带着代价：直用·云端', () => {

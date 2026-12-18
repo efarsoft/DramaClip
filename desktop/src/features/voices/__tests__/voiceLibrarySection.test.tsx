@@ -128,7 +128,7 @@ describe('VoiceLibrarySection · 三种形态', () => {
 
   it('卡上写清来源·形态·引擎·时长与徽章', () => {
     show({ lib: library({ items: [card()] }) });
-    expect(screen.getByText('本剧提取 · 克隆 · audio.cpp · 12.4s')).toBeTruthy();
+    expect(screen.getByText('本剧提取 · 克隆 · 本地配音 · 12.4s')).toBeTruthy();
     expect(screen.getByText('可用')).toBeTruthy();
     expect(screen.getByTestId('voice-card-vp_1')).toBeTruthy();
   });
@@ -148,13 +148,13 @@ describe('VoiceLibrarySection · 三种形态', () => {
         ],
       }),
     });
-    expect(screen.getByText('内置 · 直用 · audio.cpp · 12.4s')).toBeTruthy();
+    expect(screen.getByText('内置 · 直用 · 本地配音 · 12.4s')).toBeTruthy();
     expect(screen.getByTestId('voice-origin-vp_1').textContent).toContain('Apache-2.0');
   });
 
   it('引擎对不上时把原因常驻在卡上，而不是只做悬停提示', () => {
     show({ engine: 'edge', lib: library({ items: [card()] }) });
-    expect(screen.getByText(/这张卡属于 audio.cpp/)).toBeTruthy();
+    expect(screen.getByText(/这张卡属于 本地配音/)).toBeTruthy();
   });
 });
 

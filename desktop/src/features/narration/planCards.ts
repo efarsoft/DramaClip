@@ -236,3 +236,62 @@ export function recommendedIds(plans: NarrationPlan[]): string[] {
   }
   return [...best.values()].flatMap((list) => list.map((plan) => plan.id));
 }
+
+/** 一组（同一解说模式）方案及其批量选择口径。 */
+export interface PlanModeGroup {
+  readonly mode: string;
+  readonly plans: NarrationPlan[];
+  /** 组内可勾选（过门禁）的方案 id；坏方案/草稿不计入全选。 */
+  readonly selectableIds: string[];
+  /** 文案体检有结论项的条数（含不可出片时为 0 的兜底由调用方决定）。 */
+  readonly issueCount: number;
+}
+
+/** 选择框三态：全选 / 半选 / 未选。候选为空时按未选处理，不显示成全选。 */
+export type SelectionState = 'all' | 'some' | 'none';
+
+export function selectionStateOf(
+  selected: readonly string[],
+  candidates: readonly string[],
+): SelectionState {
+  if (candidates.length === 0) return 'none';
+  const chosen = new Set(selected);
+  const pickedCount = candidates.filter((id) => chosen.has(id)).length;
+  if (pickedCount === 0) return 'none';
+  return pickedCount === candidates.length ? 'all' : 'some';
+}
+
+/**
+ * 按解说模式分组，组顺序优先用模式表 order（服务端排序由调用方传入），
+ * 未知/变体模式按本批首次出现顺序垫后；组内保持入参顺序（评分/时间倒序）。
+ */
+export function groupPlansByMode(
+  plans: readonly NarrationPlan[],
+  modeOrder?: readonly string[],
+): PlanModeGroup[] {
+  const orderIndex = new Map((modeOrder ?? []).map((mode, index) => [mode, index]));
+  const firstSeen = new Map<string, number>();
+  const groups = new Map<string, NarrationPlan[]>();
+  plans.forEach((plan, index) => {
+    if (!firstSeen.has(plan.narration_mode)) firstSeen.set(plan.narration_mode, index);
+    const list = groups.get(plan.narration_mode) ?? [];
+    list.push(plan);
+    groups.set(plan.narration_mode, list);
+  });
+  return [...groups.entries()]
+    .sort(([a], [b]) => {
+      const oa = orderIndex.get(a);
+      const ob = orderIndex.get(b);
+      if (oa !== undefined && ob !== undefined && oa !== ob) return oa - ob;
+      if (oa !== undefined && ob === undefined) return -1;
+      if (oa === undefined && ob !== undefined) return 1;
+      return (firstSeen.get(a) ?? 0) - (firstSeen.get(b) ?? 0);
+    })
+    .map(([mode, list]) => ({
+      mode,
+      plans: list,
+      selectableIds: list.filter((plan) => planCardView(plan).pickable).map((plan) => plan.id),
+      issueCount: list.filter((plan) => copyVerdict(plan) === 'issue').length,
+    }));
+}
+

@@ -10,7 +10,8 @@ export interface ExportQueue {
   submitting: boolean;
   rejected: ExportRejection[];
   error: string;
-  run: (planIds: string[]) => Promise<void>;
+  /** 至少一个导出任务成功入队时返回 true；全被拒、请求失败或空选返回 false。 */
+  run: (planIds: string[]) => Promise<boolean>;
 }
 
 export function useExportQueue(onDone: () => Promise<void>): ExportQueue {
@@ -22,8 +23,8 @@ export function useExportQueue(onDone: () => Promise<void>): ExportQueue {
   const jobs = useJobsStore((state) => state.jobs);
 
   const run = useCallback(
-    async (planIds: string[]): Promise<void> => {
-      if (planIds.length === 0 || submitting) return;
+    async (planIds: string[]): Promise<boolean> => {
+      if (planIds.length === 0 || submitting) return false;
       setSubmitting(true);
       setRejected([]);
       setError('');
@@ -31,11 +32,13 @@ export function useExportQueue(onDone: () => Promise<void>): ExportQueue {
         const result = await exportApi.submit(planIds);
         setRejected([...result.rejected]);
         const jobIds = result.exports.map((item) => item.job_id);
-        if (jobIds.length === 0) return; // 全被拒：不开抽屉，拒绝原因留在界面
+        if (jobIds.length === 0) return false; // 全被拒：不开抽屉，拒绝原因留在界面
         setTracked(jobIds);
         setDrawerOpen(true);
+        return true;
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
+        return false;
       } finally {
         setSubmitting(false);
       }

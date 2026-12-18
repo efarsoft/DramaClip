@@ -11,6 +11,12 @@ import type { NarrationMode, NarrationPlan, PromoTask } from '@dramaclip/protoco
 import { analysisApi, jobsApi, narrationApi, projectApi } from '../../services/client';
 import { useJobsStore } from '../../stores/jobs';
 import { POLL_INTERVAL_MS, isTerminal, reasonOr, sleep } from './poll';
+import {
+  DEFAULT_RAW_CLIP_OPTIONS,
+  normalizeRawClipOptions,
+  rawClipOptionsToWire,
+  type RawClipGeneration,
+} from './rawClipOptions';
 import { usePlanReroll } from './usePlanReroll';
 
 export interface PlanBatchSpec {
@@ -18,6 +24,10 @@ export interface PlanBatchSpec {
   k: number;
   /** 一剧三版的叙事任务，可多选：每个目标各出 k 条，至少选一个。 */
   promoTasks: PromoTask[];
+  /** 显式取材集；null=全部已分析集。 */
+  episodeIds: string[] | null;
+  /** 纯原片软时长/取材/避重参数。 */
+  rawOptions: RawClipGeneration;
 }
 
 export interface PlanBatch {
@@ -33,7 +43,13 @@ export interface PlanBatch {
   /** 提交规格（模式×条数×叙事任务）：在跑时从项目设置恢复，供规划队列画骨架。 */
   spec: PlanBatchSpec | null;
   error: string;
-  run: (modes: NarrationMode[], k: number, promoTasks?: PromoTask[]) => Promise<void>;
+  run: (
+    modes: NarrationMode[],
+    k: number,
+    promoTasks?: PromoTask[],
+    episodeIds?: readonly string[] | null,
+    rawOptions?: RawClipGeneration,
+  ) => Promise<void>;
   /** 重掷单条：同模式产出 1 条新方案、排除被掷掉的那条（粒度定案=单条不是整批）。 */
   rerollOne: (plan: NarrationPlan) => Promise<void>;
   /** 批量重掷（只重掷体检不过的那几条）：逐条串行，不并发烧算力。 */
@@ -77,14 +93,45 @@ async function restoreSpec(projectId: string): Promise<PlanBatchSpec | null> {
     return null;
   }
   const k: unknown = (stored as { k?: unknown }).k;
+  const rawEpisodeIds = (stored as { episode_ids?: unknown }).episode_ids;
+  const episodeIds = Array.isArray(rawEpisodeIds)
+    ? rawEpisodeIds.filter((id): id is string => typeof id === 'string')
+    : null;
+  const rawOptions = normalizeRawClipOptions(
+    (stored as { raw_options?: Parameters<typeof normalizeRawClipOptions>[0] }).raw_options,
+  );
   return {
     modes: (stored as { modes: NarrationMode[] }).modes,
     k: typeof k === 'number' ? k : 1,
     promoTasks: restoredTasks(stored),
+    episodeIds,
+    rawOptions,
   };
 }
 
 type JobRow = Awaited<ReturnType<typeof jobsApi.list>>['jobs'][number];
+
+async function submitPlanBatch(
+  projectId: string,
+  modes: NarrationMode[],
+  k: number,
+  tasks: PromoTask[],
+  episodeIds: readonly string[] | null,
+  rawOptions: RawClipGeneration,
+): Promise<{ job_id: string; batch_id: string }> {
+  const scopedEpisodeIds = episodeIds && episodeIds.length > 0 ? [...episodeIds] : null;
+  return narrationApi.planVariants(projectId, modes, k, undefined, tasks, {
+    episodeIds: scopedEpisodeIds,
+    rawOptions: rawClipOptionsToWire(rawOptions),
+  });
+}
+
+async function rerollManySequentially(
+  rerollOne: (plan: NarrationPlan) => Promise<void>,
+  targets: readonly NarrationPlan[],
+): Promise<void> {
+  for (const plan of targets) await rerollOne(plan);
+}
 
 interface PlanPollPorts {
   readonly projectId: string;
@@ -236,7 +283,6 @@ export function usePlanBatch(projectId: string): PlanBatch {
   const busyRef = useRef(false);
   const enterFast = useJobsStore((state) => state.enterFast);
   useEffect(() => {
-    // 规划在跑：向 jobs 单写方登记快消费档（轮询节距提到 2s，进度不闷）
     if (!planning) return;
     return enterFast();
   }, [enterFast, planning]);
@@ -264,7 +310,12 @@ export function usePlanBatch(projectId: string): PlanBatch {
   );
 
   const run = useCallback(
-    async (modes: NarrationMode[], k: number, promoTasks: PromoTask[] = ['pull_new']): Promise<void> => {
+    async (
+      modes: NarrationMode[], k: number,
+      promoTasks: PromoTask[] = ['pull_new'],
+      episodeIds: readonly string[] | null = null,
+      rawOptions: RawClipGeneration = DEFAULT_RAW_CLIP_OPTIONS,
+    ): Promise<void> => {
       if (modes.length === 0 || busyRef.current) return;
       const tasks: PromoTask[] = promoTasks.length > 0 ? [...promoTasks] : ['pull_new'];
       busyRef.current = true;
@@ -275,16 +326,18 @@ export function usePlanBatch(projectId: string): PlanBatch {
       setFailDetail('');
       setStageText('提交规划任务');
       try {
-        const { job_id: jobId, batch_id: batch } = await narrationApi.planVariants(
-          projectId,
-          modes,
-          k,
-          undefined,
-          tasks,
+        const { job_id: jobId, batch_id: batch } = await submitPlanBatch(
+          projectId, modes, k, tasks, episodeIds, rawOptions,
         );
         jobIdRef.current = jobId;
         setBatchId(batch);
-        setSpec({ modes: [...modes], k, promoTasks: tasks });
+        setSpec({
+          modes: [...modes],
+          k,
+          promoTasks: tasks,
+          episodeIds: episodeIds && episodeIds.length > 0 ? [...episodeIds] : null,
+          rawOptions,
+        });
         await pollUntilTerminal(jobId, batch);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
@@ -326,11 +379,7 @@ export function usePlanBatch(projectId: string): PlanBatch {
   // 只重掷体检不过的那几条：串行跑（一条一个作业），失败不中断后面的——用户要的是
   // 「把那几条换掉」，不是「换一条就停」。
   const rerollMany = useCallback(
-    async (targets: readonly NarrationPlan[]): Promise<void> => {
-      for (const plan of targets) {
-        await rerollOne(plan);
-      }
-    },
+    (targets: readonly NarrationPlan[]) => rerollManySequentially(rerollOne, targets),
     [rerollOne],
   );
 

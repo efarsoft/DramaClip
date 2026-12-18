@@ -6,7 +6,7 @@
  * 另钉（卷三图4 / 意见08 / 静默清单第2条）：覆盖度行常驻、成本预估一期口径。
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NarrationPlan } from '@dramaclip/protocol';
 import { PlanPickList } from '../PlanPickList';
 
@@ -62,7 +62,7 @@ function pickList(plans: NarrationPlan[], queue = idleQueue, episodeCount = 2, a
 it('默认每模式预选 2 条推荐，直接出片不用盲选', () => {
   const run = vi.fn();
   pickList([plan('a'), plan('b')], { ...idleQueue, run });
-  fireEvent.click(screen.getByRole('button', { name: /开始出片/ }));
+  fireEvent.click(screen.getByRole('button', { name: /生成成片/ }));
   expect(run).toHaveBeenCalledWith(['a', 'b']);
   expect(screen.getAllByText('推荐')).toHaveLength(2);
 });
@@ -72,7 +72,7 @@ it('取消一条推荐后，另一条保持勾选', () => {
   pickList([plan('a'), plan('b')], { ...idleQueue, run });
   fireEvent.click(screen.getByText('角度 a')); // 取消 a
   expect(screen.getByText('已选 1 / 2 条方案')).not.toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /开始出片/ }));
+  fireEvent.click(screen.getByRole('button', { name: /生成成片/ }));
   expect(run).toHaveBeenCalledWith(['b']);
 });
 
@@ -95,7 +95,7 @@ it('换了批次，勾选按新批次的默认推荐重置', () => {
     <PlanPickList batch={{ ...idleBatch, plans: [plan('c'), plan('d')] }} queue={idleQueue} episodeCount={2} avgBytes={null} />,
   );
   expect(screen.getByText('已选 2 / 2 条方案')).not.toBeNull();
-  expect(screen.getByRole('button', { name: /开始出片/ }).hasAttribute('disabled')).toBe(false);
+  expect(screen.getByRole('button', { name: /生成成片/ }).hasAttribute('disabled')).toBe(false);
 });
 
 it('剧本清洗丢了几段就写在卡上：不说出口，方案看起来像天生只有这么长', () => {
@@ -138,8 +138,8 @@ it('坏方案明确不可渲染，不能预选，但可重掷', () => {
 
   expect(screen.getByText('方案数据损坏')).not.toBeNull();
   expect(screen.getByText('已选 0 / 1 条方案')).not.toBeNull();
-  expect(screen.getByRole('button', { name: /开始出片/ }).hasAttribute('disabled')).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: /重\s*掷/ }));
+  expect(screen.getByRole('button', { name: /生成成片/ }).hasAttribute('disabled')).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: /^重\s*掷$/ }));
   expect(rerollOne).toHaveBeenCalledWith(broken);
 });
 
@@ -151,7 +151,7 @@ it('过不了转化门禁的方案不能勾选出片', () => {
     block_reason: '收尾没有指向看全集',
   };
   pickList([blocked, plan('b')], { ...idleQueue, run });
-  fireEvent.click(screen.getByRole('button', { name: /开始出片/ }));
+  fireEvent.click(screen.getByRole('button', { name: /生成成片/ }));
   expect(run).toHaveBeenCalledWith(['b']);
   expect(screen.getByText('收尾没有指向看全集')).not.toBeNull();
 });
@@ -229,4 +229,106 @@ it('没有已完成成片：磁盘项显示「—」而不是编一个系数', (
   pickList([plan('a')], idleQueue, 2, null);
   expect(screen.getByText('1 条')).toBeTruthy();
   expect(screen.queryByText(/GB（估）/)).toBeNull();
+});
+
+it('审查中栏展示当前方案的旁白分段和取材窗口', () => {
+  const detail: NarrationPlan = {
+    ...plan('detail', ['e1']),
+    plan_data: {
+      mode: 'cross_narration',
+      timeline: [{ episode_id: 'e1', start: 0, end: 10, audio: 'original' }],
+      narration_texts: [{ id: 'n0', text: '这是中栏完整旁白。' }],
+    },
+  };
+  render(
+    <PlanPickList
+      batch={{ ...idleBatch, plans: [detail] }}
+      queue={idleQueue}
+      episodeCount={1}
+      avgBytes={null}
+      episodeCovers={{ e1: { cover: null, number: 1 } }}
+    />,
+  );
+
+  expect(screen.getByText('旁白 01')).toBeTruthy();
+  expect(screen.getByText('EP01 00:00–00:10')).toBeTruthy();
+  expect(screen.getByText('10s')).toBeTruthy();
+});
+
+describe('审查台：全选 / 分组 / 快捷选择', () => {
+  it('全选框三态：默认推荐为半选，点一次选满并按序提交，再点清空', () => {
+    const run = vi.fn();
+    pickList([plan('a'), plan('b'), plan('c')], { ...idleQueue, run });
+
+    const all = screen.getByRole('checkbox', { name: '全选可生成方案' });
+    // antd 半选态挂在 .ant-checkbox-indeterminate（jsdom 不计算 input.indeterminate 视觉）。
+    expect(all.closest('label')?.querySelector('.ant-checkbox-indeterminate')).toBeTruthy();
+
+    fireEvent.click(all);
+    expect(screen.getByText('已选 3 / 可生成 3')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /生成成片/ }));
+    expect(run).toHaveBeenLastCalledWith(['a', 'b', 'c']);
+
+    fireEvent.click(all);
+    expect(screen.getByText('已选 0 / 可生成 3')).toBeTruthy();
+  });
+
+  it('按解说模式分组，组级勾选只影响本组', () => {
+    const full: NarrationPlan = { ...plan('f1'), narration_mode: 'full_narration' };
+    pickList([plan('c1'), full]);
+
+    const crossGroup = screen.getByRole('checkbox', { name: '全选交叉解说分组' });
+    expect(screen.getByRole('checkbox', { name: '全选全片解说分组' })).toBeTruthy();
+    // 模式名同时出现在分组头与右栏已选模式，至少各有一处分组标题。
+    expect(screen.getAllByText('交叉解说').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('全片解说').length).toBeGreaterThan(0);
+
+    // 两组各一条，默认都被推荐选中；取消交叉组后只剩全片组。
+    fireEvent.click(crossGroup);
+    expect(screen.getByText('已选 1 / 可生成 2')).toBeTruthy();
+  });
+
+  it('只选体检通过：把带 copy 结论的方案从选择中剔除，提交只剩干净条', () => {
+    const run = vi.fn();
+    const dirty: NarrationPlan = {
+      ...plan('dirty'),
+      defects: [
+        {
+          target: 'copy',
+          rule_id: 'COPY_SENTENCE_LENGTH',
+          layer: 'copy',
+          severity: 'soft',
+          location: 'n0',
+          message: '有句一口气念不完的槽位',
+          fix_hint: '',
+          needs_human: true,
+        },
+      ],
+    };
+    pickList([dirty, plan('clean')], { ...idleQueue, run });
+
+    fireEvent.click(screen.getByRole('button', { name: '只选通过' }));
+    expect(screen.getByText('已选 1 / 可生成 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /生成成片/ }));
+    expect(run).toHaveBeenLastCalledWith(['clean']);
+  });
+
+  it('清空快捷动作把选择归零并禁用生成', () => {
+    pickList([plan('a'), plan('b')]);
+    fireEvent.click(screen.getByRole('button', { name: '清空' }));
+    expect(screen.getByText('已选 0 / 可生成 2')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /生成成片/ }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('中栏详情的选择按钮与左栏勾选同源：取消后计数减少，清空后可重新加入', () => {
+    pickList([plan('a'), plan('b')]);
+    // 取消当前详情方案后，详情按既有回退逻辑跳到下一条仍选中的方案。
+    fireEvent.click(screen.getByRole('button', { name: '取消选择' }));
+    expect(screen.getByText('已选 1 / 2 条方案')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '取消选择' }));
+    expect(screen.getByText('已选 0 / 2 条方案')).toBeTruthy();
+    // 没有选中项后详情回到首条（未选），出现“加入选择”，点击可恢复。
+    fireEvent.click(screen.getByRole('button', { name: '加入选择' }));
+    expect(screen.getByText('已选 1 / 2 条方案')).toBeTruthy();
+  });
 });

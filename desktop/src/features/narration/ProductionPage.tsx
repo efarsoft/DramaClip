@@ -1,25 +1,41 @@
-/** 出片中心：③ 选模式出 K 条方案 → 勾选方案 → ④ 出片所选，成品入作品库。 */
-import type { ReactElement } from 'react';
+/** 剧空间生产区：规划生成、方案审查、本剧成片记录三个保活子面板。 */
+import type { CSSProperties, ReactElement, RefObject } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert } from 'antd';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import type { ExportJob, ModeRecommendation, NarrationMode, Project, PromoTask } from '@dramaclip/protocol';
+import { Alert, Button } from 'antd';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import type { Episode, ExportJob, NarrationMode, Project, PromoTask } from '@dramaclip/protocol';
 import { PageFooter, PageHeader as PageKitHeader, PageShell } from '../../components/layout/PageKit';
-import { selectableModeCards, useModeCards } from '../../components/modeMeta';
-import { exportApi, narrationApi, projectApi, settingsApi } from '../../services/client';
-import { dramaEntryPath } from '../../app/routes';
+import { selectableModeCards, useModeCards, useModeTemplates } from '../../components/modeMeta';
+import { exportApi, projectApi, settingsApi } from '../../services/client';
+import {
+  dramaExportsPath,
+  dramaFocusPath,
+  dramaReviewPath,
+  dramaTabFromFocus,
+} from '../../app/routes';
 import { rememberDrama } from '../../stores/lastDrama';
 import { useUiStore } from '../../stores/ui';
 import { layout, tokens } from '../../styles/theme';
 import { ExportsCard } from './ExportsCard';
+import { EpisodeScopeCard } from './EpisodeScopeCard';
 import { ModePicker } from './ModePicker';
 import { PlanPickList } from './PlanPickList';
 import { PlanQueue } from './PlanQueue';
+import { RawClipOptionsCard } from './RawClipOptionsCard';
 import { avgCompletedBytes } from './produceView';
+import {
+  DEFAULT_RAW_CLIP_OPTIONS,
+  normalizeRawClipOptions,
+  type RawClipGeneration,
+} from './rawClipOptions';
 import { StyleSelectCard } from './StyleSelectCard';
 import { useExportQueue } from './useExportQueue';
 import { useFocusScroll } from './useFocusScroll';
 import { usePlanBatch } from './usePlanBatch';
+import { ProjectVoiceSection } from '../voices/ProjectVoiceField';
+import { useGenerationScope } from './useGenerationScope';
+import { useModeRecommendation } from './useModeRecommendation';
+import './productionWorkspace.css';
 
 /** 全选一次满配：三个目标（每目标 k 条，默认 1 → 每模式 3 条）；模式数走合并视图的软下架后可选面。 */
 const ALL_PROMO_TASKS: PromoTask[] = ['pull_new', 'follow_next', 'retain'];
@@ -79,7 +95,7 @@ function CapacityReadout({
       : `已配置文案 LLM · 可用 ${String(available)} 种模式 · `;
   if (planned === 0) {
     return (
-      <Alert type="info" showIcon title={`${llmPart}勾选模式后开始出方案`} />
+      <Alert type="info" showIcon title={`${llmPart}勾选预设后开始出方案`} />
     );
   }
   return (
@@ -109,20 +125,29 @@ function useLlmConfigured(serviceState: string): boolean | null {
   return configured;
 }
 
-/** ③ 区段容器：与 PageShell 同一节奏的纵向排布，focus 滚动的锚。 */
-function sectionStyle(): React.CSSProperties {
-  return { display: 'flex', flexDirection: 'column', gap: layout.page.gap };
+/** ③ 区段容器：与 PageShell 同一节奏的纵向排布，focus 滚动的锚。
+ *  显隐必须直接落到 display：元素上的 `hidden` 属性会被这里的内联 `display:flex`
+ *  覆盖（作者内联样式优先于浏览器对 [hidden] 的 UA 默认 display:none），只写 hidden
+ *  会让规划/审查/成片三个保活面板同屏堆叠。范式与 DramaShell.WorkspacePanel 一致。 */
+function sectionStyle(active: boolean): CSSProperties {
+  return {
+    display: active ? 'flex' : 'none',
+    flexDirection: 'column',
+    gap: layout.page.gap,
+  };
 }
 
 /** 页面装载：拉项目详情（名称/集数/源集封面）+ 登记当前项目与最近打开的剧。
  * 卸载时清当前项目，但 rememberDrama 不清——「最近剧库」是跨页面的。 */
 function useProductionProject(projectId: string): {
   project: Project | null;
+  episodes: Episode[];
   episodeCount: number;
   episodeCovers: Record<string, { cover: string | null; number: number }>;
 } {
   const setCurrentProjectId = useUiStore((state) => state.setCurrentProjectId);
   const [project, setProject] = useState<Project | null>(null);
+  const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [episodeCount, setEpisodeCount] = useState(0);
   const [episodeCovers, setEpisodeCovers] = useState<
     Record<string, { cover: string | null; number: number }>
@@ -131,6 +156,7 @@ function useProductionProject(projectId: string): {
     setCurrentProjectId(projectId === '' ? null : projectId);
     void projectApi.get(projectId).then((detail) => {
       setProject(detail.project);
+      setEpisodes(detail.episodes);
       setEpisodeCount(detail.episodes.length);
       setEpisodeCovers(
         Object.fromEntries(
@@ -146,21 +172,32 @@ function useProductionProject(projectId: string): {
       setCurrentProjectId(null);
     };
   }, [projectId, setCurrentProjectId]);
-  return { project, episodeCount, episodeCovers };
+  return { project, episodes, episodeCount, episodeCovers };
 }
 
-/** 规划和渲染是两步：先看清 K 条方案各说什么，再决定出哪几条。 */
+type ProductionView = 'planning' | 'review' | 'exports';
+
+function productionView(focus: string | null): ProductionView {
+  const tab = dramaTabFromFocus(focus);
+  if (tab === 'review') return 'review';
+  if (tab === 'exports') return 'exports';
+  return 'planning';
+}
+
+type PlanBatchApi = ReturnType<typeof usePlanBatch>;
+type ProductionProjectFacts = ReturnType<typeof useProductionProject>;
+
+/** 规划、审查、成片三个保活面板共享同一份批次与成片列表。 */
 export function ProductionPage() {
   const { projectId = '' } = useParams();
+  const [searchParams] = useSearchParams();
+  const view = productionView(searchParams.get('focus'));
   const serviceState = useUiStore((state) => state.serviceState);
-  const [modes, setModes] = useState<NarrationMode[]>([]);
-  const [recommendation, setRecommendation] = useState<ModeRecommendation | null>(null);
-  const [recLoading, setRecLoading] = useState(false);
-  const [k, setK] = useState<number>(DEFAULT_K);
-  const [promoTasks, setPromoTasks] = useState<PromoTask[]>(['pull_new']);
   const [exports, setExports] = useState<ExportJob[] | null>(null);
-  const { project, episodeCount, episodeCovers } = useProductionProject(projectId);
+  const { project, episodes, episodeCount, episodeCovers } = useProductionProject(projectId);
   const { planningRef, exportRef } = useFocusScroll();
+  const batch = usePlanBatch(projectId);
+  const avgBytes = useMemo(() => avgCompletedBytes(exports), [exports]);
 
   const reloadExports = useCallback(async () => {
     setExports(await exportApi.list(projectId));
@@ -171,142 +208,317 @@ export function ProductionPage() {
     void reloadExports();
   }, [reloadExports, serviceState]);
 
-  // K 默认（09-10 §4.6「生产线默认值」）：初值读设置页同键，不写死 3
-  useKDefault(serviceState, setK);
-  const llmConfigured = useLlmConfigured(serviceState);
-  // null（读取失败）按已配置处理：不显示「需配置」警示——误导性归因比不提示更坏
-
-  // AI 模式推荐：服务端随项目缓存（命中秒回，未命中现算并落缓存）
-  useEffect(() => {
-    if (serviceState !== 'ready' || projectId === '') return;
-    let cancelled = false;
-    setRecLoading(true);
-    narrationApi
-      .recommendModes(projectId)
-      .then((rec) => {
-        if (!cancelled) setRecommendation(rec);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setRecLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, serviceState]);
-
-  // 推荐到位且用户尚未手选 → 默认勾上推荐模式；手动改过就绝不覆盖
-  useEffect(() => {
-    if (recommendation === null) return;
-    setModes((prev) => {
-      if (prev.length > 0) return prev;
-      const ids = recommendation.modes.map((item) => item.mode) as NarrationMode[];
-      return ids;
-    });
-  }, [recommendation]);
-
-  const onRerollRecommendation = useCallback(() => {
-    setRecLoading(true);
-    narrationApi
-      .recommendModes(projectId, true)
-      .then((rec) => {
-        setRecommendation(rec);
-        setModes(rec.modes.map((m) => m.mode)); // 显式重算=用户授权覆盖
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        setRecLoading(false);
-      });
-  }, [projectId]);
-
-  const batch = usePlanBatch(projectId);
-
-  // 重进页面恢复在跑批次时，把目标选择同步回选择器；否则界面显示「拉新」，
-  // 后续重跑却按旧批次的目标集合提交。
-  useEffect(() => {
-    if (batch.spec !== null) setPromoTasks(batch.spec.promoTasks);
-  }, [batch.spec]);
-
-  const onGenerate = useCallback(
-    (modes: NarrationMode[], k: number, tasks: PromoTask[]) => {
-      setPromoTasks(tasks);
-      void batch.run(modes, k, tasks); // 规格由 hook 记录（batch.spec），规划队列据此画骨架
-    },
-    [batch],
-  );
-  const queue = useExportQueue(reloadExports);
-  // 磁盘预估系数：本剧已完成成片的实测均值（意见08「估」字要带得出出处）
-  const avgBytes = useMemo(() => avgCompletedBytes(exports), [exports]);
-
   return (
     <PageShell>
-      <PageHeader projectName={project?.name} />
-      <div ref={planningRef} id="drama-section-planning" style={sectionStyle()}>
-        <CapacityReadout llmConfigured={llmConfigured} modeCount={modes.length} k={k} />
-        <StyleSelectCard />
-        <ModePicker
-          batch={batch}
-          modes={modes}
-          llmConfigured={llmConfigured}
-          onGenerate={onGenerate}
-          recommendation={recommendation}
-          recLoading={recLoading}
-          onReroll={onRerollRecommendation}
-          k={k}
-          promoTasks={promoTasks}
-          onTogglePromoTask={(task) => {
-            setPromoTasks((prev) => togglePromoTask(prev, task));
-          }}
-          onToggleMode={(mode) => {
-            toggleMode(setModes, mode);
-          }}
-          onSelectAll={() => {
-            setModes(selectableModeCards().map((card) => card.mode));
-            setPromoTasks(ALL_PROMO_TASKS);
-          }}
-          onKChange={setK}
-        />
-        {batch.planning ? (
-          <PlanQueue batch={batch} spec={batch.spec} />
-        ) : (
-          <PlanPickList
-            batch={batch}
-            queue={queue}
-            episodeCount={episodeCount}
-            avgBytes={avgBytes}
-            episodeCovers={episodeCovers}
-          />
-        )}
-      </div>
-      <div ref={exportRef} id="drama-section-export">
-        <ExportsCard exports={exports} onRefresh={() => void reloadExports()} />
-      </div>
-      <ProductionFooter projectId={projectId} exports={exports} />
+      <PageHeader projectName={project?.name} view={view} />
+      <PlanningPanel
+        active={view === 'planning'}
+        projectId={projectId}
+        episodes={episodes}
+        batch={batch}
+        planningRef={planningRef}
+      />
+      <ReviewPanel
+        active={view === 'review'}
+        projectId={projectId}
+        batch={batch}
+        episodeCount={episodeCount}
+        episodeCovers={episodeCovers}
+        avgBytes={avgBytes}
+        reloadExports={reloadExports}
+      />
+      <ExportsPanel
+        active={view === 'exports'}
+        exports={exports}
+        exportRef={exportRef}
+        onRefresh={reloadExports}
+      />
+      <ProductionFooter
+        projectId={projectId}
+        view={view}
+        planCount={batch.plans.length}
+        exports={exports}
+      />
     </PageShell>
   );
 }
 
-/** 向导底栏（W12 贯通）：上一步回分析页，下一步去作品库——分析页 footer 的下一站。 */
+function PlanningPanel({
+  active,
+  projectId,
+  episodes,
+  batch,
+  planningRef,
+}: {
+  active: boolean;
+  projectId: string;
+  episodes: Episode[];
+  batch: PlanBatchApi;
+  planningRef: RefObject<HTMLDivElement | null>;
+}): ReactElement {
+  const serviceState = useUiStore((state) => state.serviceState);
+  const [modes, setModes] = useState<NarrationMode[]>([]);
+  const [k, setK] = useState<number>(DEFAULT_K);
+  const [promoTasks, setPromoTasks] = useState<PromoTask[]>(['pull_new']);
+  const [rawOptions, setRawOptions] = useState<RawClipGeneration>(DEFAULT_RAW_CLIP_OPTIONS);
+  const modeCards = useModeCards();
+  const presets = useModeTemplates();
+
+  useKDefault(serviceState, setK);
+  const llmConfigured = useLlmConfigured(serviceState);
+  const { recommendation, recLoading, reroll: onRerollRecommendation } =
+    useModeRecommendation(projectId, serviceState, setModes);
+  const { scope, setScope, scopeError, requestEpisodeIds } = useGenerationScope(
+    episodes,
+    batch.spec,
+  );
+  const voiceNeeded = modes.some((mode) =>
+    modeCards.find((card) => card.mode === mode)?.needs.includes('voice'),
+  );
+
+  useEffect(() => {
+    if (batch.spec !== null) {
+      setPromoTasks(batch.spec.promoTasks);
+      setRawOptions(normalizeRawClipOptions(batch.spec.rawOptions));
+    }
+  }, [batch.spec]);
+
+  const onGenerate = useCallback(
+    (selectedModes: NarrationMode[], selectedK: number, tasks: PromoTask[]) => {
+      if (scopeError !== '') return;
+      setPromoTasks(tasks);
+      void batch.run(selectedModes, selectedK, tasks, requestEpisodeIds, rawOptions);
+    },
+    [batch, rawOptions, requestEpisodeIds, scopeError],
+  );
+  const planCount = batch.plans.length;
+
+  return (
+    <div
+      ref={planningRef}
+      id="drama-section-planning"
+      hidden={!active}
+      style={sectionStyle(active)}
+    >
+      <div className="dc-pr-plan">
+        <div className="dc-pr-col">
+          <StyleSelectCard />
+          <EpisodeScopeCard
+            episodes={episodes}
+            scope={scope}
+            disabled={batch.planning}
+            continuousModeSelected={modes.includes('long_story')}
+            onChange={setScope}
+          />
+          {modes.includes('raw_clip') && (
+            <RawClipOptionsCard value={rawOptions} disabled={batch.planning} onChange={setRawOptions} />
+          )}
+          {voiceNeeded && <ProjectVoiceSection projectId={projectId} />}
+        </div>
+
+        <div className="dc-pr-col">
+          <CapacityReadout llmConfigured={llmConfigured} modeCount={modes.length} k={k} />
+          <ModePicker
+            batch={batch}
+            modes={modes}
+            llmConfigured={llmConfigured}
+            generateBlocked={scopeError !== ''}
+            onGenerate={onGenerate}
+            recommendation={recommendation}
+            recLoading={recLoading}
+            onReroll={onRerollRecommendation}
+            k={k}
+            promoTasks={promoTasks}
+            onTogglePromoTask={(task) => {
+              setPromoTasks((prev) => togglePromoTask(prev, task));
+            }}
+            onToggleMode={(mode) => {
+              const adding = !modes.includes(mode);
+              const def = presets.find((preset) => preset.mode === mode)?.promo_tasks ?? [];
+              toggleMode(setModes, mode);
+              // 勾选一张带「交付形态默认」的预设：并入预选（用户仍可临时改）
+              if (adding && def.length > 0) {
+                setPromoTasks((cur) => [...new Set([...cur, ...def])]);
+              }
+            }}
+            onSelectAll={() => {
+              setModes(selectableModeCards().map((card) => card.mode));
+              setPromoTasks(ALL_PROMO_TASKS);
+            }}
+            onKChange={setK}
+          />
+        </div>
+
+        <PlanningQueueAside batch={batch} planCount={planCount} projectId={projectId} />
+      </div>
+    </div>
+  );
+}
+
+function PlanningQueueAside({
+  batch,
+  planCount,
+  projectId,
+}: {
+  batch: PlanBatchApi;
+  planCount: number;
+  projectId: string;
+}): ReactElement {
+  const navigate = useNavigate();
+  return (
+    <aside className="dc-pr-col dc-pr-queue-col">
+      {batch.planning ? (
+        <PlanQueue batch={batch} spec={batch.spec} />
+      ) : (
+        <div className="dc-pr-queue-box">
+          <h3>规划队列</h3>
+          {planCount > 0 ? (
+            <Alert
+              type="success"
+              showIcon
+              title={`本批已生成 ${String(planCount)} 条方案，去审查文案、取材窗口和成片检查。`}
+              action={(
+                <Button
+                  type="primary"
+                  size="small"
+                  onClick={() => {
+                    void navigate(dramaReviewPath(projectId));
+                  }}
+                >
+                  审查方案
+                </Button>
+              )}
+            />
+          ) : (
+            <Alert
+              type="info"
+              showIcon
+              title="还没有方案：选好模式、取材范围和每条模式数量后，点「生成方案」。"
+            />
+          )}
+        </div>
+      )}
+      <div className="dc-pr-queue-box">
+        <h3>生成前说明</h3>
+        <p>规划阶段不自动配音；选中方案并生成成片时才合成，避免批量方案产生无效 TTS 费用。</p>
+      </div>
+    </aside>
+  );
+}
+
+function ReviewPanel({
+  active,
+  projectId,
+  batch,
+  episodeCount,
+  episodeCovers,
+  avgBytes,
+  reloadExports,
+}: {
+  active: boolean;
+  projectId: string;
+  batch: PlanBatchApi;
+  episodeCount: number;
+  episodeCovers: ProductionProjectFacts['episodeCovers'];
+  avgBytes: number | null;
+  reloadExports: () => Promise<void>;
+}): ReactElement {
+  const navigate = useNavigate();
+  const queue = useExportQueue(reloadExports);
+
+  return (
+    <div id="drama-section-review" hidden={!active} style={sectionStyle(active)}>
+      <PlanPickList
+        batch={batch}
+        queue={queue}
+        episodeCount={episodeCount}
+        avgBytes={avgBytes}
+        episodeCovers={episodeCovers}
+        onExportSubmitted={() => {
+          void navigate(dramaExportsPath(projectId));
+        }}
+      />
+    </div>
+  );
+}
+
+function ExportsPanel({
+  active,
+  exports,
+  exportRef,
+  onRefresh,
+}: {
+  active: boolean;
+  exports: ExportJob[] | null;
+  exportRef: RefObject<HTMLDivElement | null>;
+  onRefresh: () => Promise<void>;
+}): ReactElement {
+  return (
+    <div ref={exportRef} id="drama-section-export" hidden={!active} style={sectionStyle(active)}>
+      <ExportsCard exports={exports} onRefresh={() => void onRefresh()} />
+    </div>
+  );
+}
+
+/** 向导底栏：只显示当前工作区的下一步，避免规划、审查和成片记录同屏堆叠。 */
 function ProductionFooter({
   projectId,
+  view,
+  planCount,
   exports,
 }: {
   projectId: string;
+  view: ProductionView;
+  planCount: number;
   exports: ExportJob[] | null;
 }): ReactElement {
   const navigate = useNavigate();
   const doneCount = (exports ?? []).filter((job) => job.status === 'completed').length;
+
+  if (view === 'planning') {
+    return (
+      <PageFooter
+        canProceed={planCount > 0}
+        proceedHint={planCount > 0 ? `已有 ${String(planCount)} 条方案，进入审查后选择要生成成片的条目` : '生成至少一条方案后进入审查'}
+        lockedHint="先生成方案"
+        nextLabel="审查方案"
+        onPrev={() => {
+          void navigate(dramaFocusPath(projectId, 'analysis'));
+        }}
+        onNext={() => {
+          void navigate(dramaReviewPath(projectId));
+        }}
+      />
+    );
+  }
+
+  if (view === 'review') {
+    return (
+      <PageFooter
+        canProceed
+        proceedHint="勾选方案并生成成片后，可到成片页查看渲染进度与失败重试"
+        nextLabel="成片记录"
+        onPrev={() => {
+          void navigate(dramaFocusPath(projectId, 'planning'));
+        }}
+        onNext={() => {
+          void navigate(dramaExportsPath(projectId));
+        }}
+      />
+    );
+  }
+
   return (
     <PageFooter
       canProceed
       proceedHint={
         doneCount > 0
-          ? `已完成 ${String(doneCount)} 条成片 · 到作品库查看与发布`
-          : '出片完成后到作品库查看；也可以先回去调整分析或模式'
+          ? `已完成 ${String(doneCount)} 条成片 · 到成片库查看与发布`
+          : '成片生成后会出现在这里；也可以先回去调整方案'
       }
-      nextLabel="查看作品库"
+      nextLabel="成片库"
       onPrev={() => {
-        void navigate(dramaEntryPath(projectId));
+        void navigate(dramaReviewPath(projectId));
       }}
       onNext={() => {
         void navigate('/works');
@@ -315,14 +527,24 @@ function ProductionFooter({
   );
 }
 
-function PageHeader({ projectName }: { projectName?: string }): React.ReactElement {
+function PageHeader({ projectName, view }: { projectName?: string; view: ProductionView }): ReactElement {
+  const title = view === 'planning'
+    ? '规划生成'
+    : view === 'review'
+      ? '审查方案'
+      : '成片记录';
+  const desc = view === 'planning'
+    ? '选预设、取材范围和生成参数；方案生成后再逐条审查，避免批量无效配音。'
+    : view === 'review'
+      ? '确认文案、取材窗口和成本后生成成片；渲染进度在成片页查看。'
+      : '本项目的渲染任务、失败重试和历史成片；跨项目管理请前往成片库。';
   return (
     <PageKitHeader
-      title={`${projectName ?? '…'} · 出片中心`}
-      desc="出片前先看文案，别等成片才发现念不通：文案、角度、配音都在这页，看完再烧算力"
+      title={`${projectName ?? '…'} · ${title}`}
+      desc={desc}
       actions={
         <Link to="/works" style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, color: tokens.colorPrimary }}>
-          前往作品库 →
+          前往成片库 →
         </Link>
       }
     />

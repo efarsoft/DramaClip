@@ -32,7 +32,8 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 const ENGINE_LABEL: Record<string, string> = {
-  audiocpp: 'audio.cpp',
+  // 音色卡上的引擎名只表达「本地配音」这一来源；底层运行时是实现细节，不进界面。
+  audiocpp: '本地配音',
   edge: 'Edge',
   dashscope: '百炼',
   cosyvoice_cloud: '百炼',
@@ -70,7 +71,7 @@ export function kindLabel(kind: string): string {
   return KIND_LABEL[kind] ?? kind;
 }
 
-/** 「内置 · 直用 · audio.cpp · 5.0s」；时长取不到就省掉它，不写 0.0s。 */
+/** 「内置 · 直用 · 本地 · 5.0s」；时长取不到就省掉它，不写 0.0s。 */
 export function metaLine(profile: VoiceProfileView): string {
   const seconds = durationOf(profile);
   const parts = [sourceLabel(profile), kindLabel(profile.kind), engineLabel(profile.engine)];

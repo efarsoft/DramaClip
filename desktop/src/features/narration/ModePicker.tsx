@@ -29,6 +29,7 @@ export function ModePicker({
   k,
   promoTasks,
   llmConfigured = true,
+  generateBlocked = false,
   recommendation = null,
   recLoading = false,
   onReroll,
@@ -45,6 +46,8 @@ export function ModePicker({
   promoTasks: PromoTask[];
   /** LLM 配置状态：false=确认未配置才转警示；null=读取失败不误导（按已配置展示）。 */
   llmConfigured?: boolean | null;
+  /** 取材范围等生成前参数无效时阻断提交，原因显示在对应设置卡上。 */
+  generateBlocked?: boolean;
   recommendation?: ModeRecommendation | null;
   recLoading?: boolean;
   /** 生成方案入口：页面先定格规格（模式×条数×形态）再启动（规格供规划队列画骨架）。 */
@@ -58,7 +61,7 @@ export function ModePicker({
   const [managing, setManaging] = useState(false);
   return (
     <PageSection
-      title="选模式，出方案"
+      title="选预设，出方案"
       extra={
         <Button
           size="small"
@@ -86,6 +89,7 @@ export function ModePicker({
         modes={modes}
         k={k}
         promoTasks={promoTasks}
+        generateBlocked={generateBlocked}
         onSelectAll={onSelectAll}
         onKChange={onKChange}
         onTogglePromoTask={onTogglePromoTask}
@@ -148,6 +152,7 @@ function PlanToolbar({
   modes,
   k,
   promoTasks,
+  generateBlocked,
   onSelectAll,
   onKChange,
   onTogglePromoTask,
@@ -157,6 +162,7 @@ function PlanToolbar({
   modes: NarrationMode[];
   k: number;
   promoTasks: PromoTask[];
+  generateBlocked: boolean;
   onSelectAll: () => void;
   onKChange: (k: number) => void;
   onTogglePromoTask: (task: PromoTask) => void;
@@ -240,7 +246,7 @@ function PlanToolbar({
         <span style={metaStyle}>共 {String(total)} 条</span>
         <Button
           style={{ marginLeft: 'auto' }}
-          disabled={modes.length === 0}
+          disabled={modes.length === 0 || generateBlocked}
           loading={batch.planning}
           onClick={() => {
             onGenerate(modes, k, promoTasks);
@@ -280,7 +286,7 @@ function ModeGrid({
           key={item.mode}
           label={item.label}
           desc={item.desc}
-          variantOf={item.variant_of}
+          templateOf={item.template_of}
           needs={item.needs}
           llmConfigured={llmConfigured}
           checked={modes.includes(item.mode)}
@@ -296,7 +302,7 @@ function ModeGrid({
 function ModeTile({
   label,
   desc,
-  variantOf,
+  templateOf,
   needs,
   llmConfigured,
   checked,
@@ -305,14 +311,14 @@ function ModeTile({
   label: string;
   desc: string;
   /** 变体卡的基础模式；内置卡为 null。 */
-  variantOf: string | null;
+  templateOf: string | null;
   needs: readonly ('copy' | 'voice')[];
   llmConfigured: boolean | null;
   checked: boolean;
   onToggle: () => void;
 }) {
   // 变体卡的副标题前缀「基于：X」：一眼看出它沿用的是哪个模式，用户起的名不必自带这层信息
-  const subline = variantOf === null ? desc : `基于：${modeLabel(variantOf)}${desc === '' ? '' : ` · ${desc}`}`;
+  const subline = templateOf === null ? desc : `基于：${modeLabel(templateOf)}${desc === '' ? '' : ` · ${desc}`}`;
   return (
     <Card
       size="small"
@@ -333,9 +339,9 @@ function ModeTile({
       <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
           <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>{label}</strong>
-          {variantOf !== null && (
-            <Tag color="purple" style={{ marginRight: 0 }} title="变体：沿用基础模式的编排与出片流程，只改它「每个槽写什么」">
-              变体
+          {templateOf !== null && (
+            <Tag color="purple" style={{ marginRight: 0 }} title="出片预设：沿用基础模式的编排与出片流程，只改「每个槽写什么」与「按什么出片参数」">
+              出片预设
             </Tag>
           )}
           {checked && (

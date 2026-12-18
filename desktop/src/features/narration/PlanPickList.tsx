@@ -1,24 +1,40 @@
 /** 阶段·挑方案（规格 §6 的 ④）：只读方案卡 → 勾选 → 开始出片；卡头覆盖度行常驻（静默清单第 2 条），
  * 底栏成本预估一期口径（意见08）：条数 + 磁盘（估），耗时/LLM 没有实测口径就是「—」。 */
-import { Alert, Button, Empty, Tooltip } from 'antd';
+import { Alert, Button, Checkbox, Empty, Tooltip } from 'antd';
+import { DownOutlined, RightOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
 import type { NarrationPlan } from '@dramaclip/protocol';
-import { modeLabel } from '../../components/modeMeta';
+import { MODE_INFO, modeLabel } from '../../components/modeMeta';
 import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
-import { recommendedIds, copyVerdict } from './planCards';
+import {
+  recommendedIds,
+  copyVerdict,
+  planCardView,
+  groupPlansByMode,
+  selectionStateOf,
+  type PlanModeGroup,
+  type SelectionState,
+} from './planCards';
 import { PlanCard } from './PlanCard';
+import { ReviewChecks, ReviewDetail } from './ReviewWorkspace';
 import { coverageOf, estimateDisk, type Coverage } from './produceView';
+import './reviewWorkspace.css';
 import type { ExportQueue } from './useExportQueue';
 import type { PlanBatch } from './usePlanBatch';
 
 const NO_METRIC_TIP = '暂无渲染侧实测口径——预估错了是噪音，不预估是诚实（意见08）';
 const monoSpan: React.CSSProperties = { fontFamily: tokens.fontFamilyMono };
 
+/** 分组排序沿用模式设置里的静态顺序；未知模式垫后（见 groupPlansByMode）。 */
+const MODE_ORDER = MODE_INFO.map((item) => item.mode);
+
 /** 勾选集合的纯翻转（选中→剔除，未选→追加）。 */
 const toggleId = (ids: string[], id: string): string[] =>
   ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+
+type EpisodeCoverMap = Record<string, { cover: string | null; number: number }>;
 
 export function PlanPickList({
   batch,
@@ -26,6 +42,7 @@ export function PlanPickList({
   episodeCount,
   avgBytes,
   episodeCovers = {},
+  onExportSubmitted,
 }: {
   batch: PlanBatch;
   queue: ExportQueue;
@@ -34,18 +51,20 @@ export function PlanPickList({
   /** 本剧已完成成片的实测均值字节（磁盘预估系数）；null = 无实测口径。 */
   avgBytes: number | null;
   /** 源集封面（音画同步·降级态）：方案卡显示「取材第几集」的画面参考。 */
-  episodeCovers?: Record<string, { cover: string | null; number: number }>;
+  episodeCovers?: EpisodeCoverMap;
+  /** 至少一条方案成功进入渲染队列后的跳转回调；被拒/失败时不跳走。 */
+  onExportSubmitted?: () => void;
 }) {
-  const [picked, setPicked] = useState<string[]>([]);
-  const [recommended, setRecommended] = useState<string[]>([]);
   const plans = batch.plans;
+  const {
+    picked, setPicked, recommended, activeId, collapsed, groups, selectableIds, allState,
+    toggleAll, toggleGroup, pickClean, toggleCollapsed, toggleCard,
+  } = usePlanPicking(plans);
 
-  // 默认推荐：每模式勾 2 条（有评分取前两名，无分取批次前两个可出片）——不用盲选
-  useEffect(() => {
-    const ids = recommendedIds(plans);
-    setRecommended(ids);
-    setPicked(ids);
-  }, [plans]);
+  const submitPicked = async (): Promise<void> => {
+    const submitted = await queue.run(picked);
+    if (submitted) onExportSubmitted?.();
+  };
 
   if (plans.length === 0) {
     return <NoPlansSection planning={batch.planning} />;
@@ -56,54 +75,433 @@ export function PlanPickList({
   // 选中的这几条里有几条念不通：卡面各写一行太散，出片前要一个合计（U4）
   const pickedPlans = plans.filter((plan) => picked.includes(plan.id));
   const dirtyPlans = pickedPlans.filter((plan) => copyVerdict(plan) === 'issue');
+  const activePlan = plans.find((plan) => plan.id === activeId) ?? pickedPlans[0] ?? plans[0];
+  const episodeNumbers = Object.fromEntries(
+    Object.entries(episodeCovers).map(([episodeId, cover]) => [episodeId, cover.number]),
+  );
+
   return (
     <PageSection
-      title="挑方案，去出片"
+      title="审查方案并生成成片"
       dense
       extra={coverage === null ? undefined : <CoverageChip coverage={coverage} />}
     >
-      {/* minmax(min(280px, 100%), 1fr)：窗口窄于 280 时列宽跟容器走，而不是顶出横向滚动 */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))', gap: tokens.spaceMd }}>
-        {plans.map((plan) => (
-          <PlanCard
-            key={plan.id}
-            plan={plan}
-            episodeCovers={episodeCovers}
-            recommended={recommended.includes(plan.id)}
-            checked={picked.includes(plan.id)}
-            onToggle={() => { setPicked((prev) => toggleId(prev, plan.id)); }}
-            onReroll={() => { void batch.rerollOne(plan); }}
-            rerolling={batch.planning}
-          />
-        ))}
+      <div className="dc-rv">
+        <PickListColumn
+          plans={plans}
+          groups={groups}
+          picked={picked}
+          recommended={recommended}
+          collapsed={collapsed}
+          episodeCovers={episodeCovers}
+          planning={batch.planning}
+          allState={allState}
+          selectableCount={selectableIds.length}
+          onToggleAll={toggleAll}
+          onRestoreRecommended={() => { setPicked(recommended); }}
+          onPickClean={pickClean}
+          onClear={() => { setPicked([]); }}
+          onToggleGroup={toggleGroup}
+          onToggleCollapsed={toggleCollapsed}
+          onToggleCard={toggleCard}
+          onReroll={(plan) => { void batch.rerollOne(plan); }}
+        />
+
+        <DetailColumn
+          activePlan={activePlan}
+          index={Math.max(0, plans.findIndex((plan) => plan.id === activePlan?.id))}
+          episodeNumbers={episodeNumbers}
+          planning={batch.planning}
+          selected={activePlan !== undefined && picked.includes(activePlan.id)}
+          selectable={activePlan !== undefined && planCardView(activePlan).pickable}
+          onToggleSelect={() => {
+            if (activePlan !== undefined) setPicked((prev) => toggleId(prev, activePlan.id));
+          }}
+          onReroll={() => { if (activePlan !== undefined) void batch.rerollOne(activePlan); }}
+        />
+
+        <ProduceSideColumn
+          pickedCount={picked.length}
+          total={plans.length}
+          dirtyCount={dirtyPlans.length}
+          pickedModes={pickedPlans.map((plan) => plan.narration_mode)}
+          planning={batch.planning}
+          onRerollDirty={() => { void batch.rerollMany(dirtyPlans); }}
+          submitting={queue.submitting}
+          diskGb={disk.diskGb}
+          diskSource={disk.source}
+          rejected={queue.rejected.map((item) => `${modeLabel(planMode(plans, item.plan_id))}—${item.reason}`)}
+          error={queue.error}
+          onProduce={() => { void submitPicked(); }}
+        />
       </div>
-      <ProduceBar
-        count={picked.length}
-        total={plans.length}
-        dirtyCount={dirtyPlans.length}
-        planning={batch.planning}
-        onRerollDirty={() => {
-          void batch.rerollMany(dirtyPlans);
-        }}
-        submitting={queue.submitting}
-        diskGb={disk.diskGb}
-        diskSource={disk.source}
-        rejected={queue.rejected.map((item) => `${modeLabel(planMode(plans, item.plan_id))}—${item.reason}`)}
-        error={queue.error}
-        onProduce={() => {
-          void queue.run(picked);
-        }}
-      />
     </PageSection>
+  );
+}
+
+/** 勾选/推荐/聚焦/分组折叠状态与批量动作；批次变化时勾选重置为默认推荐。 */
+function usePlanPicking(plans: NarrationPlan[]) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const [recommended, setRecommended] = useState<string[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  /** 折叠的模式分组；缺省全部展开（key=mode）。 */
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  // 默认推荐：每模式勾 2 条（有评分取前两名，无分取批次前两个可出片）——不用盲选
+  useEffect(() => {
+    const ids = recommendedIds(plans);
+    setRecommended(ids);
+    setPicked(ids);
+  }, [plans]);
+
+  // 按解说模式分组 + 三态批量选择；不可出片的方案不进全选/组选候选。
+  const groups = groupPlansByMode(plans, MODE_ORDER);
+  const selectableIds = groups.flatMap((group) => group.selectableIds);
+  const selectableSet = new Set(selectableIds);
+  const allState = selectionStateOf(picked, selectableIds);
+
+  const toggleAll = (): void => {
+    setPicked((prev) => (allState === 'all'
+      ? prev.filter((id) => !selectableSet.has(id))
+      : Array.from(new Set([...prev, ...selectableIds]))));
+  };
+
+  const toggleGroup = (mode: string): void => {
+    const group = groups.find((item) => item.mode === mode);
+    if (group === undefined) return;
+    const state = selectionStateOf(picked, group.selectableIds);
+    const groupIds = new Set(group.selectableIds);
+    setPicked((prev) => (state === 'all'
+      ? prev.filter((id) => !groupIds.has(id))
+      : Array.from(new Set([...prev, ...group.selectableIds]))));
+  };
+
+  /** 只保留「可出片且文案体检无结论项」的方案；体检有提示的不替用户勾选。 */
+  const pickClean = (): void => {
+    setPicked(
+      plans
+        .filter((plan) => selectableSet.has(plan.id) && copyVerdict(plan) === 'clean')
+        .map((plan) => plan.id),
+    );
+  };
+
+  const toggleCollapsed = (mode: string): void => {
+    setCollapsed((prev) => ({ ...prev, [mode]: !prev[mode] }));
+  };
+
+  /** 左栏点卡片：同步聚焦中栏并翻转勾选。 */
+  const toggleCard = (id: string): void => {
+    setActiveId(id);
+    setPicked((prev) => toggleId(prev, id));
+  };
+
+  return {
+    picked, setPicked, recommended, activeId, collapsed, groups, selectableIds, allState,
+    toggleAll, toggleGroup, pickClean, toggleCollapsed, toggleCard,
+  };
+}
+
+/** 左栏：标题 + 批量工具条 + 可折叠模式分组卡片。 */
+function PickListColumn({
+  plans,
+  groups,
+  picked,
+  recommended,
+  collapsed,
+  episodeCovers,
+  planning,
+  allState,
+  selectableCount,
+  onToggleAll,
+  onRestoreRecommended,
+  onPickClean,
+  onClear,
+  onToggleGroup,
+  onToggleCollapsed,
+  onToggleCard,
+  onReroll,
+}: {
+  plans: NarrationPlan[];
+  groups: PlanModeGroup[];
+  picked: string[];
+  recommended: string[];
+  collapsed: Record<string, boolean>;
+  episodeCovers: EpisodeCoverMap;
+  planning: boolean;
+  allState: SelectionState;
+  selectableCount: number;
+  onToggleAll: () => void;
+  onRestoreRecommended: () => void;
+  onPickClean: () => void;
+  onClear: () => void;
+  onToggleGroup: (mode: string) => void;
+  onToggleCollapsed: (mode: string) => void;
+  onToggleCard: (id: string) => void;
+  onReroll: (plan: NarrationPlan) => void;
+}): React.ReactElement {
+  return (
+    <aside className="dc-rv-col dc-rv-list">
+      <div className="dc-rv-list-head">
+        <div>
+          <h3>本批方案</h3>
+          <p><b>{String(plans.length)}</b> 条候选 · 勾选后进入生成队列</p>
+        </div>
+      </div>
+
+      <BulkToolbar
+        pickedCount={picked.length}
+        selectableCount={selectableCount}
+        allState={allState}
+        onToggleAll={onToggleAll}
+        onRestoreRecommended={onRestoreRecommended}
+        onPickClean={onPickClean}
+        onClear={onClear}
+      />
+
+      <div className="dc-rv-scroll">
+        <div className="dc-pr-groups">
+          {groups.map((group) => (
+            <ModeGroupSection
+              key={group.mode}
+              group={group}
+              picked={picked}
+              recommended={recommended}
+              collapsed={collapsed[group.mode] === true}
+              episodeCovers={episodeCovers}
+              planning={planning}
+              onToggleGroup={() => { onToggleGroup(group.mode); }}
+              onToggleCollapsed={() => { onToggleCollapsed(group.mode); }}
+              onToggleCard={onToggleCard}
+              onReroll={onReroll}
+            />
+          ))}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+/** 全选三态 + 计数 + 三个快捷选择动作。 */
+function BulkToolbar({
+  pickedCount,
+  selectableCount,
+  allState,
+  onToggleAll,
+  onRestoreRecommended,
+  onPickClean,
+  onClear,
+}: {
+  pickedCount: number;
+  selectableCount: number;
+  allState: SelectionState;
+  onToggleAll: () => void;
+  onRestoreRecommended: () => void;
+  onPickClean: () => void;
+  onClear: () => void;
+}): React.ReactElement {
+  return (
+    <div className="dc-pr-bulk">
+      <Checkbox
+        checked={allState === 'all'}
+        indeterminate={allState === 'some'}
+        disabled={selectableCount === 0}
+        onChange={onToggleAll}
+        aria-label="全选可生成方案"
+      >
+        全选
+      </Checkbox>
+      <span className="dc-pr-bulk-count">
+        {`已选 ${String(pickedCount)} / 可生成 ${String(selectableCount)}`}
+      </span>
+      <span className="dc-pr-bulk-spacer" />
+      <Button type="link" size="small" onClick={onRestoreRecommended}>
+        恢复推荐
+      </Button>
+      <Button type="link" size="small" onClick={onPickClean}>
+        只选通过
+      </Button>
+      <Button type="link" size="small" onClick={onClear}>
+        清空
+      </Button>
+    </div>
+  );
+}
+
+/** 单个解说模式分组：组级三态勾选、折叠、待改计数与组内紧凑卡。 */
+function ModeGroupSection({
+  group,
+  picked,
+  recommended,
+  collapsed,
+  episodeCovers,
+  planning,
+  onToggleGroup,
+  onToggleCollapsed,
+  onToggleCard,
+  onReroll,
+}: {
+  group: PlanModeGroup;
+  picked: string[];
+  recommended: string[];
+  collapsed: boolean;
+  episodeCovers: EpisodeCoverMap;
+  planning: boolean;
+  onToggleGroup: () => void;
+  onToggleCollapsed: () => void;
+  onToggleCard: (id: string) => void;
+  onReroll: (plan: NarrationPlan) => void;
+}): React.ReactElement {
+  const state = selectionStateOf(picked, group.selectableIds);
+  const selectedInGroup = group.selectableIds.filter((id) => picked.includes(id)).length;
+  return (
+    <section className="dc-pr-group">
+      <header className="dc-pr-group-head">
+        <Checkbox
+          checked={state === 'all'}
+          indeterminate={state === 'some'}
+          disabled={group.selectableIds.length === 0}
+          onChange={onToggleGroup}
+          aria-label={`全选${modeLabel(group.mode)}分组`}
+        />
+        <button
+          type="button"
+          className="dc-pr-group-toggle"
+          onClick={onToggleCollapsed}
+          aria-expanded={!collapsed}
+        >
+          {collapsed ? <RightOutlined className="dc-pr-chevron" /> : <DownOutlined className="dc-pr-chevron" />}
+          <span className="dc-pr-group-name">{modeLabel(group.mode)}</span>
+          <span className="dc-pr-group-count">
+            {`${String(selectedInGroup)}/${String(group.selectableIds.length)}`}
+          </span>
+          {group.issueCount > 0 && (
+            <span className="dc-pr-group-issue">{`${String(group.issueCount)} 条待改`}</span>
+          )}
+        </button>
+      </header>
+      {!collapsed && (
+        <div
+          className="dc-rv-card-grid dc-pr-cards"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))',
+            gap: tokens.spaceMd,
+          }}
+        >
+          {group.plans.map((plan) => (
+            <PlanCard
+              key={plan.id}
+              plan={plan}
+              compact
+              episodeCovers={episodeCovers}
+              recommended={recommended.includes(plan.id)}
+              checked={picked.includes(plan.id)}
+              onToggle={() => { onToggleCard(plan.id); }}
+              onReroll={() => { onReroll(plan); }}
+              rerolling={planning}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** 中栏：当前聚焦方案的体检、取材与文案操作；无方案时不占位。 */
+function DetailColumn({
+  activePlan,
+  index,
+  episodeNumbers,
+  planning,
+  selected,
+  selectable,
+  onToggleSelect,
+  onReroll,
+}: {
+  activePlan: NarrationPlan | undefined;
+  index: number;
+  episodeNumbers: Record<string, number>;
+  planning: boolean;
+  selected: boolean;
+  selectable: boolean;
+  onToggleSelect: () => void;
+  onReroll: () => void;
+}): React.ReactElement | null {
+  if (activePlan === undefined) return null;
+  return (
+    <ReviewDetail
+      plan={activePlan}
+      index={index}
+      episodeNumbers={episodeNumbers}
+      rerolling={planning}
+      selected={selected}
+      selectable={selectable}
+      onToggleSelect={onToggleSelect}
+      onReroll={onReroll}
+    />
+  );
+}
+
+/** 右栏：生成前检查 + 成本/提交条。 */
+function ProduceSideColumn({
+  pickedCount,
+  total,
+  dirtyCount,
+  pickedModes,
+  planning,
+  onRerollDirty,
+  submitting,
+  diskGb,
+  diskSource,
+  rejected,
+  error,
+  onProduce,
+}: {
+  pickedCount: number;
+  total: number;
+  dirtyCount: number;
+  pickedModes: NarrationPlan['narration_mode'][];
+  planning: boolean;
+  onRerollDirty: () => void;
+  submitting: boolean;
+  diskGb: string | null;
+  diskSource: string;
+  rejected: string[];
+  error: string;
+  onProduce: () => void;
+}): React.ReactElement {
+  return (
+    <aside className="dc-rv-col">
+      <ReviewChecks
+        selectedCount={pickedCount}
+        dirtyCount={dirtyCount}
+        selectedModes={pickedModes}
+      />
+      <div className="dc-rv-action">
+        <ProduceBar
+          count={pickedCount}
+          total={total}
+          dirtyCount={dirtyCount}
+          planning={planning}
+          onRerollDirty={onRerollDirty}
+          submitting={submitting}
+          diskGb={diskGb}
+          diskSource={diskSource}
+          rejected={rejected}
+          error={error}
+          onProduce={onProduce}
+        />
+      </div>
+    </aside>
   );
 }
 
 /** 还没有方案：区分「正在产出」与「还没点生成」两种空，不混成一句话。 */
 function NoPlansSection({ planning }: { planning: boolean }): React.ReactElement {
   return (
-    <PageSection title="挑方案，去出片" dense>
+    <PageSection title="审查方案并生成成片" dense>
       <Empty
-        description={planning ? '方案正在一条条产出' : '选好模式、定每个模式几条，点「生成方案」'}
+        description={planning ? '方案正在一条条产出' : '还没有可审查的方案；回到规划生成选择预设并生成'}
         styles={{ image: { height: 60 } }}
       />
     </PageSection>
@@ -185,7 +583,7 @@ function ProduceBar({
         <CostChip label="耗时" value="—" dim tooltip={NO_METRIC_TIP} />
         <CostChip label="LLM 成稿" value="—" dim tooltip={NO_METRIC_TIP} />
         <Button type="primary" style={{ marginLeft: 'auto' }} disabled={count === 0} loading={submitting} onClick={onProduce}>
-          开始出片
+          生成成片
         </Button>
       </div>
       {rejected.length > 0 && (

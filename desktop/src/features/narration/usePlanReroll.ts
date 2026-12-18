@@ -5,6 +5,7 @@ import type { NarrationPlan } from '@dramaclip/protocol';
 import { analysisApi, narrationApi } from '../../services/client';
 import { POLL_INTERVAL_MS, isTerminal, reasonOr, sleep } from './poll';
 import { promoTaskOf } from './planDataSafe';
+import { rawClipOptionsFromPlan, rawClipOptionsToWire } from './rawClipOptions';
 
 export interface PlanRerollDeps {
   readonly projectId: string;
@@ -67,6 +68,15 @@ export function usePlanReroll(deps: PlanRerollDeps): (plan: NarrationPlan) => Pr
           [plan.id],
           // 重掷单条：只按这一条自己的目标再出 1 条（多目标批里各条目标不同）
           [promoTask],
+          // 取材范围继承原方案，避免重掷时从选定区间跳回全剧。
+          plan.episode_ids.length > 0 || plan.narration_mode === 'raw_clip'
+            ? {
+                ...(plan.episode_ids.length > 0 ? { episodeIds: plan.episode_ids } : {}),
+                ...(plan.narration_mode === 'raw_clip'
+                  ? { rawOptions: rawClipOptionsToWire(rawClipOptionsFromPlan(plan.plan_data)) }
+                  : {}),
+              }
+            : undefined,
         );
         jobIdRef.current = jobId;
         const outcome = await awaitReroll(jobId, projectId, (message, detail) => {
