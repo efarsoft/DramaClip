@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 /** 存储卡片：画像、工具产物容量提示与清理入口。 */
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StorageCard } from '../StorageCard';
+import { revealInFolder } from '../../../services/client';
 import type { StorageInfo, ToolsCleanupResult, ToolsUsageResult } from '@dramaclip/protocol';
 
 const api = vi.hoisted(() => ({ info: vi.fn(), usage: vi.fn(), cleanup: vi.fn() }));
@@ -14,6 +15,7 @@ vi.mock('../../../services/client', () => ({
   relaunchApp: vi.fn(),
   dismissStorageHint: vi.fn(),
   pickFolder: vi.fn(),
+  revealInFolder: vi.fn(() => Promise.resolve({ ok: true })),
   toolsApi: {
     usage: (): Promise<ToolsUsageResult> => api.usage() as Promise<ToolsUsageResult>,
     cleanup: (): Promise<ToolsCleanupResult> => api.cleanup() as Promise<ToolsCleanupResult>,
@@ -24,6 +26,7 @@ const INFO: StorageInfo = {
   dataDir: 'C:\\Users\\u\\AppData\\Roaming\\DramaClip\\data',
   defaultDataDir: 'C:\\Users\\u\\AppData\\Roaming\\DramaClip\\data',
   customized: false,
+  packaged: true,
   migrationAvailable: true,
   usage: [
     { name: 'models', bytes: 3 * 1024 ** 3 },
@@ -102,8 +105,14 @@ describe('StorageCard', () => {
     expect(screen.getByRole('button', { name: /清理工具产物/ })).toBeTruthy();
   });
 
-  it('dev 态（migrationAvailable=false）：不出迁移按钮，给环境变量说明行', async () => {
-    api.info.mockResolvedValue({ ...INFO, migrationAvailable: false });
+  it('环境变量锁定（migrationAvailable=false）：不出迁移按钮，显示锁定原因', async () => {
+    api.info.mockResolvedValue({
+      ...INFO,
+      packaged: false,
+      migrationAvailable: false,
+      unavailableReason:
+        '当前数据目录由环境变量 DRAMACLIP_DATA_DIR 指定（自动化或规模测试运行）。',
+    });
     render(
       <AntdApp>
         <StorageCard />
@@ -114,6 +123,33 @@ describe('StorageCard', () => {
     });
     expect(screen.queryByRole('button', { name: /更改数据目录/ })).toBeNull();
     expect(screen.getByText(/DRAMACLIP_DATA_DIR/)).toBeTruthy();
+  });
+
+  it('普通开发态未锁定：与打包版一样给出迁移按钮', async () => {
+    api.info.mockResolvedValue({ ...INFO, packaged: false, migrationAvailable: true });
+    render(
+      <AntdApp>
+        <StorageCard />
+      </AntdApp>,
+    );
+    await waitFor(() => {
+      expect(screen.getByText(INFO.dataDir)).toBeTruthy();
+    });
+    expect(screen.getByRole('button', { name: /更改数据目录/ })).toBeTruthy();
+  });
+
+  it('打开目录按钮在资源管理器中定位当前数据目录', async () => {
+    api.info.mockResolvedValue(INFO);
+    render(
+      <AntdApp>
+        <StorageCard />
+      </AntdApp>,
+    );
+    const open = await screen.findByRole('button', { name: '打开目录' });
+    fireEvent.click(open);
+    await waitFor(() => {
+      expect(revealInFolder).toHaveBeenCalledWith(INFO.dataDir);
+    });
   });
 
   it('画像取不到：显示不可用行，不装死', async () => {

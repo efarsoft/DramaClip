@@ -35,6 +35,17 @@ const KNOWN_KEYS = new Set([
   'audio.voice_chain',
   'audio.bgm_mode',
   'audio.sfx.enabled',
+  'export.bgm',
+  'export.auto_resume',
+  'export.tts_verify',
+  'analysis.ocr_enabled',
+  'analysis.ocr_max_frames',
+  'analysis.ocr_max_chars',
+  'narration.retell_check',
+  'narration.rewrite_loop',
+  'narration.script_audit',
+  'desktop.notify_export_done',
+  'export.output_dir',
   'download.hf_mirror',
   'download.ms_base',
   'hardware.max_parallel_jobs',
@@ -56,9 +67,9 @@ function section(id: string) {
   throw new Error(`分区不存在：${id}`);
 }
 
-describe('两分区补入', () => {
-  it('「生产线默认值」有 K 默认 / 风格默认 / 时长档（从出片区搬来）', () => {
-    // info 知情行无键，不进键序断言（插在生产默认值分区开头）
+describe('文案与解说分区（V2：补复述/改写/审计三个真实开关）', () => {
+  it('键序为 K/风格/种子/偏移/预合成 + 复述/改写/审计，标题为「文案与解说」', () => {
+    // info 知情行无键，不进键序断言（插在分区开头）
     const keys = section('production').fields.flatMap((f) => (f.key === undefined ? [] : [f.key]));
     expect(keys).toEqual([
       'narration.variants_per_mode',
@@ -66,8 +77,22 @@ describe('两分区补入', () => {
       'narration.style_seed',
       'narration.angle_shift',
       'narration.presynth_auto',
+      'narration.retell_check',
+      'narration.rewrite_loop',
+      'narration.script_audit',
     ]);
-    expect(section('production').title).toBe('生产线默认值');
+    expect(section('production').title).toBe('文案与解说');
+  });
+
+  it('三个质检开关默认开且有真实消费端（narration / script_driver）', () => {
+    for (const key of [
+      'narration.retell_check',
+      'narration.rewrite_loop',
+      'narration.script_audit',
+    ]) {
+      const field = section('production').fields.find((f) => f.key === key);
+      expect(field?.type, key).toBe('switch');
+    }
   });
 
   it('「字幕」分区接回 default_preset（有真消费端：export 渲染烧录）', () => {
@@ -217,5 +242,44 @@ describe('配音并行数（2026-12-09 内存超卖事故后补的入口）', ()
     const field = section('hardware').fields.find((f) => f.key === 'hardware.tts_parallel');
     expect(field?.help).toContain('预留');
     expect(field?.help).not.toContain('更快');
+  });
+});
+
+describe('设置 V2 结构（2026-12 设计稿）', () => {
+  it('OCR 上限与自动续渲/回环校验收进高级折叠组', () => {
+    const analysisAdv = section('analysis').fields.filter((f) => f.advanced);
+    expect(analysisAdv.map((f) => f.key)).toEqual([
+      'analysis.ocr_max_frames',
+      'analysis.ocr_max_chars',
+    ]);
+    const exportAdv = section('export').fields.filter((f) => f.advanced);
+    expect(exportAdv.map((f) => f.key)).toEqual([
+      'export.auto_resume',
+      'export.tts_verify',
+    ]);
+    expect(section('analysis').advancedTitle).toContain('OCR');
+  });
+
+  it('AIGC 编码行声明随隐式标识开关展开', () => {
+    const code = section('export').fields.find((f) => f.key === 'export.aigc_producer_code');
+    expect(code?.revealIfOn).toBe('export.aigc_metadata');
+  });
+
+  it('画布宽高是配对数字控件（第二键 export.height）', () => {
+    const size = section('export').fields.find((f) => f.key === 'export.width');
+    expect(size?.type).toBe('sizePair');
+    expect(size?.pair?.key).toBe('export.height');
+  });
+
+  it('导出完成通知开关在出片区（渲染层消费，默认开由服务端 DEFAULTS 给）', () => {
+    const field = section('export').fields.find((f) => f.key === 'desktop.notify_export_done');
+    expect(field?.type).toBe('switch');
+    expect(field?.label).toContain('通知');
+  });
+
+  it('每个分区都有副标题（设计稿 panel-sub）', () => {
+    for (const s of buildSections(dynamic)) {
+      expect(s.subtitle && s.subtitle.length > 0, s.id).toBe(true);
+    }
   });
 });

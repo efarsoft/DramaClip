@@ -8,7 +8,14 @@ import { App as AntdApp, Button, Modal, Tag, Tooltip } from 'antd';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
-import { migrateDataDir, pickFolder, relaunchApp, storageInfo, toolsApi } from '../../services/client';
+import {
+  migrateDataDir,
+  pickFolder,
+  relaunchApp,
+  revealInFolder,
+  storageInfo,
+  toolsApi,
+} from '../../services/client';
 import type { StorageInfo, ToolsUsageResult } from '@dramaclip/protocol';
 import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
@@ -83,19 +90,120 @@ function StorageDetails({
             fontSize: tokens.text.meta.size,
           }}
         >
-          开发态数据目录由 DRAMACLIP_DATA_DIR 环境变量决定，迁移仅在安装版可用
+          {info.unavailableReason ??
+            '当前运行环境不支持在界面迁移数据目录（例如目录由环境变量或只读安装位置锚定）。'}
         </div>
       )}
     </>
   );
 }
 
+/** 数据目录迁移编排：选目录 → 确认 → 主进程复制校验；打包版成功后自动重启，
+ * 开发态只写配置并提示手动重启（app.relaunch 在 npm/IDE 父进程下不一定拉起）。 */
+function useDataDirMigration(
+  info: StorageInfo | null,
+  reload: () => Promise<void>,
+): { migrating: boolean; startMigrate: () => Promise<void> } {
+  const { message } = AntdApp.useApp();
+  const [migrating, setMigrating] = useState(false);
+
+  const startMigrate = useCallback(async () => {
+    if (info === null) return;
+    const target = await pickFolder();
+    if (target === null || target.length === 0) return;
+    const totalBytes = info.usage.reduce((sum, entry) => sum + entry.bytes, 0);
+    const restartNote = info.packaged
+      ? '完成后应用自动重启。'
+      : '当前为开发模式，完成后需手动重启开发服务（应用不会自动拉起）。';
+    Modal.confirm({
+      title: '迁移数据目录',
+      width: 520,
+      content: (
+        <div style={{ whiteSpace: 'pre-line', lineHeight: 1.7 }}>
+          {`将把 ${formatBytes(totalBytes)} 数据从\n${info.dataDir}\n复制到\n${target}\n\n` +
+            `迁移期间请不要操作应用（有任务在跑会被拒绝）；${restartNote}` +
+            '旧目录会改名为 .bak-日期 保留，确认无误后可手动删除。'}
+        </div>
+      ),
+      okText: '开始迁移',
+      cancelText: '取消',
+      onOk: async () => {
+        setMigrating(true);
+        try {
+          const result = await migrateDataDir(target);
+          if (!result.ok) {
+            message.error(result.reason ?? '迁移失败');
+            return;
+          }
+          if (info.packaged) {
+            message.success(`迁移完成，应用即将重启（旧目录：${result.backupDir ?? ''}）`);
+            await relaunchApp();
+            return;
+          }
+          Modal.success({
+            title: '数据目录已迁移',
+            width: 520,
+            content: (
+              <div style={{ whiteSpace: 'pre-line', lineHeight: 1.7 }}>
+                {`数据已复制并切换到：\n${target}\n旧目录保留为：${result.backupDir ?? '原目录'}。\n\n` +
+                  '请手动停止并重新运行开发服务后新目录才会生效；重启前请不要再发起新任务。'}
+              </div>
+            ),
+            okText: '我知道了',
+          });
+          await reload();
+        } catch (error) {
+          message.error(error instanceof Error ? error.message : String(error));
+        } finally {
+          setMigrating(false);
+        }
+      },
+    });
+  }, [info, message, reload]);
+
+  return { migrating, startMigrate };
+}
+
+/** 工具产物（文案提取/转写/TTS 缓存）清理确认与执行。 */
+function useToolsCleanup(reload: () => Promise<void>): {
+  cleaningTools: boolean;
+  cleanTools: () => void;
+} {
+  const { message } = AntdApp.useApp();
+  const [cleaningTools, setCleaningTools] = useState(false);
+
+  const cleanTools = useCallback(() => {
+    Modal.confirm({
+      title: '清理工具产物',
+      content:
+        '将删除超过保留期、数量或容量上限的文案提取/语音转文字/TTS 缓存产物；' +
+        '在跑作业与视觉运行时不会删除。',
+      okText: '开始清理',
+      cancelText: '取消',
+      onOk: async () => {
+        setCleaningTools(true);
+        try {
+          const result = await toolsApi.cleanup();
+          message.success(
+            `已清理 ${String(result.removed)} 项，释放 ${formatBytes(result.freed_bytes)}`,
+          );
+          await reload();
+        } catch (error) {
+          message.error(error instanceof Error ? error.message : String(error));
+        } finally {
+          setCleaningTools(false);
+        }
+      },
+    });
+  }, [reload, message]);
+
+  return { cleaningTools, cleanTools };
+}
+
 export function StorageCard(): ReactElement {
   const { message } = AntdApp.useApp();
   const [info, setInfo] = useState<StorageInfo | null>(null);
   const [toolUsage, setToolUsage] = useState<ToolsUsageResult | null>(null);
-  const [migrating, setMigrating] = useState(false);
-  const [cleaningTools, setCleaningTools] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -114,75 +222,43 @@ export function StorageCard(): ReactElement {
     void load();
   }, [load]);
 
-  const startMigrate = useCallback(async () => {
-    if (info === null) return;
-    const target = await pickFolder();
-    if (target === null || target.length === 0) return;
-    const totalBytes = info.usage.reduce((sum, entry) => sum + entry.bytes, 0);
-    Modal.confirm({
-      title: '迁移数据目录',
-      content:
-        `将把 ${formatBytes(totalBytes)} 数据从\n${info.dataDir}\n复制到\n${target}\n\n` +
-        '迁移期间请不要操作应用（有任务在跑会被拒绝）；完成后应用自动重启，' +
-        '旧目录会改名为 .bak-日期 保留，确认无误后可手动删除。',
-      okText: '开始迁移',
-      cancelText: '取消',
-      onOk: async () => {
-        setMigrating(true);
-        try {
-          const result = await migrateDataDir(target);
-          if (result.ok) {
-            message.success(`迁移完成，应用即将重启（旧目录：${result.backupDir ?? ''}）`);
-            await relaunchApp();
-          } else {
-            message.error(result.reason ?? '迁移失败');
-          }
-        } catch (error) {
-          message.error(error instanceof Error ? error.message : String(error));
-        } finally {
-          setMigrating(false);
-        }
-      },
-    });
-  }, [info, message]);
+  const { migrating, startMigrate } = useDataDirMigration(info, load);
+  const { cleaningTools, cleanTools } = useToolsCleanup(load);
 
-  const cleanTools = useCallback(() => {
-    Modal.confirm({
-      title: '清理工具产物',
-      content:
-        '将删除超过保留期、数量或容量上限的文案提取/语音转文字/TTS 缓存产物；' +
-        '在跑作业与 llama.cpp 运行时不会删除。',
-      okText: '开始清理',
-      cancelText: '取消',
-      onOk: async () => {
-        setCleaningTools(true);
-        try {
-          const result = await toolsApi.cleanup();
-          message.success(
-            `已清理 ${String(result.removed)} 项，释放 ${formatBytes(result.freed_bytes)}`,
-          );
-          await load();
-        } catch (error) {
-          message.error(error instanceof Error ? error.message : String(error));
-        } finally {
-          setCleaningTools(false);
-        }
-      },
-    });
-  }, [load, message]);
+  const openDataDir = useCallback(() => {
+    if (info === null) return;
+    void revealInFolder(info.dataDir)
+      .then((result) => {
+        if (!result.ok) message.info(result.reason ?? '打不开该目录');
+      })
+      .catch(() => undefined);
+  }, [info, message]);
 
   return (
     <PageSection
-      title="存储"
+      title="存储与数据目录"
+      subtitle="模型、数据库与缓存占用；可整体迁移到其他磁盘，迁移期间请勿运行任务"
       dense
       extra={
-        info?.migrationAvailable ? (
-          <Tooltip title="选择一个空目录（其他磁盘），复制迁移后自动重启生效">
-            <Button size="small" loading={migrating} onClick={() => { void startMigrate(); }}>
-              更改数据目录…
+        <div style={{ display: 'flex', gap: tokens.spaceSm, alignItems: 'center' }}>
+          {info !== null && (
+            <Button size="small" onClick={openDataDir}>
+              打开目录
             </Button>
-          </Tooltip>
-        ) : undefined
+          )}
+          {info?.migrationAvailable && (
+            <Tooltip title="选择一个空目录（如其他磁盘），复制校验后切换，旧目录保留备份">
+              <Button
+                size="small"
+                type="primary"
+                loading={migrating}
+                onClick={() => { void startMigrate(); }}
+              >
+                更改数据目录…
+              </Button>
+            </Tooltip>
+          )}
+        </div>
       }
     >
       {info === null ? (
