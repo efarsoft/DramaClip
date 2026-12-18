@@ -1,6 +1,6 @@
 /** 成品库纯逻辑（09-10 §4.5 / 卷三图5）：分组、徽章三态文案、绝对时间、体积合计——不发 RPC。 */
 import type { Episode, SelfCheck, WorkItem } from '@dramaclip/protocol';
-import { MODE_INFO, baseModeOf } from '../../components/modeMeta';
+import { MODE_INFO, baseModeOf, modeLabel } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
 
 /** 模式色板（§3.4）：六枚全部从 tokens 派生，九种模式按序循环取用——色值只在 theme.ts 有一份。
@@ -86,8 +86,16 @@ export function backfillCoverage(works: readonly WorkItem[], nowMs: number): Bac
   return { filled, pending };
 }
 
-/** 按剧分组；剧内按完成时间倒序，剧间按最新成片时间倒序。 */
-export function groupWorks(works: readonly WorkItem[]): WorkGroup[] {
+/** 前端一次拉取的成片上限：剧 Tab / 状态计数 / 搜索排序都在本地做；
+ *  超出该窗口的历史片暂不纳入，后续成片量上来后改服务端分页与聚合。 */
+export const WORKS_FETCH_LIMIT = 500;
+
+/** 按剧分组；剧内按完成时间倒序。剧间优先按项目创建时间倒序（新剧在前、老剧沉后），
+ *  拿不到创建时间时回退该剧最新成片时间——旧调用不传 createdAtById 时行为不变。 */
+export function groupWorks(
+  works: readonly WorkItem[],
+  createdAtById?: ReadonlyMap<string, number>,
+): WorkGroup[] {
   const map = new Map<string, WorkGroup>();
   for (const work of works) {
     const group = map.get(work.project_id) ?? {
@@ -102,11 +110,194 @@ export function groupWorks(works: readonly WorkItem[]): WorkGroup[] {
   for (const group of list) {
     group.works.sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0));
   }
-  return list.sort((a, b) => latestOf(b) - latestOf(a));
+  return list.sort((a, b) => groupOrderOf(b, createdAtById) - groupOrderOf(a, createdAtById));
 }
 
 function latestOf(group: WorkGroup): number {
   return Math.max(...group.works.map((w) => w.completed_at ?? 0));
+}
+
+/** 剧间排序键：项目创建时间优先；缺创建时间（旧服务/测试）回退最新成片时间。 */
+function groupOrderOf(group: WorkGroup, createdAtById?: ReadonlyMap<string, number>): number {
+  return createdAtById?.get(group.projectId) ?? latestOf(group);
+}
+
+/** 单条成片的筛选状态：与后端 exports 仓储同口径——selfcheck_state 三值等值匹配，
+ *  汇总列为 NULL（从未自检）归 unchecked。前端不再自行从四项徽章反推（服务端是权威）。 */
+export function workStateKey(work: WorkItem): WorksFilterKey {
+  const state = work.selfcheck_state;
+  if (state === 'passed' || state === 'failed' || state === 'partial') return state;
+  return 'unchecked';
+}
+
+export interface WorkStateCounts {
+  all: number;
+  passed: number;
+  failed: number;
+  partial: number;
+  unchecked: number;
+}
+
+/** 各状态计数（顶部 chips）；调用方先按当前剧范围过滤，计数即该剧口径。 */
+export function countByState(works: readonly WorkItem[]): WorkStateCounts {
+  const counts: WorkStateCounts = {
+    all: works.length,
+    passed: 0,
+    failed: 0,
+    partial: 0,
+    unchecked: 0,
+  };
+  for (const work of works) {
+    counts[workStateKey(work)] += 1;
+  }
+  return counts;
+}
+
+export type WorksSortKey = 'recent' | 'duration' | 'size';
+
+/** 搜索：角度名 / 剧名 / 模式（原始 id 与中文名）/ 取材集，空格分隔的任一片段都命中即可。 */
+export function searchWorks(works: readonly WorkItem[], query: string): WorkItem[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter((term) => term !== '');
+  if (terms.length === 0) return [...works];
+  return works.filter((work) => {
+    const haystack = [
+      work.angle,
+      work.project_name,
+      work.narration_mode,
+      modeLabel(work.narration_mode),
+      episodeLabel(work.episode_ids),
+    ]
+      .filter((part): part is string => Boolean(part))
+      .join(' ')
+      .toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+}
+
+/** 排序：最近完成（默认，缺时间沉底）/ 时长 / 体积；不改原数组。 */
+export function sortWorks(works: readonly WorkItem[], sort: WorksSortKey): WorkItem[] {
+  const list = [...works];
+  if (sort === 'duration') {
+    list.sort((a, b) => (b.duration_s ?? 0) - (a.duration_s ?? 0));
+  } else if (sort === 'size') {
+    list.sort((a, b) => (b.size_bytes ?? 0) - (a.size_bytes ?? 0));
+  } else {
+    list.sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0));
+  }
+  return list;
+}
+
+/** 剧 Tab 聚合：只含有成片的剧；createdAt 取项目创建时间，缺失回退最新成片时间。 */
+export interface WorkDramaTab {
+  readonly projectId: string;
+  readonly name: string;
+  readonly count: number;
+  /** 有红片数（Tab 红胶囊）。 */
+  readonly failed: number;
+  /** 有灰/未检数（Tab 黄胶囊，仅在无红时显示）。 */
+  readonly gray: number;
+  readonly createdAt: number;
+}
+
+interface DramaTabAccum {
+  projectId: string;
+  name: string;
+  count: number;
+  failed: number;
+  gray: number;
+  latest: number;
+}
+
+export function dramaTabs(
+  works: readonly WorkItem[],
+  createdAtById?: ReadonlyMap<string, number>,
+): WorkDramaTab[] {
+  const map = new Map<string, DramaTabAccum>();
+  for (const work of works) {
+    const tab =
+      map.get(work.project_id) ??
+      { projectId: work.project_id, name: work.project_name, count: 0, failed: 0, gray: 0, latest: 0 };
+    tab.count += 1;
+    const key = workStateKey(work);
+    if (key === 'failed') tab.failed += 1;
+    if (key === 'partial' || key === 'unchecked') tab.gray += 1;
+    tab.latest = Math.max(tab.latest, work.completed_at ?? 0);
+    map.set(work.project_id, tab);
+  }
+  return [...map.values()]
+    .map((tab) => ({
+      projectId: tab.projectId,
+      name: tab.name,
+      count: tab.count,
+      failed: tab.failed,
+      gray: tab.gray,
+      createdAt: createdAtById?.get(tab.projectId) ?? tab.latest,
+    }))
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export type PublishCellState = 'filled' | 'due' | 'fresh';
+
+/** 发布列：已回填 / 超 72h 待回填（催）/ 尚未到窗口。nowMs 注入便于测试。 */
+export function publishCellState(work: WorkItem, nowMs: number): PublishCellState {
+  if (work.publish_data != null) return 'filled';
+  if (work.completed_at !== undefined && nowMs - work.completed_at > BACKFILL_WINDOW_MS) return 'due';
+  return 'fresh';
+}
+
+export type QcTone = 'ok' | 'fail' | 'warn' | 'none';
+
+export interface QcSummary {
+  readonly tone: QcTone;
+  /** 列表汇总胶囊短文案；度量原文在详情抽屉里。 */
+  readonly label: string;
+}
+
+/** 正常自检收敛为一枚胶囊：红片露出第一项异常，灰片报未量项数，其余不占视觉。 */
+export function qcSummary(work: WorkItem): QcSummary {
+  const key = workStateKey(work);
+  const badges = selfCheckBadges(work.selfcheck);
+  if (key === 'failed') {
+    const firstFail = badges.find((badge) => badge.tone === 'fail');
+    return { tone: 'fail', label: firstFail ? stripBadgeMark(firstFail.text) : '有异常' };
+  }
+  if (key === 'partial') {
+    const missing = badges.filter((badge) => badge.tone === 'none').length;
+    return {
+      tone: 'warn',
+      label: missing > 0 ? `${String(missing)} 项未量到` : '部分指标未过',
+    };
+  }
+  if (key === 'passed') return { tone: 'ok', label: '自检通过' };
+  return { tone: 'none', label: '未自检' };
+}
+
+function stripBadgeMark(text: string): string {
+  return text.replace(/^[✓✕—]\s*/u, '');
+}
+
+export interface AngleLabel {
+  /** 可放进金色 Tag 的短前缀（如「角度一」）；拆不出来就不显示 Tag。 */
+  readonly tag?: string;
+  /** 主标题：分隔符后的具体角度名；无角度时回退调用方给的模式名。 */
+  readonly title: string;
+}
+
+/** 把「角度一 · 替身真相」拆成金 Tag 短前缀 + 标题，避免 Tag 与标题把整串各渲染一遍。
+ *  前缀过长（不是序号/短标签）或没有后半段时不硬拆，整串作为标题。 */
+export function splitAngle(
+  angle: string | null | undefined,
+  fallbackTitle: string,
+): AngleLabel {
+  const raw = angle?.trim();
+  if (raw === undefined || raw === '') return { title: fallbackTitle };
+  const parts = raw.split(/[·・|]/u).map((part) => part.trim());
+  if (parts.length >= 2) {
+    const head = parts[0] ?? '';
+    const rest = parts.slice(1).join(' · ').trim();
+    if (head !== '' && rest !== '' && head.length <= 8) return { tag: head, title: rest };
+  }
+  return { title: raw };
 }
 
 /** 卡面取材行：有集数映射给区间（EP04–EP11），没有就只报条数——拿不到的不编。 */

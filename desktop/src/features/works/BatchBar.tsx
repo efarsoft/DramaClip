@@ -43,29 +43,47 @@ export function BatchBar({
     <div
       style={{
         position: 'sticky',
-        bottom: 0,
+        bottom: tokens.spaceLg,
+        zIndex: 35,
         display: 'flex',
-        alignItems: 'center',
-        gap: tokens.spaceMd,
-        padding: `${tokens.spaceSm} ${tokens.spaceLg}`,
-        background: tokens.bgSidebar,
-        borderTop: `1px solid ${tokens.borderSecondary}`,
-        boxShadow: tokens.shadowSticky,
+        justifyContent: 'center',
+        padding: `0 ${tokens.spaceLg}`,
+        pointerEvents: 'none',
       }}
     >
-      <SelectionSummary count={selected.length} totalGb={formatTotalGb(selectedBytes(selected))} />
-      <Button size="small" onClick={actions.onClear} style={{ marginLeft: 'auto' }}>
-        取消选择
-      </Button>
-      <Button size="small" icon={<FolderOpenOutlined />} onClick={actions.onOpenFolders}>
-        打开所在文件夹
-      </Button>
-      <Button size="small" icon={<CopyOutlined />} onClick={actions.onCopyTo}>
-        复制到…
-      </Button>
-      <Button size="small" danger icon={<DeleteOutlined />} onClick={actions.onDelete}>
-        删除
-      </Button>
+      <div
+        role="toolbar"
+        aria-label="批量操作条"
+        style={{
+          pointerEvents: 'auto',
+          display: 'flex',
+          alignItems: 'center',
+          gap: tokens.spaceSm,
+          padding: `${tokens.spaceSm} ${tokens.spaceMd} ${tokens.spaceSm} ${tokens.spaceLg}`,
+          background: tokens.bgElevated,
+          border: `1px solid ${tokens.borderSecondary}`,
+          borderRadius: tokens.radiusCard,
+          boxShadow: tokens.shadowPop,
+        }}
+      >
+        <SelectionSummary count={selected.length} totalGb={formatTotalGb(selectedBytes(selected))} />
+        <span
+          aria-hidden
+          style={{ width: 1, height: 22, background: tokens.borderSecondary, margin: `0 ${tokens.spaceXs}` }}
+        />
+        <Button size="small" onClick={actions.onClear}>
+          取消选择
+        </Button>
+        <Button size="small" icon={<FolderOpenOutlined />} onClick={actions.onOpenFolders}>
+          打开所在文件夹
+        </Button>
+        <Button size="small" icon={<CopyOutlined />} onClick={actions.onCopyTo}>
+          复制到…
+        </Button>
+        <Button size="small" danger icon={<DeleteOutlined />} onClick={actions.onDelete}>
+          删除
+        </Button>
+      </div>
     </div>
   );
 }
