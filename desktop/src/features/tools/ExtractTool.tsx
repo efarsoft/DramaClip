@@ -10,6 +10,7 @@ import { PageSection } from '../../components/layout/PageKit';
 import { tokens } from '../../styles/theme';
 import { CopyResultPanel } from './CopyResultPanel';
 import { ExtractSourceCard } from './ExtractSourceCard';
+import { extractOcrNotice } from './ocrReport';
 import { RevealPathButton } from './RevealPathButton';
 import { baseNameOf, saveSrtFile, stemOf, type ToolArtifact } from './toolShared';
 import { useToolJobPoll } from './useToolJobPoll';
@@ -121,6 +122,7 @@ export function ExtractTool({
             text={result.text}
             meta={`提取 ${String(result.chars)} 字 · ${String(result.lines)} 行 · 视频 ${String(result.duration_s)} 秒`}
             srtPath={result.srt_path}
+            notice={extractOcrNotice(result)}
             onSeek={onSeek}
             onSendToTts={(text) => {
               onSendToTts(text, stemOf(videoPath));

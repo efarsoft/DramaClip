@@ -8,6 +8,8 @@ import { CueList } from '../cues/CueList';
 import { useSrtCues } from '../cues/useSrtCues';
 import { toolsApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
+import { OcrNoticeLine } from './OcrNoticeLine';
+import type { OcrNotice } from './ocrReport';
 
 type CueView = 'cues' | 'full';
 
@@ -20,6 +22,8 @@ export function CopyResultPanel(props: {
   /** 传了才允许点击定位：音频工具没有画面，时间戳只读。 */
   onSeek?: (seconds: number) => void;
   onSendToTts: (text: string) => void;
+  /** 视频提取的硬字幕通道状态说明；纯音频或旧产物不传。 */
+  notice?: OcrNotice | null;
 }): ReactElement {
   const { message } = AntdApp.useApp();
   const { cues, error } = useSrtCues(props.srtPath);
@@ -35,6 +39,7 @@ export function CopyResultPanel(props: {
 
   return (
     <div>
+      {props.notice ? <OcrNoticeLine notice={props.notice} /> : null}
       {cues !== null && (
         <Segmented<CueView>
           size="small"

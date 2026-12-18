@@ -21,7 +21,7 @@ from typing import Any
 from dramaclip.api.context import AppContext
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis import fusion, subtitle_ocr
-from dramaclip.engines.analysis.models import OcrSegment
+from dramaclip.engines.analysis.models import AsrSegment, OcrSegment
 from dramaclip.engines.analysis.pipeline import extract_audio
 from dramaclip.engines.narration import scriptwriter
 from dramaclip.engines.subtitle.srt import SrtCue, format_srt
@@ -118,12 +118,61 @@ def asr_start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     return {"job_id": job_id}
 
 
+def _ocr_switch_on(context: AppContext) -> bool:
+    """工具箱跟随剧分析的硬字幕开关（analysis.ocr_enabled，缺省开）。"""
+    return str(context.settings.get("analysis.ocr_enabled", "1")) == "1"
+
+
+def _new_ocr_report(want_ocr: bool, ocr_enabled: bool) -> dict[str, Any]:
+    """meta.ocr 初始账：音频/关闭是明确终态；开启的视频由执行体补成结果态。"""
+    if not want_ocr:
+        status = "skipped_audio"
+    elif not ocr_enabled:
+        status = "disabled"
+    else:
+        status = "pending"
+    return {
+        "enabled": ocr_enabled,
+        "status": status,
+        "bars": 0,
+        "band": None,
+        "error_kind": None,
+    }
+
+
+def _resolve_ocr_status(
+    ocr_segments: list[OcrSegment],
+    ocr_band: tuple[float, float] | None,
+    asr_segments: list[AsrSegment],
+    fused_segments: list[AsrSegment],
+) -> str:
+    """融合后的 OCR 贡献账（调用前已排除抽取异常）。
+
+    fusion 在无字幕、字级戳对不上或整集零佐证时**原样返回 ASR 列表对象**，
+    只有成功对齐才按字幕条构造新行（见 fusion.fuse 各 return 分支）；
+    列表身份未变即字幕时间轴未被采用。
+    """
+    adopted = bool(ocr_segments) and fused_segments is not asr_segments
+    if adopted:
+        return "aligned"
+    if ocr_band is None and not ocr_segments:
+        return "no_subtitle_band"
+    return "no_evidence"
+
+
 def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
-    """文案提取/语音转文字共用执行体：视频走 OCR 融合，纯音频走纯 ASR。"""
+    """文案提取/语音转文字共用执行体：视频走 OCR 融合，纯音频走纯 ASR。
+
+    OCR 是增强通道而非硬依赖：开关关闭、探不到字幕带、识别异常或融合零佐证都
+    产出纯 ASR 文案，并在 meta.ocr 留机器可读状态；OCR 抽取异常不得把整个提取
+    作业打失败（与剧分析 _extract_bars 的降级纪律一致）。
+    """
     context.job_store.mark_running(job_id)
     out_dir = _tool_dir(context, job_id)
     out_dir.mkdir(parents=True, exist_ok=True)
     want_ocr = not _is_audio(media_path)
+    ocr_enabled = want_ocr and _ocr_switch_on(context)
+    ocr_report = _new_ocr_report(want_ocr, ocr_enabled)
     # P1-11：登记的取消事件要真被消费——各阶段间隙检查 + ffmpeg 杀进程，
     # 结束（含取消/失败）后回收登记，字典不无界增长。
     cancel = context.cancel_events.get(job_id)
@@ -145,23 +194,49 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
         duration = _media_duration_s(media_path)
 
         ocr_segments: list[OcrSegment] = []
-        if want_ocr:
+        ocr_band: tuple[float, float] | None = None
+        if ocr_enabled:
             context.notifier.progress(job_id, 50, "识别硬字幕")
-            ocr_segments, _band, _lines = subtitle_ocr.extract_subtitles(
-                media_path,
-                out_dir / "ocr",
-                duration_s=duration,
-                cancel=cancel,
-                max_frames=config.get_int(context.settings, "analysis.ocr_max_frames"),
-                max_chars=config.get_int(context.settings, "analysis.ocr_max_chars"),
-            )
+            try:
+                ocr_segments, ocr_band, _line_rects = subtitle_ocr.extract_subtitles(
+                    media_path,
+                    out_dir / "ocr",
+                    duration_s=duration,
+                    cancel=cancel,
+                    max_frames=config.get_int(context.settings, "analysis.ocr_max_frames"),
+                    max_chars=config.get_int(context.settings, "analysis.ocr_max_chars"),
+                )
+            except Exception as exc:  # noqa: BLE001 - OCR 失败不阻塞文案主链路
+                if (cancel is not None and cancel.is_set()) or bool(
+                    getattr(exc, "cancelled", False)
+                ):
+                    raise
+                ocr_report["status"] = "error"
+                ocr_report["error_kind"] = type(exc).__name__
+                context.notifier.log(
+                    "warn",
+                    f"OCR 字幕通道失败，已回落纯 ASR（不影响提取）: {exc}",
+                )
+            else:
+                ocr_report["bars"] = len(ocr_segments)
+                ocr_report["band"] = (
+                    [float(ocr_band[0]), float(ocr_band[1])] if ocr_band is not None else None
+                )
 
         _raise_if_cancelled()
         context.notifier.progress(job_id, 75, "文本融合（ASR × 硬字幕）")
-        lines = fusion.fuse(asr_segments, ocr_segments, cancel=cancel)
+        fused_segments = fusion.fuse(asr_segments, ocr_segments, cancel=cancel)
+        if ocr_enabled and ocr_report["status"] != "error":
+            ocr_report["status"] = _resolve_ocr_status(
+                ocr_segments, ocr_band, asr_segments, fused_segments
+            )
 
-        text = "\n".join(segment.text.strip() for segment in lines if segment.text.strip())
-        srt = format_srt([SrtCue(segment.start, segment.end, segment.text) for segment in lines])
+        text = "\n".join(
+            segment.text.strip() for segment in fused_segments if segment.text.strip()
+        )
+        srt = format_srt(
+            [SrtCue(segment.start, segment.end, segment.text) for segment in fused_segments]
+        )
         atomic_write_text(out_dir / "copy.txt", text + "\n", encoding="utf-8")
         atomic_write_text(out_dir / "copy.srt", srt, encoding="utf-8")
         meta = {
@@ -171,7 +246,8 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
             "text": text,
             "chars": len(text.replace("\n", "")),
             "duration_s": round(duration, 2),
-            "lines": len(lines),
+            "lines": len(fused_segments),
+            "ocr": ocr_report,
         }
         atomic_write_json(out_dir / "meta.json", meta, ensure_ascii=False, indent=1)
         context.notifier.progress(job_id, 100, "提取完成")

@@ -163,6 +163,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('工具箱 OCR 融合状态', () => {
+  it('零佐证回落时结果区明示按语音转写，而不是静默当成融合成功', { timeout: 20000 }, async () => {
+    stubSrtFetch(SRT_BODY);
+    api.extractStart.mockResolvedValue({ job_id: 'j1' });
+    api.getResult.mockResolvedValue({
+      status: 'completed',
+      error: null,
+      result: { ...RESULT, ocr: { status: 'no_evidence', bars: 2 } },
+    });
+    page();
+    await pickVideoAndStartExtract();
+    expect(await screen.findByText(/字幕与语音未能对齐/, {}, { timeout: 10000 })).toBeTruthy();
+  });
+});
+
 describe('工具箱页（Tabs）', () => {
   it('三个工具选项卡上屏，默认挂载文案提取，其余懒渲染', () => {
     page();

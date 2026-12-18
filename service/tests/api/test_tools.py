@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 
 from dramaclip.api import tools as tools_api
-from dramaclip.engines.analysis.models import AsrSegment, OcrSegment
+from dramaclip.engines.analysis.fusion import _content
+from dramaclip.engines.analysis.models import AsrSegment, OcrSegment, WordSpan
 
 
 class _ExplodingExecutor:
@@ -120,6 +121,124 @@ def test_extract_job_runs_and_persists_artifacts(
     assert payload is not None and payload["text"].startswith("皇后变卖首饰")
     assert (Path(payload["txt_path"])).is_file()
     assert "-->" in (Path(payload["srt_path"])).read_text(encoding="utf-8")
+
+
+def _word_asr(text: str, start: float = 1.0, step: float = 0.4) -> list[AsrSegment]:
+    """逐字 WordSpan 的 ASR 段：fusion 字流对齐要求词戳字数与文本内容字一致。"""
+    chars = _content(text)
+    words = [
+        WordSpan(start=start + i * step, end=start + (i + 1) * step, word=char)
+        for i, char in enumerate(chars)
+    ]
+    return [AsrSegment(start=start, end=start + len(chars) * step, text=text, words=words)]
+
+
+def _run_video_extract(context: SimpleNamespace, video: Path) -> dict[str, Any]:
+    started = tools_api.extract_start(context, {"video_path": str(video)})
+    return tools_api.get_result(context, {"job_id": started["job_id"]})
+
+
+def _stub_audio_extract(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        tools_api,
+        "extract_audio",
+        lambda v, w, *, cancel=None: Path(w).write_bytes(b"x"),
+    )
+
+
+def test_extract_ocr_disabled_skips_channel_and_reports(
+    context: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context.settings["analysis.ocr_enabled"] = "0"
+    video = tmp_path / "ep1.mp4"
+    video.write_bytes(b"x")
+    _stub_audio_extract(monkeypatch)
+
+    def _no_ocr(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("开关关闭时不应调用 OCR")
+
+    monkeypatch.setattr(tools_api.subtitle_ocr, "extract_subtitles", _no_ocr)
+    asr = [AsrSegment(start=1.0, end=4.0, text="一句语音")]
+    monkeypatch.setattr(
+        context.analysis_runtime, "transcriber", lambda: _FakeTranscriber(asr)
+    )
+
+    result = _run_video_extract(context, video)
+    assert result["status"] == "completed"
+    ocr = result["result"]["ocr"]
+    assert ocr["enabled"] is False
+    assert ocr["status"] == "disabled"
+
+
+def test_extract_ocr_error_falls_back_to_asr_and_completes(
+    context: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = tmp_path / "ep1.mp4"
+    video.write_bytes(b"x")
+    _stub_audio_extract(monkeypatch)
+
+    def _boom(*_a: Any, **_k: Any) -> tuple[list[OcrSegment], None, None]:
+        raise RuntimeError("rapidocr unavailable")
+
+    monkeypatch.setattr(tools_api.subtitle_ocr, "extract_subtitles", _boom)
+    logs: list[tuple[str, str]] = []
+    context.notifier.log = lambda level, message: logs.append((level, message))
+    asr = [AsrSegment(start=1.0, end=4.0, text="语音转写照常完成")]
+    monkeypatch.setattr(
+        context.analysis_runtime, "transcriber", lambda: _FakeTranscriber(asr)
+    )
+
+    result = _run_video_extract(context, video)
+    assert result["status"] == "completed"
+    assert "语音转写照常完成" in result["result"]["text"]
+    ocr = result["result"]["ocr"]
+    assert ocr["status"] == "error"
+    assert ocr["error_kind"] == "RuntimeError"
+    assert ocr["bars"] == 0
+    assert any(level == "warn" and "回落纯 ASR" in message for level, message in logs)
+
+
+def test_extract_ocr_aligned_reports_adoption(
+    context: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = tmp_path / "ep1.mp4"
+    video.write_bytes(b"x")
+    _seed_media(monkeypatch, video)
+    asr = _word_asr("皇后变卖首饰，才凑出五千两")
+    monkeypatch.setattr(
+        context.analysis_runtime, "transcriber", lambda: _FakeTranscriber(asr)
+    )
+
+    result = _run_video_extract(context, video)
+    assert result["status"] == "completed"
+    ocr = result["result"]["ocr"]
+    assert ocr["status"] == "aligned"
+    assert ocr["bars"] == 2
+
+
+def test_extract_ocr_without_evidence_reports_fallback(
+    context: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = tmp_path / "ep1.mp4"
+    video.write_bytes(b"x")
+    _stub_audio_extract(monkeypatch)
+
+    def _unrelated_ocr(
+        *_a: Any, **_k: Any
+    ) -> tuple[list[OcrSegment], tuple[float, float] | None, None]:
+        return [OcrSegment(start=1.0, end=3.0, text="甲乙丙丁戊己")], None, None
+
+    monkeypatch.setattr(tools_api.subtitle_ocr, "extract_subtitles", _unrelated_ocr)
+    asr = _word_asr("皇后变卖首饰才凑出五千两")
+    monkeypatch.setattr(
+        context.analysis_runtime, "transcriber", lambda: _FakeTranscriber(asr)
+    )
+
+    result = _run_video_extract(context, video)
+    assert result["status"] == "completed"
+    ocr = result["result"]["ocr"]
+    assert ocr["status"] == "no_evidence"
+    assert ocr["bars"] == 1
 
 
 def test_extract_submit_failure_marks_job_failed_and_clears_cancel_event(
