@@ -16,6 +16,7 @@ import { mixins } from '../../styles/mixins';
 import { layout, tokens } from '../../styles/theme';
 import { SelfCheckSection } from './SelfCheckSection';
 import { PlatformPackSection } from './PlatformPackSection';
+import { ProjectCtaField } from './ProjectCtaField';
 import { PublishChecklistSection } from './PublishChecklistSection';
 import { PublishDataSection } from './PublishDataSection';
 import { TitlesSection } from './TitlesSection';
@@ -107,6 +108,7 @@ export function WorksDetailPage(): ReactElement {
               onSelect={detail.onSelectTitles}
             />
             <PlatformPackSection planId={detail.planId} exportId={detail.job.id} titles={detail.titles} />
+            <ProjectCtaField projectId={detail.job.project_id} />
             <PublishChecklistSection planId={detail.planId} />
             <PublishDataSection job={detail.job} onReload={detail.reload} />
           </div>

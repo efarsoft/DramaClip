@@ -239,6 +239,14 @@ def generate_titles(context: AppContext, params: dict[str, Any]) -> dict[str, An
     }
 
 
+def _project_cta_default(settings: dict[str, Any]) -> str | None:
+    """剧级默认话术（``publish.cta_id``）：仅当值命中 CTA 变体才采用，脏值当未设。"""
+    from dramaclip.engines.narration import publish_pack as pack_engine
+
+    value = str(settings.get("publish.cta_id") or "").strip()
+    return value if value in pack_engine.CTA_VARIANTS else None
+
+
 def publish_pack(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     """逐平台发布包（只读）：标题/文案/标签与详情页同一份库快照。
 
@@ -252,15 +260,17 @@ def publish_pack(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if row is None:
         raise RpcDomainError(_ERR_PLAN_NOT_FOUND, f"编排方案不存在: {plan_id}")
     meta = row.get("publish_meta") or {}
+    settings = _effective_settings(context, str(row["project_id"]))
+    # CTA 是变现话术（剧的业务属性）：方案没逐条选过时，回退到该剧的默认话术。
+    cta_id = meta.get("cta_id") or _project_cta_default(settings)
     pack = pack_engine.build_pack(
         row.get("titles") or [],
         meta.get("caption"),
         meta.get("tags") or [],
-        meta.get("cta_id"),
+        cta_id,
     )
     project_row = projects_repo.get(context.conn, str(row["project_id"]))
     drama_name = str(project_row["name"]) if project_row is not None else ""
-    settings = _effective_settings(context, str(row["project_id"]))
     checklist = pack_engine.build_checklist(
         pack,
         drama_name=drama_name,

@@ -77,3 +77,27 @@ def test_regenerate_titles_keeps_selected_cta(
     meta = plans_repo.get(memory_db, plan_id)["publish_meta"]
     assert meta["cta_id"] == "iaa_free"
     assert meta["caption"] == "新文案" and meta["tags"] == ["新标签"]
+
+
+def test_publish_pack_falls_back_to_project_cta(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """① 项目级 CTA 默认：方案没逐条选过时，回退到该剧的 publish.cta_id。"""
+    plan_id = _plan(memory_db, tmp_path)
+    project_id = str(plans_repo.get(memory_db, plan_id)["project_id"])
+    context = SimpleNamespace(conn=memory_db, settings={}, data_dir=tmp_path)
+    plans_repo.set_publish_meta(memory_db, plan_id, json.dumps({"caption": "钩子", "tags": []}))
+    assert narration_api.publish_pack(context, {"plan_id": plan_id})["cta_id"] is None  # type: ignore[arg-type]
+
+    projects_repo.update_settings(memory_db, project_id, {"publish.cta_id": "paid_suspense"})
+    pack = narration_api.publish_pack(context, {"plan_id": plan_id})  # type: ignore[arg-type]
+    assert pack["cta_id"] == "paid_suspense" and "解锁全集" in pack["caption"]
+
+    # 逐方案显式选择覆盖剧默认
+    narration_api.set_cta(context, {"plan_id": plan_id, "cta_id": "iaa_free"})  # type: ignore[arg-type]
+    assert narration_api.publish_pack(context, {"plan_id": plan_id})["cta_id"] == "iaa_free"  # type: ignore[arg-type]
+
+    # 脏剧默认值当未设，不炸、不误挂话术
+    plans_repo.set_publish_meta(memory_db, plan_id, json.dumps({"caption": "钩子", "tags": []}))
+    projects_repo.update_settings(memory_db, project_id, {"publish.cta_id": "bogus"})
+    assert narration_api.publish_pack(context, {"plan_id": plan_id})["cta_id"] is None  # type: ignore[arg-type]
