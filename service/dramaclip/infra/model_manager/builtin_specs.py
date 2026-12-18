@@ -227,21 +227,23 @@ _SPECS: tuple[ModelSpec, ...] = (
         model_id="audiocpp-sensevoice-asr",
         kind="asr",
         engine="audiocpp",
-        # 只有 HF 源：ModelScope 上没有这个转换件的镜像
+        # 两个源的文件名不同：ModelScope 镜像是 sensevoice-small-q8.gguf（audio.cpp 同样能加载），
+        # HF 的 audio.cpp 导出件叫 sensevoice-small-q8-audiocpp-v1.gguf。
         repo_id="FunAudioLLM/SenseVoiceSmall-GGUF-audiocpp",
-        ms_repo="",
+        ms_repo="FunAudioLLM/SenseVoiceSmall-GGUF",
         placement="asr/audiocpp/sense_asr",
         name="SenseVoice-Small GGUF（本地转写）",
         requires=("audiocpp-nemotron-diarization",),
         notes="约 344MB（转写 242MB + 分离 102MB）；q8 单文件 GGUF；FunASR 模型许可"
-        "（可商用，须署名）；原生逐字时间；只有 HF 源；需语音运行时（另一个下载入口）",
+        "（可商用，须署名）；原生逐字时间；需语音运行时（另一个下载入口）",
         size_label="~344MB",
         tier="fast",
         speed=5,
         quality=3,
         desc="最轻最快，原生逐字时间；错字略多；说话人由随附的分离模型补",
-        required_files=("sensevoice-small-q8-audiocpp-v1.gguf",),
+        required_files=("sensevoice-small-q8*.gguf",),
         download_files=("sensevoice-small-q8-audiocpp-v1.gguf",),
+        ms_files=("sensevoice-small-q8.gguf",),
     ),
     # ---- 视觉轨（vision）：Qwen3-VL 三档，GGUF+mmproj 双文件（运行时 = engines/vision 的
     # llama-server 会话；耗时数字是 2026-11-12 真机实测，只写量过的档）----

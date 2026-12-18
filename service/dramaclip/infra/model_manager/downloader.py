@@ -292,17 +292,21 @@ def resolve_revision(kind: str, repo: str, endpoints: Endpoints) -> str | None:
     return None
 
 
-def _apply_download_allowlist(spec: ModelSpec, files: list[FileEntry]) -> list[FileEntry]:
+def _apply_download_allowlist(
+    spec: ModelSpec, files: list[FileEntry], *, wanted_files: tuple[str, ...] | None = None
+) -> list[FileEntry]:
     """下载白名单（GGUF 等同仓多量化仓库）：只留登记的文件，F16 级巨物不碰。
 
     白名单为空 = 整仓下载（旧行为）；登记的文件仓库里有一样没有就当场失败，由
     源降级去换下一个源。从前是取交集、缺的静默丢掉：下载一路报「完成」，体检却
     报缺文件、引擎一跑就报权重缺失——Fun-ASR-Nano 的 VAD 模型登记在了错误的仓库
     里，新用户下完 950MB 之后精修每次必败（2026-12-08 实锤）。
+    ``wanted_files`` 给定时用它的清单（ModelScope 镜像文件名与 HF 不同的资产）。
     """
-    if not spec.download_files:
+    wanted_list = spec.download_files if wanted_files is None else wanted_files
+    if not wanted_list:
         return files
-    wanted = set(spec.download_files)
+    wanted = set(wanted_list)
     absent = sorted(wanted - {item[0] for item in files})
     if absent:
         raise RuntimeError(f"仓库里找不到登记的下载文件: {absent}")
@@ -340,8 +344,10 @@ def _download_from(
     if not files:
         raise RuntimeError("仓库文件清单为空")
     # 下载计划：(所在仓库, 清单条目)。主体来自所选仓库，附件来自同址的另一个仓库。
+    wanted = spec.ms_files if kind == "modelscope" and spec.ms_files else spec.download_files
     plan: list[tuple[str, FileEntry]] = [
-        (repo, item) for item in _apply_download_allowlist(spec, files)
+        (repo, item)
+        for item in _apply_download_allowlist(spec, files, wanted_files=wanted)
     ]
     plan += _companion_files(kind, spec, endpoints)
     notifier.log("info", f"开始从 {kind} 下载 {spec.name}（{len(plan)} 个文件）")

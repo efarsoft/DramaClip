@@ -154,3 +154,37 @@ def test_download_parts_adds_only_the_missing_companions(tmp_path: Path) -> None
     assert [part.model_id for part in downloader.download_parts(need, models_dir)] == [
         "audiocpp-qwen3-aligner"
     ]
+
+
+def test_every_asr_candidate_lists_modelscope_first() -> None:
+    """识别候选与伴随模型的自动下载源一律 ModelScope 优先（选了 auto 就先走它）。"""
+    checked = 0
+    for spec in builtin_specs():
+        if spec.kind != "asr" or spec.engine != "audiocpp" or not spec.repo_id:
+            continue
+        checked += 1
+        assert spec.ms_repo, spec.model_id
+        assert spec.sources()[0] == ("modelscope", spec.ms_repo), spec.model_id
+        assert downloader.source_chain("auto", spec)[0][0] == "modelscope", spec.model_id
+        assert downloader.source_chain("hf_mirror", spec)[0][0] == "hf_mirror", spec.model_id
+    assert checked >= 8
+
+
+def test_modelscope_mirror_may_use_a_different_file_name(tmp_path: Path) -> None:
+    """SenseVoice 两个源的文件名不同：按源取各自己的白名单；落盘任一名字都算必需文件齐全。"""
+    spec = _spec("audiocpp-sensevoice-asr")
+    assert spec.ms_files == ("sensevoice-small-q8.gguf",)
+    assert spec.download_files == ("sensevoice-small-q8-audiocpp-v1.gguf",)
+    assert registry.required_files(spec) == ("sensevoice-small-q8*.gguf",)
+    ms_files = [(spec.ms_files[0], 254208320, "0" * 64, "")]
+    picked = downloader._apply_download_allowlist(spec, ms_files, wanted_files=spec.ms_files)
+    assert [item[0] for item in picked] == [spec.ms_files[0]]
+    hf_files = [(spec.download_files[0], 254211200, "1" * 64, "")]
+    picked = downloader._apply_download_allowlist(spec, hf_files)
+    assert [item[0] for item in picked] == [spec.download_files[0]]
+    required = registry.required_files(spec)
+    for name in (spec.ms_files[0], spec.download_files[0]):
+        folder = tmp_path / name
+        folder.mkdir(parents=True)
+        (folder / name).write_bytes(b"GGUF")
+        assert registry.missing_requirements(folder, required) == [], name

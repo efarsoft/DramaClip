@@ -40,6 +40,9 @@ class ModelSpec:
     # 下载白名单：GGUF 等仓库同仓多量化（F16 单文件 16GB），整仓下载是灾难——
     # 非空时只下载列出的仓库相对路径，体检必需集仍走 required_files。
     download_files: tuple[str, ...] = ()
+    # ModelScope 源上的白名单（与 download_files 不同名时用，如 SenseVoice 的镜像文件叫
+    # sensevoice-small-q8.gguf）；空 = 两个源共用 download_files。
+    ms_files: tuple[str, ...] = ()
     # 主仓库之外的同址附件：(仓库 id, 仓库相对路径集)。有的资产要的文件不在主权重仓里，
     # 需从同一托管方的另一个仓库拉取：ModelScope 源配 ModelScope 上的仓，HF 源配 HF 仓。
     # 落进本资产的 placement。
