@@ -132,3 +132,25 @@ def test_engine_requirement_holds_for_flat_and_repo_subdir(tmp_path: Path) -> No
     nested.mkdir()
     (nested / "index-tts2_5-f16.gguf").write_bytes(b"GGUF")
     assert registry.missing_requirements(root, required) == []
+
+
+def test_download_parts_adds_only_the_missing_companions(tmp_path: Path) -> None:
+    """下载候选时把还没落盘的伴随模型一并下；伴随模型已在盘上就不再下，伴着自己不单独下。"""
+    models_dir = tmp_path / "models"
+    spec = downloader.spec_by_id("audiocpp-moss-asr")
+    assert spec is not None
+    assert [part.model_id for part in downloader.download_parts(spec, models_dir)] == [
+        "audiocpp-moss-asr",
+        "audiocpp-qwen3-aligner",
+    ]
+    need = downloader.spec_by_id("audiocpp-qwen3-aligner")
+    assert need is not None
+    folder = models_dir / need.placement
+    folder.mkdir(parents=True)
+    (folder / "weights.gguf").write_bytes(b"GGUF")
+    assert [part.model_id for part in downloader.download_parts(spec, models_dir)] == [
+        "audiocpp-moss-asr"
+    ]
+    assert [part.model_id for part in downloader.download_parts(need, models_dir)] == [
+        "audiocpp-qwen3-aligner"
+    ]

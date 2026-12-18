@@ -18,7 +18,7 @@ import pytest
 from dramaclip.api import models as models_api
 from dramaclip.infra import config
 from dramaclip.infra import jobs as jobs_mod
-from dramaclip.infra.model_manager import importer
+from dramaclip.infra.model_manager import importer, registry
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import RpcDomainError
 
@@ -36,6 +36,14 @@ def _write(path: Path, payload: bytes) -> Path:
 def _source(base: Path, name: str = "MOSS-Transcribe-Diarize-GGUF") -> Path:
     _write(base / WEIGHTS, b"m" * 512)
     return base
+
+
+def _install_companions(models_dir: Path) -> None:
+    spec = next(s for s in registry.builtin_specs() if s.model_id == MODEL_ID)
+    for need in registry.required_specs(spec):
+        folder = models_dir / need.placement
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "model.gguf").write_bytes(b"x")
 
 
 @pytest.fixture(autouse=True)
@@ -145,6 +153,7 @@ def test_the_row_points_at_the_copy_the_engine_actually_reads(
 ) -> None:
     context = _context(memory_db, tmp_path)
     source = _source(tmp_path / "下载")
+    _install_companions(context.data_dir / "models")
     _commit(context, {"path": str(source), "mode": "register"})
     _commit(context, {"path": str(source), "mode": "copy"})
 
@@ -164,6 +173,7 @@ def test_imported_asset_is_marked_in_the_library(
 ) -> None:
     context = _context(memory_db, tmp_path)
     source = _source(tmp_path / "下载")
+    _install_companions(context.data_dir / "models")
     _commit(context, {"path": str(source), "mode": "copy"})
 
     landed = next(row for row in models_api.list_models(context) if row["status"] == "installed")
@@ -268,6 +278,12 @@ def test_delete_removes_a_landed_copy_and_its_record(
 ) -> None:
     context = _context(memory_db, tmp_path)
     source = _source(tmp_path / "下载")
+    _install_companions(context.data_dir / "models")
+    spec = next(s for s in registry.builtin_specs() if s.model_id == MODEL_ID)
+    companions = [
+        context.data_dir / "models" / need.placement
+        for need in registry.required_specs(spec)
+    ]
     _commit(context, {"path": str(source), "mode": "copy"})
     landed = context.data_dir / "models" / PLACEMENT
 
@@ -275,5 +291,6 @@ def test_delete_removes_a_landed_copy_and_its_record(
 
     assert result["ok"] is True
     assert not landed.exists()
+    assert all(not folder.exists() for folder in companions), "无人再用的伴随模型一并清理"
     assert models_api.import_records(context)["records"] == []
     assert (source / WEIGHTS).is_file(), "copy 模式下源目录保留"

@@ -73,3 +73,25 @@ def test_required_files_prefers_the_assets_own_list() -> None:
     own = next(s for s in builtin_specs() if s.model_id == "audiocpp-moss-asr")
     assert registry.required_files(own) == own.required_files
     assert registry.required_files(own) != registry.requirements("audiocpp")
+
+
+def test_candidate_is_installed_only_with_companions(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    spec = next(s for s in builtin_specs() if s.model_id == "audiocpp-moss-asr")
+    base = models_dir / spec.placement
+    base.mkdir(parents=True)
+    (base / "model.gguf").write_bytes(b"x")
+    assert registry.detect_status(models_dir, spec, size="cached")["status"] == "not_installed"
+
+    for need in registry.required_specs(spec):
+        folder = models_dir / need.placement
+        folder.mkdir(parents=True)
+        (folder / "model.gguf").write_bytes(b"x")
+    assert registry.detect_status(models_dir, spec, size="cached")["status"] == "installed"
+
+
+def test_companion_models_are_hidden_from_the_asset_list(tmp_path: Path) -> None:
+    ids = [item["model_id"] for item in registry.list_models(tmp_path / "models")]
+    assert "audiocpp-qwen3-aligner" not in ids
+    assert "audiocpp-nemotron-diarization" not in ids
+    assert "audiocpp-moss-asr" in ids

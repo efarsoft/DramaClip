@@ -30,17 +30,23 @@ SEP_FAMILIES: tuple[str, ...] = (
     "bs_roformer",
     "mossformer2",
 )
-ASR_FAMILIES: tuple[str, ...] = (
-    "moss_transcribe_diarize",
-    "qwen3_asr",
-    "fun_asr_nano",
-    "sense_asr",
-)
+#: 识别候选的组合目录（models/asr/audiocpp/<目录名>）→（audio.cpp 家族, 服务器任务）。
+#: 目录名即服务器配置里的模型 id：同一家族有多档（Qwen3-ASR 0.6B/1.7B）时各占一个目录。
+#: 对齐模型（qwen3_forced_aligner）不常驻宿主，由转写引擎按需单独起服务。
+ASR_DIRS: dict[str, tuple[str, str]] = {
+    "moss_transcribe_diarize": ("moss_transcribe_diarize", "asr"),
+    "vibevoice_asr": ("vibevoice_asr", "asr"),
+    "cohere_asr2": ("cohere_asr2", "asr"),
+    "sense_asr": ("sense_asr", "asr"),
+    "qwen3_asr_1.7b": ("qwen3_asr", "asr"),
+    "qwen3_asr_0.6b": ("qwen3_asr", "asr"),
+    "nemotron_3_diar": ("nemotron_3_diar", "diar"),
+    "fun_asr_nano": ("fun_asr_nano", "asr"),
+}
 TASK_FAMILIES: dict[str, tuple[str, ...]] = {
     "tts": FAMILIES,
     "sep": SEP_FAMILIES,
     "music": ("ace_step", "stable_audio"),
-    "asr": ASR_FAMILIES,
 }
 #: 模型目录按能力命名；audio.cpp server 的音乐生成任务名是 gen。
 _SERVER_TASKS = {"music": "gen"}
@@ -192,6 +198,20 @@ class AudiocppModel:
     mode: str = "offline"
 
 
+def _first_gguf(folder: Path, family: str = "") -> Path | None:
+    """目录里取一份 GGUF：排序第一份，或家族指定优先档位的那份。"""
+    if not folder.is_dir():
+        return None
+    ggufs = sorted(p for p in folder.rglob("*.gguf") if p.is_file())
+    if not ggufs:
+        return None
+    for token in _FAMILY_MODEL_TOKENS.get(family, ()):
+        preferred = next((p for p in ggufs if token in p.name.lower()), None)
+        if preferred is not None:
+            return preferred
+    return ggufs[0]
+
+
 def discover_models(
     model_dir: Path, *, families: Sequence[str] = FAMILIES
 ) -> dict[str, Path]:
@@ -200,18 +220,9 @@ def discover_models(
     if not model_dir.is_dir():
         return found
     for family in families:
-        folder = model_dir / family
-        if not folder.is_dir():
-            continue
-        ggufs = sorted(p for p in folder.rglob("*.gguf") if p.is_file())
-        if not ggufs:
-            continue
-        found[family] = ggufs[0]
-        for token in _FAMILY_MODEL_TOKENS.get(family, ()):
-            preferred = next((p for p in ggufs if token in p.name.lower()), None)
-            if preferred is not None:
-                found[family] = preferred
-                break
+        path = _first_gguf(model_dir / family, family)
+        if path is not None:
+            found[family] = path
     return found
 
 
@@ -234,6 +245,14 @@ def discover_host_models(data_dir: Path) -> list[AudiocppModel]:
                     task=_SERVER_TASKS.get(task, task),
                 )
             )
+    asr_root = models_root / "asr" / "audiocpp"
+    for dname, (family, task) in ASR_DIRS.items():
+        gguf = _first_gguf(asr_root / dname)
+        if gguf is None:
+            continue
+        model_id = dname if dname not in used_ids else f"asr:{dname}"
+        used_ids.add(model_id)
+        entries.append(AudiocppModel(id=model_id, family=family, path=gguf, task=task))
     return entries
 
 

@@ -13,9 +13,9 @@ from dramaclip.infra.model_manager.registry import ModelSpec
 
 def _spec(engine: str) -> ModelSpec:
     for spec in registry.builtin_specs():
-        if spec.engine == engine:
+        if spec.engine == engine and spec.kind == "asr" and not spec.companion:
             return spec
-    raise AssertionError(f"内置清单里没有 engine={engine} 的资产")
+    raise AssertionError(f"内置清单里没有 engine={engine} 的识别候选")
 
 
 def test_build_asr_dispatches_to_audiocpp(tmp_path: Path) -> None:

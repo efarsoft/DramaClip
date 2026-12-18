@@ -22,6 +22,7 @@ LEDGER = REPO / "docs" / "model_licenses.json"
 ROOT_LICENSE = REPO / "LICENSE"
 RUNTIME_ASSETS = {
     "audiocpp-src",
+    "silero-vad-16k",
     "demucs-htdemucs",
     "uvr-mdxnet-kara-2",
 }

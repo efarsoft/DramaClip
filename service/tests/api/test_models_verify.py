@@ -42,6 +42,10 @@ def _install_moss(models_dir: Path) -> None:
         target = base / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"\x00" * 64)
+    for need in registry.required_specs(spec):
+        folder = models_dir / need.placement
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "model.gguf").write_bytes(b"\x00" * 64)
 
 
 def test_verify_reports_one_model_by_id(tmp_path: Path) -> None:
@@ -165,5 +169,5 @@ def test_list_sizes_async_fill_and_notify(tmp_path: Path, monkeypatch: pytest.Mo
 
     second = models_api.list_models(context)
     row2 = next(item for item in second if item["model_id"] == _MOSS)
-    assert row2["size_bytes"] == 64
+    assert row2["size_bytes"] == 128, "候选实占含伴随模型（自身 + 对齐器各 64 字节）"
     assert context.notifier.events == ["sizes_ready"], "补齐后再拉不得再次补算/通知（防风暴）"

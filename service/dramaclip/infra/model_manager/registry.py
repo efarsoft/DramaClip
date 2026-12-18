@@ -44,6 +44,11 @@ class ModelSpec:
     # 需从同一托管方的另一个仓库拉取：ModelScope 源配 ModelScope 上的仓，HF 源配 HF 仓。
     # 落进本资产的 placement。
     companions: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    #: 组合里要一起工作的伴随模型（各自的 model_id）：本模型自己落盘了还不算能用，
+    #: 伴随模型也都要在。下载本模型时，没落盘的伴随模型一并下载。
+    requires: tuple[str, ...] = ()
+    #: 伴随模型：只随引用它的模型下载与管理，不单独出现在资产库列表里，也不能选为生效。
+    companion: bool = False
 
     def sources(self) -> list[tuple[str, str]]:
         """可用下载源（国内优先排序）：[(kind, repo)]，kind ∈ modelscope/hf_mirror/huggingface。
@@ -95,23 +100,11 @@ def detect_status(
             "selftest_supported": selftest_supported(spec),
             "cloud": True,
         }
-    base = models_dir / spec.placement
-    installed = False
-    resolved: Path | None = None
-    asset: Path | None = None
-    if base.is_dir():
-        # 通用：目录树内（含子目录）任一模型权重文件即已安装
-        for pattern in (
-            "*.pth", "*.pt", "*.bin", "*.onnx", "*.safetensors", "*.ckpt", "*.gguf",
-        ):
-            hit = next(base.rglob(pattern), None)
-            if hit is not None:
-                installed, resolved, asset = True, base, base
-                break
-    if size == "cached" and asset is not None:
-        disk = _SIZE_CACHE.get(str(asset))
-    else:
-        disk = _dir_bytes(asset) if asset is not None else 0
+    asset = own_asset(models_dir, spec)
+    # 候选要自己和伴随模型都在才算装好；伴随模型自己只按自己的目录判（不递归看引用它的候选）。
+    installed = combo_complete(models_dir, spec) if not spec.companion else asset is not None
+    resolved = asset
+    disk = _footprint(models_dir, spec, asset, size=size)
     return {
         "model_id": spec.model_id,
         "kind": spec.kind,
@@ -129,7 +122,7 @@ def detect_status(
         "status": "installed" if installed else "not_installed",
         "path": str(resolved) if resolved is not None else None,
         # 磁盘实占：按「这份资产自己的目录」统计（whisper 是缓存根，权重实体在 blobs/ 下），
-        # 不是清单里的标称大小，也不把同 placement 的邻居档位算进来。
+        # 不是清单里的标称大小，也不把同 placement 的邻居档位算进来；组合再带上伴随模型的目录。
         # cached 档未命中时是 None（统计中），不是 0——0 是「没占地方」。
         "size_bytes": disk,
         "engine_ready": engine_ready(spec),
@@ -140,6 +133,7 @@ def detect_status(
 
 # 磁盘实占缓存：键 = 资产目录绝对路径。已安装模型的目录内容只在下载/导入时变，
 # 进程内缓存常驻即可；未命中的路径由 prefetch_sizes 后台补算，请求路径零目录遍历。
+_WEIGHT_GLOBS = ("*.pth", "*.pt", "*.bin", "*.onnx", "*.safetensors", "*.ckpt", "*.gguf")
 _SIZE_CACHE: dict[str, int] = {}
 _SIZE_LOCK = threading.Lock()
 _SIZE_PREFETCHING: set[str] = set()
@@ -278,16 +272,7 @@ def fill_size_cache(models_dir: Path) -> None:
     for spec in builtin_specs():
         if _is_cloud(spec):
             continue
-        base = models_dir / spec.placement
-        if not base.is_dir():
-            continue
-        asset = None
-        for pattern in (
-            "*.pth", "*.pt", "*.bin", "*.onnx", "*.safetensors", "*.ckpt", "*.gguf",
-        ):
-            if next(base.rglob(pattern), None) is not None:
-                asset = base
-                break
+        asset = own_asset(models_dir, spec)
         if asset is not None:
             _SIZE_CACHE[str(asset)] = _dir_bytes(asset)
         # 锁外重扫再回填（2026-12-05）：detect_status 是秒级目录树扫描，捏在
@@ -329,6 +314,59 @@ def prefetch_sizes(models_dir: Path, on_done: Callable[[], None] | None = None) 
 def _dir_bytes(root: Path) -> int:
     """目录树内全部普通文件字节数之和。"""
     return sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
+
+
+def own_asset(models_dir: Path, spec: ModelSpec) -> Path | None:
+    """这份资产自己的目录里有权重文件就返回该目录（已落盘），否则 None。"""
+    base = models_dir / spec.placement
+    if not base.is_dir():
+        return None
+    for pattern in _WEIGHT_GLOBS:
+        if next(base.rglob(pattern), None) is not None:
+            return base
+    return None
+
+
+def _footprint(models_dir: Path, spec: ModelSpec, asset: Path | None, *, size: str) -> int | None:
+    """组合的磁盘实占：自己的目录加伴随模型的目录。
+
+    伴随模型几个组合共用一份，这里按「这个组合整体占多少」计；候选自己还没落盘时是 0
+    （伴随模型占的不算它的）；cached 档有一处没算过就是 None（统计中），由列表页触发后台补算。
+    """
+    if asset is None:
+        return 0
+    dirs = [asset]
+    dirs += [
+        folder
+        for folder in (own_asset(models_dir, need) for need in required_specs(spec))
+        if folder is not None
+    ]
+    total = 0
+    for folder in dirs:
+        if size == "cached":
+            cached = _SIZE_CACHE.get(str(folder))
+            if cached is None:
+                return None
+            total += cached
+        else:
+            total += _dir_bytes(folder)
+    return total
+
+
+def required_specs(spec: ModelSpec) -> tuple[ModelSpec, ...]:
+    """组合里被这份资产引用的伴随模型，按登记顺序。"""
+    wanted = set(spec.requires)
+    return tuple(item for item in builtin_specs() if item.model_id in wanted)
+
+
+def missing_requires(models_dir: Path, spec: ModelSpec) -> list[ModelSpec]:
+    """组合里还没落盘的伴随模型。"""
+    return [need for need in required_specs(spec) if own_asset(models_dir, need) is None]
+
+
+def combo_complete(models_dir: Path, spec: ModelSpec) -> bool:
+    """这份资产自己和它的伴随模型都已落盘。"""
+    return own_asset(models_dir, spec) is not None and not missing_requires(models_dir, spec)
 
 
 def _is_cloud(spec: ModelSpec) -> bool:
@@ -466,6 +504,7 @@ def verify(models_dir: Path, spec: ModelSpec) -> dict[str, Any]:
             _verify_weights(base, add)
     _verify_residue(base, add)
     _verify_unique_path(models_dir, base, add)
+    # 组合齐不齐由 detect_status / 下载补缺负责；体检只证明这份资产自身可用。
     if not engine_ready(spec):
         add("引擎接入", "warn", f"{spec.engine} 尚未接入，只能作为储备资产")
     return {
@@ -572,9 +611,11 @@ def orphan_copies(models_dir: Path, spec: ModelSpec) -> list[Path]:
 
 
 def list_models(models_dir: Path, *, size: str = "full") -> list[dict[str, Any]]:
+    """资产库列表：内置清单里能单独出现的条目——伴随模型只随引用它的模型出现。"""
+    specs = [spec for spec in builtin_specs() if not spec.companion]
     if size == "cached":
-        return [_cached_detect(models_dir, spec) for spec in builtin_specs()]
-    return [detect_status(models_dir, spec, size=size) for spec in builtin_specs()]
+        return [_cached_detect(models_dir, spec) for spec in specs]
+    return [detect_status(models_dir, spec, size=size) for spec in specs]
 
 
 def find(spec: ModelSpec, models_dir: Path) -> Path | None:

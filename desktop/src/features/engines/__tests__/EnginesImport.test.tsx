@@ -202,7 +202,7 @@ describe('向导落位后由页面写设置', () => {
 
     await waitFor(() => {
       expect(api.rpc).toHaveBeenCalledWith('settings.update', {
-        values: { 'asr.engine': 'audiocpp' },
+        values: { 'asr.engine': 'audiocpp', 'asr.model': 'audiocpp-moss-asr' },
       });
     });
   });

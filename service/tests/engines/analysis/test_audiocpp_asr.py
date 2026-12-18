@@ -110,6 +110,7 @@ def test_transcribe_uses_shared_host_and_records_compute(
     models_dir = data_dir / "models"
     _install_runtime(data_dir)
     _write_model(models_dir)
+    _write_aligner(models_dir, monkeypatch)
     monkeypatch.setattr(audiocpp_asr, "MODEL_SIZE", 4)
     host = _FakeHost(_RESULT)
     monkeypatch.setattr(audiocpp_runtime, "acquire_host", lambda *_a, **_k: host)
@@ -142,7 +143,7 @@ def test_missing_runtime_or_model_has_actionable_error(tmp_path: Path) -> None:
         engine.transcribe(tmp_path / "voice.wav", "zh")
 
     _install_runtime(data_dir)
-    with pytest.raises(RuntimeError, match="MOSS 转写模型"):
+    with pytest.raises(RuntimeError, match="还没装齐"):
         engine.transcribe(tmp_path / "voice.wav", "zh")
 
 
@@ -353,20 +354,14 @@ def test_transcribe_aligns_long_episodes_in_chunks(
     assert _FakeServer.closed == 1, "几段音频共用一次起停"
 
 
-def test_transcribe_without_aligner_keeps_segment_times(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def test_missing_aligner_fails_loud(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """对齐模型没装：转写照常出结果，只是不带字戳，并留一条告警。"""
+    """组合不完整（缺对齐伴随模型）时不冒充可用候选，直接要求补齐。"""
     engine = _engine_without_aligner(tmp_path, monkeypatch)
-    _patch_alignment(monkeypatch, lambda text, _audio: _words_for(text))
-    caplog.set_level("WARNING", logger="dramaclip.engines.analysis.asr.common")
 
-    segments = engine.transcribe(_make_wav(tmp_path / "voice.wav"), "zh")
-
-    assert [seg.text for seg in segments] == ["你好，这是共享宿主测试。"]
-    assert segments[0].words == []
-    assert _FakeServer.created == []
-    assert any("对齐模型未安装" in record.message for record in caplog.records)
+    with pytest.raises(RuntimeError, match="还没装齐"):
+        engine.transcribe(_make_wav(tmp_path / "voice.wav"), "zh")
 
 
 def _raise(error: Exception) -> Any:
@@ -549,3 +544,237 @@ def test_attach_word_spans_rejects_when_most_letters_stay_unmatched() -> None:
     assert audiocpp_asr.attach_word_spans(segments, [("好", 0.1, 0.2)]) == (None, 1)
     punct_only = [AsrSegment(start=0.0, end=1.0, text="，。")]
     assert audiocpp_asr.attach_word_spans(punct_only, [("好", 0.1, 0.2)]) == (None, 0)
+
+
+class _RotedHost:
+    """按模型 id 回各自结果的假宿主：记下请求顺序与释放次数。"""
+
+    def __init__(self, results: dict[str, dict[str, Any]]) -> None:
+        self.results = results
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.releases = 0
+
+    def request_task(
+        self, model_id: str, request: dict[str, Any], **_kwargs: Any
+    ) -> dict[str, Any]:
+        self.calls.append((model_id, request))
+        return self.results[model_id]
+
+    def release(self) -> None:
+        self.releases += 1
+
+
+def _write_candidate_assets(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, *, spec_dir: str
+) -> Path:
+    """造齐一套候选组合的落盘文件：运行时、候选目录、分离伴随模型、对齐伴随模型。"""
+    models_dir = data_dir / "models"
+    _install_runtime(data_dir)
+    for folder in ("asr/audiocpp/" + spec_dir, "asr/audiocpp/nemotron_3_diar"):
+        weights = models_dir / folder / "weights.gguf"
+        weights.parent.mkdir(parents=True, exist_ok=True)
+        weights.write_bytes(b"GGUF")
+    _write_aligner(models_dir, monkeypatch)
+    monkeypatch.setattr(audiocpp_asr, "MODEL_SIZE", 4)
+    return models_dir
+
+
+def test_qwen3_candidate_aligns_then_attaches_speaker_and_sentence_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只回全文的候选：按标点成句 → 对齐补字戳并回填句子起止 → 再用分离轮次认领说话人。"""
+    data_dir = tmp_path / "data"
+    models_dir = _write_candidate_assets(data_dir, monkeypatch, spec_dir="qwen3_asr_0.6b")
+    host = _RotedHost({
+        "qwen3_asr_0.6b": {"text": "你好，世界。再见！"},
+        "nemotron_3_diar": {
+            "speaker_turns": [
+                {"start": 0.0, "end": 1.05, "speaker_id": "speaker_0"},
+                {"start": 1.05, "end": 2.0, "speaker_id": "speaker_1"},
+            ]
+        },
+    })
+    _FakeServer.created, _FakeServer.closed = [], 0
+    monkeypatch.setattr(audiocpp_runtime, "AudiocppServer", _FakeServer)
+    monkeypatch.setattr(audiocpp_runtime, "acquire_host", lambda *_a, **_k: host)
+    sent: list[_Sent] = []
+
+    def fake_urlopen(request: Any, timeout: float = 0.0) -> _FakeResponse:
+        asked = _Sent(request, timeout)
+        sent.append(asked)
+        return _FakeResponse(_words_for(asked.text))
+
+    monkeypatch.setattr(audiocpp_asr.urllib.request, "urlopen", fake_urlopen)
+    wav = _make_wav(tmp_path / "voice.wav", rate=24000)
+    engine = audiocpp_asr.AudiocppAsrEngine(
+        models_dir, data_dir=data_dir, device="cpu", model_id="audiocpp-qwen3-asr-0.6b"
+    )
+
+    segments = engine.transcribe(wav, "zh")
+
+    assert [item.text for item in segments] == ["你好，世界。", "再见！"]
+    assert [item.speaker for item in segments] == ["S01", "S02"]
+    assert [(item.start, item.end) for item in segments] == [(0.3, 1.25), (1.3, 1.75)]
+    assert [(name, req.get("language")) for name, req in host.calls] == [
+        ("qwen3_asr_0.6b", "zh"),
+        ("nemotron_3_diar", None),
+    ]
+    assert len(sent) == 1 and sent[0].text == "你好世界再见"
+    assert fusion._char_units(segments) is not None
+    assert host.releases == 1
+
+
+def test_native_word_candidate_keeps_native_stamps_and_diarizes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """原生逐字时间的候选（SenseVoice）：不调对齐；按标点成句后由分离轮次认领说话人。"""
+    data_dir = tmp_path / "data"
+    models_dir = _write_candidate_assets(data_dir, monkeypatch, spec_dir="sense_asr")
+    host = _RotedHost({
+        "sense_asr": {
+            "text": "怎么了？没事。",
+            "sample_rate": 16000,
+            "words": [
+                {"word": "怎", "start_sample": 16000, "end_sample": 17600},
+                {"word": "么", "start_sample": 17600, "end_sample": 19200},
+                {"word": "了？", "start_sample": 19200, "end_sample": 20800},
+                {"word": "没", "start_sample": 22400, "end_sample": 24000},
+                {"word": "事。", "start_sample": 24000, "end_sample": 25600},
+            ],
+        },
+        "nemotron_3_diar": {
+            "speaker_turns": [
+                {"start": 0.0, "end": 1.35, "speaker_id": "speaker_0"},
+                {"start": 1.35, "end": 2.0, "speaker_id": "speaker_1"},
+            ]
+        },
+    })
+    _FakeServer.created, _FakeServer.closed = [], 0
+    monkeypatch.setattr(audiocpp_runtime, "AudiocppServer", _FakeServer)
+    monkeypatch.setattr(audiocpp_runtime, "acquire_host", lambda *_a, **_k: host)
+    wav = _make_wav(tmp_path / "voice.wav", rate=24000)
+    engine = audiocpp_asr.AudiocppAsrEngine(
+        models_dir, data_dir=data_dir, device="cpu", model_id="audiocpp-sensevoice-asr"
+    )
+
+    segments = engine.transcribe(wav, "zh")
+
+    assert [item.text for item in segments] == ["怎么了？", "没事。"]
+    assert [item.speaker for item in segments] == ["S01", "S02"]
+    assert [(item.start, item.end) for item in segments] == [(1.0, 1.3), (1.4, 1.6)]
+    request = host.calls[0][1]
+    assert host.calls[0][0] == "sense_asr"
+    assert request.get("return_timestamps") is True and request.get("keep_tags") is True
+    assert _FakeServer.created == [], "原生逐字时间的候选不调对齐模型"
+    assert fusion._char_units(segments) is not None
+    assert host.releases == 1
+
+
+def test_candidate_without_hotword_channel_rejects_hotwords(tmp_path: Path) -> None:
+    engine = audiocpp_asr.AudiocppAsrEngine(
+        tmp_path / "models", data_dir=tmp_path, model_id="audiocpp-cohere-asr"
+    )
+    with pytest.raises(ValueError, match="不支持热词"):
+        engine.transcribe(tmp_path / "voice.wav", "zh", hotwords="角色名")
+
+
+def test_host_discovery_maps_candidate_dirs_to_families(tmp_path: Path) -> None:
+    root = tmp_path / "models" / "asr" / "audiocpp"
+    for dname in (
+        "qwen3_asr_1.7b",
+        "qwen3_asr_0.6b",
+        "vibevoice_asr",
+        "cohere_asr2",
+        "sense_asr",
+        "nemotron_3_diar",
+    ):
+        weights = root / dname / "weights.gguf"
+        weights.parent.mkdir(parents=True, exist_ok=True)
+        weights.write_bytes(b"GGUF")
+    found = {
+        item.id: (item.family, item.task)
+        for item in audiocpp_runtime.discover_host_models(tmp_path)
+    }
+    assert found["qwen3_asr_1.7b"] == ("qwen3_asr", "asr")
+    assert found["qwen3_asr_0.6b"] == ("qwen3_asr", "asr")
+    assert found["vibevoice_asr"] == ("vibevoice_asr", "asr")
+    assert found["cohere_asr2"] == ("cohere_asr2", "asr")
+    assert found["sense_asr"] == ("sense_asr", "asr")
+    assert found["nemotron_3_diar"] == ("nemotron_3_diar", "diar")
+
+
+def test_selftest_builds_the_selected_candidate(tmp_path: Path) -> None:
+    from dramaclip.engines import selftest
+    from dramaclip.infra.model_manager import builtin_specs
+
+    spec = next(
+        item
+        for item in builtin_specs.builtin_specs()
+        if item.model_id == "audiocpp-sensevoice-asr"
+    )
+    engine = selftest._build_asr(tmp_path / "models", spec, "cpu", data_dir=tmp_path)
+    assert engine._model_id == "audiocpp-sensevoice-asr"
+
+
+class _SeqHost:
+    """按调用顺序回转写结果的假宿主（分离调用回空轮次）。"""
+
+    def __init__(self, transcribes: list[dict[str, Any]]) -> None:
+        self.transcribes = list(transcribes)
+        self.calls: list[str] = []
+        self.releases = 0
+
+    def request_task(
+        self, model_id: str, request: dict[str, Any], **_kwargs: Any
+    ) -> dict[str, Any]:
+        self.calls.append(model_id)
+        if model_id == "nemotron_3_diar":
+            return {"speaker_turns": []}
+        return self.transcribes.pop(0)
+
+    def release(self) -> None:
+        self.releases += 1
+
+
+def test_textonly_candidate_chunks_audio_and_offsets_by_chunk_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只回全文的候选：音频切成几块就逐块转写+对齐，字戳按各块起点折回整条音频。"""
+    data_dir = tmp_path / "data"
+    models_dir = _write_candidate_assets(data_dir, monkeypatch, spec_dir="qwen3_asr_0.6b")
+    host = _SeqHost([{"text": "甲。"}, {"text": "乙。"}])
+    _FakeServer.created, _FakeServer.closed = [], 0
+    monkeypatch.setattr(audiocpp_runtime, "AudiocppServer", _FakeServer)
+    monkeypatch.setattr(audiocpp_runtime, "acquire_host", lambda *_a, **_k: host)
+    sent: list[_Sent] = []
+
+    def fake_urlopen(request: Any, timeout: float = 0.0) -> _FakeResponse:
+        asked = _Sent(request, timeout)
+        sent.append(asked)
+        return _FakeResponse(_words_for(asked.text))
+
+    monkeypatch.setattr(audiocpp_asr.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        audiocpp_asr, "_speech_chunks", lambda *_a: [(0.0, 1.0), (1.0, 2.0)]
+    )
+    wav = _make_wav(tmp_path / "voice.wav", rate=1000)
+    engine = audiocpp_asr.AudiocppAsrEngine(
+        models_dir, data_dir=data_dir, device="cpu", model_id="audiocpp-qwen3-asr-0.6b"
+    )
+
+    segments = engine.transcribe(wav, "zh")
+
+    assert [item.text for item in segments] == ["甲。", "乙。"]
+    assert [(item.start, item.end) for item in segments] == [(0.3, 0.5), (1.3, 1.5)]
+    assert [asked.text for asked in sent] == ["甲", "乙"]
+    assert host.calls == ["qwen3_asr_0.6b", "qwen3_asr_0.6b", "nemotron_3_diar"]
+    assert len(_FakeServer.created) == 1 and _FakeServer.closed == 1
+    assert fusion._char_units(segments) is not None
+
+
+def test_speech_chunks_start_at_zero_and_respect_the_cap(tmp_path: Path) -> None:
+    wav = _make_wav(tmp_path / "voice.wav", rate=16000)
+    chunks = audiocpp_asr._speech_chunks(wav, 1.0, 0.6)
+    assert chunks[0][0] == 0.0
+    assert chunks[-1][1] == 1.0
+    assert all(end - start <= 0.6 + 1e-6 for start, end in chunks)

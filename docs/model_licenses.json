@@ -73,6 +73,19 @@
       ],
       "notes": "audio.cpp 运行时源码与官方 Windows 预编译包均按 Apache-2.0 分发；各模型权重按各自上游许可。"
     },
+    "silero-vad-16k": {
+      "asset_type": "runtime",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://github.com/snakers4/silero-vad",
+        "https://raw.githubusercontent.com/snakers4/silero-vad/v6.2/src/silero_vad/data/silero_vad.jit"
+      ],
+      "notes": "随 audio.cpp 运行时补齐的 Silero VAD v6.2 权重：由 audio.cpp 官方 tools/gguf/silero_vad_weights_prepare.py 从上游 JIT 转换，sha256 D7FB67A5B4DE0414A0178270EE81439B9E3067C883C304AA758C247D50FFD79D，1239740 字节。"
+    },
     "qwen3-vl-2b": {
       "asset_type": "model",
       "license": "Apache-2.0",
@@ -121,6 +134,91 @@
         "https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Diarize"
       ],
       "notes": "GGUF 转换件（MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf）随上游 MOSS-Transcribe-Diarize 权重按 Apache-2.0 分发；audio.cpp 引擎 Apache-2.0 不改变权重许可。"
+    },
+    "audiocpp-qwen3-aligner": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf"
+      ],
+      "notes": "伴随模型：Qwen3-ForcedAligner-0.6B-GGUF/q8 转换件；结论依据 2026-12-18 ASR 候选列表的上游许可核对。"
+    },
+    "audiocpp-nemotron-diarization": {
+      "asset_type": "model",
+      "license": "OpenMDW-1.1",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/Nemotron-3-Diarization-GGUF"
+      ],
+      "notes": "伴随模型：NVIDIA Nemotron 3 Diarization q8；可商用，发布物保留许可与署名要求（结论依据 2026-12-18 ASR 候选列表）。"
+    },
+    "audiocpp-vibevoice-asr": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf"
+      ],
+      "notes": "VibeVoice-ASR-GGUF/q8 转换件；结论依据 2026-12-18 ASR 候选列表的上游许可核对。"
+    },
+    "audiocpp-qwen3-asr-1.7b": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf"
+      ],
+      "notes": "Qwen3-ASR-1.7B-GGUF/q8 转换件；结论依据 2026-12-18 ASR 候选列表的上游许可核对。"
+    },
+    "audiocpp-qwen3-asr-0.6b": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf"
+      ],
+      "notes": "Qwen3-ASR-0.6B-GGUF/q8 转换件；结论依据 2026-12-18 ASR 候选列表的上游许可核对。"
+    },
+    "audiocpp-cohere-asr": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf"
+      ],
+      "notes": "Cohere-Transcribe-2-GGUF/q8 转换件；结论依据 2026-12-18 ASR 候选列表的上游许可核对。"
+    },
+    "audiocpp-sensevoice-asr": {
+      "asset_type": "model",
+      "license": "FunASR 模型许可",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-18",
+      "evidence": [
+        "https://huggingface.co/FunAudioLLM/SenseVoiceSmall-GGUF-audiocpp",
+        "https://github.com/FunAudioLLM/SenseVoice"
+      ],
+      "notes": "SenseVoiceSmall-GGUF-audiocpp/q8；可商用但须注明出处与作者、保留模型名称；结论依据 2026-12-18 ASR 候选列表。"
     },
     "audiocpp-ace-step": {
       "asset_type": "model",

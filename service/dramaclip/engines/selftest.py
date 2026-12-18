@@ -292,6 +292,7 @@ def _build_asr(
             models_dir=models_dir,
             data_dir=data_dir or models_dir.parent,
             device=device,
+            model_id=spec.model_id,
         )
     raise ValueError(f"{spec.engine} 没有能力层自检实现（只有 audio.cpp / 云端 ASR 有真推理可跑）")
 

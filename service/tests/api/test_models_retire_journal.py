@@ -22,7 +22,7 @@ import pytest
 
 from dramaclip.api import models as models_api
 from dramaclip.infra import jobs as jobs_mod
-from dramaclip.infra.model_manager import downloader, importer
+from dramaclip.infra.model_manager import downloader, importer, registry
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import RpcDomainError
 
@@ -41,11 +41,17 @@ def _context(memory_db: sqlite3.Connection, tmp_path: Path) -> SimpleNamespace:
 
 
 def _install_old_assets(models_dir: Path) -> tuple[Path, bytes]:
-    """造一个 detect_status 认可的 audio.cpp GGUF 资产。"""
+    """造一个 detect_status 认可的 audio.cpp GGUF 资产（含伴随模型）。"""
     asset_dir = models_dir / "asr/audiocpp/moss_transcribe_diarize"
     asset_dir.mkdir(parents=True)
     weights = b"old-weights"
     (asset_dir / "model.gguf").write_bytes(weights)
+    spec = downloader.spec_by_id(_MODEL_ID)
+    assert spec is not None
+    for need in registry.required_specs(spec):
+        folder = models_dir / need.placement
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "model.gguf").write_bytes(b"x")
     return asset_dir, weights
 
 

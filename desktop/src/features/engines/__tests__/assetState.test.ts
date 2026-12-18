@@ -202,11 +202,13 @@ describe('formatBytes', () => {
 });
 
 describe('activateSettings', () => {
-  it('audio.cpp ASR 按引擎名生效，且能被 activeAsset 原样找回', () => {
+  it('audio.cpp ASR 按具体候选生效，且能被 activeAsset 原样找回', () => {
     const item = model({ model_id: 'audiocpp-moss-asr', kind: 'asr', engine: 'audiocpp' });
     const values = activateSettings(item);
-    expect(values).toEqual({ 'asr.engine': 'audiocpp' });
+    expect(values).toEqual({ 'asr.engine': 'audiocpp', 'asr.model': 'audiocpp-moss-asr' });
     expect(activeAsset([item], 'asr', values)?.model_id).toBe('audiocpp-moss-asr');
+    // 老库只有 asr.engine 时仍能找回，升级不把生效卡清空。
+    expect(activeAsset([item], 'asr', { 'asr.engine': 'audiocpp' })?.model_id).toBe('audiocpp-moss-asr');
   });
 
   it('TTS 生效写回的是引擎名，并能用同一份设置找回这件资产', () => {

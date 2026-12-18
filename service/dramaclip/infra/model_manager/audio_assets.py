@@ -8,7 +8,10 @@ model_specs/ 等目录结构，去掉压缩包自带的唯一顶层目录。
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -20,6 +23,7 @@ from typing import Any
 from dramaclip.infra import gpu
 from dramaclip.infra.model_manager.archive_utils import member_parts as _member_parts
 from dramaclip.infra.model_manager.fetch import download_file, require_sha256
+from dramaclip.infra.paths import resolve_resources_dir
 
 AUDIOCPP_TAG = "v0.9.8-mr3-acemusic"
 _DOWNLOAD_ROOT = "https://github.com/0xShug0/audio.cpp/releases/download"
@@ -27,6 +31,11 @@ _PROXY_PREFIX = "https://gh-proxy.com/"
 
 SERVER_REL = Path("tools") / "audio.cpp" / "audiocpp_server.exe"
 CLI_REL = Path("tools") / "audio.cpp" / "audiocpp_cli.exe"
+# audio.cpp 预编译包不带 Silero VAD；SenseVoice 等按 VAD 分块的家族会直接报缺文件。
+# 目标路径与 sha256 取自随运行时分发的 tools/gguf/silero_vad_weights_prepare.py。
+VAD_REL = Path("assets/framework/models/silero_vad/silero_vad_16k.safetensors")
+VAD_SIZE = 1_239_740
+VAD_SHA256 = "D7FB67A5B4DE0414A0178270EE81439B9E3067C883C304AA758C247D50FFD79D"
 _MARKER = "audio.cpp.asset.json"
 
 _Asset = tuple[str, int, str]  # (归档文件名, 字节数, sha256)
@@ -99,6 +108,48 @@ def cli_exe(data_dir: Path) -> Path:
 
 def installed(data_dir: Path) -> bool:
     return server_exe(data_dir).is_file() and cli_exe(data_dir).is_file()
+
+
+def vad_path(data_dir: Path) -> Path:
+    return tool_dir(data_dir) / VAD_REL
+
+
+def vad_installed(data_dir: Path) -> bool:
+    """VAD 必须按字节与 sha256 都相符才算补齐；半份或损坏的文件不当装好。"""
+    path = vad_path(data_dir)
+    try:
+        if not path.is_file() or path.stat().st_size != VAD_SIZE:
+            return False
+        return hashlib.sha256(path.read_bytes()).hexdigest().upper() == VAD_SHA256
+    except OSError:
+        return False
+
+
+def bundled_vad() -> Path:
+    """随应用分发的 VAD 权重（由 audio.cpp 官方转换脚本锁定，校验值与上游一致）。"""
+    return resolve_resources_dir() / "runtime-assets" / "silero_vad" / VAD_REL.name
+
+
+def ensure_vad(data_dir: Path) -> Path:
+    """缺失或校验不过时把随包 VAD 放进 audio.cpp 运行时目录；失败留异常给调用方记账。"""
+    target = vad_path(data_dir)
+    if vad_installed(data_dir):
+        return target
+    source = bundled_vad()
+    if not source.is_file():
+        raise RuntimeError("随包 VAD 资产缺失，无法补齐语音运行时")
+    data = source.read_bytes()
+    if len(data) != VAD_SIZE or hashlib.sha256(data).hexdigest().upper() != VAD_SHA256:
+        raise RuntimeError("随包 VAD 资产校验失败，拒绝安装")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, target)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+    return target
 
 
 def marker_state(data_dir: Path) -> dict[str, Any]:
@@ -321,7 +372,9 @@ def install(
             (staging / "audiocpp_server.exe").is_file()
             and (staging / "audiocpp_cli.exe").is_file()
         ):
-            raise RuntimeError("解压后未找到 audiocpp_server.exe / audiocpp_cli.exe，请更新资产登记")
+            raise RuntimeError(
+                "解压后未找到 audiocpp_server.exe / audiocpp_cli.exe，请更新资产登记"
+            )
 
         marker = {"tag": AUDIOCPP_TAG, "variant": variant, "files": sorted(set(landed))}
         (staging / _MARKER).write_text(
@@ -334,6 +387,8 @@ def install(
         if backup is not None:
             shutil.rmtree(backup, ignore_errors=True)
             backup = None
+        # 预编译包不带 VAD：随运行时同批补齐，装完就是完整语音底座。
+        ensure_vad(data_dir)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         if backup is not None and backup.exists() and not dest.exists():

@@ -37,6 +37,7 @@ class AnalysisRuntime:
 
     _INSTANCE_KEYS = (
         "asr.engine",
+        "asr.model",
         "asr.cloud_model",
         "asr.api_key",
         "asr.base_url",
@@ -130,11 +131,13 @@ def _build_transcriber(
         )
     device = resolve_asr_device(settings.get("asr.device", "auto"), data_dir)
     diarize = _resolve_diarization(settings, engine=engine, supports=True)
+    model_id = settings.get("asr.model", "") or "audiocpp-moss-asr"
     return AudiocppAsrEngine(
         models_dir=models_dir,
         data_dir=data_dir or models_dir.parent,
         device=device,
         diarize=diarize,
+        model_id=model_id,
     )
 
 
@@ -157,7 +160,7 @@ def separate_vocals(
 
 
 _CLOUD_ENGINES = frozenset({"dashscope_cloud", "openai_compat_asr"})
-_LOCAL_ASSETS = {"audiocpp": ("audiocpp-moss-asr",)}
+_DEFAULT_ASR_MODEL = "audiocpp-moss-asr"
 
 
 def missing_runtime(settings: config.Settings, data_dir: Path) -> str | None:
@@ -177,18 +180,23 @@ def missing_assets(settings: config.Settings, models_dir: Path) -> str | None:
     engine = settings.get("asr.engine", "audiocpp")
     if engine in _CLOUD_ENGINES:
         return None
-    wanted = _LOCAL_ASSETS.get(engine, ())
-    if not wanted:
-        return None
-    specs = {spec.model_id: spec for spec in builtin_specs()}
-    for model_id in wanted:
-        spec = specs.get(model_id)
-        if spec is None:
-            continue
-        status = registry.detect_status(models_dir, spec, size="cached")
-        if status["status"] != "installed":
-            return (
-                f"识别模型「{spec.name}」还没下载（{spec.size_label}）——"
-                "先到引擎中心下载，再开始分析"
-            )
+    model_id = settings.get("asr.model", "") or _DEFAULT_ASR_MODEL
+    spec = next(
+        (
+            item
+            for item in builtin_specs()
+            if item.model_id == model_id and item.engine == "audiocpp"
+        ),
+        None,
+    )
+    if spec is None:
+        return f"识别模型 {model_id} 不在本地清单里，请在引擎中心重新选为生效"
+    status = registry.detect_status(models_dir, spec, size="cached")
+    if status["status"] != "installed":
+        missing = [need.name for need in registry.missing_requires(models_dir, spec)]
+        detail = f"；缺伴随模型：{'、'.join(missing)}" if missing else ""
+        return (
+            f"识别模型「{spec.name}」还没装齐（{spec.size_label}）{detail}——"
+            "先到引擎中心下载，再开始分析"
+        )
     return None

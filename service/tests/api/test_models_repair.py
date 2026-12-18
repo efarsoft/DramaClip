@@ -57,7 +57,14 @@ def _land_assets(base: Path) -> Path:
 
 
 def _installed_moss(tmp_path: Path) -> Path:
-    return _land_assets(tmp_path / "models" / _PLACEMENT)
+    base = _land_assets(tmp_path / "models" / _PLACEMENT)
+    spec = downloader.spec_by_id(_MODEL_ID)
+    assert spec is not None
+    for need in registry.required_specs(spec):
+        folder = tmp_path / "models" / need.placement
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "model.gguf").write_bytes(b"x")
+    return base
 
 
 # ---------------------------------------------------------------- clean_residue

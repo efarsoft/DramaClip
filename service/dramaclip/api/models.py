@@ -129,7 +129,8 @@ def verify(context: AppContext, params: dict[str, Any]) -> list[dict[str, Any]]:
         specs = [
             spec
             for spec in registry.builtin_specs()
-            if registry.detect_status(models_dir, spec)["status"] == "installed"
+            if not spec.companion
+            and registry.detect_status(models_dir, spec)["status"] == "installed"
         ]
     return [registry.verify(models_dir, spec) for spec in specs]
 
@@ -226,11 +227,15 @@ def download(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     has_existing = registry.find(spec, models_dir) is not None or any(
         record.get("model_id") == model_id for record in importer.records(models_dir)
     )
+    # 组合不完整（自己落盘了、伴随模型还缺）：「下载」只补缺的伴随模型，盘上已有的字节不动。
+    incomplete = registry.find(spec, models_dir) is not None and bool(
+        registry.missing_requires(models_dir, spec)
+    )
     # force 先建后换的状态：非 force 路径两个都为空——_watch 闭包无论哪条路径
     # 都引用它们，必须有确定初值（否则看门狗线程 NameError，任务永远收不了尾）。
     retired: list[tuple[Path, Path]] = []
     forget_after_success: list[Path] = []
-    if has_existing:
+    if has_existing and not incomplete:
         if not force:
             raise RpcDomainError(
                 _ERR_MODEL_STATE,
@@ -257,6 +262,9 @@ def download(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
                 "warn",
                 f"{spec.name}：强制重新下载，旧资产已暂存退位（成功后清理，失败自动还原）",
             )
+    elif incomplete:
+        missing = "、".join(need.name for need in registry.missing_requires(models_dir, spec))
+        context.notifier.log("info", f"{spec.name}：缺 {missing}，这次只下载缺的部分")
     job_id = context.job_store.create("model_download", ref_id=model_id)
     # 必须置 running：看门狗的回写条件是 status=="running"，而启动清扫只扫 running——
     # 不置位则下载成功后记录永远停在 pending，且重启也清不掉（队列页永久假"下载中"）。
@@ -496,7 +504,7 @@ def _assert_download_slot(context: AppContext, spec: registry.ModelSpec, models_
             _ERR_MODEL_STATE,
             f"已有下载任务进行中（{current}）——模型下载串行执行，请等它完成或先取消",
         )
-    estimate = downloader.estimated_bytes(spec)
+    estimate = _download_estimate(spec, models_dir)
     if estimate is None:
         return
     probe = models_dir if models_dir.is_dir() else context.data_dir
@@ -508,6 +516,36 @@ def _assert_download_slot(context: AppContext, spec: registry.ModelSpec, models_
             f"{importer.human_bytes(int(estimate * 1.25))}），当前盘仅剩 "
             f"{importer.human_bytes(free)}——清理磁盘后再下",
         )
+
+
+def _download_estimate(spec: registry.ModelSpec, models_dir: Path) -> int | None:
+    """这次下载的标称体积：模型自己已在盘上就只算缺的伴随模型，否则是组合整体的标称体积。"""
+    if registry.find(spec, models_dir) is not None:
+        sizes = [
+            size
+            for need in registry.missing_requires(models_dir, spec)
+            if (size := downloader.estimated_bytes(need)) is not None
+        ]
+        return sum(sizes) if sizes else None
+    return downloader.estimated_bytes(spec)
+
+
+def _unused_requires(spec: registry.ModelSpec, models_dir: Path) -> list[registry.ModelSpec]:
+    """删掉这份资产之后就没人再用的伴随模型。
+
+    别的候选要引用它、而且那个候选自己也还在盘上，才算还在用。
+    """
+    others = [
+        other for other in registry.builtin_specs() if other.model_id != spec.model_id
+    ]
+    return [
+        need
+        for need in registry.required_specs(spec)
+        if not any(
+            need.model_id in other.requires and registry.find(other, models_dir) is not None
+            for other in others
+        )
+    ]
 
 
 def _verify_landing(
@@ -697,6 +735,16 @@ def delete(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
             detail = "、".join(survivors) if survivors else str(target)
             raise RpcDomainError(_ERR_MODEL_STATE, f"删除未完成（文件被占用或权限不足）：{detail}")
         removed.append(str(target))
+    # 伴随模型只随候选管理：候选删了之后没人再用的那几份一并清掉，不给它们留无主的占盘。
+    for need in _unused_requires(spec, models_dir):
+        target = (models_dir / need.placement).resolve()
+        if root not in target.parents or not target.is_dir():
+            continue
+        shutil.rmtree(target, ignore_errors=True)
+        if target.exists():
+            continue
+        removed.append(str(target))
+        context.notifier.log("info", f"伴随模型无人再用，已一并清理：{need.name}")
     # 全部删净才撤登记：中途失败时记录还在，事后账面对得上盘面
     for path in pending_forget:
         importer.forget(models_dir, path)

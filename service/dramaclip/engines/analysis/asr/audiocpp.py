@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import time
 import unicodedata
 import urllib.error
@@ -19,12 +20,15 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+from dramaclip.engines.analysis import pause_split
+from dramaclip.engines.analysis.asr import candidates
 from dramaclip.engines.analysis.asr.common import _LOGGER
 from dramaclip.engines.analysis.fusion import _marks
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
 from dramaclip.engines.tts import audiocpp_runtime
 from dramaclip.infra import compute, gpu
-from dramaclip.infra.model_manager import audio_assets
+from dramaclip.infra.model_manager import audio_assets, registry
+from dramaclip.infra.model_manager.builtin_specs import builtin_specs
 
 FAMILY = "moss_transcribe_diarize"
 _MODEL_REL = Path("MOSS-Transcribe-Diarize-GGUF") / "moss-transcribe-diarize-bf16.gguf"
@@ -235,6 +239,82 @@ def _wav_slice(wav_path: Path, start: float, end: float) -> bytes:
         return buffer.getvalue()
 
 
+def _speech_chunks(
+    wav_path: Path, duration: float, max_seconds: float
+) -> list[tuple[float, float]]:
+    """按能量停顿把音频切成不超过 max_seconds 的块（绝对秒），切点落在停顿中点。
+
+    起点从 0 秒、终点包到末段语音后 1 秒：能量检测会把轻声片头判成静音，
+    块边界不能把没判成语音的片头片尾切出去。
+    """
+    try:
+        clips = pause_split.speech_clips(
+            wav_path, max_clip_s=max(max_seconds / 2.0, 5.0)
+        )
+    except Exception as exc:  # noqa: BLE001 - 停顿分析不可用时退整条硬分
+        _LOGGER.warning(
+            "停顿切分不可用（%s），整条按 %.0f 秒硬分：%s",
+            type(exc).__name__,
+            max_seconds,
+            exc,
+        )
+        clips = []
+    regions = [
+        (max(0.0, float(clip.start)), min(duration, float(clip.end)))
+        for clip in clips
+        if clip.end > clip.start
+    ]
+    regions = [(a, b) for a, b in regions if b > a]
+    cuts: list[float] = [0.0]
+    for prev, cur in pairwise(regions):
+        middle = (prev[1] + cur[0]) / 2.0
+        if middle > cuts[-1] + 0.05:
+            cuts.append(middle)
+    tail = min(duration, regions[-1][1] + 1.0) if regions else duration
+    if tail > cuts[-1] + 0.05:
+        cuts.append(tail)
+    chunks: list[tuple[float, float]] = []
+    first_index = 0
+    while first_index < len(cuts) - 1:
+        last_index = first_index + 1
+        while (
+            last_index + 1 < len(cuts)
+            and cuts[last_index + 1] - cuts[first_index] <= max_seconds
+        ):
+            last_index += 1
+        start, end = cuts[first_index], cuts[last_index]
+        if end - start > max_seconds:
+            # 单个区间就超长（前面有很长的静音，或检测不到停顿）：按上限硬分
+            pos = start
+            while end - pos > max_seconds:
+                chunks.append((pos, pos + max_seconds))
+                pos += max_seconds
+            if end > pos:
+                chunks.append((pos, end))
+        else:
+            chunks.append((start, end))
+        first_index = last_index
+    return [(round(a, 3), round(b, 3)) for a, b in chunks if b > a]
+
+
+def _spread_times(segments: list[AsrSegment], start: float, end: float) -> list[AsrSegment]:
+    """对齐不可用时按各句字数把 [start, end] 均分给句子（只给句级时间，不造字戳）。"""
+    weights = [max(len(_letters(item.text)), 1) for item in segments]
+    total = sum(weights)
+    span = max(end - start, 0.0)
+    cursor = start
+    out: list[AsrSegment] = []
+    for segment, weight in zip(segments, weights, strict=True):
+        step = span * weight / total
+        out.append(
+            segment.model_copy(
+                update={"start": round(cursor, 3), "end": round(cursor + step, 3)}
+            )
+        )
+        cursor += step
+    return out
+
+
 def attach_word_spans(
     segments: list[AsrSegment], timed: list[tuple[str, float, float]]
 ) -> tuple[list[AsrSegment] | None, int]:
@@ -271,7 +351,13 @@ def attach_word_spans(
     armed: list[AsrSegment] = []
     for index, (seg, row) in enumerate(zip(segments, rows, strict=True)):
         items = [(char, span) for (char, _normalized), span in zip(row, spans[index], strict=True)]
-        armed.append(seg.model_copy(update={"words": _segment_words(seg, items)}))
+        words = _segment_words(seg, items)
+        update: dict[str, Any] = {"words": words}
+        if seg.end <= seg.start and words:
+            # 只回全文的候选成句时还没有起止时间，对齐后由字戳回填。
+            update["start"] = words[0].start
+            update["end"] = words[-1].end
+        armed.append(seg.model_copy(update=update))
     return armed, matched
 
 
@@ -386,7 +472,6 @@ class AudiocppAsrEngine:
     """MOSS-Transcribe-Diarize：转写、说话人分离与分段一次产出，字级时间戳由对齐模型补。"""
 
     supports_diarization = True
-    supports_hotwords = False
 
     def __init__(
         self,
@@ -395,7 +480,19 @@ class AudiocppAsrEngine:
         *,
         device: str = "auto",
         diarize: bool = True,
+        model_id: str = "audiocpp-moss-asr",
     ) -> None:
+        candidate = candidates.candidate_for(model_id)
+        if candidate is None:
+            raise ValueError(
+                f"识别候选 {model_id} 尚未接入识别引擎；"
+                f"已接入：{'、'.join(candidates.CANDIDATES)}"
+            )
+        self._candidate = candidate
+        self._model_id = model_id
+        self._family = candidate.family
+        #: 宿主服务配置里的模型 id：就是候选模型目录名（qwen3 两档各占一个目录）
+        self._server_id = candidate.family
         self._models_dir = models_dir
         self._data_dir = data_dir or models_dir.parent
         self._device = compute.normalize_requested(device)
@@ -406,6 +503,10 @@ class AudiocppAsrEngine:
     def name(self) -> str:
         return "audiocpp"
 
+    @property
+    def supports_hotwords(self) -> bool:
+        return self._candidate.hotword is not None
+
     def compute(self) -> compute.ComputeReport | None:
         return self._report
 
@@ -415,14 +516,28 @@ class AudiocppAsrEngine:
     def _ensure_ready(self) -> tuple[str, str]:
         if not audio_assets.installed(self._data_dir):
             raise RuntimeError("语音运行时未安装：请先到引擎中心下载")
-        if installed_model(self._models_dir) is None:
+        # 老版本运行时可能没带 VAD：首次用到时自愈补齐，不要求用户重装整个语音底座。
+        if not audio_assets.vad_installed(self._data_dir):
+            audio_assets.ensure_vad(self._data_dir)
+        spec = next(
+            (item for item in builtin_specs() if item.model_id == self._model_id), None
+        )
+        if spec is None or not registry.combo_complete(self._models_dir, spec):
             raise RuntimeError(
-                "缺 MOSS 转写模型（MOSS-Transcribe-Diarize GGUF）：先在引擎中心下载"
+                f"识别候选「{self._candidate.family}」还没装齐（含伴随模型）：先在引擎中心下载"
             )
+        self._server_id = Path(spec.placement).name
         return audiocpp_runtime.backend_for(self._data_dir, self._device)
 
     def transcribe(
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
+    ) -> list[AsrSegment]:
+        if self._model_id == "audiocpp-moss-asr":
+            return self._transcribe_moss(wav_path, language, hotwords=hotwords)
+        return self._transcribe_candidate(wav_path, language, hotwords=hotwords)
+
+    def _transcribe_moss(
+        self, wav_path: Path, language: str, *, hotwords: str
     ) -> list[AsrSegment]:
         if hotwords.strip():
             raise ValueError(
@@ -437,7 +552,9 @@ class AudiocppAsrEngine:
             request["language"] = language.strip()
         started = time.monotonic()
         try:
-            result = host.request_task(FAMILY, request, timeout=_TRANSCRIBE_TIMEOUT_S)
+            result = host.request_task(
+                self._server_id, request, timeout=_TRANSCRIBE_TIMEOUT_S
+            )
         finally:
             host.release()
         if not isinstance(result, dict):
@@ -462,20 +579,180 @@ class AudiocppAsrEngine:
         )
         return segments
 
-    def _align(
-        self, wav_path: Path, segments: list[AsrSegment], backend: str
+    def _transcribe_candidate(
+        self, wav_path: Path, language: str, *, hotwords: str
     ) -> list[AsrSegment]:
-        """转写后补字级时间。对齐是增强步骤：模型没装或失败都原样返回，时间只到分段。"""
-        if not segments:
-            return segments
+        """按候选组合跑：转写 → 按句切分 → 可选对齐 → 可选分离认领说话人。
+
+        只回全文的候选先按标点成句，对齐补上字戳后再认领说话人（没有时间认不了人）；
+        自带说话人的候选（VibeVoice）在解析时已按轮次认领。
+        """
+        if hotwords.strip() and self._candidate.hotword is None:
+            raise ValueError("该识别模型不支持热词：请关闭热词后重试")
+        backend, note = self._ensure_ready()
+        host = audiocpp_runtime.acquire_host(
+            self._data_dir, backend, requested=self._device, reason=note
+        )
+        request: dict[str, Any] = {"audio": str(wav_path.resolve())}
+        if language.strip() and language.strip() != "auto":
+            request["language"] = language.strip()
+        request.update(self._candidate.options)
+        if hotwords.strip() and self._candidate.hotword is not None:
+            request[self._candidate.hotword] = hotwords.strip()
+        started = time.monotonic()
+        rate, duration = _wav_info(wav_path)
+        diar: dict[str, Any] | None = None
+        try:
+            if self._candidate.segments == "text" and self._candidate.stamps == "align":
+                segments = self._transcribe_chunked(
+                    host, wav_path, request, rate, duration, backend
+                )
+            else:
+                result = host.request_task(
+                    self._server_id, request, timeout=_TRANSCRIBE_TIMEOUT_S
+                )
+                if not isinstance(result, dict):
+                    raise RuntimeError(f"{self._family} 转写返回格式异常")
+                segments = candidates.parse_segments(result, sample_rate=rate, diarize=True)
+                # 先成句再认领说话人：整段一个标签会把换人的句子误标成同一个人。
+                segments = candidates.split_sentences(segments, self._candidate.split)
+            if self._candidate.speakers == "diarize" and self._diarize:
+                try:
+                    diar = host.request_task(
+                        candidates.DIARIZATION_FAMILY,
+                        {"audio": str(wav_path.resolve())},
+                        timeout=_TRANSCRIBE_TIMEOUT_S,
+                    )
+                except Exception as exc:  # noqa: BLE001 - 分离失败只少说话人，不拖垮转写
+                    _LOGGER.warning("说话人分离失败，本轮段不带说话人：%s", exc)
+        finally:
+            host.release()
+        if self._candidate.stamps == "align" and self._candidate.segments != "text":
+            segments = self._align(wav_path, segments, backend)
+        if diar is not None:
+            if isinstance(diar, dict):
+                segments = candidates.apply_diarization(diar, segments, sample_rate=rate)
+            else:
+                _LOGGER.warning("说话人分离返回格式异常，本轮段不带说话人")
+        if not self._diarize:
+            segments = [item.model_copy(update={"speaker": None}) for item in segments]
+        self._report = compute.ComputeReport(
+            component=_COMPONENT,
+            requested=self._device,
+            resolved=backend,
+            actual=backend,
+            fallback=False,
+            reason=note if backend == "cpu" else "",
+            device=backend,
+        )
+        _LOGGER.info(
+            "audio.cpp %s 组合转写：%d 句，音频 %.1f 秒用了 %.1f 秒",
+            self._model_id,
+            len(segments),
+            duration,
+            time.monotonic() - started,
+        )
+        return segments
+
+    def _transcribe_chunked(
+        self,
+        host: audiocpp_runtime.AudiocppHost,
+        wav_path: Path,
+        request: dict[str, Any],
+        rate: int,
+        duration: float,
+        backend: str,
+    ) -> list[AsrSegment]:
+        """只回全文的候选：按停顿把音频切成不超长的块，逐块转写 + 对齐 + 按标点成句。
+
+        对齐模型的音频编码器吃不下整集；没有分段时间可依时就按音频块对齐，字戳按块起点折回。
+        """
         aligner = installed_aligner(self._models_dir)
         if aligner is None:
             _LOGGER.warning(
-                "对齐模型未安装（%s）：转写只有分段时间，没有字级时间戳",
+                "对齐模型未安装（%s）：只回全文的候选没有时间戳",
                 aligner_path(self._models_dir).name,
             )
-            return segments
-        server = audiocpp_runtime.AudiocppServer(
+            return []
+        chunks = _speech_chunks(wav_path, duration, _ALIGN_CHUNK_S)
+        scratch = self._data_dir / "cache" / "asr-chunks" / uuid.uuid4().hex
+        scratch.mkdir(parents=True, exist_ok=True)
+        server = self._align_server(aligner, backend)
+        started = time.monotonic()
+        align_down = ""
+        matched_all = 0
+        out: list[AsrSegment] = []
+        try:
+            try:
+                server.ensure()
+            except Exception as exc:  # noqa: BLE001 - 对齐服务起不来按块时长均分句子时间
+                _LOGGER.warning("字级对齐服务启动失败（%s）：句子时间按音频块时长均分", exc)
+                align_down = str(exc)
+            for index, (start, end) in enumerate(chunks):
+                audio = _wav_slice(wav_path, start, end)
+                chunk_wav = scratch / f"chunk-{index:02d}.wav"
+                chunk_wav.write_bytes(audio)
+                chunk_request = dict(request)
+                chunk_request["audio"] = str(chunk_wav.resolve())
+                result = host.request_task(
+                    self._server_id, chunk_request, timeout=_TRANSCRIBE_TIMEOUT_S
+                )
+                if not isinstance(result, dict):
+                    raise RuntimeError(f"{self._family} 转写返回格式异常")
+                chunk_segments = candidates.parse_segments(
+                    result, sample_rate=rate, diarize=False
+                )
+                chunk_segments = candidates.split_sentences(
+                    chunk_segments, self._candidate.split
+                )
+                if not chunk_segments:
+                    continue
+                text = "".join("".join(_letters(item.text)) for item in chunk_segments)
+                if not text:
+                    continue
+                if align_down:
+                    out.extend(_spread_times(chunk_segments, start, end))
+                    continue
+                try:
+                    aligned = _request_alignment(
+                        server, text, audio, timeout=_ALIGN_TIMEOUT_S
+                    )
+                except Exception as exc:  # noqa: BLE001 - 单块对齐失败只丢这一块的字戳
+                    _LOGGER.warning(
+                        "字级对齐失败（音频 %.1f–%.1f 秒这一段）：%s", start, end, exc
+                    )
+                    out.extend(_spread_times(chunk_segments, start, end))
+                    continue
+                timed = [
+                    (char, char_start + start, char_end + start)
+                    for char, char_start, char_end in timed_chars(aligned)
+                ]
+                armed, matched = attach_word_spans(chunk_segments, timed)
+                if armed is None:
+                    _LOGGER.warning(
+                        "字级对齐没对上（音频 %.1f–%.1f 秒这一段，只对上 %d 字）",
+                        start,
+                        end,
+                        matched,
+                    )
+                    out.extend(_spread_times(chunk_segments, start, end))
+                    continue
+                matched_all += matched
+                out.extend(armed)
+        finally:
+            server.close()
+            shutil.rmtree(scratch, ignore_errors=True)
+        _LOGGER.info(
+            "audio.cpp 字级对齐：%d 块 %d 句对上 %d 字，用了 %.1f 秒",
+            len(chunks),
+            len(out),
+            matched_all,
+            time.monotonic() - started,
+        )
+        return out
+
+    def _align_server(self, aligner: Path, backend: str) -> audiocpp_runtime.AudiocppServer:
+        return audiocpp_runtime.AudiocppServer(
             exe=audio_assets.server_exe(self._data_dir),
             data_dir=self._data_dir,
             models=[
@@ -494,6 +771,21 @@ class AudiocppAsrEngine:
                 else gpu.preferred_adapter_name(gpu.snapshot(), backend=backend)
             ),
         )
+
+    def _align(
+        self, wav_path: Path, segments: list[AsrSegment], backend: str
+    ) -> list[AsrSegment]:
+        """转写后补字级时间。对齐是增强步骤：模型没装或失败都原样返回，时间只到分段。"""
+        if not segments:
+            return segments
+        aligner = installed_aligner(self._models_dir)
+        if aligner is None:
+            _LOGGER.warning(
+                "对齐模型未安装（%s）：转写只有分段时间，没有字级时间戳",
+                aligner_path(self._models_dir).name,
+            )
+            return segments
+        server = self._align_server(aligner, backend)
         started = time.monotonic()
         try:
             server.ensure()

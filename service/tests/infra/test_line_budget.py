@@ -41,6 +41,13 @@ _FILE_RATCHET: dict[str, int] = {
     # +69（2026-12-09 并行主题，未提交在工作树）：转写精修/分析预检相关入参校验与
     # 守卫。该批落地并拆分 api/analysis 时随拆清，本行暂锁定当前实测值防继续膨胀。
     "dramaclip/api/analysis.py": 876,
+    # 语音运行时托管（进程生命周期、后端选择、硬件故障归因、全部 audio.cpp 模型族的发现）
+    # 同读一份运行时标记，拆开会让「装了哪档 / 跑在哪档」两处各说各话；
+    # 随运行时收进会话层时一起拆。
+    "dramaclip/engines/tts/audiocpp_runtime.py": 822,
+    # 转写引擎（MOSS 与候选组合分发）与对齐（切块、贴字戳、回填句时间）在一条链上，
+    # 共享字级理解的常量与请求构造；等引擎层与候选表稳定后把对齐拆出独立模块。
+    "dramaclip/engines/analysis/asr/audiocpp.py": 808,
 }
 
 _FUNC_RATCHET: dict[str, int] = {

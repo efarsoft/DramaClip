@@ -17,7 +17,7 @@ import pytest
 
 from dramaclip.api import models as models_api
 from dramaclip.infra import jobs as jobs_mod
-from dramaclip.infra.model_manager import downloader
+from dramaclip.infra.model_manager import downloader, registry
 from dramaclip.transport.notify import Notifier
 
 _MODEL_ID = "audiocpp-moss-asr"
@@ -389,8 +389,9 @@ class _ForceDownload:
         """回报结局并放行看门狗；rebuild 指定路径时先模拟下载器把新资产写到原位。"""
         if rebuild is not None:
             rebuild.mkdir(parents=True, exist_ok=True)
-            (rebuild / "MOSS-Transcribe-Diarize-GGUF" / "moss-transcribe-diarize-bf16.gguf").parent.mkdir(parents=True, exist_ok=True)
-            (rebuild / "MOSS-Transcribe-Diarize-GGUF" / "moss-transcribe-diarize-bf16.gguf").write_bytes(b"new-weights")
+            target = rebuild / _WEIGHTS
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"new-weights")
         result = self.on_result
         assert callable(result)
         result(status, message)
@@ -408,12 +409,23 @@ def force_download(monkeypatch: pytest.MonkeyPatch) -> Iterator[_ForceDownload]:
 _WEIGHTS = Path("MOSS-Transcribe-Diarize-GGUF/moss-transcribe-diarize-bf16.gguf")
 
 
+def _install_companions(models_dir: Path) -> None:
+    """候选按组合登记后，夹具也必须把伴随模型放齐。"""
+    spec = downloader.spec_by_id(_MODEL_ID)
+    assert spec is not None
+    for need in registry.required_specs(spec):
+        base = models_dir / need.placement
+        base.mkdir(parents=True, exist_ok=True)
+        (base / "model.gguf").write_bytes(b"x")
+
+
 def _install_old_assets(models_dir: Path) -> tuple[Path, bytes]:
     """造一个 detect_status 认可的 audio.cpp GGUF 资产（placement 下有 GGUF 权重）。"""
     base = models_dir / "asr/audiocpp/moss_transcribe_diarize"
     (base / _WEIGHTS).parent.mkdir(parents=True)
     weights = b"old-weights"
     (base / _WEIGHTS).write_bytes(weights)
+    _install_companions(models_dir)
     return base, weights
 
 
@@ -634,9 +646,10 @@ def test_download_reads_installed_the_moment_the_job_leaves_running(
     assert spec is not None
     landed = tmp_path / "models" / spec.placement / _WEIGHTS
 
-    def _land(_context: object, _models_dir: Path, _spec: object) -> tuple[bool, str]:
+    def _land(_context: object, models_dir: Path, _spec: object) -> tuple[bool, str]:
         landed.parent.mkdir(parents=True, exist_ok=True)
         landed.write_bytes(b"x")
+        _install_companions(models_dir)
         return True, ""
 
     selftest_running = threading.Event()

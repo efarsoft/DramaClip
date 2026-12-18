@@ -372,7 +372,8 @@ export function attentionAssets(
  */
 export function activateSettings(model: ModelInfo): Record<string, string> {
   if (model.kind === 'asr') {
-    return { 'asr.engine': model.engine };
+    // 候选是组合（转写 + 伴随模型）：引擎名只决定走哪条构建分支，生效必须由具体候选落账。
+    return { 'asr.engine': model.engine, 'asr.model': model.model_id };
   }
   return { 'tts.engine': model.engine };
 }
@@ -436,8 +437,11 @@ export function activeAsset(
     if (engine === 'audiocpp') return audiocppActiveAsset(models, settings);
     return findAsset(models, 'tts', engine);
   }
-  const engine = settings['asr.engine'] ?? '';
-  return findAsset(models, 'asr', engine);
+  const modelId = settings['asr.model'] ?? '';
+  // 新键按候选 id 精确找回；老库里只有 asr.engine 时仍按引擎名兜底，避免升级后生效卡空掉。
+  const picked = models.find((model) => model.kind === 'asr' && model.model_id === modelId);
+  if (picked !== undefined) return picked;
+  return findAsset(models, 'asr', settings['asr.engine'] ?? '');
 }
 
 /** 向导第 ④ 步交回的 model_id：库里查不到这一行就不给设置值，前端不猜。 */

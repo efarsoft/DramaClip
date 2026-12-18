@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 import time
@@ -40,6 +39,13 @@ def spec_by_id(model_id: str) -> ModelSpec | None:
     return next((spec for spec in builtin_specs() if spec.model_id == model_id), None)
 
 
+def download_parts(spec: ModelSpec, models_dir: Path) -> list[ModelSpec]:
+    """一次下载要落的件：模型自己，加上组合里还没落盘的伴随模型（按登记顺序跟在后面）。"""
+    if spec.companion:
+        return [spec]
+    return [spec, *registry.missing_requires(models_dir, spec)]
+
+
 def source_chain(selected: str, spec: ModelSpec) -> list[tuple[str, str]]:
     """下载源序列：所选源排第一，其余按国内优先补齐。"""
     repos = dict(spec.sources())
@@ -71,14 +77,31 @@ def download_in_background(
 ) -> threading.Thread:
     """后台线程逐文件下载；所选源失败自动降级其余源（国内优先）。
 
+    组合（候选 ＋ 伴随模型）在这里连着下：每件各自走源序列，进度合成一条、记在候选名下；
+    已经落盘且大小相符的文件跳过，所以「下载」一个只缺伴随模型的候选只补缺的那件。
+
     ``on_result(status, message)``：在 ``on_done`` 置位**之前**回报结局
     （done / failed / cancelled，failed 附分类后的原因）——作业收尾据此走
     mark_failed/mark_cancelled，而不是把失败也收成了 completed。
     """
 
     def _work() -> None:
+        failed = spec
         try:
-            _run_chain(spec, models_dir, notifier, cancel, endpoints, source)
+            parts = download_parts(spec, models_dir)
+            for index, part in enumerate(parts):
+                failed = part
+                _run_chain(
+                    part,
+                    models_dir,
+                    notifier,
+                    cancel,
+                    endpoints,
+                    source,
+                    report_id=spec.model_id,
+                    base=index / len(parts),
+                    span=1.0 / len(parts),
+                )
             notifier.model_download(spec.model_id, 100.0, status="done")
             if on_result is not None:
                 on_result("done", "")
@@ -89,10 +112,11 @@ def download_in_background(
         except Exception as exc:
             reason = classify_failure(exc)
             notifier.model_download(spec.model_id, 0.0, status="failed", message=reason)
+            which = "" if failed is spec else f"（{failed.name}）"
             notifier.log(
                 "warn",
-                f"{spec.name} 下载失败：{reason}。也可手动下载后放入 "
-                f"{models_dir / spec.placement} 并点击「重新检测」导入（原始错误：{exc}）",
+                f"{spec.name}{which} 下载失败：{reason}。也可手动下载后放入 "
+                f"{models_dir / failed.placement} 并点击「重新检测」导入（原始错误：{exc}）",
             )
             if on_result is not None:
                 on_result("failed", reason)
@@ -211,11 +235,30 @@ def _run_chain(
     cancel: threading.Event,
     endpoints: Endpoints,
     source: str,
+    *,
+    report_id: str | None = None,
+    base: float = 0.0,
+    span: float = 1.0,
 ) -> None:
+    """把一件资产下下来。
+
+    组合连下时 ``report_id`` 是候选 id，``base``/``span`` 是这件在总进度里的区间。
+    """
     last_error: Exception | None = None
     for kind, repo in source_chain(source, spec):
         try:
-            _download_from(kind, repo, spec, models_dir, endpoints, notifier, cancel)
+            _download_from(
+                kind,
+                repo,
+                spec,
+                models_dir,
+                endpoints,
+                notifier,
+                cancel,
+                report_id=report_id,
+                base=base,
+                span=span,
+            )
             notifier.log("info", f"{spec.name} 下载完成（来源：{kind}）")
             return
         except DownloadCancelled:
@@ -288,6 +331,10 @@ def _download_from(
     endpoints: Endpoints,
     notifier: Notifier,
     cancel: threading.Event,
+    *,
+    report_id: str | None = None,
+    base: float = 0.0,
+    span: float = 1.0,
 ) -> None:
     files = list_tree(kind, repo, endpoints)
     if not files:
@@ -301,6 +348,7 @@ def _download_from(
     total = sum(item[1] for _origin, item in plan)
     state = {"done": 0, "base": 0, "percent": -1}
     meter = _RateMeter(total)
+    reported = report_id if report_id is not None else spec.model_id
 
     def _report(position: int) -> None:
         done_bytes = state["base"] + position
@@ -314,7 +362,9 @@ def _download_from(
                 extra["speed"] = _fmt_speed(speed)
             if eta is not None:
                 extra["eta"] = _fmt_eta(eta)
-            notifier.model_download(spec.model_id, min(percent, 99.0), **extra)
+            notifier.model_download(
+                reported, min((base + percent / 100 * span) * 100, 99.0), **extra
+            )
 
     manifest: list[dict[str, Any]] = []
     for origin, (rel, size, sha256, blob_id) in plan:

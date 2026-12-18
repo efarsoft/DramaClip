@@ -33,6 +33,8 @@ extraResources:
   # 随包只带 audio.cpp / llama.cpp 的 CPU 基础版归档（首次启动解到数据目录，离线可用）；
   # GPU 变体（CUDA / Vulkan）仍由引擎中心按显卡下载或本地离线包导入。
   - { from: ../resources/runtimes, to: app-resources/runtimes }
+  # Silero VAD 权重：audio.cpp 预编译包不带，随运行时补齐 SenseVoice/VAD 分块家族。
+  - { from: ../resources/runtime-assets, to: app-resources/runtime-assets }
   # CI 先跑 dist:service 产出到 resources/dramaclip-service（gitignored），此处随包
   - { from: ../resources/dramaclip-service, to: app-resources/dramaclip-service }
 win:

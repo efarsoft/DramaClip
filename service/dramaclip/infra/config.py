@@ -31,6 +31,9 @@ DEFAULTS: dict[str, str] = {
     "analysis.ocr_max_frames": "7200",
     "analysis.ocr_max_chars": "200000",
     "asr.engine": "audiocpp",
+    # 本地识别候选（一个组合 = 转写模型 + 伴随模型）：kind=asr、engine=audiocpp 的 model_id。
+    # 引擎由候选决定（当前候选都走 audio.cpp），所以「选为生效」必须写具体候选而不是引擎名。
+    "asr.model": "audiocpp-moss-asr",
     # 云端转写模型走专属键：本地 audio.cpp 不读它，切回本地零影响。
     "asr.cloud_model": "",
     # 本地 audio.cpp 设备意图（auto / gpu / cpu），原样透传给 audio.cpp 选后端。

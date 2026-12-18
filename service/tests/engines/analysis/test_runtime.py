@@ -53,7 +53,8 @@ def test_no_registry_entry_builds_unless_engine_ready(tmp_path: Path) -> None:
 
 def test_engine_path_matches_the_registry_placement(tmp_path: Path) -> None:
     models_dir = tmp_path / "models"
-    spec = next(s for s in builtin_specs() if s.engine == "audiocpp" and s.kind == "asr")
+    # model_path() 的兼容默认值是 MOSS；伴随模型虽同为 audiocpp/asr，不能拿来比。
+    spec = next(s for s in builtin_specs() if s.model_id == "audiocpp-moss-asr")
     from dramaclip.engines.analysis.asr import audiocpp as audiocpp_asr
 
     expected = models_dir / spec.placement / spec.required_files[0]
@@ -235,3 +236,37 @@ def test_transcriber_rebuilds_when_settings_change(monkeypatch: pytest.MonkeyPat
     rebuilt = rt.transcriber()
     assert rebuilt is not first
     assert builds == ["audiocpp", "dashscope_cloud"]
+
+
+def test_recognition_model_is_a_registered_setting() -> None:
+    assert config.DEFAULTS["asr.model"] == "audiocpp-moss-asr"
+
+
+def test_selected_candidate_is_passed_to_the_engine(tmp_path: Path) -> None:
+    built = runtime._build_transcriber(_settings(**{"asr.model": "audiocpp-moss-asr"}), tmp_path)
+    assert built._model_id == "audiocpp-moss-asr"  # noqa: SLF001 - 同包测试边界
+
+
+def test_unknown_candidate_fails_loud(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="尚未接入识别引擎"):
+        runtime._build_transcriber(_settings(**{"asr.model": "audiocpp-unknown"}), tmp_path)
+
+
+def test_every_registered_candidate_can_be_selected(tmp_path: Path) -> None:
+    from dramaclip.engines.analysis.asr.candidates import CANDIDATES
+
+    for model_id in CANDIDATES:
+        built = runtime._build_transcriber(_settings(**{"asr.model": model_id}), tmp_path)
+        assert built._model_id == model_id  # noqa: SLF001 - 同包测试边界
+
+
+def test_missing_assets_names_the_missing_companion(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    spec = next(s for s in builtin_specs() if s.model_id == "audiocpp-moss-asr")
+    base = models_dir / spec.placement
+    base.mkdir(parents=True)
+    (base / "model.gguf").write_bytes(b"x")
+    reason = runtime.missing_assets(_settings(), models_dir)
+    assert reason is not None
+    assert "缺伴随模型" in reason
+    assert "Qwen3 Forced Aligner" in reason
