@@ -7,6 +7,7 @@ LLM 连通性测试不在这里：那能力属于引擎中心的 `engine_configs
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext
@@ -50,6 +51,15 @@ def update(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     unknown = [key for key in values if key not in config.DEFAULTS]
     if unknown:
         raise RpcDomainError(_ERR_UNKNOWN_KEY, f"未知设置键: {', '.join(unknown)}")
+    # 导出目录只在保存时做形状校验：必须是绝对目录路径；不存在不拦（渲染时创建），
+    # 但指向一个已存在文件必败，提前说人话，不留到导出 90% 才炸。
+    raw_output_dir = values.get("export.output_dir")
+    if isinstance(raw_output_dir, str) and raw_output_dir.strip():
+        target = Path(raw_output_dir.strip())
+        if not target.is_absolute():
+            raise RpcDomainError(_ERR_BAD_VALUE, "成片导出目录必须是绝对路径，例如 D:\\DramaClipOutputs")
+        if target.exists() and not target.is_dir():
+            raise RpcDomainError(_ERR_BAD_VALUE, f"成片导出目录已存在且不是文件夹: {target}")
     kept = 0
     for key, value in values.items():
         if _is_secret(key) and str(value) == MASK_SENTINEL:

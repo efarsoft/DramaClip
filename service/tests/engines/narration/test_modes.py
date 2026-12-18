@@ -6,7 +6,7 @@ import pytest
 
 from dramaclip.engines.narration import pipeline
 from dramaclip.engines.narration.casting import stamp
-from dramaclip.engines.narration.models import StrategySpec
+from dramaclip.engines.narration.models import RawClipOptions, StrategySpec
 from dramaclip.engines.narration.modes import build_intro, build_raw_clip
 from dramaclip.engines.semantic.models import ConflictScore, HighlightSegment
 from tests.engines.narration.conftest import assert_slots_paired
@@ -86,6 +86,65 @@ def test_raw_clip_prefers_voiced_scenes_when_material_given() -> None:
 def test_raw_clip_all_original_audio() -> None:
     plan = build_raw_clip(stamp([(1, "ep1", _scenes())]), [], _STRATEGY)
     assert all(seg.audio == "original" for seg in plan.timeline)
+
+
+def _spaced_scenes(score: int = 80, count: int = 6) -> list[ConflictScore]:
+    """间隔 5 秒的 5 秒高分窗，避免邻接合并把预算测试变成单个长窗。"""
+    return [
+        ConflictScore(scene_index=i, start=i * 10, end=i * 10 + 5, score=score)
+        for i in range(count)
+    ]
+
+
+def test_raw_clip_target_duration_selects_complete_windows() -> None:
+    strategy = StrategySpec(raw=RawClipOptions(target_duration_s=10))
+    plan = build_raw_clip(stamp([(1, "ep1", _spaced_scenes())]), [], strategy)
+
+    total = sum(seg.end - seg.start for seg in plan.timeline)
+    assert total == 10
+    assert [(seg.start, seg.end) for seg in plan.timeline] == [(0.0, 5.0), (10.0, 15.0)]
+
+
+def test_raw_clip_single_source_prefers_one_episode() -> None:
+    ep1 = _spaced_scenes(score=80)
+    ep2 = _spaced_scenes(score=90)
+    strategy = StrategySpec(raw=RawClipOptions(source_mode="single"))
+    plan = build_raw_clip(
+        stamp([(1, "ep1", ep1), (2, "ep2", ep2)]), [], strategy
+    )
+
+    assert plan.timeline
+    assert {seg.episode_id for seg in plan.timeline} == {"ep2"}
+
+
+def test_raw_clip_history_windows_are_soft_avoided() -> None:
+    strategy = StrategySpec(raw=RawClipOptions(avoid_history=True))
+    history = {"ep1": [(0.0, 5.0), (10.0, 15.0)]}
+    plan = build_raw_clip(
+        stamp([(1, "ep1", _spaced_scenes())]),
+        [],
+        strategy,
+        history_spans=history,
+    )
+
+    starts = {seg.start for seg in plan.timeline}
+    assert 0.0 not in starts
+    assert 10.0 not in starts
+    assert 20.0 in starts
+
+
+def test_raw_clip_history_avoidance_relaxes_when_too_few_fresh_windows() -> None:
+    strategy = StrategySpec(raw=RawClipOptions(avoid_history=True))
+    # 6 个候选里 4 个都在历史中；若硬过滤只剩 2 条，应放宽保可用。
+    history = {"ep1": [(i * 10, i * 10 + 5) for i in range(4)]}
+    plan = build_raw_clip(
+        stamp([(1, "ep1", _spaced_scenes())]),
+        [],
+        strategy,
+        history_spans=history,
+    )
+
+    assert len(plan.timeline) >= 3
 
 
 # ---- 3.2 窗级画面加成（v0.2.5）：门槛吃综合分（冲突+画面项），排序仍纯时间序 ----

@@ -19,7 +19,7 @@ from dramaclip.api import export as export_api
 from dramaclip.api import export_audit
 from dramaclip.api import export_render as export_render_mod
 from dramaclip.engines.exporter import selfcheck
-from dramaclip.engines.narration import mode_variants
+from dramaclip.engines.narration import mode_templates
 from dramaclip.engines.narration.models import NarrationText, PlanData, TimelineSegment
 from dramaclip.infra.storage.repos import exports as exports_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
@@ -29,9 +29,9 @@ from dramaclip.transport.notify import Notifier
 
 def _seed(
     memory_db: sqlite3.Connection, tmp_path: Path
-) -> tuple[SimpleNamespace, mode_variants.ModeVariant, str]:
+) -> tuple[SimpleNamespace, mode_templates.ModeTemplate, str]:
     """项目 + 一条「片头解说变体」方案（卡片 id=变体，引擎身份=片头解说）+ 已完成的导出行。"""
-    table, variant = mode_variants.create(
+    table, variant = mode_templates.create(
         {}, base="intro_narration", label="片头·悬念加强版", briefs={"brief.intro_hook": "x"}
     )
     project_id = str(projects_repo.create(memory_db, "变体剧", str(tmp_path))["id"])
@@ -55,7 +55,7 @@ def _seed(
         conn=memory_db,
         data_dir=tmp_path,
         work_dir=tmp_path / "cache",
-        settings={mode_variants.SETTINGS_KEY: mode_variants.dump(table)},
+        settings={mode_templates.SETTINGS_KEY: mode_templates.dump(table)},
         notifier=Notifier(sent.append),
         sent=sent,
     )
@@ -64,7 +64,7 @@ def _seed(
 
 def test_card_id_directly_would_misjudge_the_variant() -> None:
     """先钉住「为什么必须归一」：变体号查自检表会落进默认档，1 段旁白的片头解说变体被判不足。"""
-    table, variant = mode_variants.create(
+    table, variant = mode_templates.create(
         {}, base="intro_narration", label="x", briefs={"brief.intro_hook": "x"}
     )
     assert set(table) == {variant.id}
@@ -94,7 +94,7 @@ def test_selfcheck_looks_up_the_base_mode_not_the_card_id(
 
     assert export_api._selfcheck_one(context, export_id) is True  # noqa: SLF001
     assert seen["mode"] == "intro_narration", f"自检拿到了卡片 id {seen['mode']!r}"
-    assert variant.id.startswith("v_") and seen["mode"] != variant.id
+    assert variant.id.startswith("t_") and seen["mode"] != variant.id
 
 
 def test_output_filename_tag_is_the_base_mode(

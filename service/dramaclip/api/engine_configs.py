@@ -21,6 +21,13 @@ from dramaclip.engines.analysis.asr.endpoint import cloud_engine_for_endpoint as
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
 from dramaclip.engines.tts import factory
 from dramaclip.infra import config
+from dramaclip.infra.openai_http import (
+    auth_headers,
+    chat_endpoint,
+    json_body,
+    mask_key,
+    read_error_body,
+)
 from dramaclip.infra.storage.repos import engine_configs as configs_repo
 from dramaclip.infra.storage.repos import settings as settings_repo
 from dramaclip.transport.rpc import Router, RpcDomainError
@@ -372,7 +379,7 @@ def _test_vision(base_url: str, api_key: str, model: str) -> dict[str, Any]:
         return {"ok": False, "latency_s": None, "error": "接口地址、API Key 与模型不能为空"}
     # 32×32 白色 PNG，只为验证鉴权与多模态通路
     pixel = _VISION_PROBE_PNG_B64
-    payload = json.dumps({
+    payload = json_body({
         "model": model,
         "max_tokens": 16,
         "messages": [{
@@ -382,18 +389,18 @@ def _test_vision(base_url: str, api_key: str, model: str) -> dict[str, Any]:
                 {"type": "text", "text": "用两个字回答这张图的颜色"},
             ],
         }],
-    }).encode()
+    })
     started = time.monotonic()
     request = urllib.request.Request(
-        f"{base_url.strip().rstrip('/')}/chat/completions",
+        chat_endpoint(base_url),
         data=payload,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key.strip()}"},
+        headers=auth_headers(api_key.strip()),
     )
     try:
         with urllib.request.urlopen(request, timeout=60) as resp:
             json.load(resp)
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:200]
+        detail = mask_key(read_error_body(exc, limit=200), api_key.strip())
         return {"ok": False, "latency_s": None, "error": f"HTTP {exc.code}: {detail}"}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "latency_s": None, "error": str(exc)[:300]}

@@ -25,6 +25,12 @@ from dramaclip.engines.analysis.asr.common import _LOGGER
 from dramaclip.engines.analysis.asr.endpoint import resolve_transcription_endpoint
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
 from dramaclip.infra import compute
+from dramaclip.infra.openai_http import (
+    auth_headers,
+    mask_key,
+    multipart_body,
+    read_error_body,
+)
 
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _SENTENCE_END = ("。", "！", "？", ".", "!", "?")
@@ -138,12 +144,6 @@ class OpenaiCompatAsrEngine:
                 )
         return chunks
 
-    def _safe_detail(self, detail: str) -> str:
-        """服务商错误体可能回显 Authorization，离开引擎前替换本密钥。"""
-        if not detail:
-            return ""
-        return detail.replace(self._api_key, "[REDACTED]") if self._api_key else detail
-
     def _call(self, clip_path: Path, language: str, hotwords: str) -> dict[str, Any]:
         """单片请求；verbose_json 被拒时回退 json，网络/限流短退避。"""
         last_error: str | None = None
@@ -156,7 +156,7 @@ class OpenaiCompatAsrEngine:
                         _LOGGER.info(
                             "兼容端点拒绝 verbose_json（HTTP %s），回退 json：%s",
                             exc.status,
-                            self._safe_detail(exc.detail)[:120],
+                            mask_key(exc.detail, self._api_key)[:120],
                         )
                         return self._post(clip_path, language, hotwords, verbose=False)
                     raise
@@ -174,7 +174,8 @@ class OpenaiCompatAsrEngine:
                     time.sleep(pause)
                     continue
                 raise RuntimeError(
-                    f"兼容端点转写失败：HTTP {exc.status}: {self._safe_detail(exc.detail)[:300]}"
+                    f"兼容端点转写失败：HTTP {exc.status}: "
+                    f"{mask_key(exc.detail, self._api_key)[:300]}"
                 ) from exc
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
@@ -213,23 +214,20 @@ class OpenaiCompatAsrEngine:
         if hotwords.strip() != "":
             # 兼容合同只有 prompt（Whisper 224 token 上限），不承诺各家热词表
             fields.append(("prompt", hotwords.strip()))
-        body, content_type = _multipart_body(fields, clip_path)
+        body, content_type = multipart_body(fields, clip_path)
         request = urllib.request.Request(
             self._endpoint,
             data=body,
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": content_type,
-                "Accept": "application/json",
-            },
+            headers=auth_headers(
+                self._api_key, content_type=content_type, accept="application/json"
+            ),
             method="POST",
         )
         try:
             with urllib.request.urlopen(request, timeout=120) as response:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:300]
-            raise _HttpStatus(exc.code, detail) from exc
+            raise _HttpStatus(exc.code, read_error_body(exc, limit=300)) from exc
         if not raw:
             raise RuntimeError("兼容端点响应为空——服务商没有返回转写结果")
         try:
@@ -294,26 +292,6 @@ class OpenaiCompatAsrEngine:
                 words=[WordSpan(start=clip.start, end=clip.end, word=text)],
             )
         ]
-
-
-def _multipart_body(fields: list[tuple[str, str]], file_path: Path) -> tuple[bytes, str]:
-    boundary = f"----DramaClipASR{time.time_ns():x}"
-    parts: list[bytes] = []
-    for name, value in fields:
-        parts.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'
-            f"{value}\r\n".encode()
-        )
-    filename = file_path.name.replace('"', "")
-    parts.append(
-        (
-            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
-            f'filename="{filename}"\r\nContent-Type: audio/wav\r\n\r\n'
-        ).encode()
-    )
-    parts.append(file_path.read_bytes())
-    parts.append(f"\r\n--{boundary}--\r\n".encode())
-    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
 def _seconds(value: object, fallback: float) -> float:

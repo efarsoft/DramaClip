@@ -19,6 +19,7 @@ from pathlib import Path
 
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.infra import compute
+from dramaclip.infra.openai_http import auth_headers, json_body, mask_key, read_error_body
 
 # SiliconFlow 官方文档的示范音色：系统音色必须带模型前缀，8 音色里取男声标杆
 _FALLBACK_VOICE_TAIL = "alex"
@@ -77,7 +78,6 @@ class OpenaiCompatTtsEngine:
         )
 
     def synthesize(self, text: str, voice: str, out_path: Path) -> Path:
-        import json
         import urllib.error
         import urllib.request
 
@@ -92,17 +92,14 @@ class OpenaiCompatTtsEngine:
         }
         request = urllib.request.Request(
             f"{self._base_url}/audio/speech",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-            },
+            data=json_body(payload),
+            headers=auth_headers(self._api_key),
         )
         try:
             with urllib.request.urlopen(request, timeout=120) as response:
                 audio = response.read()
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:200]
+            detail = mask_key(read_error_body(exc, limit=200), self._api_key)
             raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
         if not audio:
             raise RuntimeError("响应为空——服务商没有返回音频字节")

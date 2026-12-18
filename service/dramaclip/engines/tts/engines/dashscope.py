@@ -14,6 +14,7 @@ from typing import Any
 
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.infra import compute
+from dramaclip.infra.openai_http import auth_headers, json_body, mask_key, read_error_body
 
 _TTS_URL = "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer"
 
@@ -104,11 +105,8 @@ class DashscopeCosyVoiceEngine:
         }
         req = urllib.request.Request(
             _TTS_URL,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-            },
+            data=json_body(payload),
+            headers=auth_headers(self._api_key),
         )
 
         class _ComposeError(Exception):
@@ -143,7 +141,7 @@ class DashscopeCosyVoiceEngine:
                 )
                 return result
             except urllib.error.HTTPError as exc:
-                detail = exc.read().decode("utf-8", "replace")[:300]
+                detail = mask_key(read_error_body(exc, limit=300), self._api_key)
                 raise _ComposeError(detail) from exc
 
         try:
@@ -164,11 +162,8 @@ class DashscopeCosyVoiceEngine:
                 payload["input"]["text"] = safe_text
             retry_req = urllib.request.Request(
                 _TTS_URL,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={
-                    "Authorization": f"Bearer {self._api_key}",
-                    "Content-Type": "application/json",
-                },
+                data=json_body(payload),
+                headers=auth_headers(self._api_key),
             )
             try:
                 body = _compose(retry_req)

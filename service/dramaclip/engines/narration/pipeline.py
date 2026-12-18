@@ -29,6 +29,7 @@ from dramaclip.engines.narration.models import (
     PAUSE_BREATH_S,
     NarrationText,
     PlanData,
+    RawClipOptions,
     StorySpine,
     StrategySpec,
     TimelineSegment,
@@ -82,6 +83,8 @@ def build_plan(
     settings: dict[str, str],
     source_durations: dict[str, float] | None = None,
     spine: StorySpine | None = None,
+    raw_options: RawClipOptions | None = None,
+    history_spans: dict[str, list[tuple[float, float]]] | None = None,
 ) -> PlanData:
     """按模式生成编排方案（纯计算，不触 IO）。
 
@@ -89,6 +92,8 @@ def build_plan(
     钩子/CTA 的画面预算要在规划期就知道放不放得下，不能等 TTS 实测才爆。
     """
     strategy = StrategySpec(platform="douyin")
+    if raw_options is not None:
+        strategy = strategy.model_copy(update={"raw": raw_options})
 
     def _finish(plan: PlanData) -> PlanData:
         # 原声窗台词句边界吸附全模式收口（业主 2026-10-27 策略：对话必须自然说完
@@ -121,7 +126,15 @@ def build_plan(
         return bind_contract(apply_transitions(plan))
 
     if mode == "raw_clip":
-        return _finish(modes.build_raw_clip(scenes, highlights, strategy, material))
+        return _finish(
+            modes.build_raw_clip(
+                scenes,
+                highlights,
+                strategy,
+                material,
+                history_spans=history_spans,
+            )
+        )
     if mode == "intro_narration":
         return _finish(modes.build_intro(scenes, strategy, material, settings=settings))
     if mode == "cross_narration":

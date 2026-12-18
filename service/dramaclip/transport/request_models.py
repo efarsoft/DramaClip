@@ -74,6 +74,7 @@ class ModesMetaUpdateParams(_WireModel):
     desc: str | None = Field(default=None, max_length=60)
     hidden: bool | None = None
     order: int | None = Field(default=None, ge=0)
+    params: dict[str, str] | None = None
 
 
 class ModesMetaResetParams(_WireModel):
@@ -82,29 +83,41 @@ class ModesMetaResetParams(_WireModel):
     mode: str
 
 
-class ModesVariantCreateParams(_WireModel):
+class ModesTemplateCreateParams(_WireModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     base: str
     label: str = Field(min_length=1, max_length=20)
     desc: str = Field(default="", max_length=60)
-    briefs: dict[str, str] = Field(min_length=1)
+    # 合并后 briefs 与 params 都可选，但「至少改一项」是业务判据（不是形状判据），
+    # 放在 engines 的 _require_differs——边界只保证类型，跨字段约束属业务。
+    briefs: dict[str, str] = Field(default_factory=dict)
+    params: dict[str, str] = Field(default_factory=dict)
+    promo_tasks: list[str] = Field(default_factory=list)
 
 
-class ModesVariantUpdateParams(_WireModel):
+class ModesTemplateUpdateParams(_WireModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     mode: str
     label: str | None = Field(default=None, min_length=1, max_length=20)
     desc: str | None = Field(default=None, max_length=60)
-    briefs: dict[str, str] | None = Field(default=None, min_length=1)
+    briefs: dict[str, str] | None = None
+    params: dict[str, str] | None = None
+    promo_tasks: list[str] | None = None
 
 
-class ModesVariantArchiveParams(_WireModel):
+class ModesTemplateArchiveParams(_WireModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     mode: str
     archived: bool = True
+
+
+class ModesTemplateApplyParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: str
 
 
 REQUEST_MODELS: dict[str, type[BaseModel]] = {
@@ -127,9 +140,11 @@ REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "modes.meta.list": EmptyOpenParams,
     "modes.meta.update": ModesMetaUpdateParams,
     "modes.meta.reset": ModesMetaResetParams,
-    "modes.variant.create": ModesVariantCreateParams,
-    "modes.variant.update": ModesVariantUpdateParams,
-    "modes.variant.archive": ModesVariantArchiveParams,
+    "modes.template.create": ModesTemplateCreateParams,
+    "modes.template.update": ModesTemplateUpdateParams,
+    "modes.template.archive": ModesTemplateArchiveParams,
+    "modes.template.apply": ModesTemplateApplyParams,
+    "modes.template.reset_global": EmptyClosedParams,
     "tools.usage": EmptyClosedParams,
     "tools.cleanup": EmptyClosedParams,
 }

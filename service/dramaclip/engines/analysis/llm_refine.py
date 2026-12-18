@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pypinyin import lazy_pinyin
 
@@ -46,12 +46,17 @@ class RefineOutcome:
 
 @dataclass
 class _Char:
-    """字流单元：内容字符 + 时间戳（秒）+ 来源说话人。"""
+    """字流单元：内容字符 + 时间戳（秒）+ 来源说话人。
+
+    measured=False 表示这个字没有实测字戳，start/end 是按字数在所在分段里估出来的，
+    只能当段级时间用。
+    """
 
     char: str
     start: float = 0.0
     end: float = 0.0
     speaker: str | None = None
+    measured: bool = True
 
 
 @dataclass
@@ -63,6 +68,11 @@ class _Entry:
     start: float | None
     end: float | None
     speaker: str | None = None
+    measured: bool = True
+
+
+def _entry(rc: _Char, sent: int, char: str | None = None) -> _Entry:
+    return _Entry(char or rc.char, sent, rc.start, rc.end, rc.speaker, rc.measured)
 
 
 def _pinyin(char: str) -> str:
@@ -92,6 +102,8 @@ def stream_of(segments: list[AsrSegment]) -> list[_Char] | None:
 
     OCR 补入的字（source=ocr_fixed，真机：fusion 补「三复」两字）没有实测字戳：
     时间戳置 0，由 _repair 按「OCR 有据补字」保留、_to_segments 按邻字插值补时间。
+    整段都没有字戳（转写只给到分段的起止）时，字的时间按字数在分段起止里均分并记为
+    非实测——置 0 会让下游把句子起止判成 0。
     词戳与文本字数不符不再判坏数据——补字是融合的正常产物（真机：EP1 精炼跳过即此误判）。
     仅在段文本为空（连文本都没有，无从对齐）时判 None。
     """
@@ -106,6 +118,7 @@ def stream_of(segments: list[AsrSegment]) -> list[_Char] | None:
         text_chars = [ch for ch in seg.text if ch not in _PUNCT]
         last: tuple[float, float] | None = None
         for i, ch in enumerate(text_chars):
+            measured = True
             if i < len(pairs):
                 start, end = pairs[i]
                 last = (start, end)
@@ -113,8 +126,12 @@ def stream_of(segments: list[AsrSegment]) -> list[_Char] | None:
                 # 超出词戳的补字：钳到最后一个实测字的结束时刻
                 start, end = last
             else:
-                start, end = 0.0, 0.0
-            stream.append(_Char(char=ch, start=start, end=end, speaker=seg.speaker))
+                width = max(seg.end - seg.start, 0.0) / len(text_chars)
+                start, end = seg.start + i * width, seg.start + (i + 1) * width
+                measured = False
+            stream.append(
+                _Char(char=ch, start=start, end=end, speaker=seg.speaker, measured=measured)
+            )
     return stream
 
 
@@ -149,18 +166,14 @@ def _repair(
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             for k in range(j2 - j1):
-                char, sent = tagged[j1 + k]
-                rc = raw_content[i1 + k]
-                repaired[sent].append(_Entry(char, sent, rc.start, rc.end, rc.speaker))
+                sent = tagged[j1 + k][1]
+                repaired[sent].append(_entry(raw_content[i1 + k], sent))
         elif tag == "delete":
             fallback_sent = (
                 tagged[j1][1] if j1 < len(tagged) else len(sentences) - 1
             )
             for k in range(i1, i2):
-                rc = raw_content[k]
-                repaired[fallback_sent].append(
-                    _Entry(rc.char, fallback_sent, rc.start, rc.end, rc.speaker)
-                )
+                repaired[fallback_sent].append(_entry(raw_content[k], fallback_sent))
             issues += i2 - i1
         elif tag == "insert":
             for k in range(j1, j2):
@@ -176,7 +189,7 @@ def _repair(
                 if t is None:
                     if r is not None:
                         repaired[len(sentences) - 1].append(
-                            _Entry(r.char, len(sentences) - 1, r.start, r.end, r.speaker)
+                            _entry(r, len(sentences) - 1)
                         )
                         issues += 1
                     continue
@@ -188,9 +201,9 @@ def _repair(
                         issues += 1
                     continue
                 if _pinyin_compatible(r.char, t[0]):
-                    repaired[t[1]].append(_Entry(t[0], t[1], r.start, r.end, r.speaker))
+                    repaired[t[1]].append(_entry(r, t[1], t[0]))
                 else:
-                    repaired[t[1]].append(_Entry(r.char, t[1], r.start, r.end, r.speaker))
+                    repaired[t[1]].append(_entry(r, t[1]))
                     issues += 1
     return repaired, issues
 
@@ -363,7 +376,12 @@ def _to_segments(
         # 字戳随段重建：有据字取实测时间；LLM 无据插字取相邻有据字线性插值
         # （段边缘钳到段边界）。没有这一步，精炼后段全丢字戳，下游 OCR×ASR
         # 融合永远回落纯 ASR——字幕窗对齐名存实亡（真机 EP1 实测）。
-        words = _rebuild_words(contents, start_f, end_f)
+        # 句内一个实测字都没有时不产字戳：估出来的时间不能冒充实测。
+        words = (
+            _rebuild_words(_measured_only(contents), start_f, end_f)
+            if any(e.measured for e in contents)
+            else []
+        )
         prev_end = max(prev_end, end_f)
         result.append(
             AsrSegment(
@@ -376,6 +394,13 @@ def _to_segments(
             )
         )
     return result
+
+
+def _measured_only(contents: list[_Entry]) -> list[_Entry]:
+    """估出时间的条目按无据字处理：字戳重建时取相邻实测字插值，不当实测用。"""
+    return [
+        entry if entry.measured else replace(entry, start=None, end=None) for entry in contents
+    ]
 
 
 def _rebuild_words(

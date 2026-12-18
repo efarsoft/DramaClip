@@ -1,0 +1,413 @@
+"""模式变体（0.2.9 C 批），对外统一叫「出片模板」：一张卡 = 基础模式 + 提示词槽位
+覆盖 + 出片参数覆盖。
+
+引擎身份仍走内置模式：出片链路按 `base_of()` 取基础模式分流（`PlanData.mode`、自检
+表、渲染、导出审计全不认卡片 id），卡片只决定「叫什么、每个槽写什么、按什么配方出片」。
+规划期 brief 覆盖叠在 settings 上（`ResolvedMode.layer`）；params 覆盖不经 layer，
+由显式的「套用」动作写进 `projects.settings`（规划链 `_effective_settings` 已支持项目
+覆盖）与（Path①）全局——切全局的项靠工厂基线快照支持「随时重置」。
+
+能挂模板的基础模式 = 九张全部（`TEMPLATE_BASES`）。会逐槽填词的七个（`VARIANT_BASES`
+= `mode_vocab.SLOT_FILLED_MODES`）可改提示词；另两张只能靠 params 区分。一条卡必须
+至少有一项（提示词或出片参数）区别于基础模式，否则它就是复制品不是新卡。
+
+数据住 settings 的 ``modes.templates_json``（与 ``modes.meta_json`` 同纪律：默认在
+代码、库里只存用户造的东西；旧条目无 params 读作 ``{}``，无需迁移）。归档是软下架：
+卡不再可选，历史方案照常按名渲染。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
+
+from dramaclip.engines import llm_prompts
+from dramaclip.engines.narration import mode_vocab
+
+SETTINGS_KEY = "modes.templates_json"
+MAX_ACTIVE = 20
+_ID_RE = re.compile(r"^t_[0-9a-f]{8}$")
+
+#: 能带 brief 覆盖的基础模式：会逐槽填词的七个（要配音、且不是剧本驱动）。
+#: 另两张（纯原片剪辑 raw_clip、剧本驱动 dialogue_narration）没有可逐槽改的提示词，
+#: 但作为出片模板仍合法——差异全在 params。
+VARIANT_BASES: frozenset[str] = frozenset(mode_vocab.SLOT_FILLED_MODES)
+
+#: 出片模板能挂的全部基础模式（九张）。可覆盖的提示词卡仍只有上面七张，
+#: 这两张集合的差集是「只靠出片参数区分」的合法模板。
+TEMPLATE_BASES: frozenset[str] = frozenset(mode_vocab.SUPPORTED_MODES)
+
+#: 出片模板可打包的真实设置键（值域即 config.py 里的全局默认键）。白名单之外一律
+#: 拒收：密钥（``*_api_key``）、机器绝对路径（``export.output_dir``）、端点地址
+#: （``*.base_url``）都不在列——挡的是「模板一导出/换机就泄密、就坏」。存引用与开关，
+#: 绝不存凭证。
+TEMPLATE_PARAM_KEYS: frozenset[str] = frozenset(
+    {
+        "narration.variants_per_mode",  # 方案数 K
+        "narration.style_id",  # 解说风格
+        "subtitle.burn",  # 字幕烧录
+        "subtitle.default_preset",  # 字幕预设（引用 subtitle_presets 的 id）
+        "asr.engine",  # 转写引擎档位
+        "tts.engine",  # 配音引擎
+        "tts.voice",  # 音色（引用名，非密钥）
+        "bgm.engine",  # BGM 来源
+        "export.bgm",  # BGM 开关
+        "export.encoder",  # 编码器
+    }
+)
+
+#: 单值长度上限——模板值会写进 settings 并喂给出片链路，不设闸等于给了条无界通道。
+MAX_PARAM_VALUE_CHARS = 64
+
+#: 每个基础模式「真的会读」的 brief 卡 = 变体可覆盖的白名单。声明式，由
+#: test_mode_templates 用覆盖差分实测钉住：改其中一个键，必须让该模式至少一条
+#: 槽位变；不在表里的键对那个模式是死覆盖（改了不生效的假控件）。
+BASE_BRIEF_KEYS: dict[str, tuple[str, ...]] = {
+    "intro_narration": ("brief.intro_hook", "brief.cta_intro"),
+    "cross_narration": (
+        "brief.cross_bridge",
+        "brief.cta_cross",
+        "brief.role_identity",
+        "brief.role_pressure",
+        "brief.role_twist",
+        "brief.role_consequence",
+        "brief.role_cliffhanger",
+    ),
+    "ultra_short_hook": ("brief.hook_ultra", "brief.cta_ultra"),
+    "full_narration": (
+        "brief.role_identity",
+        "brief.role_pressure",
+        "brief.role_deal",
+        "brief.role_twist",
+        "brief.role_consequence",
+        "brief.role_advance",
+        "brief.role_cliffhanger",
+        "brief.cta_full",
+    ),
+    "dual_host_chat": (
+        "brief.dual_open",
+        "brief.dual_respond",
+        "brief.dual_probe",
+        "brief.cta_dual",
+    ),
+    "inner_monologue": (
+        "brief.mono_open",
+        "brief.mono_climax",
+        "brief.mono_push",
+        "brief.cta_mono",
+    ),
+    "long_story": ("brief.long_intro_first", "brief.long_intro_next"),
+}
+
+
+#: 交付形态值域（与 protocol PromoTask 同形）：投流切片/结尾钩子片/二创回顾。
+VALID_PROMO_TASKS: frozenset[str] = frozenset({"pull_new", "follow_next", "retain"})
+
+
+@dataclass(frozen=True)
+class ModeTemplate:
+    """一条出片预设（已清洗）：``briefs`` 只含白名单内的非空覆盖，
+    ``params`` 只含 ``TEMPLATE_PARAM_KEYS`` 内的非空出片参数，
+    ``promo_tasks`` 是套用到项目时推荐的交付形态默认（非 settings 键）。"""
+
+    id: str
+    base: str
+    label: str
+    desc: str
+    briefs: dict[str, str] = field(default_factory=dict)
+    params: dict[str, str] = field(default_factory=dict)
+    promo_tasks: tuple[str, ...] = ()
+    archived: bool = False
+
+
+@dataclass(frozen=True)
+class ResolvedMode:
+    """一张卡归到引擎身份后的结果：``mode`` 是卡片 id，``base`` 是编排器认的身份。"""
+
+    mode: str
+    base: str
+    briefs: Mapping[str, str] = field(default_factory=dict)
+
+    def layer(self, settings: dict[str, str]) -> dict[str, str]:
+        """规划期用的 settings：变体把 brief 覆盖叠上去；内置原样返回同一个对象
+        （内置路径连对象身份都不变，出厂行为逐字节不动的把握在这）。"""
+        return {**settings, **self.briefs} if self.briefs else settings
+
+
+def parse_templates(settings: dict[str, str]) -> dict[str, ModeTemplate]:
+    """读 settings 里的变体表：逐条白名单清洗，坏条目整条丢、不掀整表。
+
+    JSON 坏了回空表；id 不合形状、基础模式不能带变体、名为空、brief 键不在该
+    基础模式白名单里的条目都丢——一条手改坏的条目不能让其余变体跟着消失。
+    """
+    raw = settings.get(SETTINGS_KEY, "")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, ModeTemplate] = {}
+    for key, fields in data.items():
+        template = _clean(str(key), fields)
+        if template is not None:
+            out[template.id] = template
+    return out
+
+
+def _clean(key: str, fields: object) -> ModeTemplate | None:
+    if not _ID_RE.match(key) or not isinstance(fields, dict):
+        return None
+    base = fields.get("base")
+    label = fields.get("label")
+    if base not in TEMPLATE_BASES or not isinstance(label, str) or not label.strip():
+        return None
+    briefs: dict[str, str] = {}
+    raw_briefs = fields.get("briefs")
+    allowed = BASE_BRIEF_KEYS.get(str(base), ())
+    if isinstance(raw_briefs, dict):
+        for brief_key, value in raw_briefs.items():
+            if brief_key in allowed and isinstance(value, str) and value.strip():
+                briefs[str(brief_key)] = value
+    params: dict[str, str] = {}
+    raw_params = fields.get("params")
+    if isinstance(raw_params, dict):
+        for param_key, value in raw_params.items():
+            if param_key in TEMPLATE_PARAM_KEYS and isinstance(value, str) and value.strip():
+                params[str(param_key)] = value.strip()
+    promo_tasks: list[str] = []
+    raw_tasks = fields.get("promo_tasks")
+    if isinstance(raw_tasks, list):
+        for item in raw_tasks:
+            task = str(item)
+            if task in VALID_PROMO_TASKS and task not in promo_tasks:
+                promo_tasks.append(task)
+    if not briefs and not params and not promo_tasks:
+        return None  # 与基础模式毫无差异的条目不是卡，是噪声
+    desc = fields.get("desc")
+    return ModeTemplate(
+        id=key,
+        base=str(base),
+        label=label.strip(),
+        desc=desc.strip() if isinstance(desc, str) else "",
+        briefs=briefs,
+        params=params,
+        promo_tasks=tuple(promo_tasks),
+        archived=fields.get("archived") is True,
+    )
+
+
+def resolve(mode: str, settings: dict[str, str]) -> ResolvedMode:
+    """卡片 id → 引擎身份。内置与未知 id 原样返回（受理校验在 api 层先行拦未知）。"""
+    template = parse_templates(settings).get(mode)
+    if template is None:
+        return ResolvedMode(mode=mode, base=mode)
+    return ResolvedMode(mode=mode, base=template.base, briefs=template.briefs)
+
+
+def base_of(mode: str, settings: dict[str, str]) -> str:
+    return resolve(mode, settings).base
+
+
+def card_ids(settings: dict[str, str]) -> tuple[str, ...]:
+    """当前可选的全部卡片 id：内置九张 + 未归档的变体（受理校验的判据）。"""
+    active = tuple(v.id for v in parse_templates(settings).values() if not v.archived)
+    return (*mode_vocab.SUPPORTED_MODES, *active)
+
+
+def new_id(existing: Iterable[str]) -> str:
+    """服务端发号：``v_`` + 8 位十六进制，不取用户输入（id 是身份不是文案）。"""
+    taken = set(existing)
+    while True:
+        candidate = f"t_{uuid.uuid4().hex[:8]}"
+        if candidate not in taken:
+            return candidate
+
+
+def brief_defaults(base: str) -> dict[str, str]:
+    """某个基础模式的白名单卡与各自的出厂文本（向导里「没改过」显示的就是它）。
+
+    无提示词卡的基础模式（纯剪辑/剧本驱动）返回空表——它们只靠出片参数区分。"""
+    return {key: llm_prompts.SPEC_BY_KEY[key].default for key in BASE_BRIEF_KEYS.get(base, ())}
+
+
+def validate_briefs(base: str, briefs: object) -> dict[str, str]:
+    """写入侧 brief 校验：允许整段为空（差异可全在出片参数）；给了就必须落在该基础
+    模式真的会读的那几张卡上。抛 ValueError（api 层转域错误）：静默丢弃会让用户以为改了。"""
+    if briefs is None:
+        return {}
+    if not isinstance(briefs, dict):
+        raise ValueError("槽位覆盖必须是对象")
+    allowed = BASE_BRIEF_KEYS.get(base, ())
+    if not allowed:
+        if any(str(key).strip() for key in briefs):
+            raise ValueError("这个模式没有可覆盖的提示词卡（只能配出片参数）")
+        return {}
+    out: dict[str, str] = {}
+    for key, value in briefs.items():
+        if key not in allowed:
+            raise ValueError(f"这个模式不读这张卡：{key}（改了也不会生效）")
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"槽位覆盖不能为空：{key}")
+        if len(value) > llm_prompts.MAX_PROMPT_CHARS:
+            raise ValueError(f"槽位覆盖超出上限（{llm_prompts.MAX_PROMPT_CHARS} 字）：{key}")
+        out[str(key)] = value
+    return out
+
+
+def validate_params(params: object) -> dict[str, str]:
+    """写入侧出片参数校验：键必须在 ``TEMPLATE_PARAM_KEYS`` 白名单内，值非空、限长。
+
+    白名单是安全边界——密钥、绝对路径、端点地址根本不在表里，等于把「模板能带什么」
+    钉成一份可审计的清单，而不是把整张 settings 敞口给模板。方案数 K 单独校验为数字。
+    """
+    if params is None:
+        return {}
+    if not isinstance(params, dict):
+        raise ValueError("出片参数必须是对象")
+    out: dict[str, str] = {}
+    for key, value in params.items():
+        if key not in TEMPLATE_PARAM_KEYS:
+            raise ValueError(f"这个参数不能进出片预设：{key}")
+        text = str(value).strip()
+        if not text:
+            continue
+        if key == "narration.variants_per_mode" and not text.isdigit():
+            raise ValueError("方案数 K 必须是数字")
+        if len(text) > MAX_PARAM_VALUE_CHARS:
+            raise ValueError(f"参数值超出上限（{MAX_PARAM_VALUE_CHARS} 字）：{key}")
+        out[str(key)] = text
+    return out
+
+
+def validate_promo_tasks(promo_tasks: object) -> tuple[str, ...]:
+    """交付形态默认：只收 VALID_PROMO_TASKS 内的值，去重保序；给错值抛 ValueError。"""
+    if promo_tasks is None:
+        return ()
+    if not isinstance(promo_tasks, list):
+        raise ValueError("交付形态必须是数组")
+    out: list[str] = []
+    for item in promo_tasks:
+        task = str(item)
+        if task not in VALID_PROMO_TASKS:
+            raise ValueError(f"未知交付形态：{item}")
+        if task not in out:
+            out.append(task)
+    return tuple(out)
+
+
+def _require_differs(
+    briefs: dict[str, str], params: dict[str, str], promo_tasks: tuple[str, ...] = ()
+) -> None:
+    """一张新卡必须至少有一项（提示词/出片参数/交付形态默认）区别于基础模式，否则是复制品。"""
+    if not briefs and not params and not promo_tasks:
+        raise ValueError("至少要改一条提示词、出片参数或交付形态，否则它与基础模式没有区别")
+
+
+def create(
+    templates: Mapping[str, ModeTemplate],
+    *,
+    base: str,
+    label: str,
+    desc: str = "",
+    briefs: object = None,
+    params: object = None,
+    promo_tasks: object = None,
+) -> tuple[dict[str, ModeTemplate], ModeTemplate]:
+    """造一张出片预设，返回 (新表, 新条目)（入参不动）。"""
+    if base not in TEMPLATE_BASES:
+        raise ValueError(f"这个模式不能带预设：{base}")
+    active = sum(1 for v in templates.values() if not v.archived)
+    if active >= MAX_ACTIVE:
+        raise ValueError(f"预设最多 {MAX_ACTIVE} 条，请先归档不用的")
+    clean_briefs = validate_briefs(base, briefs)
+    clean_params = validate_params(params)
+    clean_tasks = validate_promo_tasks(promo_tasks)
+    _require_differs(clean_briefs, clean_params, clean_tasks)
+    template = ModeTemplate(
+        id=new_id(templates),
+        base=base,
+        label=label,
+        desc=desc,
+        briefs=clean_briefs,
+        params=clean_params,
+        promo_tasks=clean_tasks,
+    )
+    return {**templates, template.id: template}, template
+
+
+def update(
+    templates: Mapping[str, ModeTemplate],
+    mode: str,
+    *,
+    label: str | None = None,
+    desc: str | None = None,
+    briefs: object = None,
+    params: object = None,
+    promo_tasks: object = None,
+) -> dict[str, ModeTemplate]:
+    """改名/副标题/提示词覆盖/出片参数覆盖/交付形态默认；缺省字段不动。返回新表（入参不动）。"""
+    current = _require(templates, mode)
+    clean_briefs = validate_briefs(current.base, briefs) if briefs is not None else current.briefs
+    clean_params = validate_params(params) if params is not None else current.params
+    clean_tasks = (
+        validate_promo_tasks(promo_tasks) if promo_tasks is not None else current.promo_tasks
+    )
+    _require_differs(clean_briefs, clean_params, clean_tasks)
+    return {
+        **templates,
+        mode: replace(
+            current,
+            label=label if label is not None else current.label,
+            desc=desc if desc is not None else current.desc,
+            briefs=clean_briefs,
+            params=clean_params,
+            promo_tasks=clean_tasks,
+        ),
+    }
+
+
+def set_archived(
+    templates: Mapping[str, ModeTemplate], mode: str, archived: object
+) -> dict[str, ModeTemplate]:
+    """归档/恢复：软下架，条目与历史方案都不删。恢复受在用上限约束。"""
+    current = _require(templates, mode)
+    flag = archived is True
+    if not flag:
+        active = sum(1 for v in templates.values() if not v.archived and v.id != mode)
+        if active >= MAX_ACTIVE:
+            raise ValueError(f"变体最多 {MAX_ACTIVE} 条，请先归档不用的")
+    return {**templates, mode: replace(current, archived=flag)}
+
+
+def _require(templates: Mapping[str, ModeTemplate], mode: str) -> ModeTemplate:
+    template = templates.get(mode)
+    if template is None:
+        raise ValueError(f"未知预设：{mode}")
+    return template
+
+
+def dump(templates: Mapping[str, ModeTemplate]) -> str:
+    """模板表 → settings 里的 JSON 串（形状与 ``_clean`` 读的那面是同一份，改要两边改）。
+
+    params 为空时不写这个键——旧数据（无 params）读作空覆盖，往返稳定，无需迁移。"""
+    return json.dumps(
+        {
+            v.id: {
+                "base": v.base,
+                "label": v.label,
+                "desc": v.desc,
+                "briefs": v.briefs,
+                **({"params": v.params} if v.params else {}),
+                **({"promo_tasks": list(v.promo_tasks)} if v.promo_tasks else {}),
+                "archived": v.archived,
+            }
+            for v in templates.values()
+        },
+        ensure_ascii=False,
+    )

@@ -372,6 +372,151 @@ def test_plan_submit_failure_terminates_job_and_clears_cancel_event(
     assert harness.context.cancel_events == {}
 
 
+def test_plan_variants_rejects_unknown_episode_scope_before_creating_job(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+) -> None:
+    """显式取材集不能包含不属于项目的 ID；受理失败时不创建规划作业。"""
+    project_id = _seed_project_with_analysis(memory_db, tmp_path, sample_video)
+    episode_id = str(_done_episodes(memory_db, project_id)[0]["id"])
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+
+    with pytest.raises(AssertionError, match="不属于当前项目"):
+        harness.rpc(
+            "narration.plan_variants",
+            {
+                "project_id": project_id,
+                "modes": ["raw_clip"],
+                "k": 1,
+                "episode_ids": [episode_id, "missing-episode"],
+            },
+        )
+
+    narration_jobs = [
+        job for job in harness.context.job_store.list_recent(limit=10)
+        if job["type"] == "narration"
+    ]
+    assert narration_jobs == []
+    assert harness.context.cancel_events == {}
+
+
+def test_plan_variants_filters_episodes_and_persists_explicit_scope(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+) -> None:
+    """显式选集按规范集序传给 runner，并写入 last_plan_batch 供重进恢复。"""
+    project_id = _seed_project_with_analysis(memory_db, tmp_path, sample_video)
+    episode_id = str(_done_episodes(memory_db, project_id)[0]["id"])
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    captured: dict[str, Any] = {}
+
+    def capture_tracked(_job_id: str, _fn: Any, *args: Any) -> None:
+        captured["args"] = args
+        return lambda: None
+
+    harness.context.notifier.tracked = capture_tracked  # type: ignore[method-assign]
+
+    class _CaptureExecutor:
+        def submit(self, fn: Any, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    harness.context.executor = _CaptureExecutor()
+
+    result = harness.rpc(
+        "narration.plan_variants",
+        {
+            "project_id": project_id,
+            "modes": ["raw_clip"],
+            "k": 1,
+            "episode_ids": [episode_id],
+            "raw_options": {
+                "target_duration_s": 60,
+                "source_mode": "cross",
+                "avoid_history": False,
+            },
+        },
+    )
+
+    assert result["batch_id"] == result["job_id"]
+    batch = projects_repo.get_settings(memory_db, project_id)["last_plan_batch"]
+    assert batch["episode_ids"] == [episode_id]
+    assert batch["raw_options"] == {
+        "target_duration_s": 60,
+        "source_mode": "cross",
+        "avoid_history": False,
+    }
+    # submit(fn, *args)：args = (context, job_id, project_id, episodes, ...)
+    runner_episodes = captured["args"][3]
+    assert [str(episode["id"]) for episode in runner_episodes] == [episode_id]
+    assert captured["args"][10] == batch["raw_options"]
+
+
+def test_plan_variants_default_scope_persists_null(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+) -> None:
+    """不传 episode_ids 保持“全部已分析集”的旧语义，批次里用 null 表示。"""
+    project_id = _seed_project_with_analysis(memory_db, tmp_path, sample_video)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+
+    class _NoRunExecutor:
+        def submit(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+    harness.context.executor = _NoRunExecutor()
+    harness.rpc(
+        "narration.plan_variants",
+        {"project_id": project_id, "modes": ["raw_clip"], "k": 1},
+    )
+
+    batch = projects_repo.get_settings(memory_db, project_id)["last_plan_batch"]
+    assert batch["episode_ids"] is None
+    assert batch["raw_options"] == {
+        "target_duration_s": None,
+        "source_mode": "auto",
+        "avoid_history": True,
+    }
+
+
+def test_raw_options_reject_invalid_duration_and_source() -> None:
+    with pytest.raises(narration_api.RpcDomainError, match="目标时长"):
+        narration_api._raw_options_of({"raw_options": {"target_duration_s": 3}})
+    with pytest.raises(narration_api.RpcDomainError, match="取材方式"):
+        narration_api._raw_options_of({"raw_options": {"source_mode": "ensemble"}})
+
+
+def test_adopted_raw_spans_ignore_failed_drafts_and_other_modes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def row(status: str, mode: str, start: float) -> dict[str, Any]:
+        return {
+            "status": status,
+            "narration_mode": mode,
+            "plan_data": PlanData(
+                mode=mode,
+                timeline=[
+                    TimelineSegment(episode_id="ep1", start=start, end=start + 2, audio="original")
+                ],
+            ).model_dump(),
+        }
+
+    monkeypatch.setattr(
+        plan_runner.plans_repo,
+        "list_by_project",
+        lambda _conn, _project_id: [
+            row("ready", "raw_clip", 0.0),
+            row("draft", "raw_clip", 10.0),
+            row("ready", "cross_narration", 20.0),
+        ],
+    )
+
+    spans = plan_runner._adopted_raw_spans(SimpleNamespace(conn=object()), "p1")
+    assert spans == {"ep1": [(0.0, 2.0)]}
+
+
 # `_variant_plan` 只有一条 0→1.25s 的段，120s 是一档真集长度。回填的越界判据按
 # 这份表算（不查库），所以直接调 `_voice` 的用例不必为 ep1 种集行。
 _PLAN_SOURCE_S = {"ep1": 120.0}
@@ -735,7 +880,7 @@ def test_variant_plans_run_on_the_base_engine_with_overridden_briefs(
     _stub_language_and_tts(monkeypatch, calls)
     override = "先说清她是谁、她这一集要逃出去"
     created = harness.rpc(
-        "modes.variant.create",
+        "modes.template.create",
         {
             "base": "full_narration",
             "label": "全片·人物线",
@@ -775,8 +920,8 @@ def test_variant_plans_run_on_the_base_engine_with_overridden_briefs(
     batch = projects_repo.get_settings(memory_db, project_id)["last_plan_batch"]
     assert batch["modes"] == [variant_id, "full_narration"], "队列骨架按卡片 id 还原"
 
-    harness.rpc("modes.variant.archive", {"mode": variant_id})
-    for mode in (variant_id, "v_00000000"):
+    harness.rpc("modes.template.archive", {"mode": variant_id})
+    for mode in (variant_id, "t_00000000"):
         response = harness.router.dispatch(
             RpcRequest(
                 id=1,

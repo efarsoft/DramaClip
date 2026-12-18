@@ -34,6 +34,48 @@ def test_update_rejects_unknown_key(memory_db: sqlite3.Connection) -> None:
     assert response.error is not None and response.error.code == -32001
 
 
+def test_export_output_dir_must_be_absolute(memory_db: sqlite3.Connection) -> None:
+    harness = Harness(memory_db, {})
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="settings.update",
+            params={"values": {"export.output_dir": "relative/outputs"}},
+        )
+    )
+    assert response.error is not None and response.error.code == -32002
+    assert "绝对路径" in response.error.message
+
+
+def test_export_output_dir_rejects_existing_file(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    blocker = tmp_path / "not-a-dir.txt"
+    blocker.write_text("x", encoding="utf-8")
+    harness = Harness(memory_db, {})
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="settings.update",
+            params={"values": {"export.output_dir": str(blocker)}},
+        )
+    )
+    assert response.error is not None and response.error.code == -32002
+    assert "不是文件夹" in response.error.message
+
+
+def test_export_output_dir_accepts_absolute_nonexistent_dir(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    target = tmp_path / "future" / "exports"
+    harness = Harness(memory_db, {})
+    result = harness.rpc(
+        "settings.update", {"values": {"export.output_dir": str(target)}}
+    )
+    assert result["ok"] is True
+    assert harness.context.settings["export.output_dir"] == str(target)  # type: ignore[attr-defined]
+
+
 def test_update_writes_through_to_the_live_snapshot(
     memory_db: sqlite3.Connection,
 ) -> None:

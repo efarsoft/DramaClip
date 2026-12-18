@@ -134,7 +134,7 @@ class AudiocppMusicEngine:
 
     def is_available(self) -> tuple[bool, str]:
         if not audio_assets.installed(self._data_dir):
-            return False, "audio.cpp 运行时未安装（引擎页下载语音运行时）"
+            return False, "语音运行时未安装（请在引擎页下载）"
         if installed_model(self._models_dir, self._precision) is None:
             label = _PRECISION_LABELS[self._precision]
             return (

@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 
 from dramaclip.engines import llm_prompts
+from dramaclip.engines.narration import overlap as source_overlap
 from dramaclip.engines.narration.casting import (
     EpisodeScene,
     MaterialByEpisode,
@@ -18,6 +19,7 @@ from dramaclip.engines.narration.casting import (
 from dramaclip.engines.narration.models import (
     NarrationText,
     PlanData,
+    RawSourceMode,
     StrategySpec,
     TimelineSegment,
 )
@@ -34,6 +36,13 @@ _RAW_CLIP_FALLBACK_COUNT = 6  # 门槛放宽兜底的条数上限（不再借 le
 # 的 scene_visual_score 同源），无画面轨的集加成恒 0——黄金集（无画面轨 fixture）
 # 选段零漂移即由此保证（对拍 tools/quality_eval --check）。
 _RAW_CLIP_VISUAL_W = 2.0
+# 候选窗超过该比例已在既往采用方案中出现时优先避开；避重后候选不足 3 条则放宽，
+# 不能为了不重复让整条方案空掉。
+_RAW_HISTORY_LIMIT = 0.60
+# 软时长容差：台词完整优先，允许句界/因果扩窗带来的超支；低于目标 75% 时继续补窗。
+_RAW_DURATION_OVERSHOOT = 1.25
+_RAW_DURATION_UNDERSHOOT = 0.75
+_RAW_CROSS_EPISODE_PENALTY = 8.0
 _INTRO_PARADOX_BONUS = 0.3  # 开场首帧的视觉反差加成上限（乘性，最猛 +30%）
 _INTRO_MAX_S = 30.0  # 片头段保守时长（TTS 实际时长在导出时回填）
 _INTRO_SLOT_ID = "intro-1"
@@ -104,6 +113,7 @@ def build_raw_clip(
     highlights: list[HighlightSegment],
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
+    history_spans: source_overlap.Spans | None = None,
 ) -> PlanData:
     """纯原片剪辑编排：有台词在场的高冲突场景，纯时间序连播。零加工（不遮罩）。
 
@@ -138,9 +148,41 @@ def build_raw_clip(
             ranked = [scene for scene in ranked if has_dialogue(material, scene)]
         candidates = ranked[:_RAW_CLIP_FALLBACK_COUNT] or ranked
 
+    raw_options = getattr(strategy, "raw", None)
+    avoid_history = bool(getattr(raw_options, "avoid_history", True))
+    if history_spans and avoid_history:
+        fresh = [
+            scene
+            for scene in candidates
+            if source_overlap.window_overlap_ratio(
+                history_spans, scene.episode_id, scene.start, scene.end
+            )
+            < _RAW_HISTORY_LIMIT
+        ]
+        # 与台词过滤同纪律：避重是排序/筛选增强，候选不够时可用性优先。
+        if len(fresh) >= 3:
+            candidates = fresh
+
+    source_mode: RawSourceMode = getattr(raw_options, "source_mode", "auto")
+    if source_mode == "single":
+        episode_scores: dict[str, float] = {}
+        for scene in candidates:
+            episode_scores[scene.episode_id] = max(
+                episode_scores.get(scene.episode_id, 0.0), scene.score
+            )
+        if episode_scores:
+            episode_id = max(episode_scores, key=episode_scores.get)
+            single_episode = [
+                scene for scene in candidates if scene.episode_id == episode_id
+            ]
+            if len(single_episode) >= 3:
+                candidates = single_episode
+
     ordered = sorted(candidates, key=episode_order)
     # 邻接合并：相邻高分场景合成连续块播放，减少时间轴反复横跳
     ordered = _merge_adjacent(ordered)
+    target_duration = getattr(raw_options, "target_duration_s", None)
+    ordered = _select_duration_budget(ordered, target_duration, source_mode)
     timeline = _fit_duration(ordered, strategy)
     timeline = _snap_windows_to_dialogue(timeline, material)
     timeline = extend_openings_over_connectives(timeline, material)
@@ -329,6 +371,60 @@ def build_intro(
         ],
         strategy=strategy,
     )
+
+
+def _select_duration_budget(
+    windows: list[EpisodeScene],
+    target_duration_s: int | float | None,
+    source_mode: RawSourceMode = "auto",
+) -> list[EpisodeScene]:
+    """按软时长目标从合并后的完整窗口里选段，输出仍按源片时间序。
+
+    这里不能做秒级截断：入参窗口已经过邻接合并，后续还要做句界/因果扩窗。目标只
+    决定“选哪些完整窗口”，单个长窗宁可略超也不拦腰剪断。
+    """
+    if not windows or not target_duration_s or target_duration_s <= 0:
+        return windows
+    target = float(target_duration_s)
+    total = sum(scene.end - scene.start for scene in windows)
+    if total <= target * _RAW_DURATION_OVERSHOOT:
+        return windows
+
+    remaining = list(windows)
+    selected: list[EpisodeScene] = []
+    selected_duration = 0.0
+    episode_counts: dict[str, int] = {}
+
+    while remaining:
+        if selected and selected_duration >= target:
+            break
+
+        best_index = 0
+        best_rank: tuple[float, float] | None = None
+        near_soft_limit = selected_duration >= target * _RAW_DURATION_UNDERSHOOT
+        for index, scene in enumerate(remaining):
+            duration = scene.end - scene.start
+            score = float(scene.score)
+            if source_mode == "cross":
+                score -= episode_counts.get(scene.episode_id, 0) * _RAW_CROSS_EPISODE_PENALTY
+            # 已接近目标下限时，会明显冲爆软上限的长窗排到短窗之后；但候选全是
+            # 长窗时仍会选一条，避免为了凑时长返回空时间轴。
+            if (
+                near_soft_limit
+                and selected_duration + duration > target * _RAW_DURATION_OVERSHOOT
+            ):
+                score -= 1000.0
+            candidate_rank = (score, duration)
+            if best_rank is None or candidate_rank > best_rank:
+                best_rank = candidate_rank
+                best_index = index
+
+        scene = remaining.pop(best_index)
+        selected.append(scene)
+        selected_duration += scene.end - scene.start
+        episode_counts[scene.episode_id] = episode_counts.get(scene.episode_id, 0) + 1
+
+    return sorted(selected, key=episode_order)
 
 
 def _fit_duration(

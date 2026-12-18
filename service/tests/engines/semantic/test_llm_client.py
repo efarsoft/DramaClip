@@ -462,3 +462,148 @@ def test_failed_json_still_records_usage_and_keeps_raw_head(
     assert captured[0]["estimated"] is False
     assert caught.value.finish_reason == "length"
     assert "angles" in caught.value.raw_head
+
+
+# ── 思考/非思考兼容：网关拒绝可选参数时按名剥离重试 ──────────────────────
+
+
+def _reject_once_then_ok(
+    monkeypatch: pytest.MonkeyPatch, message: str, status: int = 400
+) -> tuple[Any, list[dict[str, Any]], dict[str, int]]:
+    """第一次 _post 抛带状态码的 LlmUnavailable，第二次返回合法 JSON；记录每次 payload。"""
+    client = llm_client.client_for(_CONFIGURED)
+    seen: list[dict[str, Any]] = []
+    calls = {"n": 0}
+
+    def fake_post(payload: dict[str, Any]) -> str:
+        calls["n"] += 1
+        seen.append(dict(payload))
+        if calls["n"] == 1:
+            err = llm_client.LlmUnavailable(f"LLM 请求失败: {status} {message}")
+            err.status_code = status  # type: ignore[attr-defined]
+            raise err
+        return '{"ok": true}'
+
+    monkeypatch.setattr(client, "_post", fake_post)
+    monkeypatch.setattr(llm_client.llm_trace, "record_usage", lambda usage: None)
+    return client, seen, calls
+
+
+def test_chat_json_drops_unsupported_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """非思考/严格网关不认识 reasoning_effort：剥掉后重试成功，核心字段不动。"""
+    client, seen, calls = _reject_once_then_ok(
+        monkeypatch, "400 Bad Request: unknown parameter 'reasoning_effort'"
+    )
+    result = client.chat_json("s", "u")
+    assert result == {"ok": True}
+    assert calls["n"] == 2
+    assert "reasoning_effort" in seen[0]
+    assert "reasoning_effort" not in seen[1]
+    assert seen[1]["model"] == "m"
+    assert seen[1]["messages"]
+
+
+def test_thinking_disabled_param_is_dropped_when_unsupported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """显式关思考发的 thinking 字段被拒时同样剥离，而不是整条文案失败。"""
+    client, seen, _calls = _reject_once_then_ok(
+        monkeypatch, "unsupported parameter: thinking"
+    )
+    client.chat_json("s", "u", thinking_disabled=True)
+    assert "thinking" in seen[0]
+    assert "thinking" not in seen[1]
+
+
+def test_unsupported_temperature_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """固定温度的推理模型拒绝 temperature：该采样字段剥离后用网关默认重试。"""
+    client, seen, _calls = _reject_once_then_ok(
+        monkeypatch, "temperature is not supported by this model"
+    )
+    client.chat_json("s", "u")
+    assert "temperature" in seen[0]
+    assert "temperature" not in seen[1]
+
+
+def test_unrelated_400_is_not_retried_by_param_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """模型名/请求体其它错误不含可删字段：不重试，原样抛出。"""
+    client, _seen, calls = _reject_once_then_ok(monkeypatch, "model not found")
+    with pytest.raises(llm_client.LlmUnavailable, match="model not found"):
+        client.chat_json("s", "u")
+    assert calls["n"] == 1
+
+
+def test_401_is_not_param_fallback_even_if_it_names_a_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """参数自愈只对 400/422 开放；401 走鉴权/governor 自己的路径，不剥参数掩盖问题。"""
+    client, _seen, calls = _reject_once_then_ok(
+        monkeypatch, "unrecognized arguments: reasoning_effort", status=401
+    )
+    with pytest.raises(llm_client.LlmUnavailable):
+        client.chat_json("s", "u")
+    assert calls["n"] == 1
+
+
+def test_context_overflow_is_not_swallowed_by_param_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """上下文超限是 LlmContextOverflow 子类：必须原样上抛给压缩重试，不能当参数问题。"""
+    client = llm_client.client_for(_CONFIGURED)
+
+    def fake_post(_payload: dict[str, Any]) -> str:
+        err = llm_client.LlmContextOverflow("LLM 上下文超限")
+        err.status_code = 400  # type: ignore[attr-defined]
+        raise err
+
+    monkeypatch.setattr(client, "_post", fake_post)
+    with pytest.raises(llm_client.LlmContextOverflow):
+        client.chat_json("s", "u")
+
+
+def test_thinking_param_family_is_dropped_together() -> None:
+    """错误点名任一思考方言时，请求里同组的思考字段一次剥净，减少往返。"""
+    payload = {
+        "model": "m",
+        "reasoning_effort": "low",
+        "thinking": {"type": "disabled"},
+    }
+    dropped = llm_client._rejected_optional_params(
+        "unknown parameter: enable_thinking", payload
+    )
+    assert "reasoning_effort" in dropped
+    assert "thinking" in dropped
+
+
+def test_value_error_without_unsupported_wording_is_not_dropped() -> None:
+    """温度值超范围这类错误没有「不支持该字段」措辞：不剥离，避免掩盖配置问题。"""
+    assert (
+        llm_client._rejected_optional_params(
+            "temperature must be between 0 and 2", {"temperature": 9}
+        )
+        == []
+    )
+
+
+def test_non_stream_null_content_becomes_empty_not_literal_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """思考型网关非流式返回 content=null 时给空串，不能把字符串 'None' 当正文解析。"""
+    client = llm_client.client_for(_CONFIGURED)
+
+    def _unavailable(_headers: dict[str, str], _payload: dict[str, Any]) -> str:
+        raise llm_client._StreamUnavailable()
+
+    monkeypatch.setattr(client, "_stream_chat", _unavailable)
+    monkeypatch.setattr(
+        client,
+        "_urlopen_with_429_backoff",
+        lambda _headers, _body: {
+            "choices": [{"message": {"content": None}, "finish_reason": "stop"}]
+        },
+    )
+    assert client._post({}) == ""  # noqa: SLF001 - 同包测试边界

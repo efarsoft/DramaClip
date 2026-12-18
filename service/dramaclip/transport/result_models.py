@@ -370,6 +370,12 @@ class SetCtaResult(_WireModel):
     cta_id: str | None
 
 
+class PendingReviewResult(_WireModel):
+    """narration.pending_review：各剧最新批次里未进成片记录的方案条数。"""
+
+    count: int
+
+
 class LlmTraceItemWire(_WireModel):
     name: str
     size: int
@@ -465,22 +471,25 @@ class ModeCardMeta(_WireModel):
     hidden: bool
     order: int
     overridden: bool
-    variant_of: str | None
+    params: dict[str, str]
+    template_of: str | None
 
 
-class ModeVariantView(_WireModel):
-    """一条变体的编辑视图：现值 + 该基础模式每张白名单卡的出厂文本。"""
+class ModeTemplateView(_WireModel):
+    """一条出片模板的编辑视图：现值 + 该基础模式每张白名单卡的出厂文本。"""
 
     mode: str
     base: str
     label: str
     desc: str
     briefs: dict[str, str]
+    params: dict[str, str]
+    promo_tasks: list[str]
     brief_defaults: dict[str, str]
     archived: bool
 
 
-class VariantBaseInfo(_WireModel):
+class TemplateBaseInfo(_WireModel):
     """能带变体的基础模式，及其变体可覆盖的 brief 卡（键、出厂文本、卡名）。"""
 
     mode: str
@@ -491,15 +500,29 @@ class VariantBaseInfo(_WireModel):
 
 class ModesMetaListResult(_WireModel):
     modes: list[ModeCardMeta]
-    variants: list[ModeVariantView]
-    variant_bases: list[VariantBaseInfo]
+    templates: list[ModeTemplateView]
+    template_bases: list[TemplateBaseInfo]
 
 
-class VariantCreatedResult(_WireModel):
+class TemplateCreatedResult(_WireModel):
     """建变体的回执：带服务端发的新卡 id，向导据此打开编辑态。"""
 
     ok: bool
     mode: str
+
+
+class TemplateAppliedResult(_WireModel):
+    """套用出片模板的回执：列出写进全局的键（Path①，据此弹改动预览/审计）。"""
+
+    ok: bool
+    applied: list[str]
+
+
+class TemplateResetResult(_WireModel):
+    """恢复出厂全局的回执：列出被回填或删除的键。"""
+
+    ok: bool
+    restored: list[str]
 
 
 class SettingsUpdateResult(_WireModel):
@@ -552,6 +575,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "export.get": ExportJob,
     "export.list_works": ExportWorksResult,
     "narration.list_plans": NarrationPlanListResult,
+    "narration.pending_review": PendingReviewResult,
     "narration.get_plan": PlanDetailResult,
     "narration.plan_variants": PlanVariantsResult,
     "narration.recommend_modes": RecommendModesResult,
@@ -572,7 +596,9 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "modes.meta.list": ModesMetaListResult,
     "modes.meta.update": OkResult,
     "modes.meta.reset": OkResult,
-    "modes.variant.create": VariantCreatedResult,
-    "modes.variant.update": OkResult,
-    "modes.variant.archive": OkResult,
+    "modes.template.create": TemplateCreatedResult,
+    "modes.template.update": OkResult,
+    "modes.template.archive": OkResult,
+    "modes.template.apply": TemplateAppliedResult,
+    "modes.template.reset_global": TemplateResetResult,
 }

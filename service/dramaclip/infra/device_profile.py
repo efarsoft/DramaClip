@@ -76,4 +76,4 @@ def _summary(
     label = f"{gpu_name} {gpu_vram_gb}GB" if gpu_vram_gb else gpu_name
     if not is_nvidia:
         return f"{label} · 非 NVIDIA 显卡，本地视觉走 {backend} 档"
-    return f"{label} · 本地视觉可用（llama.cpp {backend}）"
+    return f"{label} · 本地视觉可用（{backend} 加速）"

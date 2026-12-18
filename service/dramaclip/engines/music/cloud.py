@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from dramaclip.engines.music.generator import GenerateRequest
+from dramaclip.infra.openai_http import auth_headers, json_body, mask_key, read_error_body
 
 _DEFAULT_ENDPOINT = "https://dashscope.aliyuncs.com/api/v1/services/audio/music/generation"
 _ENDPOINT_SUFFIX = "/services/audio/music/generation"
@@ -67,12 +68,6 @@ class FunMusicEngine:
     def name(self) -> str:
         return "funmusic"
 
-    def _safe_detail(self, detail: str) -> str:
-        """服务商错误体可能回显 Authorization，离开引擎前替换本密钥。"""
-        if not detail:
-            return ""
-        return detail.replace(self._api_key, "[REDACTED]") if self._api_key else detail
-
     def is_available(self) -> tuple[bool, str]:
         if self._api_key == "":
             return False, "云端配乐需要 API Key：请启用一条含密钥的云端配置"
@@ -97,21 +92,16 @@ class FunMusicEngine:
         endpoint = resolve_endpoint(self._base_url)
         req = urllib.request.Request(
             endpoint,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-            },
+            data=json_body(payload),
+            headers=auth_headers(self._api_key),
             method="POST",
         )
         try:
             with urllib.request.urlopen(req, timeout=300) as response:  # noqa: S310 - 配置端点
                 body = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(
-                f"云端配乐请求失败（HTTP {exc.code}）：{self._safe_detail(detail)}"
-            ) from exc
+            detail = mask_key(read_error_body(exc, limit=300), self._api_key)
+            raise RuntimeError(f"云端配乐请求失败（HTTP {exc.code}）：{detail}") from exc
         except urllib.error.URLError as exc:
             raise RuntimeError(f"云端配乐连接失败：{exc.reason}") from exc
         except json.JSONDecodeError as exc:
@@ -119,7 +109,8 @@ class FunMusicEngine:
 
         audio = self._audio_of(body)
         if audio is None:
-            raise RuntimeError(f"云端配乐没有返回音频：{self._safe_detail(str(body))[:300]}")
+            detail = mask_key(str(body), self._api_key)[:300]
+            raise RuntimeError(f"云端配乐没有返回音频：{detail}")
         dest = out_dir / f"funmusic-{uuid.uuid4().hex}.mp3"
         data = audio.get("data")
         if isinstance(data, str) and data.strip() != "":

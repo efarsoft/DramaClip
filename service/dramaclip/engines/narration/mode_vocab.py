@@ -77,7 +77,7 @@ _NARRATION_MODES = frozenset(SUPPORTED_MODES) - _NO_TTS_MODES
 _SCRIPT_DRIVEN_MODES = frozenset(spec.name for spec in _MODE_SPECS if spec.script_driven)
 
 # 逐槽填词的七个模式：产旁白槽位、且时间轴是 (mode, 取材集) 的纯函数。槽位 brief
-# 是它们身上唯一可被「变体」改写的东西（mode_variants.VARIANT_BASES 从这里派生）：
+# 是它们身上唯一可被「变体」改写的东西（mode_templates.VARIANT_BASES 从这里派生）：
 # 纯原片剪辑没有旁白可写，剧情解说的文案由编剧提示词现写——克隆那两个只会得到
 # 一张换了名字、出片与原卡无别的卡。
 SLOT_FILLED_MODES = _NARRATION_MODES - _SCRIPT_DRIVEN_MODES

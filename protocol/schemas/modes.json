@@ -4,45 +4,105 @@
   "title": "modes 命名空间（0.2.9 A/C 批：模式卡元数据可配置 + 变体）",
   "namespace": "modes",
   "x-models": {
-    "ModeVariantView": {
+    "ModeTemplateView": {
       "type": "object",
-      "required": ["mode", "base", "label", "desc", "briefs", "brief_defaults", "archived"],
+      "required": [
+        "mode",
+        "base",
+        "label",
+        "desc",
+        "briefs",
+        "params",
+        "brief_defaults",
+        "promo_tasks",
+        "archived"
+      ],
       "properties": {
-        "mode": { "type": "string", "description": "变体 id（服务端发号，v_ + 8 位十六进制）" },
-        "base": { "type": "string", "description": "基础模式（引擎身份）：变体复用它的编排器" },
-        "label": { "type": "string" },
-        "desc": { "type": "string" },
+        "mode": {
+          "type": "string",
+          "description": "模板 id（服务端发号，v_ + 8 位十六进制）"
+        },
+        "base": {
+          "type": "string",
+          "description": "基础模式（引擎身份）：模板复用它的编排器"
+        },
+        "label": {
+          "type": "string"
+        },
+        "desc": {
+          "type": "string"
+        },
         "briefs": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "槽位文案覆盖：键=提示词登记表的 brief.* 卡，值=用户改后的全文"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "出片参数覆盖：键=可打包的真实设置键白名单（不含密钥/路径），值=字符串配置值"
         },
         "brief_defaults": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "该基础模式每张可覆盖卡与各自的出厂文本（向导里「没改过」显示的就是它）"
         },
-        "archived": { "type": "boolean", "description": "已归档：不可选，历史方案照常按名渲染" }
+        "archived": {
+          "type": "boolean",
+          "description": "已归档：不可选，历史方案照常按名渲染"
+        },
+        "promo_tasks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "pull_new",
+              "follow_next",
+              "retain"
+            ]
+          },
+          "description": "交付形态默认（套用/选中本预设时推荐）；空=不预设"
+        }
       }
     },
-    "VariantBaseInfo": {
+    "TemplateBaseInfo": {
       "type": "object",
-      "required": ["mode", "brief_keys", "brief_defaults", "brief_titles"],
+      "required": [
+        "mode",
+        "brief_keys",
+        "brief_defaults",
+        "brief_titles"
+      ],
       "properties": {
-        "mode": { "type": "string", "description": "能带变体的基础模式" },
+        "mode": {
+          "type": "string",
+          "description": "能带变体的基础模式"
+        },
         "brief_keys": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "它的变体可覆盖的 brief 卡键（= 这个模式真的会读的那几张）"
         },
         "brief_defaults": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "每张可覆盖卡的出厂文本"
         },
         "brief_titles": {
           "type": "object",
-          "additionalProperties": { "type": "string" },
+          "additionalProperties": {
+            "type": "string"
+          },
           "description": "每张可覆盖卡的卡名（与提示词两栏里同一张卡同名）"
         }
       }
@@ -51,14 +111,18 @@
   "x-methods": [
     {
       "name": "modes.meta.list",
-      "summary": "模式卡合并视图（内置九张 + 变体卡）+ 变体编辑视图 + 可带变体的基础模式清单。默认值在代码，settings 的 modes.meta_json / modes.variants_json 只存改过的东西；needs/task_scoped 由模式能力位派生，不开放配置",
+      "summary": "模式卡合并视图（内置九张 + 变体卡）+ 变体编辑视图 + 可带变体的基础模式清单。默认值在代码，settings 的 modes.meta_json / modes.templates_json 只存改过的东西；needs/task_scoped 由模式能力位派生，不开放配置",
       "params": {
         "type": "object",
         "properties": {}
       },
       "result": {
         "type": "object",
-        "required": ["modes", "variants", "variant_bases"],
+        "required": [
+          "modes",
+          "templates",
+          "template_bases"
+        ],
         "properties": {
           "modes": {
             "type": "array",
@@ -73,18 +137,29 @@
                 "hidden",
                 "order",
                 "overridden",
-                "variant_of"
+                "params",
+                "template_of"
               ],
               "properties": {
-                "mode": { "type": "string" },
-                "label": { "type": "string" },
+                "mode": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
                 "desc": {
                   "type": "string",
                   "description": "卡片副标题（它替用户解决什么）；可为空串=该卡不放副标题"
                 },
                 "needs": {
                   "type": "array",
-                  "items": { "type": "string", "enum": ["copy", "voice"] },
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "copy",
+                      "voice"
+                    ]
+                  },
                   "description": "该模式自动生成的内容；纯剪辑类两者皆无"
                 },
                 "task_scoped": {
@@ -103,20 +178,34 @@
                   "type": "boolean",
                   "description": "该卡是否有用户覆盖（「已改」徽章依据）；变体卡恒为 true"
                 },
-                "variant_of": {
-                  "type": ["string", "null"],
-                  "description": "变体卡的基础模式；内置卡为 null"
+                "params": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "该预设绑定的出片参数（内置与自定义对称）；空表=跟随全局默认"
+                },
+                "template_of": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "自定义预设的基础模式；内置卡为 null"
                 }
               }
             }
           },
-          "variants": {
+          "templates": {
             "type": "array",
-            "items": { "$ref": "#/x-models/ModeVariantView" }
+            "items": {
+              "$ref": "#/x-models/ModeTemplateView"
+            }
           },
-          "variant_bases": {
+          "template_bases": {
             "type": "array",
-            "items": { "$ref": "#/x-models/VariantBaseInfo" }
+            "items": {
+              "$ref": "#/x-models/TemplateBaseInfo"
+            }
           }
         }
       }
@@ -126,9 +215,13 @@
       "summary": "写单卡覆盖（缺省字段不动现覆盖；与默认同值的字段削平不落库）。只认内置九卡。模式名空/超长/与别的卡重名报 -33002，未知模式（含变体 id）报 -33001",
       "params": {
         "type": "object",
-        "required": ["mode"],
+        "required": [
+          "mode"
+        ],
         "properties": {
-          "mode": { "type": "string" },
+          "mode": {
+            "type": "string"
+          },
           "label": {
             "type": "string",
             "minLength": 1,
@@ -140,15 +233,31 @@
             "maxLength": 60,
             "description": "副标题；空串=不放副标题"
           },
-          "hidden": { "type": "boolean" },
-          "order": { "type": "integer", "minimum": 0 }
+          "hidden": {
+            "type": "boolean"
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "内置预设绑定的出片参数；须命中服务端可打包白名单且引用值真实存在"
+          }
         }
       },
       "result": {
         "type": "object",
-        "required": ["ok"],
+        "required": [
+          "ok"
+        ],
         "properties": {
-          "ok": { "type": "boolean" }
+          "ok": {
+            "type": "boolean"
+          }
         }
       }
     },
@@ -157,87 +266,244 @@
       "summary": "删除单卡覆盖回代码默认（未覆盖时幂等 ok）",
       "params": {
         "type": "object",
-        "required": ["mode"],
+        "required": [
+          "mode"
+        ],
         "properties": {
-          "mode": { "type": "string" }
-        }
-      },
-      "result": {
-        "type": "object",
-        "required": ["ok"],
-        "properties": {
-          "ok": { "type": "boolean" }
-        }
-      }
-    },
-    {
-      "name": "modes.variant.create",
-      "summary": "造一张变体卡：基础模式 + 至少一条槽位文案覆盖。基础模式不能带变体（纯原片剪辑/剧情解说）、覆盖键不在该模式白名单、一条覆盖都没有、与别的卡重名，均报 -33002",
-      "params": {
-        "type": "object",
-        "required": ["base", "label", "briefs"],
-        "properties": {
-          "base": { "type": "string", "description": "基础模式 id（内置九卡之一，且会逐槽填词）" },
-          "label": { "type": "string", "minLength": 1, "maxLength": 20 },
-          "desc": { "type": "string", "maxLength": 60 },
-          "briefs": {
-            "type": "object",
-            "minProperties": 1,
-            "additionalProperties": { "type": "string", "minLength": 1 },
-            "description": "键=该基础模式白名单内的 brief.* 卡"
+          "mode": {
+            "type": "string"
           }
         }
       },
       "result": {
         "type": "object",
-        "required": ["ok", "mode"],
+        "required": [
+          "ok"
+        ],
         "properties": {
-          "ok": { "type": "boolean" },
-          "mode": { "type": "string", "description": "服务端发的新卡 id" }
+          "ok": {
+            "type": "boolean"
+          }
         }
       }
     },
     {
-      "name": "modes.variant.update",
-      "summary": "改变体的名/副标题/槽位覆盖（缺省字段不动）。覆盖至少留一条；与别的卡重名报 -33002，未知变体（含内置 id）报 -33001",
+      "name": "modes.template.create",
+      "summary": "造一张出片模板：基础模式（内置九卡之一）+ 至少一项（槽位文案覆盖或出片参数）区别于基础模式。覆盖键不在该模式白名单、参数键不在可打包白名单、一项差异都没有、与别的卡重名，均报 -33002",
       "params": {
         "type": "object",
-        "required": ["mode"],
+        "required": [
+          "base",
+          "label"
+        ],
         "properties": {
-          "mode": { "type": "string" },
-          "label": { "type": "string", "minLength": 1, "maxLength": 20 },
-          "desc": { "type": "string", "maxLength": 60 },
+          "base": {
+            "type": "string",
+            "description": "基础模式 id（内置九卡之一）"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "desc": {
+            "type": "string",
+            "maxLength": 60
+          },
           "briefs": {
             "type": "object",
-            "minProperties": 1,
-            "additionalProperties": { "type": "string", "minLength": 1 }
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "键=该基础模式白名单内的 brief.* 卡（逐槽填词的七卡才有）"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "出片参数覆盖；键须在服务端可打包白名单内（排除密钥/端点/绝对路径）"
+          },
+          "promo_tasks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "pull_new",
+                "follow_next",
+                "retain"
+              ]
+            },
+            "description": "交付形态默认；值须属 pull_new/follow_next/retain"
           }
         }
       },
       "result": {
         "type": "object",
-        "required": ["ok"],
+        "required": [
+          "ok",
+          "mode"
+        ],
         "properties": {
-          "ok": { "type": "boolean" }
+          "ok": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string",
+            "description": "服务端发的新卡 id"
+          }
         }
       }
     },
     {
-      "name": "modes.variant.archive",
+      "name": "modes.template.update",
+      "summary": "改出片模板的名/副标题/槽位覆盖/出片参数覆盖（缺省字段不动）。提示词与参数合计至少留一项区别于基础模式；与别的卡重名报 -33002，未知模板（含内置 id）报 -33001",
+      "params": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "desc": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "briefs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "promo_tasks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "pull_new",
+                "follow_next",
+                "retain"
+              ]
+            },
+            "description": "交付形态默认；值须属 pull_new/follow_next/retain"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "modes.template.archive",
       "summary": "归档/恢复一条变体（软下架）：归档后不可选、不出现在受理清单，条目与历史方案都不删。在用变体满额时恢复报 -33002，未知变体报 -33001",
       "params": {
         "type": "object",
-        "required": ["mode"],
+        "required": [
+          "mode"
+        ],
         "properties": {
-          "mode": { "type": "string" },
-          "archived": { "type": "boolean", "description": "缺省 true=归档；false=恢复" }
+          "mode": {
+            "type": "string"
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "缺省 true=归档；false=恢复"
+          }
         }
       },
       "result": {
         "type": "object",
-        "required": ["ok"],
+        "required": [
+          "ok"
+        ],
         "properties": {
-          "ok": { "type": "boolean" }
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "modes.template.apply",
+      "summary": "套用一张出片模板：把它带的出片参数写进全局 settings（Path①）。首次改某键前先取工厂基线（存 modes.global_baseline_json），供 reset_global 回出厂。无出片参数的模板报 -33002，未知模板报 -33001",
+      "params": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok",
+          "applied"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "applied": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "实际写进全局的配置键（供改动预览/审计）"
+          }
+        }
+      }
+    },
+    {
+      "name": "modes.template.reset_global",
+      "summary": "把套用模板改过的全局配置恢复出厂：有基线值的回填、原本没有的删除，并清空基线（幂等，无基线时 restored 为空）",
+      "params": {
+        "type": "object",
+        "properties": {}
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok",
+          "restored"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "restored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "被回填或删除的全局配置键"
+          }
         }
       }
     }

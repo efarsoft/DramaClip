@@ -13,6 +13,12 @@ from typing import Any
 
 from dramaclip.engines import llm_trace
 from dramaclip.engines.semantic import llm_budget
+from dramaclip.infra.openai_http import (
+    auth_headers,
+    chat_endpoint,
+    json_body,
+    read_error_body,
+)
 from dramaclip.infra.redaction import redact_secrets, redact_sensitive
 
 _REQUEST_TIMEOUT_S = 60
@@ -112,17 +118,6 @@ _PERDAY_QUOTA_MARKERS = (
 )
 
 
-def _encode_payload(payload: dict[str, Any]) -> bytes:
-    """请求体按 UTF-8 原样编码中文，不做 ``\\uXXXX`` 转义。
-
-    默认 ``ensure_ascii=True`` 会把每个汉字写成 6 字节转义序列：同一份选题
-    请求转义后 94539B、不转义 52830B，多出来的 4 成全是转义符。实测带转义的
-    体积对上 DeepSeek 网关反复 550 / 401（Authentication Fails governor），
-    同一 prompt 去转义后一次 200（2026-12-08）。
-    """
-    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
-
-
 def estimate_usage(prompt: str, completion: str) -> dict[str, Any]:
     """无用量帧时的字符估算（中文约 2 字符/token，粗到只够看量级）。
 
@@ -162,17 +157,9 @@ def is_perday_quota(message: str) -> bool:
     return any(marker in lowered for marker in _PERDAY_QUOTA_MARKERS)
 
 
-def _http_body(exc: urllib.error.HTTPError) -> str:
-    """HTTP 错误体只读得到一次：缓存到异常对象上，判限流与拼报错共用同一份。"""
-    cached = getattr(exc, "_dramaclip_body", None)
-    if cached is not None:
-        return str(cached)
-    try:
-        body = exc.read().decode("utf-8", "replace")[:600]
-    except OSError:
-        body = str(exc)
-    exc._dramaclip_body = body  # type: ignore[attr-defined]
-    return body
+def _error_detail(exc: urllib.error.HTTPError) -> str:
+    """错误体读数封顶：用户可见文案吃 600 字，分类判定同样够用。"""
+    return read_error_body(exc, limit=600)
 
 
 def _is_governor(detail: str) -> bool:
@@ -196,12 +183,74 @@ def _retryable_http(code: int, detail: str) -> bool:
 
 def _classify_http_error(exc: urllib.error.HTTPError) -> LlmUnavailable:
     """非 429 HTTP 错误分类：上下文超限、审核拒绝与普通请求失败分开。"""
-    detail = redact_sensitive(_http_body(exc))
+    detail = redact_sensitive(_error_detail(exc))
     if is_context_overflow(detail):
-        return LlmContextOverflow(f"LLM 上下文超限: {detail}")
-    if is_content_blocked(detail):
-        return LlmContentBlocked(f"LLM 内容审核拒绝: {detail}")
-    return LlmUnavailable(f"LLM 请求失败: {exc.code} {detail}")
+        classified: LlmUnavailable = LlmContextOverflow(f"LLM 上下文超限: {detail}")
+    elif is_content_blocked(detail):
+        classified = LlmContentBlocked(f"LLM 内容审核拒绝: {detail}")
+    else:
+        classified = LlmUnavailable(f"LLM 请求失败: {exc.code} {detail}")
+    # 状态码留给「可选参数被拒后剥离重试」判定：只对 400/422 的请求体错误自愈，
+    # 401/429/5xx 各有自己的退避或上抛路径，不许被参数剥离逻辑吞掉。
+    classified.status_code = exc.code
+    return classified
+
+
+#: 思考控制字段是各家私有方言：网关否了其中一个，同组其它命名大概率也不认，
+#: 一次剥净，避免「删一个 → 再 400 删一个」的多轮往返。
+_THINKING_PARAM_KEYS = ("reasoning_effort", "thinking", "enable_thinking")
+#: 采样字段同样是「可选支持」：个别推理模型固定温度、不接受调用方传值。
+_OPTIONAL_SAMPLING_KEYS = (
+    "temperature",
+    "top_p",
+    "presence_penalty",
+    "frequency_penalty",
+)
+#: 「字段不被接受」的错误措辞。值超范围（如 temperature=9）不在此列——那类错误
+#: 不要求字段名命中之外的未知参数措辞，保守起见不做剥离，避免掩盖真正的配置问题。
+_UNSUPPORTED_PARAM_MARKERS = (
+    "unsupported",
+    "unrecognized",
+    "unknown parameter",
+    "unknown argument",
+    "unknown field",
+    "unexpected field",
+    "unexpected argument",
+    "unexpected keyword",
+    "extra fields",
+    "extra_forbidden",
+    "additional propert",
+    "not supported",
+    "not permitted",
+    "not allowed",
+    "不支持",
+    "无法识别",
+    "未知参数",
+    "未知字段",
+    "多余的参数",
+    "不允许的参数",
+)
+
+
+def _rejected_optional_params(message: str, payload: dict[str, Any]) -> list[str]:
+    """从 400/422 错误体判断哪些**自动注入的可选参数**该剥离重试。
+
+    双条件：错误体既要带「不支持/未知/多余」措辞，又要点名某个当前请求里确实
+    存在的可删字段。只说「请求非法」而不点名时不猜，避免把模型名、鉴权、上下文
+    等其它 400 误当成参数兼容问题。核心字段（model/messages/max_tokens）永不在
+    剥离名单里。
+    """
+    text = message.lower()
+    if not any(marker in text for marker in _UNSUPPORTED_PARAM_MARKERS):
+        return []
+    present = set(payload)
+    dropped: list[str] = []
+    if any(key in text for key in _THINKING_PARAM_KEYS):
+        dropped.extend(key for key in _THINKING_PARAM_KEYS if key in present)
+    for key in _OPTIONAL_SAMPLING_KEYS:
+        if key in text and key in present and key not in dropped:
+            dropped.append(key)
+    return dropped
 
 
 @dataclass(frozen=True)
@@ -291,6 +340,8 @@ class LlmClient:
         # 退避表按实例存：长任务照旧两三轮自愈，交互式调用当场认输。
         self._net_backoff = _NET_RETRY_BACKOFF if retry else ()
         self._rate_backoff = tuple(_429_BACKOFF) if retry else ()
+        # 端点形态在构造期定一次：裸域名补 /v1 的容忍口径见 infra.chat_endpoint
+        self._chat_url = chat_endpoint(config.base_url)
 
     @property
     def model(self) -> str:
@@ -340,13 +391,36 @@ class LlmClient:
         self._last_usage = None
         self._last_finish_reason = None
         llm_trace.stamp_prompt(system)
-        content = self._post(payload)
+        content = self._post_with_param_fallback(payload)
         # 先记用量再解析：JSON 解析失败也已消耗供应商 token，账必须留下。
         llm_trace.record_usage(
             _normalize_usage(self._last_usage)
             or estimate_usage(system + "\n" + user, content)
         )
         return parse_json_blob(content, finish_reason=self._last_finish_reason)
+
+    def _post_with_param_fallback(self, payload: dict[str, Any]) -> str:
+        """网关拒绝我们自动注入的可选参数时，按名剥离后重试（思考/非思考通吃）。
+
+        思考控制是各家私有方言（``reasoning_effort`` / ``thinking`` /
+        ``enable_thinking``），严格的 OpenAI 兼容端点（Ollama、LM Studio、部分
+        代理）会对未知字段直接 400。这些字段不是产物本身：被拒就删掉、用网关
+        默认值重试，而不是让整条文案任务失败。每轮至少删掉一个字段，不会死循环。
+        上下文超限、内容审核、额度耗尽等错误各有分类，不在此吞。
+        """
+        while True:
+            try:
+                return self._post(payload)
+            except (LlmContextOverflow, LlmContentBlocked, LlmQuotaExceeded):
+                raise
+            except LlmUnavailable as exc:
+                status = getattr(exc, "status_code", None)
+                dropped = _rejected_optional_params(str(exc), payload)
+                if status not in (400, 422) or not dropped:
+                    raise
+                for key in dropped:
+                    payload.pop(key, None)
+                logger.info("LLM 网关不接受可选参数 %s，已剥离后重试", dropped)
 
     def ping(self) -> float:
         start = time.monotonic()
@@ -358,9 +432,7 @@ class LlmClient:
         return time.monotonic() - start
 
     def _post(self, payload: dict) -> str:  # type: ignore[type-arg]
-        headers: dict[str, str] = {"Content-Type": "application/json"}
-        if self._config.api_key:
-            headers["Authorization"] = f"Bearer {self._config.api_key}"
+        headers = auth_headers(self._config.api_key)
         # 流式优先（第一梯队②）：SSE 边生成边读——socket 超时语义从「整包最长
         # 等待」变成「两行之间最长等待」，长思考/长文案的静默连接不再被网关
         # 从中间掐断（urlopen timeout 在两次 read 间自动重置）。空产物自动
@@ -368,7 +440,7 @@ class LlmClient:
         try:
             return self._stream_chat(headers, payload)
         except _StreamUnavailable:
-            body_bytes = _encode_payload(payload)
+            body_bytes = json_body(payload)
             body = self._urlopen_with_429_backoff(headers, body_bytes)
             usage = body.get("usage")
             self._last_usage = usage if isinstance(usage, dict) else None
@@ -376,7 +448,11 @@ class LlmClient:
                 choice = body["choices"][0]
                 finish = choice.get("finish_reason")
                 self._last_finish_reason = str(finish) if finish else None
-                return str(choice["message"]["content"])
+                # 思考型网关把推理放在 message.reasoning_content/reasoning，正文仍在
+                # content——这里只取 content，思考过程天然不进成稿。content 为 null
+                # （纯推理帧/空回答）时返回空串，不能 str(None) 把 "None" 当正文。
+                content = choice["message"].get("content")
+                return content if isinstance(content, str) else ""
             except (KeyError, IndexError, TypeError, AttributeError) as exc:
                 raise LlmUnavailable(f"LLM 响应格式异常: {redact_sensitive(str(exc))}") from exc
 
@@ -388,9 +464,9 @@ class LlmClient:
         rate_failures = 0
         wait: float = 0.0
         while True:
-            body_bytes = _encode_payload({**payload, "stream": True})
+            body_bytes = json_body({**payload, "stream": True})
             req = urllib.request.Request(
-                f"{self._config.base_url}/chat/completions",
+                self._chat_url,
                 data=body_bytes,
                 headers={**headers, "Accept": "text/event-stream"},
                 method="POST",
@@ -400,7 +476,7 @@ class LlmClient:
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
                     return self._read_sse(resp)
             except urllib.error.HTTPError as exc:
-                detail = redact_sensitive(_http_body(exc))
+                detail = redact_sensitive(_error_detail(exc))
                 if not _retryable_http(exc.code, detail):
                     raise _classify_http_error(exc) from exc
                 # PerDay 配额类不重试（重试必然再败）：读体判「额度耗尽」标识
@@ -487,6 +563,8 @@ class LlmClient:
                 self._last_finish_reason = str(finish)
                 saw_finish = True
             try:
+                # 只聚合正文 content；思考流的 reasoning_content/reasoning 帧被忽略，
+                # 不会混进成稿。部分网关把 <think> 块写进 content，由解析前剥离兜底。
                 delta = choice["delta"].get("content")
             except (KeyError, TypeError, AttributeError):
                 continue  # 无 delta 的帧（角色帧/用量帧/keep-alive）跳过
@@ -517,7 +595,7 @@ class LlmClient:
         wait: float = 0.0
         while True:
             req = urllib.request.Request(
-                f"{self._config.base_url}/chat/completions",
+                self._chat_url,
                 data=data,
                 headers=headers,
                 method="POST",
@@ -529,7 +607,7 @@ class LlmClient:
                     raw = json.loads(resp.read().decode("utf-8"))
                     return dict(raw)
             except urllib.error.HTTPError as exc:
-                detail = redact_sensitive(_http_body(exc))
+                detail = redact_sensitive(_error_detail(exc))
                 if not _retryable_http(exc.code, detail):
                     raise _classify_http_error(exc) from exc
                 if is_perday_quota(detail):

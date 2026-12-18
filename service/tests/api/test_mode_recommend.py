@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from dramaclip.api import narration as narration_api
-from dramaclip.engines.narration import mode_meta, mode_recommend, mode_variants
+from dramaclip.engines.narration import mode_meta, mode_recommend, mode_templates
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -323,13 +323,13 @@ def test_active_variant_enters_the_menu_and_can_be_recommended(
 ) -> None:
     """变体与内置卡同权：LLM 菜单能看到它，也能直接返回变体 id。"""
     project_id = _project_with_analysis(memory_db, tmp_path)
-    table, variant = mode_variants.create(
+    table, variant = mode_templates.create(
         {},
         base="intro_narration",
         label="片头·悬念加强版",
         briefs={"brief.intro_hook": "第一句必须是悬念问句"},
     )
-    settings = {**_LLM_SETTINGS, mode_variants.SETTINGS_KEY: mode_variants.dump(table)}
+    settings = {**_LLM_SETTINGS, mode_templates.SETTINGS_KEY: mode_templates.dump(table)}
     fake_llm.reply = {
         "modes": [
             {"mode": variant.id, "reason": "钩子更狠"},
@@ -347,17 +347,17 @@ def test_archived_or_hidden_base_variant_never_enters_recommendation(
 ) -> None:
     """归档变体不可推荐；基础模式被隐藏时，它的变体也一并不可推荐。"""
     project_id = _project_with_analysis(memory_db, tmp_path)
-    table, variant = mode_variants.create(
+    table, variant = mode_templates.create(
         {},
         base="intro_narration",
         label="片头·悬念加强版",
         briefs={"brief.intro_hook": "第一句必须是悬念问句"},
     )
-    archived = mode_variants.set_archived(table, variant.id, True)
+    archived = mode_templates.set_archived(table, variant.id, True)
     cases = (
-        {mode_variants.SETTINGS_KEY: mode_variants.dump(archived)},
+        {mode_templates.SETTINGS_KEY: mode_templates.dump(archived)},
         {
-            mode_variants.SETTINGS_KEY: mode_variants.dump(table),
+            mode_templates.SETTINGS_KEY: mode_templates.dump(table),
             mode_meta.SETTINGS_KEY: json.dumps({"intro_narration": {"hidden": True}}),
         },
     )

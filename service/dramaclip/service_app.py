@@ -113,6 +113,8 @@ EXPLICIT_LIGHT_QUERIES = frozenset(
         "models.verify",
         "narration.get_plan",
         "narration.list_plans",
+        # 待审查方案计数：纯聚合读（count over plans 与 export_jobs），无副作用。
+        "narration.pending_review",
         "narration.list_styles",
         "narration.llm_traces",
         "narration.plan_trace",

@@ -61,13 +61,14 @@ from dramaclip.engines.exporter import (
     loudness,
     voice_chain,
 )
-from dramaclip.engines.narration import mode_variants
+from dramaclip.engines.narration import mode_templates
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic import llm_budget
 from dramaclip.engines.sfx import assets as sfx_assets
 from dramaclip.engines.subtitle.srt import SrtCue, format_srt
 from dramaclip.infra import compute, config
 from dramaclip.infra.ffmpeg import probe
+from dramaclip.infra.paths import outputs_root
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import bgm as bgm_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -93,7 +94,7 @@ def _engine_mode(card_id: str, context: AppContext) -> str:
     """卡片 id → 引擎身份。方案行/导出行存的是卡片 id（变体是 ``v_`` 号）：凡是查
     模式表（自检的旁白段期望）或往文件名里拼的场合都要先归到基础模式——变体 id
     查表会落进默认档，拼进文件名则是一串用户认不出的号。"""
-    return mode_variants.base_of(card_id, context.settings)
+    return mode_templates.base_of(card_id, context.settings)
 
 
 # 渲染遍 AIGC 守卫（retry/排队竞态同拒）：见 render_export 入口
@@ -295,7 +296,9 @@ def render_export(
     plan_data = run.plan_data
     cancel_event = run.cancel_event
 
-    output_root = context.data_dir / "outputs" / project_id
+    output_root = outputs_root(
+        context.data_dir, context.settings.get("export.output_dir")
+    ) / project_id
     output_root.mkdir(parents=True, exist_ok=True)
     project = projects_repo.get(context.conn, project_id)
     project_name = str(project["name"]) if project else project_id[:8]

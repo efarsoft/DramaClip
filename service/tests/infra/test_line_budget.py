@@ -44,9 +44,10 @@ _FILE_RATCHET: dict[str, int] = {
 }
 
 _FUNC_RATCHET: dict[str, int] = {
-    # _run_plan_variants：2026-09 起的欠账（api 时代 200），下沉 flows 后实测 195。
-    "dramaclip/flows/plan_runner.py::_run_plan_variants": 195,
-    "dramaclip/flows/plan_runner.py::_plan_one": 136,
+    # _run_plan_variants：2026-09 起的欠账（api 时代 200），下沉 flows 后实测 195；
+    # 选集链路（episode_ids/纯原片历史去重）批次恢复落地后升到 205，随降随收。
+    "dramaclip/flows/plan_runner.py::_run_plan_variants": 205,
+    "dramaclip/flows/plan_runner.py::_plan_one": 140,
     "dramaclip/flows/analysis_episode.py::_analyze_one": 204,
     "dramaclip/api/export_render.py::render_export": 297,
     # +6（2026-12-09 并行主题）：侧链路 apad=whole_dur 补齐到段长再进

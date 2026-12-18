@@ -35,6 +35,31 @@ def overlap(left: PlanData, right: PlanData) -> float:
     return shared / union
 
 
+def union_spans(left: Spans, right: Spans) -> Spans:
+    """合并两组按集区间，供跨多条历史方案累计避重窗口。"""
+    merged: Spans = {episode_id: list(spans) for episode_id, spans in left.items()}
+    for episode_id, spans in right.items():
+        merged[episode_id] = _merge(merged.get(episode_id, []) + list(spans))
+    return merged
+
+
+def window_overlap_ratio(
+    history: Spans, episode_id: str, start: float, end: float
+) -> float:
+    """单个候选窗与历史取材的交集占本窗时长比例。
+
+    不用整方案 Jaccard：选材阶段要逐窗降权/过滤，分母应是候选窗自身长度。
+    """
+    duration = end - start
+    if duration <= 0:
+        return 0.0
+    shared = _intersect(
+        {episode_id: [(start, end)]},
+        {episode_id: history.get(episode_id, [])},
+    )
+    return min(1.0, shared / duration)
+
+
 def _merge(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
     merged: list[tuple[float, float]] = []
     for start, end in sorted(spans):

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from dramaclip.infra.compute import ComputeReport
 
 AudioRole = Literal["original", "narration", "ducked"]
+RawSourceMode = Literal["auto", "cross", "single"]
 
 
 class TimelineSegment(BaseModel):
@@ -79,14 +80,28 @@ PAUSE_BREATH_S = 0.30
 PAUSE_BREATH_MIN_GAP_S = 1.0
 
 
+class RawClipOptions(BaseModel):
+    """纯原片模式的取材偏好。
+
+    时长是软目标而不是硬门禁：句界吸附、话语前因和问答完整性扩窗后可能略超，
+    不能为了卡秒把一句完整台词剪断。``source_mode`` 只表达跨集/单集偏好，候选
+    不足时编排器仍回退，避免用户选了策略却出不了片。
+    """
+
+    target_duration_s: int | None = None
+    source_mode: RawSourceMode = "auto"
+    avoid_history: bool = True
+
+
 class StrategySpec(BaseModel):
     """推广策略（原案第五章；W4 内置默认，平台预设 W7 接入）。
 
-    不设成片时长上下限：产品的裁决是「时长让位于质量」（2026-09-29 业主）——
-    段长=实测音频时长（时长服从故事），掐着秒数做片只会牺牲叙事完整度。
+    解说模式不设成片时长上下限：产品裁决是「时长让位于质量」（2026-09-29 业主）。
+    纯原片的目标秒数是用户显式传入的软取材预算，由 ``raw`` 单独承载。
     """
 
     platform: str = "douyin"
+    raw: RawClipOptions = Field(default_factory=RawClipOptions)
 
 
 class SceneCandidate(BaseModel):

@@ -187,7 +187,7 @@
       }
     },
     "PlanMode": {
-      "description": "规划请求里的模式 id：内置九张，或用户造的变体卡（0.2.9 C 批：v_ + 8 位十六进制，服务端发号）。变体在引擎里归到它的基础模式（modes.meta.list 的 variant_of）",
+      "description": "规划请求里的模式 id：内置九张，或用户造的变体卡（0.2.9 C 批：v_ + 8 位十六进制，服务端发号）。变体在引擎里归到它的基础模式（modes.meta.list 的 template_of）",
       "anyOf": [
         {
           "enum": [
@@ -320,6 +320,24 @@
           "batch_id": {
             "type": "string",
             "description": "本组方案的 batch_id（等于 job_id），供 narration.list_plans 按组取"
+          }
+        }
+      }
+    },
+    {
+      "name": "narration.pending_review",
+      "summary": "待审查方案总数：各剧最新一批方案中还没提交过渲染的条数（工作台 KPI）",
+      "params": {},
+      "result": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "各剧最新规划批次中未出现在 export_jobs 的方案条数"
           }
         }
       }

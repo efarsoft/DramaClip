@@ -535,7 +535,7 @@ export type BuiltinNarrationMode =
 
 /**
  * 规划请求与方案行里的模式 id：内置九张，或用户造的变体卡（`v_` + 8 位十六进制，
- * 服务端发号）。变体在引擎里归到它的基础模式（`ModeCardMeta.variant_of`）。
+ * 服务端发号）。变体在引擎里归到它的基础模式（`ModeCardMeta.template_of`）。
  * 与 `string` 的交叉保留字面量自动补全，同时放行变体 id。
  */
 export type NarrationMode = BuiltinNarrationMode | (string & Record<never, never>);
@@ -587,10 +587,24 @@ export interface PlanStorySpine {
   readonly evidence_props?: PlanEvidenceProp[];
 }
 
+export interface PlanRawClipOptions {
+  /** 软目标时长（秒）；null=不按预算筛窗。句界完整优先，实际可略超。 */
+  readonly target_duration_s?: number | null;
+  readonly source_mode?: 'auto' | 'cross' | 'single';
+  readonly avoid_history?: boolean;
+}
+
+export interface PlanStrategy {
+  readonly platform?: string;
+  readonly raw?: PlanRawClipOptions;
+}
+
 export interface PlanData {
   readonly mode: NarrationMode;
   readonly timeline: TimelineSegment[];
   readonly narration_texts: ReadonlyArray<{ id: string; text: string; voice?: string; audio_path?: string; duration?: number }>;
+  /** 生成策略与纯原片取材偏好；旧库行可能缺省。 */
+  readonly strategy?: PlanStrategy;
   /** 剧本清洗层丢掉的段数（未知集号/越界/重叠/空文案）；仅编剧链会写，其余模式为 0。 */
   readonly dropped_segments?: number;
   /** 叙事母题 id（story_arc 九卡之一）；空串/缺省 = 角度没带母题（旧库行），卡面跳过。 */
@@ -621,6 +635,11 @@ export interface PlanDefect {
   /** 可执行修法；空串=只有定位没有修法。 */
   readonly fix_hint?: string;
   readonly needs_human?: boolean;
+}
+
+/** narration.pending_review 返回体：各剧最新一批方案中未提交过渲染的条数（工作台 KPI）。 */
+export interface PendingReviewResult {
+  readonly count: number;
 }
 
 export interface NarrationPlan {
@@ -857,6 +876,8 @@ export interface ExportJob {
   readonly plan_id?: string;
   readonly narration_mode?: string;
   readonly output_path?: string;
+  /** 逐片钩帧封面（渲染完成时生成；历史片可能为空，由 export.ensure_covers 补拍）。 */
+  readonly cover_path?: string | null;
   readonly status: string;
   readonly progress: number;
   readonly duration_s?: number;
@@ -1395,6 +1416,10 @@ export interface DramaClipBridge {
   pickAudioFile(): Promise<string | null>;
   /** 保存文本内容到用户选定路径（原生保存框，默认文件名）；取消返回 null。 */
   saveTextFile(defaultName: string, content: string): Promise<string | null>;
+  /** 保存 JSON 备份到用户选定路径（.json 过滤器）；取消返回 null。 */
+  saveJsonFile(defaultName: string, content: string): Promise<string | null>;
+  /** 选择并读取一个 JSON 文件（设置备份导入）；取消返回 null，读取失败 reject。 */
+  pickJsonFile(): Promise<{ readonly path: string; readonly content: string } | null>;
   /** 在系统文件管理器中定位文件；路径不存在时 ok=false 带原因（按钮不装死）。 */
   revealInFolder(path: string): Promise<RevealResult>;
   /** 复制文件到指定目录（成品库批量「复制到…」）；同名不覆盖，逐个报成败。 */
@@ -1434,8 +1459,12 @@ export interface StorageInfo {
   readonly defaultDataDir: string;
   /** 是否用户自定义（app-config.json 配置生效中）。 */
   readonly customized: boolean;
-  /** 开发态数据目录由 DRAMACLIP_DATA_DIR 决定：迁移不可用，卡片只读展示。 */
+  /** 是否打包发行版（false=开发态；影响迁移成功后能否自动重启）。 */
+  readonly packaged: boolean;
+  /** 当前是否允许在界面迁移数据目录（被环境变量锁定等场景为 false）。 */
   readonly migrationAvailable: boolean;
+  /** 不可迁移时面向用户的原因；可迁移时缺省。 */
+  readonly unavailableReason?: string;
   /** 各子目录字节数（models/runtimes/outputs/bgm/covers/cache/logs…在则计）。 */
   readonly usage: readonly { readonly name: string; readonly bytes: number }[];
   /** 当前目录所在盘剩余字节（预检与引导共用）。 */
@@ -1495,6 +1524,7 @@ export const METHOD_NAMES = [
   'narration.plan_trace',
   'narration.get_plan',
   'narration.list_plans',
+  'narration.pending_review',
   'narration.list_styles',
   'export.submit',
   'export.retry',
@@ -1565,9 +1595,11 @@ export const METHOD_NAMES = [
   'modes.meta.list',
   'modes.meta.update',
   'modes.meta.reset',
-  'modes.variant.create',
-  'modes.variant.update',
-  'modes.variant.archive',
+  'modes.template.create',
+  'modes.template.update',
+  'modes.template.archive',
+  'modes.template.apply',
+  'modes.template.reset_global',
   'tools.extract_start',
   'tools.get_result',
   'tools.asr_start',
@@ -1626,30 +1658,36 @@ export interface ModeCardMeta {
   readonly hidden: boolean;
   /** 网格排序（默认=内置顺序）；变体卡与基础卡同序、紧跟其后。 */
   readonly order: number;
-  /** 该卡是否有用户覆盖（「已改」徽章依据）；变体卡恒为 true。 */
+  /** 该卡是否有用户覆盖（「已改」徽章依据）；自定义预设恒为 true。 */
   readonly overridden: boolean;
-  /** 变体卡的基础模式；内置卡为 null。 */
-  readonly variant_of: string | null;
+  /** 该预设绑定的出片参数（内置与自定义对称）；空表=跟随全局默认。 */
+  readonly params: Readonly<Record<string, string>>;
+  /** 自定义预设的基础模式；内置卡为 null。 */
+  readonly template_of: string | null;
 }
 
 export interface ModesMetaListResult {
   readonly modes: readonly ModeCardMeta[];
   /** 全部变体（含已归档）：向导的编辑数据源。 */
-  readonly variants: readonly ModeVariantView[];
+  readonly templates: readonly ModeTemplateView[];
   /** 能带变体的基础模式及其可覆盖的 brief 卡键。 */
-  readonly variant_bases: readonly VariantBaseInfo[];
+  readonly template_bases: readonly TemplateBaseInfo[];
 }
 
 /** 一条变体的编辑视图：现值 + 该基础模式每张可覆盖卡的出厂文本。 */
-export interface ModeVariantView {
-  /** 变体 id（服务端发号：`v_` + 8 位十六进制）。 */
+export interface ModeTemplateView {
+  /** 模板 id（服务端发号：`v_` + 8 位十六进制）。 */
   readonly mode: string;
-  /** 基础模式（引擎身份）：变体复用它的编排器。 */
+  /** 基础模式（引擎身份）：模板复用它的编排器。 */
   readonly base: string;
   readonly label: string;
   readonly desc: string;
   /** 槽位文案覆盖：键=提示词登记表的 `brief.*` 卡，值=用户改后的全文。 */
   readonly briefs: Readonly<Record<string, string>>;
+  /** 出片参数覆盖：键=可打包的真实设置键（白名单），值=字符串形式的配置值。 */
+  readonly params: Readonly<Record<string, string>>;
+  /** 交付形态默认（套用/选中本预设时推荐的形态）；空=不预设。 */
+  readonly promo_tasks: readonly PromoTask[];
   /** 该基础模式每张可覆盖卡与各自的出厂文本（「没改过」显示的就是它）。 */
   readonly brief_defaults: Readonly<Record<string, string>>;
   /** 已归档：不可选，历史方案照常按名渲染。 */
@@ -1657,7 +1695,7 @@ export interface ModeVariantView {
 }
 
 /** 能带变体的基础模式，及其变体可覆盖的 brief 卡（= 这个模式真的会读的那几张）。 */
-export interface VariantBaseInfo {
+export interface TemplateBaseInfo {
   readonly mode: string;
   readonly brief_keys: readonly string[];
   /** 每张可覆盖卡的出厂文本。 */
@@ -1666,33 +1704,54 @@ export interface VariantBaseInfo {
   readonly brief_titles: Readonly<Record<string, string>>;
 }
 
-/** 造一张变体：基础模式 + 至少一条槽位文案覆盖。 */
-export interface ModesVariantCreateParams {
+/** 造一张出片模板：基础模式 + 至少一项（提示词覆盖或出片参数）区别于基础模式。 */
+export interface ModesTemplateCreateParams {
   readonly base: string;
   readonly label: string;
   readonly desc?: string;
-  readonly briefs: Readonly<Record<string, string>>;
+  readonly briefs?: Readonly<Record<string, string>>;
+  readonly params?: Readonly<Record<string, string>>;
+  readonly promo_tasks?: readonly PromoTask[];
 }
 
-export interface ModesVariantCreatedResult {
+export interface ModesTemplateCreatedResult {
   readonly ok: boolean;
   /** 服务端发的新卡 id。 */
   readonly mode: string;
 }
 
-/** 改变体：缺省字段不动；覆盖至少留一条。 */
-export interface ModesVariantUpdateParams {
+/** 改变体：缺省字段不动；提示词与出片参数合计至少留一项。 */
+export interface ModesTemplateUpdateParams {
   readonly mode: string;
   readonly label?: string;
   readonly desc?: string;
   readonly briefs?: Readonly<Record<string, string>>;
+  readonly params?: Readonly<Record<string, string>>;
+  readonly promo_tasks?: readonly PromoTask[];
 }
 
 /** 归档/恢复一条变体（软下架）。 */
-export interface ModesVariantArchiveParams {
+export interface ModesTemplateArchiveParams {
   readonly mode: string;
   /** 缺省 true=归档；false=恢复。 */
   readonly archived?: boolean;
+}
+
+/** 套用一张出片模板：把它带的出片参数写进全局配置（Path①，可经 reset_global 回退）。 */
+export interface ModesTemplateApplyParams {
+  readonly mode: string;
+}
+
+/** 套用回执：列出实际写进全局的配置键，供改动预览。 */
+export interface TemplateAppliedResult {
+  readonly ok: boolean;
+  readonly applied: readonly string[];
+}
+
+/** 恢复出厂回执：列出被回填或删除的全局配置键。 */
+export interface TemplateResetResult {
+  readonly ok: boolean;
+  readonly restored: readonly string[];
 }
 
 /** 单卡覆盖写入：缺省字段不动现覆盖，与默认同值的字段由服务端削平。 */
@@ -1702,6 +1761,7 @@ export interface ModesMetaUpdateParams {
   readonly desc?: string;
   readonly hidden?: boolean;
   readonly order?: number;
+  readonly params?: Readonly<Record<string, string>>;
 }
 
 /** 配乐域（bgm）：ACE-Step 本地 BGM 生成 + 曲库。 */

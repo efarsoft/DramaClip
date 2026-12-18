@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import socket
 import sys
 import threading
@@ -15,12 +16,22 @@ MAX_LINE_BYTES = 16 * 1024 * 1024
 _READ_CHUNK = 65536
 _CONNECT_TIMEOUT_S = 10.0
 
+_LOGGER = logging.getLogger(__name__)
+
 MessageHandler = Callable[[dict[str, Any]], None]
 DisconnectHandler = Callable[[], None]
 
 
 class HandshakeError(RuntimeError):
     """握手未通过：连接不得进入业务读取。"""
+
+
+class FrameTooLargeError(RuntimeError):
+    """入站未完成行超字节上限：残帧不再可信，调用方必须断连。
+
+    与出站 ``send`` 的整行上限同口径（正文 + 换行 ≤ ``MAX_LINE_BYTES``）——
+    对端持续发送不含换行的字节流时，缓冲不再无限增长。
+    """
 
 
 def validate_hello_ack(payload: Any, expected_protocol_version: int) -> dict[str, Any]:
@@ -53,13 +64,21 @@ def parse_address(address: str) -> tuple[str, int]:
 
 
 class LineAssembler:
-    """字节流 → 完整行（跨块缓冲，跳过空行）。纯逻辑，单测覆盖。"""
+    """字节流 → 完整行（跨块缓冲，跳过空行）。纯逻辑，单测覆盖。
 
-    def __init__(self) -> None:
+    未完成行的累计字节数超上限立即抛 ``FrameTooLargeError``：只在上限处放行整行的话，
+    对端持续发送不含换行的字节流会把缓冲无限撑大（与桌面端 ``ndjson.ts`` 同口径）。
+    """
+
+    def __init__(self, max_bytes: int = MAX_LINE_BYTES) -> None:
         self._buffer = bytearray()
+        self._max_bytes = max_bytes
 
     def feed(self, chunk: bytes) -> list[str]:
         self._buffer.extend(chunk)
+        if len(self._buffer) > self._max_bytes:
+            self._buffer.clear()
+            raise FrameTooLargeError(f"入站未完成行超过 {self._max_bytes} 字节上限")
         lines: list[str] = []
         while True:
             newline = self._buffer.find(b"\n")
@@ -166,6 +185,8 @@ class ServiceConnection:
                     self._dispatch_line(line)
         except OSError:
             pass
+        except FrameTooLargeError:
+            _LOGGER.warning("入站帧超上限，主动断连", exc_info=True)
         finally:
             self._on_disconnect()
 

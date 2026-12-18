@@ -11,7 +11,7 @@ import json
 from typing import Any
 
 from dramaclip.api import modes as modes_api
-from dramaclip.engines.narration import mode_meta, mode_variants, mode_vocab
+from dramaclip.engines.narration import mode_meta, mode_templates, mode_vocab
 from dramaclip.engines.narration.pipeline import MODE_LABELS
 from dramaclip.infra.storage.repos import settings as settings_repo
 from dramaclip.transport.rpc import Router, RpcRequest
@@ -175,72 +175,72 @@ def test_default_cards_and_vocab_stay_in_sync() -> None:
     )
 
 
-# ---- 变体（C 批）：modes.variant.create / update / archive ----
+# ---- 变体（C 批）：modes.template.create / update / archive ----
 
 _INTRO_HOOK = "brief.intro_hook"
 _OVERRIDE = "第一句必须是悬念问句"
 
 
-def _create_variant(harness: Harness, **overrides: Any) -> str:
+def _create_template(harness: Harness, **overrides: Any) -> str:
     params: dict[str, Any] = {
         "base": "intro_narration",
         "label": "片头·悬念加强版",
         "briefs": {_INTRO_HOOK: _OVERRIDE},
     }
     params.update(overrides)
-    return str(harness.rpc("modes.variant.create", params)["mode"])
+    return str(harness.rpc("modes.template.create", params)["mode"])
 
 
 def test_variant_create_lands_in_cards_views_and_both_stores(memory_db) -> None:
     harness = Harness(memory_db)
-    mode = _create_variant(harness, desc="钩子更狠")
-    assert mode.startswith("v_") and len(mode) == 10
+    mode = _create_template(harness, desc="钩子更狠")
+    assert mode.startswith("t_") and len(mode) == 10
     result = harness.rpc("modes.meta.list")
     order = [item["mode"] for item in result["modes"]]
     assert order[order.index("intro_narration") + 1] == mode, "变体卡紧跟基础卡"
     card = harness.card(mode)
-    assert (card["label"], card["desc"], card["variant_of"]) == (
+    assert (card["label"], card["desc"], card["template_of"]) == (
         "片头·悬念加强版",
         "钩子更狠",
         "intro_narration",
     )
     assert card["hidden"] is False and card["needs"] == ["copy", "voice"]
     assert card["task_scoped"] is True, "形态轴跟基础模式走"
-    assert harness.card("intro_narration")["variant_of"] is None
-    (view,) = result["variants"]
+    assert harness.card("intro_narration")["template_of"] is None
+    (view,) = result["templates"]
     assert (view["mode"], view["base"], view["archived"]) == (mode, "intro_narration", False)
     assert view["briefs"] == {_INTRO_HOOK: _OVERRIDE}
     assert set(view["brief_defaults"]) == {_INTRO_HOOK, "brief.cta_intro"}
-    bases = {item["mode"]: item["brief_keys"] for item in result["variant_bases"]}
-    assert [item["mode"] for item in result["variant_bases"]] == [
+    bases = {item["mode"]: item["brief_keys"] for item in result["template_bases"]}
+    assert [item["mode"] for item in result["template_bases"]] == [
         base for base in mode_vocab.SUPPORTED_MODES if base in bases
     ]
     assert "brief.role_deal" not in bases["intro_narration"], "片头解说不读角色档"
     # 库改了就等于生效是假话：库与运行时快照两张卡都动
-    stored = json.loads(settings_repo.get_all(memory_db)[mode_variants.SETTINGS_KEY])
+    stored = json.loads(settings_repo.get_all(memory_db)[mode_templates.SETTINGS_KEY])
     assert stored[mode]["briefs"] == {_INTRO_HOOK: _OVERRIDE}
-    assert json.loads(harness.context.settings[mode_variants.SETTINGS_KEY]) == stored
+    assert json.loads(harness.context.settings[mode_templates.SETTINGS_KEY]) == stored
 
 
 def test_variant_update_and_archive(memory_db) -> None:
     harness = Harness(memory_db)
-    mode = _create_variant(harness)
+    mode = _create_template(harness)
     harness.rpc(
-        "modes.variant.update",
+        "modes.template.update",
         {"mode": mode, "label": "改名了", "briefs": {"brief.cta_intro": "收尾只留缺口"}},
     )
-    view = harness.rpc("modes.meta.list")["variants"][0]
+    view = harness.rpc("modes.meta.list")["templates"][0]
     assert (view["label"], view["briefs"]) == ("改名了", {"brief.cta_intro": "收尾只留缺口"})
 
-    harness.rpc("modes.variant.archive", {"mode": mode})
+    harness.rpc("modes.template.archive", {"mode": mode})
     card = harness.card(mode)
     assert card["hidden"] is True and card["label"] == "改名了", (
         "归档是软下架：不可选，历史方案照常按名渲染"
     )
-    assert mode not in mode_variants.card_ids(harness.context.settings)
-    harness.rpc("modes.variant.archive", {"mode": mode, "archived": False})
+    assert mode not in mode_templates.card_ids(harness.context.settings)
+    harness.rpc("modes.template.archive", {"mode": mode, "archived": False})
     assert harness.card(mode)["hidden"] is False
-    assert mode in mode_variants.card_ids(harness.context.settings)
+    assert mode in mode_templates.card_ids(harness.context.settings)
 
 
 def test_rpc_rejects_type_drift_before_business_coercion(memory_db) -> None:
@@ -250,14 +250,14 @@ def test_rpc_rejects_type_drift_before_business_coercion(memory_db) -> None:
         ("modes.meta.update", {"mode": "intro_narration", "hidden": "false"}),
         ("modes.meta.update", {"mode": "intro_narration", "label": 123}),
         (
-            "modes.variant.create",
+            "modes.template.create",
             {"base": "intro_narration", "label": "x", "briefs": {_INTRO_HOOK: 123}},
         ),
-        ("modes.variant.archive", {"mode": "v_00000000", "archived": "false"}),
+        ("modes.template.archive", {"mode": "t_00000000", "archived": "false"}),
     ):
         response = harness.router.dispatch(RpcRequest(id=1, method=method, params=params))
         assert response.error is not None and response.error.code == -32602, (method, params)
-    assert mode_variants.SETTINGS_KEY not in harness.context.settings
+    assert mode_templates.SETTINGS_KEY not in harness.context.settings
     assert mode_meta.SETTINGS_KEY not in harness.context.settings
 
 
@@ -266,11 +266,12 @@ def test_variant_write_rejections(memory_db) -> None:
     empty = harness.router.dispatch(
         RpcRequest(
             id=1,
-            method="modes.variant.create",
+            method="modes.template.create",
             params={"base": "intro_narration", "label": "x", "briefs": {}},
         )
     )
-    assert empty.error is not None and empty.error.code == -32602
+    # 空 briefs 且无 params：合并后属业务判据（至少要改一项），不再被边界形状拦
+    assert empty.error is not None and empty.error.code == -33002
     for params in (
         {"base": "raw_clip", "label": "x", "briefs": {_INTRO_HOOK: "y"}},
         {"base": "intro_narration", "label": "片头解说", "briefs": {_INTRO_HOOK: "y"}},
@@ -278,16 +279,16 @@ def test_variant_write_rejections(memory_db) -> None:
         {"base": "intro_narration", "label": "x", "briefs": {"brief.role_deal": "y"}},
     ):
         response = harness.router.dispatch(
-            RpcRequest(id=1, method="modes.variant.create", params=params)
+            RpcRequest(id=1, method="modes.template.create", params=params)
         )
         assert response.error is not None and response.error.code == -33002, params
-    assert mode_variants.SETTINGS_KEY not in harness.context.settings
+    assert mode_templates.SETTINGS_KEY not in harness.context.settings
 
-    mode = _create_variant(harness)
+    mode = _create_template(harness)
     for method, params in (
-        ("modes.variant.update", {"mode": "intro_narration", "label": "x"}),
+        ("modes.template.update", {"mode": "intro_narration", "label": "x"}),
         ("modes.meta.update", {"mode": mode, "label": "x"}),
-        ("modes.variant.archive", {"mode": "nope"}),
+        ("modes.template.archive", {"mode": "nope"}),
     ):
         response = harness.router.dispatch(RpcRequest(id=1, method=method, params=params))
         assert response.error is not None and response.error.code == -33001, (method, params)
@@ -303,7 +304,7 @@ def test_variant_write_rejections(memory_db) -> None:
     assert harness.card("cross_narration")["label"] == "交叉解说"
     # 变体改名撞上内置卡名：同一道闸
     response = harness.router.dispatch(
-        RpcRequest(id=1, method="modes.variant.update", params={"mode": mode, "label": "片头解说"})
+        RpcRequest(id=1, method="modes.template.update", params={"mode": mode, "label": "片头解说"})
     )
     assert response.error is not None and response.error.code == -33002
 
@@ -311,9 +312,200 @@ def test_variant_write_rejections(memory_db) -> None:
 def test_variant_survives_a_restart_from_the_database(memory_db) -> None:
     """变体住 settings：重启后新进程从库重读，卡还在、覆盖还生效（不靠内存态）。"""
     harness = Harness(memory_db)
-    mode = _create_variant(harness)
-    stored = settings_repo.get_all(memory_db)[mode_variants.SETTINGS_KEY]
-    reloaded = {mode_variants.SETTINGS_KEY: stored}
+    mode = _create_template(harness)
+    stored = settings_repo.get_all(memory_db)[mode_templates.SETTINGS_KEY]
+    reloaded = {mode_templates.SETTINGS_KEY: stored}
     assert mode_meta.merged_labels(reloaded)[mode] == "片头·悬念加强版"
-    resolved = mode_variants.resolve(mode, reloaded)
+    resolved = mode_templates.resolve(mode, reloaded)
     assert resolved.layer(reloaded)[_INTRO_HOOK] == _OVERRIDE
+
+
+# ---- 出片模板（合并后）：params-only 卡 + 套用切全局 + 工厂基线重置（Path①） ----
+
+_PARAMS = {"narration.variants_per_mode": "3", "export.bgm": "0"}
+
+
+def _create_params_template(harness: Harness, **extra: Any) -> str:
+    params: dict[str, Any] = {"base": "raw_clip", "label": "快节奏三切", "params": dict(_PARAMS)}
+    params.update(extra)
+    return str(harness.rpc("modes.template.create", params)["mode"])
+
+
+def test_template_params_only_lands_and_lists(memory_db) -> None:
+    """raw_clip 一条提示词都不改、只配出片参数，也是合法模板（合并的红利）。"""
+    harness = Harness(memory_db)
+    mode = _create_params_template(harness)
+    assert mode.startswith("t_")
+    (view,) = harness.rpc("modes.meta.list")["templates"]
+    assert view["params"] == _PARAMS and view["briefs"] == {}
+    assert harness.card(mode)["template_of"] == "raw_clip"
+    # 引擎身份仍是基础模式：params 对出片链路隐形
+    assert mode_templates.base_of(mode, harness.context.settings) == "raw_clip"
+
+
+def test_apply_writes_global_and_reset_restores_baseline(memory_db) -> None:
+    """Path①：套用写全局、reset_global 按工厂基线回出厂（原本没有的键删除）。"""
+    harness = Harness(memory_db)
+    settings_repo.set_value(memory_db, "export.bgm", "1")
+    harness.context.settings["export.bgm"] = "1"  # 出厂值=开，模板要关
+    mode = _create_params_template(harness)
+
+    applied = harness.rpc("modes.template.apply", {"mode": mode})
+    assert sorted(applied["applied"]) == sorted(_PARAMS)
+    assert harness.context.settings["export.bgm"] == "0"
+    assert harness.context.settings["narration.variants_per_mode"] == "3"  # 原本没有
+    assert modes_api.GLOBAL_BASELINE_KEY in harness.context.settings
+
+    reset = harness.rpc("modes.template.reset_global", {})
+    assert reset["restored"] == sorted(_PARAMS)
+    assert harness.context.settings["export.bgm"] == "1", "回出厂值"
+    assert "narration.variants_per_mode" not in harness.context.settings, "原本没有 → 删回"
+    assert modes_api.GLOBAL_BASELINE_KEY not in harness.context.settings, "基线用完即清"
+    assert settings_repo.get_all(memory_db).get("narration.variants_per_mode") is None
+
+
+def test_apply_baseline_keeps_the_original_not_the_previous_template(memory_db) -> None:
+    """连套两张模板后 reset 仍回真正的出厂值：已有基线的键不被第二张模板覆盖。"""
+    harness = Harness(memory_db)
+    settings_repo.set_value(memory_db, "export.bgm", "1")
+    harness.context.settings["export.bgm"] = "1"
+    first = _create_params_template(harness, label="甲", params={"export.bgm": "0"})
+    harness.rpc("modes.template.apply", {"mode": first})
+    second = _create_params_template(harness, label="乙", params={"export.bgm": "off2"})
+    harness.rpc("modes.template.apply", {"mode": second})
+    harness.rpc("modes.template.reset_global", {})
+    assert harness.context.settings["export.bgm"] == "1", "回的是出厂值，不是甲的 0"
+
+
+def test_apply_rejects_template_without_params(memory_db) -> None:
+    harness = Harness(memory_db)
+    mode = str(
+        harness.rpc(
+            "modes.template.create",
+            {"base": "intro_narration", "label": "只改文案", "briefs": {_INTRO_HOOK: "x"}},
+        )["mode"]
+    )
+    response = harness.router.dispatch(
+        RpcRequest(id=1, method="modes.template.apply", params={"mode": mode})
+    )
+    assert response.error is not None and response.error.code == -33002
+
+
+def test_apply_unknown_template_rejected(memory_db) -> None:
+    harness = Harness(memory_db)
+    response = harness.router.dispatch(
+        RpcRequest(id=1, method="modes.template.apply", params={"mode": "t_ffffffff"})
+    )
+    assert response.error is not None and response.error.code == -33001
+
+
+def test_template_rejects_non_whitelisted_param(memory_db) -> None:
+    harness = Harness(memory_db)
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="modes.template.create",
+            params={"base": "raw_clip", "label": "x", "params": {"asr.api_key": "sk-secret"}},
+        )
+    )
+    assert response.error is not None and response.error.code == -33002
+    assert mode_templates.SETTINGS_KEY not in harness.context.settings
+
+
+def test_dangling_subtitle_preset_rejected(memory_db) -> None:
+    """引用值存在性校验：字幕预设 id 不存在直接拒，不静默存个悬空引用。"""
+    harness = Harness(memory_db)
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="modes.template.create",
+            params={"base": "raw_clip", "label": "x", "params": {"subtitle.default_preset": "no-such-preset"}},
+        )
+    )
+    assert response.error is not None and response.error.code == -33002
+    assert mode_templates.SETTINGS_KEY not in harness.context.settings
+
+
+def test_dangling_style_rejected(memory_db) -> None:
+    harness = Harness(memory_db)
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="modes.template.create",
+            params={"base": "raw_clip", "label": "x", "params": {"narration.style_id": "no-such-style"}},
+        )
+    )
+    assert response.error is not None and response.error.code == -33002
+    assert mode_templates.SETTINGS_KEY not in harness.context.settings
+
+
+# ---- 行为对称：内置九卡也挂可编辑、可重置、可套用的出片参数 ----
+
+
+def test_builtin_card_holds_resettable_params_and_applies(memory_db) -> None:
+    harness = Harness(memory_db)
+    harness.rpc(
+        "modes.meta.update",
+        {"mode": "raw_clip", "params": {"narration.variants_per_mode": "5", "export.bgm": "false"}},
+    )
+    card = harness.card("raw_clip")
+    assert card["params"] == {"narration.variants_per_mode": "5", "export.bgm": "false"}
+    assert card["overridden"] is True
+    # 套用内置预设：和自定义一样写全局、取工厂基线
+    applied = harness.rpc("modes.template.apply", {"mode": "raw_clip"})
+    assert sorted(applied["applied"]) == ["export.bgm", "narration.variants_per_mode"]
+    assert harness.context.settings["narration.variants_per_mode"] == "5"
+    # 恢复出厂：整卡覆盖清空，参数包随之归零
+    harness.rpc("modes.meta.reset", {"mode": "raw_clip"})
+    assert harness.card("raw_clip")["params"] == {}
+
+
+def test_builtin_params_reject_dangling_ref(memory_db) -> None:
+    harness = Harness(memory_db)
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="modes.meta.update",
+            params={"mode": "raw_clip", "params": {"subtitle.default_preset": "no-such-preset"}},
+        )
+    )
+    assert response.error is not None and response.error.code == -33002
+    assert "raw_clip" not in mode_meta.parse_overrides(harness.context.settings)
+
+
+# ---- 交付形态默认（非 settings 键，落预设记录） ----
+
+
+def test_template_promo_tasks_lands_in_view(memory_db) -> None:
+    harness = Harness(memory_db)
+    harness.rpc(
+        "modes.template.create",
+        {"base": "intro_narration", "label": "形态预设", "promo_tasks": ["pull_new", "retain"]},
+    )
+    (view,) = harness.rpc("modes.meta.list")["templates"]
+    assert view["promo_tasks"] == ["pull_new", "retain"]
+
+
+def test_template_rejects_bad_promo_task(memory_db) -> None:
+    harness = Harness(memory_db)
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="modes.template.create",
+            params={"base": "intro_narration", "label": "x", "promo_tasks": ["bogus"]},
+        )
+    )
+    assert response.error is not None and response.error.code == -33002
+    assert mode_templates.SETTINGS_KEY not in harness.context.settings
+
+
+def test_template_promo_only_is_valid_card(memory_db) -> None:
+    """只设交付形态、提示词与参数都不改，raw_clip 也是合法预设。"""
+    harness = Harness(memory_db)
+    mode = str(
+        harness.rpc(
+            "modes.template.create",
+            {"base": "raw_clip", "label": "三形态", "promo_tasks": ["pull_new", "follow_next", "retain"]},
+        )["mode"]
+    )
+    assert mode.startswith("t_")

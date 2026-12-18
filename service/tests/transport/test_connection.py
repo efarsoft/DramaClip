@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from dramaclip.transport.connection import (
+    FrameTooLargeError,
     HandshakeError,
     LineAssembler,
     ServiceConnection,
@@ -55,6 +56,35 @@ def test_utf8_multibyte_split_across_chunks() -> None:
     half = len(payload) // 2
     assert assembler.feed(payload[:half]) == []
     assert assembler.feed(payload[half:]) == ['{"msg":"中文"}']
+
+
+def test_feed_rejects_incomplete_line_over_limit() -> None:
+    # 回归钉：旧 LineAssembler 无上限，半帧洪水可无限撑大缓冲；与桌面端 ndjson 同口径补齐
+    assembler = LineAssembler(max_bytes=16)
+    with pytest.raises(FrameTooLargeError):
+        assembler.feed(b"x" * 17)
+
+
+def test_feed_overflow_clears_state() -> None:
+    assembler = LineAssembler(max_bytes=16)
+    with pytest.raises(FrameTooLargeError):
+        assembler.feed(b"x" * 17)
+    assert assembler.feed(b'{"a":1}\n') == ['{"a":1}']
+
+
+def test_feed_accumulates_across_chunks_before_overflow() -> None:
+    assembler = LineAssembler(max_bytes=16)
+    assert assembler.feed(b"a" * 10) == []
+    with pytest.raises(FrameTooLargeError):
+        assembler.feed(b"b" * 7)
+
+
+def test_feed_allows_line_exactly_at_limit_and_rejects_one_more() -> None:
+    # 整行含换行 ≤ max_bytes 才放行：15 字节正文 + 换行 = 16（放行）；16 + 换行 = 17（拒）
+    assembler = LineAssembler(max_bytes=16)
+    assert assembler.feed(b"x" * 15 + b"\n") == [b"x".decode() * 15]
+    with pytest.raises(FrameTooLargeError):
+        assembler.feed(b"y" * 16 + b"\n")
 
 
 def test_validate_hello_ack_accepts_version_one_and_rejects_version_two() -> None:

@@ -168,7 +168,7 @@ def missing_runtime(settings: config.Settings, data_dir: Path) -> str | None:
     from dramaclip.infra.model_manager import audio_assets
 
     if not audio_assets.installed(data_dir):
-        return "audio.cpp 运行时未安装：先到引擎中心下载语音运行时"
+        return "语音运行时未安装：请先到引擎中心下载"
     return None
 
 

@@ -197,3 +197,48 @@ def get(conn: sqlite3.Connection, plan_id: str) -> dict[str, Any] | None:
         f"SELECT {', '.join(_COLUMNS)} FROM narration_plans WHERE id = ?", (plan_id,)
     ).fetchone()
     return _row_to_dict(row) if row else None
+
+
+def pending_review_count(conn: sqlite3.Connection) -> int:
+    """各剧「最新一批」方案中还没提交过渲染的条数——工作台「待审查方案」的唯一真相源。
+
+    语义与审查工作区的实际用法对齐：
+    - 只看每剧最近一次规划批次（最新方案所在 batch）；历史批次里没被采用的
+      旧方案是正常沉淀，不算「待审查」，否则计数只增不减。
+    - 提交过渲染 = export_jobs 里存在引用该方案的行（任意状态——失败的
+      提交同样说明它已被审查过，不该回头再催）。
+    - 最新方案没有 batch_id（老库行）：退化为只看这一条是否提交过。
+    """
+    latest_rows = conn.execute(
+        "SELECT p.project_id, p.batch_id FROM narration_plans p"
+        " WHERE p.id = (SELECT p2.id FROM narration_plans p2"
+        "  WHERE p2.project_id = p.project_id"
+        "  ORDER BY p2.created_at DESC, p2.id LIMIT 1)"
+    ).fetchall()
+    total = 0
+    for project_id, batch_id in latest_rows:
+        if batch_id:
+            plan_ids = [
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT id FROM narration_plans WHERE project_id = ? AND batch_id = ?",
+                    (project_id, batch_id),
+                ).fetchall()
+            ]
+        else:
+            newest = conn.execute(
+                "SELECT id FROM narration_plans WHERE project_id = ?"
+                " ORDER BY created_at DESC, id LIMIT 1",
+                (project_id,),
+            ).fetchone()
+            plan_ids = [str(newest[0])] if newest else []
+        if not plan_ids:
+            continue
+        marks = ",".join("?" for _ in plan_ids)
+        submitted = conn.execute(
+            f"SELECT COUNT(DISTINCT narration_plan_id) FROM export_jobs"
+            f" WHERE narration_plan_id IN ({marks})",
+            plan_ids,
+        ).fetchone()[0]
+        total += len(plan_ids) - int(submitted)
+    return total

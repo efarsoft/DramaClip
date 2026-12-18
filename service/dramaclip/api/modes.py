@@ -5,8 +5,8 @@
 空间同一纪律）。needs/task_scoped 是派生值不收写入：那是 mode_vocab 的能力位，
 不是卡片文案。
 
-变体（C 批）住 ``modes.variants_json``：内置编排器 + 槽位 brief 覆盖。变体的
-名字/副标题只走 ``modes.variant.update`` 一个写口（``modes.meta.update`` 只认内置
+变体（C 批）住 ``modes.templates_json``：内置编排器 + 槽位 brief 覆盖。变体的
+名字/副标题只走 ``modes.template.update`` 一个写口（``modes.meta.update`` 只认内置
 卡）——同一个字段两个写口，迟早改出两份真相。
 """
 
@@ -17,8 +17,10 @@ from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.engines import llm_prompts
-from dramaclip.engines.narration import mode_meta, mode_variants
+from dramaclip.engines.narration import mode_meta, mode_templates
+from dramaclip.engines.narration import styles as narration_styles
 from dramaclip.engines.narration.mode_vocab import SUPPORTED_MODES, spec_of
+from dramaclip.engines.subtitle import presets as subtitle_presets
 from dramaclip.infra.storage.repos import settings as settings_repo
 from dramaclip.transport.rpc import Router, RpcDomainError
 
@@ -29,7 +31,7 @@ _ERROR_INVALID_FIELD = -33002
 
 def register(router: Router, context: AppContext) -> None:
     def list_modes(_params: dict[str, Any]) -> dict[str, Any]:
-        variants = mode_variants.parse_variants(context.settings)
+        templates = mode_templates.parse_templates(context.settings)
         return {
             "modes": [
                 {
@@ -41,15 +43,16 @@ def register(router: Router, context: AppContext) -> None:
                     "hidden": card.hidden,
                     "order": card.order,
                     "overridden": card.overridden,
-                    "variant_of": card.variant_of,
+                    "params": dict(card.params),
+                    "template_of": card.template_of,
                 }
                 for card in mode_meta.merged_cards(context.settings)
             ],
-            "variants": [_variant_view(v) for v in variants.values()],
-            "variant_bases": [
-                _variant_base_info(base)
+            "templates": [_template_view(v) for v in templates.values()],
+            "template_bases": [
+                _template_base_info(base)
                 for base in SUPPORTED_MODES
-                if base in mode_variants.BASE_BRIEF_KEYS
+                if base in mode_templates.BASE_BRIEF_KEYS
             ],
         }
 
@@ -80,83 +83,142 @@ def register(router: Router, context: AppContext) -> None:
         )
         return {"ok": True}
 
-    def create_variant(params: dict[str, Any]) -> dict[str, Any]:
+    def create_template(params: dict[str, Any]) -> dict[str, Any]:
         label, desc = _label_and_desc(params, require_label=True)
         _unique_label(context, "", label or "")
         try:
-            table, variant = mode_variants.create(
-                mode_variants.parse_variants(context.settings),
+            _validate_param_refs(params.get("params"))
+            table, template = mode_templates.create(
+                mode_templates.parse_templates(context.settings),
                 base=str(params.get("base", "")),
                 label=label or "",
                 desc=desc,
                 briefs=params.get("briefs"),
+                params=params.get("params"),
+                promo_tasks=params.get("promo_tasks"),
             )
         except ValueError as exc:
             raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
-        _persist(context, mode_variants.SETTINGS_KEY, mode_variants.dump(table))
-        return {"ok": True, "mode": variant.id}
+        _persist(context, mode_templates.SETTINGS_KEY, mode_templates.dump(table))
+        return {"ok": True, "mode": template.id}
 
-    def update_variant(params: dict[str, Any]) -> dict[str, Any]:
-        mode = _known_variant(context, params)
+    def update_template(params: dict[str, Any]) -> dict[str, Any]:
+        mode = _known_template(context, params)
         label, desc = _label_and_desc(params, require_label=False)
         if label is not None:
             _unique_label(context, mode, label)
         try:
-            table = mode_variants.update(
-                mode_variants.parse_variants(context.settings),
+            _validate_param_refs(params.get("params"))
+            table = mode_templates.update(
+                mode_templates.parse_templates(context.settings),
                 mode,
                 label=label,
                 desc=desc,
                 briefs=params.get("briefs"),
+                params=params.get("params"),
+                promo_tasks=params.get("promo_tasks"),
             )
         except ValueError as exc:
             raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
-        _persist(context, mode_variants.SETTINGS_KEY, mode_variants.dump(table))
+        _persist(context, mode_templates.SETTINGS_KEY, mode_templates.dump(table))
         return {"ok": True}
 
-    def archive_variant(params: dict[str, Any]) -> dict[str, Any]:
+    def archive_template(params: dict[str, Any]) -> dict[str, Any]:
         """归档/恢复（软下架）：条目不删，历史方案照常按名渲染。"""
-        mode = _known_variant(context, params)
+        mode = _known_template(context, params)
         try:
-            table = mode_variants.set_archived(
-                mode_variants.parse_variants(context.settings),
+            table = mode_templates.set_archived(
+                mode_templates.parse_templates(context.settings),
                 mode,
                 params.get("archived", True),
             )
         except ValueError as exc:
             raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
-        _persist(context, mode_variants.SETTINGS_KEY, mode_variants.dump(table))
+        _persist(context, mode_templates.SETTINGS_KEY, mode_templates.dump(table))
         return {"ok": True}
+
+    def apply_template(params: dict[str, Any]) -> dict[str, Any]:
+        """套用一张出片预设（内置九张或自定义模板）：把它绑的出片参数写进全局（Path①）。
+
+        切全局前先取工厂基线——首次改某个键时记下它的改前值（原本没有记 None），
+        存进 ``modes.global_baseline_json``；这是「随时重置」能回出厂的唯一依据。
+        已有基线的键不覆盖，保证还原到的是真正的出厂值而非「上一张预设」的值。
+        """
+        mode = str(params.get("mode", ""))
+        preset_params = _preset_params(context, mode)
+        if preset_params is None:
+            raise RpcDomainError(_ERROR_UNKNOWN_MODE, f"未知预设：{mode}")
+        if not preset_params:
+            raise RpcDomainError(_ERROR_INVALID_FIELD, "这张预设没有出片参数可套用")
+        baseline = _load_baseline(context)
+        for key, value in preset_params.items():
+            if key not in baseline:
+                baseline[key] = context.settings.get(key)
+            _persist(context, key, value)
+        _persist(context, GLOBAL_BASELINE_KEY, json.dumps(baseline, ensure_ascii=False))
+        return {"ok": True, "applied": sorted(preset_params)}
+
+    def reset_global(params: dict[str, Any]) -> dict[str, Any]:
+        """把套用模板改过的全局配置恢复出厂：有基线值的回填、原本没有的删除。"""
+        baseline = _load_baseline(context)
+        if not baseline:
+            return {"ok": True, "restored": []}
+        for key, value in baseline.items():
+            _persist(context, key, None if value is None else str(value))
+        _persist(context, GLOBAL_BASELINE_KEY, None)
+        return {"ok": True, "restored": sorted(baseline)}
 
     router.register("modes.meta.list", list_modes)
     router.register("modes.meta.update", update)
     router.register("modes.meta.reset", reset)
-    router.register("modes.variant.create", create_variant)
-    router.register("modes.variant.update", update_variant)
-    router.register("modes.variant.archive", archive_variant)
+    router.register("modes.template.create", create_template)
+    router.register("modes.template.update", update_template)
+    router.register("modes.template.archive", archive_template)
+    router.register("modes.template.apply", apply_template)
+    router.register("modes.template.reset_global", reset_global)
 
 
-def _variant_view(variant: mode_variants.ModeVariant) -> dict[str, Any]:
-    """向导编辑一条变体时需要的全部：现值 + 该基础模式每张白名单卡的出厂文本。"""
+#: 工厂基线快照的存储键：被模板改过的全局配置键 → 改前值（None=原本没有）。
+GLOBAL_BASELINE_KEY = "modes.global_baseline_json"
+
+
+def _load_baseline(context: AppContext) -> dict[str, str | None]:
+    """读工厂基线；坏 JSON 或形状不合当没有（宁可重置不动，不可误删用户配置）。"""
+    raw = context.settings.get(GLOBAL_BASELINE_KEY)
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(key): (None if value is None else str(value)) for key, value in data.items()}
+
+
+def _template_view(template: mode_templates.ModeTemplate) -> dict[str, Any]:
+    """向导编辑一条模板时需要的全部：现值 + 该基础模式每张白名单卡的出厂文本。"""
     return {
-        "mode": variant.id,
-        "base": variant.base,
-        "label": variant.label,
-        "desc": variant.desc,
-        "briefs": dict(variant.briefs),
-        "brief_defaults": mode_variants.brief_defaults(variant.base),
-        "archived": variant.archived,
+        "mode": template.id,
+        "base": template.base,
+        "label": template.label,
+        "desc": template.desc,
+        "briefs": dict(template.briefs),
+        "params": dict(template.params),
+        "promo_tasks": list(template.promo_tasks),
+        "brief_defaults": mode_templates.brief_defaults(template.base),
+        "archived": template.archived,
     }
 
 
-def _variant_base_info(base: str) -> dict[str, Any]:
+def _template_base_info(base: str) -> dict[str, Any]:
     """向导「选基础模式」后展开的可覆盖卡：键、出厂文本、卡名——卡名与提示词两栏
     里是同一张（登记表单源），用户在两处看到的名字一致。"""
-    keys = mode_variants.BASE_BRIEF_KEYS[base]
+    keys = mode_templates.BASE_BRIEF_KEYS[base]
     return {
         "mode": base,
         "brief_keys": list(keys),
-        "brief_defaults": mode_variants.brief_defaults(base),
+        "brief_defaults": mode_templates.brief_defaults(base),
         "brief_titles": {key: llm_prompts.SPEC_BY_KEY[key].title for key in keys},
     }
 
@@ -170,11 +232,42 @@ def _known_builtin(params: dict[str, Any]) -> str:
     return mode
 
 
-def _known_variant(context: AppContext, params: dict[str, Any]) -> str:
+def _known_template(context: AppContext, params: dict[str, Any]) -> str:
     mode = str(params.get("mode", ""))
-    if mode not in mode_variants.parse_variants(context.settings):
-        raise RpcDomainError(_ERROR_UNKNOWN_MODE, f"未知变体：{mode}")
+    if mode not in mode_templates.parse_templates(context.settings):
+        raise RpcDomainError(_ERROR_UNKNOWN_MODE, f"未知预设：{mode}")
     return mode
+
+
+def _preset_params(context: AppContext, mode: str) -> dict[str, str] | None:
+    """取一张预设（内置九卡 或 自定义模板）当前绑定的出片参数；未知卡 id 返回 None。
+
+    内置卡与自定义模板对称：两者都能挂可编辑、可重置的出片参数包。"""
+    template = mode_templates.parse_templates(context.settings).get(mode)
+    if template is not None:
+        return dict(template.params)
+    if mode in SUPPORTED_MODES:
+        fields = mode_meta.parse_overrides(context.settings).get(mode, {})
+        params = fields.get("params")
+        return dict(params) if isinstance(params, dict) else {}
+    return None
+
+
+#: 出片预设里会引用其它注册表的键：套用前必须确认引用值真实存在，否则存了个悬空 id、
+#: 出片时静默回退，用户以为预设带了字幕风格/文案风格其实没带（“假控件”那类债）。
+def _validate_param_refs(raw_params: object) -> None:
+    if not isinstance(raw_params, dict):
+        return
+    preset = raw_params.get("subtitle.default_preset")
+    if preset is not None and str(preset).strip():
+        valid = {str(item.get("preset_id")) for item in subtitle_presets.list_presets()}
+        if str(preset).strip() not in valid:
+            raise ValueError(f"字幕预设不存在：{preset}（选了也不会生效，请重选）")
+    style = raw_params.get("narration.style_id")
+    if style is not None and str(style).strip():
+        valid = {str(item.get("style_id")) for item in narration_styles.list_styles()} | {"auto"}
+        if str(style).strip() not in valid:
+            raise ValueError(f"解说风格不存在：{style}（选了也不会生效，请重选）")
 
 
 def _label_and_desc(
@@ -217,6 +310,14 @@ def _validated_fields(params: dict[str, Any]) -> dict[str, object]:
         if not isinstance(order, int) or isinstance(order, bool) or order < 0:
             raise RpcDomainError(_ERROR_INVALID_FIELD, "排序必须是自然数")
         fields["order"] = int(order)
+    raw_params = params.get("params")
+    if raw_params is not None:
+        try:
+            clean_params = mode_templates.validate_params(raw_params)
+            _validate_param_refs(clean_params)
+        except ValueError as exc:
+            raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
+        fields["params"] = clean_params
     return fields
 
 

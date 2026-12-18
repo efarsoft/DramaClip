@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from dramaclip.engines.analysis import llm_refine
 from dramaclip.engines.analysis.llm_refine import RefineOutcome, refine_segments
 from dramaclip.engines.analysis.models import AsrSegment, OcrSegment, WordSpan
 from dramaclip.engines.semantic.llm_client import LlmConfig
@@ -301,3 +302,64 @@ def test_refine_carries_speaker_through_rebuild(monkeypatch: pytest.MonkeyPatch)
     # 跨说话人并句：同源不成立 → speaker=None，不编造归属
     outcome = _run(monkeypatch, ["你好再见"], [seg_a, seg_b])
     assert outcome.segments[0].speaker is None, "跨说话人并句不编造归属"
+
+
+def test_refine_without_char_stamps_estimates_time_from_segments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """转写只给分段、不给字戳：句子时间按字数在所在分段的起止里估，不得塌成零时长。
+
+    字的时间全是 0 时，窗口带校验把每一句都判成越带，句子的起止双双落成 0，整集时间轴作废。
+    估出来的时间不冒充实测：精炼段不带字戳。
+    """
+    raw = [
+        AsrSegment(start=0.39, end=2.85, text="你好，这是共享宿主测试", speaker="S01"),
+        AsrSegment(start=3.10, end=6.40, text="老臣定当如实禀报", speaker="S02"),
+    ]
+    sentences = ["你好。", "这是共享宿主测试。", "老臣，定当如实禀报。"]
+    stream = llm_refine.stream_of(raw)
+    assert stream is not None and not any(char.measured for char in stream)
+
+    outcome = _run(monkeypatch, sentences, raw, ocr_text="")
+    assert outcome.applied
+    rows = outcome.segments
+    assert [(row.text, row.speaker) for row in rows] == [
+        ("你好。", "S01"),
+        ("这是共享宿主测试。", "S01"),
+        ("老臣，定当如实禀报。", "S02"),
+    ]
+    # 第一段 10 个字在 0.39–2.85 秒里均分（每个字 0.246 秒）：「你好」占前两个字
+    assert [(row.start, row.end) for row in rows] == [
+        (pytest.approx(0.39, abs=1e-3), pytest.approx(0.882, abs=1e-3)),
+        (pytest.approx(0.882, abs=1e-3), pytest.approx(2.85, abs=1e-3)),
+        (pytest.approx(3.10, abs=1e-3), pytest.approx(6.40, abs=1e-3)),
+    ]
+    assert all(row.end > row.start for row in rows), "没有实测字戳也不得产出零时长的句子"
+    assert all(row.words == [] for row in rows), "估出来的时间不冒充实测字戳"
+
+    with_bars = _run(
+        monkeypatch,
+        sentences,
+        raw,
+        windows=[_win(0.4, 2.9, "你好这是共享宿主测试"), _win(3.0, 6.5, "老臣定当如实禀报")],
+    )
+    assert with_bars.applied
+    assert [row.text for row in with_bars.segments] == sentences
+    assert all(row.end > row.start for row in with_bars.segments)
+
+
+def test_refine_mixed_stamps_keeps_measured_words_and_estimates_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """有的段带字戳、有的段不带：带的时间与字戳照实测，不带的按分段估且不产字戳。"""
+    raw = [
+        _seg("甲乙丙丁", start=1.0),
+        AsrSegment(start=5.0, end=6.0, text="戊己庚辛", speaker="B"),
+    ]
+    outcome = _run(monkeypatch, ["甲乙丙丁。", "戊己庚辛。"], raw, ocr_text="")
+    assert outcome.applied
+    measured, estimated = outcome.segments
+    assert (measured.start, measured.end) == (pytest.approx(1.0), pytest.approx(1.4))
+    assert "".join(word.word for word in measured.words) == "甲乙丙丁"
+    assert (estimated.start, estimated.end) == (pytest.approx(5.0), pytest.approx(6.0))
+    assert estimated.words == [] and estimated.speaker == "B"

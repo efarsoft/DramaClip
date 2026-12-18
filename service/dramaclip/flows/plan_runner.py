@@ -19,7 +19,7 @@ from dramaclip.engines.narration import (
     diversity,
     mode_audit,
     mode_meta,
-    mode_variants,
+    mode_templates,
     overlap,
     script_driver,
     scriptwriter,
@@ -33,7 +33,7 @@ from dramaclip.engines.narration import (
 from dramaclip.engines.narration import styles as styles_lib
 from dramaclip.engines.narration.conversion import grade
 from dramaclip.engines.narration.mode_vocab import _ZERO_COPY_MODES, task_scoped
-from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration.models import PlanData, RawClipOptions
 from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
 from dramaclip.flows.job_runner import launch_threaded_job
 from dramaclip.flows.narration import (
@@ -208,7 +208,7 @@ def _task_axis_for(mode: str, tasks: list[str]) -> list[str]:
 
 def _traced_angle_variants(
     context: AppContext,
-    resolved: mode_variants.ResolvedMode,
+    resolved: mode_templates.ResolvedMode,
     label: str,
     episode_inputs: list[dict[str, Any]],
     settings: dict[str, str],
@@ -260,6 +260,7 @@ def _run_plan_variants(
     rerolled: bool,
     cancel_event: threading.Event,
     promo_tasks: list[str] | None = None,
+    raw_options: dict[str, Any] | None = None,
 ) -> None:
     """逐模式取 K 条方案意图 → 逐条成稿落库（配音推迟到勾选出片）。
 
@@ -270,7 +271,7 @@ def _run_plan_variants(
     try:
         context.job_store.mark_running(job_id)
         settings = _effective_settings(context, project_id)
-        engine = {mode: mode_variants.resolve(mode, settings) for mode in modes}  # 卡片→引擎
+        engine = {mode: mode_templates.resolve(mode, settings) for mode in modes}  # 卡片→引擎
         speaker_mapping = _speaker_mapping_of(settings)
         try:
             settings["_prior_texts_json"] = json.dumps(
@@ -286,6 +287,13 @@ def _run_plan_variants(
             context.notifier.log("error", f"任务上下文装配失败: {exc}")
             return
 
+        raw_generation = RawClipOptions.model_validate(raw_options or {})
+        history_spans = None
+        if "raw_clip" in bases and raw_generation.avoid_history:
+            try:
+                history_spans = _adopted_raw_spans(context, project_id)
+            except Exception as exc:  # noqa: BLE001 - 历史读取失败只退化为不避重
+                context.notifier.log("warning", f"历史取材窗口读取失败，本次不做窗口避重: {exc}")
         # 纯剪辑/字幕流没有旁白，「拉新/留存」对它不生效：只出 1 条，不按目标数重复出片
         axes = {mode: _task_axis_for(engine[mode].base, task_axis) for mode in modes}
         total = sum(len(axis) * k for axis in axes.values())
@@ -372,6 +380,8 @@ def _run_plan_variants(
                                 speaker_mapping=speaker_mapping,
                                 accepted_plans=accepted,
                                 promo_task=task,
+                                raw_options=raw_generation,
+                                history_spans=history_spans,
                             )
                     finally:
                         if suppress_directives:
@@ -461,9 +471,30 @@ def _reject_overlap(plan: PlanData, accepted: list[tuple[_Variant, PlanData]]) -
         )
 
 
+def _adopted_raw_spans(context: AppContext, project_id: str) -> overlap.Spans:
+    """汇总既往可采用纯原片方案的取材窗，供新方案软避重。
+
+    只认 ready：失败/审查未过的 draft 没有被用户采用，不应永久占用素材。导出不会
+    改方案状态，已导出的 ready 方案自然包含在内。坏行跳过，不阻塞新规划。
+    """
+    merged: overlap.Spans = {}
+    for row in plans_repo.list_by_project(context.conn, project_id):
+        if row.get("status") != "ready" or row.get("narration_mode") != "raw_clip":
+            continue
+        data = row.get("plan_data")
+        if not isinstance(data, dict):
+            continue
+        try:
+            previous = PlanData.model_validate(data)
+        except Exception:  # noqa: BLE001 - 单条历史坏数据不影响本次生成
+            continue
+        merged = overlap.union_spans(merged, overlap.source_spans(previous))
+    return merged
+
+
 def _plan_one(
     context: AppContext,
-    resolved: mode_variants.ResolvedMode,
+    resolved: mode_templates.ResolvedMode,
     episodes: list[dict[str, Any]],
     episode_inputs: list[dict[str, Any]],
     settings: dict[str, str],
@@ -473,6 +504,8 @@ def _plan_one(
     speaker_mapping: dict[str, str] | None = None,
     accepted_plans: list[tuple[_Variant, PlanData]] | None = None,
     promo_task: str = "",
+    raw_options: RawClipOptions | None = None,
+    history_spans: overlap.Spans | None = None,
 ) -> tuple[PlanData, list[str]]:
     """按取材意图产出一条方案（未配音、未落库）。返回 (方案, **实际用到**的集 id)。
 
@@ -530,6 +563,8 @@ def _plan_one(
             str(episode["id"]): float(episode["duration"] or 0.0) for episode in episodes
         },
         spine=variant.spine,
+        raw_options=raw_options,
+        history_spans=history_spans,
     )
     if not plan.timeline:
         # 空时间轴的方案渲染出来是一部 0 秒的片；规划期就该说清楚，不留到导出

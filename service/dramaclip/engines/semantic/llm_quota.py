@@ -20,6 +20,7 @@ import urllib.request
 from typing import Any
 
 from dramaclip.engines.semantic.llm_client import LlmConfig
+from dramaclip.infra.openai_http import auth_headers
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +54,7 @@ def _probe_once(config: LlmConfig) -> str:
     probe_url = f"{base}/dashboard/billing/subscription"
     req = urllib.request.Request(
         probe_url,
-        headers={
-            "Authorization": f"Bearer {config.api_key}",
-            "Content-Type": "application/json",
-        },
+        headers=auth_headers(config.api_key),
         method="GET",
     )
     try:

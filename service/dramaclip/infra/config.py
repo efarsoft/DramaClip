@@ -182,6 +182,13 @@ DEFAULTS: dict[str, str] = {
     # 只认启动清扫写下的那个原因——用户自己失败/取消的活绝不复活。关掉则回到
     # 旧行为：中断的导出留在失败态，等用户在成片详情里手动重试。
     "export.auto_resume": "1",
+    # 自定义成片导出根目录（空＝数据目录 outputs）。export_render 拼输出路径时经
+    # paths.outputs_root 唯一消费；仍按 project_id 分子目录，已生成成片位置不迁移。
+    # settings.update 校验必须是绝对路径且不能是已存在的文件。
+    "export.output_dir": "",
+    # 导出终态系统通知开关（桌面渲染层消费，非 Python）：窗口在后台时导出完成/失败
+    # 发操作系统通知。登记在 DEFAULTS 是因为 settings.update 拒未知键、设置备份也要带走。
+    "desktop.notify_export_done": "1",
     "hardware.max_parallel_jobs": "2",
     # 配音并行槽位（2026-12-05 效率专项，真机实测后默认 1=串行）：本地克隆引擎一个
     # 槽位一个常驻 worker 进程。8C/16T 实测——1 槽位 RTF 15.8、2 槽位（每槽 8 线程）

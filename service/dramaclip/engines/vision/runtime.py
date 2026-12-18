@@ -35,6 +35,13 @@ from dramaclip.infra.compute import (
 )
 from dramaclip.infra.compute import cloud as cloud_report
 from dramaclip.infra.ffmpeg import runner
+from dramaclip.infra.openai_http import (
+    auth_headers,
+    chat_endpoint,
+    json_body,
+    mask_key,
+    read_error_body,
+)
 
 MODEL_KEY = "vision.model"  # 档位 = 模型中心 kind=vision 的 model_id；空 = 视觉轨关闭
 DEVICE_KEY = "vision.device"  # auto / cuda / cpu；缺省或写坏按 auto
@@ -316,7 +323,7 @@ class CloudVisionSession:
 
     def __init__(self, *, base_url: str, api_key: str, model: str) -> None:
         self.model_id = f"cloud:{model}"
-        self._endpoint = f"{base_url.rstrip('/')}/chat/completions"
+        self._endpoint = chat_endpoint(base_url)
         self._api_key = api_key
         self._model = model
         self._answered = False
@@ -341,25 +348,22 @@ class CloudVisionSession:
         )
 
     def _ask_group(self, frames: list[Path], total: int) -> str:
-        payload = json.dumps({
+        payload = json_body({
             "temperature": 0,
             "max_tokens": 2048,
             "model": self._model,
             "messages": [{"role": "user", "content": _group_content(frames, total)}],
-        }).encode()
+        })
         request = urllib.request.Request(
             self._endpoint,
             data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self._api_key}",
-            },
+            headers=auth_headers(self._api_key),
         )
         try:
             with urllib.request.urlopen(request, timeout=self._REQUEST_TIMEOUT_S) as resp:
                 body = json.load(resp)
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:300]
+            detail = mask_key(read_error_body(exc, limit=300), self._api_key)
             raise RuntimeError(f"云端视觉请求失败 HTTP {exc.code}: {detail}") from exc
         self._answered = True
         return str(body["choices"][0]["message"]["content"])
@@ -504,11 +508,11 @@ class VisionSession:
         )
 
     def _ask_group(self, frames: list[Path], total: int) -> str:
-        payload = json.dumps({
+        payload = json_body({
             "temperature": 0,
             "max_tokens": 2048,
             "messages": [{"role": "user", "content": _group_content(frames, total)}],
-        }).encode()
+        })
         request = urllib.request.Request(
             f"http://127.0.0.1:{self._port}/v1/chat/completions",
             data=payload,

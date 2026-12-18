@@ -12,9 +12,9 @@ needs / task_scoped 不开放配置：两者都从 `mode_vocab` 派生（tts 位
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from dramaclip.engines.narration import mode_variants, mode_vocab
+from dramaclip.engines.narration import mode_templates, mode_vocab
 
 SETTINGS_KEY = "modes.meta_json"
 LABEL_MAX_CHARS = 20
@@ -91,8 +91,12 @@ class ModeCard:
     hidden: bool
     order: int
     overridden: bool
+    #: 内置预设绑定的出片参数覆盖（可编辑、可恢复出厂）；未设为空表。与自定义模板对称。
+    params: dict[str, str] = field(default_factory=dict)
+    #: 内置预设的交付形态默认（生成 seed 用）；空=不预设。与自定义模板对称。
+    promo_tasks: tuple[str, ...] = ()
     #: 变体卡的基础模式；内置卡为 None。needs/task_scoped/排序都继承它。
-    variant_of: str | None = None
+    template_of: str | None = None
 
 
 def default_cards() -> tuple[ModeCard, ...]:
@@ -154,6 +158,21 @@ def _clean_fields(fields: dict[str, object]) -> dict[str, object]:
             isinstance(value, int) and not isinstance(value, bool) and value >= 0
         ):
             clean[key] = value
+        elif key == "params" and isinstance(value, dict):
+            # 读时宽松保留（键值都强转字符串）；白名单与引用存在性在写入侧 api 校验。
+            kept = {
+                str(k): str(v)
+                for k, v in value.items()
+                if isinstance(v, (str, int, float, bool))
+            }
+            if kept:
+                clean[key] = kept
+        elif key == "promo_tasks" and isinstance(value, list):
+            kept = list(
+                dict.fromkeys(str(x) for x in value if str(x) in mode_templates.VALID_PROMO_TASKS)
+            )[:3]
+            if kept:
+                clean[key] = kept
     return clean
 
 
@@ -168,24 +187,26 @@ def merged_cards(settings: dict[str, str]) -> list[ModeCard]:
     builtin = sorted(
         _builtin_cards(overrides), key=lambda card: (card.order, default_order_of(card.mode))
     )
-    by_base: dict[str, list[mode_variants.ModeVariant]] = {}
-    for variant in mode_variants.parse_variants(settings).values():
-        by_base.setdefault(variant.base, []).append(variant)
+    by_base: dict[str, list[mode_templates.ModeTemplate]] = {}
+    for template in mode_templates.parse_templates(settings).values():
+        by_base.setdefault(template.base, []).append(template)
     cards: list[ModeCard] = []
     for card in builtin:
         cards.append(card)
-        for variant in by_base.get(card.mode, ()):
+        for template in by_base.get(card.mode, ()):
             cards.append(
                 ModeCard(
-                    mode=variant.id,
-                    label=variant.label,
-                    desc=variant.desc,
+                    mode=template.id,
+                    label=template.label,
+                    desc=template.desc,
                     needs=card.needs,
                     task_scoped=card.task_scoped,
-                    hidden=card.hidden or variant.archived,
+                    hidden=card.hidden or template.archived,
                     order=card.order,
                     overridden=True,
-                    variant_of=variant.base,
+                    params=dict(template.params),
+                    promo_tasks=tuple(template.promo_tasks),
+                    template_of=template.base,
                 )
             )
     return cards
@@ -202,6 +223,10 @@ def _builtin_cards(overrides: dict[str, dict[str, object]]) -> list[ModeCard]:
             order_value: int = int(raw_order)
         else:
             order_value = index
+        raw_params = fields.get("params")
+        params_value = (
+            {str(k): str(v) for k, v in raw_params.items()} if isinstance(raw_params, dict) else {}
+        )
         cards.append(
             ModeCard(
                 mode=entry["mode"],
@@ -212,6 +237,7 @@ def _builtin_cards(overrides: dict[str, dict[str, object]]) -> list[ModeCard]:
                 hidden=bool(fields.get("hidden", False)),
                 order=order_value,
                 overridden=bool(fields),
+                params=params_value,
             )
         )
     return cards
@@ -245,6 +271,8 @@ def apply_override(
             merged.pop(key, None)  # False 就是默认态，不存
         elif key == "order" and value == default_order_of(mode):
             merged.pop(key, None)
+        elif key == "params" and not value:
+            merged.pop("params", None)  # 空参数包=默认态，不落库
         else:
             merged[key] = value
     if merged:

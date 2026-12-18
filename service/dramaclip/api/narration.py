@@ -12,7 +12,7 @@ from typing import Any
 
 from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
-from dramaclip.engines.narration import copy_audit, mode_recommend, mode_variants, variant_scoring
+from dramaclip.engines.narration import copy_audit, mode_recommend, mode_templates, variant_scoring
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration import promo_task as promo_task_rules
 from dramaclip.engines.narration import styles as styles_lib
@@ -22,7 +22,7 @@ from dramaclip.engines.narration.mode_vocab import (  # noqa: F401 - 两个集�
     SUPPORTED_MODES,
     expected_copy_source,
 )
-from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration.models import PlanData, RawClipOptions
 from dramaclip.engines.narration.plan_inputs import scene_cuts_of
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_or_none
 from dramaclip.flows.plan_runner import _effective_settings, _run_plan_variants
@@ -41,6 +41,8 @@ _ERR_PLAN_NOT_FOUND = -32304
 _ERR_LLM = -32305
 _ERR_TASK_UNSUPPORTED = -32306
 _ERR_CTA_INVALID = -32307
+_ERR_EPISODE_INVALID = -32308
+_ERR_RAW_OPTIONS_INVALID = -32309
 _ERR_PLAN_NOT_RENDERABLE = -32407
 
 # 界面 K 选择器的上限。再往上选题 prompt 会退化成让模型凑数，
@@ -56,6 +58,9 @@ def register(router: Router, context: AppContext) -> None:
     )
     router.register("narration.plan_variants", lambda params: plan_variants(context, params))
     router.register("narration.list_plans", lambda params: list_plans(context, params))
+    router.register(
+        "narration.pending_review", lambda _params: pending_review(context)
+    )
     router.register("narration.get_plan", lambda params: get_plan(context, params))
     router.register("narration.list_styles", lambda _params: list_styles(context))
     router.register("narration.recommend_modes", lambda params: recommend_modes(context, params))
@@ -81,6 +86,15 @@ def list_plans(context: AppContext, params: dict[str, Any]) -> list[dict[str, An
     else:
         rows = plans_repo.list_by_project(context.conn, project_id)
     return variant_scoring.rank_variants([_annotate_gate(row) for row in rows])
+
+
+def pending_review(context: AppContext) -> dict[str, Any]:
+    """待审查方案总数（工作台 KPI）：各剧最新一批方案中还没提交过渲染的条数。
+
+    语义见 plans_repo.pending_review_count 顶部注释；返回包一层对象便于后续
+    附带 per-project 明细而不破协议。
+    """
+    return {"count": plans_repo.pending_review_count(context.conn)}
 
 
 def _annotate_gate(row: dict[str, Any]) -> dict[str, Any]:
@@ -332,18 +346,17 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
     settings = _effective_settings(context, project_id)
     # 可选卡 = 内置九张 + 未归档的变体（C 批）：变体 id 与内置 id 走同一张受理口，
     # 归到基础模式是规划链的事（plan_runner 入口统一解析）。
-    invalid = [mode for mode in modes if mode not in mode_variants.card_ids(settings)]
+    invalid = [mode for mode in modes if mode not in mode_templates.card_ids(settings)]
     if invalid:
         raise RpcDomainError(_ERR_MODE_UNSUPPORTED, f"模式暂未支持: {', '.join(invalid)}")
     if not modes:
         raise RpcDomainError(_ERR_MODE_UNSUPPORTED, "至少选择一个模式")
     promo_tasks = _promo_tasks_of(params)
-    done_episodes = [
-        episode
-        for episode in episodes_repo.list_by_project(context.conn, project_id)
-        if episode["status"] == "done"
-    ]
-    if not done_episodes:
+    raw_options = _raw_options_of(params)
+    all_episodes = episodes_repo.list_by_project(context.conn, project_id)
+    requested_episode_ids = _requested_episode_ids(params)
+    selected_episodes = _select_plan_episodes(all_episodes, requested_episode_ids)
+    if not selected_episodes:
         raise RpcDomainError(_ERR_NO_ANALYSIS, "没有已完成分析的集，请先运行智能分析")
 
     raw_k = params.get("k")
@@ -373,6 +386,10 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
                 # 一剧三版可多选：promo_tasks 是权威形状；promo_task 留给旧版页面恢复
                 "promo_tasks": list(promo_tasks),
                 "promo_task": promo_tasks[0] if promo_tasks else "",
+                # None=全部已分析集（旧批次/默认）；列表=用户显式限定的取材范围。
+                "episode_ids": requested_episode_ids,
+                # 纯原片软时长、跨集/单集偏好与历史避重开关；其他模式忽略。
+                "raw_options": raw_options,
             }
         },
     )
@@ -386,13 +403,14 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
                 context,
                 job_id,
                 project_id,
-                done_episodes,
+                selected_episodes,
                 modes,
                 k,
                 excluded_angles,
                 bool(exclude_plan_ids),
                 cancel_event,
                 promo_tasks,
+                raw_options,
             )
         )
     except BaseException as exc:
@@ -401,6 +419,54 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
             context.job_store.mark_failed(job_id, f"规划任务投递失败: {exc}")
         raise
     return {"job_id": job_id, "k": k, "batch_id": job_id}
+
+
+def _requested_episode_ids(params: dict[str, Any]) -> list[str] | None:
+    """解析显式取材集；缺省/null 表示不限制，沿用全部已完成集。"""
+    if "episode_ids" not in params or params.get("episode_ids") is None:
+        return None
+    raw = params.get("episode_ids")
+    if not isinstance(raw, list):
+        raise RpcDomainError(_ERR_EPISODE_INVALID, "episode_ids 必须是数组")
+    if any(not isinstance(item, str) or not item.strip() for item in raw):
+        raise RpcDomainError(_ERR_EPISODE_INVALID, "episode_ids 包含无效集 ID")
+    return [str(item) for item in raw]
+
+
+def _select_plan_episodes(
+    all_episodes: list[dict[str, Any]], requested_ids: list[str] | None
+) -> list[dict[str, Any]]:
+    """按项目集顺序返回可取材集，并在受理期拒绝越权/未分析/空选择。
+
+    顺序不跟随前端勾选数组：时间轴、连续集判断和集号展示都依赖项目内的规范集序。
+    """
+    if requested_ids is None:
+        return [episode for episode in all_episodes if episode["status"] == "done"]
+
+    if not requested_ids:
+        raise RpcDomainError(_ERR_EPISODE_INVALID, "请至少选择一集作为取材范围")
+
+    by_id = {str(episode["id"]): episode for episode in all_episodes}
+    unknown = [episode_id for episode_id in requested_ids if episode_id not in by_id]
+    if unknown:
+        raise RpcDomainError(_ERR_EPISODE_INVALID, "取材范围包含不属于当前项目的集")
+
+    unique_ids = list(dict.fromkeys(requested_ids))
+    pending = [
+        str(by_id[episode_id].get("episode_number") or episode_id)
+        for episode_id in unique_ids
+        if by_id[episode_id]["status"] != "done"
+    ]
+    if pending:
+        shown = "、".join(pending[:10])
+        suffix = "…" if len(pending) > 10 else ""
+        raise RpcDomainError(
+            _ERR_EPISODE_INVALID,
+            f"所选集尚未完成分析，不能取材：{shown}{suffix}",
+        )
+
+    selected = set(unique_ids)
+    return [episode for episode in all_episodes if str(episode["id"]) in selected]
 
 
 def _promo_tasks_of(params: dict[str, Any]) -> list[str]:
@@ -424,6 +490,40 @@ def _promo_tasks_of(params: dict[str, Any]) -> list[str]:
         )
     # 去重但保留用户点击顺序：方案列表按目标顺序排，页面不用再排一次
     return list(dict.fromkeys(tasks))
+
+
+def _raw_options_of(params: dict[str, Any]) -> dict[str, Any]:
+    """解析纯原片生成偏好；缺省值与 RawClipOptions 保持单一口径。"""
+    options = RawClipOptions()
+    if "raw_options" not in params or params.get("raw_options") is None:
+        return options.model_dump()
+
+    raw = params.get("raw_options")
+    if not isinstance(raw, dict):
+        raise RpcDomainError(_ERR_RAW_OPTIONS_INVALID, "raw_options 必须是对象")
+
+    target = raw.get("target_duration_s")
+    if target is not None:
+        if isinstance(target, bool) or not isinstance(target, (int, float)):
+            raise RpcDomainError(_ERR_RAW_OPTIONS_INVALID, "目标时长必须是数字秒数")
+        if not 5 <= float(target) <= 1800 or not float(target).is_integer():
+            raise RpcDomainError(
+                _ERR_RAW_OPTIONS_INVALID, "目标时长需是 5~1800 秒之间的整数"
+            )
+        options.target_duration_s = int(target)
+
+    source_mode = raw.get("source_mode", "auto")
+    if source_mode not in {"auto", "cross", "single"}:
+        raise RpcDomainError(
+            _ERR_RAW_OPTIONS_INVALID, "取材方式只支持 auto/cross/single"
+        )
+    options.source_mode = source_mode
+
+    avoid_history = raw.get("avoid_history", True)
+    if not isinstance(avoid_history, bool):
+        raise RpcDomainError(_ERR_RAW_OPTIONS_INVALID, "历史避重开关必须是布尔值")
+    options.avoid_history = avoid_history
+    return options.model_dump()
 
 
 def _excluded_angle_names(context: AppContext, exclude_plan_ids: list[str]) -> list[str]:

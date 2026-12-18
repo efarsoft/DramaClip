@@ -58,7 +58,7 @@ def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any
     installed = llama_assets.installed(context.data_dir)
     upgrade_from_bundled = state.get("variant") == runtime_manifest.BUNDLED_VARIANT and desired != runtime_manifest.BUNDLED_VARIANT
     if installed and not upgrade_from_bundled:
-        raise RpcDomainError(_ERR_MODEL_STATE, "llama.cpp 运行时已就绪")
+        raise RpcDomainError(_ERR_MODEL_STATE, "视觉运行时已就绪")
     active = first_active_job(context, "llama_runtime")
     if active is not None:
         raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
@@ -72,7 +72,7 @@ def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any
             ),
         )
         return (
-            f"llama.cpp 视觉运行时安装完成（{result['variant']}，{result['tag']}）："
+            f"视觉运行时安装完成（{result['variant']}，{result['tag']}）："
             f"{result.get('variant_reason', '')}"
         )
 
@@ -108,7 +108,7 @@ def audiocpp_install(context: AppContext, _params: dict[str, Any]) -> dict[str, 
     installed = audio_assets.installed(context.data_dir)
     upgrade_from_bundled = state.get("variant") == runtime_manifest.BUNDLED_VARIANT and desired != runtime_manifest.BUNDLED_VARIANT
     if installed and not upgrade_from_bundled:
-        raise RpcDomainError(_ERR_MODEL_STATE, "audio.cpp 运行时已就绪")
+        raise RpcDomainError(_ERR_MODEL_STATE, "语音运行时已就绪")
     active = first_active_job(context, "audiocpp_runtime")
     if active is not None:
         raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
@@ -122,7 +122,7 @@ def audiocpp_install(context: AppContext, _params: dict[str, Any]) -> dict[str, 
             ),
         )
         return (
-            f"audio.cpp 语音运行时安装完成（{result['variant']}，{result['tag']}）："
+            f"语音运行时安装完成（{result['variant']}，{result['tag']}）："
             f"{result.get('variant_reason', '')}"
         )
 
