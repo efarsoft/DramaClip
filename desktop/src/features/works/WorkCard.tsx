@@ -1,11 +1,19 @@
-/** 成品卡（卷三图5 目标形态）：逐片封面 + 角度名（金）+ 模式/取材/时间 + 四项自检徽章 + 动作行。
+/** 成品海报卡（成片库海报视图）：3:4 封面 + 模式/时长/质检角标，hover 浮出常用操作。
  *
- * 徽章三态是三种视觉（意见08）：✓ 实底绿 / ✕ 红底可看度量原文 / — 灰描边空心。
- * 「—」绝不是绿勾的另一种画法——量不到就是量不到。
+ *  降噪口径与改版原型一致：四项自检徽章不再铺满卡面，状态收敛为封面左下角一枚短角标，
+ *  度量原文进列表抽屉/详情页；卡身只留标题、取材时间、剧名与体积三行。
+ *  `SelfCheckChip` 仍供成片详情的自检分区使用（三态三种视觉，意见08）。
  */
-import type { CSSProperties, ReactElement } from 'react';
+import { useState, type CSSProperties, type ReactElement } from 'react';
 import { Button, Checkbox, Tag, Tooltip } from 'antd';
-import { PlayCircleOutlined } from '@ant-design/icons';
+import {
+  CheckOutlined,
+  CloseOutlined,
+  FolderOpenOutlined,
+  MinusOutlined,
+  PlayCircleOutlined,
+  ProfileOutlined,
+} from '@ant-design/icons';
 import type { WorkItem } from '@dramaclip/protocol';
 import { modeLabel } from '../../components/modeMeta';
 import { CardActionButton } from '../../components/CardActionButton';
@@ -18,8 +26,10 @@ import {
   formatSize,
   formatWhen,
   modeColor,
-  selfCheckBadges,
+  splitAngle,
+  workStateKey,
   type SelfCheckBadge,
+  type WorksFilterKey,
 } from './worksView';
 
 export interface WorkCardActions {
@@ -41,12 +51,18 @@ export function WorkCard({
   selected: boolean;
   actions: WorkCardActions;
 }): ReactElement {
+  const [hover, setHover] = useState(false);
   return (
     <div
       onClick={actions.onOpen}
+      onMouseEnter={() => { setHover(true); }}
+      onMouseLeave={() => { setHover(false); }}
       style={{
         background: tokens.bgContainer,
         border: `1px solid ${selected ? tokens.colorPrimary : tokens.borderSecondary}`,
+        boxShadow: selected || hover ? tokens.shadowPop : 'none',
+        transform: hover ? 'translateY(-2px)' : 'none',
+        transition: 'border-color .12s, transform .12s, box-shadow .12s',
         borderRadius: tokens.radiusCard,
         overflow: 'hidden',
         cursor: 'pointer',
@@ -54,16 +70,26 @@ export function WorkCard({
         flexDirection: 'column',
       }}
     >
-      <WorkPoster work={work} cover={work.cover_path ?? projectCover} selected={selected} onToggleSelect={actions.onToggleSelect} />
-      <CardBody work={work} actions={actions} />
+      <WorkPoster
+        work={work}
+        cover={work.cover_path ?? projectCover}
+        selected={selected}
+        hover={hover}
+        onToggleSelect={actions.onToggleSelect}
+        onPreview={actions.onPreview}
+        onFolder={actions.onFolder}
+        onJumpPlan={actions.onJumpPlan}
+      />
+      <CardBody work={work} onOpen={actions.onOpen} />
     </div>
   );
 }
 
-/** 卡身：角度名（金）+ 右对齐 mono「时长 · 体积」+ meta 行 + 徽章 + 动作行。 */
-function CardBody({ work, actions }: { work: WorkItem; actions: WorkCardActions }): ReactElement {
-  const metaLine = [
-    modeLabel(work.narration_mode),
+/** 卡身三行：角度短 Tag + 标题；取材 · 时间；剧名 + 体积。 */
+function CardBody({ work, onOpen }: { work: WorkItem; onOpen: () => void }): ReactElement {
+  const modeText = modeLabel(work.narration_mode);
+  const angle = splitAngle(work.angle, modeText);
+  const subLine = [
     episodeLabel(work.episode_ids),
     formatWhen(work.completed_at),
   ]
@@ -75,97 +101,109 @@ function CardBody({ work, actions }: { work: WorkItem; actions: WorkCardActions 
         padding: `${tokens.spaceSm} ${tokens.spaceMd} ${tokens.spaceMd}`,
         display: 'flex',
         flexDirection: 'column',
-        gap: tokens.spaceXs,
+        gap: 4,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
-        <AngleName work={work} onOpen={actions.onOpen} />
-        <span
-          style={{
-            marginLeft: 'auto',
-            fontFamily: tokens.fontFamilyMono,
-            fontSize: tokens.text.badge.size,
-            lineHeight: tokens.text.badge.leading,
-            color: tokens.textTertiary,
-            flexShrink: 0,
-          }}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+        {angle.tag ? (
+          <Tag color="gold" style={{ marginInlineEnd: 0, flexShrink: 0 }}>{angle.tag}</Tag>
+        ) : null}
+        <CardActionButton
+          ariaLabel={`打开成片详情：${angle.title}`}
+          onClick={onOpen}
+          style={{ display: 'inline-flex', minWidth: 0 }}
         >
-          {`${durationLabel(work.duration_s) || '—'} · ${formatSize(work.size_bytes)}`}
-        </span>
+          <span
+            style={{
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              color: tokens.textPrimary,
+              fontSize: tokens.text.meta.size,
+              lineHeight: tokens.text.meta.leading,
+              fontWeight: tokens.text.body.weightActive,
+            }}
+          >
+            {angle.title}
+          </span>
+        </CardActionButton>
       </div>
       <span
         style={{
           fontSize: tokens.text.badge.size,
           lineHeight: tokens.text.badge.leading,
           color: tokens.textTertiary,
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
         }}
       >
-        {metaLine}
+        {subLine}
       </span>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spaceXs }}>
-        {selfCheckBadges(work.selfcheck).map((badge) => (
-          <SelfCheckChip key={badge.key} badge={badge} />
-        ))}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: tokens.spaceSm,
+          marginTop: 1,
+          fontSize: tokens.text.badge.size,
+          color: tokens.textTertiary,
+        }}
+      >
+        <span
+          style={{
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {work.project_name}
+        </span>
+        <span style={{ fontFamily: tokens.fontFamilyMono, flexShrink: 0 }}>
+          {formatSize(work.size_bytes)}
+        </span>
       </div>
-      <CardActionRow work={work} actions={actions} />
     </div>
   );
 }
 
-/** 角度名（金）：与方案卡同款 Tag color="gold"；无角度（原声模式/方案已删）退到模式名。
- *  这里也是卡面的键盘入口：整卡点击留给鼠标，Tab 用户按这个真按钮打开详情。 */
-function AngleName({ work, onOpen }: { work: WorkItem; onOpen: () => void }): ReactElement {
-  const label = work.angle !== null && work.angle !== undefined && work.angle !== ''
-    ? work.angle
-    : modeLabel(work.narration_mode);
-  const content = work.angle !== null && work.angle !== undefined && work.angle !== ''
-    ? <Tag color="gold" style={{ marginRight: 0 }}>{work.angle}</Tag>
-    : (
-      <strong
-        style={{
-          color: tokens.textPrimary,
-          fontSize: tokens.text.meta.size,
-          lineHeight: tokens.text.meta.leading,
-          fontWeight: tokens.text.body.weightActive,
-        }}
-      >
-        {modeLabel(work.narration_mode)}
-      </strong>
-    );
-  return (
-    <CardActionButton ariaLabel={`打开成片详情：${label}`} onClick={onOpen} style={{ display: 'inline-flex' }}>
-      {content}
-    </CardActionButton>
-  );
-}
-
-/** 封面：9/12 竖幅（图5），逐片 cover_path 优先；左上模式角标、右下 mono 时长、右上勾选。 */
+/** 封面：3:4 竖幅；左上模式、右下时长、左下质检角标、右上勾选，hover 浮出圆形操作。 */
 function WorkPoster({
   work,
   cover,
   selected,
+  hover,
   onToggleSelect,
+  onPreview,
+  onFolder,
+  onJumpPlan,
 }: {
   work: WorkItem;
   cover?: string | null;
   selected: boolean;
+  hover: boolean;
   onToggleSelect: () => void;
+  onPreview: () => void;
+  onFolder: () => void;
+  onJumpPlan: () => void;
 }): ReactElement {
   return (
     <div
       className="work-poster"
-      style={{ position: 'relative', aspectRatio: '9 / 12', background: tokens.posterBase }}
+      style={{ position: 'relative', aspectRatio: '3 / 4', background: tokens.posterBase }}
     >
       <PosterArt cover={cover} mode={work.narration_mode} />
       <span style={{ position: 'absolute', inset: 0, background: tokens.posterScrim }} />
-      <span style={{ ...posterChipBase(), left: 6, top: 6, background: tokens.posterCaption, color: tokens.colorWhite }}>
+
+      <span style={{ ...posterChipBase(), left: 8, top: 8, background: tokens.posterCaption, color: tokens.colorWhite }}>
         {modeLabel(work.narration_mode)}
       </span>
       <span
         style={{
           ...posterChipBase(),
-          right: 6,
-          bottom: 6,
+          right: 8,
+          bottom: 8,
           background: tokens.posterCaption,
           color: tokens.colorWhite,
           fontFamily: tokens.fontFamilyMono,
@@ -173,13 +211,21 @@ function WorkPoster({
       >
         {durationLabel(work.duration_s) || '—'}
       </span>
-      <SelectPlate selected={selected} onToggleSelect={onToggleSelect} />
+
+      <QcCorner stateKey={workStateKey(work)} />
+      <SelectPlate selected={selected} visible={hover || selected} onToggleSelect={onToggleSelect} />
+      <HoverActions
+        visible={hover}
+        hasPlan={work.narration_plan_id !== null && work.narration_plan_id !== undefined && work.narration_plan_id !== ''}
+        onPreview={onPreview}
+        onFolder={onFolder}
+        onJumpPlan={onJumpPlan}
+      />
     </div>
   );
 }
 
 function PosterArt({ cover, mode }: { cover?: string | null; mode?: string }): ReactElement {
-  // 真值判断挡掉 null/''（库内 NULL 原样过线）：缺封面走占位，不请求 mediaUrl(null)
   if (cover) {
     return (
       <img
@@ -204,8 +250,47 @@ function PosterArt({ cover, mode }: { cover?: string | null; mode?: string }): R
   );
 }
 
-/** 勾选底板：深色 posterPlate 托底保证海报上可见；点击不冒泡到卡片的「打开详情」。 */
-function SelectPlate({ selected, onToggleSelect }: { selected: boolean; onToggleSelect: () => void }): ReactElement {
+const QC_CORNER: Record<WorksFilterKey, { label: string; color: string; icon: ReactElement | null }> = {
+  passed: { label: '通过', color: tokens.colorSuccess, icon: <CheckOutlined /> },
+  failed: { label: '异常', color: tokens.colorError, icon: <CloseOutlined /> },
+  partial: { label: '未量全', color: tokens.colorWarning, icon: <MinusOutlined /> },
+  unchecked: { label: '未检', color: tokens.textTertiary, icon: null },
+  all: { label: '', color: tokens.textTertiary, icon: null },
+};
+
+/** 海报左下质检短角标：深色托底保证压在封面上可读，颜色只做状态强调。 */
+function QcCorner({ stateKey }: { stateKey: WorksFilterKey }): ReactElement | null {
+  if (stateKey === 'all') return null;
+  const corner = QC_CORNER[stateKey];
+  return (
+    <span
+      style={{
+        ...posterChipBase(),
+        left: 8,
+        bottom: 8,
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        background: tokens.posterPlate,
+        color: corner.color,
+      }}
+    >
+      {corner.icon}
+      {corner.label}
+    </span>
+  );
+}
+
+/** 勾选底板：默认隐入封面，hover 或已选时出现；点击不冒泡到整卡打开。 */
+function SelectPlate({
+  selected,
+  visible,
+  onToggleSelect,
+}: {
+  selected: boolean;
+  visible: boolean;
+  onToggleSelect: () => void;
+}): ReactElement {
   return (
     <span
       onClick={(event) => {
@@ -213,16 +298,103 @@ function SelectPlate({ selected, onToggleSelect }: { selected: boolean; onToggle
       }}
       style={{
         position: 'absolute',
-        right: 6,
-        top: 6,
-        background: tokens.posterPlate,
-        borderRadius: tokens.radiusThumb,
+        right: 8,
+        top: 8,
         display: 'flex',
         padding: `${String(layout.posterChip.paddingBlock)}px ${String(layout.posterChip.paddingInline)}px`,
+        borderRadius: tokens.radiusThumb,
+        background: selected ? tokens.colorPrimary : tokens.posterPlate,
+        opacity: visible ? 1 : 0,
+        transition: 'opacity .12s',
       }}
     >
       <Checkbox checked={selected} onChange={onToggleSelect} aria-label="选择这条成片" />
     </span>
+  );
+}
+
+/** hover 居中操作层：透明时不拦截指针；圆形按钮自带海报托底。 */
+function HoverActions({
+  visible,
+  hasPlan,
+  onPreview,
+  onFolder,
+  onJumpPlan,
+}: {
+  visible: boolean;
+  hasPlan: boolean;
+  onPreview: () => void;
+  onFolder: () => void;
+  onJumpPlan: () => void;
+}): ReactElement {
+  const stop = (run: () => void) => (event: React.MouseEvent): void => {
+    event.stopPropagation();
+    run();
+  };
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 10,
+        background: tokens.posterScrim,
+        opacity: visible ? 1 : 0,
+        pointerEvents: visible ? 'auto' : 'none',
+        transition: 'opacity .15s',
+      }}
+    >
+      <RoundAction title="预览" label="预览" onClick={stop(onPreview)} icon={<PlayCircleOutlined />} />
+      <RoundAction title="打开所在文件夹" label="打开所在文件夹" onClick={stop(onFolder)} icon={<FolderOpenOutlined />} />
+      <Tooltip title={hasPlan ? '方案卡' : '方案已删除，追溯链断'}>
+        <span>
+          <RoundAction
+            title="方案卡"
+            label="方案卡"
+            disabled={!hasPlan}
+            onClick={stop(onJumpPlan)}
+            icon={<ProfileOutlined />}
+          />
+        </span>
+      </Tooltip>
+    </div>
+  );
+}
+
+function RoundAction({
+  title,
+  label,
+  icon,
+  disabled = false,
+  onClick,
+}: {
+  title: string;
+  label: string;
+  icon: ReactElement;
+  disabled?: boolean;
+  onClick: (event: React.MouseEvent) => void;
+}): ReactElement {
+  return (
+    <Button
+      type="text"
+      title={title}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      icon={icon}
+      style={{
+        width: 40,
+        height: 40,
+        borderRadius: tokens.radiusChip,
+        background: tokens.posterPlate,
+        border: `1px solid ${tokens.borderSecondary}`,
+        color: tokens.colorWhite,
+        display: 'grid',
+        placeItems: 'center',
+      }}
+    />
   );
 }
 
@@ -233,6 +405,7 @@ function posterChipBase(): CSSProperties {
     lineHeight: tokens.text.badge.leading,
     padding: `${String(layout.posterChip.paddingBlock)}px ${String(layout.posterChip.paddingInline)}px`,
     borderRadius: tokens.radiusChip,
+    whiteSpace: 'nowrap',
   };
 }
 
@@ -257,28 +430,5 @@ export function SelfCheckChip({ badge }: { badge: SelfCheckBadge }): ReactElemen
     <StatusChip tone="none" variant="outline" hint={badge.detail}>
       {badge.text}
     </StatusChip>
-  );
-}
-
-function CardActionRow({ work, actions }: { work: WorkItem; actions: WorkCardActions }): ReactElement {
-  const stop = (run: () => void) => (event: React.MouseEvent): void => {
-    event.stopPropagation();
-    run();
-  };
-  const hasPlan = work.narration_plan_id !== null && work.narration_plan_id !== undefined && work.narration_plan_id !== '';
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceXs }}>
-      <Button size="small" onClick={stop(actions.onPreview)}>
-        预览
-      </Button>
-      <Tooltip title={hasPlan ? '' : '方案已删除，追溯链断'}>
-        <Button size="small" disabled={!hasPlan} onClick={stop(actions.onJumpPlan)}>
-          方案卡
-        </Button>
-      </Tooltip>
-      <Button size="small" style={{ marginLeft: 'auto' }} onClick={stop(actions.onFolder)}>
-        打开所在文件夹
-      </Button>
-    </div>
   );
 }
