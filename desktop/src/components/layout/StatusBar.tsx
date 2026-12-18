@@ -50,6 +50,7 @@ export function StatusBar(): React.ReactElement {
   const meta = STATE_META[serviceState] ?? { label: serviceState, color: tokens.textTertiary };
   return (
     <div
+      className="dc-statusbar"
       style={{
         height: layout.statusBar.height,
         flexShrink: 0,

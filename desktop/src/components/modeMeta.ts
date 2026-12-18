@@ -10,7 +10,7 @@
  * MODE_INFO——排序是展示属性，身份色不能跟着排序漂。
  */
 import { create } from 'zustand';
-import type { ModeCardMeta, ModeVariantView, VariantBaseInfo } from '@dramaclip/protocol';
+import type { ModeCardMeta, ModeTemplateView, TemplateBaseInfo } from '@dramaclip/protocol';
 import { modesApi } from '../services/client';
 
 export interface ModeInfoItem {
@@ -49,16 +49,17 @@ const DEFAULT_CARDS: readonly ModeCardMeta[] = MODE_INFO.map((item, index) => ({
   hidden: false,
   order: index,
   overridden: false,
-  variant_of: null,
+  params: {},
+  template_of: null,
 }));
 
 interface ModeMetaState {
   /** 服务端合并视图；null=还没拉到（落 DEFAULT_CARDS 兜底）。 */
   cards: readonly ModeCardMeta[] | null;
   /** 全部变体（含已归档）：向导的编辑数据源；拉不到就是空表（兜底态没有变体）。 */
-  variants: readonly ModeVariantView[];
+  templates: readonly ModeTemplateView[];
   /** 能带变体的基础模式及其可覆盖的 brief 卡键。 */
-  variantBases: readonly VariantBaseInfo[];
+  templateBases: readonly TemplateBaseInfo[];
   /** refresh 是否已收场（成败都算）：避免失败后反复弹加载态。 */
   settled: boolean;
   refresh: () => Promise<void>;
@@ -66,16 +67,16 @@ interface ModeMetaState {
 
 export const useModeMetaStore = create<ModeMetaState>((set) => ({
   cards: null,
-  variants: [],
-  variantBases: [],
+  templates: [],
+  templateBases: [],
   settled: false,
   refresh: async () => {
     try {
       const result = await modesApi.list();
       set({
         cards: result.modes,
-        variants: result.variants,
-        variantBases: result.variant_bases,
+        templates: result.templates,
+        templateBases: result.template_bases,
         settled: true,
       });
     } catch {
@@ -91,13 +92,13 @@ export function useModeCards(): readonly ModeCardMeta[] {
 }
 
 /** 组件里的变体清单（响应式，含已归档）。 */
-export function useModeVariants(): readonly ModeVariantView[] {
-  return useModeMetaStore((state) => state.variants);
+export function useModeTemplates(): readonly ModeTemplateView[] {
+  return useModeMetaStore((state) => state.templates);
 }
 
 /** 组件里的「能带变体的基础模式」清单（响应式）。 */
-export function useModeVariantBases(): readonly VariantBaseInfo[] {
-  return useModeMetaStore((state) => state.variantBases);
+export function useModeTemplateBases(): readonly TemplateBaseInfo[] {
+  return useModeMetaStore((state) => state.templateBases);
 }
 
 /** 纯函数读（无 hooks 上下文用）：store 有合并视图用之，否则默认表。 */
@@ -112,12 +113,12 @@ export function selectableModeCards(): readonly ModeCardMeta[] {
 
 /** 卡片的引擎身份：变体归到它的基础模式，内置卡就是自己；未知 id 原样返回。 */
 export function baseModeOf(mode: string): string {
-  return modeCards().find((item) => item.mode === mode)?.variant_of ?? mode;
+  return modeCards().find((item) => item.mode === mode)?.template_of ?? mode;
 }
 
 /** 是不是用户造的变体卡（id 形状即可判定：服务端发号 `v_` + 8 位十六进制）。 */
-export function isVariantMode(mode: string | undefined): boolean {
-  return mode !== undefined && /^v_[0-9a-f]{8}$/.test(mode);
+export function isTemplateMode(mode: string | undefined): boolean {
+  return mode !== undefined && /^t_[0-9a-f]{8}$/.test(mode);
 }
 
 /** 模式 → 中文名；未知模式原样显示（宁可露 id 也不给空白），没有模式时统称「成片」。 */

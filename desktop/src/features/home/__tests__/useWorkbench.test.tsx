@@ -15,12 +15,14 @@ const projectList = vi.hoisted(() => vi.fn());
 const rpc = vi.hoisted(() => vi.fn());
 const listWorks = vi.hoisted(() => vi.fn());
 const jobsList = vi.hoisted(() => vi.fn());
+const pendingReview = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../services/client', () => ({
   projectApi: { list: (): unknown => projectList() },
   rpc: (method: string, params?: Record<string, unknown>): unknown => rpc(method, params),
   listWorks: (limit: number): unknown => listWorks(limit),
   jobsApi: { list: (limit: number, activeOnly?: boolean): unknown => jobsList(limit, activeOnly) },
+  narrationApi: { pendingReview: (): unknown => pendingReview() },
 }));
 
 const FAIL = new Error('服务未就绪');
@@ -30,9 +32,10 @@ function mockAllFail(): void {
   rpc.mockRejectedValue(FAIL);
   listWorks.mockRejectedValue(FAIL);
   jobsList.mockRejectedValue(FAIL);
+  pendingReview.mockRejectedValue(FAIL);
 }
 
-/** 全绿的一轮：models 非空、settings 有键、jobs 有 server_time。 */
+/** 全绿的一轮：models 非空、settings 有键、jobs 有 server_time、待审查有数。 */
 function mockAllOk(): void {
   projectList.mockResolvedValue([]);
   rpc.mockImplementation((method: string) =>
@@ -42,6 +45,7 @@ function mockAllOk(): void {
   );
   listWorks.mockResolvedValue([]);
   jobsList.mockResolvedValue({ jobs: [], server_time_ms: 1_700_000_000_000 });
+  pendingReview.mockResolvedValue({ count: 3 });
 }
 
 beforeEach(() => {
@@ -51,6 +55,7 @@ beforeEach(() => {
   rpc.mockClear();
   listWorks.mockClear();
   jobsList.mockClear();
+  pendingReview.mockClear();
   useUiStore.setState({ serviceState: 'ready' });
 });
 
@@ -71,7 +76,7 @@ it('首查全灭后按节奏重试，取全即恢复', async () => {
   expect(result.current.data.jobsAvailable).toBe(false);
   expect(result.current.data.models).toBeNull();
 
-  // 第二轮全绿：五个源都恢复
+  // 第二轮全绿：六个源都恢复
   mockAllOk();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5_000);
@@ -79,6 +84,18 @@ it('首查全灭后按节奏重试，取全即恢复', async () => {
   expect(result.current.data.jobsAvailable).toBe(true);
   expect(result.current.data.models).not.toBeNull();
   expect(result.current.data.llmBaseUrl).toBe('');
+  expect(result.current.data.pendingReview).toBe(3);
+});
+
+it('pending_review 单源失败：显示 null 不显示 0，且不影响其余源', async () => {
+  mockAllOk();
+  pendingReview.mockRejectedValue(FAIL);
+  const { result } = renderHook(() => useWorkbench());
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(result.current.data.pendingReview).toBeNull();
+  expect(result.current.data.jobsAvailable).toBe(true);
 });
 
 it('取全即停：不再发多余的一轮', async () => {

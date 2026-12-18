@@ -1,5 +1,6 @@
-/** 零配置试跑卡（2026-11-18 立项）：有项目没出过片时，右栏给一条「10 分钟出
- * 第一片」的免文案快捷路径——纯原片剪辑模式全链不触 LLM，编排见 useTrialRun。
+/** 零配置试跑卡（2026-11-18 立项）：给还没出过片的剧一条「10 分钟出第一片」的
+ * 免文案快捷路径——纯原片剪辑模式全链不触 LLM，编排见 useTrialRun。
+ * 工具箱「试跑一条」页签的卡片本体；剧选择由 TrialRunTab 负责。
  */
 import { Button, Card, Progress } from 'antd';
 import type { ReactElement } from 'react';

@@ -1,21 +1,46 @@
-/** 应用壳：自定义标题栏 + 图标导航栏 + 内容 + 底部状态栏。任务喂数挂在 App（components 层不得反向依赖 features）。 */
-import { tokens } from '../../styles/theme';
+/** 应用壳：可展开侧边栏 + 全局顶栏 + 内容区 + 底部状态栏。 */
+import { useState, type ReactElement, type ReactNode } from 'react';
 import { Outlet } from 'react-router-dom';
 import { Rail } from './Rail';
 import { StatusBar } from './StatusBar';
 import { TitleBar } from './TitleBar';
+import './appShell.css';
 
-export function AppLayout() {
+const COLLAPSE_KEY = 'dramaclip.sidebar-collapsed';
+
+function readCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(COLLAPSE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function AppLayout({ sidebarCreate }: { sidebarCreate?: ReactNode }): ReactElement {
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+
+  const toggleCollapsed = (): void => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0');
+      } catch {
+        // 偏好写不进本地存储时只影响下次启动，不影响本次折叠。
+      }
+      return next;
+    });
+  };
+
   return (
-    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <TitleBar />
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-        <Rail />
-        <main style={{ flex: 1, minWidth: 0, overflow: 'hidden', padding: `${tokens.spaceXl} ${tokens.space2xl}` }}>
+    <div className={`dc-app${collapsed ? ' is-collapsed' : ''}`}>
+      <Rail collapsed={collapsed} onToggle={toggleCollapsed} createAction={sidebarCreate} />
+      <div className="dc-main">
+        <TitleBar />
+        <main className="dc-content">
           <Outlet />
         </main>
+        <StatusBar />
       </div>
-      <StatusBar />
     </div>
   );
 }

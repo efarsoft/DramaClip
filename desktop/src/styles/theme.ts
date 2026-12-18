@@ -161,19 +161,20 @@ export const layout = {
   field: { labelWidth: 250, controlWidth: 320, labelPaddingTop: 6, helpMarginTop: 3 },
   controlHeight: { sm: 28, md: 32 },
   rail: {
-    width: 68,
-    button: { width: 54, height: 52 },
+    width: 236,
+    collapsedWidth: 76,
+    button: { width: 54, height: 40 },
     divider: { width: 40 },
   },
   titleBar: {
-    height: 46,
+    height: 54,
     paddingX: tokens.spaceLg,
     brand: 22,
     windowButton: { width: 44 },
     /** 搜索框：clearance 是给放大镜与角标让位的宽度，不是间距档位，故逐值登记。 */
     search: { width: 340, clearanceLeft: 28, clearanceRight: 44, iconInset: tokens.spaceSm, resultsOffset: 32 },
   },
-  statusBar: { height: 26, paddingX: tokens.spaceLg },
+  statusBar: { height: 28, paddingX: tokens.spaceLg },
   footer: { height: 46, paddingX: tokens.spaceLg },
   sectionBar: { width: 3, height: 13 },
   /** 芯片内边距：纵向 2px 不在阶梯上，本批只搬进唯一真相源，不改值。 */

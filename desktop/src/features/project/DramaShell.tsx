@@ -1,28 +1,19 @@
-/** 剧空间壳（W3·档3 结构手术 §3.2-1）：单路由 /drama/:id，两块内容上下堆叠。
+/** 剧空间壳：单路由 /drama/:id，按五段工作区切换面板。
  *
- * 0.2.8 B 线：滚动容器最顶部多一块「概览」（`overview`），**不是第五盏阶段灯**
- * （加灯会污染矩阵的四阶段比较）。它是只读聚合，与两段内容互不依赖。
- *
- * 阶段条是纯锚点：?focus= 由 StageBar/入口路径携带（overview/analysis/intake → 分析区块，
- * planning/export → 出片区块内部锚由 useFocusScroll 接管），滚动监听把「当前段」
- * 归到真实滚动位置——①④ 可达性问题由构造消失（旧双路由把 ①②③④ 切歪）。
- * 剧找不到时横幅压顶但区块照渲染：壳是加法，不替域页做「渲染与否」的决定。
+ * 旧 ?focus= 锚点仍可识别：intake/analysis 进分析台，planning 进规划，
+ * export 进成片记录。面板切换使用 hidden 保活，避免在分析/规划之间来回时丢掉
+ * 表单状态、批次轮询和方案勾选。
  */
 import { Alert, Button } from 'antd';
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { LeftOutlined } from '@ant-design/icons';
+import { useEffect, type ReactElement, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { tokens } from '../../styles/theme';
-import { StageBar } from '../stages/StageBar';
-import { type StageKey } from '../stages/stageState';
+import { dramaTabFromFocus, type DramaTabId } from '../../app/routes';
+import { BlockNoteLine } from '../stages/StageMicro';
 import { useDramaFacts } from './useDramaFacts';
-
-/** 四段在真实内容里的落点：① 素材头 / ② 分析双栏 / ③ 规划 / ④ 出片。 */
-const STAGE_ANCHORS: readonly (readonly [StageKey, string])[] = [
-  ['intake', 'drama-section-intake'],
-  ['analysis', 'drama-section-analysis'],
-  ['planning', 'drama-section-planning'],
-  ['export', 'drama-section-export'],
-];
+import { DramaTabBar } from './DramaTabBar';
+import './dramaWorkspace.css';
 
 export function DramaShell({
   overview,
@@ -38,46 +29,20 @@ export function DramaShell({
   const [searchParams] = useSearchParams();
   const id = projectId ?? '';
   const { state } = useDramaFacts(id);
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const focus = searchParams.get('focus');
-  const [current, setCurrent] = useState<StageKey>(
-    focus === 'analysis' ? 'analysis' : focus === 'planning' || focus === 'export' ? 'planning' : 'intake',
-  );
+  const tab = dramaTabFromFocus(focus);
 
-  // focus 锚点：overview / intake / analysis 滚到各自子区块；③④ 由出片页内部的
-  // useFocusScroll 接管（它读同一 query），这里只负责滚到区块骨架。
+  // 分析台内部仍保留「素材头 / 分析双栏」两个锚点。切到分析面板后再滚动，
+  // 避免在 display:none 面板里 scrollIntoView 不生效。
   useEffect(() => {
-    if (focus !== 'analysis' && focus !== 'intake' && focus !== 'overview') return;
-    const anchors: Readonly<Record<string, string>> = {
-      overview: 'drama-section-overview',
-      intake: 'drama-section-intake',
-      analysis: 'drama-section-analysis',
-    };
-    document.getElementById(anchors[focus] ?? focus)?.scrollIntoView({ block: 'start' });
-  }, [focus]);
-
-  // 滚动监听 → current（§3.2-1：current 由实际滚动子区块决定，不由路由后缀）。
-  // 四段各有锚点后 ①④ 才可能成为当前位置；锚点缺席（如域页占位）回退到两段口径。
-  const onScroll = (): void => {
-    const container = containerRef.current;
-    if (container === null) return;
-    const boundary = container.getBoundingClientRect().top + 96;
-    let best: StageKey = 'intake';
-    for (const [key, anchor] of STAGE_ANCHORS) {
-      const element = document.getElementById(anchor);
-      if (element !== null && element.getBoundingClientRect().top <= boundary) best = key;
-    }
-    const production = document.getElementById('drama-section-produce-block');
-    if (production !== null && production.getBoundingClientRect().top <= boundary) {
-      if (best === 'intake' || best === 'analysis') best = 'planning';
-    } else if (best === 'planning' || best === 'export') {
-      best = 'analysis';
-    }
-    setCurrent(best);
-  };
+    if (tab !== 'analysis') return;
+    if (focus !== 'analysis' && focus !== 'intake') return;
+    const anchorId = focus === 'intake' ? 'drama-section-intake' : 'drama-section-analysis';
+    document.getElementById(anchorId)?.scrollIntoView({ block: 'start' });
+  }, [focus, tab]);
 
   return (
-    <div style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
+    <div style={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column', gap: tokens.spaceMd }}>
       {state.kind === 'missing' && (
         <Alert
           type="warning"
@@ -96,33 +61,126 @@ export function DramaShell({
           }
         />
       )}
+
       {state.kind !== 'missing' && (
-        <StageBar
-          projectId={id}
-          stages={state.kind === 'ok' ? state.stages : null}
-          note={state.kind === 'ok' ? state.note : null}
-          factsError={state.kind === 'ok' ? state.factsError : null}
-          current={current}
-          activeStage={state.kind === 'ok' ? state.activeStage : null}
-          activeProgress={state.kind === 'ok' ? state.activeProgress : null}
-        />
+        <>
+          {state.kind === 'ok' && (
+            <DramaProjectHeader
+              name={state.project.name}
+              episodeCount={state.project.episode_count}
+              analyzedCount={state.project.analyzed_count ?? 0}
+              tab={tab}
+            />
+          )}
+          <DramaTabBar
+            projectId={id}
+            current={tab}
+            stages={state.kind === 'ok' ? state.stages : null}
+            note={state.kind === 'ok' ? state.note : null}
+            activeStage={state.kind === 'ok' ? state.activeStage : null}
+            activeProgress={state.kind === 'ok' ? state.activeProgress : null}
+          />
+          {state.kind === 'ok' && state.note !== null && (
+            <BlockNoteLine
+              note={state.note}
+              onAction={(route) => {
+                void navigate(route);
+              }}
+            />
+          )}
+          {state.kind === 'ok' && state.note === null && state.factsError !== null && (
+            <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
+              {`阶段账不可用：${state.factsError}。灯点灰是「取不到」，不是「没进行」。`}
+            </span>
+          )}
+        </>
       )}
+
       <div
-        ref={containerRef}
-        data-testid="drama-shell-scroll"
-        onScroll={onScroll}
-        style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: tokens.space2xl }}
+        data-testid="drama-shell-viewport"
+        style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
       >
-        <section id="drama-section-overview-block" style={{ display: 'flex', flexDirection: 'column' }}>
+        <WorkspacePanel active={tab === 'overview'} testId="drama-panel-overview">
           {overview}
-        </section>
-        <section id="drama-section-analysis-block" style={{ display: 'flex', flexDirection: 'column' }}>
+        </WorkspacePanel>
+        <WorkspacePanel active={tab === 'analysis'} testId="drama-panel-analysis">
           {analysis}
-        </section>
-        <section id="drama-section-produce-block" style={{ display: 'flex', flexDirection: 'column' }}>
+        </WorkspacePanel>
+        <WorkspacePanel active={tab === 'planning' || tab === 'review' || tab === 'exports'} testId="drama-panel-produce">
           {produce}
-        </section>
+        </WorkspacePanel>
       </div>
     </div>
+  );
+}
+
+const HEADER_HINT: Record<DramaTabId, string> = {
+  overview: '下一步动作以本页推荐为准',
+  analysis: '转写、热词和导出操作集中在素材工作条',
+  planning: '取材范围与生成参数只作用本次规划',
+  review: '确认文案和取材窗口后生成成片',
+  exports: '渲染进度、失败重试和历史成片集中在本页',
+};
+
+function DramaProjectHeader({
+  name,
+  episodeCount,
+  analyzedCount,
+  tab,
+}: {
+  name: string;
+  episodeCount: number;
+  analyzedCount: number;
+  tab: DramaTabId;
+}): ReactElement {
+  const navigate = useNavigate();
+  const allAnalyzed = episodeCount > 0 && analyzedCount >= episodeCount;
+  return (
+    <header className="dc-drama-header">
+      <Button
+        size="small"
+        icon={<LeftOutlined />}
+        onClick={() => {
+          void navigate('/dramas');
+        }}
+      >
+        项目
+      </Button>
+      <h1>{name}</h1>
+      <span className="dc-drama-meta">
+        共 <strong>{String(episodeCount)}</strong> 集
+      </span>
+      <span className="dc-drama-meta">
+        已分析 <strong>{String(analyzedCount)}/{String(episodeCount)}</strong>
+      </span>
+      {allAnalyzed && <span className="dc-drama-tag">分析已齐</span>}
+      <span className="dc-drama-header-side">{HEADER_HINT[tab]}</span>
+    </header>
+  );
+}
+
+function WorkspacePanel({
+  active,
+  testId,
+  children,
+}: {
+  active: boolean;
+  testId: string;
+  children: ReactNode;
+}): ReactElement {
+  return (
+    <section
+      data-testid={testId}
+      hidden={!active}
+      style={{
+        height: '100%',
+        minHeight: 0,
+        overflowY: 'auto',
+        display: active ? 'flex' : 'none',
+        flexDirection: 'column',
+      }}
+    >
+      {children}
+    </section>
   );
 }

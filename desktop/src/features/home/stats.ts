@@ -9,7 +9,7 @@
  * 2. 周增不用 Date.now()——用 jobs.list 返回的 server_time_ms，同一把尺子量
  *    completed_at（服务端一律 _now_ms，同为毫秒）。
  */
-import type { WorkItem } from '@dramaclip/protocol';
+import type { JobInfo, WorkItem } from '@dramaclip/protocol';
 
 /** 低于此进度不外推：此时 elapsed/progress 的误差大于它的信息量。 */
 export const MIN_ETA_PROGRESS = 5;
@@ -95,5 +95,47 @@ export function buildStats(input: StatsInput): WorkbenchStats {
     workCount: input.works.length,
     workCountOverflow: overflow,
     workWeekDelta: overflow ? null : weekDelta,
+  };
+}
+
+/** 渲染队列 KPI 的口径：只认 export 类任务（2026-12 工作台设计稿）。
+ *
+ * 分析/规划类 job 走「我的剧」行与今日待办，不进渲染队列——把转写任务
+ * 算成"渲染"会让用户对着"渲染中 3 项"找不到 3 个成片。KPI 展示条数与
+ * ETA；失败条数交给右栏「渲染队列」面板的重试入口。
+ */
+export interface ExportQueueStats {
+  /** 在跑（pending+running）的 export 任务条数。 */
+  readonly runningCount: number;
+  /** KPI 上直接显示的值：取不到是 '—'，取得到是条数。 */
+  readonly runningValue: string;
+  /** '' = 不显示预计时间（无在跑或不可算）。 */
+  readonly etaLabel: string;
+  /** 失败且未被新一轮重试顶替的 export 任务条数（面板给重试入口）。 */
+  readonly failedCount: number;
+}
+
+export function exportQueueStats(
+  jobs: readonly JobInfo[],
+  jobsAvailable: boolean,
+  serverTimeMs: number,
+): ExportQueueStats {
+  if (!jobsAvailable) {
+    return { runningCount: 0, runningValue: '—', etaLabel: '', failedCount: 0 };
+  }
+  const exports = jobs.filter((job) => job.type === 'export');
+  const running = exports.filter((job) => job.status === 'pending' || job.status === 'running');
+  // 失败行只在没有同 ref_id 的新一轮在跑时才算"待重试"：retry 会建新 job，
+  // 旧失败行此时是历史，不是现状。
+  const activeRefs = new Set(running.map((job) => job.ref_id ?? ''));
+  const failed = exports.filter((job) => job.status === 'failed' && !activeRefs.has(job.ref_id ?? ''));
+  return {
+    runningCount: running.length,
+    runningValue: String(running.length),
+    etaLabel: etaLabel(
+      running.map((job) => ({ id: job.id, progress: job.progress, createdAtMs: job.created_at })),
+      serverTimeMs,
+    ),
+    failedCount: failed.length,
   };
 }

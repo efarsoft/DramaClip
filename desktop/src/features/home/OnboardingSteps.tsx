@@ -58,7 +58,7 @@ export function OnboardingSteps({
     // 首页引导只做非阻塞提示；完整探测与升级进度仍在引擎中心「运行环境」页。
     Promise.resolve(audiocppRuntimeApi.status())
       .then((status) => {
-        if (!alive || !status?.installed || status.variant !== 'cpu') return;
+        if (!alive || !status.installed || status.variant !== 'cpu') return;
         const recommended = status.recommended_variant ?? '';
         if (recommended !== '' && recommended !== 'cpu') setUpgradeVariant(recommended);
       })

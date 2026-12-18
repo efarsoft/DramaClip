@@ -9,11 +9,19 @@ import { OverviewBlock } from '../OverviewBlock';
 
 const overviewApi = vi.fn<(projectId: string) => Promise<ProjectOverview>>();
 const narrativeApi = vi.fn<(projectId: string, force?: boolean) => Promise<OverviewNarrative>>();
+const listPlansApi = vi.fn(() => Promise.resolve([]));
+const listExportsApi = vi.fn(() => Promise.resolve([]));
 
 vi.mock('../../../services/client', () => ({
   projectApi: {
     overview: (projectId: string) => overviewApi(projectId),
     overviewNarrative: (projectId: string, force?: boolean) => narrativeApi(projectId, force),
+  },
+  narrationApi: {
+    listPlans: () => listPlansApi(),
+  },
+  exportApi: {
+    list: () => listExportsApi(),
   },
 }));
 
@@ -97,6 +105,10 @@ function mount(): void {
 beforeEach(() => {
   overviewApi.mockReset();
   narrativeApi.mockReset();
+  listPlansApi.mockClear();
+  listExportsApi.mockClear();
+  listPlansApi.mockResolvedValue([]);
+  listExportsApi.mockResolvedValue([]);
 });
 
 afterEach(() => {

@@ -37,14 +37,14 @@ export function HighlightsCard({
 
 export function ActionsCard({ onReanalyze }: { onReanalyze: () => void }): React.ReactElement {
   return (
-    <Card size="small" title="操作">
-      <div style={{ display: 'flex', gap: tokens.spaceSm, alignItems: 'center' }}>
-        <Button size="small" onClick={onReanalyze}>
-          重新分析本集（重转写）
-        </Button>
+    <Card size="small" title="本集操作">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm, alignItems: 'stretch' }}>
         <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
           修正转写后先「重跑语义」刷新高光；重分析会覆盖本集转写。
         </span>
+        <Button size="small" danger onClick={onReanalyze}>
+          重新分析本集（重转写）
+        </Button>
       </div>
     </Card>
   );

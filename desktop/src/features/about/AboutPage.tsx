@@ -2,13 +2,12 @@
  *
  * 「检查更新」未实装——缺席而非假控件，实装后在此补。
  */
-import { InfoOutlined } from '@ant-design/icons';
-import { App as AntdApp, Button } from 'antd';
+import { Button } from 'antd';
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { PageHeader, PageSection, PageShell } from '../../components/layout/PageKit';
-import { appPaths, appVersion, revealInFolder, systemApi } from '../../services/client';
+import { appVersion, systemApi } from '../../services/client';
 import { errorText } from '../engines/errorText';
-import { mixins } from '../../styles/mixins';
 import { tokens, layout } from '../../styles/theme';
 import { OPEN_SOURCE } from './openSource';
 import logo from '../../assets/logo.png';
@@ -24,11 +23,11 @@ const COMPLIANCE =
 export function AboutPage(): ReactElement {
   return (
     <PageShell>
-      <PageHeader title="关于" desc="项目信息 · 版本 · 本地数据 · 许可与声明" />
+      <PageHeader title="帮助与关于" desc="反馈支持 · 项目信息 · 版本 · 许可与声明；数据目录、日志与成品目录已移至「设置 → 存储与目录」。" />
       <ProjectBlock />
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: tokens.space2xl, alignItems: 'start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.space2xl, minWidth: 0, maxWidth: layout.readable.width }}>
-          <LocalDataBlock />
+          <DataEntryCard />
           <WechatBlock />
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.space2xl, minWidth: 0 }}>
@@ -191,73 +190,21 @@ function VersionRow({
   );
 }
 
-function LocalDataBlock(): ReactElement {
-  const rows: readonly { label: string; key: 'root' | 'outputs' | 'models' | 'logs' | 'trash' }[] = [
-    { label: '成品目录', key: 'outputs' },
-    { label: '数据与数据库', key: 'root' },
-    { label: '模型目录', key: 'models' },
-    { label: '日志（含 LLM 留痕）', key: 'logs' },
-    { label: '回收站（删除的成片按日期暂存，清空才真删）', key: 'trash' },
-  ];
+/** 本地数据入口：路径/清理/迁移已收敛到设置页，这里只保留跳转，避免两处重复维护。 */
+function DataEntryCard(): ReactElement {
+  const navigate = useNavigate();
   return (
-    <PageSection title="本地数据" dense>
-      <div>
-        {rows.map((row) => (
-          <DataPathRow key={row.key} label={row.label} pathKey={row.key} />
-        ))}
+    <PageSection title="本地数据与目录">
+      <div style={COPY}>
+        成品、数据库、模型、日志与回收站目录，以及存储空间清理、成片导出位置与数据目录迁移，
+        已统一收敛到「设置 → 存储与目录」。
+      </div>
+      <div style={{ marginTop: tokens.spaceMd }}>
+        <Button type="primary" onClick={() => { void navigate('/settings'); }}>
+          前往存储与目录
+        </Button>
       </div>
     </PageSection>
-  );
-}
-
-function DataPathRow({
-  label,
-  pathKey,
-}: {
-  label: string;
-  pathKey: 'root' | 'outputs' | 'models' | 'logs' | 'trash';
-}): ReactElement {
-  const { message } = AntdApp.useApp();
-  const open = (): void => {
-    void appPaths()
-      .then((paths) => revealInFolder(paths[pathKey]))
-      .then((result) => {
-        if (!result.ok) message.info(result.reason ?? '打不开该目录');
-      })
-      .catch(() => undefined);
-  };
-  return (
-    <div style={{ ...mixins.listRow(), padding: `${tokens.spaceSm} ${tokens.spaceLg}` }}>
-      <span
-        style={{
-          fontSize: tokens.text.body.size,
-          lineHeight: tokens.text.body.leading,
-          color: tokens.textSecondary,
-        }}
-      >
-        {label}
-      </span>
-      <button
-        type="button"
-        onClick={open}
-        style={{
-          marginLeft: 'auto',
-          background: 'none',
-          border: 'none',
-          padding: 0,
-          color: tokens.colorPrimary,
-          fontSize: tokens.text.body.size,
-          lineHeight: tokens.text.body.leading,
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          gap: tokens.spaceXs,
-        }}
-      >
-        <InfoOutlined style={{ fontSize: tokens.glyph.icon }} />
-        打开
-      </button>
-    </div>
   );
 }
 

@@ -1,0 +1,68 @@
+.dc-drama-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 10px 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0)),
+    #171e2c;
+  border: 1px solid rgba(226, 232, 255, 0.08);
+  border-radius: 14px;
+  box-shadow: 0 18px 50px -28px rgba(0, 0, 0, 0.72);
+}
+
+.dc-drama-header h1 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.35;
+  font-weight: 700;
+  color: #f2f5ff;
+  white-space: nowrap;
+}
+
+.dc-drama-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #9aa5bd;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.dc-drama-meta strong {
+  color: #d8deef;
+  font-family: var(--dc-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-weight: 650;
+}
+
+.dc-drama-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(72, 212, 151, 0.24);
+  background: rgba(72, 212, 151, 0.1);
+  color: #48d497;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.dc-drama-header-side {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #7f8aa5;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@media (max-width: 1100px) {
+  .dc-drama-header-side {
+    display: none;
+  }
+}

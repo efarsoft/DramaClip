@@ -1,0 +1,963 @@
+.dc-home-scroll {
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.dc-home {
+  padding: 18px 24px 14px;
+  --dc-home-line: rgba(148, 163, 205, 0.13);
+  --dc-home-line-strong: rgba(148, 163, 205, 0.22);
+  --dc-home-ink: #f0f4ff;
+  --dc-home-ink-2: #a8b4ce;
+  --dc-home-ink-3: #8291b2;
+  --dc-home-accent: #7c9cff;
+  --dc-home-accent-hover: #93aeff;
+  --dc-home-accent-soft: rgba(124, 156, 255, 0.13);
+  --dc-home-violet: #9b7bff;
+  --dc-home-ok: #34d399;
+  --dc-home-warn: #fbbf24;
+  --dc-home-bad: #f87171;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  max-width: 1540px;
+  margin: 0 auto;
+  color: var(--dc-home-ink);
+}
+
+.dc-home-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.dc-home-eyebrow {
+  margin-bottom: 5px;
+  color: var(--dc-home-ink-3);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.dc-home-title {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.25;
+  font-weight: 720;
+  letter-spacing: -0.02em;
+}
+
+.dc-home-sub {
+  margin-top: 5px;
+  color: var(--dc-home-ink-2);
+  font-size: 13px;
+}
+
+.dc-home-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+}
+
+.dc-home-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 11px;
+}
+
+.dc-home-kpi {
+  min-height: 78px;
+  padding: 12px 14px 11px;
+  border: 1px solid var(--dc-home-line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(28, 37, 64, 0.78), rgba(20, 27, 48, 0.78));
+  box-shadow: 0 10px 30px rgba(3, 7, 18, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  position: relative;
+  overflow: hidden;
+}
+
+.dc-home-kpi::after {
+  content: '';
+  position: absolute;
+  right: -30px;
+  bottom: -42px;
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(124, 156, 255, 0.12), transparent 68%);
+  pointer-events: none;
+}
+
+.dc-home-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--dc-home-ink-3);
+  font-size: 12px;
+}
+
+.dc-home-kpi-icon {
+  width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--dc-home-ink-2);
+  font-size: 15px;
+}
+
+.dc-home-kpi-value {
+  margin-top: 7px;
+  font-size: 24px;
+  line-height: 1;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.dc-home-kpi-value small {
+  margin-left: 3px;
+  color: var(--dc-home-ink-3);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.dc-home-kpi-desc {
+  margin-top: 5px;
+  color: var(--dc-home-ink-3);
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dc-home-kpi-desc.is-warn {
+  color: #e8c66b;
+}
+
+.dc-home-kpi-desc.is-info {
+  color: #9cc4ff;
+}
+
+.dc-home-track {
+  height: 4px;
+  margin-top: 9px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.dc-home-track > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--dc-home-accent), var(--dc-home-violet));
+}
+
+.dc-home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.72fr) minmax(330px, 0.88fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.dc-home-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dc-home-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 270px;
+  min-height: 184px;
+  overflow: hidden;
+  border: 1px solid rgba(124, 156, 255, 0.2);
+  border-radius: 18px;
+  background: linear-gradient(110deg, rgba(19, 27, 51, 0.98) 0%, rgba(22, 29, 55, 0.96) 48%, rgba(28, 28, 58, 0.92) 100%);
+  box-shadow: 0 22px 60px -34px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.dc-home-hero::before {
+  content: '';
+  position: absolute;
+  width: 380px;
+  height: 380px;
+  right: 120px;
+  top: -210px;
+  background: radial-gradient(circle, rgba(124, 156, 255, 0.16), transparent 66%);
+  pointer-events: none;
+}
+
+.dc-home-hero-copy {
+  position: relative;
+  z-index: 2;
+  padding: 18px 20px;
+  min-width: 0;
+}
+
+.dc-home-hero-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 23px;
+  padding: 0 9px;
+  margin-bottom: 9px;
+  border-radius: 999px;
+  background: var(--dc-home-accent-soft);
+  color: #cdd9ff;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.dc-home-hero-chip i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dc-home-accent);
+  box-shadow: 0 0 0 3px rgba(124, 156, 255, 0.12);
+}
+
+.dc-home-hero-title {
+  margin: 0 0 6px;
+  font-size: 22px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.dc-home-hero-desc {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--dc-home-ink-2);
+  font-size: 12.8px;
+}
+
+.dc-home-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 13px;
+  flex-wrap: wrap;
+}
+
+.dc-home-hero-meta {
+  margin-top: 10px;
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  color: var(--dc-home-ink-3);
+  font-size: 11.5px;
+}
+
+.dc-home-hero-art {
+  position: relative;
+  min-height: 184px;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(7, 11, 24, 0.42);
+}
+
+.dc-home-side-link {
+  border: 0;
+  background: transparent;
+  color: var(--dc-home-accent-hover);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  padding: 0;
+}
+
+.dc-home-side-link:hover {
+  color: #d6e0ff;
+}
+
+.dc-home-recent-item,
+.dc-home-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding-left: 0;
+  padding-right: 0;
+  /* 原生 <button> 自带 UA 浅灰底与四周边框；设计稿行是透明底 + 顶部分隔线。 */
+  border: 0;
+  border-top: 1px solid var(--dc-home-line);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dc-home-recent-item:hover,
+.dc-home-queue-item:hover {
+  background: rgba(148, 163, 205, 0.07);
+}
+
+.dc-home-recent-item:focus-visible,
+.dc-home-queue-item:focus-visible {
+  outline: 2px solid var(--dc-home-accent);
+  outline-offset: -2px;
+}
+
+.dc-home-recent-item {
+  padding: 8px 0;
+}
+
+.dc-home-queue-item {
+  padding: 10px 0;
+}
+
+.dc-home-recent-item:first-child,
+.dc-home-queue-item:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.dc-home-recent-thumb {
+  width: 42px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #31416e, #171d33);
+  color: #b9c7ef;
+}
+
+.dc-home-item-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.dc-home-item-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dc-home-ink);
+  font-size: 12.5px;
+  font-weight: 620;
+}
+
+.dc-home-item-meta {
+  margin-top: 2px;
+  color: var(--dc-home-ink-3);
+  font-size: 11px;
+}
+
+.dc-home-item-meta.is-bad {
+  color: var(--dc-home-bad);
+}
+
+.dc-home-pill {
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dc-home-pill.is-ok {
+  color: #88e6c1;
+  background: rgba(52, 211, 153, 0.12);
+}
+
+.dc-home-pill.is-run {
+  color: #cdd9ff;
+  background: var(--dc-home-accent-soft);
+}
+
+.dc-home-pill.is-bad {
+  color: #f2a0a0;
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.dc-home-queue-track {
+  height: 4px;
+  margin-top: 7px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.dc-home-queue-track > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--dc-home-accent), var(--dc-home-violet));
+}
+
+.dc-home-empty-note {
+  color: var(--dc-home-ink-3);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+/* ── 对齐高保真原型：首页面板与旧 Ant Card 统一为同一套卡片语言 ── */
+.dc-panel,
+.dc-home .dc-home-grid .ant-card {
+  border: 1px solid var(--dc-home-line);
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(22, 30, 51, 0.96), rgba(18, 25, 44, 0.96));
+  box-shadow: 0 10px 30px rgba(3, 7, 18, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  overflow: hidden;
+}
+
+.dc-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px 9px;
+}
+
+.dc-panel-heading {
+  min-width: 0;
+}
+
+.dc-panel-title {
+  color: var(--dc-home-ink);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 720;
+  letter-spacing: -0.01em;
+}
+
+.dc-panel-sub {
+  margin-top: 1px;
+  color: var(--dc-home-ink-3);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.dc-panel-extra {
+  margin-left: auto;
+  flex: none;
+}
+
+.dc-panel-body {
+  padding: 0 16px 13px;
+}
+
+.dc-home-count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--dc-home-ink-3);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.dc-drama-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--dc-home-ink-3);
+  font-size: 13px;
+}
+
+.dc-home .ant-card {
+  border-color: var(--dc-home-line) !important;
+  border-radius: 18px !important;
+  background: linear-gradient(180deg, rgba(22, 30, 51, 0.96), rgba(18, 25, 44, 0.96)) !important;
+  box-shadow: 0 10px 30px rgba(3, 7, 18, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.035) !important;
+}
+
+.dc-home .ant-card-head {
+  min-height: 0 !important;
+  padding: 13px 16px 0 !important;
+  border-bottom: 0 !important;
+}
+
+.dc-home .ant-card-head-title {
+  padding: 0 0 9px !important;
+  font-size: 15px !important;
+  line-height: 22px !important;
+  font-weight: 720 !important;
+  letter-spacing: -0.01em;
+}
+
+.dc-home .ant-card-body {
+  padding: 0 16px 13px !important;
+}
+
+.dc-home .ant-btn {
+  height: 34px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.dc-home .ant-btn-sm {
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.dc-home .ant-btn-default:not(.ant-btn-primary):not(.ant-btn-dangerous) {
+  border-color: rgba(148, 163, 205, 0.22);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--dc-home-ink);
+}
+
+.dc-home .ant-btn-default:not(.ant-btn-primary):not(.ant-btn-dangerous):hover {
+  border-color: rgba(148, 163, 205, 0.34);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--dc-home-ink);
+}
+
+/* 我的剧：原型的分隔行（poster + 剧名/meta + 四步流 + 卡点句 + 行动按钮）。 */
+.dc-drama-filters {
+  gap: 7px !important;
+}
+
+.dc-drama-chip {
+  height: 28px !important;
+  padding: 0 11px !important;
+  border: 1px solid var(--dc-home-line) !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.025) !important;
+  color: var(--dc-home-ink-3) !important;
+  font-size: 12px !important;
+  font-weight: 600;
+}
+
+.dc-drama-chip.is-on {
+  border-color: rgba(124, 156, 255, 0.22) !important;
+  background: var(--dc-home-accent-soft) !important;
+  color: #dfe7ff !important;
+}
+
+.dc-drama-list {
+  /* 原生 <ul> 自带 40px 左内边距与圆点：不清会在海报左侧留出整条异常空白列。 */
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  gap: 0 !important;
+}
+
+.dc-drama-row {
+  display: grid !important;
+  /* 第一轨 44px 与设计稿 .drama-row 一致（海报 40px，右侧留 4px 呼吸）；勿改成 40px。 */
+  grid-template-columns: 44px minmax(0, 1.35fr) minmax(190px, 0.9fr) minmax(150px, 0.72fr) auto;
+  gap: 13px !important;
+  align-items: center !important;
+  padding: 10px 2px !important;
+  border: 0 !important;
+  border-top: 1px solid var(--dc-home-line) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.dc-drama-row:first-child {
+  border-top: 0 !important;
+}
+
+.dc-drama-row.is-hero {
+  border-radius: 12px !important;
+  background: var(--dc-home-accent-soft) !important;
+  padding-left: 10px !important;
+  padding-right: 10px !important;
+  border-top: 1px solid rgba(124, 156, 255, 0.24) !important;
+}
+
+/* 主体列（剧名 + meta）：占第 2 轨，内部纵排。 */
+.dc-drama-main {
+  display: flex !important;
+  flex-direction: column;
+  gap: 2px !important;
+  min-width: 0;
+}
+
+.dc-drama-row > .ant-btn {
+  grid-column: 5;
+  justify-self: end;
+  flex-shrink: 0;
+}
+
+.dc-drama-poster {
+  grid-column: 1;
+  width: 40px !important;
+  height: 56px !important;
+  border-radius: 7px !important;
+  font-size: 15px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 18px -10px #000;
+}
+
+.dc-drama-name {
+  align-items: center;
+  gap: 8px;
+}
+
+.dc-drama-name .dc-drama-hero-chip {
+  margin-right: 6px;
+  font-weight: 600;
+}
+
+/* 四步流（分析→规划→审查→成片）：done 灰绿点、current 主色亮圈。 */
+.dc-stage-flow {
+  grid-column: 3;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.dc-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #6f7d9d;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.dc-stage.is-done {
+  color: #8fa2c9;
+}
+
+.dc-stage.is-done .dc-stage-dot {
+  background: var(--dc-home-ok);
+}
+
+.dc-stage.is-current {
+  color: #dce5ff;
+  font-weight: 700;
+}
+
+.dc-stage.is-current .dc-stage-dot {
+  background: var(--dc-home-accent);
+  box-shadow: 0 0 0 3px rgba(124, 156, 255, 0.12);
+}
+
+.dc-stage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(111, 125, 157, 0.5);
+}
+
+.dc-stage-line {
+  width: 14px;
+  height: 1px;
+  background: #33405f;
+  margin: 0 5px;
+}
+
+/* 卡点句芯片：warn=要确认，info=进行中，中性=沉淀信息。 */
+.dc-drama-note {
+  grid-column: 4;
+  color: var(--dc-home-ink-3);
+  font-size: 11.5px;
+  min-width: 0;
+}
+
+.dc-drama-note.warn {
+  color: #e2c46d;
+}
+
+.dc-drama-note.info {
+  color: #9cc4ff;
+}
+
+/* 渲染队列：设计稿三行结构（进度 pill + 名称 + 已耗时 / 细进度条 / 子行）。 */
+.dc-queue-item {
+  display: block;
+  padding: 10px 0;
+  border-top: 1px solid var(--dc-home-line);
+}
+
+.dc-queue-item:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.dc-queue-item.is-clickable {
+  cursor: pointer;
+}
+
+.dc-queue-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 7px;
+}
+
+.dc-queue-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dc-home-ink);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.dc-queue-elapsed {
+  color: #cdd9ff;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dc-queue-sub {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  color: var(--dc-home-ink-3);
+  font-size: 11px;
+  min-width: 0;
+}
+
+.dc-queue-sub .is-bad {
+  color: #f09a9a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-queue-retry {
+  flex: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--dc-home-accent-hover);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.dc-queue-retry:hover {
+  color: #c8d5ff;
+}
+
+/* 今日待办：轻量分隔行，避免旧列表行过高和过重。 */
+.dc-todo-list .dc-todo-row {
+  min-height: auto !important;
+  padding: 10px 0 !important;
+  gap: 10px !important;
+  align-items: flex-start !important;
+  border-bottom: 0 !important;
+  border-top: 1px solid var(--dc-home-line);
+}
+
+.dc-todo-list .dc-todo-row:first-child {
+  padding-top: 2px !important;
+  border-top: 0;
+}
+
+.dc-todo-row > span:first-child {
+  margin-top: 7px;
+}
+
+.dc-todo-row > span:nth-child(2) > span:first-child {
+  font-size: 13px !important;
+  line-height: 19px !important;
+  font-weight: 620;
+}
+
+.dc-todo-row > button {
+  align-self: center;
+  font-size: 12px !important;
+  font-weight: 650;
+}
+
+/* env-strip：待办面板底部一行环境就绪度（取代原整块环境面板）。 */
+.dc-env-strip {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--dc-home-line);
+  border-radius: 10px;
+  background: rgba(19, 26, 46, 0.7);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--dc-home-ink-2);
+  font-size: 11.5px;
+}
+
+.dc-env-strip .dc-home-side-link {
+  margin-left: auto;
+  flex: none;
+}
+
+.dc-env-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.dc-env-dot[data-ok='ok'] {
+  background: var(--dc-home-ok);
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.14);
+}
+
+.dc-env-dot[data-ok='bad'] {
+  background: var(--dc-home-warn);
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.14);
+}
+
+.dc-env-dot[data-ok='unknown'] {
+  background: var(--dc-home-ink-3);
+}
+
+/* Hero 视觉区（设计稿）：双帧预览 + 三轨时间线。 */
+.dc-home-hero-art {
+  position: relative;
+  min-height: 184px;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(7, 11, 24, 0.42);
+  overflow: hidden;
+}
+
+.dc-home-hero-visual {
+  position: absolute;
+  inset: 0;
+}
+
+.dc-home-preview {
+  position: absolute;
+  right: 112px;
+  top: 18px;
+  width: 82px;
+  height: 146px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(124, 156, 255, 0.22), transparent 42%),
+    linear-gradient(135deg, #28365f, #171d36 58%, #33264f);
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+
+.dc-home-preview.second {
+  right: 30px;
+  top: 36px;
+  width: 72px;
+  height: 128px;
+  opacity: 0.72;
+  transform: rotate(5deg);
+}
+
+.dc-home-preview::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 42%;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.55));
+}
+
+.dc-home-play {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(8, 12, 24, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #cdd9ff;
+  font-size: 16px;
+  z-index: 2;
+}
+
+.dc-home-timeline {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 14px;
+  height: 54px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(13, 19, 37, 0.78);
+  padding: 9px 9px 8px;
+  backdrop-filter: blur(8px);
+}
+
+.dc-home-track {
+  height: 9px;
+  border-radius: 4px;
+  margin-bottom: 6px;
+  display: flex;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.dc-home-track > i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: rgba(124, 156, 255, 0.42);
+}
+
+.dc-home-track > i.v {
+  background: rgba(155, 123, 255, 0.42);
+}
+
+.dc-home-track > i.g {
+  background: rgba(52, 211, 153, 0.34);
+}
+
+.dc-home-playhead {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 46%;
+  width: 1px;
+  background: #dbe4ff;
+  box-shadow: 0 0 8px rgba(219, 228, 255, 0.8);
+}
+
+@media (max-width: 1280px) {
+  .dc-drama-row {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+  }
+
+  .dc-stage-flow,
+  .dc-drama-note {
+    display: none;
+  }
+
+  .dc-drama-row > .ant-btn {
+    grid-column: 3;
+  }
+}
+
+@media (max-width: 1180px) {
+  .dc-home-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dc-home-hero {
+    grid-template-columns: 1fr;
+  }
+
+  .dc-home-hero-art {
+    display: none;
+  }
+
+  .dc-home-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

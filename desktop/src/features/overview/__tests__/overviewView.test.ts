@@ -1,6 +1,6 @@
 /** 概览五块的文案派生：一条断言一个口径，别让句子散回组件里。 */
 import { describe, expect, it } from 'vitest';
-import type { OverviewNarrative, ProjectOverview, StoryCharacter } from '@dramaclip/protocol';
+import type { NarrationPlan, OverviewNarrative, ProjectOverview, StoryCharacter } from '@dramaclip/protocol';
 import {
   CAST_LIMIT,
   castMeta,
@@ -8,7 +8,12 @@ import {
   gapLines,
   genreView,
   narrativeView,
+  overviewPrimaryAction,
+  planSummary,
   progressLine,
+  readyPlanCount,
+  completedExportCount,
+  recentPlans,
   stepIsOnPage,
   stepPath,
   topCast,
@@ -171,5 +176,42 @@ describe('题材与下一步', () => {
       '/drama/p1?focus=export',
     );
     expect(stepIsOnPage({ kind: 'intake', label: '去加素材', reason: '' })).toBe(true);
+  });
+
+  it('旧出片动作在五段式 IA 中先进审查方案', () => {
+    expect(
+      overviewPrimaryAction('p1', { kind: 'export', label: '去出片', reason: '已有方案' }),
+    ).toEqual({ label: '审查方案', path: '/drama/p1?focus=review' });
+  });
+});
+
+describe('概览 KPI 与最近方案', () => {
+  const plan = (id: string, status: 'ready' | 'draft', createdAt: number): NarrationPlan => ({
+    id,
+    project_id: 'p1',
+    narration_mode: 'cross_narration',
+    episode_ids: ['e1', 'e2'],
+    plan_data: { mode: 'cross_narration', timeline: [], narration_texts: [] },
+    status,
+    created_at: createdAt,
+    angle: '',
+  });
+
+  it('方案与成片计数只认真实完成态，缺账返回 null', () => {
+    expect(readyPlanCount(null)).toBeNull();
+    expect(readyPlanCount([plan('a', 'ready', 1), plan('b', 'draft', 2)])).toBe(1);
+    expect(completedExportCount(null)).toBeNull();
+    expect(
+      completedExportCount([
+        { id: 'j1', status: 'completed' },
+        { id: 'j2', status: 'failed' },
+      ] as never),
+    ).toBe(1);
+  });
+
+  it('最近方案按创建时间倒序，摘要给取材集数和状态', () => {
+    const items = [plan('old', 'ready', 1), plan('new', 'draft', 2)];
+    expect(recentPlans(items).map((item) => item.id)).toEqual(['new', 'old']);
+    expect(planSummary(plan('old', 'ready', 1))).toBe('取材 2 集 · 可审查');
   });
 });

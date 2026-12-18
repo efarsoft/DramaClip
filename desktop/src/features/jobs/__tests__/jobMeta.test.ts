@@ -91,7 +91,7 @@ describe('主体文案', () => {
       'Whisper Small（均衡）',
     );
     expect(jobSubject(job({ type: 'audiocpp_runtime', ref_id: 'rt' }), EMPTY_NAMES)).toBe(
-      'audio.cpp 语音运行时',
+      '语音运行时',
     );
     expect(jobSubject(job({ type: 'semantic', ref_id: 'ep1' }), EMPTY_NAMES)).toBe('单集语义重对齐');
     expect(jobSubject(job({ type: 'export', ref_id: 'export-1234567890' }), EMPTY_NAMES)).toBe(

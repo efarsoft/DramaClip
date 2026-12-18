@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
+import { MemoryRouter } from 'react-router-dom';
 import { systemApi } from '../../../services/client';
 
 vi.mock('../../../services/client', () => ({
@@ -27,18 +28,25 @@ afterEach(cleanup);
 
 function page(): void {
   render(
-    <AntdApp>
-      <AboutPage />
-    </AntdApp>,
+    <MemoryRouter>
+      <AntdApp>
+        <AboutPage />
+      </AntdApp>
+    </MemoryRouter>,
   );
 }
 
 describe('AboutPage', () => {
-  it('五个分区齐全：项目信息/版本/本地数据/开源许可/授权声明', () => {
+  it('页面标题与侧栏底部入口一致', () => {
+    page();
+    expect(screen.getByRole('heading', { name: '帮助与关于' })).toBeTruthy();
+  });
+
+  it('分区齐全：项目信息/版本/数据入口/开源许可/授权声明', () => {
     page();
     for (const text of [
-      '项目信息', '版本', '本地数据', '开源许可', '授权与合规声明',
-      'DramaClip', '成品目录', '日志（含 LLM 留痕）',
+      '项目信息', '版本', '本地数据与目录', '开源许可', '授权与合规声明',
+      'DramaClip',
     ]) {
       expect(screen.getByText(text), `缺 ${text}`).toBeTruthy();
     }
@@ -59,10 +67,12 @@ describe('AboutPage', () => {
     expect(screen.getByText(/7 天有效/)).toBeTruthy();
   });
 
-  it('本地数据五行各带「打开」入口（含回收站，§3.4 可达性）', () => {
+  it('本地数据已迁至设置：关于页只保留跳转入口，不再列五个目录打开行', () => {
     page();
-    expect(screen.getAllByText('打开')).toHaveLength(5);
-    expect(screen.getByText(/回收站/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '前往存储与目录' })).toBeTruthy();
+    expect(screen.queryByText('成品目录')).toBeNull();
+    expect(screen.queryByText('日志（含 LLM 留痕）')).toBeNull();
+    expect(screen.queryAllByText('打开')).toHaveLength(0);
   });
 
   it('版权行在页尾', () => {

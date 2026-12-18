@@ -9,7 +9,8 @@ import type {
   EpisodeCastMember,
   VisualFrame,
 } from '@dramaclip/protocol';
-import { ActionsCard, PlayerHighlightsRow } from './DetailCards';
+import { ActionsCard, HighlightsCard } from './DetailCards';
+import { PlayerCard } from './PlayerCard';
 import { reanalyzeEpisode } from './reanalyze';
 import { CurveCard } from './CurveCard';
 import { SpeakerMappingCard } from './SpeakerMappingCard';
@@ -76,9 +77,9 @@ export const EpisodeDetail = memo(function EpisodeDetail({
     return seen;
   }, [transcript]);
 
-    if (episode === null) return <EmptyDetail />;
+  if (episode === null) return <EmptyDetail />;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
+    <div className="dc-an-detail">
       {clipping && (
         <Alert
           type="warning"
@@ -86,35 +87,46 @@ export const EpisodeDetail = memo(function EpisodeDetail({
           title="这集源音频已经削顶。成片限幅只能压电平，不能把平顶长回来。"
         />
       )}
-      <PlayerHighlightsRow
-        episode={episode}
-        highlights={highlights}
-        videoRef={videoRef}
-        onSeek={seek}
-      />
-      <CurveCard points={conflicts} onSeek={seek} />
-      {visualFrames.length > 0 && (
-        <VisualTrackCard frames={visualFrames} engine={visualTrack?.engine} onSeek={seek} />
-      )}
-      <BottomCards
-        transcript={transcript}
-        cast={cast}
-        resyncing={resync.running}
-        onSeek={seek}
-        onSaveEdit={saveEdit}
-        speakerLabels={speakerLabels}
-        speakerMapping={speakerMapping}
-        onSpeakerMapping={setSpeakerMapping}
-        episodeNumber={episode.episode_number}
-        projectId={projectId}
-        onReload={onReload}
-        onRerun={() => {
-          runResync(resync, notifyError);
-        }}
-        onReanalyze={() => {
-          reanalyzeEpisode(projectId, episode.id, episode.episode_number, notifyOk, notifyError);
-        }}
-      />
+      <div className="dc-an-detail-layout">
+        <div className="dc-an-detail-main">
+          <PlayerCard
+            videoPath={episode.source_path}
+            title={`第${String(episode.episode_number)}集 · ${episode.name}`}
+            highlights={highlights}
+            duration={episode.duration ?? 0}
+            videoRef={videoRef}
+            onSeek={seek}
+          />
+          <CurveCard points={conflicts} onSeek={seek} />
+          {visualFrames.length > 0 && (
+            <VisualTrackCard frames={visualFrames} engine={visualTrack?.engine} onSeek={seek} />
+          )}
+          <BottomCards
+            transcript={transcript}
+            cast={cast}
+            resyncing={resync.running}
+            onSeek={seek}
+            onSaveEdit={saveEdit}
+            speakerLabels={speakerLabels}
+            speakerMapping={speakerMapping}
+            onSpeakerMapping={setSpeakerMapping}
+            episodeNumber={episode.episode_number}
+            projectId={projectId}
+            onReload={onReload}
+            onRerun={() => {
+              runResync(resync, notifyError);
+            }}
+          />
+        </div>
+        <aside className="dc-an-inspector">
+          <HighlightsCard highlights={highlights} onSeek={seek} />
+          <ActionsCard
+            onReanalyze={() => {
+              reanalyzeEpisode(projectId, episode.id, episode.episode_number, notifyOk, notifyError);
+            }}
+          />
+        </aside>
+      </div>
     </div>
   );
 });
@@ -132,7 +144,6 @@ interface BottomProps {
   projectId: string;
   onReload: () => void;
   onRerun: () => void;
-  onReanalyze: () => void;
 }
 
 function BottomCards(props: BottomProps): React.ReactElement {
@@ -158,7 +169,6 @@ function BottomCards(props: BottomProps): React.ReactElement {
         speakerMapping={props.speakerMapping}
         episodeNumber={props.episodeNumber}
       />
-      <ActionsCard onReanalyze={props.onReanalyze} />
     </>
   );
 }

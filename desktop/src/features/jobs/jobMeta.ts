@@ -91,8 +91,8 @@ export function jobSubject(job: JobInfo, names: JobSubjectNames): string {
   if (FILE_REF_TYPES.has(job.type)) return fileNameOf(ref) || jobTypeLabel(job.type);
   if (job.type === 'model_download') return names.models.get(ref) ?? `模型 ${shortId(ref)}`;
   if (job.type === 'model_import') return ref === '' ? '本地文件' : `导入 ${ref}`;
-  if (job.type === 'audiocpp_runtime') return 'audio.cpp 语音运行时';
-  if (job.type === 'llama_runtime') return 'llama.cpp 视觉运行时';
+  if (job.type === 'audiocpp_runtime') return '语音运行时';
+  if (job.type === 'llama_runtime') return '视觉运行时';
   if (job.type === 'export_selfcheck') return '历史成片补测';
   if (job.type === 'semantic') return '单集语义重对齐';
   return shortId(ref);

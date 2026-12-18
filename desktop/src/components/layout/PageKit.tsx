@@ -77,22 +77,30 @@ export function PageHeader({
   );
 }
 
-/** 分区卡：渐变竖条标题 + 可选 extra 槽（文字链/开关）。 */
+/** 分区卡：渐变竖条标题 + 可选副标题/extra 槽（文字链/开关）。 */
 export function PageSection({
   title,
+  subtitle,
   extra,
   dense = false,
   style,
+  className,
+  id,
   children,
 }: {
   title?: string;
+  subtitle?: string;
   extra?: ReactNode;
   dense?: boolean;
   style?: CSSProperties;
+  className?: string;
+  id?: string;
   children: ReactNode;
 }): React.ReactElement {
   return (
     <section
+      id={id}
+      className={className}
       style={{
         background: tokens.bgContainer,
         border: `1px solid ${tokens.borderSecondary}`,
@@ -105,24 +113,38 @@ export function PageSection({
         <div
           style={{
             ...mixins.sectionTitleRow(),
+            alignItems: subtitle !== undefined ? 'flex-start' : 'center',
             padding: `${tokens.spaceMd} ${tokens.spaceLg}`,
             borderBottom: `1px solid ${tokens.borderSecondary}`,
           }}
         >
-          <span style={mixins.sectionBar()} />
-          <span
-            style={{
-              fontSize: tokens.text.cardTitle.size,
-              lineHeight: tokens.text.cardTitle.leading,
-              fontWeight: tokens.text.cardTitle.weight,
-              color: tokens.textPrimary,
-              marginLeft: tokens.spaceSm,
-            }}
-          >
-            {title}
-          </span>
+          <span style={{ ...mixins.sectionBar(), marginTop: subtitle !== undefined ? tokens.spaceXs : 0 }} />
+          <div style={{ minWidth: 0, marginLeft: tokens.spaceSm }}>
+            <span
+              style={{
+                fontSize: tokens.text.cardTitle.size,
+                lineHeight: tokens.text.cardTitle.leading,
+                fontWeight: tokens.text.cardTitle.weight,
+                color: tokens.textPrimary,
+              }}
+            >
+              {title}
+            </span>
+            {subtitle !== undefined && (
+              <div
+                style={{
+                  marginTop: tokens.spaceXs,
+                  fontSize: tokens.text.meta.size,
+                  lineHeight: tokens.text.meta.leading,
+                  color: tokens.textTertiary,
+                }}
+              >
+                {subtitle}
+              </div>
+            )}
+          </div>
           {extra !== undefined && (
-            <span style={{ marginLeft: 'auto' }}>{extra}</span>
+            <span style={{ marginLeft: 'auto', flexShrink: 0 }}>{extra}</span>
           )}
         </div>
       )}

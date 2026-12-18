@@ -5,12 +5,12 @@
  *
  * 但就绪瞬间的首查仍可能一过性失败（冷盘/杀软首扫等），一次性取数会把
  * 瞬时失败永久钉在首页（装测 2026-11-16 实锤：jobs.list 首查失败 →
- * 「任务状态取不到」卡死，直到手动重启服务）。所以五源各自容错、未取全
+ * 「任务状态取不到」卡死，直到手动重启服务）。所以五源各自容错（pending_review 一样）、未取全
  * 时按 5s×6 重试取全即停——不做成无限轮询，那是 JobsFeed 的职责。
  *
- * 五个数据源全部是既有方法，本片零后端：
+ * 六个数据源：
  *   project.list · models.list · settings.get（只判 llm.base_url 是否为空）·
- *   export.list_works · jobs.list
+ *   export.list_works · jobs.list · narration.pending_review（2026-12 设计稿 KPI）
  *
  * 不调 project.dashboard_summary：它唯一的用处是 project_count，而 projects.length
  * 就是同一个数；它的 export_count 反而不可用（见 stats.ts 顶部注释）。少一次 RPC。
@@ -20,7 +20,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type { JobInfo, JobsListResult, ModelInfo, Project, WorkItem } from '@dramaclip/protocol';
-import { jobsApi, listWorks, projectApi, rpc } from '../../services/client';
+import { jobsApi, listWorks, narrationApi, projectApi, rpc } from '../../services/client';
 import { useUiStore } from '../../stores/ui';
 import { WORKS_SCAN_LIMIT } from './stats';
 
@@ -44,6 +44,8 @@ export interface WorkbenchData {
   readonly jobsError: string | null;
   readonly serverTimeMs: number;
   readonly works: WorkItem[];
+  /** 各剧最新批次中未提交渲染的方案数；null = 取失败（界面显示「—」，不显示 0）。 */
+  readonly pendingReview: number | null;
 }
 
 const EMPTY: WorkbenchData = {
@@ -56,6 +58,7 @@ const EMPTY: WorkbenchData = {
   jobsError: null,
   serverTimeMs: 0,
   works: [],
+  pendingReview: null,
 };
 
 export interface Workbench {
@@ -70,10 +73,10 @@ export function useWorkbench(): Workbench {
   const [data, setData] = useState<WorkbenchData>(EMPTY);
 
   const reload = useCallback(async (): Promise<boolean> => {
-    // 五源各自容错（此前 project.list 没接 catch：它一抛整个 Promise.all 拒绝，
-    // setData 不执行、五源全停留在空默认值——比单源失败更像“全新空态”）。
+    // 六源各自容错（此前 project.list 没接 catch：它一抛整个 Promise.all 拒绝，
+    // setData 不执行、六源全停留在空默认值——比单源失败更像“全新空态”）。
     let complete = true;
-    const [projects, models, settings, works, jobs] = await Promise.all([
+    const [projects, models, settings, works, jobs, pendingReview] = await Promise.all([
       projectApi.list().catch((): Project[] => {
         complete = false;
         return [];
@@ -97,6 +100,13 @@ export function useWorkbench(): Workbench {
           complete = false;
           return error instanceof Error ? error : new Error(String(error));
         }),
+      narrationApi
+        .pendingReview()
+        .then((result): number | null => Math.max(0, result.count))
+        .catch((): null => {
+          complete = false;
+          return null;
+        }),
     ]);
     setData({
       projects,
@@ -110,6 +120,7 @@ export function useWorkbench(): Workbench {
       // jobs.list 取不到时退回本机时钟——次优，但比拿 0 当"现在"好。
       serverTimeMs: jobs instanceof Error ? Date.now() : jobs.server_time_ms,
       works,
+      pendingReview,
     });
     return complete;
   }, []);

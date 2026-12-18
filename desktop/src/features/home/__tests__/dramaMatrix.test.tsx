@@ -137,18 +137,28 @@ describe('DramaMatrix 渲染', () => {
     return onNavigate;
   }
 
-  it('一行一部剧：剧名 + 集数/成品数 meta + 阶段灯', async () => {
+  it('一行一部剧：剧名 + 集/成片 meta + 四步流（分析→规划→审查→成片）', async () => {
     matrix();
     expect(await screen.findByText('替嫁新娘')).toBeTruthy();
     expect(screen.getByText('赘婿归来')).toBeTruthy();
-    expect(screen.getByText('6 集 · 2 部成品 · 刚刚')).toBeTruthy();
-    expect(screen.getAllByText('② 分析 —').length).toBe(2);
+    expect(screen.getByText('6 集 · 0 部成片 · 刚刚')).toBeTruthy();
+    expect(screen.getByText('6 集 · 2 部成片 · 刚刚')).toBeTruthy();
+    expect(screen.getAllByText('分析').length).toBe(2);
+    expect(screen.getAllByText('规划').length).toBe(2);
+    expect(screen.getAllByText('审查').length).toBe(2);
+    expect(screen.getAllByText('成片').length).toBe(2);
   });
 
-  it('聚合芯片显示计数，点击即筛选', async () => {
+  it('在跑剧的四步流：规划步亮 current，卡点句用 job.label 人读文本', async () => {
+    matrix();
+    expect(await screen.findByText('写方案 2/9')).toBeTruthy();
+    expect(screen.getByText('卡在分析：Whisper 缺模型：转写无法开始')).toBeTruthy();
+  });
+
+  it('聚合芯片显示计数（设计稿词：全部/进行中/待处理/已成片），点击即筛选', async () => {
     matrix();
     expect(await screen.findByRole('button', { name: '全部 2' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '有失败 1' }));
+    fireEvent.click(screen.getByRole('button', { name: '待处理 1' }));
     expect(screen.getByText('替嫁新娘')).toBeTruthy();
     expect(screen.queryByText('赘婿归来')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '全部 2' }));
@@ -171,31 +181,24 @@ describe('DramaMatrix 继续与卡点', () => {
     return onNavigate;
   }
 
-  it('继续按钮去 cont 路由，整行点击同一目的地', async () => {
+  it('行行动按钮去 cont 路由，整行点击同一目的地', async () => {
     const onNavigate = matrix();
     const continues = await screen.findAllByRole('button', { name: /继续出片|继续分析/ });
     const first = continues[0];
-    if (first === undefined) throw new Error('矩阵行没有继续按钮');
+    if (first === undefined) throw new Error('矩阵行没有行动按钮');
     fireEvent.click(first);
     expect(onNavigate).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText('替嫁新娘'));
     expect(onNavigate).toHaveBeenLastCalledWith('/drama/p1?focus=analysis');
   });
 
-  it('卡点动作按钮走自己的路由，不触发整行跳转', async () => {
-    const onNavigate = matrix();
-    fireEvent.click(await screen.findByRole('button', { name: /去处理/ }));
-    expect(onNavigate).toHaveBeenCalledTimes(1);
-    expect(onNavigate).toHaveBeenCalledWith('/drama/p1?focus=analysis');
-  });
-
-  it('继续上次：最近打开的剧置顶 + 芯片点名 + 铺底', async () => {
+  it('继续上次：最近打开的剧置顶（铺底与 primary 行动按钮由样式层表达）', async () => {
     window.localStorage.setItem(
       'dramaclip.last-drama',
       JSON.stringify({ id: 'p2', name: '赘婿归来', visitedAtMs: NOW }),
     );
     matrix();
-    expect(await screen.findByText('继续上次')).toBeTruthy();
+    await screen.findByText('替嫁新娘');
     const names = screen.getAllByText(/替嫁新娘|赘婿归来/).map((node) => node.textContent);
     expect(names[0]).toBe('赘婿归来');
   });
@@ -211,7 +214,22 @@ describe('DramaMatrix 继续与卡点', () => {
         onNavigate={vi.fn()}
       />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: '已出片 0' }));
+    fireEvent.click(await screen.findByRole('button', { name: '已成片 0' }));
     expect(screen.getByText('没有符合筛选的剧')).toBeTruthy();
+  });
+
+  it('一部剧都没有时引导导入，而不是误报筛选无结果', () => {
+    render(
+      <DramaMatrix
+        projects={[]}
+        works={[]}
+        jobs={[]}
+        serverTimeMs={NOW}
+        etaLabel=""
+        onNavigate={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/还没有剧/)).toBeTruthy();
+    expect(screen.queryByText('没有符合筛选的剧')).toBeNull();
   });
 });

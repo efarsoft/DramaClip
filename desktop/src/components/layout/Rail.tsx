@@ -1,118 +1,134 @@
-/** 导轨渲染组件：从 AppLayout 抽出以便单独被 RTL 测试。 */
+/** 全局侧边导航：展开显示分组与名称，收起为图标导轨；导航真相仍来自 navItems。 */
+import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
+import type { ReactElement, ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { ReactNode } from 'react';
-import { NAV_GROUPS, NAV_ITEMS, isNavActive } from '../../app/navItems';
-import { hoverBg } from '../../styles/mixins';
-import { layout, tokens } from '../../styles/theme';
+import {
+  NAV_GROUPS,
+  NAV_ITEMS,
+  NAV_SUPPORT_ITEMS,
+  isNavActive,
+  type NavGroup,
+  type NavItem,
+} from '../../app/navItems';
+import logo from '../../assets/logo.png';
+import { useNavBadges } from '../../stores/navBadges';
+import { useNavBadgesFeed } from './navBadgesFeed';
 
-export function Rail() {
-  const location = useLocation();
-  const navigate = useNavigate();
+const GROUP_LABELS: Record<NavGroup, string> = {
+  loop: '创作空间',
+  config: '资产与引擎',
+};
 
-  const groups: ReactNode[] = [];
-  for (let gi = 0; gi < NAV_GROUPS.length; gi++) {
-    const group = NAV_GROUPS[gi];
-    if (group === undefined) continue;
-    // 上组贴顶、下组钉底（规格 §2.1：配置与元信息沉底，桌面软件惯例）；
-    // 分隔线随下组走在钉底块之前。
-    const pinnedBottom = gi > 0;
-    if (pinnedBottom) {
-      groups.push(<div key="spacer" style={{ flex: 1 }} />);
-      groups.push(
-        <div
-          key="divider"
-          style={{
-            width: layout.rail.divider.width,
-            height: 1,
-            background: tokens.borderSecondary,
-            margin: `${tokens.spaceXs} 0`,
-          }}
-        />,
-      );
+export function Rail({
+  collapsed,
+  onToggle,
+  createAction,
+}: {
+  collapsed: boolean;
+  onToggle: () => void;
+  createAction?: ReactNode;
+}): ReactElement {
+  // 徽标取数在服务就绪后进行（测试里 serviceState 恒为启动中 → 不发请求）。
+  useNavBadgesFeed();
+  const badges = useNavBadges();
+  const badgeOf = (item: NavItem): { count: number; warn: boolean } | null => {
+    if (item.path === '/dramas' && badges.dramas !== null && badges.dramas > 0) {
+      return { count: badges.dramas, warn: false };
     }
-    for (const item of NAV_ITEMS) {
-      if (item.group !== group) continue;
-      const active = isNavActive(item, location.pathname);
-      groups.push(
-        <RailButton
-          key={item.path}
-          label={item.label}
-          icon={<item.icon style={{ fontSize: tokens.glyph.railIcon }} />}
-          active={active}
-          onClick={() => {
-            void navigate(item.path);
-          }}
-        />,
-      );
+    if (item.path === '/works' && badges.works !== null && badges.works > 0) {
+      return { count: badges.works, warn: false };
     }
-  }
-
+    if (item.path === '/engines' && badges.engineAttention !== null && badges.engineAttention > 0) {
+      return { count: badges.engineAttention, warn: true };
+    }
+    return null;
+  };
   return (
-    <nav
-      style={{
-        width: layout.rail.width,
-        flexShrink: 0,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: tokens.spaceSm,
-        paddingTop: tokens.spaceMd,
-        background: tokens.bgSidebar,
-        borderRight: `1px solid ${tokens.borderSecondary}`,
-      }}
-    >
-      {groups}
+    <aside className="dc-side" aria-label="全局导航">
+      <div className="dc-brand-row">
+        <img src={logo} alt="DramaClip" />
+        <div className="dc-brand-text">
+          <div className="dc-brand-name">DramaClip</div>
+          <div className="dc-brand-sub">DRAMA STUDIO</div>
+        </div>
+        <button
+          type="button"
+          className="dc-collapse-btn"
+          aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+          title={collapsed ? '展开侧边栏' : '收起侧边栏'}
+          onClick={onToggle}
+        >
+          {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+        </button>
+      </div>
+
+      {createAction}
+
+      <div className="dc-nav-scroll">
+        {NAV_GROUPS.map((group) => (
+          <NavGroupView key={group} group={group} collapsed={collapsed} badgeOf={badgeOf} />
+        ))}
+      </div>
+
+      <nav className="dc-side-bottom" aria-label="帮助与关于">
+        {NAV_SUPPORT_ITEMS.map((item) => (
+          <NavButton key={item.path} item={item} collapsed={collapsed} badge={null} />
+        ))}
+      </nav>
+    </aside>
+  );
+}
+
+function NavGroupView({
+  group,
+  collapsed,
+  badgeOf,
+}: {
+  group: NavGroup;
+  collapsed: boolean;
+  badgeOf: (item: NavItem) => { count: number; warn: boolean } | null;
+}): ReactElement {
+  return (
+    <nav className="dc-nav-group" aria-label={GROUP_LABELS[group]}>
+      {!collapsed && <div className="dc-nav-label">{GROUP_LABELS[group]}</div>}
+      {NAV_ITEMS.filter((item) => item.group === group).map((item) => (
+        <NavButton key={item.path} item={item} collapsed={collapsed} badge={badgeOf(item)} />
+      ))}
     </nav>
   );
 }
 
-function RailButton({
-  label,
-  icon,
-  active,
-  onClick,
+function NavButton({
+  item,
+  collapsed,
+  badge,
 }: {
-  label: string;
-  icon: ReactNode;
-  active: boolean;
-  onClick: () => void;
-}): React.ReactElement {
+  item: NavItem;
+  collapsed: boolean;
+  badge: { count: number; warn: boolean } | null;
+}): ReactElement {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const active = isNavActive(item, location.pathname);
+  const Icon = item.icon;
+
   return (
     <button
       type="button"
-      onClick={onClick}
-      style={{
-        width: layout.rail.button.width,
-        height: layout.rail.button.height,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: tokens.spaceXs,
-        borderRadius: tokens.radiusControl,
-        border: 'none',
-        background: active ? tokens.accentSoft : 'transparent',
-        color: active ? tokens.colorPrimary : tokens.textSecondary,
-        cursor: 'pointer',
-        transition: 'background 0.15s',
-      }}
-      onMouseEnter={(event) => {
-        if (!active) event.currentTarget.style.background = hoverBg;
-      }}
-      onMouseLeave={(event) => {
-        event.currentTarget.style.background = active ? tokens.accentSoft : 'transparent';
+      className={`dc-nav-item${active ? ' is-active' : ''}`}
+      aria-current={active ? 'page' : undefined}
+      title={collapsed ? item.label : undefined}
+      onClick={() => {
+        void navigate(item.path);
       }}
     >
-      {icon}
-      <span
-        style={{
-          fontSize: tokens.text.badge.size,
-          lineHeight: tokens.text.badge.leading,
-          fontWeight: active ? tokens.text.badge.weightActive : tokens.text.badge.weight,
-        }}
-      >
-        {label}
+      <span className="dc-nav-icon">
+        <Icon />
       </span>
+      <span className="dc-nav-label-text">{item.label}</span>
+      {badge !== null && (
+        <span className={`dc-nav-badge${badge.warn ? ' is-warn' : ''}`}>{String(badge.count)}</span>
+      )}
     </button>
   );
 }

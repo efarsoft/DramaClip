@@ -11,7 +11,11 @@ import {
   LEGACY_REDIRECTS,
   TOP_LEVEL_ROUTES,
   dramaEntryPath,
+  dramaExportsPath,
+  dramaFocusPath,
   dramaProducePath,
+  dramaReviewPath,
+  dramaTabFromFocus,
 } from '../routes';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -74,6 +78,20 @@ describe('信息架构一致性', () => {
     expect(sample).toBe('/drama/abc123?focus=overview');
     expect(dramaProducePath('abc123')).toBe('/drama/abc123?focus=planning');
     expect(DETAIL_ROUTES).toContain('/drama/:projectId');
+  });
+
+  it('五段工作区保留旧 focus 别名，并为审查/成片提供稳定路径', () => {
+    expect(dramaTabFromFocus(null)).toBe('overview');
+    expect(dramaTabFromFocus('intake')).toBe('analysis');
+    expect(dramaTabFromFocus('analysis')).toBe('analysis');
+    expect(dramaTabFromFocus('planning')).toBe('planning');
+    expect(dramaTabFromFocus('review')).toBe('review');
+    expect(dramaTabFromFocus('export')).toBe('exports');
+    expect(dramaTabFromFocus('exports')).toBe('exports');
+
+    expect(dramaReviewPath('p1')).toBe('/drama/p1?focus=review');
+    expect(dramaExportsPath('p1')).toBe('/drama/p1?focus=export');
+    expect(dramaFocusPath('p1', 'export')).toBe(dramaExportsPath('p1'));
   });
 
   it('三份清单内部都没有重复', () => {

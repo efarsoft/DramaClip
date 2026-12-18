@@ -6,13 +6,16 @@
  * ③ 下一步只给一个动作，按 §13.3 的优先级——给两个选项等于没给。
  */
 import type {
+  ExportJob,
+  NarrationPlan,
   OverviewNarrative,
   OverviewNextStep,
   OverviewStepKind,
   ProjectOverview,
   StoryCharacter,
 } from '@dramaclip/protocol';
-import { dramaFocusPath } from '../../app/routes';
+import { dramaFocusPath, dramaReviewPath } from '../../app/routes';
+import { MODE_INFO } from '../../components/modeMeta';
 
 export const CAST_LIMIT = 5;
 export const GAP_LIMIT = 3;
@@ -124,7 +127,63 @@ export function stepPath(projectId: string, step: OverviewNextStep): string {
   return dramaFocusPath(projectId, map[step.kind]);
 }
 
-/** 「去加素材」在原地（素材区就在下面），不该整页跳走。 */
+/** 「去加素材」在素材分析 Tab 内处理；五段式改造后由壳切 Tab，不再依赖概览页内锚点。 */
 export function stepIsOnPage(step: OverviewNextStep): boolean {
   return step.kind === 'intake';
 }
+
+export interface OverviewAction {
+  readonly label: string;
+  readonly path: string;
+}
+
+/** 旧阶段账本的 export 动作在新 IA 中落到「审查方案」：生成成片前先选方案。 */
+export function overviewPrimaryAction(projectId: string, step: OverviewNextStep): OverviewAction {
+  if (step.kind === 'export') {
+    return { label: '审查方案', path: dramaReviewPath(projectId) };
+  }
+  return { label: step.label, path: stepPath(projectId, step) };
+}
+
+export function readyPlanCount(plans: readonly NarrationPlan[] | null): number | null {
+  if (plans === null) return null;
+  return plans.filter((plan) => plan.status === 'ready').length;
+}
+
+export function completedExportCount(exports: readonly ExportJob[] | null): number | null {
+  if (exports === null) return null;
+  return exports.filter((job) => job.status === 'completed').length;
+}
+
+export function recentPlans(plans: readonly NarrationPlan[] | null, limit = 4): NarrationPlan[] {
+  if (plans === null) return [];
+  return [...plans]
+    .sort((a, b) => b.created_at - a.created_at)
+    .slice(0, limit);
+}
+
+export function planModeLabel(plan: NarrationPlan): string {
+  return MODE_INFO.find((item) => item.mode === plan.narration_mode)?.label ?? plan.narration_mode;
+}
+
+export function planStatusText(status: NarrationPlan['status']): string {
+  switch (status) {
+    case 'ready':
+      return '可审查';
+    case 'draft':
+      return '草稿';
+    case 'running':
+      return '生成中';
+    case 'failed':
+      return '未生成成功';
+    default:
+      return status;
+  }
+}
+
+export function planSummary(plan: NarrationPlan): string {
+  const episodeCount = plan.episode_ids.length;
+  const source = episodeCount > 0 ? `取材 ${String(episodeCount)} 集` : '取材范围待恢复';
+  return `${source} · ${planStatusText(plan.status)}`;
+}
+

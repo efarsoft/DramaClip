@@ -18,12 +18,17 @@ function item(over: Partial<TodoItem> = {}): TodoItem {
   };
 }
 
-function renderList(items: readonly TodoItem[]) {
+function renderList(items: readonly TodoItem[], envReady: boolean | null = true) {
   const onNavigate = vi.fn();
   const onRestartService = vi.fn();
   const view = render(
     <MemoryRouter>
-      <TodoList items={items} onNavigate={onNavigate} onRestartService={onRestartService} />
+      <TodoList
+        items={items}
+        envReady={envReady}
+        onNavigate={onNavigate}
+        onRestartService={onRestartService}
+      />
     </MemoryRouter>,
   );
   return { ...view, onNavigate, onRestartService };
@@ -36,10 +41,21 @@ function dotBackground(container: HTMLElement): string {
 }
 
 describe('TodoList', () => {
-  it('空数组整块不渲染（缺席而非空壳，也不写"暂无待办"）', () => {
-    const { container } = renderList([]);
-    expect(container.querySelector('section')).toBeNull();
-    expect(screen.queryByText('今日待办')).toBeNull();
+  it('空数组也常驻面板，env-strip 就绪时说「均可用」并链接引擎中心', () => {
+    const { onNavigate } = renderList([], true);
+    expect(screen.getByText('今日待办')).toBeTruthy();
+    expect(screen.getByText('0 条')).toBeTruthy();
+    expect(screen.getByText('LLM、ASR、TTS 均可用')).toBeTruthy();
+    screen.getByRole('button', { name: '引擎中心' }).click();
+    expect(onNavigate).toHaveBeenCalledWith('/engines');
+  });
+
+  it('envReady=null 就绪度沉默，envReady=false 只说有待配置项', () => {
+    renderList([], null);
+    expect(screen.getByText('引擎就绪度待服务端汇总')).toBeTruthy();
+    cleanup();
+    renderList([], false);
+    expect(screen.getByText('LLM、ASR 或 TTS 有待配置项')).toBeTruthy();
   });
 
   it('每条渲染结论文本与动作按钮，并在 extra 里报条数', () => {

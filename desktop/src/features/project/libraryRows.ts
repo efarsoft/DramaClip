@@ -37,6 +37,7 @@ export function buildLibraryRows(projects: readonly Project[], facts: LibraryFac
         running: false,
         failed: false,
         lastActivityMs: project.created_at,
+        lastWorkMs: 0,
       };
     }),
   };

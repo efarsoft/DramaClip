@@ -1,7 +1,8 @@
 /** 我的剧矩阵的行派生：纯函数，不发 RPC（数据由 useWorkbench 一次取全）。
  *
- * 每行 = 一部剧的五要素：封面、meta、四阶段灯、卡点句、继续按钮（卷三图 1）。
- * 聚合筛选（卷三意见 05）：全部/在跑/有失败/已出片——芯片即筛选器，点了就收窄。
+ * 每行 = 一部剧的五要素：封面、meta、四步流、卡点句、行动按钮（2026-12 设计稿）。
+ * 聚合筛选：全部/进行中/待处理/已成片——芯片即筛选器，点了就收窄。
+ * 筛选语义键（all/running/failed/shipped）与旧版一致，只是展示词对齐设计稿。
  */
 import type { JobInfo, Project, WorkItem } from '@dramaclip/protocol';
 import {
@@ -23,15 +24,17 @@ export interface MatrixRow {
   readonly running: boolean;
   readonly failed: boolean;
   readonly lastActivityMs: number;
+  /** 该剧最近一部成片的完成时间；0 = 没有成片。行内中性卡点句「最近成片 X」用。 */
+  readonly lastWorkMs: number;
 }
 
 export type MatrixFilter = 'all' | 'running' | 'failed' | 'shipped';
 
 export const FILTERS: readonly { key: MatrixFilter; label: string }[] = [
   { key: 'all', label: '全部' },
-  { key: 'running', label: '在跑' },
-  { key: 'failed', label: '有失败' },
-  { key: 'shipped', label: '已出片' },
+  { key: 'running', label: '进行中' },
+  { key: 'failed', label: '待处理' },
+  { key: 'shipped', label: '已成片' },
 ];
 
 export function buildMatrixRows(
@@ -50,6 +53,7 @@ export function buildMatrixRows(
   }
   return projects.map((project) => {
     const workCount = workCounts.get(project.id) ?? 0;
+    const lastWorkMs = workTimes.get(project.id) ?? 0;
     const jobFacts = jobFactsFor(project.id, jobs);
     const stageFacts = stageFactsOf(project, workCount, jobFacts);
     const stages = deriveStages(stageFacts);
@@ -66,7 +70,8 @@ export function buildMatrixRows(
       cont: continueRoute(project.id, stages),
       running: jobFacts.activeTypes.size > 0,
       failed: jobFacts.failed !== null,
-      lastActivityMs: lastActivity(project, jobs, workTimes.get(project.id) ?? 0),
+      lastActivityMs: lastActivity(project, jobs, lastWorkMs),
+      lastWorkMs,
     };
   });
 }

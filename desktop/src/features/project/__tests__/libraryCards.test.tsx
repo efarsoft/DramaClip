@@ -141,7 +141,7 @@ describe('剧库页渲染', () => {
   it('聚合芯片即筛选器：点了就收窄', async () => {
     page();
     await screen.findByText('替嫁新娘');
-    fireEvent.click(screen.getByRole('button', { name: '有失败 1' }));
+    fireEvent.click(screen.getByRole('button', { name: '待处理 1' }));
     expect(screen.getByText('替嫁新娘')).toBeTruthy();
     expect(screen.queryByText('赘婿归来')).toBeNull();
   });

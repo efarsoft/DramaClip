@@ -4,8 +4,8 @@
  * 无在跑、elapsed=0、时钟回拨）都要有明确行为，绝不输出 NaN / Infinity / 负数。
  */
 import { describe, expect, it } from 'vitest';
-import type { WorkItem } from '@dramaclip/protocol';
-import { MIN_ETA_PROGRESS, WORKS_SCAN_LIMIT, buildStats, etaLabel, type StatsInput } from '../stats';
+import type { JobInfo, WorkItem } from '@dramaclip/protocol';
+import { MIN_ETA_PROGRESS, WORKS_SCAN_LIMIT, buildStats, etaLabel, exportQueueStats, type StatsInput } from '../stats';
 
 const NOW = 1_760_000_000_000;
 const MINUTE = 60_000;
@@ -143,5 +143,62 @@ describe('buildStats：任务状态取不到', () => {
     const stats = buildStats(input({ jobsAvailable: false, works: [work('w1', NOW)] }));
     expect(stats.workCount).toBe(1);
     expect(stats.workWeekDelta).toBe(1);
+  });
+});
+
+describe('exportQueueStats：渲染队列 KPI 只认 export 类任务', () => {
+  function job(over: Partial<JobInfo> & { type: string }): JobInfo {
+    return {
+      id: 'j',
+      ref_id: 'e1',
+      status: 'running',
+      progress: 40,
+      label: null,
+      error: null,
+      created_at: NOW - 10 * MINUTE,
+      updated_at: NOW,
+      ...over,
+    };
+  }
+
+  it('分析/规划任务不进渲染队列', () => {
+    const queue = exportQueueStats(
+      [job({ type: 'analysis', ref_id: 'p1' }), job({ type: 'narration', ref_id: 'p1' })],
+      true,
+      NOW,
+    );
+    expect(queue.runningCount).toBe(0);
+    expect(queue.runningValue).toBe('0');
+    expect(queue.etaLabel).toBe('');
+  });
+
+  it('在跑 export 计数 + 线性外推 ETA', () => {
+    const queue = exportQueueStats([job({ type: 'export', progress: 50 })], true, NOW);
+    expect(queue.runningCount).toBe(1);
+    expect(queue.etaLabel).toBe('预计还需 10 分');
+  });
+
+  it('任务账取不到：条数显示「—」且不给 ETA（0 是谎报）', () => {
+    const queue = exportQueueStats([job({ type: 'export', progress: 50 })], false, NOW);
+    expect(queue.runningValue).toBe('—');
+    expect(queue.etaLabel).toBe('');
+  });
+
+  it('失败行只在没有同 ref_id 新一轮在跑时才算待重试', () => {
+    const retrying = exportQueueStats(
+      [
+        job({ id: 'old', type: 'export', ref_id: 'e1', status: 'failed', error: 'x' }),
+        job({ id: 'new', type: 'export', ref_id: 'e1', status: 'running', progress: 10 }),
+      ],
+      true,
+      NOW,
+    );
+    expect(retrying.failedCount).toBe(0);
+    const alone = exportQueueStats(
+      [job({ type: 'export', ref_id: 'e1', status: 'failed', error: 'x' })],
+      true,
+      NOW,
+    );
+    expect(alone.failedCount).toBe(1);
   });
 });

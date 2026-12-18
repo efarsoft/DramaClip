@@ -1,0 +1,469 @@
+.dc-app {
+  --dc-side-w: 236px;
+  --dc-side-w-collapsed: 76px;
+  --dc-top-h: 54px;
+  --dc-status-h: 28px;
+  --dc-shell-line: rgba(148, 163, 205, 0.13);
+  --dc-shell-line-strong: rgba(148, 163, 205, 0.22);
+  --dc-shell-ink: #f0f4ff;
+  --dc-shell-ink-2: #a8b4ce;
+  --dc-shell-ink-3: #8291b2;
+  --dc-shell-accent: #7c9cff;
+  --dc-shell-accent-hover: #93aeff;
+  --dc-shell-accent-soft: rgba(124, 156, 255, 0.13);
+  --dc-shell-violet: #9b7bff;
+  height: 100vh;
+  display: grid;
+  grid-template-columns: var(--dc-side-w) minmax(0, 1fr);
+  overflow: hidden;
+  background:
+    radial-gradient(900px 520px at 72% -12%, rgba(124, 156, 255, 0.08), transparent 62%),
+    radial-gradient(720px 460px at 8% 0%, rgba(155, 123, 255, 0.055), transparent 58%),
+    #0f1526;
+  transition: grid-template-columns 180ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.dc-app.is-collapsed {
+  grid-template-columns: var(--dc-side-w-collapsed) minmax(0, 1fr);
+}
+
+.dc-side {
+  min-width: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 12px 10px;
+  background: linear-gradient(180deg, rgba(10, 15, 30, 0.98), rgba(8, 12, 25, 0.98));
+  border-right: 1px solid var(--dc-shell-line);
+  position: relative;
+  z-index: 5;
+}
+
+.dc-brand-row {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px;
+  flex: none;
+}
+
+.dc-brand-row img {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: block;
+  flex: none;
+}
+
+.dc-brand-text {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.dc-brand-name {
+  color: var(--dc-shell-ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 18px;
+  letter-spacing: -0.01em;
+}
+
+.dc-brand-sub {
+  margin-top: -2px;
+  color: #667493;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+  letter-spacing: 0.12em;
+}
+
+.dc-collapse-btn {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dc-shell-ink-3);
+  cursor: pointer;
+  flex: none;
+}
+
+.dc-collapse-btn:hover {
+  color: var(--dc-shell-ink);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.dc-side-create.ant-btn {
+  width: 100%;
+  height: 38px;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(124, 156, 255, 0.94), rgba(155, 123, 255, 0.94));
+  box-shadow: 0 8px 22px -10px rgba(124, 156, 255, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  font-weight: 650;
+}
+
+.dc-nav-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+
+.dc-side-bottom {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  /* 设计稿 .side-bottom：gap 8，无额外 padding-top；与滚动区的间距由 .dc-side 的 14px gap 给。 */
+  gap: 8px;
+}
+
+.dc-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dc-nav-label {
+  height: 22px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  color: #667493;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  white-space: nowrap;
+}
+
+.dc-nav-item {
+  position: relative;
+  width: 100%;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--dc-shell-ink-2);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dc-nav-item:hover {
+  color: var(--dc-shell-ink);
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.dc-nav-item.is-active {
+  color: #e4ebff;
+  background: var(--dc-shell-accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(124, 156, 255, 0.1);
+  font-weight: 650;
+}
+
+.dc-nav-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: -12px;
+  top: 9px;
+  width: 3px;
+  height: 20px;
+  border-radius: 0 4px 4px 0;
+  background: var(--dc-shell-accent);
+  box-shadow: 0 0 14px rgba(124, 156, 255, 0.7);
+}
+
+.dc-nav-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  font-size: 17px;
+  display: inline-grid;
+  place-items: center;
+}
+
+.dc-nav-label-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 导航徽标（设计稿 nav-badge）：计数提示，收起态隐藏。 */
+.dc-nav-badge {
+  flex: none;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(124, 156, 255, 0.2);
+  color: #cdd9ff;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.dc-nav-badge.is-warn {
+  background: rgba(251, 191, 36, 0.16);
+  color: #e8c66b;
+}
+
+.dc-app.is-collapsed .dc-nav-badge {
+  display: none;
+}
+
+.dc-app.is-collapsed .dc-brand-text,
+.dc-app.is-collapsed .dc-nav-label,
+.dc-app.is-collapsed .dc-nav-label-text,
+.dc-app.is-collapsed .dc-side-create .dc-btn-label {
+  display: none;
+}
+
+.dc-app.is-collapsed .dc-brand-row {
+  justify-content: center;
+  padding: 0;
+}
+
+.dc-app.is-collapsed .dc-collapse-btn {
+  display: none;
+}
+
+.dc-app.is-collapsed .dc-nav-item {
+  justify-content: center;
+  padding: 0;
+}
+
+.dc-app.is-collapsed .dc-side-create.ant-btn {
+  padding: 0;
+}
+
+.dc-main {
+  min-width: 0;
+  height: 100vh;
+  display: grid;
+  grid-template-rows: var(--dc-top-h) minmax(0, 1fr) var(--dc-status-h);
+}
+
+.dc-topbar {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 0 0 22px;
+  border-bottom: 1px solid var(--dc-shell-line);
+  background: rgba(10, 15, 30, 0.72);
+  backdrop-filter: blur(18px);
+  -webkit-app-region: drag;
+}
+
+.dc-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dc-shell-ink-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.dc-crumb strong {
+  color: var(--dc-shell-ink);
+  font-weight: 650;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dc-top-search {
+  position: relative;
+  width: min(46vw, 560px);
+  height: 34px;
+  margin-left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  border: 1px solid var(--dc-shell-line);
+  border-radius: 10px;
+  background: rgba(19, 26, 46, 0.82);
+  color: var(--dc-shell-ink-3);
+  -webkit-app-region: no-drag;
+}
+
+.dc-top-search > .anticon {
+  font-size: 14px;
+  flex: none;
+}
+
+.dc-top-search input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--dc-shell-ink);
+  font-size: 13px;
+}
+
+.dc-top-search input::placeholder {
+  color: #6f7d9d;
+}
+
+/* 快捷键徽标（设计稿 kbd）：聚焦输入时让位，不与光标内容重叠。 */
+.dc-search-kbd {
+  flex: none;
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  font-size: 10px;
+  color: var(--dc-shell-ink-3);
+  border: 1px solid var(--dc-shell-line-strong);
+  border-bottom-color: rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  padding: 1px 5px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.dc-top-search:focus-within .dc-search-kbd {
+  display: none;
+}
+
+/* 顶栏渲染状态 pill：有在跑导出任务才出现（组件侧保证），点击开任务抽屉。 */
+.dc-top-pill {
+  flex: none;
+  margin-left: 10px;
+  height: 24px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.dc-top-pill.is-run {
+  color: #cdd9ff;
+  background: rgba(124, 156, 255, 0.16);
+}
+
+.dc-top-pill.is-run:hover {
+  background: rgba(124, 156, 255, 0.24);
+}
+
+.dc-top-pill.is-run::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #7c9cff;
+  box-shadow: 0 0 0 3px rgba(124, 156, 255, 0.18);
+}
+
+.dc-search-results {
+  position: absolute;
+  top: 38px;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  padding: 5px;
+  border: 1px solid var(--dc-shell-line-strong);
+  border-radius: 12px;
+  background: #1c2540;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+}
+
+.dc-search-result {
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dc-shell-ink-2);
+  padding: 9px 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dc-search-result:hover,
+.dc-search-result:focus-visible {
+  color: var(--dc-shell-ink);
+  background: rgba(255, 255, 255, 0.06);
+  outline: none;
+}
+
+.dc-top-actions {
+  margin-left: auto;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  -webkit-app-region: no-drag;
+}
+
+.dc-win-controls {
+  height: var(--dc-top-h);
+  display: flex;
+  margin-left: 4px;
+}
+
+.dc-win-btn {
+  width: 46px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: #9aa8c7;
+  cursor: pointer;
+}
+
+.dc-win-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.dc-win-btn.dc-close:hover {
+  background: #c43a3a;
+}
+
+.dc-content {
+  min-height: 0;
+  overflow: hidden;
+  padding: 18px 24px 14px;
+}
+
+.dc-content:has(.dc-home-scroll) {
+  padding: 0;
+}
+
+.dc-statusbar {
+  background: #080d1b;
+  border-top: 1px solid var(--dc-shell-line);
+  color: var(--dc-shell-ink-3);
+}
+
+@media (max-width: 1180px) {
+  .dc-crumb .dc-crumb-root,
+  .dc-crumb .dc-crumb-sep {
+    display: none;
+  }
+
+  .dc-top-search {
+    width: min(38vw, 360px);
+  }
+}

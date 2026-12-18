@@ -24,7 +24,7 @@ import {
   type WorksFilterKey,
 } from './worksView';
 
-/** 成品库页（导航「成品」）。 */
+/** 成片库页（导航「成片库」）。 */
 export function WorksPage(): React.ReactElement {
   const navigate = useNavigate();
   const [filter, setFilter] = useState<WorksFilterKey>('all');
@@ -40,7 +40,7 @@ export function WorksPage(): React.ReactElement {
   return (
     <PageShell>
       <PageHeader
-        title="成品库"
+        title="成片库"
         chip={`共 ${String(works?.length ?? 0)} 个`}
         desc="按剧分组的全部成片：质检挑片、批量整理、追溯回方案"
         actions={

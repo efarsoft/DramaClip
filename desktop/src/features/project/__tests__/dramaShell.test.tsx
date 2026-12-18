@@ -1,252 +1,163 @@
 // @vitest-environment jsdom
 /**
- * 剧空间壳（W3 档3 结构手术 §3.2-1 后）：单路由 /drama/:id，两区块上下堆叠。
- * 纪律：缺哪本账灰哪几盏灯不连坐；剧对不上账时横幅压顶但区块照渲染；
- * 在跑段进度用服务端数字；阶段条锚点 href 带 ?focus= 真参数。
- * current 由滚动位置派生——jsdom 无几何，滚动派生不在此测（真机三宽度验收覆盖）。
+ * 剧空间五段式工作区：概览 / 素材分析 / 规划生成 / 审查方案 / 成片。
+ * 面板保活切换，旧 focus query 继续可打开对应 Tab；不再用长滚动锚点和 scrollspy。
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JobInfo, Project } from '@dramaclip/protocol';
 import { useJobsStore } from '../../../stores/jobs';
 import { DramaShell } from '../DramaShell';
 
-const api = vi.hoisted(() => ({
-  get: vi.fn(),
-  listWorks: vi.fn(),
-}));
+const projectGet = vi.hoisted(() => vi.fn());
+const listWorks = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../services/client', () => ({
-  projectApi: { get: api.get },
-  listWorks: api.listWorks,
-  mediaUrl: (path: string) => `dramaclip://local/${path}`,
+  projectApi: {
+    get: (id: string): unknown => projectGet(id),
+    list: vi.fn(() => Promise.resolve([])),
+  },
+  listWorks: (limit?: number): unknown => listWorks(limit),
+  exportApi: { list: vi.fn(() => Promise.resolve([])) },
+  narrationApi: { listPlans: vi.fn(() => Promise.resolve([])) },
 }));
 
-const P1: Project = {
-  id: 'p1',
-  name: '替嫁新娘',
-  source_path: 'D:\\素材\\替嫁新娘',
-  status: 'active',
-  created_at: 100,
-  episode_count: 6,
-  settings: {},
-};
+vi.mock('../../overview/OverviewBlock', () => ({
+  OverviewBlock: ({ projectId }: { projectId: string }) => (
+    <div data-testid="overview-block">概览内容 {projectId}</div>
+  ),
+}));
 
-function analysisJob(partial: Partial<JobInfo> = {}): JobInfo {
+vi.mock('../../analysis/WorkbenchPage', () => ({
+  WorkbenchPage: () => <div data-testid="analysis-block">分析内容</div>,
+}));
+
+vi.mock('../../narration/ProductionPage', () => ({
+  ProductionPage: () => <div data-testid="produce-block">规划与成片内容</div>,
+}));
+
+function project(over: Partial<Project> = {}): Project {
   return {
-    id: 'j1',
-    type: 'analysis',
-    ref_id: 'p1',
-    status: 'running',
-    progress: 40,
-    label: null,
-    error: null,
-    created_at: 100,
-    updated_at: 900,
-    ...partial,
-  };
+    id: 'p1',
+    name: '测试剧',
+    root_path: 'D:\\剧',
+    created_at: 0,
+    episode_count: 6,
+    episodes: [],
+    ...over,
+  } as Project;
 }
 
-function renderDrama(focus?: string): void {
-  const path = focus === undefined ? '/drama/p1' : `/drama/p1?focus=${focus}`;
+function job(id: string, type: JobInfo['type'], status: JobInfo['status'], progress = 0): JobInfo {
+  return { id, type, ref_id: 'p1', status, progress, created_at: 0, updated_at: 0 };
+}
+
+function setJobs(jobs: JobInfo[]): void {
+  useJobsStore.setState({ jobs, available: true, drawerOpen: false });
+}
+
+function renderAt(initialEntry: string): void {
   render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
         <Route
           path="/drama/:projectId"
-          element={
+          element={(
             <DramaShell
-              overview={<div>概览占位</div>}
-              analysis={<div>分析域占位</div>}
-              produce={<div>出片域占位</div>}
+              overview={<div data-testid="overview-block">概览内容</div>}
+              analysis={<div data-testid="analysis-block">分析内容</div>}
+              produce={<div data-testid="produce-block">生产内容</div>}
             />
-          }
+          )}
         />
       </Routes>
     </MemoryRouter>,
   );
 }
 
-beforeAll(() => {
-  window.matchMedia = ((query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    dispatchEvent: () => false,
-  }));
-  class NoResizeObserver {
-    observe(): void {
-      // 尺寸观察交给真浏览器
+const TAB_LABELS = ['概览', '素材分析', '规划生成', '审查方案', '成片'];
+
+describe('DramaShell 五段导航', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    projectGet.mockResolvedValue({ project: project() });
+    listWorks.mockResolvedValue([]);
+    setJobs([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('默认进入概览：五个 Tab、概览面板可见，其余面板保活但隐藏', async () => {
+    renderAt('/drama/p1');
+
+    for (const label of TAB_LABELS) {
+      expect(await screen.findByRole('link', { name: new RegExp(label) })).toBeTruthy();
     }
+    expect(screen.getByRole('heading', { name: '测试剧' })).toBeTruthy();
+    expect(screen.getByText(/已分析/)).toBeTruthy();
+    expect(screen.getByText('0/6')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /概览/ }).getAttribute('href')).toBe('/drama/p1?focus=overview');
+    expect(screen.getByRole('link', { name: /素材分析/ }).getAttribute('href')).toBe('/drama/p1?focus=analysis');
+    expect(screen.getByRole('link', { name: /规划生成/ }).getAttribute('href')).toBe('/drama/p1?focus=planning');
+    expect(screen.getByRole('link', { name: /审查方案/ }).getAttribute('href')).toBe('/drama/p1?focus=review');
+    expect(screen.getByRole('link', { name: /成片/ }).getAttribute('href')).toBe('/drama/p1?focus=export');
 
-    unobserve(): void {
-      // 同上
-    }
-
-    disconnect(): void {
-      // 同上
-    }
-  }
-  globalThis.ResizeObserver = NoResizeObserver;
-  Element.prototype.scrollIntoView = () => undefined;
-});
-
-beforeEach(() => {
-  api.get.mockResolvedValue({ project: P1, episodes: [] });
-  api.listWorks.mockResolvedValue([]);
-  // 任务账由 JobsFeed 写全局 store——测试直接喂快照，不走网络
-  useJobsStore.setState({ jobs: [], available: true, error: null, serverTimeMs: 1000, drawerOpen: false });
-});
-
-afterEach(() => {
-  cleanup();
-  vi.clearAllMocks();
-});
-
-function renderAnchoredDrama(): void {
-  render(
-    <MemoryRouter initialEntries={['/drama/p1']}>
-      <Routes>
-        <Route
-          path="/drama/:projectId"
-          element={
-            <DramaShell
-              overview={<div>概览占位</div>}
-              analysis={
-                <>
-                  <div id="drama-section-intake">素材头</div>
-                  <div id="drama-section-analysis">分析双栏</div>
-                </>
-              }
-              produce={
-                <>
-                  <div id="drama-section-planning">规划</div>
-                  <div id="drama-section-export">出片</div>
-                </>
-              }
-            />
-          }
-        />
-      </Routes>
-    </MemoryRouter>,
-  );
-}
-
-function pinTop(id: string, top: number): void {
-  const element = document.getElementById(id);
-  if (element === null) throw new Error(`锚点不存在：${id}`);
-  element.getBoundingClientRect = () =>
-    ({ top, bottom: top, height: 0, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) });
-}
-
-describe('DramaShell 大阶段条（合一单路由）', () => {
-  it('四段各有真实锚点：滚动跨过边界时 ①→②→③→④ 依次成为当前位置', async () => {
-    renderAnchoredDrama();
-    expect(await screen.findByRole('navigation', { name: '生产线阶段' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: /① 进素材/ }).getAttribute('aria-current')).toBe('step');
-
-    pinTop('drama-section-analysis', 200);
-    pinTop('drama-section-planning', 500);
-    pinTop('drama-section-export', 700);
-    pinTop('drama-section-produce-block', 500);
-    const scroll = screen.getByTestId('drama-shell-scroll');
-
-    fireEvent.scroll(scroll);
-    expect(screen.getByRole('link', { name: /① 进素材/ }).getAttribute('aria-current')).toBe('step');
-
-    pinTop('drama-section-analysis', 50);
-    fireEvent.scroll(scroll);
-    expect(screen.getByRole('link', { name: /② 分析/ }).getAttribute('aria-current')).toBe('step');
-
-    pinTop('drama-section-planning', 50);
-    pinTop('drama-section-produce-block', 50);
-    fireEvent.scroll(scroll);
-    expect(screen.getByRole('link', { name: /③ 规划/ }).getAttribute('aria-current')).toBe('step');
-
-    pinTop('drama-section-export', 50);
-    fireEvent.scroll(scroll);
-    expect(screen.getByRole('link', { name: /④ 出片/ }).getAttribute('aria-current')).toBe('step');
+    await waitFor(() => {
+      expect(screen.getByTestId('drama-panel-overview').hidden).toBe(false);
+    });
+    expect(screen.getByTestId('drama-panel-analysis').hidden).toBe(true);
+    expect(screen.getByTestId('drama-panel-produce').hidden).toBe(true);
+    expect(screen.getByTestId('overview-block')).toBeTruthy();
+    expect(screen.getByTestId('analysis-block')).toBeTruthy();
+    expect(screen.getByTestId('produce-block')).toBeTruthy();
   });
 
-  it('两区块同屏堆叠，四段锚点 href 都指向 /drama 带 focus', async () => {
-    renderDrama();
-    expect(await screen.findByRole('navigation', { name: '生产线阶段' })).toBeTruthy();
-    expect(screen.getByText('分析域占位')).toBeTruthy();
-    expect(screen.getByText('出片域占位')).toBeTruthy();
-    for (const [stage, focus] of [
-      ['① 进素材', 'intake'],
-      ['② 分析', 'analysis'],
-      ['③ 规划', 'planning'],
-      ['④ 出片', 'export'],
-    ] as const) {
-      const link = screen.getByRole('link', { name: new RegExp(stage) });
-      expect(link.getAttribute('href')).toBe(`/drama/p1?focus=${focus}`);
-    }
+  it('focus=analysis 打开素材分析面板，并显示运行中阶段进度', async () => {
+    setJobs([job('j1', 'analysis', 'running', 40)]);
+    renderAt('/drama/p1?focus=analysis');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('drama-panel-analysis').hidden).toBe(false);
+    });
+    expect(screen.getByTestId('drama-panel-overview').hidden).toBe(true);
+    expect(screen.getByRole('link', { name: /素材分析.*40%/ }).getAttribute('aria-current')).toBe('step');
+    expect(screen.getByText('转写、热词和导出操作集中在素材工作条')).toBeTruthy();
   });
 
-  it('聚合账缺席：①用硬数据点亮，②③点灰带「—」，不装绿', async () => {
-    renderDrama();
-    expect(await screen.findByText('① 进素材')).toBeTruthy();
-    expect(screen.getByText('② 分析 —')).toBeTruthy();
-    expect(screen.getByText('③ 规划 —')).toBeTruthy();
-    expect(screen.getByText('④ 出片')).toBeTruthy();
+  it.each([
+    ['planning', '规划生成'],
+    ['review', '审查方案'],
+    ['export', '成片'],
+  ])('focus=%s 打开生产面板并高亮 %s', async (focus, label) => {
+    renderAt(`/drama/p1?focus=${focus}`);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('drama-panel-produce').hidden).toBe(false);
+    });
+    expect(screen.getByTestId('drama-panel-overview').hidden).toBe(true);
+    expect(screen.getByTestId('drama-panel-analysis').hidden).toBe(true);
+    expect(screen.getByRole('link', { name: new RegExp(label) }).getAttribute('aria-current')).toBe('step');
   });
 
-  it('失败任务：卡点句带 error 原文 + 去处理按钮', async () => {
-    useJobsStore.getState().setSnapshot([analysisJob({ status: 'failed', progress: 0, error: 'Whisper 缺模型：转写无法开始' })], 1000);
-    renderDrama();
-    expect(await screen.findByText('卡在分析：Whisper 缺模型：转写无法开始')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /去处理/ })).toBeTruthy();
+  it('失败阶段在 Tab 下方显示卡点文案，不依赖长页面滚动位置', async () => {
+    setJobs([job('j-fail', 'analysis', 'failed')]);
+    renderAt('/drama/p1?focus=analysis');
+
+    await waitFor(() => {
+      expect(screen.getByText(/卡在分析/)).toBeTruthy();
+    });
+    expect(screen.getByRole('link', { name: /素材分析/ }).getAttribute('aria-current')).toBe('step');
   });
 
-  it('在跑任务：② 段显示服务端进度百分比，卡点句用 job.label', async () => {
-    useJobsStore.getState().setSnapshot([analysisJob({ label: '第 3 集转写中' })], 5000);
-    renderDrama();
-    expect(await screen.findByText('② 分析 · 40%')).toBeTruthy();
-    expect(screen.getByText('第 3 集转写中')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /去\s*看/ })).toBeTruthy();
-  });
-});
+  it('项目读取失败时显示警告，但不把工作区伪装成已加载', async () => {
+    projectGet.mockRejectedValue(new Error('no such project'));
+    renderAt('/drama/missing');
 
-describe('DramaShell 缺账与导航', () => {
-  it('任务账还没取到：② 灰且不装「没开跑」，④ 用成品硬数据照点', async () => {
-    useJobsStore.setState({ jobs: [], available: false, error: null, serverTimeMs: null });
-    renderDrama();
-    expect(await screen.findByText(/阶段账不可用：任务账还没取到/)).toBeTruthy();
-    expect(screen.getByText('② 分析 —')).toBeTruthy();
-    expect(screen.getByText('④ 出片')).toBeTruthy();
-    expect(screen.queryByText(/分析还没开跑/)).toBeNull();
-  });
-
-  it('任务账取失败：缺席原因原文上屏', async () => {
-    useJobsStore.getState().setUnavailable('管道断开');
-    renderDrama();
-    expect(await screen.findByText(/阶段账不可用：任务账取不到：管道断开/)).toBeTruthy();
-    expect(screen.getByText(/不是「没进行」/)).toBeTruthy();
-  });
-
-  it('成品账取不到：③④ 灰、② 照任务账走，卡点句沉默不硬凑', async () => {
-    api.listWorks.mockRejectedValue(new Error('管道断开'));
-    renderDrama();
-    expect(await screen.findByText(/阶段账不可用：成品账取不到：管道断开/)).toBeTruthy();
-    expect(screen.getByText('③ 规划 —')).toBeTruthy();
-    expect(screen.getByText('④ 出片 —')).toBeTruthy();
-    expect(screen.getByText('② 分析 —')).toBeTruthy();
-    expect(screen.queryByText(/分析还没开跑/)).toBeNull();
-  });
-
-  it('剧对不上账：横幅给原因原文，阶段条缺席而非假灯，区块照渲染', async () => {
-    api.get.mockRejectedValue(new Error('project not found: p1'));
-    renderDrama();
-    expect(await screen.findByText(/这部剧对不上账：project not found: p1/)).toBeTruthy();
-    expect(screen.queryByRole('navigation', { name: '生产线阶段' })).toBeNull();
-    expect(screen.getByText('分析域占位')).toBeTruthy();
-    expect(screen.getByText('出片域占位')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /回剧库/ })).toBeTruthy();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /素材分析/ })).toBeNull();
+    expect(screen.getByTestId('drama-panel-overview').hidden).toBe(false);
   });
 });

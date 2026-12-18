@@ -1,25 +1,30 @@
-/** 无剧时的主区引导（规格 §4.1 空态 + §4.2 首启三步）。它必须给出唯一那个 primary，
- *  因为有剧时 primary 在 PageHeader 上、空态时不在——两处都放会违反
- *  DSS §3.1「每屏 primary 至多 1 个」。三步引导自身的勾选逻辑在 OnboardingSteps。 */
+/** 无剧空态（H3 §5.3）：图标 + 一句话 + 唯一 primary「新增项目」。
+ *  环境准备事项在可关闭的 SetupHints 里，其勾选/关闭逻辑由 SetupHints 自己的测试覆盖。
+ *  DSS §3.1「每屏 primary 至多 1 个」：提示卡的动作都是文字按钮，不算 primary。 */
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ModelInfo } from '@dramaclip/protocol';
 import { EmptyWorkbench } from '../EmptyWorkbench';
 
-vi.mock('../../../services/client', () => ({
-  audiocppRuntimeApi: {
-    status: vi.fn(() =>
-      Promise.resolve({
-        installed: true, variant: 'cpu', recommended_variant: 'cpu',
-      }),
-    ),
-    install: vi.fn(() => Promise.resolve({ job_id: 'j' })),
-  },
-}));
+const DISMISS_KEY = 'dramaclip.setup-hints-dismissed-v1';
+
+function installedModels(): ModelInfo[] {
+  return [
+    { kind: 'asr', required: true, status: 'installed' } as unknown as ModelInfo,
+  ];
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+});
 
 afterEach(cleanup);
 
-function renderEmpty(models: Parameters<typeof EmptyWorkbench>[0]['models'] = null, llmBaseUrl = '') {
+function renderEmpty(
+  models: Parameters<typeof EmptyWorkbench>[0]['models'] = installedModels(),
+  llmBaseUrl = 'http://llm.example',
+) {
   const onCreate = vi.fn();
   const view = render(
     <MemoryRouter>
@@ -28,7 +33,6 @@ function renderEmpty(models: Parameters<typeof EmptyWorkbench>[0]['models'] = nu
         onCreate={onCreate}
         models={models}
         llmBaseUrl={llmBaseUrl}
-        onModelsChanged={() => undefined}
       />
     </MemoryRouter>,
   );
@@ -36,14 +40,18 @@ function renderEmpty(models: Parameters<typeof EmptyWorkbench>[0]['models'] = nu
 }
 
 describe('EmptyWorkbench', () => {
-  it('一句话说清开始形态（三步引导 + 素材已在本地）', () => {
+  it('只保留标题、一句话与新建入口；环境就绪时不显示准备提示', () => {
     renderEmpty();
-    expect(screen.getByText(/三步开始/)).toBeTruthy();
-    expect(screen.getByText('装一个 ASR 模型')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '还没有剧' })).toBeTruthy();
+    expect(screen.getByText(/从一个素材文件夹开始/)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: '环境准备提示' })).toBeNull();
   });
 
-  it('primary 仍只有一个（新增项目）；三步的直达入口是普通按钮不算 primary', () => {
-    const { onCreate } = renderEmpty();
+  it('环境未就绪时给出轻提示，但 primary 仍只有「新增项目」一个', () => {
+    const { onCreate } = renderEmpty(null, '');
+    expect(screen.getByRole('region', { name: '环境准备提示' })).toBeTruthy();
+    expect(screen.getByText(/文案引擎未配置/)).toBeTruthy();
+
     const primaries = document.querySelectorAll<HTMLElement>('.ant-btn-primary');
     expect(primaries).toHaveLength(1);
     expect(primaries[0]?.textContent).toContain('新增项目');
@@ -51,23 +59,29 @@ describe('EmptyWorkbench', () => {
     expect(onCreate).toHaveBeenCalledTimes(1);
   });
 
-  it('建剧中时按钮进 loading 且不可再点', () => {
+  it('建剧中时主按钮进入 loading 态', () => {
     render(
       <MemoryRouter>
-        <EmptyWorkbench creating onCreate={vi.fn()} models={null} llmBaseUrl="" onModelsChanged={() => undefined} />
+        <EmptyWorkbench creating onCreate={vi.fn()} models={installedModels()} llmBaseUrl="http://x" />
       </MemoryRouter>,
     );
-    // 「新增项目」有两个命中（三步引导的步名 + primary 按钮）：primary 只有一个
     const primary = document.querySelector<HTMLElement>('.ant-btn-primary');
     expect(primary?.textContent).toContain('新增项目');
-    expect(primary?.hasAttribute('disabled')).toBe(true);
+    // AntD 6 loading 以类名/aria 表达，不保证挂原生 disabled 属性。
+    expect(primary?.classList.contains('ant-btn-loading')).toBe(true);
   });
 
   it('不承诺任何未实装的能力（无拖放、无下载短剧、无网盘）', () => {
-    const { container } = renderEmpty();
+    const { container } = renderEmpty(null, '');
     const text = container.textContent;
     for (const banned of ['拖', '下载短剧', '网盘', '授权书', '即将']) {
       expect(text, `空态文案里出现了 ${banned}`).not.toContain(banned);
     }
+  });
+
+  it('本地已记住关闭偏好时不再显示提示', () => {
+    window.localStorage.setItem(DISMISS_KEY, '1');
+    renderEmpty(null, '');
+    expect(screen.queryByRole('region', { name: '环境准备提示' })).toBeNull();
   });
 });

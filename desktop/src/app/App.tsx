@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
 import { AppLayout } from '../components/layout/AppLayout';
 import { useModeMetaStore } from '../components/modeMeta';
+import { CreateDramaButton } from '../features/home/CreateDramaButton';
 import { StorageHintGate } from './StorageHintGate';
 import { JobsFeed } from '../features/jobs/JobsFeed';
+import { startExportNotifications } from '../features/settings/exportNotifications';
 import { onServiceEvent, systemApi } from '../services/client';
 import { subscribeAnalysisProgress, subscribeModelDownloadProgress, useUiStore } from '../stores/ui';
 import { subscribeNotifyLog, subscribeLiveJobs } from '../stores/jobs';
@@ -22,6 +24,8 @@ export function App() {
   useEffect(() => subscribeNotifyLog(), []);
   useEffect(() => subscribeLiveJobs(), []);
   useEffect(() => subscribeModelDownloadProgress(), []);
+  // 导出完成/失败系统通知（仅窗口后台、开关开启时）；订阅内部对桥未就绪兜底。
+  useEffect(() => startExportNotifications(), []);
   // 模式卡合并视图（0.2.9 A 批）：启动拉一次；改名/显隐在管理弹窗保存后局部刷新。
   // 拉取失败静默守静态默认表（modeMeta.refresh 内已兜底），九张卡不因一次 RPC 失败消失。
   useEffect(() => {
@@ -41,7 +45,7 @@ export function App() {
 
   return (
     <>
-      <AppLayout />
+      <AppLayout sidebarCreate={<CreateDramaButton variant="sidebar" label="新建剧" />} />
       <JobsFeed />
       <StorageHintGate />
     </>

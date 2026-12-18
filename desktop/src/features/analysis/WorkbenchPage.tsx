@@ -18,6 +18,7 @@ import { useProjectDetail, useEpisodeReorder } from './useProjectDetail';
 import { useSplitDrag } from './useSplit';
 import { useTranscribeTier } from './useTranscribeTier';
 import { HOTWORDS_KEY, HotwordsBar } from './HotwordsBar';
+import './analysisWorkspace.css';
 
 /** 本剧热词原文（project.settings 里的 unknown 收成 string；非字符串=未录入）。 */
 function hotwordsOf(project: Project | null): string {
@@ -44,44 +45,48 @@ export function WorkbenchPage() {
   const running = workspace.job?.status === 'running' || workspace.job?.status === 'pending';
   const doneCount = workspace.episodes.filter((episode) => episode.status === 'done').length;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg, height: '100%' }}>
-      <div id="drama-section-intake" style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
-        <WorkbenchHeader
-          project={project}
-          total={workspace.episodes.length}
-          doneCount={doneCount}
-          running={running}
-          progressPercent={running && workspace.job !== null ? workspace.job.progress : 0}
-          jobType={workspace.job?.job_type}
-          jobMessage={workspace.job?.message}
-          selectedCount={workspace.selectedIds.length}
-          canStart={workspace.canStart}
-          tier={tierState.tier}
-          onTierChange={tierState.setTier}
-          onBatchAnalyze={() => {
-            const action = tierState.tier === 'recommended' ? workspace.startPrescreen : () => workspace.start(false);
-            startAnalysis(action, message);
-          }}
-          onRetranscribe={() => {
-            startAnalysis(() => workspace.start(true), message);
-          }}
-          onCancel={() => {
-            startAnalysis(workspace.cancel, message);
-          }}
-          onExportTranscripts={() => {
-            exportTranscripts(projectId, message);
-          }}
-        />
-        <HotwordsBar
-          projectId={projectId}
-          value={hotwordsOf(project)}
-          onSaved={() => {
-            void reloadProject();
-          }}
-        />
+    <div className="dc-an">
+      <div id="drama-section-intake" className="dc-an-top">
+        <div className="dc-an-workbar">
+          <WorkbenchHeader
+            project={project}
+            total={workspace.episodes.length}
+            doneCount={doneCount}
+            running={running}
+            progressPercent={running && workspace.job !== null ? workspace.job.progress : 0}
+            jobType={workspace.job?.job_type}
+            jobMessage={workspace.job?.message}
+            selectedCount={workspace.selectedIds.length}
+            canStart={workspace.canStart}
+            tier={tierState.tier}
+            onTierChange={tierState.setTier}
+            onBatchAnalyze={() => {
+              const action = tierState.tier === 'recommended' ? workspace.startPrescreen : () => workspace.start(false);
+              startAnalysis(action, message);
+            }}
+            onRetranscribe={() => {
+              startAnalysis(() => workspace.start(true), message);
+            }}
+            onCancel={() => {
+              startAnalysis(workspace.cancel, message);
+            }}
+            onExportTranscripts={() => {
+              exportTranscripts(projectId, message);
+            }}
+          />
+        </div>
+        <div className="dc-an-subbar">
+          <HotwordsBar
+            projectId={projectId}
+            value={hotwordsOf(project)}
+            onSaved={() => {
+              void reloadProject();
+            }}
+          />
+        </div>
         <CoverageAlert results={workspace.results} />
       </div>
-      <div id="drama-section-analysis" style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceLg }}>
+      <div id="drama-section-analysis" className="dc-an-main">
         <TwoColumns
           projectId={projectId}
           episodes={workspace.episodes}
@@ -99,7 +104,9 @@ export function WorkbenchPage() {
             void workspace.reload();
           }}
         />
-        <WorkbenchFooter projectId={projectId} doneCount={doneCount} />
+        <div className="dc-an-footer">
+          <WorkbenchFooter projectId={projectId} doneCount={doneCount} />
+        </div>
       </div>
     </div>
   );
@@ -126,11 +133,11 @@ function WorkbenchFooter({ projectId, doneCount }: { projectId: string; doneCoun
       canProceed={doneCount > 0}
       proceedHint={
         doneCount === 0
-          ? '完成至少一集分析后进入出片'
-          : `已完成 ${String(doneCount)} 集 · 到出片中心选择模式`
+          ? '完成至少一集分析后进入规划生成'
+          : `已完成 ${String(doneCount)} 集 · 下一步配置取材范围和出片模式`
       }
       lockedHint="完成至少一集分析后解锁"
-      nextLabel="选择出片模式"
+      nextLabel="规划生成"
       onPrev={() => {
         void navigate('/dramas');
       }}
@@ -198,9 +205,13 @@ function TwoColumns(props: TwoColumnsProps): React.ReactElement {
   return (
     <div
       ref={containerRef}
+      className="dc-an-split"
       style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'stretch' }}
     >
-      <div style={{ width: `${String(pct)}%`, minWidth: layout.split.minWidth, overflowY: 'auto' }}>
+      <div
+        className="dc-an-rail"
+        style={{ width: `${String(pct)}%`, minWidth: layout.split.minWidth, overflowY: 'auto' }}
+      >
         <EpisodeListPanel
           orderedIds={order.orderedIds}
           byId={order.byId}
@@ -225,9 +236,10 @@ function TwoColumns(props: TwoColumnsProps): React.ReactElement {
       </div>
       <div
         onPointerDown={onHandleDown}
+        className="dc-an-resizer"
         style={{ width: layout.split.handle, cursor: 'col-resize', flexShrink: 0, background: tokens.borderSecondary }}
       />
-      <div style={{ flex: 1, minWidth: 0, overflowY: 'auto', paddingLeft: layout.split.paddingX }}>
+      <div className="dc-an-center" style={{ flex: 1, minWidth: 0, overflowY: 'auto', paddingLeft: layout.split.paddingX }}>
         <EpisodeDetail
           projectId={props.projectId}
           episodes={props.episodes}

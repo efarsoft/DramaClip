@@ -1,6 +1,6 @@
-/** 工具箱页：Tabs 选项卡组织三个工具（视频文案提取/语音转文字/文字转语音）。
+/** 工具箱页：Tabs 选项卡组织四个工具（视频文案提取/语音转文字/文字转语音/试跑一条）。
  * 视频文案提取是左播放器 + 右逐句文案的两栏核对屏；文案改写是提取/转写产出文案之后的加工步骤，
- * 改写稿可直接送配音，形成提取→改写→配音闭环。 */
+ * 改写稿可直接送配音，形成提取→改写→配音闭环。试跑一条是免文案模式的全链快捷路径。 */
 import {
   AudioOutlined,
   DownloadOutlined,
@@ -8,16 +8,19 @@ import {
   FolderOpenOutlined,
   PlaySquareOutlined,
   ProfileOutlined,
+  RocketOutlined,
   SoundOutlined,
 } from '@ant-design/icons';
-import { App as AntdApp, Button, Empty, Input, Spin, Tabs } from 'antd';
+import { App as AntdApp, Button, Empty, Input, Select, Spin, Tabs } from 'antd';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ToolsExtractPayload, ToolsGetResultResult } from '@dramaclip/protocol';
 import {
+  listWorks,
   mediaUrl,
   pickAudioFile,
   pickVideoFile,
+  projectApi,
   revealInFolder,
   saveTextFile,
   toolsApi,
@@ -25,8 +28,9 @@ import {
 import { PageHeader, PageSection, PageShell } from '../../components/layout/PageKit';
 import { tokens } from '../../styles/theme';
 import { CopyResultPanel } from './CopyResultPanel';
+import { TrialRunCard } from './TrialRunCard';
 
-const PAGE_DESC = '不依赖项目流程的独立小工具：贴视频/音频出文案，一键改写，文字转语音。';
+const PAGE_DESC = '不依赖项目流程的独立小工具：贴视频/音频出文案，一键改写，文字转语音，或用免文案模式直接试跑一条成片。';
 
 /** 作业轮询：每 2s 查一次直至终态；连续 3 次查询失败判为异常终止（组件卸载即停）。 */
 function useJobPoll(): { start: (jobId: string, onDone: (detail: ToolsGetResultResult) => void) => void } {
@@ -103,9 +107,74 @@ export function ToolsPage(): ReactElement {
             label: '文字转语音',
             children: <TextToSpeechTool draft={ttsDraft} onDraft={setTtsDraft} />,
           },
+          {
+            key: 'trial',
+            label: '试跑一条',
+            children: <TrialRunTab />,
+          },
         ]}
       />
     </PageShell>
+  );
+}
+
+/** 工具四：试跑一条（免文案模式）。原在首页右栏，2026-12 设计稿把首页收敛为
+ * 待办/队列/成片三块，试跑作为低频引导入口移居工具箱；需要自选剧。 */
+function TrialRunTab(): ReactElement {
+  const [options, setOptions] = useState<{ id: string; name: string }[] | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let stopped = false;
+    void Promise.all([projectApi.list(), listWorks()])
+      .then(([projects, works]) => {
+        if (stopped) return;
+        // 默认选第一部还没出过片的剧——试跑的目标就是「尽快看到第一条成片」。
+        const withWork = new Set(works.map((work) => work.project_id));
+        const preferred = projects.find((project) => !withWork.has(project.id)) ?? projects[0] ?? null;
+        setOptions(projects.map((project) => ({ id: project.id, name: project.name })));
+        setSelected(preferred === null ? null : preferred.id);
+      })
+      .catch((reason: unknown) => {
+        if (stopped) return;
+        setError(reason instanceof Error ? reason.message : String(reason));
+      });
+    return () => {
+      stopped = true;
+    };
+  }, []);
+
+  if (error !== '') {
+    return <div style={{ color: tokens.errorText, fontSize: tokens.text.body.size }}>{`剧列表取不到：${error}`}</div>;
+  }
+  if (options === null) {
+    return <div style={{ paddingBlock: tokens.spaceLg }}><Spin size="small" /></div>;
+  }
+  if (options.length === 0) {
+    return (
+      <div style={{ fontSize: tokens.text.body.size, color: tokens.textTertiary }}>
+        还没有导入剧——先到工作台导入新剧，再回来试跑第一条成片。
+      </div>
+    );
+  }
+  const chosen = options.find((option) => option.id === selected) ?? options[0];
+  if (chosen === undefined) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+
+  return (
+    <PageSection title="试跑一条（免文案模式）" extra={<RocketOutlined style={{ color: tokens.textTertiary }} />}>
+      <div style={{ maxWidth: 360, marginBottom: tokens.spaceMd }}>
+        <Select
+          style={{ width: '100%' }}
+          value={chosen.id}
+          options={options.map((option) => ({ value: option.id, label: option.name }))}
+          onChange={(value: string) => {
+            setSelected(value);
+          }}
+        />
+      </div>
+      <TrialRunCard projectId={chosen.id} projectName={chosen.name} />
+    </PageSection>
   );
 }
 

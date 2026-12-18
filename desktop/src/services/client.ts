@@ -5,10 +5,10 @@ import type {
   BgmRuntimeStatus, CopyFilesResult, DashboardSummary, DataPaths, DramaClipBridge,
   EngineConfig, EpisodeDetailResult, ExportJob, ExportSubmitResult, ExportTranscriptsResult, HealthResult, ImportInspection,
   ImportRecord, JobInfo, JobsListResult, LlmTraceListResult, ModeRecommendation, ModelInfo, NarrationMode,
-  NarrationDraftResult, NarrationPlan, OrphanCopy, PingResult, PlanDetail, PlanTraceResult, PlanVariantsResult, PlatformPack, Project,
+  NarrationDraftResult, NarrationPlan, OrphanCopy, PingResult, PlanDetail, PlanTraceResult, PlanVariantsResult, PendingReviewResult, PlatformPack, Project,
   ProjectGetResult, PromptsListResult, PromoTask, RevealResult, SafeZoneMask, ScannedEpisode, SelftestResult,
   ModesMetaListResult, ModesMetaUpdateParams,
-  ModesVariantArchiveParams, ModesVariantCreateParams, ModesVariantCreatedResult, ModesVariantUpdateParams,
+  ModesTemplateArchiveParams, ModesTemplateCreateParams, ModesTemplateCreatedResult, ModesTemplateUpdateParams,
   RecheckResult,
   SelftestResults, ServiceEvent, StyleInfo, SubtitlePresetInfo, TitleCandidate, TtsAutoVoiceResult,
   ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
@@ -30,18 +30,110 @@ const SERVICE_BUSY_MARK = '[-32090]';
 /** 只对 busy 退避重试两次；其他错误（参数、业务、超时）立即上抛，不得掩盖真问题。 */
 const BUSY_RETRY_DELAYS_MS = [300, 900];
 
-export async function rpc<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+/** 渲染层主动取消（组件卸载、用户放弃等待）：底层调用仍在途，但本 promise 立刻脱手。 */
+export class RpcAbortError extends Error {
+  constructor(method: string) {
+    super(`RPC 已取消: ${method}`);
+    this.name = 'RpcAbortError';
+  }
+}
+
+/** 渲染层截止：主进程按方法预算（rpc-timeouts）之外的显式兜底，仅在调用方传 timeoutMs 时触发。 */
+export class RpcTimeoutError extends Error {
+  constructor(method: string, timeoutMs: number) {
+    super(`RPC 渲染层截止(${String(timeoutMs)}ms): ${method}`);
+    this.name = 'RpcTimeoutError';
+  }
+}
+
+export interface RpcOptions {
+  /** 取消信号：abort 后本调用以 RpcAbortError 结束，busy 退避途中的 sleep 也中止。 */
+  signal?: AbortSignal;
+  /** 渲染层截止毫秒。缺省不吃渲染层超时——按方法预算在主进程侧统一裁决，避免两处口径漂移。 */
+  timeoutMs?: number;
+}
+
+function raceWithSignals<R>(
+  start: () => Promise<R>,
+  method: string,
+  signal: AbortSignal | undefined,
+  timeoutMs: number | undefined,
+): Promise<R> {
+  if (signal === undefined && timeoutMs === undefined) return start();
+  return new Promise<R>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (settle: () => void): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      settle();
+    };
+    const onAbort = (): void => {
+      finish(() => { reject(new RpcAbortError(method)); });
+    };
+    signal?.addEventListener('abort', onAbort);
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => {
+        finish(() => { reject(new RpcTimeoutError(method, timeoutMs)); });
+      }, timeoutMs);
+    }
+    start().then(
+      (value) => {
+        finish(() => { resolve(value); });
+      },
+      (error: unknown) => {
+        finish(() => {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        });
+      },
+    );
+  });
+}
+
+/** busy 退避睡眠：取消信号在等待途中生效也要立刻脱手，不许睡完再抛。 */
+function sleep(ms: number, signal: AbortSignal | undefined, method: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted === true) {
+      reject(new RpcAbortError(method));
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new RpcAbortError(method));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+  });
+}
+
+export async function rpc<T>(
+  method: string,
+  params: Record<string, unknown> = {},
+  options: RpcOptions = {},
+): Promise<T> {
+  const { signal, timeoutMs } = options;
+  if (signal?.aborted === true) throw new RpcAbortError(method);
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return (await bridge().rpc(method, params)) as T;
+      const result = await raceWithSignals(
+        () => bridge().rpc(method, params),
+        method,
+        signal,
+        timeoutMs,
+      );
+      return result as T;
     } catch (error) {
+      if (error instanceof RpcAbortError || error instanceof RpcTimeoutError) throw error;
       // 执行池配额满时服务端立刻回 busy（A0-5）：请求未执行，短退避重试即可，
       // 不该让用户看到一次瞬时繁忙就报「RPC 远程错误」。
       const busy = error instanceof Error && error.message.includes(SERVICE_BUSY_MARK);
       if (!busy || attempt >= BUSY_RETRY_DELAYS_MS.length) throw error;
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, BUSY_RETRY_DELAYS_MS[attempt]);
-      });
+      await sleep(BUSY_RETRY_DELAYS_MS[attempt] ?? 0, signal, method);
     }
   }
 }
@@ -89,6 +181,16 @@ export function pickVideoFile(): Promise<string | null> {
 /** 保存文本内容（原生保存框，默认文件名）；用户取消返回 null。 */
 export function saveTextFile(defaultName: string, content: string): Promise<string | null> {
   return bridge().saveTextFile(defaultName, content);
+}
+
+/** 保存 JSON 文件（设置备份）；用户取消返回 null。 */
+export function saveJsonFile(defaultName: string, content: string): Promise<string | null> {
+  return bridge().saveJsonFile(defaultName, content);
+}
+
+/** 选择并读取 JSON 文件（设置备份导入）；取消返回 null。 */
+export function pickJsonFile(): Promise<{ path: string; content: string } | null> {
+  return bridge().pickJsonFile();
 }
 
 export function revealInFolder(path: string): Promise<RevealResult> {
@@ -318,6 +420,14 @@ export const narrationApi = {
     k?: number,
     excludePlanIds?: string[],
     promoTasks?: PromoTask[],
+    options?: {
+      episodeIds?: readonly string[] | null;
+      rawOptions?: {
+        target_duration_s?: number | null;
+        source_mode?: 'auto' | 'cross' | 'single';
+        avoid_history?: boolean;
+      };
+    },
   ): Promise<PlanVariantsResult> =>
     rpc<PlanVariantsResult>('narration.plan_variants', {
       project_id: projectId,
@@ -325,6 +435,10 @@ export const narrationApi = {
       k,
       ...(excludePlanIds ? { exclude_plan_ids: excludePlanIds } : {}),
       ...(promoTasks && promoTasks.length > 0 ? { promo_tasks: promoTasks } : {}),
+      ...(options?.episodeIds && options.episodeIds.length > 0
+        ? { episode_ids: [...options.episodeIds] }
+        : {}),
+      ...(options?.rawOptions ? { raw_options: options.rawOptions } : {}),
     }),
   /** 草稿配音：调方案时用快引擎（edge / audio.cpp 预置音色）秒级出音；不是成片音，出片仍走 tts.engine。
    *  narrationIds 给了只做那几段（单句试听）。 */
@@ -347,6 +461,9 @@ export const narrationApi = {
       project_id: projectId,
       ...(batchId ? { batch_id: batchId } : {}),
     }),
+  /** 工作台 KPI「待审查方案」：各剧最新一批方案里未提交过渲染的条数（服务端聚合）。 */
+  pendingReview: (): Promise<PendingReviewResult> =>
+    rpc<PendingReviewResult>('narration.pending_review', {}),
 } as const;
 
 export const subtitleApi = {
@@ -602,13 +719,19 @@ export const modesApi = {
 } as const;
 
 /** 模式变体（0.2.9 C 批）：内置模式 + 槽位文案覆盖 = 一张新卡；归档是软下架。 */
-export const modesVariantApi = {
-  create: (params: ModesVariantCreateParams): Promise<ModesVariantCreatedResult> =>
-    rpc<ModesVariantCreatedResult>('modes.variant.create', { ...params }),
-  update: (params: ModesVariantUpdateParams): Promise<{ ok: boolean }> =>
-    rpc<{ ok: boolean }>('modes.variant.update', { ...params }),
-  archive: (params: ModesVariantArchiveParams): Promise<{ ok: boolean }> =>
-    rpc<{ ok: boolean }>('modes.variant.archive', { ...params }),
+export const modesTemplateApi = {
+  create: (params: ModesTemplateCreateParams): Promise<ModesTemplateCreatedResult> =>
+    rpc<ModesTemplateCreatedResult>('modes.template.create', { ...params }),
+  update: (params: ModesTemplateUpdateParams): Promise<{ ok: boolean }> =>
+    rpc<{ ok: boolean }>('modes.template.update', { ...params }),
+  archive: (params: ModesTemplateArchiveParams): Promise<{ ok: boolean }> =>
+    rpc<{ ok: boolean }>('modes.template.archive', { ...params }),
+  /** 套用模板：把它带的出片参数写进全局（Path①）。返回实际改动的键，供改动预览。 */
+  apply: (mode: string): Promise<{ ok: boolean; applied: string[] }> =>
+    rpc<{ ok: boolean; applied: string[] }>('modes.template.apply', { mode }),
+  /** 恢复出厂：按工厂基线回填/删除被模板改过的全局配置。 */
+  resetGlobal: (): Promise<{ ok: boolean; restored: string[] }> =>
+    rpc<{ ok: boolean; restored: string[] }>('modes.template.reset_global', {}),
 } as const;
 
 /** 引擎配置（云端/服务端点多实例，单启用）。 */

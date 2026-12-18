@@ -31,8 +31,6 @@ const WorksDetailPage = lazy(() =>
   import('../features/works/WorksDetailPage').then((m) => ({ default: m.WorksDetailPage })));
 const OverviewBlock = lazy(() =>
   import('../features/overview/OverviewBlock').then((m) => ({ default: m.OverviewBlock })));
-const ProjectVoiceSection = lazy(() =>
-  import('../features/voices/ProjectVoiceField').then((m) => ({ default: m.ProjectVoiceSection })));
 const AboutPage = lazy(() =>
   import('../features/about/AboutPage').then((m) => ({ default: m.AboutPage })));
 
@@ -72,12 +70,7 @@ export function Router() {
             path="/drama/:projectId"
             element={
               <DramaShell
-                overview={
-                  <>
-                    <Lazy><OverviewBlock /></Lazy>
-                    <Lazy><ProjectVoiceSection /></Lazy>
-                  </>
-                }
+                overview={<Lazy><OverviewBlock /></Lazy>}
                 analysis={<Lazy><WorkbenchPage /></Lazy>}
                 produce={<Lazy><ProductionPage /></Lazy>}
               />

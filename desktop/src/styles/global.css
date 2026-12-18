@@ -34,6 +34,14 @@
   src: url('../assets/fonts/NotoSansSC-ChineseSimplified-600.woff2') format('woff2');
 }
 
+/* 与高保真原型 reset 对齐：宽度/高度一律把 padding 与 border 算进盒内。
+   缺失时 .dc-side 的 100vh 会在 padding/border 之外再撑高，底部导航被 overflow 裁掉。 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 html,
 body,
 #root {

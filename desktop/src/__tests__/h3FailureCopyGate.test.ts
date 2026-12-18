@@ -46,9 +46,9 @@ const REASON_LEDGER: readonly { readonly file: string; readonly visible: RegExp;
     why: '出片行（含重试再失败）的原因常驻',
   },
   {
-    file: 'features/settings/SettingsPage.tsx',
-    visible: /\{spec\.problem\.text\}/,
-    why: '目录类选项取不到时的故障行',
+    file: 'features/settings/SettingsFields.tsx',
+    visible: /\{field\.problem\.text\}/,
+    why: '目录类选项取不到时的故障行（字段渲染拆到 SettingsFields）',
   },
   {
     file: 'features/engines/MachinePanel.tsx',

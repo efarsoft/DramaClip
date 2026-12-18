@@ -1,11 +1,11 @@
 /** modeMeta：默认表 + 服务端合并视图的读写口（0.2.9 A 批起 label/desc/hidden/order 可配置；
  *  C 批起合并视图含变体卡，store 另存变体清单与可带变体的基础模式）。 */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ModeCardMeta, ModeVariantView } from '@dramaclip/protocol';
+import type { ModeCardMeta, ModeTemplateView } from '@dramaclip/protocol';
 import {
   MODE_INFO,
   baseModeOf,
-  isVariantMode,
+  isTemplateMode,
   modeCards,
   modeDesc,
   modeLabel,
@@ -21,12 +21,14 @@ vi.mock('../../services/client', () => ({
   modesApi: { list: () => api.list() },
 }));
 
-const VARIANT: ModeVariantView = {
-  mode: 'v_0a1b2c3d',
+const VARIANT: ModeTemplateView = {
+  mode: 't_0a1b2c3d',
   base: 'intro_narration',
   label: '片头·悬念加强版',
   desc: '',
   briefs: { 'brief.intro_hook': 'x' },
+  params: {},
+  promo_tasks: [],
   brief_defaults: { 'brief.intro_hook': '出厂' },
   archived: false,
 };
@@ -40,14 +42,15 @@ function card(extra: Partial<ModeCardMeta> & { mode: string }): ModeCardMeta {
     hidden: false,
     order: 0,
     overridden: false,
-    variant_of: null,
+    params: {},
+    template_of: null,
     ...extra,
   };
 }
 
 beforeEach(() => {
   // 回兜底态：每条用例自己决定要不要塞合并视图
-  useModeMetaStore.setState({ cards: null, variants: [], variantBases: [], settled: false });
+  useModeMetaStore.setState({ cards: null, templates: [], templateBases: [], settled: false });
 });
 
 describe('默认表（静态兜底）', () => {
@@ -129,31 +132,31 @@ describe('变体卡（C 批：合并视图里紧跟基础卡）', () => {
     useModeMetaStore.setState({
       cards: [
         card({ mode: 'intro_narration', label: '片头解说', order: 1 }),
-        card({ mode: 'v_0a1b2c3d', label: '片头·悬念加强版', order: 1, variant_of: 'intro_narration' }),
-        card({ mode: 'v_ffffffff', label: '片头·旧试验', order: 1, variant_of: 'intro_narration', hidden: true }),
+        card({ mode: 't_0a1b2c3d', label: '片头·悬念加强版', order: 1, template_of: 'intro_narration' }),
+        card({ mode: 't_ffffffff', label: '片头·旧试验', order: 1, template_of: 'intro_narration', hidden: true }),
       ],
       settled: true,
     });
-    expect(modeLabel('v_0a1b2c3d')).toBe('片头·悬念加强版');
-    expect(modeLabel('v_ffffffff')).toBe('片头·旧试验');
-    expect(selectableModeCards().map((item) => item.mode)).toEqual(['intro_narration', 'v_0a1b2c3d']);
+    expect(modeLabel('t_0a1b2c3d')).toBe('片头·悬念加强版');
+    expect(modeLabel('t_ffffffff')).toBe('片头·旧试验');
+    expect(selectableModeCards().map((item) => item.mode)).toEqual(['intro_narration', 't_0a1b2c3d']);
   });
 
   it('baseModeOf 把变体归到基础模式；内置卡与未知 id 原样返回', () => {
     useModeMetaStore.setState({
-      cards: [card({ mode: 'v_0a1b2c3d', label: 'x', variant_of: 'intro_narration' })],
+      cards: [card({ mode: 't_0a1b2c3d', label: 'x', template_of: 'intro_narration' })],
       settled: true,
     });
-    expect(baseModeOf('v_0a1b2c3d')).toBe('intro_narration');
+    expect(baseModeOf('t_0a1b2c3d')).toBe('intro_narration');
     expect(baseModeOf('full_narration')).toBe('full_narration');
     expect(baseModeOf('nope')).toBe('nope');
   });
 
-  it('isVariantMode 只认服务端发号的形状', () => {
-    expect(isVariantMode('v_0a1b2c3d')).toBe(true);
-    expect(isVariantMode('v_ABCDEFGH')).toBe(false);
-    expect(isVariantMode('intro_narration')).toBe(false);
-    expect(isVariantMode(undefined)).toBe(false);
+  it('isTemplateMode 只认服务端发号的形状', () => {
+    expect(isTemplateMode('t_0a1b2c3d')).toBe(true);
+    expect(isTemplateMode('v_ABCDEFGH')).toBe(false);
+    expect(isTemplateMode('intro_narration')).toBe(false);
+    expect(isTemplateMode(undefined)).toBe(false);
   });
 
   it('refresh 把变体清单与可带变体的基础模式一起收进 store', async () => {
@@ -163,14 +166,14 @@ describe('变体卡（C 批：合并视图里紧跟基础卡）', () => {
       brief_defaults: { 'brief.intro_hook': '出厂' },
       brief_titles: { 'brief.intro_hook': '片头钩子' },
     };
-    api.list.mockResolvedValue({ modes: [], variants: [VARIANT], variant_bases: [bases] });
+    api.list.mockResolvedValue({ modes: [], templates: [VARIANT], template_bases: [bases] });
     await useModeMetaStore.getState().refresh();
-    expect(useModeMetaStore.getState().variants).toEqual([VARIANT]);
-    expect(useModeMetaStore.getState().variantBases).toEqual([bases]);
+    expect(useModeMetaStore.getState().templates).toEqual([VARIANT]);
+    expect(useModeMetaStore.getState().templateBases).toEqual([bases]);
     // 空变体表：两段仍是协议必填字段，store 不收 undefined
-    api.list.mockResolvedValue({ modes: [], variants: [], variant_bases: [] });
+    api.list.mockResolvedValue({ modes: [], templates: [], template_bases: [] });
     await useModeMetaStore.getState().refresh();
-    expect(useModeMetaStore.getState().variants).toEqual([]);
-    expect(useModeMetaStore.getState().variantBases).toEqual([]);
+    expect(useModeMetaStore.getState().templates).toEqual([]);
+    expect(useModeMetaStore.getState().templateBases).toEqual([]);
   });
 });

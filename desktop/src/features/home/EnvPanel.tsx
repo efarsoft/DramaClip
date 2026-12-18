@@ -52,11 +52,11 @@ export function EnvPanel({
           },
     ttsEngine === 'audiocpp'
       ? audioCppReady
-        ? { name: 'TTS 配音', ok: true, status: 'audio.cpp 本地 · 已就绪' }
+        ? { name: 'TTS 配音', ok: true, status: '本地配音 · 已就绪' }
         : {
             name: 'TTS 配音',
             ok: false,
-            status: 'audio.cpp 缺模型',
+            status: '本地配音缺模型',
             action: { label: '去下载', path: '/engines/tts' },
           }
       : { name: 'TTS 配音', ok: true, status: 'Edge 云端 · 已就绪' },

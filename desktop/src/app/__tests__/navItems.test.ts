@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { NAV_GROUPS, NAV_ITEMS, isNavActive, navByGroup } from '../navItems';
+import { NAV_GROUPS, NAV_ITEMS, NAV_SUPPORT_ITEMS, isNavActive, navByGroup } from '../navItems';
 
 describe('导轨清单', () => {
   it('分两组', () => {
     expect(NAV_GROUPS).toEqual(['loop', 'config']);
-    expect(navByGroup('loop').map((item) => item.label)).toEqual(['工作台', '剧库', '成品', '工具箱']);
-    expect(navByGroup('config').map((item) => item.label)).toEqual(['资源库', '文案', '引擎', '设置', '关于']);
+    expect(navByGroup('loop').map((item) => item.label)).toEqual(['工作台', '剧库', '成片库', '工具箱']);
+    expect(navByGroup('config').map((item) => item.label)).toEqual(['资源库', '文案中心', '引擎', '设置']);
+    expect(NAV_SUPPORT_ITEMS.map((item) => item.label)).toEqual(['帮助与关于']);
   });
 
   it('上组全部排在下组之前', () => {
@@ -23,10 +24,10 @@ describe('导轨清单', () => {
     }
   });
 
-  it('标签不超过三个字', () => {
+  it('主导航标签不超过四个字，底部支持入口允许完整名称', () => {
     for (const item of NAV_ITEMS) {
       expect(item.label).not.toMatch(/[/／·、]/);
-      expect(item.label.length).toBeLessThanOrEqual(3);
+      expect(item.label.length).toBeLessThanOrEqual(item.group === 'support' ? 5 : 4);
     }
   });
 });

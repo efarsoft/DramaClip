@@ -87,8 +87,9 @@ describe('§3.2 / §3.4 视觉通道与色阶必须在 token 层分得开', () =
 
 describe('§2 布局度量必须有人引用', () => {
   it('导轨 / 状态栏 / 底栏 / 分栏 / 列表行高全部登记在 layout', () => {
-    expect(layout.rail.width).toBe(68);
-    expect(layout.statusBar.height).toBe(26);
+    expect(layout.rail.width).toBe(236);
+    expect(layout.rail.collapsedWidth).toBe(76);
+    expect(layout.statusBar.height).toBe(28);
     expect(layout.footer.height).toBe(46);
     expect(layout.row.single).toBe(36);
     expect(layout.row.double).toBe(52);

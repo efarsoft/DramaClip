@@ -63,3 +63,27 @@ describe('dominantFailure：把「六条全红」收成一句人话', () => {
     });
   });
 });
+
+describe('旧版 TTS 预检措辞（2026-12 真机导出账）', () => {
+  const LEGACY =
+    '导出失败：旁白 long2-intro 合成失败（engine=indextts2）：RuntimeError: IndexTTS 运行环境未就绪：需要隔离 Python 3.11 venv（引擎页「安装运行环境」）。';
+
+  it('只做识别与归并，不再路由到已退役的 Python/IndexTTS 修复页', () => {
+    // TTS 工厂已切到 edge/audio.cpp，runtime 页不再提供该 venv 修复；给入口是死路。
+    expect(failureRoute(LEGACY)).toBeNull();
+  });
+
+  it('短标题去掉旁白段 id 与操作指引括号，保留引擎与根因', () => {
+    expect(failureHeadline(LEGACY)).toBe(
+      'IndexTTS 运行环境未就绪：需要隔离 Python 3.11 venv',
+    );
+  });
+
+  it('不同旁白段的同一环境缺失聚合成一条，但聚合组不带修复路由', () => {
+    const other = LEGACY.replace('long2-intro', 'dual-1');
+    const group = dominantFailure([LEGACY, other]);
+    expect(group?.count).toBe(2);
+    expect(group?.headline).toBe('IndexTTS 运行环境未就绪：需要隔离 Python 3.11 venv');
+    expect(group?.route).toBeNull();
+  });
+});

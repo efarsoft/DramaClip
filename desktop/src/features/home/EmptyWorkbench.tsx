@@ -1,76 +1,95 @@
-/** 无剧时的主区引导（规格 §4.1 空态 + §4.2 首启三步）。
+/** 无剧时的工作台空态（H3 §5.3）：图标 + 一句话 + 新建主按钮。
  *
- * 带完成度的首启三步（装 ASR 模型 / 配 LLM / 新增项目）在 OnboardingSteps，
- * 就绪判定与右栏「环境就绪度」同源（models.list + llmBaseUrl）。
- *
- * 本页唯一的 primary 在这里，不在 PageHeader 上——两处都放会违反 DSS §3.1
- * 「每屏 primary 至多 1 个」。HomePage 据此在有剧/无剧之间切换 primary 的落点。
- *
- * 文案纪律：不承诺拖放（全库无 dataTransfer）、不承诺下载与网盘（规格 §1 产品边界：
- * 软件从素材已在本地开始）、不承诺授权留痕（§7 已整体移除）。
+ * 2026-12 改版：这里不再放整屏三步引导与配乐说明——首启引导降级为
+ * SetupHints 可关闭轻提示（未装 ASR / 未配 LLM 时出现，关闭后本地记住），
+ * 有剧后的同类事项归右栏 TodoList。本页唯一 primary 是「新增项目」，
+ * 每屏 primary 至多 1 个（DSS §3.1）。
  */
-import { FolderAddOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
+import { FolderAddOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import type { ModelInfo } from '@dramaclip/protocol';
 import { tokens } from '../../styles/theme';
-import { OnboardingSteps } from './OnboardingSteps';
+import { SetupHints } from './SetupHints';
+
+export interface EmptyWorkbenchProps {
+  readonly creating: boolean;
+  readonly onCreate: () => void;
+  readonly models: readonly ModelInfo[] | null;
+  readonly llmBaseUrl: string;
+}
 
 export function EmptyWorkbench({
   creating,
   onCreate,
   models,
   llmBaseUrl,
-  onModelsChanged,
-}: {
-  creating: boolean;
-  onCreate: () => void;
-  models: ModelInfo[] | null;
-  llmBaseUrl: string;
-  /** 一键引导下载完成/取消后重拉 models.list（HomePage 透传 useWorkbench.reload）。 */
-  onModelsChanged: () => void;
-}): ReactElement {
+}: EmptyWorkbenchProps): ReactElement {
+  const navigate = useNavigate();
   return (
     <section
       style={{
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        gap: tokens.spaceLg,
-        padding: `${tokens.space4xl} ${tokens.space2xl}`,
+        justifyContent: 'center',
+        minHeight: '100%',
+        padding: tokens.space4xl,
+        textAlign: 'center',
         background: tokens.bgContainer,
         border: `1px solid ${tokens.borderSecondary}`,
         borderRadius: tokens.radiusCard,
-        textAlign: 'center',
       }}
     >
-      <FolderAddOutlined style={{ fontSize: tokens.glyph.empty, color: tokens.textTertiary, opacity: 0.4 }} />
-      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm }}>
-        <div style={{ fontSize: tokens.text.cardTitle.size, lineHeight: tokens.text.cardTitle.leading, fontWeight: 600, color: tokens.textPrimary }}>还没有剧</div>
-        <div
-          style={{
-            fontSize: tokens.text.meta.size,
-            lineHeight: tokens.text.meta.leading,
-            color: tokens.textTertiary,
-            maxWidth: 420,
-          }}
-        >
-          三步开始：装一个识别模型、配文案引擎、选素材文件夹建剧。
-        </div>
-      </div>
-      <OnboardingSteps models={models} llmBaseUrl={llmBaseUrl} onModelsChanged={onModelsChanged} />
-      <div
+      <span
         style={{
-          maxWidth: 440,
-          textAlign: 'left',
-          fontSize: tokens.text.meta.size,
-          lineHeight: tokens.text.meta.leading,
-          color: tokens.textTertiary,
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          width: 72,
+          height: 72,
+          borderRadius: tokens.radiusCard,
+          background: tokens.accentSoft,
+          color: tokens.colorPrimary,
+          fontSize: tokens.glyph.empty,
+          marginBottom: tokens.spaceXl,
         }}
       >
-        配乐不是开工必需：本地 ACE-Step 要单独装 music 运行环境；只用云端 Fun-Music，在「引擎中心 → 配乐 BGM」配好云端即可。
-      </div>
-      <Button type="primary" icon={<FolderAddOutlined />} loading={creating} disabled={creating} onClick={onCreate}>
+        <FolderAddOutlined />
+      </span>
+      <h2
+        style={{
+          margin: 0,
+          fontSize: tokens.text.sectionTitle.size,
+          lineHeight: tokens.text.sectionTitle.leading,
+          fontWeight: 600,
+          color: tokens.textPrimary,
+        }}
+      >
+        还没有剧
+      </h2>
+      <p
+        style={{
+          margin: `${tokens.spaceSm} 0 ${tokens.spaceXl}`,
+          maxWidth: 440,
+          fontSize: tokens.text.body.size,
+          lineHeight: tokens.text.body.leading,
+          color: tokens.textSecondary,
+        }}
+      >
+        从一个素材文件夹开始，建立你的第一部剧。
+      </p>
+
+      <SetupHints
+        models={models}
+        llmBaseUrl={llmBaseUrl}
+        onNavigate={(path) => {
+          void navigate(path);
+        }}
+      />
+
+      <Button type="primary" size="large" loading={creating} onClick={onCreate}>
         新增项目
       </Button>
     </section>
