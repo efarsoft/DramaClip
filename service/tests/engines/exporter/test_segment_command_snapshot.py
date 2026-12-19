@@ -50,17 +50,14 @@ _CASES = {
 }
 
 _HASHES = {
-    "original": "f9fcc1c995396a3efedec94db6781e1e80870a04683ebee0d5b716ae5075ca45",
-    # 2026-12-09 侧链补静音（`[sc0]apad=whole_dur=…`）：旁白比画面短时 sidechaincompress
-    # 按侧链收尾，会把压底后的原声一起截断，成片尾巴没声音（真机 160.3s 片子音轨只到
-    # 157.76s）。三条带 TTS 的案例哈希随之更新，另三条（original/erase/ass_label）不变。
-    # 2026-12-13 人声统一链（0.2.8 E3）：链挂 atempo 与 asplit 之间的 tts 分支，
-    # 同样只动这三条——另外三条（原生/擦除/标注）逐字节未变，正说明链没漏到原声路。
-    "narration": "2db478c0cdbb7fd8a6615f84c659ec1a8ee14984572d6b84cb464b5c268efc1f",
-    "ducked_fade": "e5c3e775ff4a46336acdef7f4b8cb65a217f19e3a2afb46da00dd423eb050271",
-    "erase": "19dc8041bff3b4ef3246f32017ca9b4b1699b29d492e7db8434f510431042016",
-    "ass_label": "7803977835dfefea632b31e6ed61e3eac05e2ee33ffdd558f5b19a8b6e8c5a40",
-    "hw_jitter": "0afcc4e7a29a0cd5f5ae3c945cda989c7370edfb26b22816a98d55ad3bf65196",
+    # 声音淡入淡出改等功率曲线（afade 挂 curve=qsin）：六条案例的 afade 串都变了
+    # （每条都带 0.10s 的 cut 级音频淡），画面 fade 串未动。
+    "original": "45058308d082eed0134589b01d181967d00f195f2dfcf8ecfa65c583cecb24b3",
+    "narration": "6606e63cfdae4c8fd0c634fc6eacf40101a3c06594bcab492820166305fe72c9",
+    "ducked_fade": "3a45ad5fe50cc7dd9abfe974bb83974d7c3a5d726f9eac6d5304a8d1f13e7ba6",
+    "erase": "0e60fa3f441794e679959c1b8ecf165e2a1f7b809da4cb072924441871183a58",
+    "ass_label": "4faea01887bdfdefb2b56c0df5d1fa8a9ac7dba40ee8052499da493354941df1",
+    "hw_jitter": "2125adb78930d2ae5365ba39a5bf6c1dbd992ebe0125b2029141b48682a7ae9a",
 }
 
 

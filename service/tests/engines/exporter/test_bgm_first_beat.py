@@ -41,6 +41,7 @@ def test_single_copy_needs_the_track_to_outlast_the_film_from_the_offset(
     inputs, prefix = bgm_bed._bed_loop_inputs(track, 85.0, 90.0, start_offset=9.35)
     assert prefix != "[1:a]anull[bedsrc];", "总长够但扣掉偏移不够：床会在片尾提前静掉"
     assert inputs.count("-i") >= 2 and "acrossfade" in prefix
+    assert "c1=qsin:c2=qsin" in prefix, "循环点等功率交叉淡"
     assert inputs[:2] == ["-ss", "9.350"], "接长的副本同样从首拍起播"
 
 

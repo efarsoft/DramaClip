@@ -6,6 +6,8 @@ from dramaclip.engines.narration.models import PlanData, TimelineSegment
 from dramaclip.engines.subtitle.emotion_matcher import match_emotion
 
 _NEIGHBOR_CUT_S = 1.0
+#: 同集两处 fade 之间的最短间隔（秒）：淡得太密等于一直在闪，间隔内后一处降为硬切。
+_MIN_FADE_SPACING_S = 2.0
 
 
 def apply(plan: PlanData, *, prefer_cuts: frozenset[int] = frozenset()) -> PlanData:
@@ -37,8 +39,11 @@ def assign_transitions(
     """片头钩子保持切；同集 <1s 贴着切；同集换场 fade；跨集 black。flash 不再赋。
 
     prefer_cuts 命中且同集的接缝一律 cut：剪口已在换镜头处，fade 是糊上第二次变化。
+    同集里两处 fade 落点相距不足 _MIN_FADE_SPACING_S 时后一处降为 cut：
+    淡得太密在观感上就是来回闪，密度交给硬切扛。
     """
     out: list[TimelineSegment] = []
+    last_fade: tuple[str, float] | None = None
     for index, segment in enumerate(segments):
         if index == 0:
             kind: str = "cut"
@@ -46,10 +51,20 @@ def assign_transitions(
             prev = segments[index - 1]
             if segment.episode_id != prev.episode_id:
                 kind = "black"
+                last_fade = None
             elif index in prefer_cuts:
                 kind = "cut"
             else:
                 gap = segment.start - prev.end
                 kind = "cut" if 0.0 <= gap < _NEIGHBOR_CUT_S else "fade"
+                if (
+                    kind == "fade"
+                    and last_fade is not None
+                    and last_fade[0] == segment.episode_id
+                    and segment.start - last_fade[1] < _MIN_FADE_SPACING_S
+                ):
+                    kind = "cut"
+        if kind == "fade":
+            last_fade = (segment.episode_id, segment.start)
         out.append(segment.model_copy(update={"transition": kind}))
     return out

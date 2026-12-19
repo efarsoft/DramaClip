@@ -222,6 +222,21 @@ def test_cut_has_no_video_fade_but_short_afade() -> None:
     assert "fade=" not in vf
     assert "afade=t=in:st=0:d=0.100" in af
     assert af.endswith(encoder._peak_ceiling_filter())
+    assert "afade=t=in:st=0:d=0.100:curve=qsin" in af, "音频淡走等功率曲线"
+    assert "curve=qsin" not in vf, "画面 fade 仍线性"
+
+
+def test_seam_fades_tail_is_0_6s_and_first_has_no_fade_in() -> None:
+    first = encoder.seam_fades(
+        "cut", is_first=True, is_last=False, next_transition="fade",
+        audio_change_in=False, audio_change_out=False,
+    )
+    assert first == (0.0, 0.18, 0.0, 0.18)
+    last = encoder.seam_fades(
+        "fade", is_first=False, is_last=True, next_transition=None,
+        audio_change_in=False, audio_change_out=False,
+    )
+    assert last == (0.18, 0.60, 0.18, 0.60), "片尾收黑/收声 0.6s"
 
 
 def test_cut_segment_args_band_erasure_delogo() -> None:

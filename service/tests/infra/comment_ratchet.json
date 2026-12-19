@@ -229,7 +229,7 @@
   "service/tests/engines/exporter/test_mix.py": 8,
   "service/tests/engines/exporter/test_original_subtitle_provider.py": 1,
   "service/tests/engines/exporter/test_pixel_geometry.py": 1,
-  "service/tests/engines/exporter/test_segment_command_snapshot.py": 3,
+  "service/tests/engines/exporter/test_segment_command_snapshot.py": 1,
   "service/tests/engines/exporter/test_segment_offsets.py": 1,
   "service/tests/engines/exporter/test_segment_resume.py": 3,
   "service/tests/engines/exporter/test_selfcheck_opening.py": 1,

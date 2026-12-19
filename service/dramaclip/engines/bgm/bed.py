@@ -107,7 +107,7 @@ def build_bed(
     for index in range(1, len(parts)):
         out_label = "[bed]" if index == len(parts) - 1 else f"[x{index}]"
         filter_complex += (
-            f"{previous}[{index}:a]acrossfade=d={cue_mod.CUE_XFADE_S}:c1=tri:c2=tri{out_label};"
+            f"{previous}[{index}:a]acrossfade=d={cue_mod.CUE_XFADE_S}:c1=qsin:c2=qsin{out_label};"
         )
         previous = out_label
     runner.run(

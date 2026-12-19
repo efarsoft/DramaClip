@@ -125,7 +125,9 @@ def _bed_loop_inputs(
     for index in range(2, need + 1):
         inputs += ["-i", str(track)]
         label = "[bedsrc]" if index == need else f"[c{index}]"
-        chain.append(f"{prev}[{index}:a]acrossfade=d={_BGM_LOOP_XFADE_S}{label}")
+        chain.append(
+            f"{prev}[{index}:a]acrossfade=d={_BGM_LOOP_XFADE_S}:c1=qsin:c2=qsin{label}"
+        )
         prev = label
     return inputs, ";".join(chain) + ";"
 

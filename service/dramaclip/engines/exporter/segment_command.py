@@ -48,6 +48,9 @@ _SEGMENT_CHANNEL_LAYOUT = "stereo"
 # 仍等于 volume= 声明值，见 test_duck_depth_is_acoustically_real）。限幅器仍收尾。
 _SIDECHAIN_COMPRESS = "sidechaincompress=threshold=0.05:ratio=6:attack=20:release=250"
 
+#: 片尾收黑与收声时长（秒）：0.6s 给结尾一个明确的落点，短于 0.3s 的收黑在快节奏片里像硬切。
+_TAIL_FADE_S = 0.60
+
 
 def _legacy_bed_volume(audio: str) -> str:
     """调用方没传档位时按角色的旧口径（旁白 10% / 衬底 8%）。"""
@@ -107,14 +110,19 @@ def _xfade_filters(kind: str, duration: float, fade_in: float, fade_out: float) 
     时间轴塞进一个 filter_complex：重叠吃时长、字幕/混音/限幅全部要按新时间轴重排，
     逐段并行与台词保护区切点也一并报废。成对淡（出段淡黑 + 入段淡入）观感上是
     一次短促的「换气」，音频另有 afade 交叉，硬切已除；溶解的叠影收益不值这个重构。
+
+    声音的淡入淡出走等功率曲线（`curve=qsin`，sin(k·π/2)）：人耳对响度的感知接近
+    功率而非线性幅度，线性三角淡听起来中段偏凹、起落两头突兀；qsin 让功率随时间
+    更均匀地起落。画面 fade 默认线性不改（亮度线性变化观感自然）。
     """
     fade_in, fade_out = _clamp_fades(duration, fade_in, fade_out)
+    curve = ":curve=qsin" if kind == "afade" else ""
     parts: list[str] = []
     if fade_in > 0.001:
-        parts.append(f"{kind}=t=in:st=0:d={fade_in:.3f}")
+        parts.append(f"{kind}=t=in:st=0:d={fade_in:.3f}{curve}")
     if fade_out > 0.001:
         start = max(duration - fade_out, 0.0)
-        parts.append(f"{kind}=t=out:st={start:.3f}:d={fade_out:.3f}")
+        parts.append(f"{kind}=t=out:st={start:.3f}:d={fade_out:.3f}{curve}")
     return parts
 
 
@@ -127,11 +135,11 @@ def seam_fades(
     audio_change_in: bool,
     audio_change_out: bool,
 ) -> tuple[float, float, float, float]:
-    """返回 (video_in, video_out, afade_in, afade_out)。片头钩子不淡入，片尾 0.30s 收黑。"""
+    """返回 (video_in, video_out, afade_in, afade_out)。片头钩子不淡入，片尾 0.60s 收黑。"""
     video_in = 0.0 if is_first else _video_fade_s(transition)
-    video_out = 0.30 if is_last else _video_fade_s(next_transition or "cut")
+    video_out = _TAIL_FADE_S if is_last else _video_fade_s(next_transition or "cut")
     audio_in = 0.0 if is_first else _audio_fade_s(transition)
-    audio_out = 0.30 if is_last else _audio_fade_s(next_transition or "cut")
+    audio_out = _TAIL_FADE_S if is_last else _audio_fade_s(next_transition or "cut")
     if audio_change_in:
         audio_in = max(audio_in, 0.15)
     if audio_change_out:
