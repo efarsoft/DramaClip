@@ -430,6 +430,8 @@ class ExportSubmitRejected(_WireModel):
 
     plan_id: str
     reason: str
+    # 稳定机器分类（见 api.export 的 REASON_*）；旧客户端/未知分支可能为空。
+    reason_code: str | None = None
 
 
 class ExportSubmitResult(_WireModel):

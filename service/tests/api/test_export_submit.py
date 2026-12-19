@@ -169,6 +169,7 @@ def test_submit_rejects_each_bad_plan_with_its_own_reason(
     assert len(result["rejected"]) == 1
     assert result["rejected"][0]["plan_id"] == "不存在的方案"
     assert "不存在" in result["rejected"][0]["reason"]
+    assert result["rejected"][0]["reason_code"] == "plan_not_found"
 
 
 def test_submit_accepts_an_unvoiced_narration_plan(
@@ -220,6 +221,7 @@ def test_submit_rejects_a_plan_that_is_not_ready(
     result = _rpc(harness, "export.submit", {"plan_ids": [plan_id]})
     assert result["exports"] == []
     assert "generating" in result["rejected"][0]["reason"]
+    assert result["rejected"][0]["reason_code"] == "plan_not_ready"
 
 
 def test_submit_rejects_a_draft_plan(
@@ -235,6 +237,7 @@ def test_submit_rejects_a_draft_plan(
     result = _rpc(harness, "export.submit", {"plan_ids": [plan_id]})
     assert result["exports"] == []
     assert "方案状态为 draft，不可渲染" in result["rejected"][0]["reason"]
+    assert result["rejected"][0]["reason_code"] == "plan_not_ready"
 
 
 def test_submit_rejects_an_empty_timeline(
@@ -247,6 +250,28 @@ def test_submit_rejects_an_empty_timeline(
     result = _rpc(harness, "export.submit", {"plan_ids": [plan_id]})
     assert result["exports"] == []
     assert "时间轴为空" in result["rejected"][0]["reason"]
+    assert result["rejected"][0]["reason_code"] == "empty_timeline"
+
+
+def test_submit_rejects_missing_copy_with_code(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """时间轴引用了不存在/空文案的解说段：归类 missing_copy，前端可回审查定位。"""
+    monkeypatch.setattr(export_api, "_run_export", lambda *_a, **_k: None)
+    broken = PlanData(
+        mode="full_narration",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=2.0, audio="ducked", narration_id="missing"
+            )
+        ],
+    )
+    _project_id, plan_id = _seed_plan(memory_db, tmp_path, broken)
+    harness = _harness(memory_db, tmp_path)
+
+    result = _rpc(harness, "export.submit", {"plan_ids": [plan_id]})
+    assert result["exports"] == []
+    assert result["rejected"][0]["reason_code"] == "missing_copy"
 
 
 def test_silent_modes_need_no_audio(

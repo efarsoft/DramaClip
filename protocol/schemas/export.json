@@ -665,7 +665,29 @@
             }
           },
           "rejected": {
-            "type": "array"
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "plan_id",
+                "reason"
+              ],
+              "properties": {
+                "plan_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "reason_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            }
           }
         }
       }

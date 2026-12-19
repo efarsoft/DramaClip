@@ -211,24 +211,43 @@ def submit(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if aigc_metadata.missing_producer(context.settings):
         raise RpcDomainError(_ERR_AIGC_CONFIG, _AIGC_MISSING_PRODUCER_MSG)
     accepted: list[dict[str, str]] = []
-    rejected: list[dict[str, str]] = []
+    rejected: list[dict[str, str | None]] = []
     warned_bible: set[str] = set()
     for plan_id in plan_ids:
         plan_row = plans_repo.get(context.conn, plan_id)
         if plan_row is None:
-            rejected.append({"plan_id": plan_id, "reason": f"编排方案不存在: {plan_id}"})
+            rejected.append({
+                "plan_id": plan_id,
+                "reason": f"编排方案不存在: {plan_id}",
+                "reason_code": REASON_PLAN_NOT_FOUND,
+            })
             continue
         _warn_if_bible_stale(context, str(plan_row["project_id"]), warned_bible)
         try:
             plan_data = PlanData.model_validate(plan_row["plan_data"])
             _assert_renderable(plan_row, plan_data)
+        except RenderGuardRejected as exc:
+            rejected.append({
+                "plan_id": plan_id,
+                "reason": exc.message,
+                "reason_code": exc.reason_code,
+            })
+            continue
         except RpcDomainError as exc:
-            rejected.append({"plan_id": plan_id, "reason": exc.message})
+            rejected.append({
+                "plan_id": plan_id,
+                "reason": exc.message,
+                "reason_code": None,
+            })
             continue
         project_id = str(plan_row["project_id"])
         voice_issue = _voice_issue_or_none(context, plan_data, project_id)
         if voice_issue is not None:
-            rejected.append({"plan_id": plan_id, "reason": voice_issue})
+            rejected.append({
+                "plan_id": plan_id,
+                "reason": voice_issue,
+                "reason_code": REASON_VOICE_UNAVAILABLE,
+            })
             continue
         export_id = exports_repo.create(
             conn=context.conn,
@@ -290,25 +309,45 @@ def _voice_issue_or_none(
     )
 
 
+# 提交守卫的稳定机器原因码：前端据此判断能否一键回审查定位对应方案；
+# 面向用户的具体说明仍走中文 reason，原因码不直接展示。
+REASON_PLAN_NOT_FOUND = "plan_not_found"
+REASON_PLAN_NOT_READY = "plan_not_ready"
+REASON_EMPTY_TIMELINE = "empty_timeline"
+REASON_MISSING_COPY = "missing_copy"
+REASON_PLAN_DEFECT = "plan_defect"
+REASON_VOICE_UNAVAILABLE = "voice_unavailable"
+
+
+class RenderGuardRejected(RpcDomainError):
+    """渲染守卫拒绝：RPC 错误码沿用「方案不可渲染」，另带稳定 reason_code 供批量结果分类。"""
+
+    def __init__(self, reason_code: str, message: str) -> None:
+        super().__init__(_ERR_PLAN_NOT_RENDERABLE, message)
+        self.reason_code = reason_code
+
+
 def _assert_renderable(plan_row: dict[str, Any], plan_data: PlanData) -> None:
     """提交/重试前的可渲染性守卫：方案行必须是拿去就能渲的成品输入。
     """
     if plan_row["status"] != "ready":
-        raise RpcDomainError(_ERR_PLAN_NOT_RENDERABLE, f"方案状态为 {plan_row['status']}，不可渲染")
+        raise RenderGuardRejected(
+            REASON_PLAN_NOT_READY, f"方案状态为 {plan_row['status']}，不可渲染"
+        )
     if not plan_data.timeline:
-        raise RpcDomainError(_ERR_PLAN_NOT_RENDERABLE, "编排时间轴为空")
+        raise RenderGuardRejected(REASON_EMPTY_TIMELINE, "编排时间轴为空")
     voiced = {text.id: text for text in plan_data.narration_texts}
     for segment in plan_data.timeline:
         if segment.audio not in ("narration", "ducked"):
             continue
         slot = voiced.get(segment.narration_id or "")
         if slot is None or not str(slot.text or "").strip():
-            raise RpcDomainError(
-                _ERR_PLAN_NOT_RENDERABLE,
+            raise RenderGuardRejected(
+                REASON_MISSING_COPY,
                 f"旁白段 {segment.episode_id}@{segment.start} 没有解说文案",
             )
     for issue in defects(plan_data):
-        raise RpcDomainError(_ERR_PLAN_NOT_RENDERABLE, issue)
+        raise RenderGuardRejected(REASON_PLAN_DEFECT, str(issue))
 
 
 def retry(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
