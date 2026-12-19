@@ -11,6 +11,9 @@
   --dc-accent-soft: rgba(139, 131, 255, 0.15);
   --dc-ok: #48d497;
   --dc-warn: #e8b14a;
+  --dc-danger: #ff7b88;
+  --dc-danger-soft: rgba(255, 123, 136, 0.14);
+  --dc-warn-soft: rgba(232, 177, 74, 0.14);
   display: flex;
   flex-direction: column;
   gap: 13px;
@@ -147,6 +150,38 @@
   margin: 0;
   color: var(--dc-ink-3);
   line-height: 1.55;
+}
+
+.dc-ov .dc-todo-label {
+  margin: 12px 0 0;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--dc-ink-3);
+}
+
+/* 待处理行是可点按钮：清掉 button 默认边框/字体，排布仍复用 dc-next-item。 */
+.dc-ov button.dc-next-action {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--dc-line);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dc-ov button.dc-next-action:hover strong {
+  color: var(--dc-accent);
+}
+
+.dc-ov .dc-step-dot.is-error {
+  color: var(--dc-danger);
+  background: var(--dc-danger-soft);
+}
+
+.dc-ov .dc-step-dot.is-warn {
+  color: var(--dc-warn);
+  background: var(--dc-warn-soft);
 }
 
 .dc-ov .dc-kpis {

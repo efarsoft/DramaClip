@@ -29,6 +29,7 @@ import {
 } from './OverviewRows';
 import { useOverview } from './useOverview';
 import { useOverviewMetrics } from './useOverviewMetrics';
+import { overviewTodos, type OverviewTodo } from './overviewTodos';
 import './overviewWorkspace.css';
 
 export function OverviewBlock({ projectId }: { projectId?: string }): ReactElement {
@@ -79,6 +80,7 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
   const readyCount = readyPlanCount(metrics.plans);
   const exportCount = completedExportCount(metrics.exports);
   const plans = recentPlans(metrics.plans);
+  const todos = overviewTodos({ projectId: id, exports: metrics.exports, plans: metrics.plans });
 
   const summaryParts = [
     progressLine(data),
@@ -104,20 +106,13 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
           </div>
         </div>
 
-        <div className="dc-card">
-          <div className="dc-card-h">
-            <h2>下一步</h2>
-            <span className="dc-right dc-tag accent">智能推荐</span>
-          </div>
-          <div className="dc-card-b">
-            <div className="dc-next-item">
-              <span className="dc-step-dot">→</span>
-              <div>
-                <p>{data.next_step.reason}</p>
-              </div>
-            </div>
-          </div>
-        </div>
+        <NextStepsCard
+          reason={data.next_step.reason}
+          todos={todos}
+          onOpen={(path) => {
+            void navigate(path);
+          }}
+        />
       </div>
 
       <OverviewKpis
@@ -156,6 +151,52 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
         />
       </div>
     </section>
+  );
+}
+
+function NextStepsCard({
+  reason,
+  todos,
+  onOpen,
+}: {
+  reason: string;
+  todos: readonly OverviewTodo[];
+  onOpen: (path: string) => void;
+}) {
+  return (
+    <div className="dc-card">
+      <div className="dc-card-h">
+        <h2>下一步</h2>
+        <span className="dc-right dc-tag accent">智能推荐</span>
+      </div>
+      <div className="dc-card-b">
+        <div className="dc-next-item">
+          <span className="dc-step-dot">→</span>
+          <div>
+            <p>{reason}</p>
+          </div>
+        </div>
+        {todos.length > 0 && <div className="dc-todo-label">待处理</div>}
+        {todos.map((todo) => (
+          <button
+            type="button"
+            key={todo.key}
+            className="dc-next-item dc-next-action"
+            onClick={() => {
+              onOpen(todo.path);
+            }}
+          >
+            <span className={`dc-step-dot is-${todo.tone}`}>
+              {todo.key === 'failed_exports' ? '片' : '审'}
+            </span>
+            <div>
+              <strong>{todo.title}</strong>
+              <p>{todo.detail}</p>
+            </div>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
