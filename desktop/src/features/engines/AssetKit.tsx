@@ -56,8 +56,55 @@ export function StateBadge({
   );
 }
 
-export function RatingDots({ label, level }: { label: string; level: number }): ReactNode {
+export type PillTone = 'ok' | 'warn' | 'bad' | 'accent' | 'neutral';
+
+const PILL_COLOR: Record<PillTone, { bg: string; fg: string }> = {
+  ok: { bg: tokens.successSoft, fg: tokens.colorSuccess },
+  warn: { bg: tokens.warningSoft, fg: tokens.colorWarning },
+  bad: { bg: tokens.errorSoft, fg: tokens.colorError },
+  accent: { bg: tokens.accentSoft, fg: tokens.colorPrimary },
+  neutral: { bg: tokens.bgElevated, fg: tokens.textTertiary },
+};
+
+/** 标题旁的药丸状态：软底 + 语义字色，可选同色圆点；与原型 .badge 同构。 */
+export function TonePill({
+  tone,
+  dot = false,
+  children,
+}: {
+  tone: PillTone;
+  dot?: boolean;
+  children: ReactNode;
+}): ReactElement {
+  const color = PILL_COLOR[tone];
   return (
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: tokens.spaceXs,
+        padding: `2px ${tokens.spaceSm}`,
+        borderRadius: tokens.radiusThumb,
+        background: color.bg,
+        color: color.fg,
+        fontSize: tokens.text.badge.size,
+        lineHeight: tokens.text.badge.leading,
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
+      }}
+    >
+      {dot && (
+        <span
+          aria-hidden
+          style={{ width: 6, height: 6, borderRadius: tokens.radiusChip, background: 'currentColor' }}
+        />
+      )}
+      {children}
+    </span>
+  );
+}
+
+export function RatingDots({ label, level }: { label: string; level: number }): ReactNode {  return (
     <span
       style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceXs }}
       title={`${label} ${String(level)}/5`}

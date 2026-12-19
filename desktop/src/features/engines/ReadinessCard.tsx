@@ -14,6 +14,7 @@ import { tokens , layout } from '../../styles/theme';
 import type { AttentionAsset, EngineTab, Reports } from './assetState';
 import { attentionAssets } from './assetState';
 import { RepairActions } from './RepairActions';
+import { TonePill } from './AssetKit';
 import type { ReadinessStep } from './workReadiness';
 
 type GoTab = (tab: EngineTab) => void;
@@ -86,7 +87,15 @@ export function ReadinessCard({
         background: tokens.bgContainer,
       }}
     >
-      <Headline pending={pending.length} attention={attention.length} />
+      <Headline
+        pending={pending.length}
+        attention={attention.length}
+        testableCount={testable.length}
+        bulkBusy={bulkBusy}
+        onBulk={() => {
+          void runAll();
+        }}
+      />
       <div style={{ display: 'flex', alignItems: 'stretch', gap: tokens.spaceSm }}>
         {steps.map((step, index) => (
           <StepNode key={step.key} step={step} first={index === 0} onGo={onGo} />
@@ -104,21 +113,6 @@ export function ReadinessCard({
             >
               {expanded ? '收起待办' : `展开其余 ${String(attention.length - 3)} 项`}
             </Button>
-          )}
-          {testable.length > 0 && (
-            <Popconfirm
-              title="全部自检"
-              description={`顺序真加载 ${String(testable.length)} 件本地资产；CPU 上每件十几秒到几十秒，期间可继续用页面。`}
-              okText="开始自检"
-              cancelText="取消"
-              onConfirm={() => {
-                void runAll();
-              }}
-            >
-              <Button size="small" loading={bulkBusy}>
-                全部自检（{String(testable.length)}）
-              </Button>
-            </Popconfirm>
           )}
           <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
             自检会真加载权重，不是只看文件
@@ -143,26 +137,67 @@ export function ReadinessCard({
  * 「可开工 · 3 件资产待处理」把两件不同的事塞进一句，读者得自己拆哪半句管这次出片；
  * 结论与账目分两行，谁拦路谁不拦路就不必猜了。
  */
-function Headline({ pending, attention }: { pending: number; attention: number }): ReactElement {
+function Headline({
+  pending,
+  attention,
+  testableCount,
+  bulkBusy,
+  onBulk,
+}: {
+  pending: number;
+  attention: number;
+  testableCount: number;
+  bulkBusy: boolean;
+  onBulk: () => void;
+}): ReactElement {
   const clear = pending === 0 && attention === 0;
-  const text = clear ? '全绿 · 可提交任务' : pending === 0 ? '可开工' : `${String(pending)} 项待办`;
+  const text = clear
+    ? '全绿 · 可提交任务'
+    : pending === 0
+      ? '可开工'
+      : `${String(pending)} 项待办`;
   return (
     <div style={{ marginBottom: tokens.spaceMd }}>
-      <div style={mixins.sectionTitleRow()}>
+      <div style={{ ...mixins.sectionTitleRow(), flexWrap: 'wrap', rowGap: tokens.spaceSm }}>
         <span style={{ ...mixins.sectionBar(), marginRight: tokens.spaceSm }} />
-        <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: tokens.textPrimary }}>
-          开工就绪度
-        </span>
         <span
           style={{
-            marginLeft: tokens.spaceMd,
-            fontSize: tokens.text.badge.size,
-            lineHeight: tokens.text.badge.leading,
-            color: clear ? tokens.colorSuccess : tokens.colorWarning,
+            fontSize: tokens.text.body.size,
+            lineHeight: tokens.text.body.leading,
+            fontWeight: 600,
+            color: tokens.textPrimary,
           }}
         >
-          {text}
+          开工就绪度
         </span>
+        <TonePill tone={clear ? 'ok' : 'warn'} dot>
+          {text}
+        </TonePill>
+        <span
+          style={{
+            marginLeft: tokens.spaceXs,
+            fontSize: tokens.text.badge.size,
+            lineHeight: tokens.text.badge.leading,
+            color: tokens.textTertiary,
+          }}
+        >
+          文件校验 + 能力自检都通过才算就绪
+        </span>
+        {testableCount > 0 && (
+          <span style={{ marginLeft: 'auto' }}>
+            <Popconfirm
+              title="全部自检"
+              description={`顺序真加载 ${String(testableCount)} 件本地资产；CPU 上每件十几秒到几十秒，期间可继续用页面。`}
+              okText="开始自检"
+              cancelText="取消"
+              onConfirm={onBulk}
+            >
+              <Button size="small" loading={bulkBusy}>
+                全部自检（{String(testableCount)}）
+              </Button>
+            </Popconfirm>
+          </span>
+        )}
       </div>
       {attention > 0 && (
         <div
@@ -283,7 +318,19 @@ function StepNode({
   first: boolean;
   onGo: GoTab;
 }): ReactElement {
-  const tone = step.ok ? tokens.colorSuccess : tokens.colorError;
+  const toneName = step.tone ?? (step.ok ? 'ok' : 'bad');
+  const tone =
+    toneName === 'ok'
+      ? tokens.colorSuccess
+      : toneName === 'warn'
+        ? tokens.colorWarning
+        : tokens.colorError;
+  const toneSoft =
+    toneName === 'ok'
+      ? tokens.bgElevated
+      : toneName === 'warn'
+        ? tokens.warningSoft
+        : tokens.errorSoft;
   const tab = step.tab;
   return (
     <>
@@ -316,7 +363,7 @@ function StepNode({
           padding: `${tokens.spaceSm} ${tokens.spaceMd}`,
           borderRadius: tokens.radiusControl,
           border: `1px solid ${step.ok ? tokens.borderSecondary : tone}`,
-          background: step.ok ? tokens.bgElevated : tokens.bgContainer,
+          background: toneSoft,
           cursor: step.tab === null ? 'default' : 'pointer',
         }}
       >

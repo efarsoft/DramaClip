@@ -20,6 +20,8 @@ export interface ReadinessStep {
   readonly label: string;
   readonly detail: string;
   readonly ok: boolean;
+  /** 格子的语义色：缺省按 ok 给绿/红；待自检类用 warn，未配置/不可用用 bad。 */
+  readonly tone?: 'ok' | 'warn' | 'bad';
   readonly tab: EngineTab | null;
 }
 
@@ -51,7 +53,7 @@ function assetStep(
   missingDetail: string,
 ): ReadinessStep {
   if (model === undefined) {
-    return { key, index, label, detail: missingDetail, ok: false, tab: key };
+    return { key, index, label, detail: missingDetail, ok: false, tone: 'warn', tab: key };
   }
   const state = assetState(
     model,
@@ -61,6 +63,14 @@ function assetStep(
   // 真跑挂过时不换个词说「就绪」（资产行也会降级成「上次没跑通」），但不拦开工：
   // 一次失败常常是音色或文案的问题，改一下再跑就是，把它当准入门禁会把人锁在门外。
   const failed = state === 'ready' && model.last_run !== undefined && !model.last_run.ok;
+  const ready = OK_STATES.has(state);
+  const tone: ReadinessStep['tone'] = !ready
+    ? state === 'incomplete'
+      ? 'bad'
+      : 'warn'
+    : failed
+      ? 'warn'
+      : 'ok';
   return {
     key,
     index,
@@ -68,7 +78,8 @@ function assetStep(
     detail: failed
       ? `${model.name} · 上次没跑通，出片前先试听一次`
       : `${model.name} · ${stateLabel(state)}`,
-    ok: OK_STATES.has(state),
+    ok: ready,
+    tone,
     tab: key,
   };
 }
@@ -76,7 +87,7 @@ function assetStep(
 function ttsStep(input: ReadinessInput): ReadinessStep {
   const engine = input.settings['tts.engine'] ?? '';
   if (isModelFreeEngine(engine)) {
-    return { key: 'tts', index: '③', label: '配音', detail: `${ttsEngineLabel(engine)} · 免装`, ok: true, tab: 'tts' };
+    return { key: 'tts', index: '③', label: '配音', detail: `${ttsEngineLabel(engine)} · 免装`, ok: true, tone: 'ok', tab: 'tts' };
   }
   return assetStep(
     'tts',
@@ -112,6 +123,7 @@ function llmStep(input: ReadinessInput): ReadinessStep {
       ? `云端 · ${input.settings['llm.model'] ?? '已配置'}`
       : '未配置 · 解说模式不可用',
     ok,
+    tone: ok ? 'ok' : 'bad',
     tab: 'llm',
   };
 }
@@ -124,6 +136,7 @@ function renderStep(input: ReadinessInput): ReadinessStep {
     label: '渲染',
     detail: ok ? `ffmpeg ${input.ffmpegVersion}` : '渲染引擎不可用',
     ok,
+    tone: ok ? 'ok' : 'bad',
     tab: null,
   };
 }

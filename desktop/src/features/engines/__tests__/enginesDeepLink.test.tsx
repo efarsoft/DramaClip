@@ -146,10 +146,12 @@ describe('/engines/:tab 深链选 tab', () => {
 
     expect(await screen.findByText('开工就绪度')).toBeTruthy();
     expect(screen.getByText('模型资产')).toBeTruthy();
-    fireEvent.mouseEnter(screen.getByRole('button', { name: '模型资产统计口径' }));
-    expect(await screen.findByText(/真实字节统计/)).toBeTruthy();
-    // 配乐是可选能力：总览不能因为没装本地 ACE-Step 就把它标成红格待处理
-    expect(screen.getByText('可选 · 本地 ACE-Step 或云端 Fun-Music')).toBeTruthy();
+    // 口径按改版稿常显在标题旁，不再收进 info 浮层
+    expect(screen.getByText(/按落盘真实字节统计/)).toBeTruthy();
+    // 配乐是可选能力：总览不能因为没装本地 ACE-Step 就把它标成红格待处理。
+    // 改版后徽章与说明分成两个节点。
+    expect(screen.getAllByText('可选').length).toBeGreaterThan(0);
+    expect(screen.getByText(/本地 ACE-Step 或云端 Fun-Music/)).toBeTruthy();
   });
 
   it('左栏保留各能力域，文案模型是引擎原生 tab（不再埋在文案中心）', async () => {

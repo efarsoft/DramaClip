@@ -219,28 +219,50 @@ export function formatBytes(bytes: number): string {
 }
 
 /** 总览·模型资产：装了几件、占多少盘、几件待修、几件还是储备。 */
+export interface AssetBytesByKind {
+  readonly kind: string;
+  readonly bytes: number;
+}
+
 export interface AssetSummary {
   readonly installed: number;
   readonly total: number;
   readonly bytes: number;
   readonly incomplete: number;
   readonly reserve: number;
+  /** 已装模型按域聚合的落盘字节，顺序固定为语音/配音/视觉/配乐/文案。 */
+  readonly bytesByKind: readonly AssetBytesByKind[];
 }
+
+/** 总览容量分布的域顺序；未列入的 kind 追加在后面，避免字节对不上总数。 */
+const BYTE_KIND_ORDER = ['asr', 'tts', 'vision', 'music', 'llm'] as const;
 
 export function assetSummary(models: readonly ModelInfo[], reports: Reports): AssetSummary {
   let installed = 0;
   let bytes = 0;
   let incomplete = 0;
   let reserve = 0;
+  const bytesByKindMap: Record<string, number> = {};
   for (const model of models) {
     if (!model.engine_ready) reserve += 1;
     if (model.status === 'installed') {
       installed += 1;
-      bytes += model.size_bytes ?? 0;
+      const size = model.size_bytes ?? 0;
+      bytes += size;
+      bytesByKindMap[model.kind] = (bytesByKindMap[model.kind] ?? 0) + size;
     }
     if (assetState(model, reportFor(reports, model.model_id)) === 'incomplete') incomplete += 1;
   }
-  return { installed, total: models.length, bytes, incomplete, reserve };
+  const orderedKinds = [
+    ...BYTE_KIND_ORDER.filter((kind) => (bytesByKindMap[kind] ?? 0) > 0),
+    ...Object.keys(bytesByKindMap).filter(
+      (kind) =>
+        !BYTE_KIND_ORDER.includes(kind as (typeof BYTE_KIND_ORDER)[number]) &&
+        (bytesByKindMap[kind] ?? 0) > 0,
+    ),
+  ];
+  const bytesByKind = orderedKinds.map((kind) => ({ kind, bytes: bytesByKindMap[kind] ?? 0 }));
+  return { installed, total: models.length, bytes, incomplete, reserve, bytesByKind };
 }
 
 /** 总览·域卡概览：几件可用（引擎已接入）、几件待修（体检不通过）。 */
