@@ -54,6 +54,26 @@ def test_legacy_python_voice_runtime_is_gone_from_packaging(repo_root: Path) -> 
     assert "prepare-bundled-runtimes.py" in package
 
 
+def test_silero_vad_asset_is_bundled_with_the_runtime(repo_root: Path) -> None:
+    """预编译 audio.cpp 包不带 VAD：随包资产与白名单缺一都会让 SenseVoice 家族报缺文件。"""
+    import hashlib
+
+    config = (repo_root / "desktop" / "electron-builder.yml").read_text(encoding="utf-8")
+    assert "app-resources/runtime-assets" in config
+    asset = (
+        repo_root
+        / "resources"
+        / "runtime-assets"
+        / "silero_vad"
+        / "silero_vad_16k.safetensors"
+    )
+    assert asset.is_file()
+    assert asset.stat().st_size == 1_239_740
+    assert hashlib.sha256(asset.read_bytes()).hexdigest().upper() == (
+        "D7FB67A5B4DE0414A0178270EE81439B9E3067C883C304AA758C247D50FFD79D"
+    )
+
+
 def test_existing_data_collections_intact(repo_root: Path) -> None:
     src = _script(repo_root)
     for key in ('"--collect-data", "dramaclip"', '"--collect-data", "jieba"'):
