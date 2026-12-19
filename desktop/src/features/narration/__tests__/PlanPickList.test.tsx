@@ -98,6 +98,21 @@ it('换了批次，勾选按新批次的默认推荐重置', () => {
   expect(screen.getByRole('button', { name: /生成成片/ }).hasAttribute('disabled')).toBe(false);
 });
 
+it('focusPlanId 指向未默认推荐的方案时，中栏聚焦到它但不替用户勾选', async () => {
+  render(
+    <PlanPickList
+      batch={{ ...idleBatch, plans: [plan('a'), plan('b'), plan('c')] }}
+      queue={idleQueue}
+      episodeCount={2}
+      avgBytes={null}
+      focusPlanId="c"
+    />,
+  );
+  // 同模式每模式默认只推荐前 2 条；c 未被勾选，聚焦后中栏主动作应是「加入选择」。
+  expect(await screen.findByRole('button', { name: /加\s*入\s*选\s*择/ })).toBeTruthy();
+  expect(screen.getByText('已选 2 / 3 条方案')).toBeTruthy();
+});
+
 it('剧本清洗丢了几段就写在卡上：不说出口，方案看起来像天生只有这么长', () => {
   const dropped: NarrationPlan = {
     ...plan('a'),

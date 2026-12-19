@@ -128,6 +128,25 @@ describe('出片记录行的去向', () => {
   });
 });
 
+describe('失败任务回审查定位', () => {
+  it('关联了编排方案：「查看方案」带 plan 深链跳回审查页', () => {
+    card([job('failed', { narration_plan_id: 'pl1' })]);
+    fireEvent.click(screen.getByRole('button', { name: /查\s*看\s*方\s*案/ }));
+    expect(navigated).toHaveBeenCalledWith('/drama/p1?focus=review&plan=pl1');
+  });
+
+  it('只落了提交链路 plan_id 时也能定位', () => {
+    card([job('failed', { plan_id: 'pl2' })]);
+    fireEvent.click(screen.getByRole('button', { name: /查\s*看\s*方\s*案/ }));
+    expect(navigated).toHaveBeenCalledWith('/drama/p1?focus=review&plan=pl2');
+  });
+
+  it('没有关联方案的失败卡不显示「查看方案」，不造假入口', () => {
+    card([job('failed')]);
+    expect(screen.queryByRole('button', { name: /查\s*看\s*方\s*案/ })).toBeNull();
+  });
+});
+
 /**
  * 规格 H3 §3.1.4-5：失败行的原话必须在行内可见文本里，重试再失败也不能只靠一枚会过期的 toast。
  * 判据钉在「这一行的文本」上——toast 是另一个传送门，行内永远取不到。

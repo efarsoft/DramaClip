@@ -192,6 +192,7 @@ export function ProductionPage() {
   const { projectId = '' } = useParams();
   const [searchParams] = useSearchParams();
   const view = productionView(searchParams.get('focus'));
+  const focusPlanId = searchParams.get('plan');
   const serviceState = useUiStore((state) => state.serviceState);
   const [exports, setExports] = useState<ExportJob[] | null>(null);
   const { episodes, episodeCount, episodeCovers } = useProductionProject(projectId);
@@ -226,6 +227,7 @@ export function ProductionPage() {
         episodeCovers={episodeCovers}
         avgBytes={avgBytes}
         reloadExports={reloadExports}
+        focusPlanId={focusPlanId}
       />
       <ExportsPanel
         active={view === 'exports'}
@@ -414,6 +416,7 @@ function ReviewPanel({
   episodeCovers,
   avgBytes,
   reloadExports,
+  focusPlanId,
 }: {
   active: boolean;
   projectId: string;
@@ -422,6 +425,7 @@ function ReviewPanel({
   episodeCovers: ProductionProjectFacts['episodeCovers'];
   avgBytes: number | null;
   reloadExports: () => Promise<void>;
+  focusPlanId: string | null;
 }): ReactElement {
   const navigate = useNavigate();
   const queue = useExportQueue(reloadExports);
@@ -434,6 +438,7 @@ function ReviewPanel({
         episodeCount={episodeCount}
         avgBytes={avgBytes}
         episodeCovers={episodeCovers}
+        focusPlanId={focusPlanId}
         onExportSubmitted={() => {
           void navigate(dramaExportsPath(projectId));
         }}

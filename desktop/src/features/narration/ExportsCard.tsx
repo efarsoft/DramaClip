@@ -19,6 +19,7 @@ import { exportApi, mediaUrl, revealInFolder } from '../../services/client';
 import { computeLabel } from '../engines/assetState';
 import { errorText } from '../engines/errorText';
 import { dominantFailure, failureHeadline, failureRoute } from '../jobs/jobFailure';
+import { dramaReviewPath } from '../../app/routes';
 import { reasonOr } from './poll';
 import { durationLabel, formatSize, formatWhen, modeColor } from '../works/worksView';
 import './exportsWorkspace.css';
@@ -396,6 +397,8 @@ function FailedCard({
   const headline = failureHeadline(raw);
   const route = failureRoute(raw);
   const when = formatWhen(job.completed_at ?? job.created_at);
+  // 关联方案键：成片详情用 narration_plan_id，提交链路也可能只落 plan_id。
+  const linkedPlanId = job.narration_plan_id ?? job.plan_id ?? '';
 
   const retry = (): void => {
     if (retrying) return;
@@ -436,6 +439,17 @@ function FailedCard({
         </div>
       </div>
       <div className="dc-ex-actions">
+        {linkedPlanId !== '' && (
+          <Button
+            size="small"
+            title="到审查页查看这条方案的文案与取材窗口"
+            onClick={() => {
+              void navigate(dramaReviewPath(job.project_id, linkedPlanId));
+            }}
+          >
+            查看方案
+          </Button>
+        )}
         {route !== null && (
           <Button
             size="small"

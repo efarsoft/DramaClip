@@ -2,7 +2,7 @@
  * 底栏成本预估一期口径（意见08）：条数 + 磁盘（估），耗时/LLM 没有实测口径就是「—」。 */
 import { Alert, Button, Checkbox, Empty, Tooltip } from 'antd';
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
 import type { NarrationPlan } from '@dramaclip/protocol';
 import { MODE_INFO, modeLabel } from '../../components/modeMeta';
@@ -43,6 +43,7 @@ export function PlanPickList({
   avgBytes,
   episodeCovers = {},
   onExportSubmitted,
+  focusPlanId = null,
 }: {
   batch: PlanBatch;
   queue: ExportQueue;
@@ -54,12 +55,14 @@ export function PlanPickList({
   episodeCovers?: EpisodeCoverMap;
   /** 至少一条方案成功进入渲染队列后的跳转回调；被拒/失败时不跳走。 */
   onExportSubmitted?: () => void;
+  /** 从成片失败行深链定位的方案 id：加载后聚焦一次并展开其分组，不改变勾选。 */
+  focusPlanId?: string | null;
 }) {
   const plans = batch.plans;
   const {
     picked, setPicked, recommended, activeId, collapsed, groups, selectableIds, allState,
     toggleAll, toggleGroup, pickClean, toggleCollapsed, toggleCard,
-  } = usePlanPicking(plans);
+  } = usePlanPicking(plans, focusPlanId);
 
   const submitPicked = async (): Promise<void> => {
     const submitted = await queue.run(picked);
@@ -140,12 +143,26 @@ export function PlanPickList({
 }
 
 /** 勾选/推荐/聚焦/分组折叠状态与批量动作；批次变化时勾选重置为默认推荐。 */
-function usePlanPicking(plans: NarrationPlan[]) {
+function usePlanPicking(plans: NarrationPlan[], focusPlanId?: string | null) {
   const [picked, setPicked] = useState<string[]>([]);
   const [recommended, setRecommended] = useState<string[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   /** 折叠的模式分组；缺省全部展开（key=mode）。 */
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  /** 深链定位只执行一次：轮询会反复刷新 plans 引用，不能因此抢用户当前焦点。 */
+  const locatedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!focusPlanId || locatedRef.current === focusPlanId) return;
+    const target = plans.find((plan) => plan.id === focusPlanId);
+    // 方案可能还在按批次加载，找不到时不标记，等下一次 plans 到达再定位。
+    if (target === undefined) return;
+    locatedRef.current = focusPlanId;
+    setActiveId(focusPlanId);
+    setCollapsed((prev) => (prev[target.narration_mode] === true
+      ? { ...prev, [target.narration_mode]: false }
+      : prev));
+  }, [focusPlanId, plans]);
 
   // 默认推荐：每模式勾 2 条（有评分取前两名，无分取批次前两个可出片）——不用盲选
   useEffect(() => {

@@ -74,8 +74,10 @@ export function dramaProducePath(projectId: string): string {
   return dramaTabPath(projectId, 'planning');
 }
 
-export function dramaReviewPath(projectId: string): string {
-  return dramaTabPath(projectId, 'review');
+export function dramaReviewPath(projectId: string, planId?: string | null): string {
+  // dramaTabPath 已带 `?focus=review`，定位具体方案用追加的 plan 参数（审查页一次性聚焦）。
+  const base = dramaTabPath(projectId, 'review');
+  return planId ? `${base}&plan=${encodeURIComponent(planId)}` : base;
 }
 
 export function dramaExportsPath(projectId: string): string {
