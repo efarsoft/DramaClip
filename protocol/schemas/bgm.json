@@ -169,6 +169,109 @@
           "type": "string"
         }
       }
+    },
+    "BgmImportRequest": {
+      "type": "object",
+      "required": [
+        "paths",
+        "emotion"
+      ],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "description": "音频文件或文件夹的绝对路径（文件夹递归收集）"
+        },
+        "emotion": {
+          "enum": [
+            "default",
+            "anger",
+            "triumph",
+            "suspense",
+            "sadness"
+          ],
+          "description": "入库情绪分组"
+        }
+      }
+    },
+    "BgmImportedTrack": {
+      "type": "object",
+      "required": [
+        "file",
+        "name",
+        "duration_s"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "duration_s": {
+          "type": "number"
+        },
+        "bpm": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "BgmImportSkipped": {
+      "type": "object",
+      "required": [
+        "source",
+        "reason"
+      ],
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "BgmImportResult": {
+      "type": "object",
+      "required": [
+        "emotion",
+        "total",
+        "imported",
+        "skipped"
+      ],
+      "properties": {
+        "emotion": {
+          "enum": [
+            "default",
+            "anger",
+            "triumph",
+            "suspense",
+            "sadness"
+          ]
+        },
+        "total": {
+          "type": "integer"
+        },
+        "imported": {
+          "type": "array",
+          "items": {
+            "$ref": "#/x-models/BgmImportedTrack"
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/x-models/BgmImportSkipped"
+          }
+        }
+      }
     }
   },
   "x-methods": [
@@ -221,6 +324,16 @@
       },
       "result": {
         "$ref": "#/x-models/BgmRuntimeStatus"
+      }
+    },
+    {
+      "name": "bgm.import",
+      "summary": "把外部音频文件/文件夹复制进 bgm/<emotion>/ 并测量入库（复制不移动；坏文件清副本留痕）",
+      "params": {
+        "$ref": "#/x-models/BgmImportRequest"
+      },
+      "result": {
+        "$ref": "#/x-models/BgmImportResult"
       }
     }
   ]

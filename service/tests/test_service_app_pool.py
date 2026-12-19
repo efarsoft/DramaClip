@@ -99,6 +99,7 @@ WRITE_OR_HEAVY = frozenset(
         "models.import_forget",
         "models.delete",
         "bgm.generate",
+        "bgm.import",
         "bgm.rescan",
         "jobs.cancel",
         "jobs.clear_finished",

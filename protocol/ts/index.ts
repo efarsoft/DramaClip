@@ -1546,6 +1546,7 @@ export const METHOD_NAMES = [
   'models.audiocpp_install',
   'models.runtime_import_local',
   'bgm.generate',
+  'bgm.import',
   'bgm.rescan',
   'bgm.library',
   'bgm.runtime_status',
