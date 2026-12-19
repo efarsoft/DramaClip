@@ -288,6 +288,15 @@
   text-overflow: ellipsis;
 }
 
+.dc-crumb a {
+  color: var(--dc-shell-ink-3);
+  text-decoration: none;
+}
+
+.dc-crumb a:hover {
+  color: var(--dc-shell-ink);
+}
+
 .dc-top-search {
   position: relative;
   width: min(46vw, 560px);

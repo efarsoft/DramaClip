@@ -159,6 +159,8 @@ export function PageFooter({
   proceedHint,
   lockedHint,
   nextLabel,
+  nextVariant = 'primary',
+  pinned = false,
   onPrev,
   onNext,
 }: {
@@ -166,10 +168,16 @@ export function PageFooter({
   proceedHint: string;
   /** 未满足推进条件时悬停给出的原因；不传则不给提示。 */
   lockedHint?: string;
-  nextLabel: string;
+  /** 缺省或未传 onNext 时不渲染前进按钮（终态段）。 */
+  nextLabel?: string;
+  /** 主操作位于内容区的段落用 default，把步骤导航降为次要按钮。 */
+  nextVariant?: 'primary' | 'default';
+  /** 内容整体滚动的页面：底栏吸附滚动容器底部，短内容时也贴底。 */
+  pinned?: boolean;
   onPrev: () => void;
-  onNext: () => void;
+  onNext?: () => void;
 }): React.ReactElement {
+  const showNext = onNext !== undefined && nextLabel !== undefined;
   return (
     <div
       style={{
@@ -182,6 +190,9 @@ export function PageFooter({
         background: tokens.bgSidebar,
         borderTop: `1px solid ${tokens.borderSecondary}`,
         boxShadow: tokens.shadowSticky,
+        ...(pinned
+          ? { position: 'sticky', bottom: 0, zIndex: 10, marginTop: 'auto' }
+          : {}),
       }}
     >
       <Button icon={<LeftOutlined />} onClick={onPrev}>
@@ -196,12 +207,19 @@ export function PageFooter({
       >
         {proceedHint}
       </span>
-      <Tooltip title={canProceed ? '' : (lockedHint ?? '')}>
-        <Button type="primary" style={{ marginLeft: 'auto' }} disabled={!canProceed} onClick={onNext}>
-          下一步：{nextLabel}
-          <RightOutlined style={{ fontSize: tokens.glyph.icon }} />
-        </Button>
-      </Tooltip>
+      {showNext && (
+        <Tooltip title={canProceed ? '' : (lockedHint ?? '')}>
+          <Button
+            type={nextVariant === 'primary' ? 'primary' : 'default'}
+            style={{ marginLeft: 'auto' }}
+            disabled={!canProceed}
+            onClick={onNext}
+          >
+            下一步：{nextLabel}
+            <RightOutlined style={{ fontSize: tokens.glyph.icon }} />
+          </Button>
+        </Tooltip>
+      )}
     </div>
   );
 }

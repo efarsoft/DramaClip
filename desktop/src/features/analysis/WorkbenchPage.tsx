@@ -49,7 +49,6 @@ export function WorkbenchPage() {
       <div id="drama-section-intake" className="dc-an-top">
         <div className="dc-an-workbar">
           <WorkbenchHeader
-            project={project}
             total={workspace.episodes.length}
             doneCount={doneCount}
             running={running}

@@ -14,7 +14,6 @@ function renderHeader(jobType: string | undefined, jobMessage?: string): HTMLEle
   const { container } = render(
     <MemoryRouter>
       <WorkbenchHeader
-        project={null}
         total={43}
         doneCount={0}
         running

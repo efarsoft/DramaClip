@@ -124,7 +124,6 @@ describe('DramaShell 五段导航', () => {
     });
     expect(screen.getByTestId('drama-panel-overview').hidden).toBe(true);
     expect(screen.getByRole('link', { name: /素材分析.*40%/ }).getAttribute('aria-current')).toBe('step');
-    expect(screen.getByText('转写、热词和导出操作集中在素材工作条')).toBeTruthy();
   });
 
   it.each([

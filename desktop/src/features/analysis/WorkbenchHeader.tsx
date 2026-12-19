@@ -1,14 +1,11 @@
-/** 工作台顶部：返回/项目信息/转写档位/批量操作/导出转写 + 横向步骤导航。 */
-import { Button, Popconfirm, Tag } from 'antd';
-import { DownloadOutlined, LeftOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
-import type { Project } from '@dramaclip/protocol';
+/** 工作台工具条：转写进度/档位/批量分析/重转写/导出转写；剧级上下文统一由剧头承载。 */
+import { Button, Popconfirm } from 'antd';
+import { DownloadOutlined } from '@ant-design/icons';
 import { tokens } from '../../styles/theme';
 import type { TranscribeTier } from './analysisView';
 import { TierPicker } from './TierPicker';
 
 interface HeaderProps {
-  project: Project | null;
   total: number;
   doneCount: number;
   running: boolean;
@@ -30,7 +27,6 @@ interface HeaderProps {
 }
 
 export function WorkbenchHeader({
-  project,
   total,
   doneCount,
   running,
@@ -46,20 +42,11 @@ export function WorkbenchHeader({
   onCancel,
   onExportTranscripts,
 }: HeaderProps): React.ReactElement {
-  const navigate = useNavigate();
   const prescreening = jobType === 'prescreen';
   const runningLabel = prescreening ? '预筛中' : '分析中';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceMd }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-        <Button size="small" icon={<LeftOutlined />} onClick={() => { void navigate('/dramas'); }}>
-          项目
-        </Button>
-        <h1 style={PAGE_TITLE}>{project?.name ?? '…'}</h1>
-        <Tag color="blue">共 <span style={NUM}>{String(total)}</span> 集</Tag>
-        <Tag color={doneCount === total && total > 0 ? 'success' : 'processing'}>
-          已分析 <span style={NUM}>{String(doneCount)}/{String(total)}</span>
-        </Tag>
         {running && (
           <span style={{ ...TEXT_META, color: tokens.colorInfo }}>
             {runningLabel} <span style={NUM}>{String(Math.round(progressPercent))}%</span>
@@ -106,16 +93,6 @@ export function WorkbenchHeader({
     </div>
   );
 }
-
-/** 项目名：sectionTitle 档（20px/600）——工作台头部是工具栏语义（small 按钮与小徽标并排），
- * 页面主标题档（28px）在这里断层突兀（真机业主反馈）；仍高于下方区块标题一档。 */
-const PAGE_TITLE = {
-  margin: 0,
-  fontSize: tokens.text.sectionTitle.size,
-  lineHeight: tokens.text.sectionTitle.leading,
-  fontWeight: tokens.text.sectionTitle.weight,
-  color: tokens.textPrimary,
-} as const;
 
 const TEXT_META = {
   fontSize: tokens.text.meta.size,

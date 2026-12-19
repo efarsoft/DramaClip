@@ -1,11 +1,11 @@
 /** 全局顶栏：当前位置、剧搜索（Ctrl K）、渲染状态与窗口控制（frame:false 配套）。 */
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { BorderOutlined, CloseOutlined, MinusOutlined, SearchOutlined } from '@ant-design/icons';
 import { isNavActive, NAV_ITEMS } from '../../app/navItems';
 import { dramaEntryPath } from '../../app/routes';
 import { projectApi, windowControl } from '../../services/client';
-import { readLastDrama, rememberDrama } from '../../stores/lastDrama';
+import { rememberDrama } from '../../stores/lastDrama';
 import { isActiveJob, useJobsStore } from '../../stores/jobs';
 
 interface ProjectOption {
@@ -50,9 +50,19 @@ function RenderPill(): ReactElement | null {
 function Breadcrumb({ pathname }: { pathname: string }): ReactElement {
   const activeItem = NAV_ITEMS.find((item) => isNavActive(item, pathname));
   const dramaId = pathname.startsWith('/drama/') ? pathname.split('/')[2] ?? '' : '';
-  const remembered = dramaId !== '' ? readLastDrama() : null;
-  const current = dramaId !== '' && remembered?.id === dramaId ? remembered.name : activeItem?.label ?? '工作台';
 
+  // 剧内剧名由剧头唯一承载；顶栏只保留「剧库」列表回路，避免与剧头 h1 重复。
+  if (dramaId !== '') {
+    return (
+      <div className="dc-crumb" aria-label="当前位置">
+        <span className="dc-crumb-root">DramaClip</span>
+        <span className="dc-crumb-sep">/</span>
+        <Link to="/dramas">剧库</Link>
+      </div>
+    );
+  }
+
+  const current = activeItem?.label ?? '工作台';
   return (
     <div className="dc-crumb" aria-label="当前位置">
       <span className="dc-crumb-root">DramaClip</span>

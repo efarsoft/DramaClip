@@ -9,7 +9,7 @@ import { LeftOutlined } from '@ant-design/icons';
 import { useEffect, type ReactElement, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { tokens } from '../../styles/theme';
-import { dramaTabFromFocus, type DramaTabId } from '../../app/routes';
+import { dramaTabFromFocus } from '../../app/routes';
 import { BlockNoteLine } from '../stages/StageMicro';
 import { useDramaFacts } from './useDramaFacts';
 import { DramaTabBar } from './DramaTabBar';
@@ -69,7 +69,6 @@ export function DramaShell({
               name={state.project.name}
               episodeCount={state.project.episode_count}
               analyzedCount={state.project.analyzed_count ?? 0}
-              tab={tab}
             />
           )}
           <DramaTabBar
@@ -114,24 +113,14 @@ export function DramaShell({
   );
 }
 
-const HEADER_HINT: Record<DramaTabId, string> = {
-  overview: '下一步动作以本页推荐为准',
-  analysis: '转写、热词和导出操作集中在素材工作条',
-  planning: '取材范围与生成参数只作用本次规划',
-  review: '确认文案和取材窗口后生成成片',
-  exports: '渲染进度、失败重试和历史成片集中在本页',
-};
-
 function DramaProjectHeader({
   name,
   episodeCount,
   analyzedCount,
-  tab,
 }: {
   name: string;
   episodeCount: number;
   analyzedCount: number;
-  tab: DramaTabId;
 }): ReactElement {
   const navigate = useNavigate();
   const allAnalyzed = episodeCount > 0 && analyzedCount >= episodeCount;
@@ -154,7 +143,6 @@ function DramaProjectHeader({
         已分析 <strong>{String(analyzedCount)}/{String(episodeCount)}</strong>
       </span>
       {allAnalyzed && <span className="dc-drama-tag">分析已齐</span>}
-      <span className="dc-drama-header-side">{HEADER_HINT[tab]}</span>
     </header>
   );
 }

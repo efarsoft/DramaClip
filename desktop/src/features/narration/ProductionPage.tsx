@@ -194,7 +194,7 @@ export function ProductionPage() {
   const view = productionView(searchParams.get('focus'));
   const serviceState = useUiStore((state) => state.serviceState);
   const [exports, setExports] = useState<ExportJob[] | null>(null);
-  const { project, episodes, episodeCount, episodeCovers } = useProductionProject(projectId);
+  const { episodes, episodeCount, episodeCovers } = useProductionProject(projectId);
   const { planningRef, exportRef } = useFocusScroll();
   const batch = usePlanBatch(projectId);
   const avgBytes = useMemo(() => avgCompletedBytes(exports), [exports]);
@@ -210,7 +210,7 @@ export function ProductionPage() {
 
   return (
     <PageShell>
-      <PageHeader projectName={project?.name} view={view} />
+      <PageHeader view={view} />
       <PlanningPanel
         active={view === 'planning'}
         projectId={projectId}
@@ -478,6 +478,7 @@ function ProductionFooter({
   if (view === 'planning') {
     return (
       <PageFooter
+        pinned
         canProceed={planCount > 0}
         proceedHint={planCount > 0 ? `已有 ${String(planCount)} 条方案，进入审查后选择要生成成片的条目` : '生成至少一条方案后进入审查'}
         lockedHint="先生成方案"
@@ -493,10 +494,17 @@ function ProductionFooter({
   }
 
   if (view === 'review') {
+    const exportCount = exports?.length ?? 0;
     return (
       <PageFooter
+        pinned
         canProceed
-        proceedHint="勾选方案并生成成片后，可到成片页查看渲染进度与失败重试"
+        nextVariant="default"
+        proceedHint={
+          exportCount > 0
+            ? `本项目已有 ${String(exportCount)} 条成片任务，可进入成片记录查看进度与失败重试；新成片请在右侧生成。`
+            : '在右侧勾选方案并生成成片，提交成功后会自动进入成片记录；也可先进入查看。'
+        }
         nextLabel="成片记录"
         onPrev={() => {
           void navigate(dramaFocusPath(projectId, 'planning'));
@@ -510,24 +518,21 @@ function ProductionFooter({
 
   return (
     <PageFooter
+      pinned
       canProceed
       proceedHint={
         doneCount > 0
-          ? `已完成 ${String(doneCount)} 条成片 · 到成片库查看与发布`
-          : '成片生成后会出现在这里；也可以先回去调整方案'
+          ? `已完成 ${String(doneCount)} 条成片 · 可在右上角前往成片库统一管理与发布`
+          : '成片生成后会出现在这里；也可返回审查调整方案。'
       }
-      nextLabel="成片库"
       onPrev={() => {
         void navigate(dramaReviewPath(projectId));
-      }}
-      onNext={() => {
-        void navigate('/works');
       }}
     />
   );
 }
 
-function PageHeader({ projectName, view }: { projectName?: string; view: ProductionView }): ReactElement {
+function PageHeader({ view }: { view: ProductionView }): ReactElement {
   const title = view === 'planning'
     ? '规划生成'
     : view === 'review'
@@ -540,7 +545,7 @@ function PageHeader({ projectName, view }: { projectName?: string; view: Product
       : '本项目的渲染任务、失败重试和历史成片；跨项目管理请前往成片库。';
   return (
     <PageKitHeader
-      title={`${projectName ?? '…'} · ${title}`}
+      title={title}
       desc={desc}
       actions={
         <Link to="/works" style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, color: tokens.colorPrimary }}>
