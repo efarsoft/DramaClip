@@ -11,7 +11,7 @@
 import { App as AntdApp, Button, Input, Modal, Switch } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
-import type { ModeCardMeta } from '@dramaclip/protocol';
+import type { ModeCardMeta, PromoTask } from '@dramaclip/protocol';
 import { StatusChip } from '../../components/StatusChip';
 import { useModeCards, useModeMetaStore } from '../../components/modeMeta';
 import { errorText } from '../engines/errorText';
@@ -21,7 +21,7 @@ import { allLabelsValid, changedPatches, draftRows, moveRow } from './modeManage
 import type { ModeDraftRow } from './modeManage';
 import { builtinCards } from './modeTemplates';
 import { TemplateParamsFields } from './TemplateParamsFields';
-import { TemplateManagerPanel } from './TemplateManager';
+import { PromoTasksField, TemplateManagerPanel } from './TemplateManager';
 
 const META = {
   fontSize: tokens.text.meta.size,
@@ -120,7 +120,7 @@ function ManageRow({
   saving: boolean;
   onChange: (
     mode: string,
-    patch: Partial<Pick<ModeDraftRow, 'label' | 'desc' | 'hidden' | 'params'>>,
+    patch: Partial<Pick<ModeDraftRow, 'label' | 'desc' | 'hidden' | 'params' | 'promo_tasks'>>,
   ) => void;
   onMove: (mode: string, delta: number) => void;
   onReset: (mode: string) => void;
@@ -130,6 +130,9 @@ function ManageRow({
   const paramCount = Object.keys(row.params).length;
   const setParam = (key: string, value: string): void => {
     onChange(row.mode, { params: { ...row.params, [key]: value } });
+  };
+  const setPromoTasks = (tasks: PromoTask[]): void => {
+    onChange(row.mode, { promo_tasks: tasks });
   };
   return (
     <div style={{ borderBottom: `1px solid ${tokens.borderSecondary}`, paddingBlock: tokens.spaceXs }}>
@@ -203,6 +206,7 @@ function ManageRow({
       {showParams && (
         <div style={{ paddingTop: tokens.spaceXs }}>
           <TemplateParamsFields value={row.params} disabled={saving} onChange={setParam} />
+          <PromoTasksField tasks={row.promo_tasks} disabled={saving} onChange={setPromoTasks} />
         </div>
       )}
     </div>

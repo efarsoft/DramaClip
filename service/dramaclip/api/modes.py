@@ -44,6 +44,7 @@ def register(router: Router, context: AppContext) -> None:
                     "order": card.order,
                     "overridden": card.overridden,
                     "params": dict(card.params),
+                    "promo_tasks": list(card.promo_tasks),
                     "template_of": card.template_of,
                 }
                 for card in mode_meta.merged_cards(context.settings)
@@ -318,6 +319,12 @@ def _validated_fields(params: dict[str, Any]) -> dict[str, object]:
         except ValueError as exc:
             raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
         fields["params"] = clean_params
+    raw_tasks = params.get("promo_tasks")
+    if raw_tasks is not None:
+        try:
+            fields["promo_tasks"] = list(mode_templates.validate_promo_tasks(raw_tasks))
+        except ValueError as exc:
+            raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
     return fields
 
 

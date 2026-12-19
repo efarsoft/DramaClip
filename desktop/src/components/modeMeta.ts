@@ -50,6 +50,7 @@ const DEFAULT_CARDS: readonly ModeCardMeta[] = MODE_INFO.map((item, index) => ({
   order: index,
   overridden: false,
   params: {},
+  promo_tasks: [],
   template_of: null,
 }));
 

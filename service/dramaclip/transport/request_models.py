@@ -75,6 +75,7 @@ class ModesMetaUpdateParams(_WireModel):
     hidden: bool | None = None
     order: int | None = Field(default=None, ge=0)
     params: dict[str, str] | None = None
+    promo_tasks: list[str] | None = None
 
 
 class ModesMetaResetParams(_WireModel):

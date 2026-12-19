@@ -446,8 +446,8 @@ export function TemplateEditorModal({
   );
 }
 
-/** 交付形态默认多选（非 settings 键，落预设记录，生成时 seed）。 */
-function PromoTasksField({
+/** 交付形态默认多选（非 settings 键，落预设记录，生成时 seed）。内置与自定义共用。 */
+export function PromoTasksField({
   tasks,
   disabled,
   onChange,

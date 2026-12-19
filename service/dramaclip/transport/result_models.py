@@ -472,6 +472,7 @@ class ModeCardMeta(_WireModel):
     order: int
     overridden: bool
     params: dict[str, str]
+    promo_tasks: list[str]
     template_of: str | None
 
 

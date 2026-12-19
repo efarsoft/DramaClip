@@ -509,3 +509,25 @@ def test_template_promo_only_is_valid_card(memory_db) -> None:
         )["mode"]
     )
     assert mode.startswith("t_")
+
+
+def test_builtin_card_holds_resettable_promo_tasks(memory_db) -> None:
+    """对称：内置预设也能挂交付形态默认，且随恢复默认清空。"""
+    harness = Harness(memory_db)
+    harness.rpc("modes.meta.update", {"mode": "raw_clip", "promo_tasks": ["pull_new", "retain"]})
+    assert harness.card("raw_clip")["promo_tasks"] == ["pull_new", "retain"]
+    harness.rpc("modes.meta.reset", {"mode": "raw_clip"})
+    assert harness.card("raw_clip")["promo_tasks"] == []
+
+
+def test_builtin_bad_promo_task_rejected(memory_db) -> None:
+    harness = Harness(memory_db)
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="modes.meta.update",
+            params={"mode": "raw_clip", "promo_tasks": ["bogus"]},
+        )
+    )
+    assert response.error is not None and response.error.code == -33002
+    assert "raw_clip" not in mode_meta.parse_overrides(harness.context.settings)

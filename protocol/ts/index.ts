@@ -1664,6 +1664,8 @@ export interface ModeCardMeta {
   readonly overridden: boolean;
   /** 该预设绑定的出片参数（内置与自定义对称）；空表=跟随全局默认。 */
   readonly params: Readonly<Record<string, string>>;
+  /** 该预设的交付形态默认（内置与自定义对称）；空=不预设。 */
+  readonly promo_tasks: readonly PromoTask[];
   /** 自定义预设的基础模式；内置卡为 null。 */
   readonly template_of: string | null;
 }
@@ -1764,6 +1766,7 @@ export interface ModesMetaUpdateParams {
   readonly hidden?: boolean;
   readonly order?: number;
   readonly params?: Readonly<Record<string, string>>;
+  readonly promo_tasks?: readonly PromoTask[];
 }
 
 /** 配乐域（bgm）：ACE-Step 本地 BGM 生成 + 曲库。 */

@@ -5,7 +5,7 @@ import { Alert, Button } from 'antd';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { Episode, ExportJob, NarrationMode, Project, PromoTask } from '@dramaclip/protocol';
 import { PageFooter, PageHeader as PageKitHeader, PageShell } from '../../components/layout/PageKit';
-import { selectableModeCards, useModeCards, useModeTemplates } from '../../components/modeMeta';
+import { selectableModeCards, useModeCards } from '../../components/modeMeta';
 import { exportApi, projectApi, settingsApi } from '../../services/client';
 import {
   dramaExportsPath,
@@ -264,7 +264,6 @@ function PlanningPanel({
   const [promoTasks, setPromoTasks] = useState<PromoTask[]>(['pull_new']);
   const [rawOptions, setRawOptions] = useState<RawClipGeneration>(DEFAULT_RAW_CLIP_OPTIONS);
   const modeCards = useModeCards();
-  const presets = useModeTemplates();
 
   useKDefault(serviceState, setK);
   const llmConfigured = useLlmConfigured(serviceState);
@@ -336,7 +335,7 @@ function PlanningPanel({
             }}
             onToggleMode={(mode) => {
               const adding = !modes.includes(mode);
-              const def = presets.find((preset) => preset.mode === mode)?.promo_tasks ?? [];
+              const def = modeCards.find((card) => card.mode === mode)?.promo_tasks ?? [];
               toggleMode(setModes, mode);
               // 勾选一张带「交付形态默认」的预设：并入预选（用户仍可临时改）
               if (adding && def.length > 0) {

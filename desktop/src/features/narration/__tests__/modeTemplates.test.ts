@@ -105,6 +105,7 @@ describe('modeTemplates', () => {
       order: 0,
       overridden: false,
       params: {},
+      promo_tasks: [],
       template_of: templateOf,
     });
     expect(builtinCards([card('intro_narration', null), card('t_0a1b2c3d', 'intro_narration')])).toEqual([

@@ -138,6 +138,7 @@
                 "order",
                 "overridden",
                 "params",
+                "promo_tasks",
                 "template_of"
               ],
               "properties": {
@@ -191,6 +192,18 @@
                     "null"
                   ],
                   "description": "自定义预设的基础模式；内置卡为 null"
+                },
+                "promo_tasks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "pull_new",
+                      "follow_next",
+                      "retain"
+                    ]
+                  },
+                  "description": "该预设的交付形态默认（内置与自定义对称）；空=不预设"
                 }
               }
             }
@@ -246,6 +259,18 @@
               "type": "string"
             },
             "description": "内置预设绑定的出片参数；须命中服务端可打包白名单且引用值真实存在"
+          },
+          "promo_tasks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "pull_new",
+                "follow_next",
+                "retain"
+              ]
+            },
+            "description": "内置预设的交付形态默认；值须属 pull_new/follow_next/retain"
           }
         }
       },

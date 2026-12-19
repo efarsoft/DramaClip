@@ -168,11 +168,11 @@ def _clean_fields(fields: dict[str, object]) -> dict[str, object]:
             if kept:
                 clean[key] = kept
         elif key == "promo_tasks" and isinstance(value, list):
-            kept = list(
+            kept_tasks = list(
                 dict.fromkeys(str(x) for x in value if str(x) in mode_templates.VALID_PROMO_TASKS)
-            )[:3]
-            if kept:
-                clean[key] = kept
+            )
+            if kept_tasks:
+                clean[key] = kept_tasks
     return clean
 
 
@@ -227,6 +227,8 @@ def _builtin_cards(overrides: dict[str, dict[str, object]]) -> list[ModeCard]:
         params_value = (
             {str(k): str(v) for k, v in raw_params.items()} if isinstance(raw_params, dict) else {}
         )
+        raw_tasks = fields.get("promo_tasks")
+        promo_value = tuple(str(x) for x in raw_tasks) if isinstance(raw_tasks, list) else ()
         cards.append(
             ModeCard(
                 mode=entry["mode"],
@@ -238,6 +240,7 @@ def _builtin_cards(overrides: dict[str, dict[str, object]]) -> list[ModeCard]:
                 order=order_value,
                 overridden=bool(fields),
                 params=params_value,
+                promo_tasks=promo_value,
             )
         )
     return cards
@@ -273,6 +276,8 @@ def apply_override(
             merged.pop(key, None)
         elif key == "params" and not value:
             merged.pop("params", None)  # 空参数包=默认态，不落库
+        elif key == "promo_tasks" and not value:
+            merged.pop("promo_tasks", None)  # 空形态默认=不预设，不落库
         else:
             merged[key] = value
     if merged:

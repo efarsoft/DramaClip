@@ -38,6 +38,7 @@ function card(mode: string, label: string, extra: Partial<ModeCardMeta> = {}): M
     order: 0,
     overridden: false,
     params: {},
+    promo_tasks: [],
     template_of: null,
     ...extra,
     mode,

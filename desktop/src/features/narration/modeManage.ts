@@ -1,5 +1,5 @@
 /** 模式卡管理的纯逻辑（0.2.9 A 批）：草稿行、排序移动、保存前的差量计算——不发 RPC。 */
-import type { ModeCardMeta, ModesMetaUpdateParams } from '@dramaclip/protocol';
+import type { ModeCardMeta, ModesMetaUpdateParams, PromoTask } from '@dramaclip/protocol';
 
 /** 管理弹窗里的一行草稿：label/desc 可空改，hidden 开关，order 由行序决定，params 内置预设绑定的出片参数。 */
 export interface ModeDraftRow {
@@ -11,6 +11,8 @@ export interface ModeDraftRow {
   readonly overridden: boolean;
   /** 内置预设当前绑定的出片参数（与自定义模板对称，可编辑、可随恢复默认清空）。 */
   readonly params: Readonly<Record<string, string>>;
+  /** 内置预设的交付形态默认（与自定义模板对称）。 */
+  readonly promo_tasks: readonly PromoTask[];
 }
 
 /** 两份参数包是否等价（差量只在真变了才发；空值不计）。 */
@@ -18,6 +20,10 @@ export function sameParams(a: Readonly<Record<string, string>>, b: Readonly<Reco
   const ka = Object.keys(a);
   const kb = Object.keys(b);
   return ka.length === kb.length && ka.every((key) => a[key] === b[key]);
+}
+
+function sameTasks(a: readonly PromoTask[], b: readonly PromoTask[]): boolean {
+  return a.length === b.length && a.every((task, i) => task === b[i]);
 }
 
 /** 服务端合并视图 → 可编辑草稿（保持服务端给的展示序）。 */
@@ -29,6 +35,7 @@ export function draftRows(cards: readonly ModeCardMeta[]): ModeDraftRow[] {
     hidden: card.hidden,
     overridden: card.overridden,
     params: { ...card.params },
+    promo_tasks: [...card.promo_tasks],
   }));
 }
 
@@ -70,12 +77,14 @@ export function changedPatches(
     if (position !== serverPosition) patch.order = position;
     // 内置预设的出片参数：整包替换语义（服务端按传入覆盖 params 键）；只在真变了才发。
     if (!sameParams(row.params, server.params)) patch.params = { ...row.params };
+    if (!sameTasks(row.promo_tasks, server.promo_tasks)) patch.promo_tasks = [...row.promo_tasks];
     if (
       patch.label !== undefined ||
       patch.desc !== undefined ||
       patch.hidden !== undefined ||
       patch.order !== undefined ||
-      patch.params !== undefined
+      patch.params !== undefined ||
+      patch.promo_tasks !== undefined
     ) {
       patches.push(patch);
     }
