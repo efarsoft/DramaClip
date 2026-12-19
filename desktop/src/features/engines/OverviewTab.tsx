@@ -4,7 +4,7 @@
  * 也就是 models.list + models.verify + system.health 三份真实数据；
  * 域卡只给结论与落点，修复动作在待修清单行内与域内资产库里发生。
  */
-import { InfoCircleOutlined, AudioOutlined, EditOutlined, PlayCircleOutlined, RightOutlined, SoundOutlined } from '@ant-design/icons';
+import { InfoCircleOutlined, AudioOutlined, EditOutlined, EyeOutlined, PlayCircleOutlined, RightOutlined, SoundOutlined, ToolOutlined } from '@ant-design/icons';
 import { Button, Popover } from 'antd';
 import type { ReactElement, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -62,8 +62,17 @@ export function OverviewTab({
         onVerify={onVerify}
       />
       <DomainCards steps={steps} models={models} reports={reports} onGo={go} />
-      <RuntimeEntryCard onGo={() => { void navigate('/engines/runtime'); }} />
-      <AssetSummaryCard models={models} reports={reports} />
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+          gap: tokens.spaceLg,
+          alignItems: 'stretch',
+        }}
+      >
+        <AssetSummaryCard models={models} reports={reports} />
+        <RuntimeEntryCard onGo={() => { void navigate('/engines/runtime'); }} />
+      </div>
     </div>
   );
 }
@@ -91,12 +100,13 @@ function DomainCards({
     optionalNote?: string;
   }[] = [
     { tab: 'asr', name: '语音识别 ASR', icon: <AudioOutlined />, step: stepOf('asr'), stats: domainStats(models, reports, 'asr') },
-    { tab: 'tts', name: '配音 TTS', icon: <SoundOutlined />, step: stepOf('tts'), stats: domainStats(models, reports, 'tts') },
     { tab: 'llm', name: '文案 LLM', icon: <EditOutlined />, step: stepOf('llm') },
+    { tab: 'tts', name: '配音 TTS', icon: <SoundOutlined />, step: stepOf('tts'), stats: domainStats(models, reports, 'tts') },
+    { tab: 'vision', name: '画面理解 VL', icon: <EyeOutlined />, stats: domainStats(models, reports, 'vision'), optionalNote: '可选 · 云端多模态端点或本地视觉运行时' },
     { tab: 'music', name: '配乐 BGM', icon: <PlayCircleOutlined />, stats: domainStats(models, reports, 'music'), optionalNote: '可选 · 本地 ACE-Step 或云端 Fun-Music' },
   ];
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: tokens.spaceLg }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(176px, 1fr))', gap: tokens.spaceMd }}>
       {domains.map((domain) => (
         <DomainCard
           key={domain.tab}
@@ -118,15 +128,27 @@ function DomainCards({
 function RuntimeEntryCard({ onGo }: { onGo: () => void }): ReactElement {
   return (
     <SectionCard onClick={onGo} label="打开运行环境">
-      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd, height: '100%' }}>
+        <DomainIcon>
+          <ToolOutlined />
+        </DomainIcon>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: tokens.text.body.size, fontWeight: 600, color: tokens.textPrimary }}>运行环境</div>
-          <div style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
-            GPU / CUDA、语音运行时、视觉运行时、配乐 ACE-Step 统一检测、安装与修复。
+          <div style={{ fontSize: tokens.text.control.size, lineHeight: tokens.text.control.leading, fontWeight: 600, color: tokens.textPrimary }}>运行环境</div>
+          <div style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary, marginTop: tokens.spaceXs }}>
+            GPU / CUDA、语音、视觉与配乐运行时统一检测、安装与修复。
           </div>
         </div>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceXs, color: tokens.colorPrimary }}>
-          打开运行环境 <RightOutlined />
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: tokens.spaceXs,
+            color: tokens.colorPrimary,
+            fontSize: tokens.text.badge.size,
+            flexShrink: 0,
+          }}
+        >
+          打开 <RightOutlined />
         </span>
       </div>
     </SectionCard>
@@ -152,71 +174,78 @@ function DomainCard({
   const optional = optionalNote !== undefined && step === undefined;
   const tint = optional ? tokens.colorPrimary : ok ? tokens.colorSuccess : tokens.colorWarning;
   const detail = step?.detail ?? optionalNote ?? '—';
+  const cta = optional || ok ? '去调整' : step?.key === 'llm' ? '去配置' : '去处理';
   return (
     <SectionCard onClick={onGo} label={`打开${name}资产库`}>
-      <div style={{ display: 'flex', gap: tokens.spaceMd, height: '100%' }}>
-        <DomainIcon>{icon}</DomainIcon>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs, minWidth: 0, flex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, minWidth: 0 }}>
-            <span
-              style={{
-                fontSize: tokens.text.body.size,
-                lineHeight: tokens.text.body.leading,
-                fontWeight: 600,
-                color: tokens.textPrimary,
-                flex: '1 1 auto',
-                minWidth: 0,
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {name}
-            </span>
-            {stats !== undefined && (
-              <span
-                style={{
-                  fontSize: tokens.text.badge.size,
-                  lineHeight: tokens.text.badge.leading,
-                  color: tokens.textTertiary,
-                  whiteSpace: 'nowrap',
-                  flexShrink: 0,
-                }}
-              >
-                {`${String(stats.wired)} 可用`}
-                {stats.incomplete > 0 ? ` · ${String(stats.incomplete)} 待修` : ''}
-              </span>
-            )}
-            <span style={{ ...mixins.statusDot(tint), flexShrink: 0 }} />
-          </div>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: tokens.spaceXs,
+          height: '100%',
+          minWidth: 0,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <DomainIcon>{icon}</DomainIcon>
+          <span style={mixins.statusDot(tint)} />
+        </div>
+        <div
+          style={{
+            fontSize: tokens.text.control.size,
+            lineHeight: tokens.text.control.leading,
+            fontWeight: 600,
+            color: tokens.textPrimary,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+          title={name}
+        >
+          {name}
+        </div>
+        {stats !== undefined && (
           <div
             style={{
-              fontSize: tokens.text.meta.size,
-              lineHeight: tokens.text.meta.leading,
-              color: tint,
-              minWidth: 0,
+              fontSize: tokens.text.badge.size,
+              lineHeight: tokens.text.badge.leading,
+              color: tokens.textTertiary,
               whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-            title={detail}
-          >
-            {detail}
-          </div>
-          <div
-            style={{
-              marginTop: 'auto',
-              display: 'flex',
-              alignItems: 'center',
-              gap: tokens.spaceXs,
-              fontSize: tokens.text.meta.size,
-              lineHeight: tokens.text.meta.leading,
-              color: tokens.colorPrimary,
             }}
           >
-            {optional || ok ? '去调整' : step?.key === 'llm' ? '去配置' : '去处理'}
-            <RightOutlined style={{ fontSize: tokens.glyph.icon }} />
+            {`${String(stats.wired)} 可用`}
+            {stats.incomplete > 0 ? ` · ${String(stats.incomplete)} 待修` : ''}
           </div>
+        )}
+        <div
+          style={{
+            flex: 1,
+            fontSize: tokens.text.badge.size,
+            lineHeight: tokens.text.badge.leading,
+            color: tint,
+            minWidth: 0,
+            display: '-webkit-box',
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+          }}
+          title={detail}
+        >
+          {detail}
+        </div>
+        <div
+          style={{
+            marginTop: 'auto',
+            display: 'flex',
+            alignItems: 'center',
+            gap: tokens.spaceXs,
+            fontSize: tokens.text.badge.size,
+            lineHeight: tokens.text.badge.leading,
+            color: tokens.colorPrimary,
+          }}
+        >
+          {cta}
+          <RightOutlined style={{ fontSize: tokens.glyph.icon }} />
         </div>
       </div>
     </SectionCard>
@@ -292,10 +321,10 @@ function AssetSummaryCard({
           />
         </Popover>
       </div>
-      <div style={{ display: 'flex', gap: tokens.space2xl, marginTop: tokens.spaceMd, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: tokens.spaceXl, marginTop: tokens.spaceMd, flexWrap: 'wrap' }}>
         {cells.map((cell) => (
-          <div key={cell.label} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
-            <span style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, fontWeight: 600, color: cell.color }}>{cell.value}</span>
+          <div key={cell.label} style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs, minWidth: 72 }}>
+            <span style={{ fontSize: tokens.text.metric.size, lineHeight: tokens.text.metric.leading, fontWeight: tokens.text.metric.weight, color: cell.color }}>{cell.value}</span>
             <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>{cell.label}</span>
           </div>
         ))}

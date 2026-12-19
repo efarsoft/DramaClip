@@ -2,7 +2,7 @@
  * 引擎中心：总览 / 运行环境 / 文案模型 / ASR / TTS / 画面理解 / 配乐，数据一次拉齐后各 tab 共用。
  * `/engines/:tab` 深链选 tab；运行环境统一承载 GPU、CUDA、本地智能运行时、视觉推理运行时与 ACE-Step。
  */
-import type { ReactElement } from 'react';
+import { useMemo, type ReactElement } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { ImportRecord, ModelInfo, SelftestResults } from '@dramaclip/protocol';
 import { PageHeader, PageSection, PageShell } from '../../components/layout/PageKit';
@@ -15,6 +15,7 @@ import { MusicTab } from './MusicTab';
 import { RuntimeTab } from './RuntimeTab';
 import { LlmTab } from './LlmTab';
 import { EngineTabNav } from './EngineTabNav';
+import { engineNavDots } from './navStatus';
 import { ImportModelModal } from './ImportModelModal';
 import type { Reports } from './assetState';
 import type { MachineSpecs } from './machineFit';
@@ -50,6 +51,20 @@ export function EnginesPage(): ReactElement {
   const { data, load, saveSettings, verifyOne, refreshLlmActive } = useEnginesData();
   const tab = tabFromPath(location.pathname);
   const hub = useModelImport(data?.models ?? [], load, saveSettings);
+  const navDots = useMemo(
+    () =>
+      data === null
+        ? undefined
+        : engineNavDots({
+            models: data.models,
+            reports: data.reports,
+            selftests: data.selftests,
+            settings: data.settings,
+            ffmpegVersion: data.ffmpegVersion,
+            llmConfigActive: data.llmConfigActive,
+          }),
+    [data],
+  );
   return (
     <PageShell>
       <PageHeader title="引擎中心" desc="总览看能不能开工，域内管引擎与运行环境——看到异常，就地修" />
@@ -63,6 +78,7 @@ export function EnginesPage(): ReactElement {
       >
         <EngineTabNav
           tab={tab}
+          dots={navDots}
           onPick={(key) => {
             void navigate(`/engines/${key}`);
           }}
