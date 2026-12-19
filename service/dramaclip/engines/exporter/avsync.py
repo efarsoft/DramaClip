@@ -1,12 +1,13 @@
 """avsync 采样子集：按成片/源对照挑采样点、抽 PCM 窗口、互相关求偏移。
 
-采样只取原声段（旁白段的音轨是 TTS，对不上源）；偏移是成片相对源的时间差，
-测量失败返回 None——测量是增强不是义务。
+原声段对源集音频；旁白段对对应 TTS 文件（原声被压底/删除，源对不上）。
+偏移是成片相对参照音频的时间差，测量失败返回 None——测量是增强不是义务。
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 # avsync 采样参数：五点位（8%/25%/50%/75%/92%）、窗口 2s（成片）/3s（源）、采样率 16k
@@ -112,6 +113,100 @@ def _avsync_points_measured(
         film_start, _film_end, episode_id, source_start, _audio = span
         points.append((film_t, episode_id, round(source_start + (film_t - film_start), 3)))
     return points
+
+
+def _narration_spans(
+    timeline: list[Any],
+    measured_spans: Sequence[Mapping[str, Any]] | None,
+    film_duration_s: float | None,
+    narration_audio: Mapping[int, str],
+) -> tuple[list[tuple[float, float, str, str]], float]:
+    """(成片起, 成片止, 音频角色, TTS 路径) 列表与成片总长；实测刻度优先。"""
+    if measured_spans:
+        ordered = sorted(measured_spans, key=lambda rec: float(rec.get("film_start") or 0.0))
+        if not ordered:
+            return [], 0.0
+        total = (
+            film_duration_s
+            if film_duration_s is not None and film_duration_s > 0
+            else float(ordered[-1].get("film_start") or 0.0)
+        )
+        raw: list[tuple[float, str, str]] = []
+        for rec in ordered:
+            path = narration_audio.get(int(rec.get("seq") or 0))
+            if path is None:
+                continue
+            start = float(rec.get("film_start") or 0.0)
+            raw.append((start, str(rec.get("audio") or ""), path))
+        spans = [
+            (
+                start,
+                raw[pos + 1][0] if pos + 1 < len(raw) else max(total, start),
+                role,
+                path,
+            )
+            for pos, (start, role, path) in enumerate(raw)
+        ]
+        return spans, total
+    cursor = 0.0
+    spans_declared: list[tuple[float, float, str, str]] = []
+    for index, segment in enumerate(timeline):
+        length = float(segment.end) - float(segment.start)
+        path = narration_audio.get(index)
+        if path is not None:
+            spans_declared.append((cursor, cursor + length, str(segment.audio), path))
+        cursor += length
+    return spans_declared, cursor
+
+
+def narration_sample_points(
+    timeline: list[Any],
+    duration_fractions: tuple[float, ...] = _AVSYNC_FRACTIONS,
+    *,
+    measured_spans: Sequence[Mapping[str, Any]] | None = None,
+    film_duration_s: float | None = None,
+    narration_audio: Mapping[int, str] | None = None,
+) -> list[tuple[float, str, float]]:
+    """旁白段的 avsync 采样点：(成片时刻, TTS 文件路径, TTS 文件内时刻)。
+
+    只取旁白/压底段且 TTS 文件在盘上；成片时刻按实测段刻度（给了 measured_spans）
+    或声明时间轴累加。TTS 在段内从 0 起播（旁白不做变速，微扰的 ±0.4% 在互相关
+    窗口内可忽略）。
+    """
+    if not narration_audio:
+        return []
+    spans, total = _narration_spans(timeline, measured_spans, film_duration_s, narration_audio)
+    if not spans or total <= 0:
+        return []
+    points: list[tuple[float, str, float]] = []
+    for fraction in duration_fractions:
+        film_t = total * fraction
+        span = next((item for item in spans if item[0] <= film_t <= item[1]), None)
+        if span is None or span[2] not in ("narration", "ducked"):
+            continue
+        points.append((film_t, span[3], round(film_t - span[0], 3)))
+    return points
+
+
+def measure_narration_offsets(
+    video: Any, samples: list[tuple[float, str, float]]
+) -> list[tuple[float, float]] | None:
+    """旁白采样点逐点抽成片窗与 TTS 文件窗互相关，返回 [(成片时刻, 偏移ms)]；不足两点 None。"""
+    offsets: list[tuple[float, float]] = []
+    for film_t, tts_path, tts_t in samples:
+        if not Path(tts_path).is_file():
+            continue
+        film_win = _extract_pcm_window(video, film_t - _AVSYNC_FILM_WIN_S / 2, _AVSYNC_FILM_WIN_S)
+        source_win = _extract_pcm_window(
+            Path(tts_path), tts_t - _AVSYNC_SOURCE_WIN_S / 2, _AVSYNC_SOURCE_WIN_S
+        )
+        if film_win is None or source_win is None:
+            continue
+        lag = _correlation_lag_s(film_win, source_win)
+        if lag is None:
+            continue
+        offsets.append((round(film_t, 3), round(lag * 1000, 1)))
+    return offsets if len(offsets) >= 2 else None
 
 
 def _extract_pcm_window(path: Any, start_s: float, duration_s: float) -> Any | None:

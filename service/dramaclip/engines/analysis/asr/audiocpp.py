@@ -21,6 +21,9 @@ from typing import Any
 from dramaclip.engines.analysis.asr import candidates
 from dramaclip.engines.analysis.asr.common import _LOGGER
 from dramaclip.engines.analysis.asr.timing import (
+    linear_drift,
+)
+from dramaclip.engines.analysis.asr.timing import (
     speech_chunks as _speech_chunks,
 )
 from dramaclip.engines.analysis.asr.timing import (
@@ -387,6 +390,7 @@ def align_letters(
     某一段对齐失败只影响这一段的字（它们没有实测时间），不拖垮其余各段。
     """
     timed: list[tuple[str, float, float]] = []
+    drift: list[tuple[float, float]] = []
     for start, end, members in alignment_chunks(segments):
         text = "".join("".join(_letters(segments[index].text)) for index in members)
         if not text:
@@ -397,10 +401,23 @@ def align_letters(
         except Exception as exc:  # noqa: BLE001 - 单段失败只丢这一段的字戳
             _LOGGER.warning("字级对齐失败（音频 %.1f–%.1f 秒这一段）：%s", start, end, exc)
             continue
+        chars = timed_chars(result)
         timed.extend(
             (char, char_start + piece.offset_s, char_end + piece.offset_s)
-            for char, char_start, char_end in timed_chars(result)
+            for char, char_start, char_end in chars
         )
+        if chars:
+            last_end = chars[-1][2] + piece.offset_s
+            drift.append(((piece.offset_s + piece.end_s) / 2, last_end - segments[members[-1]].end))
+    if len(drift) >= 2:
+        fit = linear_drift(drift)
+        if fit is not None:
+            _LOGGER.info(
+                "audio.cpp 对齐漂移观测：%d 段末字残差拟合 截距 %+.3f 秒 斜率 %+.4f 秒/分",
+                len(drift),
+                fit[0],
+                fit[1],
+            )
     return timed
 
 

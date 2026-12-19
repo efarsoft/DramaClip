@@ -177,3 +177,13 @@ def test_chunk_edge_gap_measures_first_and_last_word_margins() -> None:
     ]
     assert audiocpp_asr._chunk_edge_gap(armed, 0.0, 1.0) == pytest.approx(0.6)
     assert audiocpp_asr._chunk_edge_gap([], 0.0, 1.0) == 0.0
+
+
+def test_linear_drift_fits_intercept_and_slope() -> None:
+    points = [(t * 60.0, 0.1 + 0.02 * t) for t in range(5)]  # t 按分钟递增：每分 +0.02 秒
+    fit = timing.linear_drift(points)
+    assert fit is not None
+    assert fit[0] == pytest.approx(0.1)
+    assert fit[1] == pytest.approx(0.02)
+    assert timing.linear_drift([(1.0, 0.1)]) is None
+    assert timing.linear_drift([(1.0, 0.1), (1.0, 0.2)]) is None, "时间无方差拟合不出"

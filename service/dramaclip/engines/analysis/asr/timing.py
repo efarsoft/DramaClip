@@ -126,3 +126,22 @@ def speech_chunks(
             chunks.append((start, end))
         first_index = last_index
     return [(a / rate, b / rate) for a, b in chunks if b > a]
+
+
+def linear_drift(points: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """(时间秒, 残差秒) 的最小二乘拟合：(截距秒, 斜率秒/分)；点数不足或自变量无方差返回 None。
+
+    只用于观测对齐器是否在整集范围内线性偏（不改字戳，阈值等跨集数据定）。
+    """
+    if len(points) < 2:
+        return None
+    xs = [t / 60.0 for t, _r in points]
+    ys = [r for _t, r in points]
+    mean_x = sum(xs) / len(xs)
+    mean_y = sum(ys) / len(ys)
+    var_x = sum((x - mean_x) ** 2 for x in xs)
+    if var_x < 1e-12:
+        return None
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True)) / var_x
+    return mean_y - slope * mean_x, slope
+

@@ -28,6 +28,7 @@ from dramaclip.engines.exporter.avsync import (
     _AVSYNC_TOL_S,
     _correlation_lag_s,
     _extract_pcm_window,
+    measure_narration_offsets,
 )
 from dramaclip.engines.subtitle.safe_zone import check_safe_zone
 from dramaclip.infra.clock import now_ms
@@ -624,6 +625,7 @@ def run(
     ending_lines: list[tuple[float, float, str]] | None = None,
     avsync_samples: list[tuple[float, str, float]] | None = None,
     episode_paths: dict[str, str] | None = None,
+    narration_samples: list[tuple[float, str, float]] | None = None,
     loudness_target: tuple[float, float] | None = None,
     dedup_jitter: bool = False,
 ) -> dict[str, Any]:
@@ -655,10 +657,14 @@ def run(
     measured_avsync = (
         measure_avsync_offsets(video, avsync_samples or [], episode_paths or {})
         if avsync_samples and episode_paths
-        else None
-    )
-    offsets = [ms for _t, ms in measured_avsync] if measured_avsync else None
-    avsync_times = [t for t, _ms in measured_avsync] if measured_avsync else None
+        else []
+    ) or []
+    narrated_avsync = (
+        measure_narration_offsets(video, narration_samples) if narration_samples else None
+    ) or []
+    combined = sorted([*measured_avsync, *narrated_avsync], key=lambda item: item[0])
+    offsets = [ms for _t, ms in combined] if len(combined) >= 2 else None
+    avsync_times = [t for t, _ms in combined] if len(combined) >= 2 else None
     payload = {
         "version": 5,
         "dedup_jitter": bool(dedup_jitter),

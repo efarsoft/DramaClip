@@ -499,6 +499,20 @@ def _selfcheck_one(context: AppContext, export_id: str) -> bool:
         if plan_data is not None
         else None
     )
+    narration_samples = (
+        avsync.narration_sample_points(
+            plan_data.timeline,
+            measured_spans=film_map,
+            film_duration_s=media.duration_s,
+            narration_audio={
+                key: value
+                for key, value in tts_audio_by_segment(plan_data).items()
+                if Path(value).is_file()
+            },
+        )
+        if plan_data is not None
+        else None
+    )
     # 响度影子读数（v3）：导出链 loudness.py 复核门禁已硬失败守门，这里只记
     # 归一后的复核实测做历史账（目标值从设置读，与 encoder 归一同一来源）。
     loudness_target = loudness.LoudnessTarget.from_settings(context.settings)
@@ -518,6 +532,7 @@ def _selfcheck_one(context: AppContext, export_id: str) -> bool:
         ending_lines=ending_lines,
         avsync_samples=avsync_samples,
         episode_paths=_episode_paths_of(context, plan_data),
+        narration_samples=narration_samples,
         loudness_target=(
             loudness_target.integrated_lufs,
             loudness_target.true_peak_dbtp,

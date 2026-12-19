@@ -9,6 +9,7 @@ from dramaclip.engines.exporter.avsync import (
 from dramaclip.engines.exporter.avsync import (
     _correlation_lag_s,
     avsync_sample_points,
+    narration_sample_points,
 )
 from dramaclip.engines.exporter.selfcheck import check_avsync
 
@@ -65,6 +66,34 @@ def test_measured_spans_absent_falls_back_to_declared() -> None:
     ]
     fallback = avsync_sample_points(timeline, (0.5,))
     assert fallback == [(5.0, "ep1", 35.0)]
+
+
+def test_narration_sample_points_target_tts_files_in_narration_segments() -> None:
+    """旁白段也能采：参照是 TTS 文件本身，TTS 内时刻从段头起算。"""
+    timeline = [
+        _Seg("ep1", 0.0, 10.0, "original"),
+        _Seg("ep1", 10.0, 20.0, "narration"),
+        _Seg("ep1", 20.0, 30.0, "ducked"),
+    ]
+    audio = {1: "tts1.wav", 2: "tts2.wav"}
+    points = narration_sample_points(timeline, (0.25, 0.5, 0.75), narration_audio=audio)
+    # 总长 30：7.5s 在原声段→跳过；15s 在段 1（起 10s）→ tts1 内 5s；
+    # 22.5s 在段 2（起 20s）→ tts2 内 2.5s
+    assert points == [(15.0, "tts1.wav", 5.0), (22.5, "tts2.wav", 2.5)]
+    measured = [
+        {"seq": 0, "film_start": 0.0, "audio": "original"},
+        {"seq": 1, "film_start": 10.5, "audio": "narration"},
+        {"seq": 2, "film_start": 20.0, "audio": "ducked"},
+    ]
+    by_span = narration_sample_points(
+        timeline,
+        (0.5,),
+        measured_spans=measured,
+        film_duration_s=30.0,
+        narration_audio=audio,
+    )
+    assert by_span == [(15.0, "tts1.wav", 4.5)]
+    assert narration_sample_points(timeline, (0.5,), narration_audio=None) == []
 
 
 def test_correlation_lag_recovers_known_shift() -> None:
