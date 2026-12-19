@@ -441,6 +441,9 @@ function ReviewPanel({
         onExportSubmitted={() => {
           void navigate(dramaExportsPath(projectId));
         }}
+        onLocatePlan={(planId) => {
+          void navigate(dramaReviewPath(projectId, planId));
+        }}
       />
     </div>
   );

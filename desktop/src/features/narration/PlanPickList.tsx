@@ -4,7 +4,7 @@ import { Alert, Button, Checkbox, Empty, Tooltip } from 'antd';
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
 import { useEffect, useRef, useState } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
-import type { NarrationPlan } from '@dramaclip/protocol';
+import type { ExportRejection, NarrationPlan } from '@dramaclip/protocol';
 import { MODE_INFO, modeLabel } from '../../components/modeMeta';
 import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
@@ -20,6 +20,7 @@ import {
 import { PlanCard } from './PlanCard';
 import { ReviewChecks, ReviewDetail } from './ReviewWorkspace';
 import { coverageOf, estimateDisk, type Coverage } from './produceView';
+import { rejectionCanLocate } from './exportRejections';
 import './reviewWorkspace.css';
 import type { ExportQueue } from './useExportQueue';
 import type { PlanBatch } from './usePlanBatch';
@@ -44,6 +45,7 @@ export function PlanPickList({
   episodeCovers = {},
   onExportSubmitted,
   focusPlanId = null,
+  onLocatePlan,
 }: {
   batch: PlanBatch;
   queue: ExportQueue;
@@ -57,6 +59,8 @@ export function PlanPickList({
   onExportSubmitted?: () => void;
   /** 从成片失败行深链定位的方案 id：加载后聚焦一次并展开其分组，不改变勾选。 */
   focusPlanId?: string | null;
+  /** 提交被拒项点「查看方案」时回审查定位；由路由层带 plan 深链实现。 */
+  onLocatePlan?: (planId: string) => void;
 }) {
   const plans = batch.plans;
   const {
@@ -75,6 +79,13 @@ export function PlanPickList({
 
   const coverage = coverageOf(plans, episodeCount);
   const disk = estimateDisk(picked.length, avgBytes);
+  // 拒绝项保留 plan_id 与稳定原因码：可在审查页改的给「查看方案」，其余只陈述原因。
+  const rejectionViews: RejectionView[] = queue.rejected.map((item: ExportRejection) => ({
+    planId: item.plan_id,
+    label: modeLabel(planMode(plans, item.plan_id)),
+    reason: item.reason,
+    canLocate: rejectionCanLocate(item.reason_code),
+  }));
   // 选中的这几条里有几条念不通：卡面各写一行太散，出片前要一个合计（U4）
   const pickedPlans = plans.filter((plan) => picked.includes(plan.id));
   const dirtyPlans = pickedPlans.filter((plan) => copyVerdict(plan) === 'issue');
@@ -133,8 +144,9 @@ export function PlanPickList({
           submitting={queue.submitting}
           diskGb={disk.diskGb}
           diskSource={disk.source}
-          rejected={queue.rejected.map((item) => `${modeLabel(planMode(plans, item.plan_id))}—${item.reason}`)}
+          rejections={rejectionViews}
           error={queue.error}
+          onLocatePlan={onLocatePlan}
           onProduce={() => { void submitPicked(); }}
         />
       </div>
@@ -459,6 +471,14 @@ function DetailColumn({
   );
 }
 
+/** 底栏一条被拒方案的展示模型：label 是可读模式名，planId 用于回审查定位。 */
+interface RejectionView {
+  planId: string;
+  label: string;
+  reason: string;
+  canLocate: boolean;
+}
+
 /** 右栏：生成前检查 + 成本/提交条。 */
 function ProduceSideColumn({
   pickedCount,
@@ -470,8 +490,9 @@ function ProduceSideColumn({
   submitting,
   diskGb,
   diskSource,
-  rejected,
+  rejections,
   error,
+  onLocatePlan,
   onProduce,
 }: {
   pickedCount: number;
@@ -483,8 +504,9 @@ function ProduceSideColumn({
   submitting: boolean;
   diskGb: string | null;
   diskSource: string;
-  rejected: string[];
+  rejections: RejectionView[];
   error: string;
+  onLocatePlan?: (planId: string) => void;
   onProduce: () => void;
 }): React.ReactElement {
   return (
@@ -504,8 +526,9 @@ function ProduceSideColumn({
           submitting={submitting}
           diskGb={diskGb}
           diskSource={diskSource}
-          rejected={rejected}
+          rejections={rejections}
           error={error}
+          onLocatePlan={onLocatePlan}
           onProduce={onProduce}
         />
       </div>
@@ -551,8 +574,9 @@ function ProduceBar({
   submitting,
   diskGb,
   diskSource,
-  rejected,
+  rejections,
   error,
+  onLocatePlan,
   onProduce,
 }: {
   count: number;
@@ -564,8 +588,9 @@ function ProduceBar({
   submitting: boolean;
   diskGb: string | null;
   diskSource: string;
-  rejected: string[];
+  rejections: RejectionView[];
   error: string;
+  onLocatePlan?: (planId: string) => void;
   onProduce: () => void;
 }) {
   const clean = count - dirtyCount;
@@ -603,8 +628,37 @@ function ProduceBar({
           生成成片
         </Button>
       </div>
-      {rejected.length > 0 && (
-        <Alert style={{ marginTop: tokens.spaceMd }} type="warning" showIcon title={`未进入出片队列 ${String(rejected.length)} 条：${rejected.join('；')}`} />
+      {rejections.length > 0 && (
+        <Alert
+          style={{ marginTop: tokens.spaceMd, alignItems: 'flex-start' }}
+          type="warning"
+          showIcon
+          title={
+            <div>
+              <div>{`未进入出片队列 ${String(rejections.length)} 条`}</div>
+              {rejections.map((item) => (
+                <div
+                  key={item.planId}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}
+                >
+                  <span style={{ flex: 1 }}>
+                    {item.label ? `${item.label}—` : ''}{item.reason}
+                  </span>
+                  {item.canLocate && onLocatePlan && (
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ padding: 0, flexShrink: 0 }}
+                      onClick={() => { onLocatePlan(item.planId); }}
+                    >
+                      查看方案
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          }
+        />
       )}
       {error !== '' && <Alert style={{ marginTop: tokens.spaceMd }} type="error" showIcon title={error} />}
     </>

@@ -113,6 +113,34 @@ it('focusPlanId 指向未默认推荐的方案时，中栏聚焦到它但不替�
   expect(screen.getByText('已选 2 / 3 条方案')).toBeTruthy();
 });
 
+it('可回审查的拒绝项给「查看方案」并回传 plan_id；音色类不造假定位入口', () => {
+  const onLocatePlan = vi.fn();
+  const rejectedQueue = {
+    ...idleQueue,
+    rejected: [
+      { plan_id: 'a', reason: '有 1 段旁白缺文案', reason_code: 'missing_copy' },
+      { plan_id: 'b', reason: '无法自动提取参考音色', reason_code: 'voice_unavailable' },
+    ],
+  };
+  render(
+    <PlanPickList
+      batch={{ ...idleBatch, plans: [plan('a'), plan('b')] }}
+      queue={rejectedQueue}
+      episodeCount={2}
+      avgBytes={null}
+      onLocatePlan={onLocatePlan}
+    />,
+  );
+
+  // 只有缺文案这一条可定位：getByRole 在出现多个时会直接报错，等同于唯一性断言。
+  const locateButton = screen.getByRole('button', { name: /查\s*看\s*方\s*案/ });
+  fireEvent.click(locateButton);
+  expect(onLocatePlan).toHaveBeenCalledWith('a');
+  expect(screen.getByText(/缺文案/)).toBeTruthy();
+  // 音色问题不在审查卡内可修：原因原文保留，但不出现第二个定位按钮。
+  expect(screen.getByText(/无法自动提取参考音色/)).toBeTruthy();
+});
+
 it('剧本清洗丢了几段就写在卡上：不说出口，方案看起来像天生只有这么长', () => {
   const dropped: NarrationPlan = {
     ...plan('a'),

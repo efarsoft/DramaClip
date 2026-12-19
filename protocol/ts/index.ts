@@ -719,6 +719,8 @@ export interface ExportSubmission {
 export interface ExportRejection {
   readonly plan_id: string;
   readonly reason: string;
+  /** 稳定机器分类（plan_not_ready/missing_copy/...）；旧服务端可能不返回。 */
+  readonly reason_code?: string | null;
 }
 
 /** export.submit 返回体。 */
