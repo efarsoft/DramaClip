@@ -76,7 +76,7 @@ export function useOnboardingChain(onChanged: () => void): OnboardingChain {
     try {
       const status = await audiocppRuntimeApi.status();
       if (!status.installed) {
-        settle({ kind: 'runtime', progress: 0, stage: '准备安装 audio.cpp 语音运行时' });
+        settle({ kind: 'runtime', progress: 0, stage: '准备安装语音运行时' });
         const { job_id } = await audiocppRuntimeApi.install();
         runtimeJobId.current = job_id;
         for (;;) {

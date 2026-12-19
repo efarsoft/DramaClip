@@ -124,6 +124,35 @@ export function engineLabel(engine: string): string {
   return ENGINE_LABEL[canonical] ?? (canonical === '' ? '未选引擎' : canonical);
 }
 
+/** 括号内整段都在讲运行时/格式时，把这个注记括号拿掉（许可、用途括号不含运行时名，不匹配）。 */
+const TECH_PAREN_PATTERN =
+  /\s*[（(][^（）()]*?(?:audio\.cpp|audiocpp|llama\.cpp)[^（）()]*?[）)]/gi;
+const LICENSE_HINT_PATTERN = /apache|\bmit\b|\bgpl\b|\bbsd\b|license|许可/i;
+const SEPARATOR_PATTERN = /\s*[·•|]\s*(?:[·•|]\s*)+/g;
+const EDGE_SEPARATOR_PATTERN = /^[\s·•|]+|[\s·•|]+$/g;
+
+/**
+ * 音色来源行（后端 origin_note 快照）的展示清洗：用户无需知道底层运行时与模型格式。
+ * 纯技术括号（如「(audio.cpp GGUF)」）整段移除；若括号里还带着许可信息则只替换名称、
+ * 保留许可；裸出现的运行时名换成产品化说法。模型专名里的 GGUF（如 Kokoro-82M-GGUF）
+ * 不是独立运行时注记，保持不动。只作用于展示，不改写已落库的来源文本。
+ */
+export function humanizeSourceNote(note: string): string {
+  if (typeof note !== 'string' || note.trim() === '') return '';
+  let text = note.replace(TECH_PAREN_PATTERN, (match) =>
+    LICENSE_HINT_PATTERN.test(match) ? match : '',
+  );
+  text = text
+    .replace(/audio\.cpp|audiocpp/gi, '本地语音引擎')
+    .replace(/llama\.cpp/gi, '本地推理引擎');
+  text = text
+    .replace(SEPARATOR_PATTERN, ' · ')
+    .replace(EDGE_SEPARATOR_PATTERN, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return text;
+}
+
 /** 「直用」/「克隆」：一句话说清这张卡会不会随模型走、会不会变声。 */
 export function kindLabel(kind: string): string {
   return KIND_LABEL[kind] ?? kind;

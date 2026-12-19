@@ -7,6 +7,7 @@ import {
   canonicalEngine,
   descLine,
   engineLabel,
+  humanizeSourceNote,
   kindLabel,
   setVoiceBlocked,
   sortCards,
@@ -174,6 +175,38 @@ describe('canonicalEngine · 旧家族名归一', () => {
 
   it('未知引擎原样保留，不猜不换', () => {
     expect(canonicalEngine('some_new_engine')).toBe('some_new_engine');
+  });
+});
+
+describe('humanizeSourceNote · 来源行去掉底层运行时名', () => {
+  it('整段移除纯运行时/格式括号，保留模型名、许可与用途', () => {
+    const raw = 'Kokoro-82M-v1.1-zh (audio.cpp GGUF) · Apache-2.0 · 自用（模型自带音色）';
+    expect(humanizeSourceNote(raw)).toBe(
+      'Kokoro-82M-v1.1-zh · Apache-2.0 · 自用（模型自带音色）',
+    );
+  });
+
+  it('没有运行时名的来源串原样保留（模型专名里的 GGUF 不动）', () => {
+    const raw = 'Kokoro-82M-GGUF · Apache-2.0 · 直用（模型自带音色）';
+    expect(humanizeSourceNote(raw)).toBe(raw);
+  });
+
+  it('裸出现的运行时名换成产品说法；空串安全返回空', () => {
+    expect(humanizeSourceNote('由 audio.cpp 提供')).toContain('本地语音引擎');
+    expect(humanizeSourceNote('由 audio.cpp 提供')).not.toMatch(/audio\.cpp/i);
+    expect(humanizeSourceNote('')).toBe('');
+    expect(humanizeSourceNote('   ')).toBe('');
+  });
+
+  it('括号里同时有许可信息时不整段删除，只替换运行时名并保住许可', () => {
+    const out = humanizeSourceNote('Kokoro（audio.cpp · Apache-2.0）');
+    expect(out).toContain('Apache-2.0');
+    expect(out).not.toMatch(/audio\.cpp/i);
+  });
+
+  it('删除中间括号后不留下重复分隔符', () => {
+    const out = humanizeSourceNote('Kokoro · (audio.cpp GGUF) · Apache-2.0');
+    expect(out).toBe('Kokoro · Apache-2.0');
   });
 });
 

@@ -19,6 +19,7 @@ import {
   descLine,
   durationOf,
   engineLabel,
+  humanizeSourceNote,
   qcReason,
   sourceLines,
 } from './voiceLibrary';
@@ -102,7 +103,9 @@ export function VoiceDetailDrawer({
             <QcGrid profile={profile} />
 
             <Kv label="来源" value={`${source.primary} · ${source.secondary}`} />
-            {profile.origin_note !== '' && <Kv label="来源与许可" value={profile.origin_note} />}
+            {profile.origin_note !== '' && (
+              <Kv label="来源与许可" value={humanizeSourceNote(profile.origin_note)} />
+            )}
             <Kv
               label="被项目引用"
               value={

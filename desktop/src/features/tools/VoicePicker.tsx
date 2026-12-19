@@ -3,6 +3,7 @@ import { Spin } from 'antd';
 import type { VoiceProfileView } from '@dramaclip/protocol';
 import type { ReactElement } from 'react';
 import { tokens } from '../../styles/theme';
+import { engineLabel, humanizeSourceNote } from '../voices/voiceLibrary';
 import { VoiceOptionRow, type VoiceOption } from './VoiceOptionRow';
 
 const DEFAULT_ID = '';
@@ -34,8 +35,8 @@ export function VoicePicker({
       .map((voice) => ({
         id: voice.id,
         name: voice.name,
-        badge: voice.engine,
-        sub: voice.origin_note || voice.lang,
+        badge: engineLabel(voice.engine),
+        sub: humanizeSourceNote(voice.origin_note) || voice.lang,
       })),
   ];
 

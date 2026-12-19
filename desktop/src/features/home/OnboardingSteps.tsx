@@ -70,16 +70,16 @@ export function OnboardingSteps({
   const asrHint =
     asrInstalled && upgradeVariant !== '' ? (
       <>
-        本地识别已就绪（audio.cpp + MOSS · 内置 CPU 基础版）
+        本地识别已就绪（MOSS · 内置 CPU 基础版）
         <span style={{ display: 'block', color: tokens.colorWarning }}>
           检测到显卡，可升级到 {VARIANT_LABELS[upgradeVariant] ?? upgradeVariant} 加速 ·{' '}
           <a href="#/engines/runtime">去运行环境升级</a>
         </span>
       </>
     ) : asrInstalled ? (
-      '本地识别已就绪（audio.cpp + MOSS）'
+      '本地识别已就绪（MOSS）'
     ) : (
-      '本地识别统一走 audio.cpp（MOSS）：运行包已随安装包内置，只需下载识别模型'
+      '本地识别由内置语音模型 MOSS 提供：运行包已随安装包内置，只需下载识别模型'
     );
   const steps: readonly Step[] = [
     {
@@ -217,7 +217,7 @@ function AsrStepActions({
     return (
       <ActionBox>
         <span style={{ color: tokens.textSecondary }}>
-          {phase.stage !== '' ? phase.stage : '安装 audio.cpp 语音运行时'} · {String(Math.round(phase.progress))}%
+          {phase.stage !== '' ? phase.stage : '安装语音运行时'} · {String(Math.round(phase.progress))}%
         </span>
         <Progress percent={Math.round(phase.progress)} size="small" showInfo={false} />
         <Button size="small" onClick={cancel}>
