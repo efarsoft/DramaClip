@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /**
- * 配乐页的云端入口必须真的能切出来：本地段只给 ACE-Step，云端段给配置与
- * Fun-Music 生成面板；没有云端配置时生成按钮不可点。这里只验界面接线，
- * 不验云端计费调用（那需要真 Workspace 与密钥）。
+ * 配乐引擎页的云端边界：本地 / 云端分段只负责模型与端点配置；
+ * 生成表单已迁到资源库 BGM 抽屉，这里不再出现提交动作。启用云端时本地段给切回入口。
  */
 import { App as AntdApp } from 'antd';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -11,9 +10,14 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MusicTab } from '../MusicTab';
 import type { DomainTabProps } from '../EnginesPage';
 
+const mocks = vi.hoisted(() => ({
+  enableLocal: vi.fn<(...args: unknown[]) => Promise<{ ok: boolean }>>(() =>
+    Promise.resolve({ ok: true }),
+  ),
+}));
+
 vi.mock('../../../services/client', () => ({
   bgmApi: {
-    generate: vi.fn(() => Promise.resolve({ job_id: 'job-1' })),
     rescan: vi.fn(() => Promise.resolve({ tracks: 0 })),
     library: vi.fn(() => Promise.resolve({ groups: [], tracks: [] })),
     runtimeStatus: vi.fn(() => Promise.resolve({
@@ -37,10 +41,13 @@ vi.mock('../../../services/client', () => ({
     update: vi.fn(() => Promise.resolve({})),
     remove: vi.fn(() => Promise.resolve({ ok: true })),
     enable: vi.fn(() => Promise.resolve({})),
-    enableLocal: vi.fn(() => Promise.resolve({ ok: true })),
+    enableLocal: (...args: unknown[]) => mocks.enableLocal(...args),
     test: vi.fn(() => Promise.resolve({ ok: true, latency_s: 0.1, error: null })),
   },
-  modelsApi: { sources: vi.fn(() => Promise.resolve([])) },
+  modelsApi: {
+    sources: vi.fn(() => Promise.resolve([])),
+    download: vi.fn(() => Promise.resolve({ job_id: 'j1' })),
+  },
 }));
 
 beforeAll(() => {
@@ -79,7 +86,7 @@ const props = {
   imported: [],
   importError: '',
   settings: {},
-  reports: {},
+  reports: new Map(),
   machine: {},
   onSave: noop,
   onChanged: noop,
@@ -92,29 +99,30 @@ function wrapper({ children }: { children: ReactNode }): ReactNode {
   return <AntdApp>{children}</AntdApp>;
 }
 
-describe('配乐页的本地/云端切换', () => {
-  afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  mocks.enableLocal.mockClear();
+});
 
-  it('切到云端段后给出 Fun-Music 生成面板与已启用云端模型，且不再显示本地运行环境', async () => {
+describe('配乐引擎页 · 本地/云端配置分段', () => {
+  it('切到云端段给出端点配置与外发告知，但不渲染生成表单', async () => {
     render(<MusicTab domain={props} />, { wrapper });
     fireEvent.click(screen.getByText('云端配置'));
-    expect(await screen.findByText('生成 BGM（云端 Fun-Music）')).toBeTruthy();
-    await waitFor(() => {
-      expect(screen.getByText(/云端模型：Fun-Music 云端/)).toBeTruthy();
-    });
-    expect(screen.queryByText(/运行环境就绪（audio.cpp）/)).toBeNull();
-    expect(screen.getByText('生成入库')).toBeTruthy();
-    expect(screen.getByText(/云端只接收风格描述与纯器乐开关/)).toBeTruthy();
+
+    expect(await screen.findByText('Fun-Music 云端')).toBeTruthy();
+    expect(screen.getByText('云端外发与计费')).toBeTruthy();
     expect(screen.getByText(/不上传剧集视频、音频或歌词/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '提交生成' })).toBeNull();
   });
 
-  it('云端配置启用时本地段不冒充 ACE-Step：禁用生成并给出切回本地', async () => {
+  it('云端启用时本地段提示链路在云端，并可一键切回本地', async () => {
     render(<MusicTab domain={props} />, { wrapper });
+
+    expect(await screen.findByText(/云端配乐「Fun-Music 云端」已启用/)).toBeTruthy();
+    const back = screen.getByRole('button', { name: '切回本地' });
+    fireEvent.click(back);
     await waitFor(() => {
-      expect(screen.getByText(/云端配置启用中/)).toBeTruthy();
+      expect(mocks.enableLocal).toHaveBeenCalledTimes(1);
     });
-    const generate = screen.getByText('生成入库').closest('button');
-    expect(generate?.hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('切回本地')).toBeTruthy();
   });
 });

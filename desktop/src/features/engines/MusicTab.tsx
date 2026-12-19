@@ -1,21 +1,13 @@
-/** 配乐 BGM 域：模型资产 + 生成面板 + 曲库一览；运行环境统一去「运行环境」页签。
-
- 与 ASR/TTS 域的分工差异：配乐没有「选为生效」——模型装好即可用，生成是显式
- 动作（离线批量入库，导出选曲链零改动消费）；曲库清单来自 bgm_tracks 表（服务端
- 已入库的事实），不是资产目录扫描。 */
-import { ThunderboltOutlined } from '@ant-design/icons';
-import { Alert, Button, Checkbox, Input, InputNumber, Select } from 'antd';
-import type { ReactElement } from 'react';
+/** 配乐 BGM 引擎域：本地 ACE-Step 模型资产 + 云端 Fun-Music 端点；运行环境统一去「运行环境」页签。
+ *
+ *  生成工作台与曲库已移到「资源库 → BGM 曲库」（AI 生成抽屉）：生成是内容生产动作，
+ *  产物直接入 bgm_tracks。本页只回答模型装没装、运行时缺不缺、云端端点怎么配。 */
+import { Alert, Button } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
-import type {
-  BgmEmotion,
-  BgmRuntimeStatus,
-  EngineConfig,
-  ModelInfo,
-} from '@dramaclip/protocol';
+import type { ReactElement } from 'react';
+import type { BgmRuntimeStatus, ModelInfo } from '@dramaclip/protocol';
 import { PageSection } from '../../components/layout/PageKit';
 import { bgmApi, modelsApi } from '../../services/client';
-import { BGM_EMOTIONS } from '../assets/bgmEmotions';
 import { tokens } from '../../styles/theme';
 import { CloudConfigsPane, useDomainTabState } from './CloudDomainUI';
 import { DownloadSourceButton } from './ModelDownloadPopover';
@@ -23,6 +15,12 @@ import { StateBadge } from './AssetKit';
 import type { DomainTabProps } from './EnginesPage';
 import { assetState, reportFor } from './assetState';
 import { RuntimeNotice } from './RuntimeNotice';
+
+const CLOUD_NOTE =
+  '云端配乐走百炼 Fun-Music（邀测）：先在百炼控制台开通，接口地址填控制台给的 Workspace 专属音乐端点；启用后在资源库生成时走云端，按模型实际时长计费。'
+  + '云端只接收风格描述与纯器乐开关，不上传剧集视频、音频或歌词；本地 ACE-Step 与曲库不受影响。';
+
+const GENERATE_DEEP_LINK = '#/assets/bgm?generate=1';
 
 const errText = (exc: unknown): string => (exc instanceof Error ? exc.message : String(exc));
 
@@ -32,25 +30,21 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
   );
   const requiredModels = musicModels.filter((model) => model.required);
   const optionalModels = musicModels.filter((model) => !model.required);
-  const bf16Available = musicModels.some(
-    (model) => model.model_id === 'audiocpp-ace-step-bf16' && model.status === 'installed',
-  );
   const [notice, setNotice] = useState('');
-  const { cloud, pane, setPane, activeCloud, segment } = useDomainTabState(
+  const { cloud, pane, activeCloud, segment } = useDomainTabState(
     'music_cloud',
     domain.onChanged,
   );
   const refresh = useCallback(() => {
     bgmApi.runtimeStatus().then(setRuntime).catch(() => { setRuntime(null); });
   }, []);
-  /** 云端配置启用中时，本地段不能直接生成——后端按设置键会走云端。 */
+  /** 云端配置启用中时，本地生成会被后端导到云端；这里提供一键切回本地端点。 */
   const useLocal = useCallback(() => {
-    setPane('local');
     void cloud.enableLocal().then(() => {
       domain.onChanged();
       refresh();
     });
-  }, [cloud, domain, refresh, setPane]);
+  }, [cloud, domain, refresh]);
   const [runtime, setRuntime] = useState<BgmRuntimeStatus | null>(null);
 
   useEffect(() => {
@@ -62,34 +56,22 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
       <RuntimeNotice domain="配乐 BGM" />
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{segment}</div>
       {pane === 'cloud' ? (
-        <>
-          <GeneratePanel
-            mode="cloud"
-            activeCloud={activeCloud}
-            runtime={runtime}
-            bf16Available={bf16Available}
-            notice={notice}
-            setNotice={setNotice}
-            onSubmitted={refresh}
-            onUseLocal={useLocal}
+        <PageSection title="云端配置">
+          <CloudConfigsPane
+            domain="music_cloud"
+            actions={cloud}
+            onChanged={domain.onChanged}
+            note={CLOUD_NOTE}
           />
-          <PageSection title="云端配置">
-            <CloudConfigsPane
-              domain="music_cloud"
-              actions={cloud}
-              onChanged={domain.onChanged}
-              note="云端配乐走百炼 Fun-Music（邀测）：先在百炼控制台开通，接口地址填控制台给的 Workspace 专属音乐端点；启用后生成走云端，按模型实际时长计费。云端只接收风格描述与纯器乐开关，不上传剧集视频、音频或歌词；本地 ACE-Step 与曲库不受影响。"
-            />
-          </PageSection>
-        </>
+        </PageSection>
       ) : (
         <>
           {activeCloud !== undefined && (
             <Alert
               type="warning"
               showIcon
-              title={`云端配乐「${activeCloud.name}」已启用，本地生成暂不可用`}
-              description="后端按当前设置走云端 Fun-Music；本地 ACE-Step 运行环境仍可查看，曲库请去资源库。"
+              title={`云端配乐「${activeCloud.name}」已启用，资源库生成将走云端 Fun-Music`}
+              description="后端按当前设置选择生成链路；切回本地后，资源库抽屉才使用 ACE-Step。"
               action={
                 <Button size="small" onClick={useLocal}>
                   切回本地
@@ -97,16 +79,30 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
               }
             />
           )}
-          <GeneratePanel
-            mode="local"
-            activeCloud={activeCloud}
-            runtime={runtime}
-            bf16Available={bf16Available}
-            notice={notice}
-            setNotice={setNotice}
-            onSubmitted={refresh}
-            onUseLocal={useLocal}
-          />
+
+          <PageSection title="生成配乐">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: tokens.spaceMd,
+                flexWrap: 'wrap',
+              }}
+            >
+              <Button
+                type="primary"
+                onClick={() => {
+                  window.location.hash = GENERATE_DEEP_LINK;
+                }}
+              >
+                去资源库生成
+              </Button>
+              <span style={{ fontSize: tokens.text.meta.size, color: tokens.textTertiary }}>
+                情绪、数量时长、精度与生成进度都在「资源库 → BGM 曲库 → AI 生成配乐」，完成后自动入曲库。
+              </span>
+            </div>
+          </PageSection>
+
           <PageSection title="模型资产">
             <div style={{ display: 'grid', gap: tokens.spaceMd }}>
               <SetupChecklist
@@ -115,6 +111,11 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
                 setNotice={setNotice}
                 onChanged={domain.onChanged}
               />
+              {notice !== '' && (
+                <div style={{ fontSize: tokens.text.meta.size, color: tokens.textSecondary }}>
+                  {notice}
+                </div>
+              )}
               <AssetGroup
                 title={`必需（${String(requiredModels.length)} 件）`}
                 hint="缺任何一件都生成不了"
@@ -141,226 +142,11 @@ export function MusicTab({ domain }: { domain: DomainTabProps }): ReactElement {
       <Alert
         type="info"
         showIcon
-        title="曲库已移到资源库"
-        description="这里负责配乐引擎、模型与生成；已入库的曲目请在资源库 → BGM 曲库管理。"
+        title="生成与曲库已移到资源库"
+        description="这里只负责配乐引擎、模型与云端端点；试听、导入、标签与 AI 生成都在资源库 BGM 曲库。"
         action={<a href="#/assets/bgm">打开 BGM 曲库</a>}
       />
     </div>
-  );
-}
-
-function PrecisionSelect({
-  precision,
-  bf16Available,
-  onChange,
-}: {
-  precision: 'q8' | 'bf16';
-  bf16Available: boolean;
-  onChange: (value: 'q8' | 'bf16') => void;
-}): ReactElement {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd, flexWrap: 'wrap' }}>
-      <span>模型精度</span>
-      <Select
-        aria-label="配乐模型精度"
-        value={precision}
-        style={{ width: 220 }}
-        onChange={onChange}
-        options={[
-          { value: 'q8', label: 'Q8（默认，约 5.8GB）' },
-          {
-            value: 'bf16',
-            label: bf16Available ? 'BF16（高精度，约 9.4GB）' : 'BF16（需先下载，约 9.4GB）',
-            disabled: !bf16Available,
-          },
-        ]}
-      />
-      <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>
-        默认 Q8 体积更小；BF16 精度更高但需显卡/CPU 支持
-      </span>
-    </div>
-  );
-}
-
-interface GeneratePanelProps {
-  mode: 'local' | 'cloud';
-  activeCloud?: EngineConfig;
-  runtime: BgmRuntimeStatus | null;
-  bf16Available: boolean;
-  notice: string;
-  setNotice: (text: string) => void;
-  onSubmitted: () => void;
-  onUseLocal: () => void;
-}
-
-function GeneratePanel({
-  mode,
-  activeCloud,
-  runtime,
-  bf16Available,
-  notice,
-  setNotice,
-  onSubmitted,
-  onUseLocal,
-}: GeneratePanelProps): ReactElement {
-  const [selected, setSelected] = useState<readonly BgmEmotion[]>(['default']);
-  const [perEmotion, setPerEmotion] = useState<number>(1);
-  const [duration, setDuration] = useState<120 | 180>(120);
-  const [precision, setPrecision] = useState<'q8' | 'bf16'>('q8');
-  const [caption, setCaption] = useState('');
-  const [busy, setBusy] = useState(false);
-  const isCloud = mode === 'cloud';
-
-  const generate = async (): Promise<void> => {
-    if (selected.length === 0) {
-      setNotice('先勾选至少一种情绪');
-      return;
-    }
-    if (isCloud && activeCloud === undefined) {
-      setNotice('先在下方启用一条云端配乐配置');
-      return;
-    }
-    setBusy(true);
-    setNotice('');
-    try {
-      const trimmed = caption.trim();
-      await bgmApi.generate({
-        emotions: selected,
-        per_emotion: perEmotion,
-        duration_s: duration,
-        caption: trimmed !== '' ? trimmed : undefined,
-        ...(isCloud ? {} : { precision }),
-      });
-      setNotice(
-        isCloud
-          ? `云端生成任务已提交（${String(selected.length)} 情绪 × ${String(perEmotion)} 首）——`
-            + '时长以模型返回为准，完成后曲库自动入库'
-          : `生成任务已提交（${String(selected.length)} 情绪 × ${String(perEmotion)} 首，`
-            + `${String(duration)}s 档，${precision === 'bf16' ? 'BF16' : 'Q8'}）——`
-            + '进度看日志面板，完成后曲库自动入库',
-      );
-      onSubmitted();
-    } catch (exc) {
-      setNotice(`提交失败：${errText(exc)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <PageSection title={isCloud ? '生成 BGM（云端 Fun-Music）' : '生成 BGM（ACE-Step 本地）'}>
-      <div style={{ display: 'grid', gap: tokens.spaceMd, maxWidth: 720 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: tokens.text.body.size }}>情绪</span>
-          <Checkbox.Group
-            options={BGM_EMOTIONS.map((e) => ({ label: e.label, value: e.key }))}
-            value={[...selected]}
-            onChange={(values) => { setSelected(values); }}
-          />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd, flexWrap: 'wrap' }}>
-          <span>每情绪</span>
-          <InputNumber min={1} max={5} value={perEmotion} onChange={(v) => { setPerEmotion(Number(v) || 1); }} />
-          {isCloud ? (
-            <span style={{ color: tokens.textTertiary }}>首 · 时长由云端模型决定</span>
-          ) : (
-            <>
-              <span>首 · 时长</span>
-              <Select
-                value={duration}
-                style={{ width: 110 }}
-                onChange={(v) => { setDuration(v); }}
-                options={[{ value: 120, label: '120 秒' }, { value: 180, label: '180 秒' }]}
-              />
-            </>
-          )}
-        </div>
-        {!isCloud && (
-          <PrecisionSelect
-            precision={precision}
-            bf16Available={bf16Available}
-            onChange={setPrecision}
-          />
-        )}
-        <Input
-          placeholder="自定义风格描述（留空用情绪预设，如：雨夜霓虹下的爵士贝斯漫步）"
-          value={caption}
-          onChange={(e) => { setCaption(e.target.value); }}
-        />
-        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd }}>
-          <Button
-            type="primary"
-            icon={<ThunderboltOutlined />}
-            loading={busy}
-            disabled={isCloud ? activeCloud === undefined : activeCloud !== undefined}
-            onClick={() => {
-              void generate();
-            }}
-          >
-            生成入库
-          </Button>
-          <GenerateStatus
-            isCloud={isCloud}
-            activeCloud={activeCloud}
-            runtime={runtime}
-            onUseLocal={onUseLocal}
-          />
-        </div>
-        {notice !== '' && (
-          <div style={{ fontSize: tokens.text.meta.size, color: tokens.textSecondary }}>{notice}</div>
-        )}
-      </div>
-    </PageSection>
-  );
-}
-
-function GenerateStatus({
-  isCloud,
-  activeCloud,
-  runtime,
-  onUseLocal,
-}: {
-  isCloud: boolean;
-  activeCloud?: EngineConfig;
-  runtime: BgmRuntimeStatus | null;
-  onUseLocal: () => void;
-}): ReactElement {
-  if (isCloud) {
-    return activeCloud === undefined ? (
-      <span style={{ color: tokens.textTertiary }}>未启用云端配置，先在下方启用一条</span>
-    ) : (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap', color: tokens.colorSuccess }}>
-        云端模型：{activeCloud.name}（{activeCloud.model}）
-        <Button size="small" onClick={onUseLocal}>
-          切回本地
-        </Button>
-      </span>
-    );
-  }
-  if (activeCloud !== undefined) {
-    return (
-      <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.colorWarning }}>
-        云端配置启用中，后端生成仍走 Fun-Music
-      </span>
-    );
-  }
-  if (runtime === null) {
-    return <span style={{ color: tokens.textTertiary }}>运行环境状态未知</span>;
-  }
-  if (runtime.installed) {
-    return (
-      <span style={{ color: tokens.colorSuccess }}>
-        运行环境就绪
-      </span>
-    );
-  }
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-      <a href="#/engines/runtime">去运行环境安装</a>
-      <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
-        本地 ACE-Step 生成需要；只用云端 Fun-Music 可跳过
-      </span>
-    </span>
   );
 }
 
@@ -511,7 +297,8 @@ function SetupChecklist({
           下载缺的模型
         </Button>
         <span style={{ fontSize: tokens.text.badge.size, color: tokens.textTertiary }}>
-          运行环境在「运行环境」页签处理；模型装完不用选「生效」，直接到上方生成 BGM
+          运行环境在「运行环境」页签处理；模型装完不用选「生效」，
+          <a href={GENERATE_DEEP_LINK}>去资源库生成</a>。
         </span>
       </div>
     </div>

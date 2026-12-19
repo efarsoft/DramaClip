@@ -1,13 +1,15 @@
-/** BGM 曲库：资源库中的内容资产页，与引擎中心的生成/模型配置分开。 */
+/** BGM 曲库：资源库中的内容资产页，承载试听 / 导入 / 重扫与 AI 生成入口；引擎与模型配置在引擎中心。 */
 import {
   FolderOpenOutlined,
   ImportOutlined,
   PauseCircleOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import { Alert, Button, Modal, Select, Space, Table, Tabs } from 'antd';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import type {
   BgmEmotion,
   BgmImportResult,
@@ -18,6 +20,7 @@ import { PageSection } from '../../components/layout/PageKit';
 import { bgmApi, mediaUrl, pickAudioFiles, pickFolder } from '../../services/client';
 import { tokens } from '../../styles/theme';
 import { BGM_EMOTIONS } from './bgmEmotions';
+import { BgmGenerateDrawer } from './BgmGenerateDrawer';
 
 const errText = (exc: unknown): string => (exc instanceof Error ? exc.message : String(exc));
 
@@ -115,6 +118,25 @@ function LibraryCard({
   const { playingPath, toggle } = useBgmPlayer(setNotice);
   const [filter, setFilter] = useState<string>('all');
   const [importOpen, setImportOpen] = useState(false);
+  const [generateOpen, setGenerateOpen] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // 引擎中心「去生成」带 ?generate=1 深链：进曲库直接展开生成抽屉。
+  useEffect(() => {
+    if (searchParams.get('generate') === '1') setGenerateOpen(true);
+  }, [searchParams]);
+
+  const closeGenerate = (): void => {
+    setGenerateOpen(false);
+    if (searchParams.has('generate')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('generate');
+      setSearchParams(next, { replace: true });
+    }
+    // 生成是异步作业，关闭时刷新一次曲库，尽量带回已入库的曲目。
+    onChanged();
+  };
+
   const rescan = async (): Promise<void> => {
     setNotice('');
     try {
@@ -135,35 +157,17 @@ function LibraryCard({
   return (
     <>
     <PageSection>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: tokens.spaceXs }}>
-        <Space size="small">
-          <Button
-            size="small"
-            type="primary"
-            icon={<ImportOutlined />}
-            onClick={() => { setImportOpen(true); }}
-          >
-            导入音乐
-          </Button>
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => { void rescan(); }}>
-            重扫目录
-          </Button>
-        </Space>
-      </div>
-      <Tabs
-        size="small"
-        activeKey={filter}
-        onChange={setFilter}
-        items={[
-          { key: 'all', label: `全部（${String(lib?.tracks.length ?? 0)}）` },
-          ...BGM_EMOTIONS.map((emotion) => {
-            const group = lib?.groups.find((item) => item.emotion === emotion.key);
-            return { key: emotion.key, label: `${emotion.label}（${String(group?.count ?? 0)}）` };
-          }),
-        ]}
+      <LibraryToolbar
+        onGenerate={() => { setGenerateOpen(true); }}
+        onImport={() => { setImportOpen(true); }}
+        onRescan={() => { void rescan(); }}
       />
+      <EmotionTabs lib={lib} filter={filter} onChange={setFilter} />
       {lib !== null && lib.tracks.length === 0 && (
-        <EmptyLibraryGuide onImport={() => { setImportOpen(true); }} />
+        <EmptyLibraryGuide
+          onImport={() => { setImportOpen(true); }}
+          onGenerate={() => { setGenerateOpen(true); }}
+        />
       )}
       <Table
         size="small"
@@ -207,7 +211,59 @@ function LibraryCard({
       onClose={() => { setImportOpen(false); }}
       onImported={onChanged}
     />
+    <BgmGenerateDrawer open={generateOpen} onClose={closeGenerate} />
     </>
+  );
+}
+
+function LibraryToolbar({
+  onGenerate,
+  onImport,
+  onRescan,
+}: {
+  onGenerate: () => void;
+  onImport: () => void;
+  onRescan: () => void;
+}): ReactElement {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: tokens.spaceXs }}>
+      <Space size="small">
+        <Button size="small" type="primary" icon={<ThunderboltOutlined />} onClick={onGenerate}>
+          AI 生成配乐
+        </Button>
+        <Button size="small" icon={<ImportOutlined />} onClick={onImport}>
+          导入音乐
+        </Button>
+        <Button size="small" icon={<ReloadOutlined />} onClick={onRescan}>
+          重扫目录
+        </Button>
+      </Space>
+    </div>
+  );
+}
+
+function EmotionTabs({
+  lib,
+  filter,
+  onChange,
+}: {
+  lib: BgmLibraryData | null;
+  filter: string;
+  onChange: (key: string) => void;
+}): ReactElement {
+  return (
+    <Tabs
+      size="small"
+      activeKey={filter}
+      onChange={onChange}
+      items={[
+        { key: 'all', label: `全部（${String(lib?.tracks.length ?? 0)}）` },
+        ...BGM_EMOTIONS.map((emotion) => {
+          const group = lib?.groups.find((item) => item.emotion === emotion.key);
+          return { key: emotion.key, label: `${emotion.label}（${String(group?.count ?? 0)}）` };
+        }),
+      ]}
+    />
   );
 }
 
@@ -232,7 +288,13 @@ function PlayButton({
   );
 }
 
-function EmptyLibraryGuide({ onImport }: { onImport: () => void }): ReactElement {
+function EmptyLibraryGuide({
+  onImport,
+  onGenerate,
+}: {
+  onImport: () => void;
+  onGenerate: () => void;
+}): ReactElement {
   return (
     <Alert
       type="info"
@@ -248,7 +310,13 @@ function EmptyLibraryGuide({ onImport }: { onImport: () => void }): ReactElement
             自动归入所选情绪；也可手动放进 数据目录 的 bgm 文件夹后点「重扫目录」
           </span>
           <span>② 可信来源：archive.org 的 Kevin MacLeod 集合（CC0/PDM 1.0）</span>
-          <span>③ 去引擎中心 → 配乐 BGM 安装 ACE-Step 后生成，产物自动入库</span>
+          <span>
+            ③ 用 ACE-Step 或云端 Fun-Music 生成：点
+            <Button type="link" size="small" icon={<ThunderboltOutlined />} onClick={onGenerate}>
+              AI 生成配乐
+            </Button>
+            （首次需在「引擎 · 配乐 BGM」装好模型与运行时），完成后自动入曲库
+          </span>
         </div>
       }
     />

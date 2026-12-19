@@ -154,9 +154,8 @@ describe('配乐页的就位清单', () => {
     expect(screen.queryByText('下载缺的模型')).toBeNull();
   });
 
-  it('BF16 作为可选档位展示，默认生成仍提交 Q8', async () => {
+  it('BF16 作为可选档位分组展示（精度选择与提交已随生成移到资源库抽屉）', async () => {
     mocks.runtimeInstalled.value = true;
-    mocks.generate.mockClear();
     render(
       <MusicTab
         domain={domainWith([
@@ -176,42 +175,18 @@ describe('配乐页的就位清单', () => {
     await waitFor(() => {
       expect(screen.getByText('可选档位')).toBeTruthy();
     });
-    expect(screen.getByText('Q8（默认，约 5.8GB）')).toBeTruthy();
-
-    fireEvent.click(screen.getByText('生成入库'));
-    await waitFor(() => {
-      expect(mocks.generate).toHaveBeenCalledWith(
-        expect.objectContaining({ precision: 'q8' }),
-      );
-    });
+    expect(screen.getByText(/高精度可选/)).toBeTruthy();
+    // 生成表单不在引擎中心：不再有提交按钮与精度下拉。
+    expect(screen.queryByText('提交生成')).toBeNull();
+    expect(screen.queryByLabelText('配乐模型精度')).toBeNull();
   });
 
-  it('BF16 已下载后可以选择并随生成请求提交', async () => {
+  it('本地段给出唯一的资源库生成深链入口', async () => {
     mocks.runtimeInstalled.value = true;
-    mocks.generate.mockClear();
-    render(
-      <MusicTab
-        domain={domainWith([
-          musicModel({ status: 'installed' }),
-          musicModel({
-            model_id: 'audiocpp-ace-step-bf16',
-            name: 'ACE-Step 1.5 Turbo BF16 GGUF（本地配乐·高精度可选）',
-            required: false,
-            status: 'installed',
-            size_label: '~9.4GB',
-          }),
-        ])}
-      />,
-      { wrapper },
-    );
+    render(<MusicTab domain={domainWith([musicModel({ status: 'installed' })])} />, { wrapper });
 
-    fireEvent.mouseDown(screen.getByLabelText('配乐模型精度'));
-    fireEvent.click(await screen.findByText('BF16（高精度，约 9.4GB）'));
-    fireEvent.click(screen.getByText('生成入库'));
-    await waitFor(() => {
-      expect(mocks.generate).toHaveBeenCalledWith(
-        expect.objectContaining({ precision: 'bf16' }),
-      );
-    });
+    const cta = await screen.findByRole('button', { name: '去资源库生成' });
+    fireEvent.click(cta);
+    expect(window.location.hash).toContain('/assets/bgm?generate=1');
   });
 });

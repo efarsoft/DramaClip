@@ -2,6 +2,7 @@
 /** BGM 一键导入：选文件/文件夹 → 选情绪 → 复制入库结果与跳过明细。 */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { BgmLibrary } from '../BgmLibrary';
 
 const mocks = vi.hoisted(() => ({
@@ -60,7 +61,11 @@ afterEach(() => {
 });
 
 async function openImportModal(): Promise<void> {
-  render(<BgmLibrary />);
+  render(
+    <MemoryRouter>
+      <BgmLibrary />
+    </MemoryRouter>,
+  );
   await screen.findByText(/曲库为空/);
   fireEvent.click(screen.getByRole('button', { name: /导入音乐/ }));
   expect(await screen.findByRole('dialog')).toBeTruthy();
