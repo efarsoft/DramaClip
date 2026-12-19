@@ -774,6 +774,10 @@ export interface SelfCheckItem {
 export interface SelfCheckAvsync extends SelfCheckItem {
   /** 参与统计的有效采样点数。 */
   readonly samples?: number;
+  /** 常数延迟（毫秒）：偏移对成片时间线性拟合的截距；正值=整片统一偏晚。观察读数，不改 pass 判据。 */
+  readonly intercept_ms?: number;
+  /** 漂移率（毫秒/分钟）：偏移对成片时间线性拟合的斜率；显著非零=越往后越偏。观察读数，不改 pass 判据。 */
+  readonly slope_ms_per_min?: number;
 }
 
 /** 残字影子项的候选帧样本。 */

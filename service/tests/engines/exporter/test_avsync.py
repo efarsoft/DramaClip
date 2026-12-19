@@ -1,15 +1,16 @@
 """avsync 互相关自检（T1 质批）：采样点选择、相关偏移恢复、阈值判定。"""
 
 import numpy as np
+import pytest
 
-from dramaclip.engines.exporter.selfcheck import (
+from dramaclip.engines.exporter.avsync import (
     _AVSYNC_SAMPLE_RATE as _avsync_sample_rate,
 )
-from dramaclip.engines.exporter.selfcheck import (
+from dramaclip.engines.exporter.avsync import (
     _correlation_lag_s,
     avsync_sample_points,
-    check_avsync,
 )
+from dramaclip.engines.exporter.selfcheck import check_avsync
 
 
 class _Seg:
@@ -83,3 +84,17 @@ def test_check_avsync_thresholds() -> None:
     assert check["pass"] is False
     assert check_avsync([5.0])["pass"] is None  # 单点归灰
     assert check_avsync(None)["pass"] is None
+
+
+def test_check_avsync_fits_constant_delay_and_drift_separately() -> None:
+    """线性拟合把「整片统一晚 30ms」和「每分钟漂 4ms」分开：中位数判不过也照样报两项。"""
+    times = [10.0, 30.0, 60.0, 90.0, 110.0]  # 秒
+    offsets = [30.0 + 4.0 * (t / 60.0) for t in times]
+    result = check_avsync(offsets, times)
+    assert result["intercept_ms"] == pytest.approx(30.0, abs=0.05)
+    assert result["slope_ms_per_min"] == pytest.approx(4.0, abs=0.01)
+    constant = check_avsync([25.0, 25.0, 25.0], [10.0, 40.0, 70.0])
+    assert constant["intercept_ms"] == pytest.approx(25.0)
+    assert constant["slope_ms_per_min"] == pytest.approx(0.0, abs=1e-6)
+    assert "intercept_ms" not in check_avsync([10.0, 12.0]), "没给采样时刻不拟合"
+    assert "intercept_ms" not in check_avsync([10.0, 12.0], [0.0, 0.0]), "时刻无方差时拟合不出"

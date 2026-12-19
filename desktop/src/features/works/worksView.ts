@@ -494,7 +494,12 @@ export function selfCheckReadings(sc: SelfCheck | null | undefined): SelfCheckRe
       detail: measured
         ? `各采样点偏移中位 ${avsync.median_ms.toFixed(1)} ms · 离散 ${avsync.dispersion_ms.toFixed(
             1,
-          )} ms · ${String(avsync.samples ?? '?')} 点 · 判据均 ≤ 40 ms`
+          )} ms · ${String(avsync.samples ?? '?')} 点 · 判据均 ≤ 40 ms` +
+          (avsync.intercept_ms !== undefined && avsync.slope_ms_per_min !== undefined
+            ? ` · 常数延迟 ${avsync.intercept_ms.toFixed(1)} ms · 漂移 ${avsync.slope_ms_per_min.toFixed(
+                1,
+              )} ms/分`
+            : '')
         : '有效采样点不足两点，量不到',
     });
   }

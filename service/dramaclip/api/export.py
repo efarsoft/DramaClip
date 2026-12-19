@@ -60,6 +60,7 @@ from dramaclip.api.render_inputs import (
 )
 from dramaclip.engines.exporter import (
     aigc_metadata,
+    avsync,
     encoder,  # noqa: F401 - 测试经 export_api.encoder 打桩 export_plan
     loudness,
     selfcheck,
@@ -490,7 +491,7 @@ def _selfcheck_one(context: AppContext, export_id: str) -> bool:
     film_map = _load_film_map(out_path)
     ending_end_s, ending_lines = _film_ending_of(context, plan_data, film_map)
     avsync_samples = (
-        selfcheck.avsync_sample_points(
+        avsync.avsync_sample_points(
             plan_data.timeline,
             measured_spans=film_map,
             film_duration_s=media.duration_s,

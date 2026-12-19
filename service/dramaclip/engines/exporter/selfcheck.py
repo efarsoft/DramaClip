@@ -17,12 +17,18 @@ from __future__ import annotations
 
 import re
 import subprocess  # noqa: S404 - 参数为受控列表
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Self
 
 from dramaclip.engines.analysis import subtitle_ocr
 from dramaclip.engines.exporter import film_assembly, loudness
+from dramaclip.engines.exporter.avsync import (
+    _AVSYNC_FILM_WIN_S,
+    _AVSYNC_SOURCE_WIN_S,
+    _AVSYNC_TOL_S,
+    _correlation_lag_s,
+    _extract_pcm_window,
+)
 from dramaclip.engines.subtitle.safe_zone import check_safe_zone
 from dramaclip.infra.clock import now_ms
 from dramaclip.infra.ffmpeg.binaries import resolve_ffmpeg
@@ -297,193 +303,65 @@ def measure_caption_rows(
     return rows or None
 
 
-# avsync 采样参数：三点位（15%/50%/80%）、窗口 2s（成片）/3s（源）、采样率 16k
-_AVSYNC_FRACTIONS = (0.15, 0.5, 0.85)
-_AVSYNC_SAMPLE_RATE = 16000
-_AVSYNC_FILM_WIN_S = 2.0
-_AVSYNC_SOURCE_WIN_S = 3.0
-_AVSYNC_TOL_S = 0.04  # 中位偏移与离散度阈值（互相关实测口径）
+def _avsync_fit(
+    offsets_ms: list[float], film_times_s: list[float]
+) -> tuple[float, float] | None:
+    """最小二乘拟合 偏移(ms) = 截距 + 斜率 × 成片时间(分)；量不出来返回 None。
 
-
-def avsync_sample_points(
-    timeline: list[Any],
-    duration_fractions: tuple[float, ...] = _AVSYNC_FRACTIONS,
-    *,
-    measured_spans: Sequence[Mapping[str, Any]] | None = None,
-    film_duration_s: float | None = None,
-) -> list[tuple[float, str, float]]:
-    """按成片时间轴选 avsync 采样点（纯函数）：(成片时刻, 集 id, 源时刻)。
-
-    只采 **原声段**：旁白段的声音是 TTS（原声被删/压底），互相关对不上源。
-    源时刻 = 段源起点 +（成片时刻 − 段成片起点），时间轴顺序累加成片起点。
-
-    measured_spans（批5）：渲染层实测段对照（encoder._segment_offsets 的记录：
-    film_start/episode_id/audio/source_start）。给了就用实测刻度——声明窗口
-    不含 jitter/保护区/atempo，多段累积漂移可吃掉整个互相关搜索窗（漂移
-    <窗时算进 lag 假红、>窗时样本被丢归灰，两个方向都失真）。缺席（旧片
-    重测/无对照边车）回退声明窗口映射＝旧行为。
+    截距=常数延迟（编码/滤镜/priming 类），斜率=累积漂移率。两项分开报，
+    才不会把「每段固定晚 20ms」和「越往后越偏」混成一个中位数。
     """
-    if measured_spans:
-        return _avsync_points_measured(measured_spans, duration_fractions, film_duration_s)
-    points: list[tuple[float, str, float]] = []
-    film_cursor = 0.0
-    spans: list[tuple[float, float, str, float]] = []
-    for segment in timeline:
-        length = float(segment.end) - float(segment.start)
-        spans.append(
-            (film_cursor, film_cursor + length, str(segment.episode_id), float(segment.start))
-        )
-        film_cursor += length
-    for fraction in duration_fractions:
-        film_t = film_cursor * fraction
-        span = next((s for s in spans if s[0] <= film_t <= s[1]), None)
-        if span is None:
-            continue
-        film_start, film_end, episode_id, source_start = span
-        segment = next(
-            (
-                seg
-                for seg in timeline
-                if str(seg.episode_id) == episode_id and seg.audio == "original"
-                and film_start <= film_t <= film_end
-            ),
-            None,
-        )
-        if segment is None:
-            continue  # 采样点落在旁白段：跳过（TTS 音轨对不上源）
-        source_t = source_start + (film_t - film_start)
-        points.append((film_t, episode_id, round(source_t, 3)))
-    return points
-
-
-def _avsync_points_measured(
-    measured: Sequence[Mapping[str, Any]],
-    duration_fractions: tuple[float, ...],
-    film_duration_s: float | None,
-) -> list[tuple[float, str, float]]:
-    """实测刻度版采样：段长=相邻实测起点的差（尾段用成片实测总长补齐）。
-
-    源锚=渲染层记录的 jitter 后安全窗起点（source_start），不是声明 start——
-    两个值差着 ±0.3s/段的保护区外扩，累积起来正是互相关假红/丢样的来源。
-    """
-    ordered = sorted(measured, key=lambda rec: float(rec.get("film_start") or 0.0))
-    if not ordered:
-        return []
-    total = (
-        film_duration_s
-        if film_duration_s is not None and film_duration_s > 0
-        else float(ordered[-1].get("film_start") or 0.0)
-    )
-    spans: list[tuple[float, float, str, float, str]] = []
-    for pos, rec in enumerate(ordered):
-        start = float(rec.get("film_start") or 0.0)
-        end = (
-            float(ordered[pos + 1].get("film_start") or 0.0)
-            if pos + 1 < len(ordered)
-            else max(total, start)
-        )
-        spans.append(
-            (
-                start,
-                end,
-                str(rec.get("episode_id") or ""),
-                float(rec.get("source_start") or 0.0),
-                str(rec.get("audio") or ""),
-            )
-        )
-    points: list[tuple[float, str, float]] = []
-    for fraction in duration_fractions:
-        film_t = total * fraction
-        span = next((item for item in spans if item[0] <= film_t <= item[1]), None)
-        if span is None or span[4] != "original":
-            continue  # 采样点落在旁白段：跳过（TTS 音轨对不上源）
-        film_start, _film_end, episode_id, source_start, _audio = span
-        points.append((film_t, episode_id, round(source_start + (film_t - film_start), 3)))
-    return points
-
-
-def _extract_pcm_window(path: Any, start_s: float, duration_s: float) -> Any | None:
-    """ffmpeg 抽单声道 16k s16le PCM 窗口；失败返回 None（测量是增强不是义务）。"""
-    import subprocess  # noqa: PLC0415
-
-    from dramaclip.infra.ffmpeg.binaries import resolve_ffmpeg  # noqa: PLC0415
-
-    try:
-        result = subprocess.run(  # noqa: S603
-            [
-                resolve_ffmpeg(),
-                "-v", "error",
-                "-ss", f"{max(0.0, start_s):.3f}",
-                "-t", f"{duration_s:.3f}",
-                "-i", str(path),
-                "-ac", "1",
-                "-ar", str(_AVSYNC_SAMPLE_RATE),
-                "-f", "s16le",
-                "-",
-            ],
-            capture_output=True,
-            timeout=60,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+    if len(offsets_ms) < 2 or len(film_times_s) != len(offsets_ms):
         return None
-    if result.returncode != 0 or not result.stdout:
+    xs = [t / 60.0 for t in film_times_s]
+    ys = offsets_ms
+    mean_x = sum(xs) / len(xs)
+    mean_y = sum(ys) / len(ys)
+    var_x = sum((x - mean_x) ** 2 for x in xs)
+    if var_x < 1e-12:
         return None
-    import numpy as np  # noqa: PLC0415 - ml extras 懒加载
-
-    return np.frombuffer(result.stdout, dtype=np.int16).astype(np.float64)
-
-
-def _correlation_lag_s(film: Any, source: Any) -> float | None:
-    """FFT 互相关求 film 窗在 source 窗中的偏移（秒，正=film 滞后）。窗口无相关峰
-    （能量过低）返回 None。"""
-    import numpy as np  # noqa: PLC0415
-
-    film_n = film - film.mean()
-    source_n = source - source.mean()
-    film_norm = np.sqrt(np.sum(film_n**2))
-    source_norm = np.sqrt(np.sum(source_n**2))
-    if film_norm < 1e-9 or source_norm < 1e-9:
-        return None
-    size = 1
-    while size < len(source_n) + len(film_n) - 1:
-        size *= 2
-    corr = np.fft.irfft(
-        np.fft.rfft(film_n, size) * np.conjugate(np.fft.rfft(source_n, size)), size
-    )
-    peak = int(np.argmax(corr))
-    if peak > size // 2:
-        peak -= size  # 负滞后回卷
-    # 该相关序号是「film 相对 source 的提前量」的相反数：取负得滞后偏移（秒）
-    return -peak / _AVSYNC_SAMPLE_RATE
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True)) / var_x
+    return round(mean_y - slope * mean_x, 2), round(slope, 3)
 
 
-def check_avsync(offsets_ms: list[float] | None) -> dict[str, Any]:
-    """音画同步（T1 质批）：三点互相关偏移的中位数与离散度均 ≤40ms 才算过。
+def check_avsync(
+    offsets_ms: list[float] | None, film_times_s: list[float] | None = None
+) -> dict[str, Any]:
+    """音画同步（T1 质批）：采样点互相关偏移的中位数与离散度均 ≤40ms 才算过。
 
     信息项不改四项徽章口径（影子模式起步）；样本不足两点归 null——「—」，不猜。
+    给了采样点成片时刻时另报线性拟合的 `intercept_ms`（常数延迟）与
+    `slope_ms_per_min`（漂移率），先作观察读数、不改 pass 判据；拟合不成则不报这两项。
     """
     if not offsets_ms or len(offsets_ms) < 2:
         return {"pass": None}
     offsets = sorted(offsets_ms)
     median = offsets[len(offsets) // 2]
     dispersion = max(offsets) - min(offsets)
-    return {
+    result: dict[str, Any] = {
         "pass": abs(median) <= _AVSYNC_TOL_S * 1000 and dispersion <= _AVSYNC_TOL_S * 1000,
         "median_ms": round(median, 1),
         "dispersion_ms": round(dispersion, 1),
         "samples": len(offsets_ms),
     }
+    fit = (
+        _avsync_fit(list(offsets_ms), list(film_times_s))
+        if film_times_s is not None
+        else None
+    )
+    if fit is not None:
+        result["intercept_ms"], result["slope_ms_per_min"] = fit
+    return result
 
 
 def measure_avsync_offsets(
     video: Path,
     samples: list[tuple[float, str, float]],
     episode_paths: dict[str, str],
-) -> list[float] | None:
-    """逐采样点抽成片/源音频窗做互相关；少于两个有效偏移返回 None（诚实灰）。
+) -> list[tuple[float, float]] | None:
+    """逐采样点抽成片/源音频窗做互相关，返回 [(成片时刻, 偏移ms)]；少于两个有效样本返回 None。
     任一集源文件不在盘上同样降级——测量是增强不是义务。"""
-    offsets: list[float] = []
+    offsets: list[tuple[float, float]] = []
     for film_t, episode_id, source_t in samples:
         source_path = episode_paths.get(episode_id)
         if not source_path or not Path(source_path).is_file():
@@ -497,7 +375,7 @@ def measure_avsync_offsets(
         lag = _correlation_lag_s(film_win, source_win)
         if lag is None:
             continue
-        offsets.append(round(lag * 1000, 1))
+        offsets.append((round(film_t, 3), round(lag * 1000, 1)))
     return offsets if len(offsets) >= 2 else None
 
 
@@ -774,11 +652,13 @@ def run(
             picked = subtitle_ocr._pick_band([boxes for _t, boxes in probe_rows])
             # detect_band 的同款出口形状：_Band → (float, float) 元组
             measured_caption = None if picked is None else (float(picked.top), float(picked.bottom))
-    offsets = (
+    measured_avsync = (
         measure_avsync_offsets(video, avsync_samples or [], episode_paths or {})
         if avsync_samples and episode_paths
         else None
     )
+    offsets = [ms for _t, ms in measured_avsync] if measured_avsync else None
+    avsync_times = [t for t, _ms in measured_avsync] if measured_avsync else None
     payload = {
         "version": 5,
         "dedup_jitter": bool(dedup_jitter),
@@ -794,6 +674,6 @@ def run(
         "ending": check_ending(ending_end_s, ending_lines),
         "loudness": check_loudness(video, loudness_target),
         "opening": check_opening(opening_mean_db, mode),
-        "avsync": check_avsync(offsets),
+        "avsync": check_avsync(offsets, avsync_times),
     }
     return payload

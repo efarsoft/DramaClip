@@ -53,7 +53,7 @@
   "service/dramaclip/engines/exporter/drama_name_layer.py": 1,
   "service/dramaclip/engines/exporter/segment_cache.py": 1,
   "service/dramaclip/engines/exporter/segment_command.py": 12,
-  "service/dramaclip/engines/exporter/selfcheck.py": 6,
+  "service/dramaclip/engines/exporter/selfcheck.py": 5,
   "service/dramaclip/engines/exporter/verify_gate.py": 1,
   "service/dramaclip/engines/exporter/voice_chain.py": 1,
   "service/dramaclip/engines/narration/angle_grounding.py": 1,

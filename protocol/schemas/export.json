@@ -115,6 +115,14 @@
               "type": "integer",
               "minimum": 2,
               "description": "参与统计的有效采样点数"
+            },
+            "intercept_ms": {
+              "type": "number",
+              "description": "常数延迟（毫秒）：偏移对成片时间线性拟合的截距；正值=整片统一偏晚。观察读数，不改 pass 判据"
+            },
+            "slope_ms_per_min": {
+              "type": "number",
+              "description": "漂移率（毫秒/分钟）：偏移对成片时间线性拟合的斜率；显著非零=越往后越偏。观察读数，不改 pass 判据"
             }
           }
         }

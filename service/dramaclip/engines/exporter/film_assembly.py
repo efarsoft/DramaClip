@@ -383,6 +383,36 @@ AUDIT_DURATION_REL_TOLERANCE = 0.08
 AUDIT_DURATION_ABS_TOLERANCE_S = 3.0
 
 
+def _audit_segment_stream_lengths(infos: list[ffprobe_mod.MediaInfo]) -> None:
+    """逐段比音/视频流时长：单段差超一帧就 warn，并记累积漂移（观测项，不挡出片）。
+
+    段内音频走 atempo/alimiter、视频走 setpts/-r 帧量化，两边各定时长；单段差恒定
+    且小幅属于编码/滤镜常数延迟，逐段同号累加才是漂移。流复制 concat 会把这种差
+    原样带进成片，所以在拼前把分布摊在日志里（只观测，阈值与处置等跨片数据定）。
+    """
+    drift = 0.0
+    worst = 0.0
+    flagged: list[str] = []
+    for index, info in enumerate(infos):
+        gap = info.audio_vs_video_s
+        if gap is None:
+            continue
+        frame = 1.0 / info.fps if info.fps > 0 else 1.0 / 30.0
+        drift += gap
+        if abs(gap) > frame:
+            flagged.append(f"#{index + 1} {gap:+.3f}s")
+        worst = max(worst, abs(gap))
+    if flagged:
+        _LOGGER.warning(
+            "段流时长差超一帧：%s（%d/%d 段最大差 %.3fs，累积 %+.3fs）",
+            "、".join(flagged[:6]),
+            len(flagged),
+            len(infos),
+            worst,
+            drift,
+        )
+
+
 def _audit_film_duration(out_path: Path, segment_files: list[Path]) -> None:
     """成片实测时长 vs **各段实测和**：超阈值即抛，量不出来只留痕、绝不伪装成通过。
 
@@ -394,15 +424,15 @@ def _audit_film_duration(out_path: Path, segment_files: list[Path]) -> None:
     `_concat_manifest` 的清单对账兜住。
     """
     try:
-        segments_total_s = sum(
-            ffprobe_mod.probe(segment).duration_s for segment in segment_files
-        )
+        infos = [ffprobe_mod.probe(segment) for segment in segment_files]
+        segments_total_s = sum(info.duration_s for info in infos)
         actual = ffprobe_mod.probe(out_path).duration_s
     except Exception as exc:  # noqa: BLE001 - 测不出 ≠ 通过，但也不许拿它挡已拼好的片
         _LOGGER.warning(
             "成片时长审计未能测量（%s）：本条成片没有时长核对", str(exc)[:200],
         )
         return
+    _audit_segment_stream_lengths(infos)
     if segments_total_s <= 0:
         _LOGGER.warning(
             "成片时长审计未能测量（各段实测和 %.1fs）：本条成片没有时长核对", segments_total_s

@@ -179,6 +179,20 @@ describe('自检读数行（四项徽章之外）', () => {
     });
     expect(ok[0]).toMatchObject({ tone: 'ok', text: '✓ 音画同步' });
     expect(ok[0]?.detail).toBe('各采样点偏移中位 12.3 ms · 离散 20.0 ms · 3 点 · 判据均 ≤ 40 ms');
+    const fitted = selfCheckReadings({
+      ...selfcheck(),
+      avsync: {
+        pass: true,
+        median_ms: 12.3,
+        dispersion_ms: 20,
+        samples: 5,
+        intercept_ms: 14.02,
+        slope_ms_per_min: 0.5,
+      },
+    });
+    expect(fitted[0]?.detail).toBe(
+      '各采样点偏移中位 12.3 ms · 离散 20.0 ms · 5 点 · 判据均 ≤ 40 ms · 常数延迟 14.0 ms · 漂移 0.5 ms/分',
+    );
   });
 
   it('画面落位带三态；残字影子只报计数、不作判定', () => {

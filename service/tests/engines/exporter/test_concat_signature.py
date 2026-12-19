@@ -179,6 +179,35 @@ def test_duration_audit_fails_on_large_drift(
         film_assembly._concat(_segments(tmp_path), tmp_path / "out.mp4")  # 各段和 20s，成片 60s
 
 
+def test_segment_stream_length_gap_over_frame_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """逐段音/视频流时长差超一帧（30fps 下 33ms）就 warn，并记段数与累积漂移；不挡出片。"""
+    _stub(monkeypatch)
+    caplog.set_level(logging.WARNING, logger="dramaclip.engines.exporter.encoder")
+    gaps = [0.050, 0.010, 0.050]
+
+    def fake_probe(path: Path) -> Any:
+        if path.name.startswith("out"):
+            return film_assembly.ffprobe_mod.MediaInfo(
+                duration_s=30.0, width=1080, height=1920, fps=30.0, has_audio=True,
+                audio_duration_s=30.0, video_duration_s=30.0,
+            )
+        index = int(path.stem.split("_")[1])
+        gap = gaps[index]
+        return film_assembly.ffprobe_mod.MediaInfo(
+            duration_s=10.0, width=1080, height=1920, fps=30.0, has_audio=True,
+            audio_duration_s=10.0 - gap, video_duration_s=10.0,
+        )
+
+    monkeypatch.setattr(film_assembly.ffprobe_mod, "probe", fake_probe)
+    film_assembly._concat(_segments(tmp_path, 3), tmp_path / "out.mp4")
+    messages = [r.getMessage() for r in caplog.records]
+    assert any(
+        "段流时长差超一帧" in m and "2/3 段" in m and "+0.110s" in m for m in messages
+    ), messages
+
+
 def test_duration_audit_boundary_is_the_shared_tolerance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
