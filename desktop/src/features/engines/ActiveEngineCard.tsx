@@ -2,7 +2,7 @@
  * 生效卡：ASR / TTS 两个域共用同一块位、同一卡型（对应重规划 P3）。
  * 卡上只出现两类事实——设置里的当前选择，和资产库对那个选择体检出的结论。
  */
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { tokens , layout } from '../../styles/theme';
 import type { AssetState } from './assetState';
 import { StateBadge } from './AssetKit';
@@ -25,6 +25,8 @@ export interface ActiveCardProps {
   props: readonly ActiveProp[];
   /** 卡尾补语：只放该引擎的使用说明，不放结论性状态（状态归 StateBadge）。 */
   footnote?: ReactNode;
+  /** 给出标题时，长补语收进原生折叠区（默认收起）；不给则保持常显。 */
+  footnoteLabel?: string;
 }
 
 export function ActiveEngineCard({
@@ -38,6 +40,7 @@ export function ActiveEngineCard({
   actions,
   props,
   footnote,
+  footnoteLabel,
 }: ActiveCardProps): React.ReactElement {
   return (
     <section
@@ -52,14 +55,35 @@ export function ActiveEngineCard({
       <CardHead domain={domain} picker={picker} actions={actions} />
       <TitleLine title={title} hint={hint} state={state} stateNote={stateNote} progress={progress} />
       <PropGrid props={props} />
-      {footnote !== undefined && (
-        <div style={{ marginTop: tokens.spaceSm, fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
-          {footnote}
-        </div>
-      )}
+      {footnote !== undefined &&
+        (footnoteLabel === undefined ? (
+          <div style={footnoteStyle}>{footnote}</div>
+        ) : (
+          <details style={{ marginTop: tokens.spaceSm }}>
+            <summary
+              style={{
+                cursor: 'pointer',
+                userSelect: 'none',
+                fontSize: tokens.text.badge.size,
+                lineHeight: tokens.text.badge.leading,
+                color: tokens.textSecondary,
+              }}
+            >
+              {footnoteLabel}
+            </summary>
+            <div style={{ ...footnoteStyle, marginTop: tokens.spaceXs }}>{footnote}</div>
+          </details>
+        ))}
     </section>
   );
 }
+
+const footnoteStyle: CSSProperties = {
+  marginTop: tokens.spaceSm,
+  fontSize: tokens.text.badge.size,
+  lineHeight: tokens.text.badge.leading,
+  color: tokens.textTertiary,
+};
 
 function CardHead({
   domain,
