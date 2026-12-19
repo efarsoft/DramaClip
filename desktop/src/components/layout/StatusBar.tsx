@@ -93,19 +93,32 @@ function JobsSegment(): ReactElement {
   if (!available) return <span title={error ?? ''}>任务 · —</span>;
   const summary = summarizeJobs(jobs);
   if (summary.active === 0 && summary.failed === 0) return <span>没有在跑任务</span>;
+  const tone = summary.active > 0 ? tokens.colorInfo : tokens.colorError;
   return (
     <button
       type="button"
       style={JOBS_BUTTON}
+      title="打开任务中心查看全部作业"
       onClick={() => {
         setDrawerOpen(true);
       }}
     >
-      <span style={{ color: tokens.colorInfo }}>在跑 {String(summary.active)} 项</span>
-      {summary.runningPercent !== null && (
-        <span style={{ color: tokens.textSecondary }}>进度 {String(summary.runningPercent)}%</span>
+      <span style={mixins.statusDot(tone)} aria-hidden />
+      {summary.active > 0 && (
+        <>
+          <span style={{ color: tokens.colorInfo }}>在跑 {String(summary.active)} 项</span>
+          {summary.runningPercent !== null && (
+            <span style={{ color: tokens.textSecondary }}>进度 {String(summary.runningPercent)}%</span>
+          )}
+        </>
       )}
-      {summary.failed > 0 && <span style={{ color: tokens.colorError }}>· 失败 {String(summary.failed)}</span>}
+      {summary.failed > 0 && (
+        <span style={{ color: tokens.colorError }}>
+          {summary.active > 0
+            ? `· 失败 ${String(summary.failed)}`
+            : `失败 ${String(summary.failed)} 项`}
+        </span>
+      )}
     </button>
   );
 }

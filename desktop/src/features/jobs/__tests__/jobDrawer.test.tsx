@@ -457,4 +457,14 @@ describe('StatusBar 任务段', () => {
     render(<StatusBar />);
     expect(await screen.findByText('任务 · —')).toBeTruthy();
   });
+
+  it('只有失败没有在跑：不显示「在跑 0」，失败计数仍可点开抽屉', () => {
+    useUiStore.setState({ serviceState: 'ready' });
+    useJobsStore.setState({ jobs: [FAILED_JOB], available: true, serverTimeMs: SERVER_NOW });
+    render(<StatusBar />);
+    expect(screen.queryByText(/在跑/)).toBeNull();
+    expect(screen.getByText(/失败 1/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /失败 1/ }));
+    expect(useJobsStore.getState().drawerOpen).toBe(true);
+  });
 });

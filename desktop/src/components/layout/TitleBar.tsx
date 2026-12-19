@@ -1,4 +1,5 @@
-/** 全局顶栏：当前位置、剧搜索（Ctrl K）、渲染状态与窗口控制（frame:false 配套）。 */
+/** 全局顶栏：面包屑、剧搜索（Ctrl K）与窗口控制（frame:false 配套）。
+ *  在跑作业的唯一全局入口是底部状态栏任务段（覆盖全部作业类型），这里不再放渲染胶囊。 */
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { BorderOutlined, CloseOutlined, MinusOutlined, SearchOutlined } from '@ant-design/icons';
@@ -6,7 +7,6 @@ import { isNavActive, NAV_ITEMS } from '../../app/navItems';
 import { dramaEntryPath } from '../../app/routes';
 import { projectApi, windowControl } from '../../services/client';
 import { rememberDrama } from '../../stores/lastDrama';
-import { isActiveJob, useJobsStore } from '../../stores/jobs';
 
 interface ProjectOption {
   readonly id: string;
@@ -19,31 +19,8 @@ export function TitleBar(): ReactElement {
     <header className="dc-topbar">
       <Breadcrumb pathname={location.pathname} />
       <ProjectSearch />
-      <RenderPill />
       <WindowButtons />
     </header>
-  );
-}
-
-/** 顶栏渲染状态 pill：有在跑的 export 任务才出现，点击开任务抽屉（真实 store，无假数据）。 */
-function RenderPill(): ReactElement | null {
-  const jobs = useJobsStore((state) => state.jobs);
-  const setDrawerOpen = useJobsStore((state) => state.setDrawerOpen);
-  const activeExports = jobs.filter((job) => job.type === 'export' && isActiveJob(job));
-  if (activeExports.length === 0) return null;
-  // 显示最快的一条进度：用户关心「最快什么时候能看片」，两条取 max 比「最新一条」直觉。
-  const percent = Math.round(Math.max(...activeExports.map((job) => job.progress)));
-  return (
-    <button
-      type="button"
-      className="dc-top-pill is-run"
-      title="打开任务中心查看渲染进度"
-      onClick={() => {
-        setDrawerOpen(true);
-      }}
-    >
-      {`渲染中 ${String(activeExports.length)} 项 · ${String(percent)}%`}
-    </button>
   );
 }
 
