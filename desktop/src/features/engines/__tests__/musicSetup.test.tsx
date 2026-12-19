@@ -78,7 +78,7 @@ function musicModel(over: Partial<ModelInfo>): ModelInfo {
     kind: 'music',
     engine: 'audiocpp',
     repo_id: '',
-    name: 'ACE-Step 1.5 Turbo Q8 GGUF（audio.cpp 配乐）',
+    name: 'ACE-Step 1.5 Turbo Q8 GGUF（本地配乐）',
     required: true,
     status: 'not_installed',
     engine_ready: true,
@@ -163,7 +163,7 @@ describe('配乐页的就位清单', () => {
           musicModel({ status: 'installed' }),
           musicModel({
             model_id: 'audiocpp-ace-step-bf16',
-            name: 'ACE-Step 1.5 Turbo BF16 GGUF（audio.cpp 配乐·高精度可选）',
+            name: 'ACE-Step 1.5 Turbo BF16 GGUF（本地配乐·高精度可选）',
             required: false,
             status: 'not_installed',
             size_label: '~9.4GB',
@@ -195,7 +195,7 @@ describe('配乐页的就位清单', () => {
           musicModel({ status: 'installed' }),
           musicModel({
             model_id: 'audiocpp-ace-step-bf16',
-            name: 'ACE-Step 1.5 Turbo BF16 GGUF（audio.cpp 配乐·高精度可选）',
+            name: 'ACE-Step 1.5 Turbo BF16 GGUF（本地配乐·高精度可选）',
             required: false,
             status: 'installed',
             size_label: '~9.4GB',
