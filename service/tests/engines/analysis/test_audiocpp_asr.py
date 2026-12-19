@@ -18,13 +18,13 @@ from dramaclip.engines.tts import audiocpp_runtime
 from dramaclip.infra.model_manager import audio_assets
 
 
-def _make_wav(path: Path, *, rate: int = 16000) -> Path:
+def _make_wav(path: Path, *, rate: int = 16000, seconds: float = 1.0) -> Path:
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(rate)
-        wf.writeframes(b"\0\0" * rate)
+        wf.writeframes(b"\0\0" * int(rate * seconds))
     path.write_bytes(buf.getvalue())
     return path
 
@@ -605,7 +605,7 @@ def test_qwen3_candidate_aligns_then_attaches_speaker_and_sentence_times(
         return _FakeResponse(_words_for(asked.text))
 
     monkeypatch.setattr(audiocpp_asr.urllib.request, "urlopen", fake_urlopen)
-    wav = _make_wav(tmp_path / "voice.wav", rate=24000)
+    wav = _make_wav(tmp_path / "voice.wav", rate=24000, seconds=2.0)
     engine = audiocpp_asr.AudiocppAsrEngine(
         models_dir, data_dir=data_dir, device="cpu", model_id="audiocpp-qwen3-asr-0.6b"
     )
@@ -757,7 +757,7 @@ def test_textonly_candidate_chunks_audio_and_offsets_by_chunk_start(
     monkeypatch.setattr(
         audiocpp_asr, "_speech_chunks", lambda *_a: [(0.0, 1.0), (1.0, 2.0)]
     )
-    wav = _make_wav(tmp_path / "voice.wav", rate=1000)
+    wav = _make_wav(tmp_path / "voice.wav", rate=1000, seconds=2.0)
     engine = audiocpp_asr.AudiocppAsrEngine(
         models_dir, data_dir=data_dir, device="cpu", model_id="audiocpp-qwen3-asr-0.6b"
     )

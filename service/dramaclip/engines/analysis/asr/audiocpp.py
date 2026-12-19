@@ -7,7 +7,6 @@ MOSS 只给分段的起止时间。下游（字幕融合、转写精炼）靠字
 
 from __future__ import annotations
 
-import io
 import json
 import shutil
 import time
@@ -15,14 +14,21 @@ import unicodedata
 import urllib.error
 import urllib.request
 import uuid
-import wave
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from dramaclip.engines.analysis import pause_split
 from dramaclip.engines.analysis.asr import candidates
 from dramaclip.engines.analysis.asr.common import _LOGGER
+from dramaclip.engines.analysis.asr.timing import (
+    speech_chunks as _speech_chunks,
+)
+from dramaclip.engines.analysis.asr.timing import (
+    wav_info as _wav_info,
+)
+from dramaclip.engines.analysis.asr.timing import (
+    wav_slice as _wav_slice,
+)
 from dramaclip.engines.analysis.fusion import _marks
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
 from dramaclip.engines.tts import audiocpp_runtime
@@ -78,17 +84,6 @@ def installed_aligner(models_dir: Path) -> Path | None:
 
 def available(models_dir: Path) -> bool:
     return audio_assets.installed(models_dir.parent) and installed_model(models_dir) is not None
-
-
-def _wav_info(wav_path: Path) -> tuple[int, float]:
-    """(采样率, 时长秒)；读不出来按 16k、0 秒算。"""
-    try:
-        with wave.open(str(wav_path), "rb") as wf:
-            rate = int(wf.getframerate())
-            frames = int(wf.getnframes())
-            return (rate if rate > 0 else 16000, frames / rate if rate > 0 else 0.0)
-    except (OSError, wave.Error, EOFError):
-        return 16000, 0.0
 
 
 def _time_of(item: dict[str, Any], key: str, rate: int) -> float:
@@ -226,77 +221,6 @@ def alignment_chunks(
     return chunks
 
 
-def _wav_slice(wav_path: Path, start: float, end: float) -> bytes:
-    """从整条音频里切出 [start, end) 秒，封成一条完整的 wav；采样率、位宽、声道照原样。"""
-    with wave.open(str(wav_path), "rb") as source:
-        rate = source.getframerate()
-        first = max(0, int(start * rate))
-        buffer = io.BytesIO()
-        with wave.open(buffer, "wb") as piece:
-            piece.setparams(source.getparams())
-            source.setpos(first)
-            piece.writeframes(source.readframes(max(0, int(end * rate) - first)))
-        return buffer.getvalue()
-
-
-def _speech_chunks(
-    wav_path: Path, duration: float, max_seconds: float
-) -> list[tuple[float, float]]:
-    """按能量停顿把音频切成不超过 max_seconds 的块（绝对秒），切点落在停顿中点。
-
-    起点从 0 秒、终点包到末段语音后 1 秒：能量检测会把轻声片头判成静音，
-    块边界不能把没判成语音的片头片尾切出去。
-    """
-    try:
-        clips = pause_split.speech_clips(
-            wav_path, max_clip_s=max(max_seconds / 2.0, 5.0)
-        )
-    except Exception as exc:  # noqa: BLE001 - 停顿分析不可用时退整条硬分
-        _LOGGER.warning(
-            "停顿切分不可用（%s），整条按 %.0f 秒硬分：%s",
-            type(exc).__name__,
-            max_seconds,
-            exc,
-        )
-        clips = []
-    regions = [
-        (max(0.0, float(clip.start)), min(duration, float(clip.end)))
-        for clip in clips
-        if clip.end > clip.start
-    ]
-    regions = [(a, b) for a, b in regions if b > a]
-    cuts: list[float] = [0.0]
-    for prev, cur in pairwise(regions):
-        middle = (prev[1] + cur[0]) / 2.0
-        if middle > cuts[-1] + 0.05:
-            cuts.append(middle)
-    tail = min(duration, regions[-1][1] + 1.0) if regions else duration
-    if tail > cuts[-1] + 0.05:
-        cuts.append(tail)
-    chunks: list[tuple[float, float]] = []
-    first_index = 0
-    while first_index < len(cuts) - 1:
-        last_index = first_index + 1
-        while (
-            last_index + 1 < len(cuts)
-            and cuts[last_index + 1] - cuts[first_index] <= max_seconds
-        ):
-            last_index += 1
-        start, end = cuts[first_index], cuts[last_index]
-        if end - start > max_seconds:
-            # 单个区间就超长（前面有很长的静音，或检测不到停顿）：按上限硬分
-            pos = start
-            while end - pos > max_seconds:
-                chunks.append((pos, pos + max_seconds))
-                pos += max_seconds
-            if end > pos:
-                chunks.append((pos, end))
-        else:
-            chunks.append((start, end))
-        first_index = last_index
-    return [(round(a, 3), round(b, 3)) for a, b in chunks if b > a]
-
-
 def _spread_times(segments: list[AsrSegment], start: float, end: float) -> list[AsrSegment]:
     """对齐不可用时按各句字数把 [start, end] 均分给句子（只给句级时间，不造字戳）。"""
     weights = [max(len(_letters(item.text)), 1) for item in segments]
@@ -313,6 +237,19 @@ def _spread_times(segments: list[AsrSegment], start: float, end: float) -> list[
         )
         cursor += step
     return out
+
+
+def _chunk_edge_gap(segments: list[AsrSegment], start: float, end: float) -> float:
+    """一块对齐后的末字/首字离块边的最大距离（秒）：对齐器在块内整体缩水或偏移的信号。
+
+    对齐结果只在块内相对；如果最后一个字比块尾早很多，要么收尾有长静音，
+    要么整块时间被压窄成一段假时间。只进日志不做门槛（正常块也可能带静音尾巴）。
+    """
+    first = next((item.start for item in segments if item.words), None)
+    last = next((item.end for item in reversed(segments) if item.words), None)
+    if first is None or last is None:
+        return 0.0
+    return max(max(0.0, first - start), max(0.0, end - last))
 
 
 def attach_word_spans(
@@ -454,15 +391,14 @@ def align_letters(
         text = "".join("".join(_letters(segments[index].text)) for index in members)
         if not text:
             continue
+        piece = _wav_slice(wav_path, start, end)
         try:
-            result = _request_alignment(
-                server, text, _wav_slice(wav_path, start, end), timeout=timeout
-            )
+            result = _request_alignment(server, text, piece.audio, timeout=timeout)
         except Exception as exc:  # noqa: BLE001 - 单段失败只丢这一段的字戳
             _LOGGER.warning("字级对齐失败（音频 %.1f–%.1f 秒这一段）：%s", start, end, exc)
             continue
         timed.extend(
-            (char, char_start + start, char_end + start)
+            (char, char_start + piece.offset_s, char_end + piece.offset_s)
             for char, char_start, char_end in timed_chars(result)
         )
     return timed
@@ -681,6 +617,8 @@ class AudiocppAsrEngine:
         started = time.monotonic()
         align_down = ""
         matched_all = 0
+        letters_all = 0
+        edge_gaps: list[float] = []
         out: list[AsrSegment] = []
         try:
             try:
@@ -689,7 +627,9 @@ class AudiocppAsrEngine:
                 _LOGGER.warning("字级对齐服务启动失败（%s）：句子时间按音频块时长均分", exc)
                 align_down = str(exc)
             for index, (start, end) in enumerate(chunks):
-                audio = _wav_slice(wav_path, start, end)
+                piece = _wav_slice(wav_path, start, end)
+                audio = piece.audio
+                chunk_start, chunk_end = piece.offset_s, piece.end_s
                 chunk_wav = scratch / f"chunk-{index:02d}.wav"
                 chunk_wav.write_bytes(audio)
                 chunk_request = dict(request)
@@ -707,46 +647,77 @@ class AudiocppAsrEngine:
                 )
                 if not chunk_segments:
                     continue
-                text = "".join("".join(_letters(item.text)) for item in chunk_segments)
-                if not text:
+                chunk_letters = [
+                    letter for item in chunk_segments for letter in _letters(item.text)
+                ]
+                if not chunk_letters:
                     continue
                 if align_down:
-                    out.extend(_spread_times(chunk_segments, start, end))
+                    out.extend(_spread_times(chunk_segments, chunk_start, chunk_end))
                     continue
                 try:
                     aligned = _request_alignment(
-                        server, text, audio, timeout=_ALIGN_TIMEOUT_S
+                        server, "".join(chunk_letters), audio, timeout=_ALIGN_TIMEOUT_S
                     )
                 except Exception as exc:  # noqa: BLE001 - 单块对齐失败只丢这一块的字戳
                     _LOGGER.warning(
-                        "字级对齐失败（音频 %.1f–%.1f 秒这一段）：%s", start, end, exc
+                        "字级对齐失败（音频 %.1f–%.1f 秒这一段）：%s",
+                        chunk_start,
+                        chunk_end,
+                        exc,
                     )
-                    out.extend(_spread_times(chunk_segments, start, end))
+                    out.extend(_spread_times(chunk_segments, chunk_start, chunk_end))
                     continue
                 timed = [
-                    (char, char_start + start, char_end + start)
+                    (
+                        char,
+                        min(chunk_end, max(chunk_start, char_start + chunk_start)),
+                        min(chunk_end, max(chunk_start, char_end + chunk_start)),
+                    )
                     for char, char_start, char_end in timed_chars(aligned)
                 ]
                 armed, matched = attach_word_spans(chunk_segments, timed)
                 if armed is None:
                     _LOGGER.warning(
                         "字级对齐没对上（音频 %.1f–%.1f 秒这一段，只对上 %d 字）",
-                        start,
-                        end,
+                        chunk_start,
+                        chunk_end,
                         matched,
                     )
-                    out.extend(_spread_times(chunk_segments, start, end))
+                    out.extend(_spread_times(chunk_segments, chunk_start, chunk_end))
                     continue
                 matched_all += matched
+                letters_all += len(chunk_letters)
+                edge_gaps.append(_chunk_edge_gap(armed, chunk_start, chunk_end))
+                tail_gap = next(
+                    (
+                        chunk_end - item.end
+                        for item in reversed(armed)
+                        if item.words
+                    ),
+                    chunk_end - chunk_start,
+                )
+                if tail_gap > 0.5:
+                    _LOGGER.warning(
+                        "字级对齐末字早于块尾 %.2f 秒（音频 %.1f–%.1f 秒这一段）",
+                        tail_gap,
+                        chunk_start,
+                        chunk_end,
+                    )
                 out.extend(armed)
         finally:
             server.close()
             shutil.rmtree(scratch, ignore_errors=True)
+        gap_text = (
+            f"，首字距块头/末字距块尾最大 {max(edge_gaps):.2f} 秒" if edge_gaps else ""
+        )
         _LOGGER.info(
-            "audio.cpp 字级对齐：%d 块 %d 句对上 %d 字，用了 %.1f 秒",
+            "audio.cpp 字级对齐：%d 块 %d 句对上 %d/%d 字%s，用了 %.1f 秒",
             len(chunks),
             len(out),
             matched_all,
+            letters_all or 1,
+            gap_text,
             time.monotonic() - started,
         )
         return out
