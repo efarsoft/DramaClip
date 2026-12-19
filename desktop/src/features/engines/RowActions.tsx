@@ -1,8 +1,9 @@
-/** 资产行动作：未装给下载，已装才谈试听与「选为生效」，体检/定位/删除只在已落盘后出现。
+/** 资产行动作：未装给下载，已装才谈试听与「选为生效」，体检外露、定位/删除收进「更多」菜单。
  *  删除的提示按来源说清会动到哪一份——本地导入的那一份与仅登记的那一份，代价不是一回事。
  *  异常态自带修法（§10.2）：修复动作按体检判据出现，摆在动作区最前——先修再谈别的。 */
-import { App as AntdApp, Button, Popconfirm } from 'antd';
-import { DeleteOutlined, FolderOpenOutlined } from '@ant-design/icons';
+import { App as AntdApp, Button, Dropdown } from 'antd';
+import type { MenuProps } from 'antd';
+import { DeleteOutlined, EllipsisOutlined, FolderOpenOutlined } from '@ant-design/icons';
 import type { ReactElement } from 'react';
 import type { ModelInfo, SelftestResult, VerifyReport } from '@dramaclip/protocol';
 import { modelsApi, revealInFolder } from '../../services/client';
@@ -95,7 +96,43 @@ function InstalledActions({
   onChanged: () => void;
   onVerify: (modelId: string) => void;
 }): ReactElement {
-  const { message } = AntdApp.useApp();
+  const { message, modal } = AntdApp.useApp();
+
+  // 删除确认走全局 modal：菜单项点击后菜单本身会卸载，Popconfirm 的锚点留不住。
+  const confirmRemove = (): void => {
+    modal.confirm({
+      title: '删除模型',
+      content: deleteNote(model),
+      okText: '删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => {
+        return modelsApi
+          .remove(model.model_id)
+          .then(onChanged)
+          .catch(() => {
+            message.error('删除失败');
+          });
+      },
+    });
+  };
+
+  const items: NonNullable<MenuProps['items']> = [];
+  if (model.path !== undefined) {
+    items.push({
+      key: 'folder',
+      icon: <FolderOpenOutlined />,
+      label: '打开目录',
+    });
+    items.push({ type: 'divider' });
+  }
+  items.push({
+    key: 'delete',
+    danger: true,
+    icon: <DeleteOutlined />,
+    label: '删除',
+  });
+
   return (
     <>
       <Button
@@ -108,33 +145,21 @@ function InstalledActions({
       >
         {detail ? '收起' : '体检'}
       </Button>
-      {model.path !== undefined && (
-        <Button
-          size="small"
-          type="text"
-          aria-label="定位所在目录"
-          icon={<FolderOpenOutlined />}
-          onClick={() => {
-            void revealInFolder(model.path ?? '');
-          }}
-        />
-      )}
-      <Popconfirm
-        title="删除模型"
-        description={deleteNote(model)}
-        okText="删除"
-        cancelText="取消"
-        onConfirm={() => {
-          modelsApi
-            .remove(model.model_id)
-            .then(onChanged)
-            .catch(() => {
-              message.error('删除失败');
-            });
+      <Dropdown
+        trigger={['click']}
+        menu={{
+          items,
+          onClick: ({ key }) => {
+            if (key === 'folder') {
+              void revealInFolder(model.path ?? '');
+            } else if (key === 'delete') {
+              confirmRemove();
+            }
+          },
         }}
       >
-        <Button size="small" danger aria-label="删除这一份" icon={<DeleteOutlined />} />
-      </Popconfirm>
+        <Button size="small" type="text" aria-label="更多操作" icon={<EllipsisOutlined />} />
+      </Dropdown>
     </>
   );
 }

@@ -3,6 +3,7 @@
  * 云端生效时参数换形（计费 / 上次连通替换运行设备 / 磁盘实占），判据永远是设置与配置表，前端不写死。
  */
 import { Button } from 'antd';
+import { AudioOutlined } from '@ant-design/icons';
 import type { DefaultOptionType } from 'antd/es/select';
 import type { ReactElement } from 'react';
 import type { EngineConfig, ModelInfo } from '@dramaclip/protocol';
@@ -113,6 +114,7 @@ export function AsrTab({
       {activeCloud !== undefined ? (
         <ActiveEngineCard
           domain="语音识别 ASR"
+          icon={<AudioOutlined />}
           title={activeCloud.name}
           state={null}
           hint={`云端转写 · 按量计费 · 模型 ${activeCloud.model}`}
@@ -213,6 +215,7 @@ function ActiveCard({
   const download = useDownloadState(active);
   const card: ActiveCardProps = {
     domain: '语音识别 ASR',
+    icon: <AudioOutlined />,
     title: active?.name ?? '未选择模型',
     state,
     hint: '设置里没有可用的识别模型，去下方资产库选一个；或切「云端配置」接云端转写',

@@ -7,6 +7,7 @@
  * 引擎没接进工厂这件事不由前端猜；登记本读坏了也一样要明说，不能当成库里没货。
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { App as AntdApp } from 'antd';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ImportRecord, ModelInfo } from '@dramaclip/protocol';
 import { AssetLibrary } from '../AssetLibrary';
@@ -83,24 +84,27 @@ function alerts(): NodeListOf<Element> {
 
 function library(over: Props = {}): void {
   render(
-    <AssetLibrary
-      models={over.models ?? []}
-      reports={reportsOf(report())}
-      specs={specsFromHealth(null)}
-      activeModelId={undefined}
-      externals={over.externals ?? []}
-      importError={over.importError ?? ''}
-      onActivate={noop}
-      onChanged={noop}
-      onVerify={noop}
-      onForget={over.onForget ?? noop}
-      onImport={over.onImport ?? noop}
-    />,
+    <AntdApp>
+      <AssetLibrary
+        models={over.models ?? []}
+        reports={reportsOf(report())}
+        specs={specsFromHealth(null)}
+        activeModelId={undefined}
+        externals={over.externals ?? []}
+        importError={over.importError ?? ''}
+        onActivate={noop}
+        onChanged={noop}
+        onVerify={noop}
+        onForget={over.onForget ?? noop}
+        onImport={over.onImport ?? noop}
+      />
+    </AntdApp>,
   );
 }
 
 afterEach(() => {
   cleanup();
+  document.body.innerHTML = '';
   remove.mockClear();
 });
 
@@ -165,7 +169,8 @@ describe('内置行的「本地导入」来源标记', () => {
     library({ models: [model({ imported: importRecord() })] });
 
     expect(screen.getByText('本地导入')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '删除这一份' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    fireEvent.click(await screen.findByText('删除'));
 
     expect(await screen.findByText(/库里这一份/)).toBeTruthy();
   });
@@ -174,7 +179,8 @@ describe('内置行的「本地导入」来源标记', () => {
     library({ models: [model()] });
 
     expect(screen.queryByText('本地导入')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '删除这一份' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    fireEvent.click(await screen.findByText('删除'));
 
     expect(await screen.findByText(/随时重新下载/)).toBeTruthy();
   });
