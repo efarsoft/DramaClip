@@ -2,9 +2,11 @@
  * dramaclip:// 本地媒体预览协议的围栏与有界读（协议注册在 main/index.ts）。
  *
  * 为什么要有围栏：该协议带 bypassCSP/supportFetchAPI 特权，渲染层一旦被注入
- * 脚本，无围栏的处理器就是「读本机任意文件」的出口。放行范围只有两族——
- * dataDir（成品/封面/试听缓存全在它下面）与已登记项目的素材根（源片预览
- * PlayerCard 要播任意用户目录里的视频，围不死，只能圈到素材根）。
+ * 脚本，无围栏的处理器就是「读本机任意文件」的出口。放行范围有三族——
+ * dataDir（成品/封面/试听缓存全在它下面）、已登记项目的素材根（源片预览
+ * PlayerCard 要播任意用户目录里的视频，围不死，只能圈到素材根），以及用户经
+ * 系统打开对话框显式选中的单个媒体文件（工具箱选片后立即预览；会话内存、精确
+ * 到文件，不开放其父目录，重启即失效）。
  *
  * 内存上有界：Range 响应用流式 body 按块定位读（内容头仍覆盖完整请求区间——
  * 截断的 206 会被 Chromium 媒体栈判死）；未带 Range 的整读只服务封面/试听这类
@@ -44,6 +46,29 @@ const STREAM_CHUNK_BYTES = 4 * 1024 * 1024;
 const ROOTS_TTL_MS = 60_000;
 
 export type PreviewRootsGetter = (forceRefresh: boolean) => Promise<readonly string[]>;
+
+/**
+ * 用户显式授权预览的精确文件集合（工具箱「选择视频/音频」对话框返回后登记）。
+ * 只存 path.resolve 后的文件本身，绝不按目录放行；进程生命周期内有效、不落盘——
+ * 下次启动仍须用户重新选择，避免把一次性选片变成持久的任意目录出口。
+ */
+export interface PreviewGrants {
+  grant(filePath: string): void;
+  has(filePath: string): boolean;
+}
+
+export function createPreviewGrants(): PreviewGrants {
+  const files = new Set<string>();
+  const keyOf = (filePath: string): string => path.resolve(filePath);
+  return {
+    grant(filePath: string): void {
+      if (typeof filePath === 'string' && filePath !== '') files.add(keyOf(filePath));
+    },
+    has(filePath: string): boolean {
+      return filePath !== '' && files.has(keyOf(filePath));
+    },
+  };
+}
 
 export function decodePreviewPath(url: string): string | null {
   try {
@@ -167,10 +192,10 @@ function baseHeaders(contentType: string): Record<string, string> {
   return { 'content-type': contentType, 'accept-ranges': 'bytes' };
 }
 
-export function createPreviewHandler(getRoots: PreviewRootsGetter) {
+export function createPreviewHandler(getRoots: PreviewRootsGetter, grants?: PreviewGrants) {
   return async (request: Request): Promise<Response> => {
     try {
-      return await servePreview(request, getRoots);
+      return await servePreview(request, getRoots, grants);
     } catch (error) {
       console.error(`[dramaclip] handler 异常: ${String(error)}`);
       return new Response('error', { status: 500 });
@@ -181,16 +206,21 @@ export function createPreviewHandler(getRoots: PreviewRootsGetter) {
 async function servePreview(
   request: Request,
   getRoots: PreviewRootsGetter,
+  grants?: PreviewGrants,
 ): Promise<Response> {
   const filePath = decodePreviewPath(request.url);
   if (filePath === null) return new Response('bad url', { status: 400 });
-  // 双重围栏：原路径必须落在声明的 roots 内，realpath 也必须落在 roots 的
-  // realpath 内。junction 素材根本身可被解析到别处，但链接逃逸不能再借它放行。
+  // 第一道围栏：原路径落在声明的 roots 内，或属于用户经对话框显式授权的精确文件。
+  // roots miss 时强刷一次（新导入项目的素材根靠它兜底）。roots 外且未授权直接 403，
+  // 不继续 realpath/stat，避免借状态码差异探测围栏外文件是否存在。
+  const rawGranted = grants?.has(filePath) ?? false;
   let roots = await getRoots(false);
-  if (!isWithinRoots(filePath, roots)) {
+  let rawWithin = isWithinRoots(filePath, roots);
+  if (!rawWithin) {
     roots = await getRoots(true);
+    rawWithin = isWithinRoots(filePath, roots);
   }
-  if (!isWithinRoots(filePath, roots)) {
+  if (!rawWithin && !rawGranted) {
     console.error(`[dramaclip] 拒绝越界路径: ${filePath}`);
     return new Response('forbidden', { status: 403 });
   }
@@ -204,7 +234,12 @@ async function servePreview(
   const realRoots = await Promise.all(
     roots.map((root) => fsPromises.realpath(root).catch(() => root)),
   );
-  if (!isWithinRoots(real, realRoots)) {
+  // 第二道围栏：roots 内路径的 realpath 也必须在 roots 的 realpath 内——junction
+  // 素材根本身可解析到别处，但链接逃逸不能借目录放行。用户显式授权的精确文件
+  // （rawGranted）就是授权目标本身，即便它是指向 roots 外的链接也放行；grants 也
+  // 可能按 realpath 命中（请求 URL 用的是解析后路径时）。扩展名/Range/大小限制照旧。
+  const realGranted = grants?.has(real) ?? false;
+  if (!isWithinRoots(real, realRoots) && !rawGranted && !realGranted) {
     console.error(`[dramaclip] 拒绝 realpath 越界路径: ${filePath}`);
     return new Response('forbidden', { status: 403 });
   }

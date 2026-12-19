@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  createPreviewGrants,
   createPreviewHandler,
   createPreviewRoots,
   decodePreviewPath,
@@ -210,5 +211,50 @@ describe('createPreviewHandler 端到端（真实临时文件）', () => {
     const handler = createPreviewHandler(() => Promise.resolve([base]));
     const res = await handler(requestFor(path.join(base, 'nope.mp4')));
     expect(res.status).toBe(404);
+  });
+});
+
+describe('选片精确授权（createPreviewGrants）', () => {
+  const mediaUrl = (p: string): string => `dramaclip://local/${encodeURIComponent(p)}`;
+  function requestFor(p: string, range?: string): Request {
+    return new Request(mediaUrl(p), range === undefined ? {} : { headers: { range } });
+  }
+  function outsideClip(): { base: string; outside: string; sibling: string } {
+    const base = mkdtempSync(path.join(tmpdir(), 'dc-grant-root-'));
+    const dir = mkdtempSync(path.join(tmpdir(), 'dc-grant-out-'));
+    const outside = path.join(dir, 'clip.mp4');
+    const sibling = path.join(dir, 'other.mp4');
+    writeFileSync(outside, Buffer.alloc(10, 1));
+    writeFileSync(sibling, Buffer.alloc(10, 2));
+    return { base, outside, sibling };
+  }
+
+  it('授权前 403，grant 精确文件后 200/206；同目录其他文件仍 403（不开放父目录）', async () => {
+    const { base, outside, sibling } = outsideClip();
+    const grants = createPreviewGrants();
+    const handler = createPreviewHandler(() => Promise.resolve([base]), grants);
+
+    expect((await handler(requestFor(outside))).status).toBe(403);
+    grants.grant(outside);
+
+    const full = await handler(requestFor(outside));
+    expect(full.status).toBe(200);
+    expect((await full.arrayBuffer()).byteLength).toBe(10);
+
+    const ranged = await handler(requestFor(outside, 'bytes=0-3'));
+    expect(ranged.status).toBe(206);
+    expect((await ranged.arrayBuffer()).byteLength).toBe(4);
+
+    // 授权精确到 outside 这一个文件：同目录的 sibling 不随之放行
+    expect((await handler(requestFor(sibling))).status).toBe(403);
+  });
+
+  it('授权集合按 resolve 归一匹配，空串安全', () => {
+    const grants = createPreviewGrants();
+    grants.grant(path.join('D:', 'downloads', 'a.mp4'));
+    expect(grants.has(path.resolve('D:/downloads/a.mp4'))).toBe(true);
+    expect(grants.has('')).toBe(false);
+    grants.grant('');
+    expect(grants.has('')).toBe(false);
   });
 });

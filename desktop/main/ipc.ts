@@ -22,6 +22,7 @@ import {
   storageUsage,
 } from './services/storage';
 import { pickAudioFile, pickAudioFiles, pickFolder, pickJsonFile, pickVideoFile, saveJsonFile, saveTextFile } from './services/dialog';
+import type { PreviewGrants } from './services/preview-protocol';
 import { timeoutFor } from './services/rpc-timeouts';
 
 export interface IpcContext {
@@ -233,19 +234,24 @@ async function revealInAllowedRoots(context: IpcContext, targetPath: unknown): P
   return { ok: true };
 }
 
-export function registerIpc(context: IpcContext): void {
+export function registerIpc(context: IpcContext, previewGrants?: PreviewGrants): void {
   registerTrustedHandler(context, 'rpc', (_event, method: unknown, params: unknown) =>
     forwardRpc(context, method, params),
   );
   registerTrustedHandler(context, 'app:version', () => context.appVersion());
   registerTrustedHandler(context, 'app:paths', () => context.dataPaths());
   registerTrustedHandler(context, 'dialog:pickFolder', (event) => pickFolder(BrowserWindow.fromWebContents(event.sender)));
-  registerTrustedHandler(context, 'dialog:pickVideoFile', (event) =>
-    pickVideoFile(BrowserWindow.fromWebContents(event.sender)),
-  );
-  registerTrustedHandler(context, 'dialog:pickAudioFile', (event) =>
-    pickAudioFile(BrowserWindow.fromWebContents(event.sender)),
-  );
+  registerTrustedHandler(context, 'dialog:pickVideoFile', async (event) => {
+    const picked = await pickVideoFile(BrowserWindow.fromWebContents(event.sender));
+    // 用户经系统对话框显式选中：精确授权该文件供 dramaclip:// 预览（工具箱选后即播）。
+    if (picked) previewGrants?.grant(picked);
+    return picked;
+  });
+  registerTrustedHandler(context, 'dialog:pickAudioFile', async (event) => {
+    const picked = await pickAudioFile(BrowserWindow.fromWebContents(event.sender));
+    if (picked) previewGrants?.grant(picked);
+    return picked;
+  });
   registerTrustedHandler(context, 'dialog:pickAudioFiles', (event) =>
     pickAudioFiles(BrowserWindow.fromWebContents(event.sender)),
   );

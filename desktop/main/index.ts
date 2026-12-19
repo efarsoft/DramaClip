@@ -12,7 +12,7 @@ import {
   resolveDataDir,
 } from './services/storage';
 import { registerDataDirForUninstaller } from './uninstaller-reg';
-import { createPreviewHandler, createPreviewRoots } from './services/preview-protocol';
+import { createPreviewGrants, createPreviewHandler, createPreviewRoots } from './services/preview-protocol';
 import { ServiceManager, type ServiceManagerOptions } from './services/service-manager';
 import { claimSingleInstance } from './single-instance';
 
@@ -208,10 +208,13 @@ async function bootstrap(): Promise<void> {
     },
   };
   manager = new ServiceManager(options);
-  registerIpc(buildIpcContext(manager));
+  registerIpc(buildIpcContext(manager), previewGrants);
   createMainWindow();
   await manager.start();
 }
+
+// 选片授权集合为进程级单例：IPC 对话框选中后 grant，预览协议 handler 校验。
+const previewGrants = createPreviewGrants();
 
 void app.whenReady().then(() => {
   if (!isPrimaryInstance) return;
@@ -227,7 +230,7 @@ void app.whenReady().then(() => {
       .map((project) => project.source_path)
       .filter((value): value is string => typeof value === 'string' && value !== '');
   }, previewDirs.dataDir, [previewDirs.outputsDir]);
-  protocol.handle('dramaclip', createPreviewHandler(getPreviewRoots));
+  protocol.handle('dramaclip', createPreviewHandler(getPreviewRoots, previewGrants));
   void bootstrap();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();

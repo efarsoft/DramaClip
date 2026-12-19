@@ -353,7 +353,18 @@ describe('右栏逐句核对（视频文案提取）', () => {
     await pickVideoAndStartExtract();
   }
 
-  it('提取完成后：左栏播放器上屏，右栏默认逐句时间轴', { timeout: 20000 }, async () => {
+  it('选中视频后、开始提取前：播放器立即上屏并指向所选文件', async () => {
+    page();
+    fireEvent.click(screen.getByRole('button', { name: /选择视频/ }));
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('D:/in/ep1.mp4')).toBeTruthy();
+    });
+    expect(videoEl()).not.toBeNull();
+    expect(videoEl()?.src).toContain('ep1.mp4');
+    expect(api.extractStart).not.toHaveBeenCalled();
+  });
+
+  it('提取完成后：播放器仍在，右栏默认逐句时间轴', { timeout: 20000 }, async () => {
     stubSrtFetch(SRT_BODY);
     api.extractStart.mockResolvedValue({ job_id: 'j1' });
     api.getResult

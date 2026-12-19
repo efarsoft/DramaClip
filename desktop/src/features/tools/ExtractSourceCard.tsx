@@ -1,4 +1,4 @@
-/** 视频提取左栏：选片、开始提取、作业状态与完成后的播放器。 */
+/** 视频提取左栏：选片后即可预览、开始提取、作业状态与逐句跳转播放器。 */
 import { FileSearchOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import type { ToolsExtractPayload } from '@dramaclip/protocol';
@@ -44,11 +44,14 @@ export function ExtractSourceCard({
         failReason={failReason}
         runningHint="转写与硬字幕识别中，耗时与视频时长成正比；完成后文案出现在右侧"
       />
-      {result !== null && (
+      {videoPath !== '' && (
         <video
           ref={videoRef}
-          src={mediaUrl(result.video_path)}
+          // 选中即播：提取前后是同一个源（后端 video_path 即原始路径）；
+          // 优先用完成回执里的路径，兼容将来后端落转码副本的情况。
+          src={mediaUrl(result?.video_path ?? videoPath)}
           controls
+          preload="metadata"
           style={{
             width: '100%',
             maxHeight: 380,

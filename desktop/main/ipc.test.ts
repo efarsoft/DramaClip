@@ -41,17 +41,21 @@ vi.mock('../services/storage', () => ({
   storageUsage: vi.fn(() => Promise.resolve({ used: 1 })),
 }));
 
-vi.mock('../services/dialog', () => ({
+vi.mock('./services/dialog', () => ({
   pickFolder: vi.fn(),
   pickVideoFile: vi.fn(),
   pickAudioFile: vi.fn(),
+  pickAudioFiles: vi.fn(),
   saveTextFile: vi.fn(),
+  saveJsonFile: vi.fn(),
+  pickJsonFile: vi.fn(),
 }));
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { BrowserWindow } from 'electron';
+import { pickVideoFile } from './services/dialog';
 import type { IpcContext } from './ipc';
 import { broadcastEvent, registerIpc, resolveDataPaths } from './ipc';
 import { DEFAULT_RPC_TIMEOUT_MS, timeoutFor } from './services/rpc-timeouts';
@@ -110,6 +114,7 @@ describe('通道登记清单', () => {
       'dialog:pickFolder',
       'dialog:pickVideoFile',
       'dialog:pickAudioFile',
+      'dialog:pickAudioFiles',
       'dialog:saveTextFile',
       'dialog:saveJson',
       'dialog:pickJson',
@@ -121,6 +126,24 @@ describe('通道登记清单', () => {
       'storage:dismissHint',
     ];
     expect([...handles.keys()].sort()).toEqual(expected.slice().sort());
+  });
+});
+
+describe('选片预览授权', () => {
+  it('视频选择成功后精确 grant 所选路径；用户取消（null）不 grant', async () => {
+    const grants = { grant: vi.fn(), has: vi.fn(() => false) };
+    registerIpc(context, grants);
+    const handler = handles.get('dialog:pickVideoFile');
+    if (handler === undefined) throw new Error('pickVideoFile 通道未登记');
+
+    vi.mocked(pickVideoFile).mockResolvedValueOnce('E:\\dl\\a.mp4');
+    await expect(handler(trustedEvent)).resolves.toBe('E:\\dl\\a.mp4');
+    expect(grants.grant).toHaveBeenCalledTimes(1);
+    expect(grants.grant).toHaveBeenCalledWith('E:\\dl\\a.mp4');
+
+    vi.mocked(pickVideoFile).mockResolvedValueOnce(null);
+    await handler(trustedEvent);
+    expect(grants.grant).toHaveBeenCalledTimes(1);
   });
 });
 
