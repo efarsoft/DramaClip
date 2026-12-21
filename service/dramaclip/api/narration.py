@@ -239,11 +239,17 @@ def generate_titles(context: AppContext, params: dict[str, Any]) -> dict[str, An
     }
 
 
-def _project_cta_default(settings: dict[str, Any]) -> str | None:
-    """剧级默认话术（``publish.cta_id``）：仅当值命中 CTA 变体才采用，脏值当未设。"""
+def _project_cta_default(context: AppContext, project_id: str) -> str | None:
+    """剧级默认话术（``publish.cta_id``）：仅当值命中 CTA 变体才采用，脏值当未设。
+
+    项目级键只活在 ``projects.settings``，不经 ``_effective_settings`` 混进全局设置：
+    混进去会被设置键守卫当成「读了一个没登记的全局键」，也和热词等项目级键的读法
+    不一致。
+    """
     from dramaclip.engines.narration import publish_pack as pack_engine
 
-    value = str(settings.get("publish.cta_id") or "").strip()
+    stored = projects_repo.get_settings(context.conn, project_id).get("publish.cta_id")
+    value = str(stored or "").strip()
     return value if value in pack_engine.CTA_VARIANTS else None
 
 
@@ -260,9 +266,10 @@ def publish_pack(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if row is None:
         raise RpcDomainError(_ERR_PLAN_NOT_FOUND, f"编排方案不存在: {plan_id}")
     meta = row.get("publish_meta") or {}
-    settings = _effective_settings(context, str(row["project_id"]))
+    project_id = str(row["project_id"])
+    settings = _effective_settings(context, project_id)
     # CTA 是变现话术（剧的业务属性）：方案没逐条选过时，回退到该剧的默认话术。
-    cta_id = meta.get("cta_id") or _project_cta_default(settings)
+    cta_id = meta.get("cta_id") or _project_cta_default(context, project_id)
     pack = pack_engine.build_pack(
         row.get("titles") or [],
         meta.get("caption"),
