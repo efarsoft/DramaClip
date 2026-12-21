@@ -106,7 +106,7 @@ def _espeak_library_name() -> str:
 def _loader_espeak_paths() -> tuple[Path | None, Path | None]:
     """从 Python 依赖 espeakng_loader 取原生库与数据目录；缺失时返回空。"""
     try:
-        import espeakng_loader  # type: ignore
+        import espeakng_loader
     except Exception:  # noqa: BLE001 - 该包是可选的音素化来源，缺了交给 server 自行查找
         return None, None
     lib = data = None
@@ -135,10 +135,10 @@ def espeak_native_paths(
     工具目录允许只带其中一样（例如只放 dll，数据复用 Python 包），因此两项分别回退。
     """
     tool_dir = audio_assets.tool_dir(data_dir)
-    lib = tool_dir / _espeak_library_name()
-    data = tool_dir / "espeak-ng-data"
-    lib = lib if lib.is_file() else None
-    data = data if data.is_dir() else None
+    lib_path = tool_dir / _espeak_library_name()
+    data_path = tool_dir / "espeak-ng-data"
+    lib: Path | None = lib_path if lib_path.is_file() else None
+    data: Path | None = data_path if data_path.is_dir() else None
     if lib is None or data is None:
         loader_lib, loader_data = (
             loader_paths() if loader_paths is not None else _loader_espeak_paths()

@@ -131,7 +131,13 @@ def test_create_preset_cloud_marks_volatile(ctx: SimpleNamespace) -> None:
     assert view["volatile"] is True
     assert view["usable"] is True
     local = voice_api.create(
-        ctx, {"name": "zf_xiaoxiao", "engine": "audiocpp", "payload": "zf_xiaoxiao", "kind": "preset.local"}
+        ctx,
+        {
+            "name": "zf_xiaoxiao",
+            "engine": "audiocpp",
+            "payload": "zf_xiaoxiao",
+            "kind": "preset.local",
+        },
     )
     assert local["volatile"] is False
 

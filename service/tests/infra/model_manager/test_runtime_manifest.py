@@ -66,7 +66,10 @@ def test_builtin_manifests_cover_both_runtimes() -> None:
         ({"component": ""}, "component"),
         ({"variant": "cpu", "files": []}, "文件列表"),
         (
-            {"variant": "cpu", "files": [{"filename": "../bin.zip", "size": 1, "sha256": "0" * 64}]},
+            {
+                "variant": "cpu",
+                "files": [{"filename": "../bin.zip", "size": 1, "sha256": "0" * 64}],
+            },
             "文件名",
         ),
         (

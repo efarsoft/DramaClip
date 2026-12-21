@@ -75,8 +75,12 @@ def test_preview_cache_hit_replays_the_receipt_from_its_sidecar(
     )
     models_dir = tmp_path / "models"
 
-    first, first_report = tts_api._preview_audio(context, "audiocpp", "zf_xiaoxiao", "你好", models_dir)
-    second, second_report = tts_api._preview_audio(context, "audiocpp", "zf_xiaoxiao", "你好", models_dir)
+    first, first_report = tts_api._preview_audio(
+        context, "audiocpp", "zf_xiaoxiao", "你好", models_dir
+    )
+    second, second_report = tts_api._preview_audio(
+        context, "audiocpp", "zf_xiaoxiao", "你好", models_dir
+    )
 
     assert first == second
     assert len(calls) == 1, "同参数第二次必须命中缓存，不再推理"

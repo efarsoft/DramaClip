@@ -53,6 +53,7 @@ class LlmUnavailable(Exception):
     # 失败时可能带上的诊断面（无响应时为默认值）；类型在此声明，避免各点 setattr。
     raw_head: str = ""
     finish_reason: str | None = None
+    status_code: int | None = None
 
 
 class LlmContentBlocked(LlmUnavailable):

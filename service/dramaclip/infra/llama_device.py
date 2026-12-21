@@ -12,12 +12,10 @@ Vulkan ≈100s / CUDA ≈54s 每组（冷态）。官方 Windows 包是单后端
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-
 
 #: 后端 → 运行时 DLL（文件判据：有没有把该后端的算子库装进工具目录）
 BACKEND_DLLS: tuple[tuple[str, str], ...] = (

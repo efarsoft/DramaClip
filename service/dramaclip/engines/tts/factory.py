@@ -55,7 +55,8 @@ def canonical_engine(engine: str | None) -> str:
 def model_for_settings(settings: Any, engine: str | None = None) -> str:
     """当前 TTS 引擎该带的模型名：本地 audio.cpp 取候选 id（tts.audiocpp_model），云端取 tts.model。
 
-    选引擎又不选模型，等于让默认值替所选引擎兜底：本地 `tts.audiocpp_model` 就是「选为生效」落账的键。
+    选引擎又不选模型，等于让默认值替所选引擎兜底：本地 `tts.audiocpp_model`
+    就是「选为生效」落账的键。
     """
     name = canonical_engine(
         str(engine).strip() if engine is not None else settings.get("tts.engine")

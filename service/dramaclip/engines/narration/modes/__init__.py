@@ -171,7 +171,7 @@ def build_raw_clip(
                 episode_scores.get(scene.episode_id, 0.0), scene.score
             )
         if episode_scores:
-            episode_id = max(episode_scores, key=episode_scores.get)
+            episode_id = max(episode_scores, key=lambda key: episode_scores[key])
             single_episode = [
                 scene for scene in candidates if scene.episode_id == episode_id
             ]

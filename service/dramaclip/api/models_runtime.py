@@ -28,10 +28,12 @@ def _recommended_variant(component: str) -> str:
         raw = snapshot.get("adapters") or []
         adapters = [a for a in raw if isinstance(a, dict)] if isinstance(raw, list) else []
         module = runtime_manifest._module(component)  # noqa: SLF001 - 与安装共用同一张变体表
-        return module.variant_for(
-            adapters,
-            str(snapshot.get("max_cuda_version") or ""),
-            str(snapshot.get("compute_cap") or ""),
+        return str(
+            module.variant_for(
+                adapters,
+                str(snapshot.get("max_cuda_version") or ""),
+                str(snapshot.get("compute_cap") or ""),
+            )
         )
     except Exception:  # noqa: BLE001 - 状态查询不能因显卡探测失败而整体报错
         return ""
@@ -56,7 +58,10 @@ def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any
     state = llama_assets.marker_state(context.data_dir)
     desired = runtime_manifest.variant_for_machine("llama.cpp")
     installed = llama_assets.installed(context.data_dir)
-    upgrade_from_bundled = state.get("variant") == runtime_manifest.BUNDLED_VARIANT and desired != runtime_manifest.BUNDLED_VARIANT
+    upgrade_from_bundled = (
+        state.get("variant") == runtime_manifest.BUNDLED_VARIANT
+        and desired != runtime_manifest.BUNDLED_VARIANT
+    )
     if installed and not upgrade_from_bundled:
         raise RpcDomainError(_ERR_MODEL_STATE, "视觉运行时已就绪")
     active = first_active_job(context, "llama_runtime")
@@ -106,7 +111,10 @@ def audiocpp_install(context: AppContext, _params: dict[str, Any]) -> dict[str, 
     state = audio_assets.marker_state(context.data_dir)
     desired = runtime_manifest.variant_for_machine("audio.cpp")
     installed = audio_assets.installed(context.data_dir)
-    upgrade_from_bundled = state.get("variant") == runtime_manifest.BUNDLED_VARIANT and desired != runtime_manifest.BUNDLED_VARIANT
+    upgrade_from_bundled = (
+        state.get("variant") == runtime_manifest.BUNDLED_VARIANT
+        and desired != runtime_manifest.BUNDLED_VARIANT
+    )
     if installed and not upgrade_from_bundled:
         raise RpcDomainError(_ERR_MODEL_STATE, "语音运行时已就绪")
     active = first_active_job(context, "audiocpp_runtime")
@@ -145,7 +153,8 @@ def runtime_import_local(context: AppContext, params: dict[str, Any]) -> dict[st
     if component not in runtime_manifest.COMPONENTS:
         raise RpcDomainError(
             _ERR_IMPORT_PARAM,
-            f"未知运行时组件：{component or '(空)'}（可选：{'、'.join(runtime_manifest.COMPONENTS)}）",
+            f"未知运行时组件：{component or '(空)'}"
+            f"（可选：{'、'.join(runtime_manifest.COMPONENTS)}）",
         )
     raw_path = str(params.get("path") or "").strip()
     if not raw_path:

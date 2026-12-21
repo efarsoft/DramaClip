@@ -17,7 +17,6 @@ import pytest
 from dramaclip.api import analysis as analysis_api
 from dramaclip.api import project as project_api
 from dramaclip.engines.analysis import pipeline, subtitle_ocr
-from dramaclip.engines.analysis import runtime as analysis_runtime
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures, OcrSegment
 from dramaclip.flows import analysis_signatures
 from dramaclip.infra import jobs
@@ -27,8 +26,6 @@ from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import Router, RpcRequest
 from tests.conftest import register_job_executor
-
-
 
 
 class FakeTranscriber:

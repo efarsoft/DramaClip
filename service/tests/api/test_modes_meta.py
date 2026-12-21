@@ -419,7 +419,11 @@ def test_dangling_subtitle_preset_rejected(memory_db) -> None:
         RpcRequest(
             id=1,
             method="modes.template.create",
-            params={"base": "raw_clip", "label": "x", "params": {"subtitle.default_preset": "no-such-preset"}},
+            params={
+                "base": "raw_clip",
+                "label": "x",
+                "params": {"subtitle.default_preset": "no-such-preset"},
+            },
         )
     )
     assert response.error is not None and response.error.code == -33002
@@ -432,7 +436,11 @@ def test_dangling_style_rejected(memory_db) -> None:
         RpcRequest(
             id=1,
             method="modes.template.create",
-            params={"base": "raw_clip", "label": "x", "params": {"narration.style_id": "no-such-style"}},
+            params={
+                "base": "raw_clip",
+                "label": "x",
+                "params": {"narration.style_id": "no-such-style"},
+            },
         )
     )
     assert response.error is not None and response.error.code == -33002
@@ -505,7 +513,11 @@ def test_template_promo_only_is_valid_card(memory_db) -> None:
     mode = str(
         harness.rpc(
             "modes.template.create",
-            {"base": "raw_clip", "label": "三形态", "promo_tasks": ["pull_new", "follow_next", "retain"]},
+            {
+                "base": "raw_clip",
+                "label": "三形态",
+                "promo_tasks": ["pull_new", "follow_next", "retain"],
+            },
         )["mode"]
     )
     assert mode.startswith("t_")

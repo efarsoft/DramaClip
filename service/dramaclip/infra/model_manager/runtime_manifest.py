@@ -62,7 +62,7 @@ def components() -> tuple[str, ...]:
 
 def variants(component: str) -> tuple[str, ...]:
     module = _module(component)
-    return module.variants()
+    return tuple(str(item) for item in module.variants())
 
 
 def version_of(component: str) -> str:
@@ -198,10 +198,12 @@ def variant_for_machine(component: str) -> str:
     snapshot = gpu.snapshot_sync()
     raw = snapshot.get("adapters") or []
     adapters = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
-    return _module(component).variant_for(
-        adapters,
-        str(snapshot.get("max_cuda_version") or ""),
-        str(snapshot.get("compute_cap") or ""),
+    return str(
+        _module(component).variant_for(
+            adapters,
+            str(snapshot.get("max_cuda_version") or ""),
+            str(snapshot.get("compute_cap") or ""),
+        )
     )
 
 

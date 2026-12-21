@@ -57,7 +57,9 @@ def update(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if isinstance(raw_output_dir, str) and raw_output_dir.strip():
         target = Path(raw_output_dir.strip())
         if not target.is_absolute():
-            raise RpcDomainError(_ERR_BAD_VALUE, "成片导出目录必须是绝对路径，例如 D:\\DramaClipOutputs")
+            raise RpcDomainError(
+                _ERR_BAD_VALUE, "成片导出目录必须是绝对路径，例如 D:\\DramaClipOutputs"
+            )
         if target.exists() and not target.is_dir():
             raise RpcDomainError(_ERR_BAD_VALUE, f"成片导出目录已存在且不是文件夹: {target}")
     kept = 0

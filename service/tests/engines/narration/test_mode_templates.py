@@ -175,7 +175,9 @@ def test_create_issues_an_id_and_keeps_the_input_table_untouched() -> None:
 def test_update_changes_only_mentioned_fields_and_requires_a_brief() -> None:
     table = _intro_variant(**{_HOOK: "x"})
     variant = next(iter(table.values()))
-    renamed = mode_templates.update(table, variant.id, label="新名", briefs={"brief.cta_intro": "y"})
+    renamed = mode_templates.update(
+        table, variant.id, label="新名", briefs={"brief.cta_intro": "y"}
+    )
     assert (renamed[variant.id].label, renamed[variant.id].desc) == ("新名", "")
     assert renamed[variant.id].briefs == {"brief.cta_intro": "y"}
     assert table[variant.id].label == "片头·悬念加强版", "入参表不能被改"

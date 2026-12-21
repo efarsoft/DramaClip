@@ -25,7 +25,6 @@ from dramaclip.engines.analysis.runtime import AnalysisRuntime
 from dramaclip.flows import resume as resume_flow
 from dramaclip.infra import (
     config,
-    device_profile,
     gpu,
     jobs,
     llama_device,
