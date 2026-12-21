@@ -1,10 +1,9 @@
 /**
  * 本剧成片（导出交付台）：渲染中 / 待处理 / 已完成 / 已取消四态。
  *
- * 设计口径（2026-12-18 重排）：
- * - 失败不再把整段 RuntimeError 平铺成墙：人话标题走 jobFailure，原文折叠进「详情」，
+ * - 失败不把整段 RuntimeError 平铺成墙：人话标题走 jobFailure，原文折叠进「详情」，
  *   认得的环境故障给「去运行环境修复」，同因多条由 dominantFailure 聚成一条横幅。
- * - cancelled 是无产物终态，不能混进「历史成片」（旧实现把它算进 done，行却点不开）。
+ * - cancelled 是无产物终态，不能混进「历史成片」（行点不开）。
  * - 已完成是作品而非任务：用成片库同款竖幅海报网格（cover_path 钩帧，缺帧走模式色占位），
  *   卡身给时间、体积、算力/降级留痕与打开目录；在制/失败/取消仍是紧凑状态行。
  */
@@ -509,10 +508,10 @@ function CompletedPosterCard({ job }: { job: ExportJob }): ReactElement {
   const outputPath = job.output_path;
   const openable = outputPath !== undefined && outputPath !== '';
   const cover = job.cover_path;
-  // W1-G4：时长是成片核心度量位，量不到显式「—」，不留空；0/负值同样视为量不到。
+  // 时长是成片核心度量位，量不到显式「—」，不留空；0/负值同样视为量不到。
   const durationText = job.duration_s !== undefined ? durationLabel(job.duration_s) || '—' : '—';
   const openDetail = (): void => {
-    // 与旧合同一致：成功但没有落盘路径时不进详情，避免点进一间黑房子。
+    // 成功但没有落盘路径时不进详情，避免点进一间黑房子。
     if (openable) void navigate(`/works/${job.id}`);
   };
   const openFolder = (): void => {
