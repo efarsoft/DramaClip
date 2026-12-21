@@ -19,6 +19,9 @@ import {
 } from './rawClipOptions';
 import { usePlanReroll } from './usePlanReroll';
 
+/** 规划面板「本次证据口径」：'' = 跟随全局/项目设置；其余仅作用于本次规划作业。 */
+export type PlanEvidenceMode = 'strict' | 'loose' | 'warn' | '';
+
 export interface PlanBatchSpec {
   modes: NarrationMode[];
   k: number;
@@ -49,6 +52,7 @@ export interface PlanBatch {
     promoTasks?: PromoTask[],
     episodeIds?: readonly string[] | null,
     rawOptions?: RawClipGeneration,
+    evidenceMode?: PlanEvidenceMode,
   ) => Promise<void>;
   /** 重掷单条：同模式产出 1 条新方案、排除被掷掉的那条（粒度定案=单条不是整批）。 */
   rerollOne: (plan: NarrationPlan) => Promise<void>;
@@ -118,11 +122,14 @@ async function submitPlanBatch(
   tasks: PromoTask[],
   episodeIds: readonly string[] | null,
   rawOptions: RawClipGeneration,
+  evidenceMode: PlanEvidenceMode = '',
 ): Promise<{ job_id: string; batch_id: string }> {
   const scopedEpisodeIds = episodeIds && episodeIds.length > 0 ? [...episodeIds] : null;
   return narrationApi.planVariants(projectId, modes, k, undefined, tasks, {
     episodeIds: scopedEpisodeIds,
     rawOptions: rawClipOptionsToWire(rawOptions),
+    // 仅在用户显式选了本次档位时覆盖；跟随默认时不带 evidence，服务端读全局/项目设置。
+    ...(evidenceMode !== '' ? { evidence: { mode: evidenceMode } } : {}),
   });
 }
 
@@ -315,6 +322,7 @@ export function usePlanBatch(projectId: string): PlanBatch {
       promoTasks: PromoTask[] = ['pull_new'],
       episodeIds: readonly string[] | null = null,
       rawOptions: RawClipGeneration = DEFAULT_RAW_CLIP_OPTIONS,
+      evidenceMode: PlanEvidenceMode = '',
     ): Promise<void> => {
       if (modes.length === 0 || busyRef.current) return;
       const tasks: PromoTask[] = promoTasks.length > 0 ? [...promoTasks] : ['pull_new'];
@@ -327,7 +335,7 @@ export function usePlanBatch(projectId: string): PlanBatch {
       setStageText('提交规划任务');
       try {
         const { job_id: jobId, batch_id: batch } = await submitPlanBatch(
-          projectId, modes, k, tasks, episodeIds, rawOptions,
+          projectId, modes, k, tasks, episodeIds, rawOptions, evidenceMode,
         );
         jobIdRef.current = jobId;
         setBatchId(batch);

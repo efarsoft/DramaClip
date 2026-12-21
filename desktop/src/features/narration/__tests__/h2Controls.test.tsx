@@ -80,6 +80,8 @@ describe('禁用按钮的可见前置条件', () => {
         onToggleMode={() => undefined}
         onSelectAll={() => undefined}
         onKChange={() => undefined}
+        evidenceMode=""
+        onEvidenceModeChange={() => undefined}
       />,
     );
     expect(screen.getByRole('button', { name: /生成方案/ }).hasAttribute('disabled')).toBe(true);
@@ -98,6 +100,8 @@ describe('禁用按钮的可见前置条件', () => {
         onToggleMode={() => undefined}
         onSelectAll={() => undefined}
         onKChange={() => undefined}
+        evidenceMode=""
+        onEvidenceModeChange={() => undefined}
       />,
     );
     expect(screen.queryByText('先勾选至少一个模式')).toBeNull();
@@ -120,6 +124,8 @@ describe('选模式底栏：目标多选与条数', () => {
         onToggleMode={() => undefined}
         onSelectAll={() => undefined}
         onKChange={() => undefined}
+        evidenceMode=""
+        onEvidenceModeChange={() => undefined}
       />,
     );
     // 目标收进底栏且不再是下拉：三个口径都是可见芯片，范围说明挂在「目标」title 上
@@ -147,6 +153,8 @@ describe('选模式底栏：目标多选与条数', () => {
         onToggleMode={() => undefined}
         onSelectAll={() => undefined}
         onKChange={() => undefined}
+        evidenceMode=""
+        onEvidenceModeChange={() => undefined}
       />,
     );
     fireEvent.click(screen.getByText('二创回顾'));
@@ -169,6 +177,8 @@ describe('选模式底栏：目标多选与条数', () => {
         onToggleMode={() => undefined}
         onSelectAll={onSelectAll}
         onKChange={onKChange}
+        evidenceMode=""
+        onEvidenceModeChange={() => undefined}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /全\s*选/ }));

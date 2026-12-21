@@ -431,6 +431,12 @@ export const narrationApi = {
         source_mode?: 'auto' | 'cross' | 'single';
         avoid_history?: boolean;
       };
+      /** 本次规划的证据校验覆盖（仅本作业，不写全局设置）；空/不传=跟随设置。 */
+      evidence?: {
+        mode?: 'strict' | 'loose' | 'warn';
+        threshold?: number;
+        min_quotes?: number;
+      };
     },
   ): Promise<PlanVariantsResult> =>
     rpc<PlanVariantsResult>('narration.plan_variants', {
@@ -443,6 +449,9 @@ export const narrationApi = {
         ? { episode_ids: [...options.episodeIds] }
         : {}),
       ...(options?.rawOptions ? { raw_options: options.rawOptions } : {}),
+      ...(options?.evidence && Object.keys(options.evidence).length > 0
+        ? { evidence: options.evidence }
+        : {}),
     }),
   /** 草稿配音：调方案时用快引擎（edge / audio.cpp 预置音色）秒级出音；不是成片音，出片仍走 tts.engine。
    *  narrationIds 给了只做那几段（单句试听）。 */

@@ -31,7 +31,7 @@ import {
 import { StyleSelectCard } from './StyleSelectCard';
 import { useExportQueue } from './useExportQueue';
 import { useFocusScroll } from './useFocusScroll';
-import { usePlanBatch } from './usePlanBatch';
+import { usePlanBatch, type PlanEvidenceMode } from './usePlanBatch';
 import { ProjectVoiceSection } from '../voices/ProjectVoiceField';
 import { useGenerationScope } from './useGenerationScope';
 import { useModeRecommendation } from './useModeRecommendation';
@@ -263,6 +263,8 @@ function PlanningPanel({
   const [k, setK] = useState<number>(DEFAULT_K);
   const [promoTasks, setPromoTasks] = useState<PromoTask[]>(['pull_new']);
   const [rawOptions, setRawOptions] = useState<RawClipGeneration>(DEFAULT_RAW_CLIP_OPTIONS);
+  // 规划面板「本次证据口径」：''=跟随全局设置；不随批次恢复，也不写回设置（临时覆盖）。
+  const [evidenceMode, setEvidenceMode] = useState<PlanEvidenceMode>('');
   const modeCards = useModeCards();
 
   useKDefault(serviceState, setK);
@@ -288,9 +290,16 @@ function PlanningPanel({
     (selectedModes: NarrationMode[], selectedK: number, tasks: PromoTask[]) => {
       if (scopeError !== '') return;
       setPromoTasks(tasks);
-      void batch.run(selectedModes, selectedK, tasks, requestEpisodeIds, rawOptions);
+      void batch.run(
+        selectedModes,
+        selectedK,
+        tasks,
+        requestEpisodeIds,
+        rawOptions,
+        evidenceMode,
+      );
     },
-    [batch, rawOptions, requestEpisodeIds, scopeError],
+    [batch, rawOptions, requestEpisodeIds, scopeError, evidenceMode],
   );
   const planCount = batch.plans.length;
 
@@ -330,6 +339,8 @@ function PlanningPanel({
             onReroll={onRerollRecommendation}
             k={k}
             promoTasks={promoTasks}
+            evidenceMode={evidenceMode}
+            onEvidenceModeChange={setEvidenceMode}
             onTogglePromoTask={(task) => {
               setPromoTasks((prev) => togglePromoTask(prev, task));
             }}

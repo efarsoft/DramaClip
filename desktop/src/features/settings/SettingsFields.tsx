@@ -118,8 +118,11 @@ function FieldControl({
           value={value === '' ? null : Number(value)}
           min={field.min}
           max={field.max}
+          step={field.step}
+          placeholder={field.placeholder}
           onChange={(next) => {
             if (next !== null) onPatch(key, String(next));
+            else if (field.allowEmpty) onPatch(key, '');
           }}
         />
       );

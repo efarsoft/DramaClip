@@ -8,12 +8,27 @@ import { PageSection } from '../../components/layout/PageKit';
 import type { ModeRecommendation, NarrationMode, PromoTask } from '@dramaclip/protocol';
 import { modeLabel, useModeCards } from '../../components/modeMeta';
 import { layout, tokens } from '../../styles/theme';
-import type { PlanBatch } from './usePlanBatch';
+import type { PlanBatch, PlanEvidenceMode } from './usePlanBatch';
 import { ModeManageModal } from './ModeManageModal';
 import { StageProgress } from './StageProgress';
 
 /** 与服务端 `_MAX_VARIANTS` 同口径；默认 3 = config 的 narration.variants_per_mode。 */
 const K_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+/** 规划面板「本次证据口径」：'' 跟随全局设置；与服务端 evidence_mode 三档同值。 */
+const EVIDENCE_OPTIONS: readonly { value: PlanEvidenceMode; label: string }[] = [
+  { value: '', label: '证据：跟随设置' },
+  { value: 'strict', label: '证据：严格逐句' },
+  { value: 'loose', label: '证据：宽松匹配' },
+  { value: 'warn', label: '证据：仅警告放行' },
+];
+
+/** 底栏辅助文字（形态/计数/条数）统一的弱化字号。 */
+const META_STYLE = {
+  fontSize: tokens.text.meta.size,
+  lineHeight: tokens.text.meta.leading,
+  color: tokens.textTertiary,
+} as const;
 
 /** 三种交付物形态（不是运营指标）：投流切片 / 结尾钩子片 / 二创回顾。
  *  名字按「要交什么东西」取，用户一看就知道这条片子拿去干嘛；不设秒数档。 */
@@ -38,10 +53,15 @@ export function ModePicker({
   onSelectAll,
   onKChange,
   onTogglePromoTask,
+  evidenceMode,
+  onEvidenceModeChange,
 }: {
   batch: PlanBatch;
   modes: NarrationMode[];
   k: number;
+  /** 本次规划的证据校验覆盖（''=跟随全局设置）。 */
+  evidenceMode: PlanEvidenceMode;
+  onEvidenceModeChange: (mode: PlanEvidenceMode) => void;
   /** 已选形态，可多选：每种形态各出 k 条（2 种形态 = 每模式 2 条）。 */
   promoTasks: PromoTask[];
   /** LLM 配置状态：false=确认未配置才转警示；null=读取失败不误导（按已配置展示）。 */
@@ -94,6 +114,8 @@ export function ModePicker({
         onKChange={onKChange}
         onTogglePromoTask={onTogglePromoTask}
         onGenerate={onGenerate}
+        evidenceMode={evidenceMode}
+        onEvidenceModeChange={onEvidenceModeChange}
       />
       {batch.error !== '' && (
         <Alert
@@ -157,6 +179,8 @@ function PlanToolbar({
   onKChange,
   onTogglePromoTask,
   onGenerate,
+  evidenceMode,
+  onEvidenceModeChange,
 }: {
   batch: PlanBatch;
   modes: NarrationMode[];
@@ -167,51 +191,30 @@ function PlanToolbar({
   onKChange: (k: number) => void;
   onTogglePromoTask: (task: PromoTask) => void;
   onGenerate: (modes: NarrationMode[], k: number, promoTasks: PromoTask[]) => void;
+  evidenceMode: PlanEvidenceMode;
+  onEvidenceModeChange: (mode: PlanEvidenceMode) => void;
 }) {
   const cards = useModeCards();
   const selectable = cards.filter((card) => !card.hidden);
-  const metaStyle = {
-    fontSize: tokens.text.meta.size,
-    lineHeight: tokens.text.meta.leading,
-    color: tokens.textTertiary,
-  } as const;
   // 纯剪辑/字幕流没有旁白，形态对它不生效（只出 k 条）：总数与服务端 task_axis_of 同口径
   const total = modes.reduce((sum, mode) => {
     const item = cards.find((entry) => entry.mode === mode);
     const scoped = item !== undefined && item.task_scoped && item.needs.includes('copy');
     return sum + (scoped ? promoTasks.length : 1) * k;
   }, 0);
+  // 证据接地只在含 AI 文案的模式生效；纯原片/字幕流没有 spine.evidence，不摆无效控件。
+  const evidenceScoped = modes.some((mode) =>
+    cards.find((card) => card.mode === mode)?.needs.includes('copy'),
+  );
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', marginTop: tokens.spaceLg, gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-        {/* 形态收进底栏：和「出几条」同属生成前的规格，不再和模式网格争视觉权重。
-            三种形态做成可见芯片（不是下拉）：多选看着就成立，点一下即知选了哪几个。 */}
-        <span title="只锁形态/素材范围/结尾，不锁时长" style={metaStyle}>
-          形态
-        </span>
-        {PROMO_TASK_OPTIONS.map((item) => {
-          const active = promoTasks.includes(item.value);
-          return (
-            <Tag.CheckableTag
-              key={item.value}
-              checked={active}
-              onChange={() => {
-                if (!batch.planning) onTogglePromoTask(item.value);
-              }}
-              style={{
-                marginInlineEnd: 0,
-                opacity: batch.planning ? 0.5 : 1,
-                border: `1px solid ${active ? tokens.colorPrimary : tokens.border}`,
-                background: active ? tokens.accentSoft : 'transparent',
-                color: active ? tokens.colorPrimary : tokens.textSecondary,
-                fontWeight: active ? 600 : 400,
-              }}
-            >
-              {/* 口径解释挂在 chip 上（悬停可读），底栏不铺第三行说明 */}
-              <span title={item.hint}>{active ? `✓ ${item.label}` : item.label}</span>
-            </Tag.CheckableTag>          );
-        })}
-        <span style={{ ...metaStyle, marginLeft: tokens.spaceMd }}>
+        <PromoTaskField
+          promoTasks={promoTasks}
+          planning={batch.planning}
+          onToggle={onTogglePromoTask}
+        />
+        <span style={{ ...META_STYLE, marginLeft: tokens.spaceMd }}>
           已选 {String(modes.length)} / {String(selectable.length)} 个模式
         </span>
         {modes.length === 0 && (
@@ -230,7 +233,7 @@ function PlanToolbar({
         >
           全选
         </Button>
-        <span style={{ ...metaStyle, marginLeft: tokens.spaceSm }} title="每个已选形态各出这么多条">
+        <span style={{ ...META_STYLE, marginLeft: tokens.spaceSm }} title="每个已选形态各出这么多条">
           每个形态
         </span>
         <Select
@@ -243,7 +246,14 @@ function PlanToolbar({
           }}
           options={K_OPTIONS.map((n) => ({ value: n, label: `${String(n)} 条` }))}
         />
-        <span style={metaStyle}>共 {String(total)} 条</span>
+        <span style={META_STYLE}>共 {String(total)} 条</span>
+        {evidenceScoped && (
+          <EvidenceModeSelect
+            planning={batch.planning}
+            value={evidenceMode}
+            onChange={onEvidenceModeChange}
+          />
+        )}
         <Button
           style={{ marginLeft: 'auto' }}
           disabled={modes.length === 0 || generateBlocked}
@@ -266,6 +276,72 @@ function PlanToolbar({
       </div>
       {batch.planning && <StageProgress percent={batch.percent} stageText={batch.stageText} />}
     </>
+  );
+}
+
+/** 交付形态多选芯片：和「出几条」同属生成前规格；口径解释挂 chip 的 title，底栏不铺说明行。 */
+function PromoTaskField({
+  promoTasks,
+  planning,
+  onToggle,
+}: {
+  promoTasks: PromoTask[];
+  planning: boolean;
+  onToggle: (task: PromoTask) => void;
+}) {
+  return (
+    <>
+      <span title="只锁形态/素材范围/结尾，不锁时长" style={META_STYLE}>
+        形态
+      </span>
+      {PROMO_TASK_OPTIONS.map((item) => {
+        const active = promoTasks.includes(item.value);
+        return (
+          <Tag.CheckableTag
+            key={item.value}
+            checked={active}
+            onChange={() => {
+              if (!planning) onToggle(item.value);
+            }}
+            style={{
+              marginInlineEnd: 0,
+              opacity: planning ? 0.5 : 1,
+              border: `1px solid ${active ? tokens.colorPrimary : tokens.border}`,
+              background: active ? tokens.accentSoft : 'transparent',
+              color: active ? tokens.colorPrimary : tokens.textSecondary,
+              fontWeight: active ? 600 : 400,
+            }}
+          >
+            <span title={item.hint}>{active ? `✓ ${item.label}` : item.label}</span>
+          </Tag.CheckableTag>
+        );
+      })}
+    </>
+  );
+}
+
+/** 本次规划的证据接地档位覆盖；只在含 AI 文案的模式下由父级挂载。 */
+function EvidenceModeSelect({
+  planning,
+  value,
+  onChange,
+}: {
+  planning: boolean;
+  value: PlanEvidenceMode;
+  onChange: (mode: PlanEvidenceMode) => void;
+}) {
+  return (
+    <Select
+      size="small"
+      style={{ width: 140 }}
+      disabled={planning}
+      value={value}
+      title="仅作用于本次规划：严格=逐句核对转写；宽松=容忍 ASR 同音/虚词差异；仅警告=不阻断出片，接不上的引文在方案卡标「证据待核」。「跟随设置」用全局默认。"
+      onChange={(next: PlanEvidenceMode) => {
+        onChange(next);
+      }}
+      options={EVIDENCE_OPTIONS.map((item) => ({ ...item }))}
+    />
   );
 }
 

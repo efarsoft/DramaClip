@@ -41,6 +41,10 @@ export interface FieldSpec {
   readonly placeholder?: string;
   readonly min?: number;
   readonly max?: number;
+  /** number 步长（阈值类小数用 0.01）；缺省走 InputNumber 默认。 */
+  readonly step?: number;
+  /** number 允许清空并写回空串（空=跟随档位默认）；缺省清空不写回，避免把有下界的 K 清空。 */
+  readonly allowEmpty?: boolean;
   /** select 选项；voice 等联动字段按当前草稿值返回。 */
   readonly options?: (values: SettingsMap) => readonly Option[];
   /** 取数故障行：原因常驻可见文本 + 就地重试，不静默吞成空目录（规格 H3 §3.2.2）。 */
@@ -191,6 +195,41 @@ function productionSection(dynamic: DynamicOptions): SectionSpec {
           { label: '关（默认，经典桥段优先）', value: '' },
           { label: '开（偏移避开热门桥段）', value: '1' },
         ],
+      },
+      {
+        key: 'narration.evidence_mode',
+        label: '选题证据校验',
+        type: 'select',
+        help: '选题要求模型摘录的台词能逐句对回转写，防止编造。严格（默认）对不上就重掷、多次失败后判错；宽松降低字面相似度门槛，更容忍 ASR 同音错字与虚词差异；仅警告不阻断出片，接不上的句子移出证据并在方案卡标「证据待核」。人物表、关系、道具等结构校验不随本项放宽。',
+        options: () => [
+          { label: '严格（默认，逐句接地，防编造）', value: 'strict' },
+          { label: '宽松（容忍 ASR 错字与虚词差异）', value: 'loose' },
+          { label: '仅警告（不阻断，卡片提示证据待核）', value: 'warn' },
+        ],
+      },
+      {
+        key: 'narration.evidence_match_threshold',
+        label: '证据相似度阈值',
+        type: 'number',
+        step: 0.01,
+        min: 0.5,
+        max: 0.95,
+        allowEmpty: true,
+        advanced: true,
+        placeholder: '留空跟随档位（严格 0.88 / 宽松 0.72）',
+        help: '引文与转写句的字面相似度放行线（0.50~0.95）。越高越严格；留空时严格档用 0.88、宽松档用 0.72。仅影响字面匹配，不做语义裁判。',
+      },
+      {
+        key: 'narration.evidence_min_quotes',
+        label: '每条最少证据句数',
+        type: 'number',
+        step: 1,
+        min: 1,
+        max: 4,
+        allowEmpty: true,
+        advanced: true,
+        placeholder: '留空跟随档位（2 句）',
+        help: '每条角度至少要摘几句可接地的台词（1~4）；留空为 2 句。仅警告档下不足句数只产生提示，不会判失败。',
       },
       // 自动预合成配音（业主裁决 2026-12-10）：默认关——方案还没经你确认就跑配音
       // 不合适（预热的是本批全部方案，多半只挑一条，改稿还白烧）。开关只挡「自动
