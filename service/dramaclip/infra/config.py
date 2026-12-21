@@ -283,6 +283,27 @@ def _overlay_engine_secrets(conn: sqlite3.Connection, settings: Settings) -> Non
         )
 
 
+#: 旧版 `asr.model` 存的是 faster-whisper 档位名；退役后该键只认 audio.cpp 候选 id。
+#: 旧档位值启动时归回默认候选——否则 missing_assets 判「不在本地清单里」直接拦分析。
+_LEGACY_ASR_TIERS = frozenset({
+    "tiny", "tiny.en", "base", "base.en", "small", "small.en",
+    "medium", "medium.en", "large-v1", "large-v2", "large-v3",
+    "large-v3-turbo", "turbo",
+    "distil-large-v3", "distil-medium.en", "distil-small.en",
+})
+
+
+def _normalize_legacy_asr_model(conn: sqlite3.Connection, settings: Settings) -> None:
+    """旧 faster-whisper 档位值 → 默认 audio.cpp 候选（幂等，只认已知旧档位名）。"""
+    value = str(settings.get("asr.model", "") or "").strip()
+    if value not in _LEGACY_ASR_TIERS:
+        return
+    default = DEFAULTS["asr.model"]
+    settings_repo.set_value(conn, "asr.model", default)
+    settings["asr.model"] = default
+    _LOGGER.warning("asr.model 旧档位 %r 已退役，归回默认识别候选 %s", value, default)
+
+
 def load(conn: sqlite3.Connection) -> Settings:
     """缺省键全量落库，返回完整设置（默认值 + 用户覆盖 + 引擎密钥运行时覆盖）。"""
     stored = settings_repo.get_all(conn)
@@ -290,6 +311,7 @@ def load(conn: sqlite3.Connection) -> Settings:
         if key not in stored:
             settings_repo.set_value(conn, key, value)
             stored[key] = value
+    _normalize_legacy_asr_model(conn, stored)
     _overlay_engine_secrets(conn, stored)
     return stored
 

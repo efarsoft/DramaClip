@@ -164,3 +164,30 @@ def test_get_bool_falls_back_to_defaults_on_missing_key() -> None:
     assert config.get_bool({}, "export.dedup_jitter") is False
     assert config.get_bool({"subtitle.burn": "0"}, "subtitle.burn") is False
     assert config.get_bool({"subtitle.burn": "true"}, "subtitle.burn") is True
+
+
+def test_load_normalizes_legacy_faster_whisper_asr_tier(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """旧 faster-whisper 档位名（medium 等）启动时归回默认 audio.cpp 候选。
+
+    不归一的话 missing_assets 报「识别模型 medium 不在本地清单里」并直接拦分析。
+    """
+    _legacy_settings(memory_db, {"asr.model": "medium"})
+
+    settings = config.load(memory_db)
+
+    assert settings["asr.model"] == "audiocpp-moss-asr"
+    stored = memory_db.execute("SELECT value FROM settings WHERE key = 'asr.model'").fetchone()
+    assert stored is not None and str(stored[0]) == "audiocpp-moss-asr", "归一结果要落库"
+
+
+def test_load_keeps_unknown_asr_model_for_loud_failure(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """不认识的候选 id 原样保留：让构建/预检按「未知候选」报错，而不是静默换模型。"""
+    _legacy_settings(memory_db, {"asr.model": "audiocpp-unknown"})
+
+    settings = config.load(memory_db)
+
+    assert settings["asr.model"] == "audiocpp-unknown"
