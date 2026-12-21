@@ -67,6 +67,29 @@ describe('取材集区间', () => {
   });
 });
 
+describe('证据待核警告', () => {
+  it('透传服务端落库的字符串警告', () => {
+    const p = plan({
+      plan_data: {
+        mode: 'cross_narration',
+        evidence_warnings: ['1 句支撑台词未能在转写中核实，已从证据中移除：“弼马温”'],
+      } as unknown as NarrationPlan['plan_data'],
+    });
+    expect(planCardView(p).evidenceWarnings).toHaveLength(1);
+    expect(planCardView(p).evidenceWarnings[0]).toContain('未能在转写中核实');
+  });
+
+  it('旧库行缺字段或混入脏值时归为干净字符串数组', () => {
+    expect(planCardView(plan({})).evidenceWarnings).toEqual([]);
+    const dirty = plan({
+      plan_data: {
+        evidence_warnings: ['有效警告', 3, '', null, '   '],
+      } as unknown as NarrationPlan['plan_data'],
+    });
+    expect(planCardView(dirty).evidenceWarnings).toEqual(['有效警告']);
+  });
+});
+
 describe('叙事母题徽标', () => {
   it('十二卡 id 逐一映射人读名', () => {
     const names: Record<string, string> = {

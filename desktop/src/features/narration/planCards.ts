@@ -108,6 +108,8 @@ export interface PlanCardView {
   readonly gate: string;
   /** 服务端文案审查结论（copy_audit 落库快照）；空数组=通过或该行未跑审查。 */
   readonly copyFindings: readonly CopyFindingView[];
+  /** warn 证据档留下的未接地/不足句数说明；空数组=无警告或旧库行。 */
+  readonly evidenceWarnings: readonly string[];
 }
 
 export function planCardView(plan: NarrationPlan): PlanCardView {
@@ -132,7 +134,15 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
     pickable: plan.status === 'ready' && blockReason === '',
     gate: blockReason !== '' ? blockReason : (plan.status === 'ready' ? '' : '过不了转化门禁，不能出片'),
     copyFindings: copyFindingsOf(plan),
+    evidenceWarnings: evidenceWarningsOf(data),
   };
+}
+
+/** 选题证据警告（evidence_mode=warn）：随 plan_data 落库的字符串数组，脏值/旧行归空。 */
+function evidenceWarningsOf(data: ReturnType<typeof planDataRecord>): string[] {
+  const raw = data.evidence_warnings;
+  if (!isUnknownArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
 }
 
 /** 服务端 copy 层审查结论 → 卡面几行字。

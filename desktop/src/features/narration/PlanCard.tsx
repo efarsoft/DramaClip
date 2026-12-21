@@ -139,6 +139,7 @@ export function PlanCard({
           </span>
         )}
         <CopyCheckLine card={card} />
+        <EvidenceWarningLine warnings={card.evidenceWarnings} />
         <CardFooter card={card} plan={plan} materialsLabel={materialsLabel} />
       </div>
     </Card>
@@ -167,6 +168,25 @@ function CopyCheckLine({ card }: { card: PlanCardView }): ReactElement {
   return (
     <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.textSecondary)}>
       文案体检通过
+    </span>
+  );
+}
+
+/** 证据待核一行：仅 warn 证据档产生。问题引文已在服务端移出证据，这里只提示人工核对，
+ *  不阻断出片；完整原因挂 title。与文案体检分开，避免被当成文案缺陷计数。 */
+function EvidenceWarningLine({
+  warnings,
+}: {
+  warnings: readonly string[];
+}): ReactElement | null {
+  if (warnings.length === 0) return null;
+  const detail = warnings.map((item) => `· ${item}`).join('\n');
+  return (
+    <span
+      style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}
+      title={`证据待核（选题期未能逐句接地，已移出证据）：\n${detail}`}
+    >
+      证据待核 · {warnings.length} 条（悬停查看）
     </span>
   );
 }
