@@ -210,10 +210,3 @@ def set_project_voice(
     )
     conn.commit()
     return target
-
-
-def mark_sample(conn: sqlite3.Connection, profile_id: str, sample_path: str) -> None:
-    conn.execute(
-        "UPDATE voice_profiles SET sample_path = ? WHERE id = ?", (sample_path, profile_id)
-    )
-    conn.commit()

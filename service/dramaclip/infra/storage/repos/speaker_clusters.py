@@ -68,8 +68,3 @@ def list_by_project(conn: sqlite3.Connection, project_id: str) -> list[dict[str,
         }
         for row in rows
     ]
-
-
-def delete_by_project(conn: sqlite3.Connection, project_id: str) -> None:
-    conn.execute("DELETE FROM speaker_clusters WHERE project_id = ?", (project_id,))
-    conn.commit()

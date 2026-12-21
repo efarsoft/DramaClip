@@ -271,27 +271,6 @@ def _run_chain(
     raise RuntimeError(f"全部来源失败：{last_error}")
 
 
-def resolve_revision(kind: str, repo: str, endpoints: Endpoints) -> str | None:
-    """解析仓库默认分支当前提交号（40 位十六进制）；解析不到返回 None。
-
-    只有 HF 系 API 有这个形状（``GET /api/models/{repo}`` 顶层 ``sha``），而需要提交号
-    落盘的 whisper 系模型恰好只挂 HF 系源；ModelScope 直接 None。失败不抛——退化路径
-    （``snapshots/main`` + 体检报「无从对账」）是设计内行为，由调用方如实告知用户。
-    """
-    if kind == "modelscope":
-        return None
-    host = endpoints["hf_mirror"] if kind == "hf_mirror" else endpoints["huggingface"]
-    try:
-        data = fetch.fetch_json(f"{host.rstrip('/')}/api/models/{repo}")
-    except Exception:  # noqa: BLE001 - 解析不到就退化，不让布局问题挡下载
-        return None
-    sha = data.get("sha") if isinstance(data, dict) else None
-    sha = str(sha).strip().lower() if sha is not None else ""
-    if len(sha) == 40 and all(c in _HEX for c in sha):
-        return sha
-    return None
-
-
 def _apply_download_allowlist(
     spec: ModelSpec, files: list[FileEntry], *, wanted_files: tuple[str, ...] | None = None
 ) -> list[FileEntry]:

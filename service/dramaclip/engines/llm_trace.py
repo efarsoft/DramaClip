@@ -60,11 +60,6 @@ def trace_context(**fields: Any) -> Iterator[None]:
         _HEADER.reset(header_token)
 
 
-def current_trace_id() -> str:
-    """当前业务动作的 trace_id；不在 `trace_context` 内返回空串。"""
-    return str((_HEADER.get() or {}).get("trace_id") or "")
-
-
 def _filename_part(value: Any, default: str) -> str:
     text = str(value or "").strip()
     text = re.sub(r"[^\w.-]+", "_", text, flags=re.UNICODE).strip("._-")

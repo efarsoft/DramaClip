@@ -50,8 +50,3 @@ def get(conn: sqlite3.Connection, project_id: str) -> dict[str, Any] | None:
         "model": row[2],
         "created_at": row[3],
     }
-
-
-def delete(conn: sqlite3.Connection, project_id: str) -> None:
-    conn.execute("DELETE FROM story_bibles WHERE project_id = ?", (project_id,))
-    conn.commit()

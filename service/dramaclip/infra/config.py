@@ -251,10 +251,6 @@ SPEAKER_MAPPING_KEY = "speaker.mapping"
 PROMPT_SETTING_PREFIXES: tuple[str, ...] = ("prompt.", "brief.")
 
 
-def user_setting_keys() -> frozenset[str]:
-    return frozenset(DEFAULTS)
-
-
 def is_prompt_setting_key(key: str) -> bool:
     return key.startswith(PROMPT_SETTING_PREFIXES)
 

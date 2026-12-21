@@ -213,30 +213,6 @@ def _trustworthy(row: dict[str, Any]) -> bool:
     return purity >= MIN_PURITY and segments >= MIN_SEGMENTS
 
 
-def who_is_who(
-    rows: list[dict[str, Any]], persons: list[int]
-) -> dict[int, dict[str, Any]]:
-    """每个人物（序号）的证据汇总：本集标签、集号、台词、说话时长。"""
-    summary: dict[int, dict[str, Any]] = {}
-    for row, person in zip(rows, persons, strict=True):
-        entry = summary.setdefault(
-            person,
-            {
-                "episodes": [],
-                "labels": [],
-                "texts": [],
-                "seconds": 0.0,
-            },
-        )
-        number = int(row["episode_number"])
-        if number not in entry["episodes"]:
-            entry["episodes"].append(number)
-        entry["labels"].append(speaker_key(number, str(row["label"])))
-        entry["texts"].extend(str(text) for text in row.get("texts", ()))
-        entry["seconds"] += float(row.get("seconds", 0.0))
-    return summary
-
-
 def name_of(texts: list[str], others: list[str]) -> str:
     """一个人物的真名；证据不够就返回空串（调用方给统一编号，不硬猜）。
 
@@ -270,22 +246,6 @@ def name_of(texts: list[str], others: list[str]) -> str:
     if len(scored) > 1 and scored[0][0] == scored[1][0]:
         return ""
     return scored[0][2]
-
-
-def person_names(rows: list[dict[str, Any]], persons: list[int]) -> dict[int, str]:
-    """人物序号 → 名字；没有硬证据的返回空串。"""
-    summary = who_is_who(rows, persons)
-    out: dict[int, str] = {}
-    for person, entry in summary.items():
-        # 「别人叫我」的证据 = 其余所有人物的台词
-        others = [
-            text
-            for other, other_entry in summary.items()
-            if other != person
-            for text in other_entry["texts"]
-        ]
-        out[person] = name_of(entry["texts"], others)
-    return out
 
 
 def mapping_of(rows: list[dict[str, Any]]) -> dict[str, str]:

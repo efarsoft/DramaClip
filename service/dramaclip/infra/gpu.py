@@ -41,15 +41,6 @@ def _run(path: str, args: list[str], timeout: float) -> str:
     return result.stdout
 
 
-def parse_query_output(output: str) -> tuple[str, str]:
-    """解析 --query-gpu=name,driver_version 输出首行 → (显卡名, 驱动版本)。"""
-    lines = [line for line in output.strip().splitlines() if line.strip()]
-    if not lines:
-        return "", ""
-    parts = [part.strip() for part in lines[0].split(",")]
-    return (parts[0] if len(parts) > 0 else "", parts[1] if len(parts) > 1 else "")
-
-
 def parse_max_cuda(output: str) -> str:
     """从 nvidia-smi 裸输出解析驱动支持的最高 CUDA 版本（兼容 UMD 改名）。"""
     match = _CUDA_RE.search(output)
