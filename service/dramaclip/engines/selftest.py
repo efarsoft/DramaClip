@@ -111,13 +111,12 @@ def run_tts(
         data_dir=data_dir,
         model=spec.model_id if spec.engine == "audiocpp" else "",
     )
-    if voice == "" and engine.capabilities().supports_cloning:
-        # 克隆引擎没有「默认嗓音」可回退：业主未选参考时用随包样例顶上，
-        # 让「引擎能不能出声」与「业主配没配过音色」两件事分开。
-        voice = str(sample_ref_voice())
     out = work_dir / f"selftest-{spec.engine}.wav"
     started = time.monotonic()
     try:
+        # 探针音色归一也在捕获范围内：所选家族权重缺失等会在解析时抛错，
+        # 那是一条自检失败结果，而不是 RPC 内部错误。
+        voice = _probe_voice(engine, voice)
         engine.synthesize(SELFTEST_TEXT, voice, out)
     except Exception as exc:  # noqa: BLE001 - 同上：失败原文就是自检结论
         return _fail(f"合成失败：{type(exc).__name__}: {exc}")
@@ -139,6 +138,22 @@ def run_tts(
         "elapsed_s": round(elapsed, 2),
         "compute": report.to_dict() if report is not None else None,
     }
+
+
+def _probe_voice(engine: Any, voice: str) -> str:
+    """自检探针音色：让「引擎能不能出声」与「业主当前音色配置」解耦。
+
+    多家族引擎（audio.cpp 同时有 Kokoro 预置系与 IndexTTS 等克隆系）由引擎自己的
+    ``selftest_voice`` 按当前选中家族归一；其余克隆引擎维持旧兜底——没传参考音色时
+    用随包样例顶上。业主明确选择且可用的参考文件不被替换。
+    """
+    fallback = sample_ref_voice()
+    resolver = getattr(engine, "selftest_voice", None)
+    if callable(resolver):
+        return str(resolver(voice, fallback))
+    if voice == "" and engine.capabilities().supports_cloning:
+        return str(fallback)
+    return voice
 
 
 def run_asr_cloud(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:

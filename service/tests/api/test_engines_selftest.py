@@ -381,3 +381,29 @@ def test_fixed_engine_gets_empty_voice(monkeypatch: pytest.MonkeyPatch, tmp_path
     engine = _FakeFixedEngine()
     _run_tts_with(monkeypatch, tmp_path, engine, voice="")
     assert engine.voice_used == ""
+
+
+class _FakeRoutedEngine(_FakeCloneEngine):
+    """带家族自检探针钩子的引擎（模拟 audio.cpp 多家族归一）。"""
+
+    def __init__(self) -> None:
+        self.received: tuple[str, str] | None = None
+        self.voice_used = ""
+
+    def selftest_voice(self, voice: str, fallback_ref: Path) -> str:
+        self.received = (voice, str(fallback_ref))
+        return "probed-ref.wav"
+
+
+def test_engine_specific_probe_voice_normalizes_before_synthesis(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """引擎实现了 selftest_voice 时，run_tts 先把原始音色设置交给它归一。"""
+    engine = _FakeRoutedEngine()
+    result = _run_tts_with(monkeypatch, tmp_path, engine, voice="zf_001")
+
+    assert result["ok"] is True
+    assert engine.received is not None and engine.received[0] == "zf_001"
+    assert Path(engine.received[1]) == selftest_mod.sample_ref_voice()
+    assert engine.voice_used == "probed-ref.wav"
+

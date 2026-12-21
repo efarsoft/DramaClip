@@ -287,6 +287,72 @@ def test_engine_kokoro_voice_payload_and_factory_wiring(tmp_path: Path, fake_ser
         clone_only.synthesize("你好。", "zf_001", out)
 
 
+def _spec_for_family(family: str):
+    from dramaclip.infra.model_manager import registry
+
+    for spec in registry.builtin_specs():
+        if spec.engine == "audiocpp" and Path(spec.placement).name == family:
+            return spec
+    raise AssertionError(f"missing audiocpp spec for family {family}")
+
+
+def test_selftest_voice_clone_family_replaces_preset_name_with_sample(
+    tmp_path: Path,
+) -> None:
+    """选中 IndexTTS 等克隆家族时，设置里残留的 Kokoro 预置名不能把自检打红。"""
+    data_dir = tmp_path / "data"
+    models_dir = data_dir / "models"
+    spec = _spec_for_family("index_tts2")
+    _write_model(models_dir, "index_tts2")
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"),
+        data_dir=data_dir,
+        model=spec.model_id,
+    )
+    fallback = tmp_path / "bundled_ref.wav"
+
+    assert engine.selftest_voice("zf_001", fallback) == str(fallback)
+    assert engine.selftest_voice("", fallback) == str(fallback)
+    # 已丢失的参考路径同样回退探针（自检验证引擎能力，不验证音色文件在不在）。
+    assert engine.selftest_voice(str(tmp_path / "gone.wav"), fallback) == str(fallback)
+
+    ref = tmp_path / "mine.wav"
+    ref.write_bytes(b"RIFF")
+    assert engine.selftest_voice(str(ref), fallback) == str(ref)
+
+
+def test_selftest_voice_kokoro_drops_reference_path(tmp_path: Path) -> None:
+    """Kokoro 预置家族不吃参考音频：误传文件路径时清空，交回内置默认嗓音。"""
+    data_dir = tmp_path / "data"
+    models_dir = data_dir / "models"
+    spec = _spec_for_family("kokoro_tts")
+    _write_model(models_dir, "kokoro_tts")
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"),
+        data_dir=data_dir,
+        model=spec.model_id,
+    )
+    ref = tmp_path / "mine.wav"
+    ref.write_bytes(b"RIFF")
+
+    assert engine.selftest_voice("zf_001", tmp_path / "fb.wav") == "zf_001"
+    assert engine.selftest_voice(str(ref), tmp_path / "fb.wav") == ""
+
+
+def test_selftest_voice_auto_routes_without_fixed_candidate(tmp_path: Path) -> None:
+    """未固定候选时按音色自动路由：预置名在仅有克隆家族时回退随包参考音。"""
+    data_dir = tmp_path / "data"
+    models_dir = data_dir / "models"
+    _write_model(models_dir, "index_tts2")
+    engine = AudiocppEngine(factory.model_dir(models_dir, "audiocpp"), data_dir=data_dir)
+    fallback = tmp_path / "bundled_ref.wav"
+
+    assert engine.selftest_voice("zf_001", fallback) == str(fallback)
+    ref = tmp_path / "mine.wav"
+    ref.write_bytes(b"RIFF")
+    assert engine.selftest_voice(str(ref), fallback) == str(ref)
+
+
 def test_engine_routes_clone_to_cosyvoice3_when_only_family(
     tmp_path: Path, fake_server: Any
 ) -> None:

@@ -133,6 +133,30 @@ class AudiocppEngine:
             "不能当参考音频"
         )
 
+    def selftest_voice(self, voice: str, fallback_ref: Path) -> str:
+        """能力自检专用：把与当前家族不兼容的音色设置换成可合成的探针。
+
+        自检回答的是「引擎能不能出声」，不是「业主当前音色配置对不对」。克隆家族
+        （IndexTTS 等）零样本合成必须喂参考音频，设置里残留的预置音色名（或空值、
+        已丢失的参考路径）硬传只会得到「不支持预置音色」这类配置报错，让新机器点
+        自检永远红——此时用随包参考音顶上。业主明确选了存在的参考文件则保留，顺带
+        验证其参考链路。Kokoro 预置家族反之：误传参考路径时清空，交回内置默认嗓音。
+
+        正式合成/试听不走这里：真实配音用错音色仍要明确报错，不静默换嗓。
+        """
+        is_ref_file = bool(voice) and Path(voice).is_file()
+        selected = self._selected_family()
+        if selected == "kokoro_tts":
+            return "" if is_ref_file else voice
+        if selected is not None:
+            return voice if is_ref_file else str(fallback_ref)
+        # 未固定候选（按音色类型自动路由）：参考文件原样；预置名仅在装了 Kokoro 时成立。
+        if is_ref_file:
+            return voice
+        if voice and "kokoro_tts" in self._models:
+            return voice
+        return str(fallback_ref)
+
     def _build_payload(
         self, family: str, text: str, voice: str, *, emo: str, duration_factor: float | None
     ) -> dict[str, Any]:
