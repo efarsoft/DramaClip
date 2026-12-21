@@ -54,8 +54,10 @@ def test_variant_for_nvidia_follows_arch_and_driver_cuda_line() -> None:
     assert audio_assets.variant_for(nv, "13.0", "8.9") == "cuda133"
     assert audio_assets.variant_for(nv, "13.3", "12.0") == "cuda133"
     assert audio_assets.variant_for(nv, "12.8", "8.6") == "cuda124"
-    assert audio_assets.variant_for(nv, "12.0", "5.2") == "cuda124"
-    assert audio_assets.variant_for(nv, "13.0", "5.2") == "cuda124"
+    # audio.cpp 的 CUDA 12.4 构建只含 sm_61 起的内核：Maxwell 5.x 与 Pascal 6.0 没有内核镜像
+    assert audio_assets.variant_for(nv, "12.0", "5.2") == "vulkan"
+    assert audio_assets.variant_for(nv, "13.0", "5.2") == "vulkan"
+    assert audio_assets.variant_for(nv, "12.0", "6.1") == "cuda124"
     assert audio_assets.variant_for(nv, "12.8", "12.0") == "vulkan"
     assert audio_assets.variant_for(nv, "12.8", "10.0") == "vulkan"
     assert audio_assets.variant_for(nv, "13.5", "10.0") == "cuda133"

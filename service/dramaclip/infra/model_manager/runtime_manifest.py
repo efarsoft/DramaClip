@@ -36,7 +36,7 @@ _REQUIRES: dict[tuple[str, str], dict[str, Any]] = {
     (COMPONENT_AUDIO, "cuda124"): {
         "vendor": "nvidia",
         "min_driver_cuda": "12.0",
-        "min_compute_cap": "5.0",
+        "min_compute_cap": "6.1",
     },
     (COMPONENT_AUDIO, "cuda133"): {
         "vendor": "nvidia",

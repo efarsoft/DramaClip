@@ -90,7 +90,9 @@ _CUDA12_MIN = 12.0
 _CUDA13_MIN = 13.0
 _TURING_CC = 7.5
 _BLACKWELL_CC = 10.0
-_MAXWELL_CC = 5.0
+#: audio.cpp 的 CUDA 12.4 构建只含 sm_61 起的内核（实测 DLL 无 sm_50/52），Maxwell 5.x 与
+#: Pascal 6.0（P100）跑不了——低于 6.1 一律走 Vulkan；llama.cpp 不同（其构建含 sm_50）。
+_PASCAL_CC = 6.1
 _VENDOR_LABELS = {"nvidia": "NVIDIA", "amd": "AMD", "intel": "Intel", "other": "其他"}
 
 
@@ -218,7 +220,7 @@ def variant_for(
             if _at_least(max_cuda_version, _CUDA13_MIN):
                 return "cuda133"
             return "cuda124" if _at_least(max_cuda_version, _CUDA12_MIN) else "vulkan"
-        if cap >= _MAXWELL_CC:
+        if cap >= _PASCAL_CC:
             return "cuda124" if _at_least(max_cuda_version, _CUDA12_MIN) else "vulkan"
         if cap > 0:
             return "vulkan"
@@ -238,7 +240,7 @@ def variant_reason(
             "装 CUDA 13.3 档"
         )
     if variant == "cuda124":
-        return f"N 卡驱动 CUDA {max_cuda_version or '?'}：装 CUDA 12.4 档（算力 5.0 起的通用档）"
+        return f"N 卡驱动 CUDA {max_cuda_version or '?'}：装 CUDA 12.4 档（算力 6.1 起的通用档）"
     if variant == "vulkan":
         if vendor == "nvidia":
             if _cc(compute_cap) >= _BLACKWELL_CC:
