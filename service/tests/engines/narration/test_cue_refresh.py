@@ -190,3 +190,15 @@ def test_cached_audio_without_cues_is_refreshed_and_the_cache_remembers(
     _sidecar(audio).unlink()
     assert _run(engine, audio, tmp_path) is False
     assert engine.calls == 1 and _read(audio) == _CUES
+
+
+def test_store_in_cache_writes_atomically_no_partial_visible(tmp_path: Path) -> None:
+    """缓存条目写全了才出现在最终名下：读侧不会命中半截音频。"""
+    cache = tmp_path / "cache"
+    source = tmp_path / "produced.mp3"
+    source.write_bytes(b"audio-bytes")
+    synthesis._store_in_cache(source, cache, _TEXT, "edge", _VOICE, "")
+    key = synthesis._cache_key(_TEXT, "edge", _VOICE, "")
+    target = cache / f"{key}.mp3"
+    assert target.read_bytes() == b"audio-bytes"
+    assert list(cache.glob("*.tmp")) == [], "原子写不留临时文件"

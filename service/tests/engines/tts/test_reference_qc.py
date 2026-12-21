@@ -168,3 +168,18 @@ def test_cache_invalidates_when_file_changes(tmp_path: Path) -> None:
     q = reference_qc.inspect_reference(path)
     assert q.metrics["duration_s"] == pytest.approx(1.0, abs=0.01)
 
+
+
+def test_cache_is_bounded_and_thread_safe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """每换一版参考音就多一条键：无上限就是泄漏入口，超帽淘汰最旧。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(reference_qc, "_CACHE_MAX", 4)
+    result = reference_qc.RefQuality(grade="good", metrics={})
+
+    def fill(index: int) -> None:
+        reference_qc._remember((f"p{index}", 1, 1), result)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(fill, range(32)))
+    assert len(reference_qc._CACHE) <= 4

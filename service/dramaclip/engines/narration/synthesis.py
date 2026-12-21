@@ -27,7 +27,7 @@ from dramaclip.engines.tts.cache_identity import (
     service_identity,
 )
 from dramaclip.engines.tts.factory import create as create_tts
-from dramaclip.infra import run_ledger
+from dramaclip.infra import atomic_file, run_ledger
 from dramaclip.infra.compute import ComputeReport
 from dramaclip.infra.ffmpeg import runner as ffmpeg_runner
 
@@ -219,7 +219,7 @@ def _refresh_cues(
             _adopt_cues(cues, produced, final_path)
             key = _cache_key(text, engine_name, voice, speed, identity, emo, profile)
             if _usable(cache_dir / f"{key}{final_path.suffix}"):
-                shutil.copyfile(_cues_sidecar(final_path), cache_dir / f"{key}.cues.json")
+                atomic_file.atomic_copy(_cues_sidecar(final_path), cache_dir / f"{key}.cues.json")
         except OSError as exc:
             logger.debug("补词界落盘失败（忽略）: %s", exc)
     finally:
@@ -247,10 +247,10 @@ def _store_in_cache(
     try:
         cache_dir.mkdir(parents=True, exist_ok=True)
         key = _cache_key(text, engine_name, voice, speed, identity, emo, profile)
-        shutil.copyfile(source, cache_dir / f"{key}{source.suffix}")
+        atomic_file.atomic_copy(source, cache_dir / f"{key}{source.suffix}")
         cues = _cues_sidecar(source)
         if cues.is_file():
-            shutil.copyfile(cues, cache_dir / f"{key}.cues.json")
+            atomic_file.atomic_copy(cues, cache_dir / f"{key}.cues.json")
     except OSError as exc:
         logger.debug("TTS 缓存写入失败（忽略）: %s", exc)
 
@@ -389,7 +389,7 @@ def _synthesize_into(
                 f"{_cache_key(text, engine_name, voice, speed, identity, emo, profile)}.cues.json"
             )
             if cache_cues.is_file():
-                shutil.copyfile(cache_cues, _cues_sidecar(final_path))
+                atomic_file.atomic_copy(cache_cues, _cues_sidecar(final_path))
         finally:
             tmp.unlink(missing_ok=True)
         return _needs_cues(engine_name, final_path) and _refresh_cues(

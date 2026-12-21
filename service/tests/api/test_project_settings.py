@@ -130,3 +130,22 @@ def test_missing_project_is_domain_error(memory_db: sqlite3.Connection, tmp_path
     ))
     assert response.error is not None
     assert response.error.code == -32101
+
+
+def test_concurrent_updates_to_different_keys_do_not_lose_each_other(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """两个线程各写不同键（分析收尾写 speaker.mapping、界面存热词）不能互相覆盖。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from dramaclip.infra.storage.repos import projects as projects_repo
+
+    project = projects_repo.create(memory_db, "并发剧", str(tmp_path))
+
+    def write(index: int) -> None:
+        projects_repo.update_settings(memory_db, str(project["id"]), {f"k{index}": index})
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(write, range(40)))
+    merged = projects_repo.get_settings(memory_db, str(project["id"]))
+    assert merged == {f"k{i}": i for i in range(40)}

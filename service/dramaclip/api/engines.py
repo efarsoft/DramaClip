@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,9 @@ from dramaclip.transport.rpc import Router, RpcDomainError
 
 _ERR_SELFTEST_PARAM = -32020
 _ERR_SELFTEST_STATE = -32021
+#: 自检真拉起引擎/子进程（ASR 加载三十秒、TTS 克隆句上百秒）：同一时刻只许跑一个，
+#: 避免并发点击同时拉多份权重把显存内存挤爆。同步锁，后来的排队等前一个结束。
+_SELFTEST_LOCK = threading.Lock()
 
 
 def register(router: Router, context: AppContext) -> None:
@@ -35,13 +39,14 @@ def run(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     models_dir = context.data_dir / "models"
     domain = str(params.get("domain") or "").strip()
     model_id = str(params.get("model_id") or "").strip()
-    if domain:
-        key, result = f"cloud:{domain}", _cloud(context, domain)
-    elif model_id:
-        key = model_id
-        result = _local(context, models_dir, model_id)
-    else:
-        raise RpcDomainError(_ERR_SELFTEST_PARAM, "model_id 与 domain 至少要给一个")
+    with _SELFTEST_LOCK:
+        if domain:
+            key, result = f"cloud:{domain}", _cloud(context, domain)
+        elif model_id:
+            key = model_id
+            result = _local(context, models_dir, model_id)
+        else:
+            raise RpcDomainError(_ERR_SELFTEST_PARAM, "model_id 与 domain 至少要给一个")
     return {**selftest_mod.save_result(models_dir, key, result), "key": key}
 
 

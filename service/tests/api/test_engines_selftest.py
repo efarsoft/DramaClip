@@ -407,3 +407,48 @@ def test_engine_specific_probe_voice_normalizes_before_synthesis(
     assert Path(engine.received[1]) == selftest_mod.sample_ref_voice()
     assert engine.voice_used == "probed-ref.wav"
 
+
+
+def test_selftest_runs_are_serialized(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """自检真拉引擎（几十秒到上百秒）：并发点击必须排队，不许同时拉多份权重。"""
+    import threading
+    import time
+
+    active = 0
+    peak = 0
+    guard = threading.Lock()
+
+    def slow_local(_context: object, _models_dir: Path, _model_id: str) -> dict:
+        nonlocal active, peak
+        with guard:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with guard:
+            active -= 1
+        return {"ok": True}
+
+    monkeypatch.setattr(engines_api, "_local", slow_local)
+    ctx = _context(None, tmp_path)  # type: ignore[arg-type]
+    threads = [
+        threading.Thread(target=engines_api.run, args=(ctx, {"model_id": "m"}))
+        for _ in range(3)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert peak == 1, f"自检并发度应为 1，实测峰值 {peak}"
+
+
+def test_watchdog_dump_lands_in_watchdog_log(tmp_path: Path) -> None:
+    """线程栈看门狗写 logs/watchdog.log（不再只进 stderr，Electron 那边不落盘）。"""
+    from dramaclip import service_app
+
+    path = tmp_path / "logs" / "watchdog.log"
+    service_app._dump_thread_stacks(path)
+    text = path.read_text(encoding="utf-8")
+    assert "Current thread" in text or "Thread" in text
+    assert "[watchdog]" in text

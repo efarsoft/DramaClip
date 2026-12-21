@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 from typing import Any
 from uuid import uuid4
 
@@ -12,6 +13,14 @@ from dramaclip.infra.clock import now_ms
 
 _COLUMNS = ("id", "name", "source_path", "status", "created_at", "updated_at", "cover_path",
             "settings")
+
+_SETTINGS_LOCKS: dict[str, threading.Lock] = {}
+_SETTINGS_LOCKS_GUARD = threading.Lock()
+
+
+def _settings_lock(project_id: str) -> threading.Lock:
+    with _SETTINGS_LOCKS_GUARD:
+        return _SETTINGS_LOCKS.setdefault(project_id, threading.Lock())
 
 
 def _parse_settings(raw: Any) -> dict[str, Any]:
@@ -153,22 +162,28 @@ def get_settings(conn: sqlite3.Connection, project_id: str) -> dict[str, Any]:
 def update_settings(
     conn: sqlite3.Connection, project_id: str, changes: dict[str, Any]
 ) -> dict[str, Any] | None:
-    """合并写入；值为 None 表示清除该键（恢复默认）。项目不存在返回 None。"""
-    row = conn.execute("SELECT settings FROM projects WHERE id = ?", (project_id,)).fetchone()
-    if row is None:
-        return None
-    merged = _parse_settings(row[0])
-    for key, value in changes.items():
-        if value is None:
-            merged.pop(str(key), None)
-        else:
-            merged[str(key)] = value
-    conn.execute(
-        "UPDATE projects SET settings = ?, updated_at = ? WHERE id = ?",
-        (json.dumps(merged, ensure_ascii=False), now_ms(), project_id),
-    )
-    conn.commit()
-    return merged
+    """合并写入；值为 None 表示清除该键（恢复默认）。项目不存在返回 None。
+
+    SELECT→合并→UPDATE 整段由进程级 per-project 锁覆盖：连接写归属从 UPDATE 起
+    算，读在临界区外；两线程各写不同键（分析收尾写 speaker.mapping、界面存热词）
+    不串行化就会后提交者覆盖前者。
+    """
+    with _settings_lock(project_id):
+        row = conn.execute("SELECT settings FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if row is None:
+            return None
+        merged = _parse_settings(row[0])
+        for key, value in changes.items():
+            if value is None:
+                merged.pop(str(key), None)
+            else:
+                merged[str(key)] = value
+        conn.execute(
+            "UPDATE projects SET settings = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(merged, ensure_ascii=False), now_ms(), project_id),
+        )
+        conn.commit()
+        return merged
 
 
 def set_status(conn: sqlite3.Connection, project_id: str, status: str) -> None:

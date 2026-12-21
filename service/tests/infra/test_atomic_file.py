@@ -48,3 +48,34 @@ def test_concurrent_atomic_writes_never_expose_partial_json(tmp_path: Path) -> N
     assert 0 <= data["index"] < 32
     assert data["text"] == "x" * 1000
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_atomic_write_bytes_and_copy_replace_and_clean_temps(tmp_path: Path) -> None:
+    target = tmp_path / "out.bin"
+    atomic_file.atomic_write_bytes(target, b"abc")
+    assert target.read_bytes() == b"abc"
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    source = tmp_path / "src.bin"
+    source.write_bytes(b"new-bytes")
+    atomic_file.atomic_copy(source, target)
+    assert target.read_bytes() == b"new-bytes"
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_atomic_copy_failure_keeps_old_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "src.bin"
+    source.write_bytes(b"new-bytes")
+    target = tmp_path / "out.bin"
+    target.write_bytes(b"old")
+
+    def fail_replace(_src: object, _dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(atomic_file.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="disk full"):
+        atomic_file.atomic_copy(source, target)
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.glob("*.tmp")) == []

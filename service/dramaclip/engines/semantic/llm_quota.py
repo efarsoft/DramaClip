@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -25,6 +26,8 @@ from dramaclip.infra.openai_http import auth_headers
 logger = logging.getLogger(__name__)
 
 _CACHE: dict[str, tuple[float, str]] = {}  # base_url → (monotonic, verdict)
+_CACHE_LOCK = threading.Lock()
+_CACHE_MAX = 64
 _CACHE_TTL_S = 60.0
 _PROBE_TIMEOUT_S = 3.0
 _MIN_BALANCE_USD = 0.5  # 低于此值判「不够」——一次文案调用的典型费用量级
@@ -38,12 +41,16 @@ SKIPPED = "skipped"  # 不支持/超时/异常 → fail-open
 def probe_quota(config: LlmConfig) -> str:
     """探测中转站余额（OK/EXHAUSTED/SKIPPED），60s 缓存，异常一律 fail-open。"""
     now = time.monotonic()
-    cached = _CACHE.get(config.base_url)
-    if cached is not None and now - cached[0] < _CACHE_TTL_S:
-        return cached[1]
+    with _CACHE_LOCK:
+        cached = _CACHE.get(config.base_url)
+        if cached is not None and now - cached[0] < _CACHE_TTL_S:
+            return cached[1]
 
     verdict = _probe_once(config)
-    _CACHE[config.base_url] = (now, verdict)
+    with _CACHE_LOCK:
+        if len(_CACHE) >= _CACHE_MAX and config.base_url not in _CACHE:
+            _CACHE.pop(next(iter(_CACHE)))
+        _CACHE[config.base_url] = (now, verdict)
     return verdict
 
 

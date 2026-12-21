@@ -170,21 +170,32 @@ def _bootstrap_voices(context: AppContext) -> None:
         )
 
 
-def _start_thread_watchdog() -> None:
-    """线程看门狗（T1 诊断）：每 60s 把全线程调用栈写入 stderr。
+def _dump_thread_stacks(path: Path) -> None:
+    """把全线程调用栈追加写进看门狗日志（独立函数便于测试直调）。"""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            faulthandler.dump_traceback(file=handle, all_threads=True)
+            handle.write("[watchdog] --- thread dump above ---\n")
+            handle.flush()
+    except OSError:
+        pass  # 日志写不进去不能把看门狗线程打死
 
-    服务僵死时栈转储直接在客户端日志里可读，不再需要外部调试器附加；线程是
-    daemon，进程退出即随主进程消失，不需要单独的停止信号。
+
+def _start_thread_watchdog(data_dir: Path) -> None:
+    """线程看门狗（T1 诊断）：每 60s 把全线程调用栈追加进 ``logs/watchdog.log``。
+
+    服务僵死时栈转储直接落数据目录日志文件，不再依赖 Electron 把 stderr 转进
+    主进程 console（那边不落盘）；线程是 daemon，进程退出即随主进程消失。
     """
+    path = data_dir / "logs" / "watchdog.log"
 
     def _dump() -> None:
-        import sys as _sys
         import time as _time
 
         while True:
             _time.sleep(60)
-            faulthandler.dump_traceback(file=_sys.stderr)
-            print("[watchdog] --- thread dump above ---", file=_sys.stderr, flush=True)
+            _dump_thread_stacks(path)
 
     threading.Thread(target=_dump, name="thread-watchdog", daemon=True).start()
 
@@ -433,7 +444,7 @@ class ServiceApp:
             max_workers=QUERY_WORKERS, thread_name_prefix="rpc-query"
         )
 
-        _start_thread_watchdog()
+        _start_thread_watchdog(data_dir)
         context = AppContext(
             conn=conn,
             settings=settings,

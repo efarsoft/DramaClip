@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -53,7 +54,17 @@ class RefQuality:
 #: 进程内缓存：键 (path, size, mtime_ns)。放模块级而非引擎实例级——indextts2
 #: 引擎实例每次 factory.create 都新建（试听/出片各一份），实例级缓存等于没有；
 #: 参考音频不会频繁变，size+mtime_ns 已能捕捉重录，无需过期策略。
+#: 锁 + 容量上限：每次重录换一个键，无上限就是泄漏入口（每参考音版本一条）。
 _CACHE: dict[tuple[str, int, int], RefQuality] = {}
+_CACHE_LOCK = threading.Lock()
+_CACHE_MAX = 256
+
+
+def _remember(key: tuple[str, int, int], result: RefQuality) -> None:
+    with _CACHE_LOCK:
+        if len(_CACHE) >= _CACHE_MAX and key not in _CACHE:
+            _CACHE.pop(next(iter(_CACHE)))
+        _CACHE[key] = result
 
 
 def inspect_reference(path: Path) -> RefQuality:
@@ -63,14 +74,15 @@ def inspect_reference(path: Path) -> RefQuality:
     except OSError:
         return _poor_unreadable(f"参考音频不存在或不可读：{path}")
     key = (str(path), stat.st_size, stat.st_mtime_ns)
-    cached = _CACHE.get(key)
+    with _CACHE_LOCK:
+        cached = _CACHE.get(key)
     if cached is not None:
         return cached
     try:
         result = _inspect(*_read_samples(path))
     except Exception as exc:  # noqa: BLE001 - 质检失败也是一条诚实结果（poor+原因）
         result = _poor_unreadable(f"参考音频读不出音频流（{type(exc).__name__}: {exc}）")
-    _CACHE[key] = result
+    _remember(key, result)
     return result
 
 
