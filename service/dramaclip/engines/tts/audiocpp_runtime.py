@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dramaclip.infra import compute, gpu, process_guard
+from dramaclip.infra import compute, gpu, gpu_fuse, process_guard
 from dramaclip.infra.model_manager import audio_assets
 from dramaclip.infra.openai_http import json_body
 
@@ -323,46 +323,26 @@ _NON_DEVICE_NEEDLES: tuple[str, ...] = (
     "no such file",
 )
 
-#: 数据目录 → 已被本进程证实不可用的 GPU 后端及原因。进程内熔断：重启应用后允许再试
-#: 一次（驱动/运行时可能已更新），但同一进程不反复撞同一个坏后端。
-_GPU_DISABLED: dict[str, dict[str, str]] = {}
-_GPU_DISABLED_LOCK = threading.Lock()
-
-
-def _gpu_key(data_dir: Path, backend: str) -> str:
-    try:
-        root = str(Path(data_dir).resolve())
-    except OSError:
-        root = str(data_dir)
-    return f"{root}|{backend}"
+#: GPU 后端熔断：账本落盘（见 ``infra.gpu_fuse``），重启后不再撞已证不可用的后端；
+#: 换变体重装后因变体对不上自动失效，同变体重装由安装完成路径显式清账。
+def _installed_variant(data_dir: Path) -> str:
+    if not audio_assets.installed(data_dir):
+        return ""
+    return str(audio_assets.marker_state(data_dir).get("variant") or "")
 
 
 def mark_gpu_incompatible(data_dir: Path, backend: str, reason: str) -> None:
-    """记录某数据目录下的 GPU 后端在本进程内不可用，后续 auto 解析直接落 CPU。"""
-    if not backend or backend == "cpu":
-        return
-    key = _gpu_key(data_dir, backend)
-    text = (reason or "").strip()
-    with _GPU_DISABLED_LOCK:
-        _GPU_DISABLED[key] = {"backend": backend, "reason": text[:500]}
+    """记录某数据目录下的 GPU 后端不可用，后续 auto 解析直接落 CPU。"""
+    gpu_fuse.record(data_dir, backend, reason, variant=_installed_variant(data_dir))
 
 
 def gpu_disabled_reason(data_dir: Path, backend: str) -> str:
-    key = _gpu_key(data_dir, backend)
-    with _GPU_DISABLED_LOCK:
-        item = _GPU_DISABLED.get(key)
-    return item["reason"] if item else ""
+    return gpu_fuse.reason(data_dir, backend, variant=_installed_variant(data_dir))
 
 
 def reset_gpu_compatibility(data_dir: Path | None = None) -> None:
     """清除 GPU 熔断记录（测试隔离 / 显式重试 GPU 时使用）。"""
-    with _GPU_DISABLED_LOCK:
-        if data_dir is None:
-            _GPU_DISABLED.clear()
-        else:
-            root = str(Path(data_dir).resolve())
-            for key in [k for k in _GPU_DISABLED if k.startswith(f"{root}|")]:
-                _GPU_DISABLED.pop(key, None)
+    gpu_fuse.clear(data_dir)
 
 
 def is_gpu_backend_failure(error: BaseException | str) -> bool:

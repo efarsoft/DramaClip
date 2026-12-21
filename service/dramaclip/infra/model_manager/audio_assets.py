@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from dramaclip.infra import gpu
+from dramaclip.infra import gpu, gpu_fuse
 from dramaclip.infra.model_manager.archive_utils import member_parts as _member_parts
 from dramaclip.infra.model_manager.fetch import download_file, require_sha256
 from dramaclip.infra.paths import resolve_resources_dir
@@ -391,6 +391,8 @@ def install(
             backup = None
         # 预编译包不带 VAD：随运行时同批补齐，装完就是完整语音底座。
         ensure_vad(data_dir)
+        # 重装即显式重试：清掉旧变体的 GPU 熔断账（换变体时本就对不上，同变体重装靠这行）。
+        gpu_fuse.clear(data_dir)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         if backup is not None and backup.exists() and not dest.exists():

@@ -564,6 +564,23 @@ def test_circuit_breaker_makes_backend_for_resolve_cpu(tmp_path: Path) -> None:
     assert audiocpp_runtime.backend_for(tmp_path, "auto")[0] == "cuda"
 
 
+def test_circuit_breaker_persists_across_restart(tmp_path: Path) -> None:
+    _install_runtime(tmp_path, "cuda124")
+    try:
+        audiocpp_runtime.mark_gpu_incompatible(tmp_path, "cuda", "no kernel image")
+        assert (tmp_path / "runtime" / "gpu_fuse.json").is_file()
+        # 模拟重启：模块内没有内存态可清，账本文件本身让 auto 直接落 CPU。
+        backend, note = audiocpp_runtime.backend_for(tmp_path, "auto")
+        assert backend == "cpu" and "no kernel image" in note
+        # 换变体重装后旧账对不上，自动失效。
+        _install_runtime(tmp_path, "vulkan")
+        assert audiocpp_runtime.backend_for(tmp_path, "auto")[0] == "vulkan"
+        assert not audiocpp_runtime.gpu_disabled_reason(tmp_path, "vulkan")
+    finally:
+        audiocpp_runtime.reset_gpu_compatibility(tmp_path)
+    assert not (tmp_path / "runtime" / "gpu_fuse.json").exists()
+
+
 class _BackendAwareServer:
     instances: list[_BackendAwareServer] = []
     cuda_error: BaseException = RuntimeError(_GPU_CRASH)

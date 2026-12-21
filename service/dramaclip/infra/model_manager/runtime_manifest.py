@@ -400,6 +400,10 @@ def install_local(
         if backup is not None:
             shutil.rmtree(backup, ignore_errors=True)
             backup = None
+        if component == COMPONENT_AUDIO:
+            from dramaclip.infra import gpu_fuse
+
+            gpu_fuse.clear(data_dir)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         if backup is not None and backup.exists() and not dest.exists():
