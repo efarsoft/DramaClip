@@ -3,6 +3,7 @@
  * 「检查更新」未实装——缺席而非假控件，实装后在此补。
  */
 import { Button } from 'antd';
+import { BookOutlined } from '@ant-design/icons';
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader, PageSection, PageShell } from '../../components/layout/PageKit';
@@ -17,13 +18,23 @@ import wechatGroup from '../../assets/images/wechat-group.jpg';
 /** 授权与合规声明（素材授权责任归使用者；视频文件永不离开本机，云端推理按引擎选择明示）。
  *  AI 标注段（业主裁决 2026-10-15）：用户开关、默认关闭——平台标注要求因平台而异，
  *  是否标注由使用者按发布平台自行决定。 */
+const MANUAL_URL = 'https://feishu.doubao.com/docx/N0ZGdWUrjoeJ9uxydZAcAw4Inzh';
+
 const COMPLIANCE =
   '素材授权责任由使用者承担；本软件不代为取得或证明素材授权，亦不提供规避原创性检测的功能。原始视频文件与项目数据库默认留在本机，切分与渲染在本机完成；语音识别、配音、画面理解、文案与配乐可选用云端服务，引擎中心会标注服务商、计费、关闭方式与本地替代，启用时相应内容（文本 / 音频分片 / 画面帧 / 配乐风格描述）会发送至对应服务商。成片含 AI 合成语音与 AI 生成文案：是否在成片上标注「AI 生成」由使用者自行决定（「设置 → 出片 → AI 生成标注」，默认关闭）；发布到具体平台时，请按当地法规与平台规则自行标注 AI 生成内容。';
 
 export function AboutPage(): ReactElement {
   return (
     <PageShell>
-      <PageHeader title="帮助与关于" desc="反馈支持 · 项目信息 · 版本 · 许可与声明；数据目录、日志与成品目录已移至「设置 → 存储与目录」。" />
+      <PageHeader
+        title="帮助与关于"
+        desc="反馈支持 · 项目信息 · 版本 · 许可与声明；数据目录、日志与成品目录已移至「设置 → 存储与目录」。"
+        actions={
+          <Button icon={<BookOutlined />} href={MANUAL_URL} target="_blank" rel="noreferrer">
+            使用手册
+          </Button>
+        }
+      />
       <ProjectBlock />
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: tokens.space2xl, alignItems: 'start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.space2xl, minWidth: 0, maxWidth: layout.readable.width }}>

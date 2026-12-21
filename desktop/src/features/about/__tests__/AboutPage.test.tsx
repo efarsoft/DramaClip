@@ -42,6 +42,13 @@ describe('AboutPage', () => {
     expect(screen.getByRole('heading', { name: '帮助与关于' })).toBeTruthy();
   });
 
+  it('页头挂载飞书使用手册外链，新窗口交主进程转系统浏览器', () => {
+    page();
+    const manual = screen.getByRole('link', { name: /使\s*用\s*手\s*册/ });
+    expect(manual.getAttribute('href')).toContain('/docx/N0ZGdWUrjoeJ9uxydZAcAw4Inzh');
+    expect(manual.getAttribute('target')).toBe('_blank');
+  });
+
   it('分区齐全：项目信息/版本/数据入口/开源许可/授权声明', () => {
     page();
     for (const text of [
