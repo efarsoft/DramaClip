@@ -395,3 +395,35 @@ def test_install_upgrade_failure_keeps_existing_bundled_cpu(
     assert audio_assets.installed(tmp_path)
     assert audio_assets.marker_state(tmp_path)["variant"] == "cpu"
     assert (root / "audiocpp_server.exe").read_bytes() == b"MZ old server"
+
+
+def test_rpc_audiocpp_install_allows_switching_to_recommended_variant(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """已装档与推荐档不一致（如 cuda124 → vulkan 门槛修正）时允许重装换档。"""
+    context = _rpc_context(memory_db, tmp_path)
+    router = Router()
+    models_api.register(router, context)
+    root = tmp_path / "tools" / "audio.cpp"
+    root.mkdir(parents=True)
+    (root / "audiocpp_server.exe").write_bytes(b"MZ")
+    (root / "audiocpp_cli.exe").write_bytes(b"MZ")
+    (root / "audio.cpp.asset.json").write_text(
+        json.dumps({"tag": audio_assets.AUDIOCPP_TAG, "variant": "cuda124", "files": []}),
+        encoding="utf-8",
+    )
+    snapshot = {
+        "ready": True, "vendor": "nvidia", "adapters": [{"vendor": "nvidia"}],
+        "max_cuda_version": "13.0", "compute_cap": "5.2",
+    }
+    monkeypatch.setattr(gpu, "snapshot_sync", lambda: snapshot)
+    monkeypatch.setattr(gpu, "snapshot", lambda force=False: snapshot)
+    monkeypatch.setattr(
+        audio_assets, "install",
+        lambda data_dir, cancel, on_progress, variant=None: {
+            "dir": str(data_dir), "variant": "vulkan", "tag": audio_assets.AUDIOCPP_TAG,
+        },
+    )
+
+    response = router.dispatch(RpcRequest(id="t", method="models.audiocpp_install", params={}))
+    assert response.error is None, response.error

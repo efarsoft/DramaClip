@@ -42,18 +42,21 @@ export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: bo
     );
   }
   if (state.installed === true) {
-    const canUpgrade =
-      showInstalled && state.variant === 'cpu' && state.recommendedVariant !== '' && state.recommendedVariant !== 'cpu';
+    const canChange =
+      showInstalled && state.variant !== '' && state.recommendedVariant !== '' && state.recommendedVariant !== state.variant;
+    const canUpgrade = canChange && state.variant === 'cpu';
     if (!showInstalled) return null;
     return (
       <div style={SLOT_BOX}>
-        <span style={{ color: canUpgrade ? tokens.colorWarning : tokens.colorSuccess, flex: 1 }}>
+        <span style={{ color: canChange ? tokens.colorWarning : tokens.colorSuccess, flex: 1 }}>
           {canUpgrade
             ? `视觉推理运行时已安装（内置 CPU 基础版），可升级到 ${variantLabel(state.recommendedVariant)} 加速`
-            : `视觉推理运行时已安装（${variantLabel(state.variant)}）`}
+            : canChange
+              ? `视觉推理运行时已安装（${variantLabel(state.variant)}），可切换到 ${variantLabel(state.recommendedVariant)}`
+              : `视觉推理运行时已安装（${variantLabel(state.variant)}）`}
           {state.problem !== '' ? `；${state.problem}` : ''}
         </span>
-        {canUpgrade && (
+        {canChange && (
           <Button
             size="small"
             type="primary"
@@ -62,7 +65,9 @@ export function LlamaRuntimeSlot({ showInstalled = false }: { showInstalled?: bo
             disabled={state.importing}
             onClick={state.install}
           >
-            {`升级到 ${variantLabel(state.recommendedVariant)}`}
+            {canUpgrade
+              ? `升级到 ${variantLabel(state.recommendedVariant)}`
+              : `切换到 ${variantLabel(state.recommendedVariant)}`}
           </Button>
         )}
       </div>

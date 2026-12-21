@@ -101,3 +101,14 @@ describe('AudiocppRuntimeSlot', () => {
     expect(audiocppRuntimeApi.install).toHaveBeenCalledTimes(1);
   });
 });
+it('已装变体与推荐变体不同时给切换入口（如 cuda124 → vulkan）', async () => {
+  vi.mocked(audiocppRuntimeApi.status).mockResolvedValue({
+    installed: true, exe: 'D:/data/tools/audio.cpp/audiocpp_server.exe',
+    tag: 'v-test', variant: 'cuda124', files: [], recommended_variant: 'vulkan',
+  });
+  render(<AudiocppRuntimeSlot showInstalled />);
+  const button = await screen.findByRole('button', { name: /切换到 Vulkan/ });
+  expect(screen.getByText(/已安装（CUDA 12\.4），可切换到 Vulkan/)).toBeTruthy();
+  fireEvent.click(button);
+  expect(audiocppRuntimeApi.install).toHaveBeenCalledTimes(1);
+});

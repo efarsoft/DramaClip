@@ -51,6 +51,15 @@ def llama_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]
     }
 
 
+def _needs_variant_change(state: dict[str, Any], desired: str) -> bool:
+    """已装变体与推荐变体不一致时需要重装（内置 CPU 基础版升级 / 换档 / 驱动变化）。
+
+    无安装标记（手动放置）不算：无法判断它是什么档，不覆盖。
+    """
+    installed_variant = str(state.get("variant") or "")
+    return bool(installed_variant and desired and installed_variant != desired)
+
+
 def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
     """一键下载 llama.cpp 视觉推理运行时（可从内置 CPU 基础版升级到显卡变体）。"""
     from dramaclip.infra.model_manager import llama_assets, runtime_manifest
@@ -58,11 +67,7 @@ def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any
     state = llama_assets.marker_state(context.data_dir)
     desired = runtime_manifest.variant_for_machine("llama.cpp")
     installed = llama_assets.installed(context.data_dir)
-    upgrade_from_bundled = (
-        state.get("variant") == runtime_manifest.BUNDLED_VARIANT
-        and desired != runtime_manifest.BUNDLED_VARIANT
-    )
-    if installed and not upgrade_from_bundled:
+    if installed and not _needs_variant_change(state, desired):
         raise RpcDomainError(_ERR_MODEL_STATE, "视觉运行时已就绪")
     active = first_active_job(context, "llama_runtime")
     if active is not None:
@@ -111,11 +116,7 @@ def audiocpp_install(context: AppContext, _params: dict[str, Any]) -> dict[str, 
     state = audio_assets.marker_state(context.data_dir)
     desired = runtime_manifest.variant_for_machine("audio.cpp")
     installed = audio_assets.installed(context.data_dir)
-    upgrade_from_bundled = (
-        state.get("variant") == runtime_manifest.BUNDLED_VARIANT
-        and desired != runtime_manifest.BUNDLED_VARIANT
-    )
-    if installed and not upgrade_from_bundled:
+    if installed and not _needs_variant_change(state, desired):
         raise RpcDomainError(_ERR_MODEL_STATE, "语音运行时已就绪")
     active = first_active_job(context, "audiocpp_runtime")
     if active is not None:
