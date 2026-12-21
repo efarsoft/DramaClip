@@ -109,12 +109,28 @@ def audiocpp_status(context: AppContext, _params: dict[str, Any]) -> dict[str, A
     }
 
 
-def audiocpp_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """一键下载 audio.cpp 语音推理运行时（按显卡选变体，可从内置 CPU 基础版升级）。"""
+def audiocpp_install(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """下载/切换 audio.cpp 语音运行时变体。
+
+    缺省按显卡自动选档；``params.variant`` 可显式指定（如 GPU 变体在本机崩溃时
+    改装官方 ``cpu`` 兼容版）。已装同一变体时不重复下载，换档才重装。
+    """
     from dramaclip.infra.model_manager import audio_assets, runtime_manifest
 
+    raw_variant = str((params or {}).get("variant") or "").strip()
+    if raw_variant:
+        valid_variants = audio_assets.variants()
+        if raw_variant not in valid_variants:
+            raise RpcDomainError(
+                _ERR_IMPORT_PARAM,
+                f"未知语音运行时变体：{raw_variant}"
+                f"（可选：{'、'.join(valid_variants)}）",
+            )
+        desired = raw_variant
+    else:
+        desired = runtime_manifest.variant_for_machine("audio.cpp")
+
     state = audio_assets.marker_state(context.data_dir)
-    desired = runtime_manifest.variant_for_machine("audio.cpp")
     installed = audio_assets.installed(context.data_dir)
     if installed and not _needs_variant_change(state, desired):
         raise RpcDomainError(_ERR_MODEL_STATE, "语音运行时已就绪")
@@ -123,12 +139,17 @@ def audiocpp_install(context: AppContext, _params: dict[str, Any]) -> dict[str, 
         raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
 
     def _install(job_id: str, cancel_event: threading.Event) -> str:
+        install_kwargs: dict[str, Any] = {}
+        # 自动选档保持 install 内部探测路径（含厂商原因文案）；仅显式换档时透传。
+        if raw_variant:
+            install_kwargs["variant"] = raw_variant
         result = audio_assets.install(
             context.data_dir,
             cancel=cancel_event,
             on_progress=lambda percent, stage: context.job_store.set_progress(
                 job_id, float(percent), stage
             ),
+            **install_kwargs,
         )
         return (
             f"语音运行时安装完成（{result['variant']}，{result['tag']}）："

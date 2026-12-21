@@ -579,8 +579,11 @@ export const audiocppRuntimeApi = {
     files: string[];
     recommended_variant?: string;
   }> => rpc('models.audiocpp_status', {}),
-  install: (): Promise<{ job_id: string }> =>
-    rpc<{ job_id: string }>('models.audiocpp_install', {}),
+  install: (variant?: 'cuda133' | 'cuda124' | 'vulkan' | 'cpu'): Promise<{ job_id: string }> =>
+    rpc<{ job_id: string }>(
+      'models.audiocpp_install',
+      variant ? { variant } : {},
+    ),
   importLocal: (path: string): Promise<RuntimeImportResult> =>
     rpc<RuntimeImportResult>('models.runtime_import_local', { component: RUNTIME_COMPONENT_AUDIO, path }),
 } as const;

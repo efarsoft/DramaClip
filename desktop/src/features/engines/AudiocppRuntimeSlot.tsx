@@ -1,7 +1,7 @@
 /** audio.cpp 运行时安装槽：展示安装状态并支持下载。 */
 import type { ReactElement } from 'react';
 import { DownloadOutlined } from '@ant-design/icons';
-import { Button, Progress } from 'antd';
+import { Button, Popconfirm, Progress } from 'antd';
 import { tokens, layout } from '../../styles/theme';
 import { useAudiocppRuntime } from './useAudiocppRuntime';
 
@@ -62,12 +62,31 @@ export function AudiocppRuntimeSlot({ showInstalled = false }: { showInstalled?:
             icon={<DownloadOutlined />}
             loading={state.busy}
             disabled={state.importing}
-            onClick={state.install}
+            onClick={() => state.install()}
           >
             {canUpgrade
               ? `升级到 ${variantLabel(state.recommendedVariant)}`
               : `切换到 ${variantLabel(state.recommendedVariant)}`}
           </Button>
+        )}
+        {showInstalled && state.variant !== '' && state.variant !== 'cpu' && (
+          <Popconfirm
+            title="换装 CPU 兼容版？"
+            description="当前 GPU 变体若在本机崩溃、提示非法指令或驱动/入口缺失，可改用官方 CPU 构建：会重新下载并替换当前运行时，转写与合成速度较慢但兼容性最好。"
+            okText="换装 CPU 版"
+            cancelText="取消"
+            disabled={state.busy || state.importing}
+            onConfirm={() => state.install('cpu')}
+          >
+            <Button
+              size="small"
+              type="link"
+              loading={state.busy}
+              disabled={state.importing}
+            >
+              CPU 兼容版
+            </Button>
+          </Popconfirm>
         )}
       </div>
     );
@@ -100,7 +119,7 @@ export function AudiocppRuntimeSlot({ showInstalled = false }: { showInstalled?:
         loading={state.busy}
         disabled={state.importing}
         style={{ marginLeft: 'auto' }}
-        onClick={state.install}
+        onClick={() => state.install()}
       >
         {state.problem === '' ? '下载运行时' : '重试下载'}
       </Button>

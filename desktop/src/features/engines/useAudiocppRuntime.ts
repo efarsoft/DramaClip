@@ -5,6 +5,8 @@ import { audiocppRuntimeApi, jobsApi, pickFolder } from '../../services/client';
 import { useUiStore } from '../../stores/ui';
 import { errorText } from './errorText';
 
+export type AudiocppInstallVariant = 'cuda133' | 'cuda124' | 'vulkan' | 'cpu';
+
 export interface AudiocppRuntimeState {
   /** null 表示探测中或探测失败。 */
   readonly installed: boolean | null;
@@ -16,7 +18,8 @@ export interface AudiocppRuntimeState {
   readonly busy: boolean;
   readonly importing: boolean;
   readonly problem: string;
-  readonly install: () => void;
+  /** 不传 variant 时按显卡自动选档；传 'cpu' 用于 GPU 变体不兼容时手动换装。 */
+  readonly install: (variant?: AudiocppInstallVariant) => void;
   readonly importLocal: () => void;
   readonly retryProbe: () => void;
 }
@@ -80,11 +83,11 @@ export function useAudiocppRuntime(): AudiocppRuntimeState {
     };
   }, [jobId, message, refresh]);
 
-  const install = (): void => {
+  const install = (variant?: AudiocppInstallVariant): void => {
     setBusy(true);
     setProblem('');
     audiocppRuntimeApi
-      .install()
+      .install(variant)
       .then(({ job_id }) => {
         setJobId(job_id);
       })

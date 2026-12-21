@@ -486,20 +486,42 @@ class AudiocppAsrEngine:
             raise ValueError(
                 "MOSS 转写不支持热词：请关闭热词后重试"
             )
-        backend, note = self._ensure_ready()
-        host = audiocpp_runtime.acquire_host(
-            self._data_dir, backend, requested=self._device, reason=note
-        )
         request: dict[str, Any] = {"audio": str(wav_path.resolve())}
         if language.strip() and language.strip() != "auto":
             request["language"] = language.strip()
         started = time.monotonic()
-        try:
-            result = host.request_task(
-                self._server_id, request, timeout=_TRANSCRIBE_TIMEOUT_S
+        fell_back = False
+
+        def _run_task(active_backend: str, active_note: str) -> dict[str, Any]:
+            host = audiocpp_runtime.acquire_host(
+                self._data_dir,
+                active_backend,
+                requested=self._device,
+                reason=active_note,
             )
-        finally:
-            host.release()
+            try:
+                return host.request_task(
+                    self._server_id, request, timeout=_TRANSCRIBE_TIMEOUT_S
+                )
+            finally:
+                host.release()
+
+        backend, note = self._ensure_ready()
+        resolved_backend = backend
+        try:
+            result = _run_task(backend, note)
+        except Exception as exc:
+            # 与 TTS 同一降级合同：仅 auto + 当前非 CPU + 可归因的 GPU/进程崩溃才换道，
+            # 且只重试一次；配置/资产/指令集错误与显式设备选择直接上抛。
+            if not audiocpp_runtime.cpu_fallback_allowed(
+                exc, requested=self._device, backend=backend
+            ):
+                raise
+            audiocpp_runtime.mark_gpu_incompatible(self._data_dir, backend, str(exc))
+            fell_back = True
+            backend, note = self._ensure_ready()
+            result = _run_task(backend, note)
+
         if not isinstance(result, dict):
             raise RuntimeError("MOSS 转写返回格式异常")
         rate, duration = _wav_info(wav_path)
@@ -514,9 +536,10 @@ class AudiocppAsrEngine:
         self._report = compute.ComputeReport(
             component=_COMPONENT,
             requested=self._device,
-            resolved=backend,
+            # fallback 合同：resolved 记录失败的 GPU 候选线，actual 是最终落地点。
+            resolved=resolved_backend if fell_back else backend,
             actual=backend,
-            fallback=False,
+            fallback=fell_back,
             reason=note if backend == "cpu" else "",
             device=backend,
         )

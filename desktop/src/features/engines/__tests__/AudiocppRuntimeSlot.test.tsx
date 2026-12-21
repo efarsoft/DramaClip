@@ -6,6 +6,17 @@ import { audiocppRuntimeApi, jobsApi } from '../../../services/client';
 import { useUiStore } from '../../../stores/ui';
 import { AudiocppRuntimeSlot } from '../AudiocppRuntimeSlot';
 
+class NoResizeObserver {
+  observe(): void {
+    // 尺寸观察交给真浏览器
+  }
+
+  unobserve(): void {}
+
+  disconnect(): void {}
+}
+globalThis.ResizeObserver = NoResizeObserver;
+
 const jobInfo = (over: Partial<JobInfo>): JobInfo => ({
   id: 'j-audiocpp',
   type: 'audiocpp_runtime',
@@ -100,8 +111,8 @@ describe('AudiocppRuntimeSlot', () => {
     fireEvent.click(button);
     expect(audiocppRuntimeApi.install).toHaveBeenCalledTimes(1);
   });
-});
-it('已装变体与推荐变体不同时给切换入口（如 cuda124 → vulkan）', async () => {
+
+  it('已装变体与推荐变体不同时给切换入口（如 cuda124 → vulkan）', async () => {
   vi.mocked(audiocppRuntimeApi.status).mockResolvedValue({
     installed: true, exe: 'D:/data/tools/audio.cpp/audiocpp_server.exe',
     tag: 'v-test', variant: 'cuda124', files: [], recommended_variant: 'vulkan',
@@ -111,4 +122,40 @@ it('已装变体与推荐变体不同时给切换入口（如 cuda124 → vulkan
   expect(screen.getByText(/已安装（CUDA 12\.4），可切换到 Vulkan/)).toBeTruthy();
   fireEvent.click(button);
   expect(audiocppRuntimeApi.install).toHaveBeenCalledTimes(1);
+});
+
+it('GPU 变体即使仍是推荐档，也能二次确认后换装 CPU 兼容版', async () => {
+  // 崩溃场景：推荐档仍是当前 vulkan（没有可切换的加速档），但需要手动退回 CPU 构建。
+  vi.mocked(audiocppRuntimeApi.status).mockResolvedValue({
+    installed: true,
+    exe: 'D:/data/tools/audio.cpp/audiocpp_server.exe',
+    tag: 'v-test',
+    variant: 'vulkan',
+    files: [],
+    recommended_variant: 'vulkan',
+  });
+  render(<AudiocppRuntimeSlot showInstalled />);
+
+  fireEvent.click(await screen.findByRole('button', { name: /CPU 兼容版/ }));
+  const confirm = await screen.findByRole('button', { name: '换装 CPU 版' });
+  fireEvent.click(confirm);
+
+  await waitFor(() => {
+    expect(audiocppRuntimeApi.install).toHaveBeenCalledWith('cpu');
+  });
+});
+
+it('已装 CPU 变体时不再显示 CPU 换装入口', async () => {
+  vi.mocked(audiocppRuntimeApi.status).mockResolvedValue({
+    installed: true,
+    exe: 'D:/data/tools/audio.cpp/audiocpp_server.exe',
+    tag: 'v-test',
+    variant: 'cpu',
+    files: [],
+    recommended_variant: 'cpu',
+  });
+  render(<AudiocppRuntimeSlot showInstalled />);
+  await screen.findByText(/语音运行时已安装（CPU）/);
+  expect(screen.queryByRole('button', { name: /CPU 兼容版/ })).toBeNull();
+  });
 });

@@ -512,6 +512,32 @@ def test_ensure_restarts_after_runtime_crash(
     assert server._proc is not None
 
 
+def test_ensure_does_not_retry_another_device_for_config_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = audiocpp_runtime.AudiocppServer(
+        exe=tmp_path / "audiocpp_server.exe",
+        data_dir=tmp_path,
+        models={"kokoro_tts": tmp_path / "b.gguf"},
+        backend="vulkan",
+        device_name="Radeon RX 5500 XT",
+    )
+    starts = 0
+
+    def fake_start() -> None:
+        nonlocal starts
+        starts += 1
+        server._proc = _ExitedProc(1)  # type: ignore[assignment]  # noqa: SLF001
+        raise RuntimeError(_CONFIG_EMPTY_MODELS_EXIT)
+
+    monkeypatch.setattr(server, "_start", fake_start)
+    with pytest.raises(RuntimeError):
+        server.ensure()
+    # 指定设备失败后本可回退默认设备再试一次，但配置错误与设备无关：只启动一次。
+    assert starts == 1
+    assert not (tmp_path / "runtime" / "gpu_fuse.json").exists()
+
+
 _GPU_CRASH = (
     "audiocpp_server 语音请求过程中进程退出，退出码 1\n"
     "CUDA error: no kernel image is available for execution on the device"
@@ -548,6 +574,46 @@ def test_cpu_fallback_contract_distinguishes_errors_and_intent() -> None:
         backend="cuda",
     )
     assert not audiocpp_runtime.is_gpu_backend_failure("音色不存在")
+
+
+_CONFIG_EMPTY_MODELS_EXIT = (
+    "audiocpp_server 启动后提前退出，退出码 1\n"
+    "server config requires a non-empty models array unless ui_management is enabled"
+)
+
+
+def test_config_validation_exit_is_not_a_gpu_failure() -> None:
+    # 空 models 是启动配置错误：换设备/熔断/CPU 重试都不会好，旧实现因“提前退出”弱信号误判。
+    assert audiocpp_runtime.classify_failure(_CONFIG_EMPTY_MODELS_EXIT) == "config"
+    assert not audiocpp_runtime.is_gpu_backend_failure(_CONFIG_EMPTY_MODELS_EXIT)
+    assert not audiocpp_runtime.cpu_fallback_allowed(
+        _CONFIG_EMPTY_MODELS_EXIT, requested="auto", backend="vulkan"
+    )
+
+
+def test_illegal_instruction_exit_is_runtime_incompatible_not_gpu() -> None:
+    # 3221225501 == 0xC000001D（STATUS_ILLEGAL_INSTRUCTION）：退出码要格式化成 hex 才能归因，
+    # 且它不是“换 GPU 后端/降级同包 CPU”能解决的设备兼容问题。
+    formatted = audiocpp_runtime.format_server_exit(
+        "任务请求过程中进程退出", 3221225501, None, ""
+    )
+    assert "0xc000001d" in formatted.lower()
+    assert "CPU 变体" in formatted
+    assert audiocpp_runtime.classify_failure(formatted) == "runtime"
+    assert not audiocpp_runtime.cpu_fallback_allowed(
+        formatted, requested="auto", backend="vulkan"
+    )
+
+
+def test_historical_misclassified_config_fuse_self_heals(tmp_path: Path) -> None:
+    _install_runtime(tmp_path, "vulkan")
+    # 旧版本把空 models 配置退出误写成 vulkan 熔断账。
+    audiocpp_runtime.mark_gpu_incompatible(tmp_path, "vulkan", _CONFIG_EMPTY_MODELS_EXIT)
+    assert (tmp_path / "runtime" / "gpu_fuse.json").is_file()
+    # 新读取路径识别出它不是 GPU 故障：auto 保持 vulkan，并清掉这条脏账。
+    backend, _ = audiocpp_runtime.backend_for(tmp_path, "auto")
+    assert backend == "vulkan"
+    assert not (tmp_path / "runtime" / "gpu_fuse.json").exists()
 
 
 def test_circuit_breaker_makes_backend_for_resolve_cpu(tmp_path: Path) -> None:

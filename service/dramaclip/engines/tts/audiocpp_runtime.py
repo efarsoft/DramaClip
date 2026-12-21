@@ -92,6 +92,24 @@ _LOG_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
         ("out of memory", "cuda out of memory", "vulkan out of memory"),
         "显存不足：可改用 CPU、关闭其它占用显存的程序，或换用更小的量化模型。",
     ),
+    (
+        ("non-empty models array", "models array", "ui_management", "config requires"),
+        "语音服务本次没有可加载的模型（启动配置为空或非法）。这不是显卡不兼容："
+        "请确认模型已下载完整，或重新安装语音运行时；切换 GPU/CPU 后端不会修复该问题。",
+    ),
+    (
+        (
+            "0xc000001d",
+            "illegal instruction",
+            "status_illegal_instruction",
+            "0xc0000139",
+            "entry point not found",
+            "procedure not found",
+        ),
+        "语音运行时与本机指令集或动态库不兼容（如异常码 0xC000001D 非法指令、"
+        "0xC0000139 入口缺失）。切换 GPU/CPU 后端通常无效：请重新安装对应变体，"
+        "或改装官方 CPU 变体后重试。",
+    ),
 )
 
 
@@ -182,10 +200,15 @@ def format_server_exit(
 ) -> str:
     """组装子进程退出错误：退出码 + 归因提示 + 日志位置与尾部。"""
     head = f"audiocpp_server {phase}"
+    code_hex = ""
     if code is not None:
-        head += f"，退出码 {code}"
+        # Windows 原生崩溃码常以 NTSTATUS 十进制返回（如 3221225501 == 0xC000001D），
+        # 同时给 hex 才能命中按异常码书写的归因规则与检索习惯。
+        code_hex = f"0x{int(code) & 0xFFFFFFFF:08x}"
+        head += f"，退出码 {code}（{code_hex.upper()}）"
     lines = [head]
-    hint = diagnose_log_tail(tail)
+    hint_source = f"{tail}\n退出码 {code_hex}" if code_hex else tail
+    hint = diagnose_log_tail(hint_source)
     if hint:
         lines.append(hint)
     if log_path is not None:
@@ -323,6 +346,27 @@ _NON_DEVICE_NEEDLES: tuple[str, ...] = (
     "no such file",
 )
 
+#: 启动配置/参数校验错误：进程在健康检查前退出，但与设备、模型权重都无关，
+#: 换 GPU、换设备名、熔断降级 CPU 或重试都不会改变结果（如空 models 数组）。
+_CONFIG_NEEDLES: tuple[str, ...] = (
+    "non-empty models array",
+    "models array",
+    "ui_management",
+    "config requires",
+    "invalid server config",
+)
+
+#: 运行时二进制/依赖与本机不兼容：非法指令、缺导出入口等。降级到同一安装包的 CPU
+#: 配置未必可解（可能是变体构建或 DLL 错配），需要重装或换 CPU 变体，不写 GPU 熔断。
+_RUNTIME_INCOMPAT_NEEDLES: tuple[str, ...] = (
+    "0xc000001d",
+    "illegal instruction",
+    "status_illegal_instruction",
+    "0xc0000139",
+    "entry point not found",
+    "procedure not found",
+)
+
 #: GPU 后端熔断：账本落盘（见 ``infra.gpu_fuse``），重启后不再撞已证不可用的后端；
 #: 换变体重装后因变体对不上自动失效，同变体重装由安装完成路径显式清账。
 def _installed_variant(data_dir: Path) -> str:
@@ -337,7 +381,15 @@ def mark_gpu_incompatible(data_dir: Path, backend: str, reason: str) -> None:
 
 
 def gpu_disabled_reason(data_dir: Path, backend: str) -> str:
-    return gpu_fuse.reason(data_dir, backend, variant=_installed_variant(data_dir))
+    reason_text = gpu_fuse.reason(
+        data_dir, backend, variant=_installed_variant(data_dir)
+    )
+    if reason_text and not is_gpu_backend_failure(reason_text):
+        # 旧版本可能把空模型配置、模型损坏或指令集不兼容误记成 GPU 熔断。读账时按当前
+        # 分类器识别并清掉这条脏账，避免一次确定性错误把 auto 永久压到同样会失败的 CPU。
+        gpu_fuse.clear(data_dir, backend)
+        return ""
+    return reason_text
 
 
 def reset_gpu_compatibility(data_dir: Path | None = None) -> None:
@@ -345,18 +397,40 @@ def reset_gpu_compatibility(data_dir: Path | None = None) -> None:
     gpu_fuse.clear(data_dir)
 
 
+def classify_failure(error: BaseException | str) -> str:
+    """把一次启动/请求失败归入有限类别，决定熔断、换设备重试与用户提示。
+
+    - ``config``：启动配置或请求参数校验（空 models、ui_management、bad request）；
+    - ``runtime``：二进制指令集/动态库不兼容（0xC000001D、缺入口），需重装/换变体；
+    - ``asset``：模型/音素/鉴权等换后端同样复现的资产或业务错误；
+    - ``device``：明确的 GPU 原生不兼容（CUDA 内核、OOM、设备丢失）；
+    - ``process``：连接重置/进程退出等弱崩溃信号，且未被上面的确定性类别排除；
+    - ``unknown``：无法归类。
+
+    确定性类别优先于 GPU 词与崩溃弱信号：启动日志尾部常带正常的 Vulkan 设备枚举行，
+    不能因为同一段文本里出现 ``ggml_vulkan`` 就把配置错误判成显卡故障。
+    """
+    text = str(error).lower()
+    if any(needle in text for needle in _CONFIG_NEEDLES):
+        return "config"
+    if any(needle in text for needle in _RUNTIME_INCOMPAT_NEEDLES):
+        return "runtime"
+    if any(needle in text for needle in _NON_DEVICE_NEEDLES):
+        return "asset"
+    if any(needle in text for needle in _GPU_NATIVE_NEEDLES):
+        return "device"
+    if any(needle in text for needle in _PROCESS_CRASH_NEEDLES):
+        return "process"
+    return "unknown"
+
+
 def is_gpu_backend_failure(error: BaseException | str) -> bool:
     """错误是否属于可换 CPU 兜底的 GPU/进程崩溃类。
 
-    明确的 GPU 原生错误直接成立；否则需命中进程崩溃弱信号，且不能是缺音素库、模型
-    文件或请求参数等换 CPU 同样会复现的非设备原因。
+    仅 ``device`` 与未被确定性原因排除的 ``process`` 成立；配置校验、运行时指令集
+    不兼容、模型/音素/请求参数等换 CPU 同样会复现的错误不熔断、不静默降级。
     """
-    text = str(error).lower()
-    if any(needle in text for needle in _GPU_NATIVE_NEEDLES):
-        return True
-    if any(needle in text for needle in _NON_DEVICE_NEEDLES):
-        return False
-    return any(needle in text for needle in _PROCESS_CRASH_NEEDLES)
+    return classify_failure(error) in ("device", "process")
 
 
 def cpu_fallback_allowed(
@@ -507,7 +581,11 @@ class AudiocppServer:
                     process_guard.stop(proc, grace_s=_STOP_GRACE_S)
                 self._cleanup_config()
                 self._close_log()
-                if index == len(attempts) - 1 or not exited:
+                failure_kind = classify_failure(str(exc))
+                # 配置/资产/指令集错误与选用哪块 GPU 无关：换设备名再启动只会复现，
+                # 直接上抛（_note_gpu_failure 对这些类别不会写熔断）。
+                deterministic = failure_kind in ("config", "asset", "runtime")
+                if index == len(attempts) - 1 or not exited or deterministic:
                     self._note_gpu_failure(str(exc))
                     raise
 
@@ -553,6 +631,8 @@ class AudiocppServer:
             message = format_server_exit(f"{phase}过程中进程退出", code, log_path, tail)
         else:
             message = f"audio.cpp {phase}失败：{exc}"
+            if self._log_path is not None:
+                message += f"\n完整日志：{self._log_path}"
         self._note_gpu_failure(message)
         return message
 

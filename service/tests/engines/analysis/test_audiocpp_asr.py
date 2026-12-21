@@ -29,13 +29,13 @@ def _make_wav(path: Path, *, rate: int = 16000, seconds: float = 1.0) -> Path:
     return path
 
 
-def _install_runtime(data_dir: Path) -> None:
+def _install_runtime(data_dir: Path, variant: str = "cpu") -> None:
     root = audio_assets.tool_dir(data_dir)
     root.mkdir(parents=True, exist_ok=True)
     audio_assets.server_exe(data_dir).write_bytes(b"MZ")
     audio_assets.cli_exe(data_dir).write_bytes(b"MZ")
     (root / "audio.cpp.asset.json").write_text(
-        json.dumps({"tag": audio_assets.AUDIOCPP_TAG, "variant": "cpu", "files": []}),
+        json.dumps({"tag": audio_assets.AUDIOCPP_TAG, "variant": variant, "files": []}),
         encoding="utf-8",
     )
 
@@ -127,6 +127,107 @@ def test_transcribe_uses_shared_host_and_records_compute(
     assert report is not None
     assert report.component == "asr.audiocpp"
     assert report.actual == "cpu"
+
+
+def _patch_moss_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data_dir: Path, variant: str
+) -> tuple[Path, Path]:
+    models_dir = data_dir / "models"
+    _install_runtime(data_dir, variant)
+    _write_model(models_dir)
+    _write_aligner(models_dir, monkeypatch)
+    monkeypatch.setattr(audiocpp_asr, "MODEL_SIZE", 4)
+    wav = _make_wav(tmp_path / "voice.wav", rate=24000)
+    return models_dir, wav
+
+
+def test_moss_transcribe_falls_back_to_cpu_once_after_gpu_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    models_dir, wav = _patch_moss_models(tmp_path, monkeypatch, data_dir, "vulkan")
+
+    class _SwitchableHost:
+        def __init__(self, backend: str) -> None:
+            self.backend = backend
+            self.releases = 0
+
+        def request_task(
+            self, model_id: str, request: dict[str, Any], **_kw: Any
+        ) -> dict[str, Any]:
+            if self.backend != "cpu":
+                raise RuntimeError("vulkan device lost while running MOSS task")
+            return _RESULT
+
+        def release(self) -> None:
+            self.releases += 1
+
+    acquired: list[str] = []
+    hosts: list[_SwitchableHost] = []
+
+    def fake_acquire(active_data_dir: Path, backend: str, **_kwargs: Any) -> _SwitchableHost:
+        assert active_data_dir == data_dir
+        acquired.append(backend)
+        host = _SwitchableHost(backend)
+        hosts.append(host)
+        return host
+
+    monkeypatch.setattr(audiocpp_runtime, "acquire_host", fake_acquire)
+
+    engine = audiocpp_asr.AudiocppAsrEngine(models_dir, data_dir=data_dir, device="auto")
+    # 对齐阶段有独立测试覆盖；这里只验证转写降级与 backend 透传。
+    monkeypatch.setattr(engine, "_align", lambda wav_path, segments, backend: segments)
+
+    segments = engine.transcribe(wav, "zh")
+
+    assert [s.text for s in segments] == ["你好，这是共享宿主测试。"]
+    assert acquired == ["vulkan", "cpu"]
+    assert [host.releases for host in hosts] == [1, 1]
+    report = engine.compute()
+    assert report is not None
+    assert report.fallback is True
+    assert report.resolved == "vulkan" and report.actual == "cpu"
+    assert audiocpp_runtime.gpu_disabled_reason(data_dir, "vulkan")
+
+
+def test_moss_transcribe_does_not_retry_or_fuse_for_config_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    models_dir, wav = _patch_moss_models(tmp_path, monkeypatch, data_dir, "vulkan")
+
+    class _ConfigErrorHost:
+        def __init__(self) -> None:
+            self.releases = 0
+
+        def request_task(
+            self, model_id: str, request: dict[str, Any], **_kw: Any
+        ) -> dict[str, Any]:
+            raise RuntimeError(
+                "server config requires a non-empty models array unless ui_management is enabled"
+            )
+
+        def release(self) -> None:
+            self.releases += 1
+
+    acquired: list[str] = []
+    host = _ConfigErrorHost()
+
+    def fake_acquire(_data_dir: Path, backend: str, **_kwargs: Any) -> _ConfigErrorHost:
+        acquired.append(backend)
+        return host
+
+    monkeypatch.setattr(audiocpp_runtime, "acquire_host", fake_acquire)
+    engine = audiocpp_asr.AudiocppAsrEngine(models_dir, data_dir=data_dir, device="auto")
+    monkeypatch.setattr(engine, "_align", lambda *a, **k: pytest.fail("配置错误不应进入对齐"))
+
+    with pytest.raises(RuntimeError, match="non-empty models array"):
+        engine.transcribe(wav, "zh")
+
+    assert acquired == ["vulkan"]
+    assert host.releases == 1
+    # 配置错误是确定性启动问题，不得写成 GPU 熔断把后续 auto 永久压到 CPU。
+    assert audiocpp_runtime.gpu_disabled_reason(data_dir, "vulkan") == ""
 
 
 def test_transcribe_rejects_hotwords_without_touching_runtime(tmp_path: Path) -> None:
