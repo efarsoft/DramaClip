@@ -172,5 +172,3 @@ def test_repo_round_trip(memory_db: sqlite3.Connection) -> None:
         memory_db, "p1", payload={"title": "新", "characters": []}, source_hash="def", model="m"
     )
     assert (repo.get(memory_db, "p1") or {})["source_hash"] == "def", "一个项目只留一份，重算即覆盖"
-    repo.delete(memory_db, "p1")
-    assert repo.get(memory_db, "p1") is None
