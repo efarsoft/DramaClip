@@ -239,6 +239,7 @@ def test_args_with_codec_splices_params_only() -> None:
     )
     swapped = encoder._args_with_codec(args, "libx264")
     joined = " ".join(swapped)
-    assert "-c:v libx264 -preset medium -crf 20 -c:a aac" in joined
+    assert "-c:v libx264 -preset medium -crf 20 -threads " in joined
+    assert "-c:a aac" in joined
     assert "h264_nvenc" not in joined and "-cq 22" not in joined
     assert swapped[0] == args[0] and swapped[-1] == args[-1], "只动 -c:v..-c:a 之间"

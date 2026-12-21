@@ -105,3 +105,25 @@ def test_budget_label_carries_inputs(monkeypatch) -> None:
     assert "tts_slots=2" in label
     assert "ram_total=63.9GB" in label
     assert "engine=audiocpp" in label
+
+
+def test_thread_budgets_scale_with_core_count(monkeypatch) -> None:
+    """线程预算跟着核数走：小机器收紧、大机器封顶，不把一台机器开满所有核。"""
+    _patch_cpus(monkeypatch, count=4)
+    assert compute_budget.llama_threads() == 2
+    assert compute_budget.ocr_workers() == 1
+    assert compute_budget.analysis_slots() == 1
+    assert compute_budget.encode_threads(2) == 2
+
+    _patch_cpus(monkeypatch, count=16)
+    assert compute_budget.llama_threads() == 8
+    assert compute_budget.ocr_workers() == 4
+    assert compute_budget.analysis_slots() == 2
+    assert compute_budget.encode_threads(2) == 8
+
+    _patch_cpus(monkeypatch, count=64)
+    assert compute_budget.llama_threads() == 8, "上限 8，不随核数无限涨"
+    assert compute_budget.ocr_workers() == 4
+    assert compute_budget.analysis_slots() == 2
+    assert compute_budget.encode_threads(2) == 32
+    assert compute_budget.encode_threads(1) == 64

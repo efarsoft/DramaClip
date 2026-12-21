@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from dramaclip.infra import llama_device, process_guard
+from dramaclip.infra import compute_budget, llama_device, process_guard
 from dramaclip.infra.compute import (
     ComputeReport,
     ComputeUnavailableError,
@@ -454,7 +454,7 @@ class VisionSession:
             "--mmproj", str(self._mmproj),
             "--port", str(port),
             "-c", "12288",
-            "--threads", "8",
+            "--threads", str(compute_budget.llama_threads()),
         ]
         if device is not None:
             cmd += ["--device", device.device_id, "-ngl", _GPU_LAYERS]

@@ -28,13 +28,14 @@ from dramaclip.engines.analysis.models import (
 from dramaclip.engines.semantic import pipeline as semantic_pipeline
 from dramaclip.flows.analysis_job import _run_job
 from dramaclip.flows.analysis_signatures import _current_signature
-from dramaclip.infra import config
+from dramaclip.infra import compute_budget, config
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import prescreen as prescreen_repo
 
-# 全局分析并发闸：同时最多 2 个分析任务（多项目并发时防 GIL/CPU 争抢）
-_analysis_semaphore = threading.Semaphore(2)
+# 全局分析并发闸：按核数定槽数（8 核起 2 槽；每个作业内含转写/OCR/视觉多个线程组）
+ANALYSIS_CAPACITY = compute_budget.analysis_slots()
+_analysis_semaphore = threading.Semaphore(ANALYSIS_CAPACITY)
 
 
 def _run_prescreen(

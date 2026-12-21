@@ -17,6 +17,7 @@ import random
 import pytest
 
 from dramaclip.engines.exporter import encoder
+from dramaclip.infra import compute_budget
 from dramaclip.infra.paths import resolve_resources_dir
 
 #: 与 `caption_font.fontsdir_option` 同一口径：正斜杠、盘符冒号转义
@@ -50,19 +51,21 @@ _CASES = {
 }
 
 _HASHES = {
-    # 声音淡入淡出改等功率曲线（afade 挂 curve=qsin）：六条案例的 afade 串都变了
-    # （每条都带 0.10s 的 cut 级音频淡），画面 fade 串未动。
-    "original": "45058308d082eed0134589b01d181967d00f195f2dfcf8ecfa65c583cecb24b3",
-    "narration": "6606e63cfdae4c8fd0c634fc6eacf40101a3c06594bcab492820166305fe72c9",
-    "ducked_fade": "3a45ad5fe50cc7dd9abfe974bb83974d7c3a5d726f9eac6d5304a8d1f13e7ba6",
-    "erase": "0e60fa3f441794e679959c1b8ecf165e2a1f7b809da4cb072924441871183a58",
-    "ass_label": "4faea01887bdfdefb2b56c0df5d1fa8a9ac7dba40ee8052499da493354941df1",
+    # 软编段命令加 `-threads <cpu//parallel>`（线程预算按核数均分）：libx264 五条变了，
+    # hw_jitter 走 h264_nvenc 不吃 -threads，未变。
+    "original": "8268d842a543193ff0a46d4e86e33dddcfe5f825bc33147f9a9d5a3995a96707",
+    "narration": "2451df89f627ad85a73a0fb09cd58a463c5af6cd0da7bcec05cd1e8951d016b8",
+    "ducked_fade": "f72391fa445b9951a254df474ef34cb9a9d0580fc2362b38f3b4f65a172b1b01",
+    "erase": "dbb53db8c45e44242be93f6b5a1cde3fb38a342e984bf14d9e53f500f5648411",
+    "ass_label": "32b228a4a3e74915d811f80dba538ff82f1963b5f9e3ef93e766766642196132",
     "hw_jitter": "2125adb78930d2ae5365ba39a5bf6c1dbd992ebe0125b2029141b48682a7ae9a",
 }
 
 
 @pytest.mark.parametrize("name", sorted(_CASES))
-def test_command_snapshot(name: str) -> None:
+def test_command_snapshot(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 软编 -threads 按本机核数算：钉 16 核，快照哈希才不随构建机变形。
+    monkeypatch.setattr(compute_budget, "cpu_count", lambda: 16)
     args = encoder.cut_segment_args(
         "src.mp4", "out.mp4", start=1.0, end=5.5, rng=random.Random(0), **_CASES[name]
     )

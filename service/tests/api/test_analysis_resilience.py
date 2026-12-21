@@ -215,8 +215,10 @@ def test_start_capacity_reject_is_zero_side_effect(
     """
     project_id, _episodes = _project_with_episodes(memory_db, tmp_path)
     context = _context(memory_db, tmp_path)
-    assert analysis_api._analysis_semaphore.acquire(blocking=False)
-    assert analysis_api._analysis_semaphore.acquire(blocking=False)
+    drained = 0
+    while analysis_api._analysis_semaphore.acquire(blocking=False):
+        drained += 1
+    assert drained == flows_analysis.ANALYSIS_CAPACITY
     try:
         with pytest.raises(RpcDomainError) as excinfo:
             analysis_api.start(context, {"project_id": project_id})
@@ -227,8 +229,8 @@ def test_start_capacity_reject_is_zero_side_effect(
         )
         assert context.cancel_events == {}
     finally:
-        analysis_api._analysis_semaphore.release()
-        analysis_api._analysis_semaphore.release()
+        for _ in range(drained):
+            analysis_api._analysis_semaphore.release()
 
 
 def test_start_submit_failure_releases_gate_and_terminates_job(
@@ -254,11 +256,13 @@ def test_start_submit_failure_releases_gate_and_terminates_job(
     context.executor = _ExplodingExecutor()
     with pytest.raises(RuntimeError, match="pool unavailable"):
         analysis_api.start(context, {"project_id": project_id})
-    # 闸位已归还：两次 acquire 都拿得到（容量回到 2）
-    assert analysis_api._analysis_semaphore.acquire(blocking=False)
-    assert analysis_api._analysis_semaphore.acquire(blocking=False)
-    analysis_api._analysis_semaphore.release()
-    analysis_api._analysis_semaphore.release()
+    # 闸位已归还：容量槽都能重新拿到
+    drained = 0
+    while analysis_api._analysis_semaphore.acquire(blocking=False):
+        drained += 1
+    assert drained == flows_analysis.ANALYSIS_CAPACITY
+    for _ in range(drained):
+        analysis_api._analysis_semaphore.release()
     # job 已终态化：不再被单飞守卫当成活任务，同项目可重新 start
     jobs = context.job_store.list_recent(limit=10)
     assert [str(job["status"]) for job in jobs] == ["failed"]
@@ -351,7 +355,8 @@ def test_start_holds_capacity_slot_until_task_completes(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """受理成功占一槽：第二笔 start 报 -32206（容量闸语义保持，未被预占重构稀释）。"""
-    project_id, _episodes = _project_with_episodes(memory_db, tmp_path)
+    """受理成功占一槽：容量槽占满后下一笔 start 报 -32206（容量闸语义保持，未被预占重构稀释）。"""
+    slots = flows_analysis.ANALYSIS_CAPACITY
     context = _context(memory_db, tmp_path)
     monkeypatch.setattr(flows_analysis, "_run_job", lambda *a, **k: None)
 
@@ -363,45 +368,48 @@ def test_start_holds_capacity_slot_until_task_completes(
             self.tasks.append((fn, args))
 
     context.executor = _RecordingExecutor()
-    result = analysis_api.start(context, {"project_id": project_id})
-    assert result["job_id"]
-    # 后两笔用另外的项目：同项目会被 -32205 单飞闸先拦，到不了容量闸。
+    # 多笔用不同项目：同项目会被 -32205 单飞闸先拦，到不了容量闸。
     # 项目 source_path 有 UNIQUE 约束，每个项目得换根路径。
-    second = projects_repo.create(memory_db, "剧二", str(tmp_path / "other"))
+    for index in range(slots):
+        root = tmp_path / f"proj{index}"
+        project = projects_repo.create(memory_db, f"剧{index}", str(root))
+        episodes_repo.replace_all(
+            memory_db,
+            str(project["id"]),
+            [
+                {
+                    "episode_number": 1,
+                    "source_path": str(root / "ep1.mp4"),
+                    "duration": 60.0,
+                }
+            ],
+        )
+        assert analysis_api.start(context, {"project_id": str(project["id"])})["job_id"]
+    extra_root = tmp_path / "extra"
+    extra = projects_repo.create(memory_db, "剧多余", str(extra_root))
     episodes_repo.replace_all(
         memory_db,
-        str(second["id"]),
+        str(extra["id"]),
         [
             {
                 "episode_number": 1,
-                "source_path": str(tmp_path / "other" / "ep1.mp4"),
-                "duration": 60.0,
-            }
-        ],
-    )
-    assert analysis_api.start(context, {"project_id": str(second["id"])})["job_id"]
-    third = projects_repo.create(memory_db, "剧三", str(tmp_path / "third"))
-    episodes_repo.replace_all(
-        memory_db,
-        str(third["id"]),
-        [
-            {
-                "episode_number": 1,
-                "source_path": str(tmp_path / "third" / "ep1.mp4"),
+                "source_path": str(extra_root / "ep1.mp4"),
                 "duration": 60.0,
             }
         ],
     )
     with pytest.raises(RpcDomainError) as excinfo:
-        analysis_api.start(context, {"project_id": str(third["id"])})
+        analysis_api.start(context, {"project_id": str(extra["id"])})
     assert excinfo.value.code == -32206
-    # 两笔受理的任务都跑完（含 finally 释放闸）后，闸位回到 2
+    # 受理的任务都跑完（含 finally 释放闸）后，闸位回到满容量
     for fn, args in context.executor.tasks:
         fn(*args)
-    assert analysis_api._analysis_semaphore.acquire(blocking=False)
-    assert analysis_api._analysis_semaphore.acquire(blocking=False)
-    analysis_api._analysis_semaphore.release()
-    analysis_api._analysis_semaphore.release()
+    drained = 0
+    while analysis_api._analysis_semaphore.acquire(blocking=False):
+        drained += 1
+    assert drained == slots
+    for _ in range(drained):
+        analysis_api._analysis_semaphore.release()
 
 
 def test_update_asr_rejected_while_analyzing(

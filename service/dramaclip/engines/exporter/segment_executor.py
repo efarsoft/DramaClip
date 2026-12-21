@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.exporter.film_assembly import _FALLBACK_CODEC
-from dramaclip.engines.exporter.hw_encoders import _video_codec_params
+from dramaclip.engines.exporter.hw_encoders import _codec_thread_args, _video_codec_params
 from dramaclip.engines.exporter.segment_job import SegmentJob
 from dramaclip.engines.exporter.signatures import _SIG_VERSION, _write_sig_atomic
 from dramaclip.infra.ffmpeg import runner
@@ -45,11 +45,17 @@ def run_cut(
     )
 
 
-def args_with_codec(args: list[str], video_codec: str) -> list[str]:
+def args_with_codec(args: list[str], video_codec: str, *, parallel: int = 1) -> list[str]:
     """把已构建段命令的 `-c:v <codec> <质量参数>` 区间整体换成目标编码器。"""
     start = args.index("-c:v")
     end = args.index("-c:a")
-    return [*args[: start + 1], video_codec, *_video_codec_params(video_codec), *args[end:]]
+    return [
+        *args[: start + 1],
+        video_codec,
+        *_video_codec_params(video_codec),
+        *_codec_thread_args(video_codec, parallel),
+        *args[end:],
+    ]
 
 
 def fallback_eligible(exc: runner.FfmpegError, args: list[str]) -> bool:
@@ -108,7 +114,7 @@ class SegmentExecutor:
         seg_path = Path(args[-1])
         with contextlib.suppress(OSError):
             seg_path.unlink(missing_ok=True)
-        fallback_args = args_with_codec(args, _FALLBACK_CODEC)
+        fallback_args = args_with_codec(args, _FALLBACK_CODEC, parallel=self.parallel)
         hw_codec = args[args.index("-c:v") + 1]
         if self.report_state is not None:
             self.report_state["fallback"] = True

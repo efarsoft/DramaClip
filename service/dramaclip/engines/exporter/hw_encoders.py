@@ -13,6 +13,8 @@ import logging
 import sys
 import threading
 
+from dramaclip.infra import compute_budget
+
 _LOGGER = logging.getLogger(__name__)
 
 # 硬编候选序按平台：Windows 三厂商 NVENC→AMF→QSV，Linux 只有 NVENC/QSV（AMF 的
@@ -70,6 +72,13 @@ def _video_codec_params(video_codec: str) -> list[str]:
     # medium：交付场景同 CRF 画质明显优于 veryfast（编码时间约两倍，段级
     # 并行下可接受）；探针真试编与正式段读同一处，签名天然一致。
     return ["-preset", "medium", "-crf", "20"]
+
+
+def _codec_thread_args(video_codec: str, parallel: int = 1) -> list[str]:
+    """软件编码每段 ffmpeg 的线程数：按核数与并发段数均分（硬编不吃 -threads）。"""
+    if video_codec != "libx264":
+        return []
+    return ["-threads", str(compute_budget.encode_threads(parallel))]
 
 
 def _hw_probe_args(video_codec: str) -> list[str]:

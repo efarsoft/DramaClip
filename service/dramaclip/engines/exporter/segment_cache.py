@@ -53,6 +53,8 @@ class BuildSegmentsInput:
     drama_spec: Any
     # 人声统一链（E3，默认开）：它改的是段内音频本身，所以进退两向都要进签名
     voice_chain: bool = True
+    # 段级并发数：软编 -threads 按它均分核数（只影响编码线程，不进签名）
+    parallel: int = 2
 
 
 def _subtitle_source(
@@ -254,6 +256,7 @@ def _fresh_job(
         ai_label_vf=None if config.label_spec is None else config.label_spec.vf,
         drama_name_vf=None if config.drama_spec is None else config.drama_spec.vf,
         tail=tail_window,
+        parallel=config.parallel,
         tail_erase_windows=(
             None
             if tail_window is None

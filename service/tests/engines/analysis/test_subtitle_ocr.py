@@ -9,6 +9,7 @@ import pytest
 
 from dramaclip.engines.analysis import subtitle_ocr
 from dramaclip.engines.analysis.subtitle_ocr import _Band, _merge_runs, _pick_band
+from dramaclip.infra import compute_budget
 
 _B = _Band(top=0.6, bottom=0.72)
 
@@ -257,7 +258,7 @@ def test_char_budget_stops_submitting_new_frames(
         max_chars=4,
     )
 
-    assert len(seen) <= subtitle_ocr._OCR_WORKERS
+    assert len(seen) <= compute_budget.ocr_workers()
     assert len(segments) == 1
     assert not frames_dir.exists()
 

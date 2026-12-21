@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from dramaclip.infra import compute, gpu, gpu_fuse, process_guard
+from dramaclip.infra import compute, compute_budget, gpu, gpu_fuse, process_guard
 from dramaclip.infra.model_manager import audio_assets
 from dramaclip.infra.openai_http import json_body
 
@@ -443,7 +443,7 @@ class AudiocppServer:
         self._models = _normalize_models(models)
         self._backend = backend
         self._threads = (
-            threads if threads is not None else min(8, max(2, (os.cpu_count() or 4) // 2))
+            threads if threads is not None else compute_budget.llama_threads()
         )
         self._device_name = device_name.strip()
         self._proc: subprocess.Popen[str] | None = None

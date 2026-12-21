@@ -353,6 +353,7 @@ def _export_plan_once(
             label_spec=label_spec,
             drama_spec=drama_spec,
             voice_chain=voice_chain,
+            parallel=parallel,
         )
     )
     execute_segments(

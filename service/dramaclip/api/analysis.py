@@ -23,6 +23,7 @@ from dramaclip.engines.semantic import (
 )
 from dramaclip.flows import speaker_identity_flow, story_bible_flow
 from dramaclip.flows.analysis import (
+    ANALYSIS_CAPACITY,
     _analysis_semaphore,
     _run_analysis_gated,
     _run_prescreen,
@@ -296,7 +297,10 @@ def start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     # 拒绝路径留下僵尸 pending job，被 _assert_no_active_ingest 匹配后该项目后续
     # start/prescreen 永久 -32205 直到重启清扫——「池饱和两槽全灭」的第二形态。
     if not _analysis_semaphore.acquire(blocking=False):
-        raise RpcDomainError(-32206, "已有分析任务在跑（并发上限 2），请等待完成后再发起")
+        raise RpcDomainError(
+            -32206,
+            f"已有分析任务在跑（并发上限 {ANALYSIS_CAPACITY}），请等待完成后再发起",
+        )
     job_id: str | None = None
     try:
         job_id = context.job_store.create("analysis", ref_id=project_id)

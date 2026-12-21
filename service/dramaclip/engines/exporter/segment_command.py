@@ -17,7 +17,7 @@ from dramaclip.engines.exporter.bed_level import (  # noqa: F401 - 转出口，�
     _NARRATION_BED_VOLUME,
 )
 from dramaclip.engines.exporter.film_assembly import _COLOR_ARGS, _SEGMENT_SAMPLE_RATE
-from dramaclip.engines.exporter.hw_encoders import _video_codec_params
+from dramaclip.engines.exporter.hw_encoders import _codec_thread_args, _video_codec_params
 from dramaclip.engines.exporter.voice_chain import chain_filter as _voice_chain_filter
 from dramaclip.engines.subtitle import caption_font
 from dramaclip.infra import config
@@ -324,6 +324,7 @@ def cut_segment_args(
     voice_chain: bool = True,
     tail: tuple[str, float, float] | None = None,
     tail_erase_windows: list[tuple[float, float]] | None = None,
+    parallel: int = 2,
 ) -> list[str]:
     """构建单段切割命令（Phase A）。
 
@@ -523,6 +524,7 @@ def cut_segment_args(
         "-c:v",
         video_codec,
         *_video_codec_params(video_codec),
+        *_codec_thread_args(video_codec, parallel),
         *_COLOR_ARGS,
         "-c:a",
         "aac",

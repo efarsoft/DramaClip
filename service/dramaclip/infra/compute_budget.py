@@ -44,6 +44,26 @@ def cpu_count() -> int:
     return os.cpu_count() or 1
 
 
+def llama_threads() -> int:
+    """llama-server / audio.cpp 服务端线程数：半核夹在 2~8（两种原生运行时同口径）。"""
+    return min(8, max(2, cpu_count() // 2))
+
+
+def ocr_workers() -> int:
+    """字幕 OCR 帧识别并发：每 4 核 1 个 worker，1~4（每个 ORT 会话自己还会开线程）。"""
+    return max(1, min(4, cpu_count() // 4))
+
+
+def analysis_slots() -> int:
+    """同时运行的分析作业数：8 核起 2 槽（每作业内含转写/OCR/视觉多个线程组）。"""
+    return max(1, min(2, cpu_count() // 8))
+
+
+def encode_threads(parallel: int) -> int:
+    """软件编码（libx264）每段 ffmpeg 的线程数：核数按并发段数均分，至少 2。"""
+    return max(2, cpu_count() // max(1, parallel))
+
+
 def _ram_gb() -> tuple[float, float]:
     """(总内存, 可用内存)；探测不到给 (0, 0)——调用方按「不限」处理，不装死。"""
     try:

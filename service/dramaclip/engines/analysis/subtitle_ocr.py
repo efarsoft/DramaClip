@@ -15,7 +15,7 @@ from typing import Any
 
 from dramaclip.engines.analysis.models import OcrSegment
 from dramaclip.engines.analysis.transcriber import simplify
-from dramaclip.infra import compute
+from dramaclip.infra import compute, compute_budget
 from dramaclip.infra.ffmpeg import runner
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,7 +31,6 @@ _LINE_H_MIN = 0.03        # 台词行框高度下限：切镜半帧的标点残�
 _LINE_H_MAX = 0.13        # 上限：真机 10 集实测最宽一档 0.108，两行合并/幕墙聚合 ≥0.15
 _HEAD_PAD_S = 0.5         # 字幕条起点向前补（采样间隔一半；邻条间距的一半封顶，见 _merge_runs）
 _TAIL_PAD_S = 1.0         # 字幕条结尾向后补（采样间隔 + 消失延迟；同样受邻条间距封顶）
-_OCR_WORKERS = 4        # 帧识别并行度（onnxruntime session 线程安全）
 _MERGE_RATIO = 0.85       # 相邻帧文本相似度阈值（OCR 抖动容差）
 _MAX_SAMPLE_FRAMES = 7200       # 1fps 抽帧帽（2 小时）：长视频不再无限落盘（P1-15）
 _MAX_OCR_CHARS = 200_000   # 单集 OCR 字符预算：到帽即停，ASR 仍全量覆盖
@@ -188,7 +187,8 @@ def _recognize_frames(
         return index, boxes
 
     processed = 0
-    with ThreadPoolExecutor(max_workers=_OCR_WORKERS) as pool:
+    workers = compute_budget.ocr_workers()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         for chunk in _iter_sample_frame_chunks(
             video_path,
             work_dir,
@@ -213,7 +213,7 @@ def _recognize_frames(
                 pending[pool.submit(_recognize, item)] = None
                 return True
 
-            for _ in range(min(_OCR_WORKERS, remaining)):
+            for _ in range(min(workers, remaining)):
                 if not submit_one():
                     break
             while pending:
