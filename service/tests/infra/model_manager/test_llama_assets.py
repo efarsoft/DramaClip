@@ -100,6 +100,10 @@ def test_variant_reason_names_the_driver_fact() -> None:
     assert "Intel" in intel and "Arc" in intel and "Vulkan" in intel and "ReBAR" in intel
     old = llama_assets.variant_reason("vulkan", "11.8", "8.6", "nvidia")
     assert "11.8" in old
+    # 低于 CUDA 12.4 档下限（Maxwell 5.0）落 vulkan 是算力问题，不是驱动问题
+    low_cap = llama_assets.variant_reason("vulkan", "13.0", "3.5", "nvidia")
+    assert "5.0" in low_cap and "算力" in low_cap and "驱动" not in low_cap
+    assert llama_assets.variant_reason("vulkan", "", "", "") == "指定 Vulkan 档（未做显卡探测）"
     assert "CPU" in llama_assets.variant_reason("cpu", "", "", "")
 
 

@@ -202,7 +202,14 @@ def variant_reason(
                     f"新架构（算力 {compute_cap}）要 CUDA 13 档，驱动只到 CUDA "
                     f"{max_cuda_version or '?'}：装 Vulkan 档"
                 )
+            if 0 < _cc(compute_cap) < _MAXWELL_CC:
+                return (
+                    f"N 卡算力 {compute_cap} 低于 CUDA 12.4 档下限 5.0"
+                    "（构建无该架构内核）：装 Vulkan 档"
+                )
             return f"N 卡驱动 CUDA {max_cuda_version or '读不出'} 跑不了 CUDA 档：装 Vulkan 档兜底"
+        if not vendor:
+            return "指定 Vulkan 档（未做显卡探测）"
         label = gpu.VENDOR_LABELS.get(vendor, "非 N 卡")
         if vendor == "intel":
             return (
@@ -265,10 +272,9 @@ def install(
         compute_cap = str(snapshot.get("compute_cap") or "")
         variant = variant_for(adapters, max_cuda, compute_cap)
         vendor = str(snapshot.get("vendor") or "")
+        reason = variant_reason(variant, max_cuda, compute_cap, vendor)
     else:
-        max_cuda = ""
-        compute_cap = ""
-        vendor = ""
+        reason = f"指定 {variant} 档"
     assets = assets_for(variant)
     dest = tool_dir(data_dir)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -342,7 +348,5 @@ def install(
         "dir": str(dest),
         "variant": variant,
         "tag": LLAMA_TAG,
-        "variant_reason": variant_reason(
-            variant, max_cuda, compute_cap, vendor
-        ),
+        "variant_reason": reason,
     }

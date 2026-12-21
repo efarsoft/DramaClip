@@ -90,6 +90,11 @@ def test_variant_reason_names_the_driver_fact() -> None:
     assert "Intel" in intel and "Arc" in intel and "Vulkan" in intel and "ReBAR" in intel
     old = audio_assets.variant_reason("vulkan", "11.8", "8.6", "nvidia")
     assert "11.8" in old
+    # Maxwell/Pascal 6.0 落 vulkan 是算力低于 6.1 门槛（驱动够也跑不了），不是驱动问题
+    low_cap = audio_assets.variant_reason("vulkan", "13.0", "5.2", "nvidia")
+    assert "6.1" in low_cap and "算力" in low_cap and "驱动" not in low_cap
+    # 显式指定变体（无探测）不冒充「非 N 卡」
+    assert audio_assets.variant_reason("vulkan", "", "", "") == "指定 Vulkan 档（未做显卡探测）"
     assert "CPU" in audio_assets.variant_reason("cpu", "", "", "")
 
 
