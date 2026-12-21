@@ -5,6 +5,7 @@
  * llama-server 缺失或模型未装时分析按分档跳过视觉轨（warn 留痕，不挡出片）。
  */
 import { Button } from 'antd';
+import { EyeOutlined } from '@ant-design/icons';
 import type { ReactElement } from 'react';
 import type { EngineConfig, ModelInfo } from '@dramaclip/protocol';
 import { tokens } from '../../styles/theme';
@@ -53,6 +54,7 @@ export function VisionTab({
       {activeCloud !== undefined ? (
         <ActiveEngineCard
           domain="画面理解 VL"
+          icon={<EyeOutlined />}
           title={activeCloud.name}
           state={null}
           hint={`云端视觉 · 按 token 计费 · 模型 ${activeCloud.model}`}
@@ -173,6 +175,9 @@ function ActiveCard({
   const device = settings['vision.device'] ?? 'auto';
   const card: ActiveCardProps = {
     domain: '画面理解 VL',
+    icon: <EyeOutlined />,
+    // 视觉轨关闭（没有选中档位）时不挂「当前生效」，避免和「未启用」标题自相矛盾。
+    currentTag: active !== undefined,
     title: active?.name ?? '未启用（视觉轨关闭）',
     state,
     hint: '设置里没有生效档位——下方资产库选一档即启用；关闭即回到纯台词解说',

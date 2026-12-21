@@ -24,6 +24,8 @@ export interface ActiveCardProps {
   progress?: number;
   /** 标题左侧的域线性图标（44 软底图标块）；不传则不占位。 */
   icon?: ReactNode;
+  /** 是否在标题旁显示「当前生效」药丸；视觉轨关闭 / 尚未选引擎时传 false。默认显示。 */
+  currentTag?: boolean;
   picker?: ReactNode;
   actions?: ReactNode;
   props: readonly ActiveProp[];
@@ -41,6 +43,7 @@ export function ActiveEngineCard({
   stateNote,
   progress,
   icon,
+  currentTag = true,
   picker,
   actions,
   props,
@@ -65,6 +68,7 @@ export function ActiveEngineCard({
         state={state}
         progress={progress}
         icon={icon}
+        currentTag={currentTag}
         subtitle={subtitle}
         picker={picker}
         actions={actions}
@@ -105,6 +109,7 @@ function HeroTop({
   state,
   progress,
   icon,
+  currentTag,
   subtitle,
   picker,
   actions,
@@ -113,6 +118,7 @@ function HeroTop({
   state: AssetState | null;
   progress?: number;
   icon?: ReactNode;
+  currentTag: boolean;
   subtitle?: string;
   picker?: ReactNode;
   actions?: ReactNode;
@@ -165,7 +171,7 @@ function HeroTop({
           >
             {title}
           </h2>
-          <TonePill tone="accent">当前生效</TonePill>
+          {currentTag && <TonePill tone="accent">当前生效</TonePill>}
           {state !== null && <StateBadge state={state} progress={progress} />}
         </div>
         {subtitle !== undefined && subtitle !== '' && (

@@ -216,6 +216,7 @@ function ActiveCard({
   const card: ActiveCardProps = {
     domain: '语音识别 ASR',
     icon: <AudioOutlined />,
+    currentTag: active !== undefined,
     title: active?.name ?? '未选择模型',
     state,
     hint: '设置里没有可用的识别模型，去下方资产库选一个；或切「云端配置」接云端转写',

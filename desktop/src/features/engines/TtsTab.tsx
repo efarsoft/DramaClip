@@ -4,6 +4,7 @@
  * 免模型的云端引擎单独走「无需本地模型」说明，不冒充体检结果。
  */
 import { Alert, Button } from 'antd';
+import { CustomerServiceOutlined } from '@ant-design/icons';
 import type { ReactElement } from 'react';
 import type { EngineConfig, ModelInfo } from '@dramaclip/protocol';
 import { tokens } from '../../styles/theme';
@@ -187,6 +188,7 @@ function CloudActiveCard({
   const voice = settings[voiceSettingKey(engine)] ?? '';
   const card: ActiveCardProps = {
     domain: '配音 TTS',
+    icon: <CustomerServiceOutlined />,
     title: config.name,
     state: null,
     hint: `云端合成 · 按量计费 · 模型 ${config.model}`,
@@ -275,6 +277,9 @@ function ActiveCard({
   const download = useDownloadState(active);
   const card: ActiveCardProps = {
     domain: '配音 TTS',
+    icon: <CustomerServiceOutlined />,
+    // 选了引擎（含 Edge 这类免安装引擎）才算当前生效；空选择不挂「当前生效」。
+    currentTag: engine !== '',
     title: active?.name ?? (engine === '' ? '未选引擎' : ttsEngineLabel(engine)),
     state,
     hint: '云端引擎，无需本地模型 · 需联网',
