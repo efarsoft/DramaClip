@@ -62,8 +62,11 @@ const METHOD_TIMEOUT_MS: Readonly<Record<string, number>> = {
   'export.selfcheck': 60_000,
   'export.publish_report': 120_000,
   'export.import_settlement_csv': 120_000,
-  // 引擎：自检真要加载模型（ASR 在 CPU 上十几秒起）
-  'engines.selftest': 300_000,
+  // 引擎：自检真要加载模型。ASR 在 CPU 上十几秒；TTS 大模型在缺少 GPU 内核的老卡
+  // （如 Maxwell sm_52）上会先撞 CUDA 错误再熔断重建到 CPU，4GB 级权重冷载加合成
+  // 实测约百秒，共享 TTS worker 时还要排队。与服务端单次合成 600s 上限对齐，
+  // 避免客户端先超时放弃、后端却在几十秒后写回成功账本（界面仍挂“待自检”）。
+  'engines.selftest': 600_000,
   'engines.selftest_results': 60_000,
   'engine_configs.test': 120_000,
   // TTS：试听/清理参考音/自动选音色都可能先加载模型

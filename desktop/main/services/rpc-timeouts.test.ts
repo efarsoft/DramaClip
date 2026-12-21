@@ -14,6 +14,8 @@ describe('timeoutFor', () => {
     expect(timeoutFor('project.scan_episodes')).toBeGreaterThanOrEqual(120_000);
     expect(timeoutFor('narration.plan_variants')).toBeGreaterThanOrEqual(120_000);
     expect(timeoutFor('tts.auto_voice')).toBeGreaterThanOrEqual(120_000);
+    // CPU 兜底的大模型自检要覆盖冷载+合成+排队，不能低于服务端合成上限量级。
+    expect(timeoutFor('engines.selftest')).toBeGreaterThanOrEqual(600_000);
   });
 
   it('表里每个方法名都是协议里的 RPC（拼错即永不生效）', () => {
