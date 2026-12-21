@@ -100,6 +100,23 @@ jobs:
       - name: sidecar 冒烟验证
         run: node scripts/verify_sidecar.mjs
 
+      # CPU 基础版运行时不入库（resources/runtimes 被 gitignore），干净克隆里没有；
+      # 发版前按内置 manifest 下载并校验 SHA256，electron-builder 再经 extraResources 随包。
+      # GPU 变体（CUDA/Vulkan 与 cudart）不内置，仍由应用内下载或网盘离线导入。
+      - name: 准备随包 CPU 运行时（audio.cpp / llama.cpp）
+        run: npm run dist:runtimes
+
+      - name: 校验 CPU 运行时归档已就位
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in \
+            resources/runtimes/audio.cpp/*.zip \
+            resources/runtimes/llama.cpp/*.zip; do
+            test -s "$f"
+          done
+          ls -lh resources/runtimes/audio.cpp resources/runtimes/llama.cpp
+
       # electron 包的 postinstall 在 npm 11.19 安装脚本新策略下不保证执行
       # （electronDist 缺失实证）：显式跑一次 install.js，已就位则幂等跳过
       - name: 就位 Electron 预编译产物
