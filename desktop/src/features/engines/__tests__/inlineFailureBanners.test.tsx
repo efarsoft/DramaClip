@@ -5,9 +5,10 @@
  */
 import { App as AntdApp } from 'antd';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CloudConfigSection } from '../CloudConfigSection';
+import { CloudConfigsPane } from '../CloudDomainUI';
+import { useEngineConfigs } from '../useEngineConfigs';
 import { PromptEditor } from '../PromptEditor';
 import { usePrompts } from '../usePrompts';
 
@@ -82,8 +83,14 @@ function wrapper({ children }: { children: ReactNode }): ReactNode {
 }
 
 describe('端点配置弹窗', () => {
+  // LLM 页与其他域共用 CloudConfigsPane；用真实配置动作 hook 驱动弹窗。
+  function LlmPane(): ReactElement {
+    const actions = useEngineConfigs('llm');
+    return <CloudConfigsPane domain="llm" actions={actions} note="测试用端点说明" />;
+  }
+
   async function openAddModal(): Promise<void> {
-    render(<CloudConfigSection domain="llm" />, { wrapper });
+    render(<LlmPane />, { wrapper });
     fireEvent.click(await screen.findByRole('button', { name: /添加配置/ }));
     await screen.findByText('端点配置（OpenAI 兼容）');
   }

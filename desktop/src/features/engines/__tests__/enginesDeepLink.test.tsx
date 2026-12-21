@@ -164,7 +164,8 @@ describe('/engines/:tab 深链选 tab', () => {
 
   it('llm 深链直接落文案模型端点配置页', async () => {
     page('/engines/llm');
-    expect(await screen.findByText('云端 / 本地端点（OpenAI 兼容）')).toBeTruthy();
+    // 统一云端端点模板：空态也有「添加配置」入口；本地模型说明卡保留。
+    expect(await screen.findByRole('button', { name: /添加配置/ })).toBeTruthy();
     expect(screen.getByText('本地大模型')).toBeTruthy();
   });
 
