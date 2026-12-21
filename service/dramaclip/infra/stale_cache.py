@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import pathlib
 import threading
 import time
 from collections.abc import Callable
 from typing import Any, cast
+
+from dramaclip.infra.atomic_file import atomic_write_text
 
 
 class _Entry[T]:
@@ -123,14 +124,10 @@ class StaleWhileRevalidate[T]:
         if self._snapshot_path is None:
             return
         path = self._snapshot_path(key)
-        tmp = path.with_name(path.name + ".tmp")
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps({"value": value}, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, path)
-        except (OSError, TypeError, ValueError):
-            with contextlib.suppress(OSError):
-                tmp.unlink()
+        with contextlib.suppress(OSError, TypeError, ValueError):
+            atomic_write_text(
+                path, json.dumps({"value": value}, ensure_ascii=False), encoding="utf-8"
+            )
 
     def _spawn(self, key: str, flight: _Flight[T]) -> None:
         """调用方须已持锁。起不了线程就撤掉这次在途：旧值照回，下个调用再试。"""

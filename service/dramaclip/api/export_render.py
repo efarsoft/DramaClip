@@ -105,23 +105,15 @@ _AIGC_MISSING_PRODUCER_MSG = (
 )
 
 
-_VL_MOOD_TO_BGM: dict[str, str] = {
-    "紧张": "suspense", "惊悚": "suspense", "压迫": "suspense", "恐惧": "suspense",
-    "愤怒": "anger", "暴怒": "anger", "仇恨": "anger",
-    "胜利": "triumph", "爽": "triumph", "热血": "triumph", "畅快": "triumph", "狂喜": "triumph",
-    "悲伤": "sadness", "痛苦": "sadness", "绝望": "sadness", "心酸": "sadness", "崩溃": "sadness",
-}
-
-
 def _vl_dominant_mood(context: AppContext, plan_data: PlanData) -> str | None:
     """VL 画面轨 mood 众数 → BGM 情绪键；无数据/映射不足半数返回 None（不硬校准）。"""
     moods: list[str] = []
     for eid in sorted({str(seg.episode_id) for seg in plan_data.timeline}):
-        record = analysis_repo.get(context.conn, eid)
-        if record is None or not record.get("visual_track"):
+        raw = analysis_repo.get_visual_track(context.conn, eid)
+        if not raw:
             continue
         try:
-            vt = json.loads(str(record["visual_track"]))
+            vt = json.loads(str(raw))
         except (json.JSONDecodeError, TypeError):
             continue
         for frame in vt.get("frames") or []:
@@ -130,7 +122,8 @@ def _vl_dominant_mood(context: AppContext, plan_data: PlanData) -> str | None:
                 moods.append(mood)
     if len(moods) < 3:
         return None
-    mapped = [m for m in moods if m in _VL_MOOD_TO_BGM]
+    mood_map = bgm_selector.VL_MOOD_TO_BGM
+    mapped = [m for m in moods if m in mood_map]
     if len(mapped) < len(moods) / 2:
         return None
     from collections import Counter

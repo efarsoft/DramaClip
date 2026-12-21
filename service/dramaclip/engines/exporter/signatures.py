@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.analysis.models import SpeechZone
 from dramaclip.engines.narration.models import TimelineSegment
+from dramaclip.infra.atomic_file import atomic_write_text
 
 _SIG_VERSION = 1
 
@@ -77,16 +76,11 @@ def _read_sig(seg_path: Path) -> dict[str, Any] | None:
 
 
 def _write_sig_atomic(seg_path: Path, payload: dict[str, Any]) -> None:
-    """签名原子落盘（tmp+replace，A5 缓存同形状）：崩溃只会丢 sig，不会留半截可误读的。"""
+    """签名原子落盘：崩溃只会丢 sig，不会留半截可误读的。"""
     sig_path = _sig_path_for(seg_path)
-    tmp = seg_path.with_name(f"{seg_path.stem}.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp.write_text(
-            json.dumps(payload, ensure_ascii=False, sort_keys=True), encoding="utf-8"
-        )
-        os.replace(tmp, sig_path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    atomic_write_text(
+        sig_path, json.dumps(payload, ensure_ascii=False, sort_keys=True), encoding="utf-8"
+    )
 
 
 def _reusable_subtitles(

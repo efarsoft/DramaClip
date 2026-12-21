@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import shutil
 import threading
 from pathlib import Path
@@ -30,6 +29,7 @@ from dramaclip.api.models_runtime import (
 )
 from dramaclip.engines import selftest as selftest_mod
 from dramaclip.infra import run_ledger
+from dramaclip.infra.atomic_file import atomic_write_text
 from dramaclip.infra.jobs import STATUS_RUNNING
 from dramaclip.infra.model_manager import downloader, importer, registry
 from dramaclip.transport.rpc import Router, RpcDomainError
@@ -413,9 +413,7 @@ def _journal_write(models_dir: Path, model_id: str, moves: list[tuple[Path, Path
         ensure_ascii=False,
         indent=2,
     )
-    staging = path.with_name(f"{path.name}.part")
-    staging.write_text(payload, encoding="utf-8")
-    os.replace(staging, path)
+    atomic_write_text(path, payload, encoding="utf-8")
 
 
 def _journal_read(models_dir: Path) -> tuple[str, list[tuple[Path, Path]]] | None:

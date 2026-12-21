@@ -145,6 +145,16 @@ def get(conn: sqlite3.Connection, episode_id: str) -> dict[str, Any] | None:
     return dict(zip(keys, row, strict=True))
 
 
+def get_visual_track(conn: sqlite3.Connection, episode_id: str) -> str | None:
+    """只取 visual_track 列（VL 画面轨 JSON）：配乐情绪校准只读这一列，不搬整行大 JSON。"""
+    row = conn.execute(
+        "SELECT visual_track FROM episode_analysis WHERE episode_id = ?", (episode_id,)
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    return str(row[0])
+
+
 def exists(conn: sqlite3.Connection, episode_id: str) -> bool:
     row = conn.execute(
         "SELECT 1 FROM episode_analysis WHERE episode_id = ?", (episode_id,)

@@ -37,7 +37,6 @@ from dramaclip.api.export_publish import (
 from dramaclip.api.export_render import (
     _AIGC_MISSING_PRODUCER_MSG,
     _ERR_AIGC_CONFIG,
-    _VL_MOOD_TO_BGM,  # noqa: F401 - 测试经 export_api 直呼
     _VOICE_NEEDED_ENGINES,
     _cleanup_export_segments,
     _engine_mode,
@@ -265,15 +264,6 @@ def submit(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         )
         accepted.append({"plan_id": plan_id, "export_id": export_id, "job_id": job_id})
     return {"exports": accepted, "rejected": rejected}
-
-
-def _auto_voice_available(conn: Any, episode_paths: dict[str, str]) -> bool:
-    """可行性判定：本剧剧集里是否存在可自动提取的参考段（带说话人的 4~10s 台词）。"""
-    from dramaclip.engines.tts import auto_voice
-
-    rows = [{"id": eid, "source_path": src} for eid, src in episode_paths.items()]
-    analysis_by_id = {str(row["id"]): analysis_repo.get(conn, str(row["id"])) for row in rows}
-    return auto_voice.pick_best_span(analysis_by_id, rows) is not None
 
 
 def _voice_issue_or_none(

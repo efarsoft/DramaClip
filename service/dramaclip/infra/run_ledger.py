@@ -14,11 +14,12 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from dramaclip.infra.atomic_file import atomic_write_text
 
 LEDGER_REL = Path("runtime") / "last_runs.json"
 THROTTLE_MS = 30_000
@@ -63,10 +64,9 @@ def record(
         rows = _read(path)
         rows[name] = {"ts": stamp, "ok": bool(ok), "note": str(note)[:_NOTE_LIMIT]}
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, path)
+            atomic_write_text(
+                path, json.dumps(rows, ensure_ascii=False), encoding="utf-8"
+            )
         except OSError:
             # 写不进去就把节流记忆退回去，下一次成功还能重试，不会一整天不记账
             _last_write_ms.pop(name, None)

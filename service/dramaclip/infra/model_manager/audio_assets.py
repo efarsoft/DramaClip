@@ -93,7 +93,6 @@ _BLACKWELL_CC = 10.0
 #: audio.cpp 的 CUDA 12.4 构建只含 sm_61 起的内核（实测 DLL 无 sm_50/52），Maxwell 5.x 与
 #: Pascal 6.0（P100）跑不了——低于 6.1 一律走 Vulkan；llama.cpp 不同（其构建含 sm_50）。
 _PASCAL_CC = 6.1
-_VENDOR_LABELS = {"nvidia": "NVIDIA", "amd": "AMD", "intel": "Intel", "other": "其他"}
 
 
 def tool_dir(data_dir: Path) -> Path:
@@ -249,7 +248,7 @@ def variant_reason(
                     f"{max_cuda_version or '?'}：装 Vulkan 档"
                 )
             return f"N 卡驱动 CUDA {max_cuda_version or '读不出'} 跑不了 CUDA 档：装 Vulkan 档兜底"
-        label = _VENDOR_LABELS.get(vendor, "非 N 卡")
+        label = gpu.VENDOR_LABELS.get(vendor, "非 N 卡")
         if vendor == "intel":
             return (
                 "Intel 显卡（Arc 独显 / 核显）：装 Vulkan 档"

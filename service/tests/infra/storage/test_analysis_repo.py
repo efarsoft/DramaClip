@@ -150,3 +150,12 @@ def test_upsert_keeps_characters_and_set_characters_keeps_asr(
     record = repo.get(memory_db, episode_id)
     assert json.loads(record["characters"]) == [{"label": "角色B"}]
     assert record["asr_segments"] == "[]"
+
+
+def test_get_visual_track_reads_only_that_column(memory_db: sqlite3.Connection) -> None:
+    """配乐情绪校准只取 visual_track 列（不搬 asr/ocr/scene 大 JSON）。"""
+    episode_id = _seed_episode(memory_db)
+    assert repo.get_visual_track(memory_db, episode_id) is None
+    _upsert(memory_db, episode_id, visual_track='{"frames": [{"mood": "紧张"}]}')
+    assert repo.get_visual_track(memory_db, episode_id) == '{"frames": [{"mood": "紧张"}]}'
+    assert repo.get_visual_track(memory_db, "missing") is None

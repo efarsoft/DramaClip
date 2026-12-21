@@ -88,8 +88,6 @@ _BLACKWELL_CC = 10.0
 # CUDA 12.x 支持的最低架构（Maxwell 5.0）；更低（Kepler）只能走 Vulkan。
 _MAXWELL_CC = 5.0
 
-_VENDOR_LABELS = {"nvidia": "NVIDIA", "amd": "AMD", "intel": "Intel", "other": "其他"}
-
 
 def tool_dir(data_dir: Path) -> Path:
     return data_dir / "tools" / "llama.cpp"
@@ -205,7 +203,7 @@ def variant_reason(
                     f"{max_cuda_version or '?'}：装 Vulkan 档"
                 )
             return f"N 卡驱动 CUDA {max_cuda_version or '读不出'} 跑不了 CUDA 档：装 Vulkan 档兜底"
-        label = _VENDOR_LABELS.get(vendor, "非 N 卡")
+        label = gpu.VENDOR_LABELS.get(vendor, "非 N 卡")
         if vendor == "intel":
             return (
                 "Intel 显卡（Arc 独显 / 核显）：装 Vulkan 档"

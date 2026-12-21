@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip import capabilities
+from dramaclip.infra.atomic_file import atomic_write_text
 
 
 @dataclass(frozen=True)
@@ -182,14 +182,8 @@ def _write_status_disk(models_dir: Path) -> None:
     if not snapshot:
         return
     path = status_cache_path(models_dir)
-    tmp = path.with_name(path.name + ".tmp")
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
-    except (OSError, TypeError, ValueError):
-        with contextlib.suppress(OSError):
-            tmp.unlink()
+    with contextlib.suppress(OSError, TypeError, ValueError):
+        atomic_write_text(path, json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
 
 
 def _hydrate_status_disk(models_dir: Path) -> bool:

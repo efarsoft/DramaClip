@@ -75,6 +75,7 @@ _VENDOR_MATCHES = (
     ("intel", ("intel",)),
 )
 _VENDOR_ORDER = ("nvidia", "amd", "intel", "other")
+VENDOR_LABELS = {"nvidia": "NVIDIA", "amd": "AMD", "intel": "Intel", "other": "其他"}
 _INTEL_ARC_TOKENS = ("arc", "ultra")
 _INTEL_VENDOR_ID = 0x8086
 

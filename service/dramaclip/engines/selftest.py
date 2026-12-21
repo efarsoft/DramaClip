@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.infra import compute
+from dramaclip.infra.atomic_file import atomic_write_text
 from dramaclip.infra.model_manager.registry import ModelSpec
 from dramaclip.infra.paths import resolve_resources_dir
 
@@ -348,7 +349,7 @@ def save_result(models_dir: Path, key: str, result: dict[str, Any]) -> dict[str,
     data[key] = stamped
     models_dir.mkdir(parents=True, exist_ok=True)
     path = models_dir / _RESULTS_NAME
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_text(
+        path, json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
     return stamped
