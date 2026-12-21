@@ -118,3 +118,188 @@ def test_unmodelled_object_results_are_frozen() -> None:
         f"冻结清单里有方法已不再是无模型（补了模型或改成了非 object 结果）："
         f"{sorted(removed)}——从 _UNMODELLED_FROZEN 删掉这些键"
     )
+
+
+# ── 冻结面第二批：$ref 出参与入参对象（此前只有内联 object 出参有冻结） ─────
+
+#: 有 `$ref` 出参但没有出参模型的方法（只许减不许增）。
+_REF_RESULT_FROZEN: frozenset[str] = frozenset({
+    "analysis.speaker_alias_table",
+    "analysis.speaker_rename_apply",
+    "analysis.speaker_rename_preview",
+    "bgm.import",
+    "bgm.library",
+    "bgm.rescan",
+    "bgm.runtime_status",
+    "engine_configs.create",
+    "engine_configs.enable",
+    "engine_configs.update",
+    "engines.selftest",
+    "models.import_inspect",
+    "project.create",
+    "project.duplicate",
+    "project.overview",
+    "project.overview_narrative",
+    "project.rename",
+    "project.set_voice",
+    "voice.archive",
+    "voice.create",
+    "voice.extract_from_project",
+    "voice.import",
+    "voice.project_state",
+    "voice.update",
+})
+
+#: 入参带对象结构、但没有请求模型的 RPC 方法（只许减不许增）。
+_INPUT_OBJECT_FROZEN: frozenset[str] = frozenset({
+    "analysis.cancel",
+    "analysis.episode_detail",
+    "analysis.episodes",
+    "analysis.export_transcripts",
+    "analysis.prescreen",
+    "analysis.rebuild_speakers",
+    "analysis.rebuild_story_bible",
+    "analysis.results",
+    "analysis.resync_semantic",
+    "analysis.speaker_alias_table",
+    "analysis.speaker_mapping",
+    "analysis.speaker_rename_apply",
+    "analysis.speaker_rename_preview",
+    "analysis.start",
+    "analysis.status",
+    "analysis.story_bible",
+    "analysis.update_asr",
+    "bgm.library",
+    "bgm.rescan",
+    "bgm.runtime_status",
+    "engine_configs.create",
+    "engine_configs.delete",
+    "engine_configs.enable",
+    "engine_configs.list",
+    "engine_configs.test",
+    "engine_configs.update",
+    "engines.selftest",
+    "export.ab_report",
+    "export.delete",
+    "export.ensure_covers",
+    "export.get",
+    "export.import_settlement_csv",
+    "export.list",
+    "export.list_works",
+    "export.platform_covers",
+    "export.publish_report",
+    "export.retry",
+    "export.selfcheck",
+    "export.set_publish_data",
+    "export.submit",
+    "models.audiocpp_install",
+    "models.audiocpp_status",
+    "models.clean_orphan",
+    "models.clean_residue",
+    "models.delete",
+    "models.download",
+    "models.import_commit",
+    "models.import_forget",
+    "models.import_inspect",
+    "models.import_records",
+    "models.llama_install",
+    "models.llama_status",
+    "models.orphan_list",
+    "models.runtime_import_local",
+    "models.verify",
+    "narration.draft_audio",
+    "narration.generate_titles",
+    "narration.get_plan",
+    "narration.list_plans",
+    "narration.llm_traces",
+    "narration.plan_trace",
+    "narration.plan_variants",
+    "narration.publish_pack",
+    "narration.recommend_modes",
+    "narration.update_titles",
+    "project.overview",
+    "project.overview_narrative",
+    "project.set_voice",
+    "prompts.list",
+    "prompts.reset",
+    "prompts.save",
+    "settings.update",
+    "system.health",
+    "system.recheck",
+    "tools.asr_start",
+    "tools.extract_start",
+    "tools.get_result",
+    "tools.rewrite",
+    "tools.tts",
+    "tts.auto_voice",
+    "tts.clean_reference",
+    "tts.preview",
+    "voice.archive",
+    "voice.create",
+    "voice.extract_from_project",
+    "voice.import",
+    "voice.list",
+    "voice.project_state",
+    "voice.update",
+})
+
+
+def _methods() -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    for path in sorted(_SCHEMAS.glob("*.json")):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        found.extend(doc.get("x-methods", []) or [])
+    return found
+
+
+def _has_object(value: Any) -> bool:
+    if isinstance(value, dict):
+        if value.get("type") == "object" or "properties" in value:
+            return True
+        combined = (
+            "oneOf",
+            "anyOf",
+            "allOf",
+        )
+        return (
+            any(_has_object(item) for item in (value.get("properties") or {}).values())
+            or _has_object(value.get("items"))
+            or any(
+                _has_object(item)
+                for key in combined
+                for item in value.get(key) or []
+            )
+        )
+    if isinstance(value, list):
+        return any(_has_object(item) for item in value)
+    return False
+
+
+def test_ref_results_without_models_are_frozen() -> None:
+    """`$ref` 出参同样要有模型或显式冻结：新增无模型 $ref 出参会当场红。"""
+    actual = {
+        str(m.get("name"))
+        for m in _methods()
+        if isinstance(m.get("result"), dict)
+        and m["result"].get("$ref")
+        and str(m.get("name")) not in RESULT_MODELS
+    }
+    added = actual - _REF_RESULT_FROZEN
+    removed = _REF_RESULT_FROZEN - actual
+    assert not added, f"新增 $ref 出参没有登记出参模型：{sorted(added)}"
+    assert not removed, f"冻结清单里已补模型或改了形态，请删键：{sorted(removed)}"
+
+
+def test_unmodelled_input_objects_are_frozen() -> None:
+    """入参带对象结构的 RPC 方法同样只许减不许增（此前补了 24 个请求模型，无冻结）。"""
+    from dramaclip.transport.request_models import REQUEST_MODELS
+
+    actual = {
+        str(m.get("name"))
+        for m in _methods()
+        if _has_object(m.get("params") or {}) and str(m.get("name")) not in REQUEST_MODELS
+    }
+    added = actual - _INPUT_OBJECT_FROZEN
+    removed = _INPUT_OBJECT_FROZEN - actual
+    assert not added, f"新增对象入参方法没有登记请求模型：{sorted(added)}"
+    assert not removed, f"冻结清单里已补请求模型或改了形态，请删键：{sorted(removed)}"
