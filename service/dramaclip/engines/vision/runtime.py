@@ -81,6 +81,24 @@ def _local_pieces(
     return mains, mmprojs, data_dir / _SERVER_REL
 
 
+def _session_key(
+    data_dir: Path, exe: Path, model: Path, mmproj: Path, requested: str
+) -> tuple[str, str, str, str, str]:
+    """共享会话键：同一数据目录、同一组模型与运行时文件、同一设备意图才复用进程。"""
+
+    def _resolved(path: Path) -> str:
+        try:
+            return str(path.resolve())
+        except OSError:
+            return str(path)
+
+    return (_resolved(data_dir), _resolved(exe), _resolved(model), _resolved(mmproj), requested)
+
+
+_SESSIONS: dict[tuple[str, str, str, str, str], VisionSession] = {}
+_SESSIONS_LOCK = threading.Lock()
+
+
 def open_session(
     data_dir: Path, models_dir: Path, settings: dict[str, str]
 ) -> VisionSession | CloudVisionSession | None:
@@ -102,10 +120,18 @@ def open_session(
     mains, mmprojs, exe = _local_pieces(data_dir, models_dir, model_id)
     if not mains or not mmprojs or not exe.is_file():
         return None
-    return VisionSession(
-        model_id=model_id, exe=exe, model=mains[0], mmproj=mmprojs[0],
-        requested=_requested(settings), data_dir=data_dir,
-    )
+    requested = _requested(settings)
+    key = _session_key(data_dir, exe, mains[0], mmprojs[0], requested)
+    with _SESSIONS_LOCK:
+        session = _SESSIONS.get(key)
+        if session is None or session._closed:
+            session = VisionSession(
+                model_id=model_id, exe=exe, model=mains[0], mmproj=mmprojs[0],
+                requested=requested, data_dir=data_dir, pool_key=key,
+            )
+            _SESSIONS[key] = session
+        session._leases += 1
+        return session
 
 
 def diagnose_missing(
@@ -373,8 +399,10 @@ class CloudVisionSession:
 
 
 class VisionSession:
-    """一只 llama-server 子进程：跨集复用模型，用完 close。
+    """一只 llama-server 子进程：按 (data_dir, 模型, mmproj, exe, 设备意图) 共享租约复用。
 
+    多个分析作业并发时共用同一只进程（显存只占一份）；租约归零才真正停进程。
+    直接构造的会话不走共享池（各自独立，close 即停）。
     GPU 卸载在首次拉起时解析（见模块头）：auto 下设备清单里有可用 GPU 且显存够就
     整模型卸载，拉不起来回退 CPU 重启一次；显式 gpu 失败直接抛——承诺语义，不静默降速。
     """
@@ -382,6 +410,7 @@ class VisionSession:
     def __init__(
         self, *, model_id: str, exe: Path, model: Path, mmproj: Path,
         requested: str = "auto", data_dir: Path | None = None,
+        pool_key: tuple[str, str, str, str, str] | None = None,
     ) -> None:
         self.model_id = model_id
         self._exe = exe
@@ -392,46 +421,54 @@ class VisionSession:
         self._data_dir = data_dir
         self._proc: subprocess.Popen[str] | None = None
         self._report: ComputeReport | None = None
+        self._pool_key = pool_key
+        self._leases = 0
+        self._closed = False
+        self._lock = threading.RLock()
 
     def compute(self) -> ComputeReport | None:
         """实际后端回执；会话从未拉起（各集全走缓存）时没有证据，不编造。"""
         return self._report
 
     def _ensure(self) -> None:
-        if self._proc is not None and self._proc.poll() is None:
-            return
-        if self._proc is not None:
-            raise RuntimeError("llama-server 进程已退出，无法继续视觉描述")
-        choice = self._resolve_device()
-        if choice.device is not None:
-            backend = llama_device.backend_of(choice.device.device_id)
-            try:
-                self._launch(choice.device)
-            except RuntimeError as exc:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("视觉会话已关闭，无法继续视觉描述")
+            if self._proc is not None and self._proc.poll() is None:
+                return
+            if self._proc is not None:
+                # 进程已退出：清掉死进程重新解析拉起，不让整只共享会话永久报废
                 self._discard_proc()
-                if self._requested == "gpu":
-                    raise ComputeUnavailableError(
-                        f"{_COMPONENT} 请求 gpu：GPU 启动失败（{exc}）"
-                    ) from exc
-                self._launch(None)
+            choice = self._resolve_device()
+            if choice.device is not None:
+                backend = llama_device.backend_of(choice.device.device_id)
+                try:
+                    self._launch(choice.device)
+                except RuntimeError as exc:
+                    self._discard_proc()
+                    if self._requested == "gpu":
+                        raise ComputeUnavailableError(
+                            f"{_COMPONENT} 请求 gpu：GPU 启动失败（{exc}）"
+                        ) from exc
+                    self._launch(None)
+                    self._report = ComputeReport(
+                        component=_COMPONENT, requested="auto",
+                        resolved=backend, actual="cpu", fallback=True,
+                        reason=f"GPU 启动失败（{exc}）",
+                    )
+                    return
                 self._report = ComputeReport(
-                    component=_COMPONENT, requested="auto",
-                    resolved=backend, actual="cpu", fallback=True,
-                    reason=f"GPU 启动失败（{exc}）",
+                    component=_COMPONENT, requested=self._requested,
+                    resolved=backend, actual=backend, device=choice.device.name,
                 )
                 return
+            if self._requested == "gpu":
+                raise ComputeUnavailableError(f"{_COMPONENT} 请求 gpu：{choice.reason}")
+            self._launch(None)
             self._report = ComputeReport(
                 component=_COMPONENT, requested=self._requested,
-                resolved=backend, actual=backend, device=choice.device.name,
+                resolved="cpu", actual="cpu", reason=choice.reason,
             )
-            return
-        if self._requested == "gpu":
-            raise ComputeUnavailableError(f"{_COMPONENT} 请求 gpu：{choice.reason}")
-        self._launch(None)
-        self._report = ComputeReport(
-            component=_COMPONENT, requested=self._requested,
-            resolved="cpu", actual="cpu", reason=choice.reason,
-        )
 
     def _resolve_device(self) -> llama_device.Choice:
         """按 vision.device 与设备清单定后端；cpu 直落，不跑探测。"""
@@ -479,7 +516,7 @@ class VisionSession:
                         return
             except urllib.error.URLError:
                 time.sleep(2)
-        self.close()
+        self._discard_proc()
         raise RuntimeError(f"llama-server {_LOAD_TIMEOUT_S:.0f}s 内未就绪")
 
     def _discard_proc(self) -> None:
@@ -523,10 +560,23 @@ class VisionSession:
         return str(body["choices"][0]["message"]["content"])
 
     def close(self) -> None:
-        """关会话：terminate → 等真退 → 不退再 kill；返回时子进程已不在。
+        """归还会话：租约归零才真停进程；直接构造（不在共享池）的会话 close 即停。
 
         只发 terminate 不等（旧实现）会在 CUDA 上下文未及时释放时留下占显存的
         「已关」进程，下一次拉起抢不到显存——收尸必须确认。
         """
-        proc, self._proc = self._proc, None
-        process_guard.stop(proc)
+        key = self._pool_key
+        if key is not None:
+            with _SESSIONS_LOCK:
+                if self._closed:
+                    return
+                self._leases -= 1
+                if self._leases > 0:
+                    return
+                self._closed = True
+                if _SESSIONS.get(key) is self:
+                    _SESSIONS.pop(key, None)
+        with self._lock:
+            self._closed = True
+            proc, self._proc = self._proc, None
+            process_guard.stop(proc)

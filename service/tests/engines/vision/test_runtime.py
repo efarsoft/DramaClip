@@ -514,3 +514,83 @@ def test_cloud_session_reports_only_after_answering(
     report = session.compute()
     assert report is not None
     assert (report.component, report.actual) == ("vision.cloud", "cloud")
+
+
+# ── 共享租约：并发分析共用一只 llama-server，租约归零才停进程 ──
+
+
+def test_open_session_shares_one_process_until_all_leases_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models = tmp_path / "models"
+    model_dir = models / "vl" / "qwen3-vl-4b"
+    model_dir.mkdir(parents=True)
+    (model_dir / "Qwen3VL-4B-Instruct-Q4_K_M.gguf").write_bytes(b"x")
+    (model_dir / "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf").write_bytes(b"x")
+    exe = tmp_path / "tools" / "llama.cpp" / "llama-server.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+
+    spawned: list[list[str]] = []
+    stopped: list[object] = []
+
+    class _Proc:
+        returncode = None
+        pid = 88
+
+        def poll(self) -> None:
+            return None
+
+        def terminate(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    def fake_popen(cmd: list[str], **_kwargs: object) -> _Proc:
+        spawned.append(list(cmd))
+        return _Proc()
+
+    monkeypatch.setattr(runtime.subprocess, "Popen", fake_popen)  # type: ignore[attr-defined]
+    monkeypatch.setattr(runtime, "_free_port", lambda: 45222)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *_a, **_k: _FakeResp())
+    monkeypatch.setattr(runtime.llama_device, "list_devices", lambda *_a, **_k: [])
+    monkeypatch.setattr(runtime.process_guard, "stop", lambda proc, **_k: stopped.append(proc))
+
+    settings = {"vision.model": "qwen3-vl-4b", "vision.device": "cpu"}
+    first = runtime.open_session(tmp_path, models, settings)
+    second = runtime.open_session(tmp_path, models, settings)
+    assert first is second, "同配置并发开会话必须复用同一只进程"
+    first._ensure()  # noqa: SLF001 - 验证只拉一只
+    assert len(spawned) == 1
+
+    first.close()
+    assert stopped == [], "还有租约在用时不许停进程"
+    second.close()
+    assert len(stopped) == 1, "最后一个租约释放才收进程"
+
+
+def test_open_session_returns_fresh_session_after_pool_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """全部租约释放后再次开会话要拉新进程，不复用已关的旧对象。"""
+    models = tmp_path / "models"
+    model_dir = models / "vl" / "qwen3-vl-4b"
+    model_dir.mkdir(parents=True)
+    (model_dir / "Qwen3VL-4B-Instruct-Q4_K_M.gguf").write_bytes(b"x")
+    (model_dir / "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf").write_bytes(b"x")
+    exe = tmp_path / "tools" / "llama.cpp" / "llama-server.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(runtime.process_guard, "stop", lambda proc, **_k: None)
+
+    settings = {"vision.model": "qwen3-vl-4b", "vision.device": "cpu"}
+    first = runtime.open_session(tmp_path, models, settings)
+    assert first is not None
+    first.close()
+    again = runtime.open_session(tmp_path, models, settings)
+    assert again is not first
+    again.close()
