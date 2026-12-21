@@ -441,6 +441,140 @@ def test_spine_evidence_tolerates_minor_asr_variant_and_rebinds_verbatim(llm: An
     assert "拦住他" not in briefs[0].spine.evidence[0]
 
 
+def test_evidence_policy_defaults_loose_warn_and_overrides() -> None:
+    strict = angles.evidence_policy({})
+    assert (strict.mode, strict.threshold, strict.min_quotes, strict.enforce) == (
+        "strict", 0.88, 2, True
+    )
+    loose = angles.evidence_policy({"narration.evidence_mode": "loose"})
+    assert loose.threshold == 0.72 and loose.min_quotes == 2 and loose.enforce is True
+    warn = angles.evidence_policy({"narration.evidence_mode": "warn"})
+    assert warn.threshold == 0.88 and warn.enforce is False
+    custom = angles.evidence_policy(
+        {
+            "narration.evidence_match_threshold": "0.6",
+            "narration.evidence_min_quotes": "3",
+        }
+    )
+    assert custom.threshold == 0.6 and custom.min_quotes == 3
+    # 脏档位/越界/无法解析的值一律回退，不让坏设置打挂选题链。
+    bad = angles.evidence_policy(
+        {
+            "narration.evidence_mode": "nope",
+            "narration.evidence_match_threshold": "9",
+            "narration.evidence_min_quotes": "0",
+        }
+    )
+    assert (bad.mode, bad.threshold, bad.min_quotes) == ("strict", 0.88, 2)
+    # 显式留空 = 跟随当前档位默认（loose 仍只降阈值，不降级句数）。
+    followed = angles.evidence_policy(
+        {
+            "narration.evidence_mode": "loose",
+            "narration.evidence_match_threshold": "",
+            "narration.evidence_min_quotes": "",
+        }
+    )
+    assert followed.threshold == 0.72 and followed.min_quotes == 2
+
+
+def test_normalize_evidence_override_maps_and_validates() -> None:
+    assert angles.normalize_evidence_override(None) == {}
+    assert angles.normalize_evidence_override(
+        {"mode": "warn", "threshold": "0.7", "min_quotes": "1"}
+    ) == {
+        "narration.evidence_mode": "warn",
+        "narration.evidence_match_threshold": "0.7",
+        "narration.evidence_min_quotes": "1",
+    }
+    # 空串 = 清除自定义、回到档位默认。
+    assert angles.normalize_evidence_override({"threshold": ""}) == {
+        "narration.evidence_match_threshold": ""
+    }
+    for bad in (
+        {"mode": "bogus"},
+        {"threshold": 0.2},
+        {"threshold": "abc"},
+        {"min_quotes": 9},
+        {"min_quotes": "x"},
+    ):
+        with pytest.raises(ValueError):
+            angles.normalize_evidence_override(bad)
+    with pytest.raises(ValueError):
+        angles.normalize_evidence_override("not-a-dict")
+
+
+def test_plan_data_evidence_warnings_roundtrip_and_legacy_default() -> None:
+    """警告随 plan_data JSON 落库/回读；旧库行缺键为空表，且不碰 defects 排除约定。"""
+    from dramaclip.engines.narration.models import PlanData
+
+    plan = PlanData(mode="full_narration", evidence_warnings=["1 句引文未核实"])
+    dumped = plan.model_dump()
+    assert dumped["evidence_warnings"] == ["1 句引文未核实"]
+    assert "defects" not in dumped, "defects 仍走独立 defects_json 列，不进 plan_data"
+
+    restored = PlanData.model_validate(dumped)
+    assert restored.evidence_warnings == ["1 句引文未核实"]
+
+    legacy = PlanData.model_validate({"mode": "full_narration"})
+    assert legacy.evidence_warnings == []
+
+
+def test_validate_spine_passes_policy_threshold_to_grounding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """loose/自定义阈值必须真正传到逐句接地，而不是只改了策略对象。"""
+    from dramaclip.engines.narration.models import StorySpine
+
+    seen: list[float] = []
+
+    def fake_ground(quote: str, transcript: str, threshold: float = 0.88) -> str | None:
+        seen.append(threshold)
+        return "转写原句"
+
+    monkeypatch.setattr(angles.angle_evidence, "ground_evidence", fake_ground)
+    spine = StorySpine(
+        protagonist="老周",
+        goal="抢回账本",
+        counterpart="厂长",
+        cliffhanger="账本在谁手里",
+        cast=["老周", "厂长"],
+        evidence=["第一句", "第二句"],
+    )
+    policy = angles.EvidencePolicy(mode="loose", threshold=0.72, min_quotes=2)
+    warnings = angles._validate_spine(
+        spine, "老周和厂长在场", allowed=(), policy=policy
+    )
+    assert warnings == []
+    assert seen == [0.72, 0.72]
+    assert spine.evidence == ["转写原句", "转写原句"]
+
+
+def test_warn_evidence_mode_keeps_batch_and_attaches_warning(llm: Any) -> None:
+    """warn 档：接不上的引文不判死，移除问题句并把警告挂到该条 brief 上。"""
+    first = _angle(1, 1)
+    first["spine"]["evidence"] = ["第 1 集台词一", "模型编造的一句不存在的目标"]
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}]
+    settings = {**_SETTINGS, "narration.evidence_mode": "warn"}
+    briefs = _select(settings=settings)
+    assert len(briefs) == 3
+    assert briefs[0].spine is not None
+    assert briefs[0].spine.evidence == ["第 1 集台词一"]
+    assert briefs[0].warnings
+    assert "未能在转写中核实" in briefs[0].warnings[0]
+    # 其余两条没有证据警告。
+    assert briefs[1].warnings == []
+
+
+def test_warn_evidence_mode_still_rejects_invented_cast(llm: Any) -> None:
+    """放宽的只是字面接地；人物表等结构校验在 warn 档下依旧硬抛。"""
+    first = _angle(1, 1)
+    first["spine"]["cast"] = ["老周", "龙傲天"]
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
+    settings = {**_SETTINGS, "narration.evidence_mode": "warn"}
+    with pytest.raises(ValueError, match="spine.cast 有名字不在转写里"):
+        _select(settings=settings)
+
+
 def test_context_overflow_compacts_transcript_and_output_budget(llm: Any) -> None:
     """DeepSeek 上下文超限后不要原样重问：压缩转写并降低输出预算再试一次。"""
     episodes: list[dict[str, Any]] = []

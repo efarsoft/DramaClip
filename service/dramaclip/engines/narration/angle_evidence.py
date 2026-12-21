@@ -25,11 +25,12 @@ def _similarity(query: str, candidate: str) -> float:
     return best
 
 
-def ground_evidence(quote: str, transcript: str) -> str | None:
+def ground_evidence(quote: str, transcript: str, threshold: float = 0.88) -> str | None:
     """返回转写出处；找不到足够接近的句子时返回 None。
 
     仍不允许换事件、换人物或编造目标；只是容忍一两个同音字/虚词差异。模糊命中时
-    返回转写原句，不保留模型改写后的「证据」。
+    返回转写原句，不保留模型改写后的「证据」。``threshold`` 为滑窗相似度放行线，
+    由选题证据档位/用户自定义覆盖（默认 0.88 与历史行为一致）。
     """
     query = _norm(quote)
     transcript_norm = _norm(transcript)
@@ -50,6 +51,6 @@ def ground_evidence(quote: str, transcript: str) -> str | None:
         score = _similarity(query, candidate_norm)
         if score > best_score:
             best_text, best_score = candidate, score
-    if best_score >= 0.88:
+    if best_score >= threshold:
         return best_text
     return None

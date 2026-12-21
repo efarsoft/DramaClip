@@ -12,7 +12,13 @@ from typing import Any
 
 from dramaclip.api.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
-from dramaclip.engines.narration import copy_audit, mode_recommend, mode_templates, variant_scoring
+from dramaclip.engines.narration import (
+    angles,
+    copy_audit,
+    mode_recommend,
+    mode_templates,
+    variant_scoring,
+)
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration import promo_task as promo_task_rules
 from dramaclip.engines.narration import styles as styles_lib
@@ -43,6 +49,7 @@ _ERR_TASK_UNSUPPORTED = -32306
 _ERR_CTA_INVALID = -32307
 _ERR_EPISODE_INVALID = -32308
 _ERR_RAW_OPTIONS_INVALID = -32309
+_ERR_EVIDENCE_INVALID = -32312
 _ERR_PLAN_NOT_RENDERABLE = -32407
 
 # 界面 K 选择器的上限。再往上选题 prompt 会退化成让模型凑数，
@@ -389,6 +396,10 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
         )
     exclude_plan_ids = [str(item) for item in params.get("exclude_plan_ids", [])]
     excluded_angles = _excluded_angle_names(context, exclude_plan_ids)
+    try:
+        evidence_override = angles.normalize_evidence_override(params.get("evidence"))
+    except ValueError as exc:
+        raise RpcDomainError(_ERR_EVIDENCE_INVALID, str(exc)) from exc
 
     job_id = context.job_store.create("narration", ref_id=project_id)
     # 提交规格随项目设置持久化：页面重进/重启后，规划队列据此还原「模式×条数」骨架
@@ -428,6 +439,7 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
                 cancel_event,
                 promo_tasks,
                 raw_options,
+                evidence_override,
             )
         )
     except BaseException as exc:

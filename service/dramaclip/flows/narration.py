@@ -393,6 +393,9 @@ class _Variant:
     angle_block: str
     arc: str = ""
     spine: StorySpine | None = None
+    # warn 证据档下放行但未逐句接地的说明：随方案落库并在卡片提示「证据待核」，
+    # 不参与文案生成约束（问题句已在选题验收时从 spine.evidence 移除）。
+    evidence_warnings: tuple[str, ...] = ()
 
 
 def _slot_label(variant: _Variant, index: int) -> str:
@@ -641,6 +644,7 @@ def _angle_variants(
             ),
             arc=brief.arc,
             spine=brief.spine,
+            evidence_warnings=tuple(brief.warnings),
         )
         for brief in briefs
     ]

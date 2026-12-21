@@ -261,16 +261,22 @@ def _run_plan_variants(
     cancel_event: threading.Event,
     promo_tasks: list[str] | None = None,
     raw_options: dict[str, Any] | None = None,
+    evidence_override: dict[str, str] | None = None,
 ) -> None:
     """逐模式取 K 条方案意图 → 逐条成稿落库（配音推迟到勾选出片）。
 
     一剧三版可多选：promo_tasks 里每个目标各出一批（每模式每目标 k 条），
     每条方案仍只带一个 promo_task，数据模型不变。
+
+    ``evidence_override``：规划面板的本次证据口径覆盖（已在 API 层校验的
+    narration.evidence_* 键），只并入本 job 的 settings 副本，不写全局/项目设置。
     """
     task_axis = list(promo_tasks or []) or [""]
     try:
         context.job_store.mark_running(job_id)
         settings = _effective_settings(context, project_id)
+        if evidence_override:
+            settings.update(evidence_override)
         engine = {mode: mode_templates.resolve(mode, settings) for mode in modes}  # 卡片→引擎
         speaker_mapping = _speaker_mapping_of(settings)
         try:
@@ -352,6 +358,13 @@ def _run_plan_variants(
                 if cancel_event.is_set():
                     break
                 tag = f"{head}·{_slot_label(variant, index)}"
+                if variant.evidence_warnings:
+                    # warn 证据档：方案继续生成，但把「证据待核」写进作业日志，
+                    # 与卡片标记互为留痕（卡片读 PlanData.evidence_warnings）。
+                    context.notifier.log(
+                        "warning",
+                        f"{tag} 证据待核：{'；'.join(variant.evidence_warnings)[:200]}",
+                    )
                 try:
                     _reject_same_episode_sibling(engine[mode].base, variant, accepted)
                     # auto+母题配方：清任务级 _style_directives（题材静态映射的
@@ -540,6 +553,7 @@ def _plan_one(
                 "arc": variant.arc,
                 "style_seed": style_seed.label_of(settings),
                 "promo_task": promo_task,
+                "evidence_warnings": list(variant.evidence_warnings),
             }
         )
         _reject_overlap(plan, accepted_plans or [])
@@ -627,7 +641,13 @@ def _plan_one(
             angle_name=variant.name,
         )
     used_ids = sorted({segment.episode_id for segment in plan.timeline})
-    plan = plan.model_copy(update={"arc": variant.arc, "promo_task": promo_task})
+    plan = plan.model_copy(
+        update={
+            "arc": variant.arc,
+            "promo_task": promo_task,
+            "evidence_warnings": list(variant.evidence_warnings),
+        }
+    )
     # 模式结构审查放在最后：此时文案已定稿、时间轴已回填，查的是「这个模式
     # 承诺的形态到底有没有发生」。与 copy 缺陷并列落库（本函数只追加不覆盖）。
     plan = mode_audit.apply(plan, material=material, episodes=used_ids)

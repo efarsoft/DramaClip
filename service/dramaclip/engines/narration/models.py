@@ -202,6 +202,10 @@ class PlanData(BaseModel):
     style_seed: str = ""
     # 选题期定型的叙事脊柱（StorySpine）：文案层只读、不重写；旧库行/零文案模式为空。
     spine: StorySpine | None = None
+    # 选题证据警告（evidence_mode=warn 时的未接地/不足句数说明）：随 plan_data 落库，
+    # 方案卡显示「证据待核」。与 defects 分开：不触发文案重写、不阻断出片；
+    # 问题引文已从 spine.evidence 移除，这里只留人工核对线索。旧库行缺键为空表。
+    evidence_warnings: list[str] = Field(default_factory=list)
     # 一剧三版的叙事任务：pull_new/follow_next/retain；空串=旧库行/未指定。
     # 只锁任务/素材范围/结尾类型，不存目标秒数——长度由故事决定。
     promo_task: str = ""

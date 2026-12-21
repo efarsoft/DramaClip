@@ -110,6 +110,14 @@ DEFAULTS: dict[str, str] = {
     # 选段偏移："1"=选题避开全剧最著名桥段、往次级冲突/支线偏移（默认关——
     # 与钩子吸引力有张力，是用户权衡项不是出厂裁决）。
     "narration.angle_shift": "",
+    # 选题证据（spine.evidence 引文接地）严格度：
+    # strict=逐句接地（相似度阈值/最少句数用内置默认），不达标重掷直至判失败；
+    # loose=放宽字面相似度阈值（ASR 错字/虚词差异更易回填），句数要求不变；
+    # warn=按严格口径判定但不阻断，接不上的引文降级为方案警告（证据待核）继续出片。
+    # 自定义阈值/句数留空=跟随档位；非法值由 engines.narration.angles 解析时回退。
+    "narration.evidence_mode": "strict",
+    "narration.evidence_match_threshold": "",
+    "narration.evidence_min_quotes": "",
     # 字幕烧录开关：关（"false"）=成片不含生成的台词/旁白字幕（原声窗的原片台词
     # 字幕不受影响，照常烧）。默认开=现状零变化；存量 "1" 同样按开处理。
     "subtitle.burn": "true",

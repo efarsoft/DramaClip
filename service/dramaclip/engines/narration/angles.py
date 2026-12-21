@@ -8,10 +8,11 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.analysis import hotwords as cast_terms
@@ -55,6 +56,130 @@ _MAX_RELATION_CHARS = 40
 _MAX_PROP_NAME_CHARS = 30
 _SPINE_REQUIRED = ("protagonist", "goal", "counterpart", "cliffhanger")
 _PUNCT_RE = re.compile(r"[\s，。！？、：；…—“”‘’（）()·,.:;!?\"']+")
+
+# —— 选题引文（spine.evidence）接地严格度 ——
+# strict：历史行为，相似度 0.88、至少 2 句，不达标重掷直至判失败；
+# loose：只放宽字面相似度（ASR 同音/虚词差异），句数与结构要求不变；
+# warn：仍按严格口径判定，但不阻断选题——接不上的引文降级为方案警告（证据待核）。
+EVIDENCE_STRICT = "strict"
+EVIDENCE_LOOSE = "loose"
+EVIDENCE_WARN = "warn"
+_EVIDENCE_MODES = (EVIDENCE_STRICT, EVIDENCE_LOOSE, EVIDENCE_WARN)
+_DEFAULT_EVIDENCE_THRESHOLD = 0.88
+_LOOSE_EVIDENCE_THRESHOLD = 0.72
+_DEFAULT_EVIDENCE_MIN_QUOTES = 2
+_EVIDENCE_THRESHOLD_BOUNDS = (0.5, 0.95)
+_EVIDENCE_MIN_QUOTES_BOUNDS = (1, 4)
+
+
+@dataclass(frozen=True)
+class EvidencePolicy:
+    """一次选题运行的证据接地口径（全局/项目设置 + 规划单次覆盖解析而来）。"""
+
+    mode: str = EVIDENCE_STRICT
+    threshold: float = _DEFAULT_EVIDENCE_THRESHOLD
+    min_quotes: int = _DEFAULT_EVIDENCE_MIN_QUOTES
+
+    @property
+    def enforce(self) -> bool:
+        """warn 档只记账不判死；strict/loose 不达标仍走重掷/失败。"""
+        return self.mode != EVIDENCE_WARN
+
+
+def _optional_float(raw: Any) -> float | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_int(raw: Any) -> int | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return int(float(text))
+    except (TypeError, ValueError):
+        return None
+
+
+def evidence_policy(settings: dict[str, str] | None) -> EvidencePolicy:
+    """从设置解析证据档位；空值/越界/脏值一律回退到当前档位的内置默认。
+
+    阈值与最少句数是高级自定义项：留空跟随档位（loose 只降阈值，句数仍为 2），
+    显式给出但越界或无法解析时也回退，绝不让一个坏设置把选题链打挂。
+    """
+    settings = settings or {}
+    mode = str(settings.get("narration.evidence_mode") or EVIDENCE_STRICT).strip().lower()
+    if mode not in _EVIDENCE_MODES:
+        mode = EVIDENCE_STRICT
+    threshold_default = (
+        _LOOSE_EVIDENCE_THRESHOLD if mode == EVIDENCE_LOOSE else _DEFAULT_EVIDENCE_THRESHOLD
+    )
+    threshold = threshold_default
+    custom_threshold = _optional_float(settings.get("narration.evidence_match_threshold"))
+    if custom_threshold is not None:
+        low, high = _EVIDENCE_THRESHOLD_BOUNDS
+        if low <= custom_threshold <= high:
+            threshold = custom_threshold
+    min_quotes = _DEFAULT_EVIDENCE_MIN_QUOTES
+    custom_quotes = _optional_int(settings.get("narration.evidence_min_quotes"))
+    if custom_quotes is not None:
+        low, high = _EVIDENCE_MIN_QUOTES_BOUNDS
+        if low <= custom_quotes <= high:
+            min_quotes = custom_quotes
+    return EvidencePolicy(mode=mode, threshold=threshold, min_quotes=min_quotes)
+
+
+#: 规划面板单次覆盖的短字段 → settings 全键。
+_EVIDENCE_OVERRIDE_FIELDS: dict[str, str] = {
+    "mode": "narration.evidence_mode",
+    "threshold": "narration.evidence_match_threshold",
+    "min_quotes": "narration.evidence_min_quotes",
+}
+
+
+def normalize_evidence_override(raw: Any) -> dict[str, str]:
+    """规划「本次证据口径」入参校验，返回可直接并入 settings 的全键 dict。
+
+    与全局设置共用同一套值域；threshold/min_quotes 传空串或 None 表示清除自定义、
+    回到所选档位默认。只收这三个字段——不借覆盖通道注入任意 settings 键。
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("证据覆盖参数必须是对象")
+    out: dict[str, str] = {}
+    if raw.get("mode") not in (None, ""):
+        mode = str(raw["mode"]).strip().lower()
+        if mode not in _EVIDENCE_MODES:
+            raise ValueError(f"证据档位非法：{mode!r}（应为 strict/loose/warn）")
+        out[_EVIDENCE_OVERRIDE_FIELDS["mode"]] = mode
+    if "threshold" in raw:
+        value = raw["threshold"]
+        if value is None or str(value).strip() == "":
+            out[_EVIDENCE_OVERRIDE_FIELDS["threshold"]] = ""
+        else:
+            parsed_threshold = _optional_float(value)
+            low, high = _EVIDENCE_THRESHOLD_BOUNDS
+            if parsed_threshold is None or not (low <= parsed_threshold <= high):
+                raise ValueError(f"相似度阈值需在 {low}~{high} 之间，实得 {value!r}")
+            out[_EVIDENCE_OVERRIDE_FIELDS["threshold"]] = f"{parsed_threshold:g}"
+    if "min_quotes" in raw:
+        value = raw["min_quotes"]
+        if value is None or str(value).strip() == "":
+            out[_EVIDENCE_OVERRIDE_FIELDS["min_quotes"]] = ""
+        else:
+            parsed_quotes = _optional_int(value)
+            low, high = _EVIDENCE_MIN_QUOTES_BOUNDS
+            if parsed_quotes is None or not (low <= parsed_quotes <= high):
+                raise ValueError(f"最少证据句数需在 {low}~{high} 之间，实得 {value!r}")
+            out[_EVIDENCE_OVERRIDE_FIELDS["min_quotes"]] = str(parsed_quotes)
+    return out
+
 
 _SYSTEM_PROMPT = (
     "【身份】\n"
@@ -166,6 +291,9 @@ class AngleBrief(BaseModel):
     arc: str = ""
     spine: StorySpine | None = None  # 零文案模式无文案，不强制；解说链必填
     episode_numbers: list[int]
+    # 放行但有话说的账（warn 档未接地引文、道具无出处等）：随方案透传到卡片
+    # 「证据待核」，不进淘汰路径。旧冻结 JSON 无此键时为空表。
+    warnings: list[str] = Field(default_factory=list)
 
 
 def prompt_block(
@@ -261,8 +389,12 @@ def _name_is_grounded(name: str, transcript_norm: str, allowed_norm: set[str]) -
 
 
 def _validate_spine(
-    spine: StorySpine, transcript: str, *, allowed: tuple[str, ...] = ()
-) -> None:
+    spine: StorySpine,
+    transcript: str,
+    *,
+    allowed: tuple[str, ...] = (),
+    policy: EvidencePolicy | None = None,
+) -> list[str]:
     """脊柱不是文案：只核对「事实齐全 + 引文真的来自转写」。
 
     引文是防编造的硬证据。允许模型把转写里的标点/换行改写，不允许换词；
@@ -270,7 +402,12 @@ def _validate_spine(
 
     ``allowed``：本剧字幕（OCR）里出现过的称呼。转写因说话人聚类塌缩只剩
     「角色A」时，这些是唯一可落地的写法——它们有出处（对白字幕），不是编的。
+
+    ``policy``：证据档位。strict/loose 下引文不足或接不上仍抛错重掷；warn 下
+    不阻断，返回警告串并把接不上的引文从证据中移除（不把疑似编造句子喂给文案层）。
+    人物表/必填槽位等结构校验不随档位放宽，始终硬抛。
     """
+    policy = policy or EvidencePolicy()
     for key in _SPINE_REQUIRED:
         value = str(getattr(spine, key) or "").strip()
         if not value or value == "没有":
@@ -288,22 +425,42 @@ def _validate_spine(
     ]
     if invented:
         raise ValueError(f"spine.cast 有名字不在转写里：{invented[0]!r}——不许给角色起新名")
-    if len(spine.evidence) < 2:
-        raise ValueError("spine.evidence 至少 2 句：事实要指回转写")
+    warnings: list[str] = []
+    if len(spine.evidence) < policy.min_quotes:
+        if policy.enforce:
+            requirement = (
+                "至少 2 句"
+                if policy.min_quotes == _DEFAULT_EVIDENCE_MIN_QUOTES
+                else f"至少 {policy.min_quotes} 句"
+            )
+            raise ValueError(f"spine.evidence {requirement}：事实要指回转写")
+        warnings.append(
+            f"支撑台词不足 {policy.min_quotes} 句（实有 {len(spine.evidence)} 句），"
+            "证据待人工核对"
+        )
     grounded: list[str] = []
     missing: list[str] = []
     for quote in spine.evidence:
-        source = angle_evidence.ground_evidence(quote, transcript)
+        source = angle_evidence.ground_evidence(
+            quote, transcript, threshold=policy.threshold
+        )
         if source is None:
             missing.append(quote)
         else:
             grounded.append(source)
     if missing:
-        raise ValueError(
-            f"spine.evidence 有 {len(missing)} 句不在转写原文里：{missing[0][:40]!r}"
-            "——必须来自转写，不能概括或编造"
+        sample = missing[0][:40]
+        if policy.enforce:
+            raise ValueError(
+                f"spine.evidence 有 {len(missing)} 句不在转写原文里：{sample!r}"
+                "——必须来自转写，不能概括或编造"
+            )
+        # warn 档：不判死，但未核实句子不回填、不进入文案证据，只留警告上卡片。
+        warnings.append(
+            f"{len(missing)} 句支撑台词未能在转写中核实，已从证据中移除：{sample!r}"
         )
     spine.evidence = grounded
+    return warnings
 
 
 def _validate_relationships(spine: StorySpine) -> None:
@@ -423,6 +580,7 @@ def _accept_angle(
     allowed_cast: tuple[str, ...],
     seen: set[str],
     arc_seen: dict[str, int],
+    policy: EvidencePolicy | None = None,
 ) -> tuple[AngleBrief, list[str]]:
     """验收单条角度；不合格就抛，由 ``_sanitize`` 记下原因后跳过这一条。
 
@@ -469,8 +627,14 @@ def _accept_angle(
         raise ValueError(f"角度「{name}」取材集不存在：{unknown}")
     warnings: list[str] = []
     if not zero_copy and candidate.spine is not None:
-        _validate_spine(candidate.spine, transcript, allowed=allowed_cast)
-        warnings = _validate_assets(candidate.spine, transcript)
+        evidence_warnings = _validate_spine(
+            candidate.spine,
+            transcript,
+            allowed=allowed_cast,
+            policy=policy,
+        )
+        asset_warnings = _validate_assets(candidate.spine, transcript)
+        warnings = [*evidence_warnings, *asset_warnings]
     if not zero_copy and arc_seen.get(arc, 0) >= 2:
         # 批内同母题超过一半：prompt 承诺「母题尽量不重复」——母题轮换本身是
         # 对单一套路疲劳的解药（story_arc docstring），K 条全押一张卡等于白跑。
@@ -487,6 +651,7 @@ def _accept_angle(
         arc="" if zero_copy else arc,
         spine=None if zero_copy else candidate.spine,
         episode_numbers=numbers,
+        warnings=warnings,
     )
     return brief, warnings
 
@@ -500,6 +665,7 @@ def _sanitize(
     zero_copy: bool = False,
     transcript: str = "",
     allowed_cast: tuple[str, ...] = (),
+    policy: EvidencePolicy | None = None,
 ) -> list[AngleBrief]:
     """逐条验收：坏的那条只淘汰自己，凑够 K 条就交付，凑不够才抛。
 
@@ -530,6 +696,7 @@ def _sanitize(
                 allowed_cast=allowed_cast,
                 seen=seen,
                 arc_seen=arc_seen,
+                policy=policy,
             )
         except (ValueError, TypeError) as exc:
             rejects.append(str(exc))
@@ -623,6 +790,7 @@ def _run_angle_attempts(
     zero_copy: bool,
     cast_hints: tuple[str, ...],
     build_prompt: Callable[[str], str],
+    policy: EvidencePolicy | None = None,
 ) -> tuple[list[AngleBrief] | None, list[dict[str, Any]], bool, Exception | None, str]:
     """选题请求 + 校验重试；上下文超限时压缩转写与输出预算。"""
     attempts: list[dict[str, Any]] = []
@@ -661,6 +829,7 @@ def _run_angle_attempts(
                 zero_copy=zero_copy,
                 transcript=transcript,
                 allowed_cast=cast_hints,
+                policy=policy,
             )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
             last_exc = exc
@@ -731,6 +900,8 @@ def select_angles(
         f"\n已存在、不得重复的角度：{'、'.join(excluded)}" if excluded else ""
     )
     shift_block = _shift_block(settings)
+    # 证据接地档位（strict/loose/warn + 阈值/句数自定义）：本次选题全程同一口径。
+    policy = evidence_policy(settings)
     # 剧里怎么喊人（OCR 字幕条派生）：转写只有「角色A」时，这是模型唯一能
     # 落地的合法称呼；不提供就只能自己编「寡妇」「老板」这类身份代称。
     cast_hints = _cast_hints_of(settings)
@@ -765,6 +936,7 @@ def select_angles(
         zero_copy=zero_copy,
         cast_hints=tuple(cast_hints),
         build_prompt=build_prompt,
+        policy=policy,
     )
     stamp = time.strftime("%m%d_%H%M%S")
     dump_trace(

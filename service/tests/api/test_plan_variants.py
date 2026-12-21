@@ -1387,6 +1387,41 @@ def test_k_out_of_range_is_rejected_at_the_rpc_boundary(
     assert response.error is not None and response.error.code == -32303, response
 
 
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"mode": "bogus"},
+        {"threshold": 0.1},
+        {"threshold": "abc"},
+        {"min_quotes": 9},
+        {"min_quotes": "x"},
+        "not-an-object",
+    ],
+)
+def test_invalid_evidence_override_rejected_before_job_dispatch(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    evidence: object,
+) -> None:
+    """证据档位/阈值/句数非法时在派发作业前拒绝（-32312），不留下一条 failed 作业。"""
+    project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    response = harness.router.dispatch(
+        RpcRequest(
+            id=1,
+            method="narration.plan_variants",
+            params={
+                "project_id": project_id,
+                "modes": ["raw_clip"],
+                "k": 1,
+                "evidence": evidence,
+            },
+        )
+    )
+    assert response.error is not None and response.error.code == -32312, response
+
+
 def test_unknown_excluded_plan_is_rejected_at_the_rpc_boundary(
     memory_db: sqlite3.Connection, tmp_path: Path, sample_video: Path
 ) -> None:
