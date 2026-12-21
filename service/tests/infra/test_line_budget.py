@@ -45,13 +45,18 @@ _FILE_RATCHET: dict[str, int] = {
     # 同读一份运行时标记，拆开会让「装了哪档 / 跑在哪档」两处各说各话；
     # 随运行时收进会话层时一起拆。+9：TTS 家族表加四个候选家族（每族一行）。
     "dramaclip/engines/tts/audiocpp_runtime.py": 831,
+    # 证据接地三档策略（EvidencePolicy / 档位覆盖归一 / 证据校验与警告）与角度校验
+    # 同属一份选题契约，拆开会让档位阈值与校验两处各说各话；随 angles 按校验/提示词
+    # 分模块时一起降。
+    "dramaclip/engines/narration/angles.py": 954,
 }
 
 _FUNC_RATCHET: dict[str, int] = {
     # _run_plan_variants：2026-09 起的欠账（api 时代 200），下沉 flows 后实测 195；
     # 选集链路（episode_ids/纯原片历史去重）批次恢复落地后升到 205，随降随收。
-    "dramaclip/flows/plan_runner.py::_run_plan_variants": 205,
-    "dramaclip/flows/plan_runner.py::_plan_one": 140,
+    # +13（2026-12-21 证据三档）：本次证据口径覆盖并入作业设置 + warn 档作业日志留痕。
+    "dramaclip/flows/plan_runner.py::_run_plan_variants": 218,
+    "dramaclip/flows/plan_runner.py::_plan_one": 147,
     "dramaclip/flows/analysis_episode.py::_analyze_one": 204,
     "dramaclip/api/export_render.py::render_export": 297,
     # +6（2026-12-09 并行主题）：侧链路 apad=whole_dur 补齐到段长再进
