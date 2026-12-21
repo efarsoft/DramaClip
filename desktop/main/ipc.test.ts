@@ -213,6 +213,15 @@ describe('rpc 通道白名单', () => {
     expect(timeoutFor('project.scan_episodes')).toBeGreaterThan(DEFAULT_RPC_TIMEOUT_MS);
   });
 
+  it('ASR 自检预算放宽到 10 分钟，覆盖 Vulkan/CPU 冷载与字级对齐', async () => {
+    await callRpc('engines.selftest', { model_id: 'audiocpp-moss-asr' });
+    expect(context.rpc).toHaveBeenCalledWith(
+      'engines.selftest',
+      { model_id: 'audiocpp-moss-asr' },
+      600_000,
+    );
+  });
+
   it('转发失败在主进程留一行痕迹（用户报错的唯一对账依据）', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     context.rpc.mockRejectedValueOnce(new Error('RPC 超时: jobs.list'));

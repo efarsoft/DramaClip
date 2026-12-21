@@ -175,7 +175,11 @@ function resolveDirs(): ResolvedDirs {
 function buildIpcContext(managerInstance: ServiceManager): IpcContext {
   const { dataDir, defaultDataDir, outputsDir } = resolveDirs();
   return {
-    rpc: (method, params) => managerInstance.rpc(method, params),
+    // 整体绑定、原样透传全部参数：第三参 timeoutMs（及未来新增参数）必须到达
+    // ServiceManager→pipe-server。曾写成只收 (method, params) 的箭头把预算丢掉，
+    // 导致 engines.selftest 等长调用回落到 pipe 的 30s 默认超时——后端在 30s 后
+    // 成功返回，前端却已报「RPC 超时: engines.selftest」。
+    rpc: managerInstance.rpc.bind(managerInstance),
     restartService: () => { managerInstance.restart(); },
     appVersion: () => app.getVersion(),
     dataPaths: () => resolveDataPaths(dataDir, outputsDir),
