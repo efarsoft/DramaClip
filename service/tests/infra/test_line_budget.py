@@ -54,7 +54,7 @@ _FILE_RATCHET: dict[str, int] = {
 _FUNC_RATCHET: dict[str, int] = {
     # _run_plan_variants：2026-09 起的欠账（api 时代 200），下沉 flows 后实测 195；
     # 选集链路（episode_ids/纯原片历史去重）批次恢复落地后升到 205，随降随收。
-    # +13（2026-12-21 证据三档）：本次证据口径覆盖并入作业设置 + warn 档作业日志留痕。
+    # +13（证据三档）：本次证据口径覆盖并入作业设置 + warn 档作业日志留痕。
     "dramaclip/flows/plan_runner.py::_run_plan_variants": 218,
     "dramaclip/flows/plan_runner.py::_plan_one": 147,
     "dramaclip/flows/analysis_episode.py::_analyze_one": 204,
