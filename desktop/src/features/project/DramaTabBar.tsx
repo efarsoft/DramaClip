@@ -1,7 +1,7 @@
 /** 剧空间五段工作区导航：概览、素材分析、规划生成、审查方案、成片。
  *
  * 阶段灯仍复用 stageState 的服务端账本：规划与审查同属规划作业，成片对应 export。
- * 与旧 StageBar 不同，这里切换的是工作区面板，不是长滚动页面里的锚点。
+ * 这里切换的是工作区面板，不是长滚动页面里的锚点。
  */
 import { Link } from 'react-router-dom';
 import type { CSSProperties, ReactElement } from 'react';
