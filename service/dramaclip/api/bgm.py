@@ -257,6 +257,81 @@ def _generate_worker(context: Any, job_id: str, payload: dict[str, Any]) -> None
         context.cancel_events.pop(job_id, None)
 
 
+def _import_files(context: Any, params: dict[str, Any]) -> dict[str, Any]:
+    """把外部音频文件/文件夹复制进 ``bgm/<emotion>/`` 并测量入库。
+
+    复制而非移动（源文件保留）；命名沿用手工投放口径 ``<emotion>_NN.<ext>``
+    自增续号，不抢 ACE-Step/云端前缀。单首坏文件测量失败则清掉副本并留痕，
+    不影响其余文件。版权字段留空，与直接投放后重扫一致（出处待补 manifest）。
+    """
+    emotion = str(params.get("emotion") or "default")
+    if emotion not in _EMOTIONS:
+        raise ValueError(f"emotion 必须是 {_EMOTIONS} 之一")
+    raw_paths = params.get("paths")
+    if (
+        not isinstance(raw_paths, list)
+        or not raw_paths
+        or not all(isinstance(item, str) and item.strip() for item in raw_paths)
+    ):
+        raise ValueError("paths 必须是非空的文件/目录路径数组")
+
+    bgm_dir = _bgm_dir(context)
+    sources = bgm_library.expand_import_sources([str(p) for p in raw_paths], bgm_dir)
+    skipped: list[dict[str, str]] = [
+        {"source": source, "reason": reason} for source, reason in sources.skipped
+    ]
+    imported: list[dict[str, Any]] = []
+    if not sources.files:
+        return {"emotion": emotion, "imported": imported, "skipped": skipped, "total": 0}
+
+    directory = bgm_dir / emotion
+    directory.mkdir(parents=True, exist_ok=True)
+    for src in sources.files:
+        try:
+            index = _next_index(directory, f"{emotion}_")
+            dest = directory / f"{emotion}_{index:02d}{src.suffix.lower()}"
+            if dest.exists():
+                skipped.append({"source": str(src), "reason": f"目标已存在：{dest.name}"})
+                continue
+            shutil.copy2(src, dest)
+            try:
+                duration, bpm = bgm_library.measure_track(dest)
+            except Exception as exc:  # noqa: BLE001 - 坏文件清副本留痕，不炸整批
+                dest.unlink(missing_ok=True)
+                skipped.append({
+                    "source": str(src),
+                    "reason": f"时长测量失败，未入库：{type(exc).__name__}: {exc}",
+                })
+                continue
+            bgm_repo.upsert_track(
+                context.conn,
+                file_path=str(dest),
+                emotion=emotion,
+                duration_s=duration,
+                bpm=bpm,
+                license="",
+                attribution="",
+                source_url="",
+            )
+            imported.append({
+                "file": str(dest),
+                "name": dest.name,
+                "duration_s": duration,
+                "bpm": bpm,
+            })
+        except Exception as exc:  # noqa: BLE001 - 单首复制失败留痕继续
+            skipped.append({
+                "source": str(src),
+                "reason": f"复制失败：{type(exc).__name__}: {exc}",
+            })
+    return {
+        "emotion": emotion,
+        "imported": imported,
+        "skipped": skipped,
+        "total": len(imported),
+    }
+
+
 def register(router: Any, context: Any) -> None:
     def bgm_generate(params: dict[str, Any]) -> dict[str, Any]:
         emotions = [str(e) for e in (params.get("emotions") or []) if str(e) in _EMOTIONS]
@@ -327,78 +402,7 @@ def register(router: Any, context: Any) -> None:
         }
 
     def bgm_import(params: dict[str, Any]) -> dict[str, Any]:
-        """把外部音频文件/文件夹复制进 ``bgm/<emotion>/`` 并测量入库。
-
-        复制而非移动（源文件保留）；命名沿用手工投放口径 ``<emotion>_NN.<ext>``
-        自增续号，不抢 ACE-Step/云端前缀。单首坏文件测量失败则清掉副本并留痕，
-        不影响其余文件。版权字段留空，与直接投放后重扫一致（出处待补 manifest）。
-        """
-        emotion = str(params.get("emotion") or "default")
-        if emotion not in _EMOTIONS:
-            raise ValueError(f"emotion 必须是 {_EMOTIONS} 之一")
-        raw_paths = params.get("paths")
-        if (
-            not isinstance(raw_paths, list)
-            or not raw_paths
-            or not all(isinstance(item, str) and item.strip() for item in raw_paths)
-        ):
-            raise ValueError("paths 必须是非空的文件/目录路径数组")
-
-        bgm_dir = _bgm_dir(context)
-        sources = bgm_library.expand_import_sources([str(p) for p in raw_paths], bgm_dir)
-        skipped: list[dict[str, str]] = [
-            {"source": source, "reason": reason} for source, reason in sources.skipped
-        ]
-        imported: list[dict[str, Any]] = []
-        if not sources.files:
-            return {"emotion": emotion, "imported": imported, "skipped": skipped, "total": 0}
-
-        directory = bgm_dir / emotion
-        directory.mkdir(parents=True, exist_ok=True)
-        for src in sources.files:
-            try:
-                index = _next_index(directory, f"{emotion}_")
-                dest = directory / f"{emotion}_{index:02d}{src.suffix.lower()}"
-                if dest.exists():
-                    skipped.append({"source": str(src), "reason": f"目标已存在：{dest.name}"})
-                    continue
-                shutil.copy2(src, dest)
-                try:
-                    duration, bpm = bgm_library.measure_track(dest)
-                except Exception as exc:  # noqa: BLE001 - 坏文件清副本留痕，不炸整批
-                    dest.unlink(missing_ok=True)
-                    skipped.append({
-                        "source": str(src),
-                        "reason": f"时长测量失败，未入库：{type(exc).__name__}: {exc}",
-                    })
-                    continue
-                bgm_repo.upsert_track(
-                    context.conn,
-                    file_path=str(dest),
-                    emotion=emotion,
-                    duration_s=duration,
-                    bpm=bpm,
-                    license="",
-                    attribution="",
-                    source_url="",
-                )
-                imported.append({
-                    "file": str(dest),
-                    "name": dest.name,
-                    "duration_s": duration,
-                    "bpm": bpm,
-                })
-            except Exception as exc:  # noqa: BLE001 - 单首复制失败留痕继续
-                skipped.append({
-                    "source": str(src),
-                    "reason": f"复制失败：{type(exc).__name__}: {exc}",
-                })
-        return {
-            "emotion": emotion,
-            "imported": imported,
-            "skipped": skipped,
-            "total": len(imported),
-        }
+        return _import_files(context, params)
 
     def bgm_library_list(_params: dict[str, Any]) -> dict[str, Any]:
         rows = bgm_repo.list_all(context.conn)

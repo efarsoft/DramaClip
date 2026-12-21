@@ -15,6 +15,7 @@ from pathlib import Path
 
 from dramaclip.engines.analysis import pause_split
 from dramaclip.engines.analysis.asr.common import _LOGGER
+from dramaclip.engines.analysis.models import AsrSegment
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,19 @@ def speech_chunks(
             chunks.append((start, end))
         first_index = last_index
     return [(a / rate, b / rate) for a, b in chunks if b > a]
+
+
+def chunk_edge_gap(segments: list[AsrSegment], start: float, end: float) -> float:
+    """一块对齐后的末字/首字离块边的最大距离（秒）：对齐器在块内整体缩水或偏移的信号。
+
+    对齐结果只在块内相对；如果最后一个字比块尾早很多，要么收尾有长静音，
+    要么整块时间被压窄成一段假时间。只进日志不做门槛（正常块也可能带静音尾巴）。
+    """
+    first = next((item.start for item in segments if item.words), None)
+    last = next((item.end for item in reversed(segments) if item.words), None)
+    if first is None or last is None:
+        return 0.0
+    return max(max(0.0, first - start), max(0.0, end - last))
 
 
 def linear_drift(points: list[tuple[float, float]]) -> tuple[float, float] | None:

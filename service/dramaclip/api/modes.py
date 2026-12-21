@@ -29,33 +29,37 @@ _ERROR_UNKNOWN_MODE = -33001
 _ERROR_INVALID_FIELD = -33002
 
 
+def _list_modes(context: AppContext) -> dict[str, Any]:
+    templates = mode_templates.parse_templates(context.settings)
+    return {
+        "modes": [
+            {
+                "mode": card.mode,
+                "label": card.label,
+                "desc": card.desc,
+                "needs": list(card.needs),
+                "task_scoped": card.task_scoped,
+                "hidden": card.hidden,
+                "order": card.order,
+                "overridden": card.overridden,
+                "params": dict(card.params),
+                "promo_tasks": list(card.promo_tasks),
+                "template_of": card.template_of,
+            }
+            for card in mode_meta.merged_cards(context.settings)
+        ],
+        "templates": [_template_view(v) for v in templates.values()],
+        "template_bases": [
+            _template_base_info(base)
+            for base in SUPPORTED_MODES
+            if base in mode_templates.BASE_BRIEF_KEYS
+        ],
+    }
+
+
 def register(router: Router, context: AppContext) -> None:
     def list_modes(_params: dict[str, Any]) -> dict[str, Any]:
-        templates = mode_templates.parse_templates(context.settings)
-        return {
-            "modes": [
-                {
-                    "mode": card.mode,
-                    "label": card.label,
-                    "desc": card.desc,
-                    "needs": list(card.needs),
-                    "task_scoped": card.task_scoped,
-                    "hidden": card.hidden,
-                    "order": card.order,
-                    "overridden": card.overridden,
-                    "params": dict(card.params),
-                    "promo_tasks": list(card.promo_tasks),
-                    "template_of": card.template_of,
-                }
-                for card in mode_meta.merged_cards(context.settings)
-            ],
-            "templates": [_template_view(v) for v in templates.values()],
-            "template_bases": [
-                _template_base_info(base)
-                for base in SUPPORTED_MODES
-                if base in mode_templates.BASE_BRIEF_KEYS
-            ],
-        }
+        return _list_modes(context)
 
     def update(params: dict[str, Any]) -> dict[str, Any]:
         mode = _known_builtin(params)
@@ -139,35 +143,11 @@ def register(router: Router, context: AppContext) -> None:
         return {"ok": True}
 
     def apply_template(params: dict[str, Any]) -> dict[str, Any]:
-        """套用一张出片预设（内置九张或自定义模板）：把它绑的出片参数写进全局（Path①）。
+        """套用一张出片预设（内置九张或自定义模板）：把它绑的出片参数写进全局（Path①）。"""
+        return _apply_template(context, params)
 
-        切全局前先取工厂基线——首次改某个键时记下它的改前值（原本没有记 None），
-        存进 ``modes.global_baseline_json``；这是「随时重置」能回出厂的唯一依据。
-        已有基线的键不覆盖，保证还原到的是真正的出厂值而非「上一张预设」的值。
-        """
-        mode = str(params.get("mode", ""))
-        preset_params = _preset_params(context, mode)
-        if preset_params is None:
-            raise RpcDomainError(_ERROR_UNKNOWN_MODE, f"未知预设：{mode}")
-        if not preset_params:
-            raise RpcDomainError(_ERROR_INVALID_FIELD, "这张预设没有出片参数可套用")
-        baseline = _load_baseline(context)
-        for key, value in preset_params.items():
-            if key not in baseline:
-                baseline[key] = context.settings.get(key)
-            _persist(context, key, value)
-        _persist(context, GLOBAL_BASELINE_KEY, json.dumps(baseline, ensure_ascii=False))
-        return {"ok": True, "applied": sorted(preset_params)}
-
-    def reset_global(params: dict[str, Any]) -> dict[str, Any]:
-        """把套用模板改过的全局配置恢复出厂：有基线值的回填、原本没有的删除。"""
-        baseline = _load_baseline(context)
-        if not baseline:
-            return {"ok": True, "restored": []}
-        for key, value in baseline.items():
-            _persist(context, key, None if value is None else str(value))
-        _persist(context, GLOBAL_BASELINE_KEY, None)
-        return {"ok": True, "restored": sorted(baseline)}
+    def reset_global(_params: dict[str, Any]) -> dict[str, Any]:
+        return _reset_global(context)
 
     router.register("modes.meta.list", list_modes)
     router.register("modes.meta.update", update)
@@ -177,6 +157,39 @@ def register(router: Router, context: AppContext) -> None:
     router.register("modes.template.archive", archive_template)
     router.register("modes.template.apply", apply_template)
     router.register("modes.template.reset_global", reset_global)
+
+
+def _apply_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """套用一张出片预设（内置九张或自定义模板）：把它绑的出片参数写进全局（Path①）。
+
+    切全局前先取工厂基线——首次改某个键时记下它的改前值（原本没有记 None），
+    存进 ``modes.global_baseline_json``；这是「随时重置」能回出厂的唯一依据。
+    已有基线的键不覆盖，保证还原到的是真正的出厂值而非「上一张预设」的值。
+    """
+    mode = str(params.get("mode", ""))
+    preset_params = _preset_params(context, mode)
+    if preset_params is None:
+        raise RpcDomainError(_ERROR_UNKNOWN_MODE, f"未知预设：{mode}")
+    if not preset_params:
+        raise RpcDomainError(_ERROR_INVALID_FIELD, "这张预设没有出片参数可套用")
+    baseline = _load_baseline(context)
+    for key, value in preset_params.items():
+        if key not in baseline:
+            baseline[key] = context.settings.get(key)
+        _persist(context, key, value)
+    _persist(context, GLOBAL_BASELINE_KEY, json.dumps(baseline, ensure_ascii=False))
+    return {"ok": True, "applied": sorted(preset_params)}
+
+
+def _reset_global(context: AppContext) -> dict[str, Any]:
+    """把套用模板改过的全局配置恢复出厂：有基线值的回填、原本没有的删除。"""
+    baseline = _load_baseline(context)
+    if not baseline:
+        return {"ok": True, "restored": []}
+    for key, value in baseline.items():
+        _persist(context, key, None if value is None else str(value))
+    _persist(context, GLOBAL_BASELINE_KEY, None)
+    return {"ok": True, "restored": sorted(baseline)}
 
 
 #: 工厂基线快照的存储键：被模板改过的全局配置键 → 改前值（None=原本没有）。

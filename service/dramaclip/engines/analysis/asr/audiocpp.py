@@ -21,6 +21,9 @@ from typing import Any
 from dramaclip.engines.analysis.asr import candidates
 from dramaclip.engines.analysis.asr.common import _LOGGER
 from dramaclip.engines.analysis.asr.timing import (
+    chunk_edge_gap as _chunk_edge_gap,
+)
+from dramaclip.engines.analysis.asr.timing import (
     linear_drift,
 )
 from dramaclip.engines.analysis.asr.timing import (
@@ -240,19 +243,6 @@ def _spread_times(segments: list[AsrSegment], start: float, end: float) -> list[
         )
         cursor += step
     return out
-
-
-def _chunk_edge_gap(segments: list[AsrSegment], start: float, end: float) -> float:
-    """一块对齐后的末字/首字离块边的最大距离（秒）：对齐器在块内整体缩水或偏移的信号。
-
-    对齐结果只在块内相对；如果最后一个字比块尾早很多，要么收尾有长静音，
-    要么整块时间被压窄成一段假时间。只进日志不做门槛（正常块也可能带静音尾巴）。
-    """
-    first = next((item.start for item in segments if item.words), None)
-    last = next((item.end for item in reversed(segments) if item.words), None)
-    if first is None or last is None:
-        return 0.0
-    return max(max(0.0, first - start), max(0.0, end - last))
 
 
 def attach_word_spans(
@@ -672,46 +662,17 @@ class AudiocppAsrEngine:
                 if align_down:
                     out.extend(_spread_times(chunk_segments, chunk_start, chunk_end))
                     continue
-                try:
-                    aligned = _request_alignment(
-                        server, "".join(chunk_letters), audio, timeout=_ALIGN_TIMEOUT_S
-                    )
-                except Exception as exc:  # noqa: BLE001 - 单块对齐失败只丢这一块的字戳
-                    _LOGGER.warning(
-                        "字级对齐失败（音频 %.1f–%.1f 秒这一段）：%s",
-                        chunk_start,
-                        chunk_end,
-                        exc,
-                    )
-                    out.extend(_spread_times(chunk_segments, chunk_start, chunk_end))
-                    continue
-                timed = [
-                    (
-                        char,
-                        min(chunk_end, max(chunk_start, char_start + chunk_start)),
-                        min(chunk_end, max(chunk_start, char_end + chunk_start)),
-                    )
-                    for char, char_start, char_end in timed_chars(aligned)
-                ]
-                armed, matched = attach_word_spans(chunk_segments, timed)
+                armed, matched = self._align_chunk(
+                    server, chunk_segments, chunk_letters, audio, chunk_start, chunk_end
+                )
                 if armed is None:
-                    _LOGGER.warning(
-                        "字级对齐没对上（音频 %.1f–%.1f 秒这一段，只对上 %d 字）",
-                        chunk_start,
-                        chunk_end,
-                        matched,
-                    )
                     out.extend(_spread_times(chunk_segments, chunk_start, chunk_end))
                     continue
                 matched_all += matched
                 letters_all += len(chunk_letters)
                 edge_gaps.append(_chunk_edge_gap(armed, chunk_start, chunk_end))
                 tail_gap = next(
-                    (
-                        chunk_end - item.end
-                        for item in reversed(armed)
-                        if item.words
-                    ),
+                    (chunk_end - item.end for item in reversed(armed) if item.words),
                     chunk_end - chunk_start,
                 )
                 if tail_gap > 0.5:
@@ -738,6 +699,47 @@ class AudiocppAsrEngine:
             time.monotonic() - started,
         )
         return out
+
+    def _align_chunk(
+        self,
+        server: audiocpp_runtime.AudiocppServer,
+        chunk_segments: list[AsrSegment],
+        chunk_letters: list[str],
+        audio: bytes,
+        chunk_start: float,
+        chunk_end: float,
+    ) -> tuple[list[AsrSegment] | None, int]:
+        """单块字级对齐：返回 (贴好字戳的段, 对上的字数)；对齐不可用/没对上返回 (None, matched)。"""
+        try:
+            aligned = _request_alignment(
+                server, "".join(chunk_letters), audio, timeout=_ALIGN_TIMEOUT_S
+            )
+        except Exception as exc:  # noqa: BLE001 - 单块对齐失败只丢这一块的字戳
+            _LOGGER.warning(
+                "字级对齐失败（音频 %.1f–%.1f 秒这一段）：%s",
+                chunk_start,
+                chunk_end,
+                exc,
+            )
+            return None, 0
+        timed = [
+            (
+                char,
+                min(chunk_end, max(chunk_start, char_start + chunk_start)),
+                min(chunk_end, max(chunk_start, char_end + chunk_start)),
+            )
+            for char, char_start, char_end in timed_chars(aligned)
+        ]
+        armed, matched = attach_word_spans(chunk_segments, timed)
+        if armed is None:
+            _LOGGER.warning(
+                "字级对齐没对上（音频 %.1f–%.1f 秒这一段，只对上 %d 字）",
+                chunk_start,
+                chunk_end,
+                matched,
+            )
+            return None, matched
+        return armed, matched
 
     def _align_server(self, aligner: Path, backend: str) -> audiocpp_runtime.AudiocppServer:
         return audiocpp_runtime.AudiocppServer(
