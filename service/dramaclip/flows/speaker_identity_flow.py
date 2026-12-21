@@ -23,12 +23,13 @@ from dramaclip.engines.analysis.speaker_identity import (
     speaker_key,
     speaker_name_of,
 )
+from dramaclip.infra import config
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.infra.storage.repos import speaker_clusters as clusters_repo
 
-SPEAKER_MAPPING_SETTINGS_KEY = "speaker.mapping"
+SPEAKER_MAPPING_SETTINGS_KEY = config.SPEAKER_MAPPING_KEY
 _WAV_DIR = "speakers"
 
 # 只做按集命名，不做跨集身份合并（2026-12-05 真机否决）：CAM++ 质心余弦在这批

@@ -212,6 +212,55 @@ DEFAULTS: dict[str, str] = {
 
 Settings = dict[str, str]
 
+#: 设置键三分类（与 `settings.update` 的白名单对齐：只有 USER 键可经 RPC 写）：
+#: - USER_SETTING_KEYS：登记在 DEFAULTS 的全局用户设置键；
+#: - SYSTEM_SETTING_KEYS：系统内部键，由 API/流程自身读写（提示词覆盖、模式配置、
+#:   一次性迁移标志、草稿引擎覆盖），不经 settings.update；
+#: - PROJECT_SETTING_KEYS：项目级键，只活在 projects.settings（不进 DEFAULTS，
+#:   也不进 settings.update）。
+LEGACY_SETTING_KEYS: frozenset[str] = frozenset({"tts.voice"})
+SYSTEM_SETTING_KEYS: frozenset[str] = frozenset({
+    "modes.meta_json",
+    "modes.templates_json",
+    "modes.global_baseline_json",
+    "voice.migrated_v1",
+    "tts.draft_engine",
+})
+PROJECT_SETTING_KEYS: frozenset[str] = frozenset({
+    "asr.hotwords_extra",
+    "speaker.mapping",
+    "speaker_alias_table",
+    "publish.cta_id",
+    "mode_recommendation",
+    "last_plan_batch",
+    "analysis.transcribe_tier",
+})
+#: 说话人真名映射的项目级设置键（flows / api 共用同一常量）。
+SPEAKER_MAPPING_KEY = "speaker.mapping"
+
+
+#: 提示词与槽位 brief 覆盖键（`prompt.*` / `brief.*`，由 prompts/modes API 自身读写）。
+PROMPT_SETTING_PREFIXES: tuple[str, ...] = ("prompt.", "brief.")
+
+
+def user_setting_keys() -> frozenset[str]:
+    return frozenset(DEFAULTS)
+
+
+def is_prompt_setting_key(key: str) -> bool:
+    return key.startswith(PROMPT_SETTING_PREFIXES)
+
+
+def is_known_setting_key(key: str) -> bool:
+    """该键是否属于三类登记面之一（用户键 / 系统键 / 遗留只读键 / 项目级键 / 提示词键）。"""
+    return (
+        key in DEFAULTS
+        or key in SYSTEM_SETTING_KEYS
+        or key in LEGACY_SETTING_KEYS
+        or key in PROJECT_SETTING_KEYS
+        or is_prompt_setting_key(key)
+    )
+
 #: 这些键的明文只存在于运行时 settings 快照；DB 真相源是 engine_configs。
 ENGINE_SECRET_KEYS: dict[str, str] = {
     "llm.api_key": "llm",

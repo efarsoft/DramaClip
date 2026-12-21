@@ -17,12 +17,13 @@ from typing import Any
 
 from dramaclip.context import AppContext
 from dramaclip.engines.analysis.speaker_identity import speaker_key
+from dramaclip.infra import config
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 
 ALIAS_TABLE_KEY = "speaker_alias_table"
-SPEAKER_MAPPING_KEY = "speaker.mapping"
+SPEAKER_MAPPING_KEY = config.SPEAKER_MAPPING_KEY
 _MAPPED_EMPTY = "未标注"
 """没有说话人标注的行（单声道/没跑分离）不参与改名：它们不是「一个人」。"""
 

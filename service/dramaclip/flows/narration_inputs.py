@@ -14,9 +14,10 @@ from dramaclip.engines.narration.plan_inputs import (
     scored_windows_of,
     visual_frames_of,
 )
+from dramaclip.infra import config
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 
-SPEAKER_MAPPING_SETTINGS_KEY = "speaker.mapping"
+SPEAKER_MAPPING_SETTINGS_KEY = config.SPEAKER_MAPPING_KEY
 
 
 def speaker_mapping_of(settings: dict[str, str]) -> dict[str, str]:

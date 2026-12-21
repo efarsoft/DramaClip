@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sqlite3
@@ -147,13 +148,11 @@ def test_update_treats_the_sentinel_as_keep_current(
 
 # ── 设置键治理：登记的键才有人能设，密钥类一律不得明文出仓 ──────────────
 
-# `tts.voice` 是引擎分键（tts.voice.kokoro / .edge）之前的全局旧键，代码里留着只为
-# 读升级前的旧库。它**故意不登记**：登记等于在界面上复活一个没人听的开关。
-_LEGACY_READ_ONLY_KEYS = frozenset({"tts.voice"})
-_KEY_READ = re.compile(
-    r"(?:settings|_settings|context_settings|ctx_settings)"
-    r"""\s*(?:\.get\(|\[)\s*["']([a-z0-9_]+\.[a-z0-9_.]+)["']"""
-)
+# 三类设置键的登记面都在 config：全局用户键（DEFAULTS）、系统键（SYSTEM_SETTING_KEYS）、
+# 项目级键（PROJECT_SETTING_KEYS）与提示词/brief 覆盖键（prompt.* / brief.*）。
+# `tts.voice` 是引擎分键之前的全局旧键，只读不写，归 LEGACY_SETTING_KEYS。
+_SETTINGS_NAMES = frozenset({"settings", "_settings", "context_settings", "ctx_settings"})
+_SETTING_KEY_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_.]+$")
 
 
 def _package_root() -> Path:
@@ -161,28 +160,144 @@ def _package_root() -> Path:
     return Path(config.__file__).resolve().parent.parent
 
 
+def _module_constants(tree: ast.Module) -> dict[str, str]:
+    """模块级字符串常量（键常量与导入别名都算）。"""
+    out: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
+            if isinstance(node.value.value, str):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        out[target.id] = node.value.value
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            out[node.target.id] = node.value.value
+    return out
+
+
+def _imported_constants(root: Path) -> dict[str, dict[str, str]]:
+    """模块路径 → {导入名: 被导入常量名}（只认 from X import Y [as Z]）。"""
+    out: dict[str, dict[str, str]] = {}
+    for source in root.rglob("*.py"):
+        try:
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        mapping: dict[str, str] = {}
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom) and node.module:
+                for alias in node.names:
+                    mapping[alias.asname or alias.name] = f"{node.module}:{alias.name}"
+        out[str(source)] = mapping
+    return out
+
+
+def _resolve_constant(
+    name: str,
+    module: str,
+    consts: dict[str, dict[str, str]],
+    imports: dict[str, dict[str, str]],
+    root: Path,
+    depth: int = 0,
+) -> str | None:
+    if name in consts.get(module, {}):
+        return consts[module][name]
+    target = imports.get(module, {}).get(name)
+    if target is None or depth > 3:
+        return None
+    mod, orig = target.split(":", 1)
+    parts = mod.split(".")
+    for candidate in (
+        root / ("/".join(parts) + ".py"),
+        root / "/".join(parts) / "__init__.py",
+    ):
+        if str(candidate) in consts:
+            return _resolve_constant(
+                orig, str(candidate), consts, imports, root, depth + 1
+            )
+    return None
+
+
+def _settings_key_reads(root: Path) -> list[tuple[str, int, str]]:
+    """AST 扫全部 `settings.get(key)` / `settings[key]`：字面量与模块常量都收。
+
+    旧正则只认字面量，常量式读取（`mode_meta.SETTINGS_KEY` 等）全在盲区里；
+    AST 版把常量（含跨模块导入）解析回字符串，再对三分类登记面检查。
+    """
+    sources = sorted(root.rglob("*.py"))
+    consts = {
+        str(path): _module_constants(ast.parse(path.read_text(encoding="utf-8")))
+        for path in sources
+    }
+    imports = _imported_constants(root)
+    hits: list[tuple[str, int, str]] = []
+    for path in sources:
+        module = str(path)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            key: str | None = None
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "get"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in _SETTINGS_NAMES
+                and node.args
+            ):
+                arg = node.args[0]
+            elif (
+                isinstance(node, ast.Subscript)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in _SETTINGS_NAMES
+            ):
+                arg = node.slice
+            else:
+                continue
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                key = arg.value
+            elif isinstance(arg, ast.Name):
+                key = _resolve_constant(arg.id, module, consts, imports, root)
+            if key and _SETTING_KEY_RE.match(key):
+                hits.append((str(path.relative_to(root)), node.lineno, key))
+    return hits
+
+
 def test_every_settings_key_read_in_code_is_registered() -> None:
-    """代码里读的键必须能在 DEFAULTS 里找到名字（`docs/service/03` 第 2 节的字面化）。
+    """代码里读的键必须落在三分类登记面（用户键 / 系统键 / 项目级键 / 提示词键）。
 
     没登记的键有三重后果，每一条本仓都真中过：`settings.update` 按未知键拒绝，
     界面上永远写不进（`llm.timeout_s` 2026-10-06 起就是死的）；出参脱敏的判据按登记
-    面走，`vision.cloud_api_key` 因此明文回显过；读它的代码只能靠猜默认值
-    （`tts.model` 当年的注释就写了这句）。这条把「键表是真相源」从注释升级成门禁。
+    面走，`vision.cloud_api_key` 因此明文回显过；读它的代码只能靠猜默认值。
+    常量式读取（跨模块导入的键常量）同样收进守卫——旧正则只看字面量。
     """
-    offenders: list[str] = []
     root = _package_root()
-    for source in sorted(root.rglob("*.py")):
-        for lineno, line in enumerate(
-            source.read_text(encoding="utf-8").splitlines(), start=1
-        ):
-            for match in _KEY_READ.finditer(line):
-                key = match.group(1)
-                if key in config.DEFAULTS or key in _LEGACY_READ_ONLY_KEYS:
-                    continue
-                offenders.append(f"{source.relative_to(root)}:{lineno} {key}")
+    offenders = [
+        f"{rel}:{lineno} {key}"
+        for rel, lineno, key in _settings_key_reads(root)
+        if not config.is_known_setting_key(key)
+    ]
     assert offenders == [], (
-        "读到未登记的设置键（界面上设不了、脱敏也罩不住）：" + "; ".join(offenders)
+        "读到未登记的设置键（先归入 config 三分类，否则界面设不了、脱敏也罩不住）："
+        + "; ".join(offenders)
     )
+
+
+def test_setting_key_categories_are_disjoint() -> None:
+    """三分类互不重叠，且只有用户键可经 settings.update 写入。"""
+    user = set(config.DEFAULTS)
+    system = set(config.SYSTEM_SETTING_KEYS)
+    project = set(config.PROJECT_SETTING_KEYS)
+    legacy = set(config.LEGACY_SETTING_KEYS)
+    assert not (user & system) and not (user & project) and not (user & legacy)
+    assert not (system & project) and not (system & legacy) and not (project & legacy)
+    assert "publish.cta_id" in project and "asr.hotwords_extra" in project
+    assert "modes.meta_json" in system
+    assert config.is_known_setting_key("prompt.angles_system")
+    assert not config.is_known_setting_key("not.a.real.key")
 
 
 def test_no_registered_secret_key_escapes_the_mask(memory_db: sqlite3.Connection) -> None:
