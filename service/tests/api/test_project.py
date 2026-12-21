@@ -225,3 +225,34 @@ def test_scan_generates_episode_covers(
     detail = router.dispatch(_request(3, "project.get", {"project_id": project_id}))
     covers = [ep.get("cover_path") for ep in detail.result["episodes"]]
     assert all(cover is not None and Path(str(cover)).is_file() for cover in covers)
+
+
+def test_delete_cleans_non_fk_tables(memory_db: sqlite3.Connection, tmp_path: Path) -> None:
+    """speaker_clusters / story_bibles 无外键：删项目必须显式清，不能留孤儿行。"""
+    from dramaclip.infra.storage.repos import projects as projects_repo
+    from dramaclip.infra.storage.repos import speaker_clusters as clusters_repo
+    from dramaclip.infra.storage.repos import story_bible as story_bible_repo
+
+    project = projects_repo.create(memory_db, "孤儿剧", str(tmp_path))
+    pid = str(project["id"])
+    memory_db.execute(
+        "INSERT INTO episodes (id, project_id, episode_number, source_path,"
+        " duration, status, created_at)"
+        " VALUES ('e1', ?, 1, '/tmp/a.mp4', 1.0, 'pending', 1)",
+        (pid,),
+    )
+    memory_db.commit()
+    clusters_repo.replace_for_episode(
+        memory_db,
+        "e1",
+        pid,
+        [{"label": "角色A", "centroid": [0.1, 0.2], "seconds": 10.0, "seg_count": 2}],
+    )
+    story_bible_repo.save(memory_db, pid, payload={"characters": []}, source_hash="h", model=None)
+
+    assert projects_repo.delete(memory_db, pid) is True
+    for table in ("speaker_clusters", "story_bibles"):
+        left = memory_db.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE project_id = ?", (pid,)
+        ).fetchone()[0]
+        assert left == 0, f"{table} 留下孤儿行 {left}"
