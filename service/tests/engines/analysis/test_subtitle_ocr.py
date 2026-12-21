@@ -470,3 +470,30 @@ def test_ocr_pinned_to_cpu_tier(monkeypatch: pytest.MonkeyPatch) -> None:
     assert report["resolved"] == "cpu"
     assert report["actual"] == "cpu"
     assert report["fallback"] is False
+
+
+# ---- 探针帧缩放：全帧 OCR 太贵，探针也走 800 宽 ----
+
+
+def test_probe_frames_scale_down_to_roi_width(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """探针帧必须缩到 _ROI_WIDTH 宽：1080p 全帧 OCR 0.91s/帧，800 宽 0.40s/帧。
+
+    字幕行坐标是「框 ÷ 图片高」的归一化比例，等比缩放不改比例，带/行框口径不变。
+    """
+    seen: list[list[str]] = []
+
+    def fake_run(args: list[str], **_kwargs: object) -> None:
+        seen.append(list(args))
+        Path(args[-1]).write_bytes(b"probe")
+
+    monkeypatch.setattr(subtitle_ocr.runner, "run", fake_run)
+    probes = subtitle_ocr._probe_frames(
+        Path("fake.mp4"), tmp_path, 10.0, lambda _p: []
+    )
+    assert len(seen) == subtitle_ocr._PROBE_COUNT
+    assert len(probes) == subtitle_ocr._PROBE_COUNT
+    for args in seen:
+        vf = args[args.index("-vf") + 1]
+        assert vf == f"scale={subtitle_ocr._ROI_WIDTH}:-2"
