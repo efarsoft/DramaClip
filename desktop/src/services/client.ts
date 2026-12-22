@@ -17,6 +17,7 @@ import type {
   PublishData, PublishReport, SetCtaResult, StorageInfo, MigrationResult,
   OverviewNarrative, ProjectOverview,
   SpeakerAliasTableResult, SpeakerRenameApplied, SpeakerRenamePreview,
+  CharacterAdoptResult, CharacterDismissResult, CharacterResolveResult, CharacterSuggestion,
   VoiceBindResult, VoiceImportResult, VoiceProfileView,
   ProjectVoiceState,
   StoryBibleResult } from '@dramaclip/protocol';
@@ -373,6 +374,37 @@ export const analysisApi = {
     rpc<SpeakerRenameApplied>('analysis.speaker_rename_apply', {
       project_id: projectId,
       aliases,
+    }),
+  /** 全篇命名建议列表；status 缺省返回全部裁决状态。 */
+  characterSuggestions: (
+    projectId: string,
+    status?: 'pending' | 'adopted' | 'dismissed',
+  ): Promise<{ suggestions: CharacterSuggestion[] }> =>
+    rpc<{ suggestions: CharacterSuggestion[] }>('analysis.character_suggestions', {
+      project_id: projectId,
+      ...(status ? { status } : {}),
+    }),
+  /** 扫描所有已分析集，重算待确认建议（不写映射）。 */
+  characterResolve: (projectId: string): Promise<CharacterResolveResult> =>
+    rpc<CharacterResolveResult>('analysis.character_resolve', { project_id: projectId }),
+  /** 采纳建议：精确写「集|标签」映射并由后端重建故事档案；allPending=一键采纳全部。 */
+  characterAdopt: (
+    projectId: string,
+    params: { keys?: readonly string[]; allPending?: boolean },
+  ): Promise<CharacterAdoptResult> =>
+    rpc<CharacterAdoptResult>('analysis.character_adopt', {
+      project_id: projectId,
+      ...(params.keys ? { keys: [...params.keys] } : {}),
+      all_pending: params.allPending ?? false,
+    }),
+  /** 忽略建议：只改裁决状态，不写映射。 */
+  characterDismiss: (
+    projectId: string,
+    keys: readonly string[],
+  ): Promise<CharacterDismissResult> =>
+    rpc<CharacterDismissResult>('analysis.character_dismiss', {
+      project_id: projectId,
+      keys: [...keys],
     }),
   results: (projectId: string): Promise<AnalysisResults> =>
     rpc<AnalysisResults>('analysis.results', { project_id: projectId }),

@@ -7,6 +7,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OverviewNarrative, ProjectOverview } from '@dramaclip/protocol';
 import { projectApi } from '../../services/client';
+import {
+  SPEAKER_MAPPING_CHANGED_EVENT,
+  type SpeakerMappingChangedDetail,
+} from '../../services/speakerMappingEvents';
 
 export interface OverviewState {
   readonly data: ProjectOverview | null;
@@ -83,6 +87,21 @@ export function useOverview(projectId: string): OverviewState {
     autoTried.current = false;
     void reload();
   }, [reload]);
+
+  // 概览面板被 DramaShell 保活：在分析页改名/采纳建议后靠事件主动重载，
+  // 否则关键人物仍显示旧的「S0x 未命名」，直到切项目或重进。
+  useEffect(() => {
+    const onMappingChanged = (event: Event): void => {
+      const detail = (event as CustomEvent<SpeakerMappingChangedDetail>).detail;
+      if (detail.projectId === projectId) {
+        void reload();
+      }
+    };
+    window.addEventListener(SPEAKER_MAPPING_CHANGED_EVENT, onMappingChanged);
+    return () => {
+      window.removeEventListener(SPEAKER_MAPPING_CHANGED_EVENT, onMappingChanged);
+    };
+  }, [projectId, reload]);
 
   return { data, error, generating, reload, generate };
 }

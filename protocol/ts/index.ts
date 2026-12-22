@@ -455,6 +455,64 @@ export interface SpeakerAliasTableResult {
   readonly inventory: SpeakerAliasEntry[];
 }
 
+/** ---- character 命名建议（全篇解析 → 人工采纳；采纳才写说话人映射）---- */
+
+/** 建议背后的一条原句证据，供用户核对，不把整集台词塞进列表。 */
+export interface CharacterNameEvidence {
+  readonly kind: 'self_report' | 'vocative_reply' | string;
+  readonly text: string;
+  readonly at: number;
+}
+
+/** 一条「集号|标签 → 候选名」建议。键自带集号，不假设跨集同标签是同一人。 */
+export interface CharacterSuggestion {
+  readonly episode_id: string;
+  readonly episode_number: number;
+  readonly speaker_key: string;
+  readonly label: string;
+  readonly name: string;
+  readonly confidence: 'high' | 'medium' | string;
+  readonly score: number;
+  readonly self_reports: number;
+  readonly vocative_replies: number;
+  readonly evidence: CharacterNameEvidence[];
+  readonly source: string;
+  readonly status: 'pending' | 'adopted' | 'dismissed' | string;
+  readonly updated_at: number;
+}
+
+/** analysis.character_resolve：扫描已分析集后的本轮结果（pending 行）。 */
+export interface CharacterResolveResult {
+  readonly suggestions: CharacterSuggestion[];
+  readonly generated: number;
+  readonly episodes_scanned: number;
+}
+
+export interface CharacterAdoptedItem {
+  readonly speaker_key: string;
+  readonly episode_number: number;
+  readonly label: string;
+  readonly name: string;
+  readonly confidence: string;
+}
+
+/** analysis.character_adopt：精确写集内映射并重建故事档案；warnings 不阻断。 */
+export interface CharacterAdoptResult {
+  readonly ok: boolean;
+  readonly adopted: CharacterAdoptedItem[];
+  readonly count: number;
+  readonly overridden: number;
+  readonly warnings: string[];
+  readonly bible: { rebuilt: boolean; error?: string };
+  readonly pending: CharacterSuggestion[];
+}
+
+export interface CharacterDismissResult {
+  readonly ok: boolean;
+  readonly dismissed: number;
+  readonly pending: CharacterSuggestion[];
+}
+
 /** ---- voice 命名空间（0.2.8 A 线：音色库）---- */
 
 export type VoiceKind = 'reference' | 'preset.local' | 'preset.cloud' | 'designed' | 'cloud_live';

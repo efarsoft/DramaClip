@@ -7,7 +7,9 @@ import { App as AntdApp, Button, Card, Input } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { analysisApi } from '../../services/client';
+import { emitSpeakerMappingChanged } from '../../services/speakerMappingEvents';
 import { tokens } from '../../styles/theme';
+import { CharacterSuggestionsBlock } from './CharacterSuggestionsBlock';
 import { SpeakerRenameModal } from './SpeakerRenameModal';
 import { parseSpeakerKey, speakerKeyOf, speakerNameOf } from './speakerKeys';
 import { StoryBibleBlock } from './StoryBibleBlock';
@@ -169,6 +171,27 @@ function LabelList({
   );
 }
 
+function SpeakerCardActions({
+  rebuilding,
+  onRename,
+  onRebuild,
+}: {
+  rebuilding: boolean;
+  onRename: () => void;
+  onRebuild: () => void;
+}): ReactElement {
+  return (
+    <div style={{ display: 'flex', gap: tokens.spaceSm }}>
+      <Button size="small" onClick={onRename}>
+        批量改名
+      </Button>
+      <Button size="small" loading={rebuilding} onClick={onRebuild}>
+        重新识别人物
+      </Button>
+    </div>
+  );
+}
+
 export function SpeakerMappingCard({  projectId,
   episodeNumber,
   labels,
@@ -206,6 +229,10 @@ export function SpeakerMappingCard({  projectId,
     void refreshMapping();
   }, [refreshMapping]);
 
+  // 映射落库：通知父层，并让被 hidden 保活的概览等面板按事件主动重载。
+  const handleMappingSaved = useCallback(() => { onSaved(); emitSpeakerMappingChanged(projectId); }, [onSaved, projectId]);
+  const handleExternalMappingApplied = useCallback(() => { void refreshMapping(); handleMappingSaved(); }, [refreshMapping, handleMappingSaved]);
+
   const persons = useMemo(() => personsOf(mapping), [mapping]);
   const manualKeys = useMemo(
     () => Object.keys(mapping).filter((key) => !key.includes('|')),
@@ -221,7 +248,7 @@ export function SpeakerMappingCard({  projectId,
       onMapping(res.mapping);
       setDrafts({});
       message.success('已保存——转写与文案按这个名字称呼');
-      onSaved();
+      handleMappingSaved();
     } catch (error) {
       message.error(`名字没存上：${String(error)}`);
     }
@@ -254,19 +281,13 @@ export function SpeakerMappingCard({  projectId,
       size="small"
       title={title}
       extra={
-        <div style={{ display: 'flex', gap: tokens.spaceSm }}>
-          <Button
-            size="small"
-            onClick={() => {
-              setRenameOpen(true);
-            }}
-          >
-            批量改名
-          </Button>
-          <Button size="small" loading={rebuild.running} onClick={() => void rebuild.run()}>
-            重新识别人物
-          </Button>
-        </div>
+        <SpeakerCardActions
+          rebuilding={rebuild.running}
+          onRename={() => {
+            setRenameOpen(true);
+          }}
+          onRebuild={() => void rebuild.run()}
+        />
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceSm }}>
@@ -289,6 +310,10 @@ export function SpeakerMappingCard({  projectId,
           mapping={mapping}
           rebuildMessage={rebuild.message}
         />
+        <CharacterSuggestionsBlock
+          projectId={projectId}
+          onApplied={handleExternalMappingApplied}
+        />
         <StoryBibleBlock projectId={projectId} />
       </div>
       <SpeakerRenameModal
@@ -297,10 +322,7 @@ export function SpeakerMappingCard({  projectId,
         onClose={() => {
           setRenameOpen(false);
         }}
-        onApplied={() => {
-          void refreshMapping();
-          onSaved();
-        }}
+        onApplied={handleExternalMappingApplied}
       />
     </Card>
   );
