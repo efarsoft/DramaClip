@@ -6,16 +6,13 @@ import { audiocppRuntimeApi, jobsApi } from '../../../services/client';
 import { useUiStore } from '../../../stores/ui';
 import { AudiocppRuntimeSlot } from '../AudiocppRuntimeSlot';
 
-class NoResizeObserver {
-  observe(): void {
-    // 尺寸观察交给真浏览器
-  }
+globalThis.ResizeObserver = class {
+  observe = vi.fn();
 
-  unobserve(): void {}
+  unobserve = vi.fn();
 
-  disconnect(): void {}
-}
-globalThis.ResizeObserver = NoResizeObserver;
+  disconnect = vi.fn();
+};
 
 const jobInfo = (over: Partial<JobInfo>): JobInfo => ({
   id: 'j-audiocpp',

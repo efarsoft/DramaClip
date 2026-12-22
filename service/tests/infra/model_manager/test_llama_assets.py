@@ -294,3 +294,81 @@ def test_rpc_llama_install_rejects_when_already_installed(
 
     response = router.dispatch(RpcRequest(id="t", method="models.llama_install", params={}))
     assert response.error is not None and "已就绪" in response.error.message
+
+
+def _rpc_context(conn: sqlite3.Connection, tmp_path: Path) -> SimpleNamespace:
+    from dramaclip.infra import jobs as jobs_mod
+
+    return SimpleNamespace(
+        conn=conn,
+        data_dir=tmp_path,
+        work_dir=tmp_path / "cache",
+        settings={},
+        notifier=Notifier(lambda m: None),
+        cancel_events={},
+        job_store=jobs_mod.JobStore(conn),
+    )
+
+
+def test_rpc_llama_install_rejects_unknown_variant(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    from dramaclip.infra.storage import db
+
+    db.migrate(memory_db)
+    context = _rpc_context(memory_db, tmp_path)
+    router = Router()
+    models_api.register(router, context)
+
+    response = router.dispatch(
+        RpcRequest(id="t", method="models.llama_install", params={"variant": "mps"})
+    )
+    assert response.error is not None
+    assert "未知视觉运行时变体" in response.error.message
+
+
+def test_rpc_llama_install_explicit_cpu_variant_switches(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GPU 变体在本机崩溃时，显式 variant=cpu 应透传并允许从已装 vulkan 换档。"""
+    from dramaclip.infra.storage import db
+
+    db.migrate(memory_db)
+    context = _rpc_context(memory_db, tmp_path)
+    router = Router()
+    models_api.register(router, context)
+    root = tmp_path / "tools" / "llama.cpp"
+    root.mkdir(parents=True)
+    (root / "llama-server.exe").write_bytes(b"MZ")
+    (root / "llama.cpp.asset.json").write_text(
+        json.dumps({"tag": llama_assets.LLAMA_TAG, "variant": "vulkan", "files": []}),
+        encoding="utf-8",
+    )
+
+    requested: list[str | None] = []
+
+    def fake_install(
+        data_dir: Path,
+        cancel: threading.Event,
+        on_progress: Any,
+        variant: str | None = None,
+    ) -> dict[str, Any]:
+        requested.append(variant)
+        return {"dir": str(data_dir), "variant": variant, "tag": llama_assets.LLAMA_TAG}
+
+    monkeypatch.setattr(llama_assets, "install", fake_install)
+
+    response = router.dispatch(
+        RpcRequest(id="t", method="models.llama_install", params={"variant": "cpu"})
+    )
+    assert response.error is None, response.error
+    job_id = str(response.result["job_id"])
+    job: dict[str, Any] | None = None
+    for _ in range(200):
+        job = context.job_store.get(job_id)
+        assert job is not None
+        if job["status"] in ("completed", "failed"):
+            break
+        threading.Event().wait(0.05)
+    assert job is not None and job["status"] == "completed", job.get("error")
+    assert requested == ["cpu"]

@@ -11,6 +11,14 @@ import { jobsApi, llamaRuntimeApi } from '../../../services/client';
 import { useUiStore } from '../../../stores/ui';
 import { LlamaRuntimeSlot } from '../LlamaRuntimeSlot';
 
+globalThis.ResizeObserver = class {
+  observe = vi.fn();
+
+  unobserve = vi.fn();
+
+  disconnect = vi.fn();
+};
+
 const jobInfo = (over: Partial<JobInfo>): JobInfo => ({
   id: 'j-llama',
   type: 'llama_runtime',
@@ -108,5 +116,38 @@ describe('LlamaRuntimeSlot', () => {
       expect(screen.getByText(/状态未知/)).toBeTruthy();
     });
     expect(screen.queryByRole('button', { name: /下载运行时/ })).toBeNull();
+  });
+
+  it('GPU 变体即使仍是推荐档，也能二次确认后换装 CPU 兼容版', async () => {
+    vi.mocked(llamaRuntimeApi.status).mockResolvedValue({
+      installed: true,
+      exe: 'D:/data/tools/llama.cpp/llama-server.exe',
+      tag: 'b-test',
+      variant: 'vulkan',
+      files: [],
+      recommended_variant: 'vulkan',
+    });
+    render(<LlamaRuntimeSlot showInstalled />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /CPU 兼容版/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '换装 CPU 版' }));
+
+    await waitFor(() => {
+      expect(llamaRuntimeApi.install).toHaveBeenCalledWith('cpu');
+    });
+  });
+
+  it('已装 CPU 变体时不再显示 CPU 换装入口', async () => {
+    vi.mocked(llamaRuntimeApi.status).mockResolvedValue({
+      installed: true,
+      exe: 'D:/data/tools/llama.cpp/llama-server.exe',
+      tag: 'b-test',
+      variant: 'cpu',
+      files: [],
+      recommended_variant: 'cpu',
+    });
+    render(<LlamaRuntimeSlot showInstalled />);
+    await screen.findByText(/视觉推理运行时已安装（CPU）/);
+    expect(screen.queryByRole('button', { name: /CPU 兼容版/ })).toBeNull();
   });
 });

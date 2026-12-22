@@ -569,40 +569,21 @@ export interface ImportRecordsResult {
   readonly error: string;
 }
 
-/** 语音运行时（audio.cpp）：变体按显卡自动选，安装走作业模式。 */
-export const audiocppRuntimeApi = {
-  status: (): Promise<{
-    installed: boolean;
-    exe: string;
-    tag: string;
-    variant: string;
-    files: string[];
-    recommended_variant?: string;
-  }> => rpc('models.audiocpp_status', {}),
-  install: (variant?: 'cuda133' | 'cuda124' | 'vulkan' | 'cpu'): Promise<{ job_id: string }> =>
-    rpc<{ job_id: string }>(
-      'models.audiocpp_install',
-      variant ? { variant } : {},
-    ),
-  importLocal: (path: string): Promise<RuntimeImportResult> =>
-    rpc<RuntimeImportResult>('models.runtime_import_local', { component: RUNTIME_COMPONENT_AUDIO, path }),
-} as const;
+/** 运行时安装状态（audio.cpp / llama.cpp 同形）。 */
+export interface RuntimeStatus {
+  installed: boolean;
+  exe: string;
+  tag: string;
+  variant: string;
+  files: string[];
+  recommended_variant?: string;
+}
 
-/** 视觉推理运行时（llama.cpp，0.2.5 主题一 1.1）：变体按显卡自动选，安装走作业模式。 */
-export const llamaRuntimeApi = {
-  status: (): Promise<{
-    installed: boolean;
-    exe: string;
-    tag: string;
-    variant: string;
-    files: string[];
-    recommended_variant?: string;
-  }> => rpc('models.llama_status', {}),
-  install: (): Promise<{ job_id: string }> =>
-    rpc<{ job_id: string }>('models.llama_install', {}),
-  importLocal: (path: string): Promise<RuntimeImportResult> =>
-    rpc<RuntimeImportResult>('models.runtime_import_local', { component: RUNTIME_COMPONENT_LLAMA, path }),
-} as const;
+/** 语音运行时可选变体；缺省由后端按显卡自动选。 */
+export type AudiocppVariant = 'cuda133' | 'cuda124' | 'vulkan' | 'cpu';
+
+/** 视觉运行时可选变体；缺省由后端按显卡自动选。 */
+export type LlamaVariant = 'cuda135' | 'cuda124' | 'vulkan' | 'cpu';
 
 /** 本地离线包导入结果（audio.cpp / llama.cpp 共用）。 */
 export interface RuntimeImportResult {
@@ -611,6 +592,41 @@ export interface RuntimeImportResult {
   tag: string;
   variant_reason: string;
 }
+
+/** audio.cpp / llama.cpp 共用的运行时 RPC 形状。 */
+export interface RuntimeApi<V extends string> {
+  status: () => Promise<RuntimeStatus>;
+  install: (variant?: V) => Promise<{ job_id: string }>;
+  importLocal: (path: string) => Promise<RuntimeImportResult>;
+}
+
+function createRuntimeApi<V extends string>(
+  statusMethod: string,
+  installMethod: string,
+  component: string,
+): RuntimeApi<V> {
+  return {
+    status: () => rpc<RuntimeStatus>(statusMethod, {}),
+    install: (variant) =>
+      rpc<{ job_id: string }>(installMethod, variant ? { variant } : {}),
+    importLocal: (path) =>
+      rpc<RuntimeImportResult>('models.runtime_import_local', { component, path }),
+  };
+}
+
+/** 语音运行时（audio.cpp）：变体按显卡自动选，安装走作业模式。 */
+export const audiocppRuntimeApi: RuntimeApi<AudiocppVariant> = createRuntimeApi(
+  'models.audiocpp_status',
+  'models.audiocpp_install',
+  RUNTIME_COMPONENT_AUDIO,
+);
+
+/** 视觉推理运行时（llama.cpp）：变体按显卡自动选，安装走作业模式。 */
+export const llamaRuntimeApi: RuntimeApi<LlamaVariant> = createRuntimeApi(
+  'models.llama_status',
+  'models.llama_install',
+  RUNTIME_COMPONENT_LLAMA,
+);
 
 
 /** 配乐域（bgm）：ACE-Step 本地 BGM 生成 + 曲库清单/重扫。 */

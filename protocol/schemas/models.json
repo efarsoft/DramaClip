@@ -771,10 +771,21 @@
     },
     {
       "name": "models.llama_install",
-      "summary": "一键下载 llama.cpp 视觉推理运行时（变体按显卡自动选：N 卡按驱动 CUDA 上限与算力选 CUDA 13.5 / 12.4 构建，AMD/Intel 等显卡选 Vulkan 构建，无独显选 CPU 构建；作业模式有进度可取消）",
+      "summary": "下载/切换 llama.cpp 视觉推理运行时（默认按显卡自动选：N 卡按驱动 CUDA 上限与算力选 CUDA 13.5 / 12.4 构建，AMD/Intel 等显卡选 Vulkan 构建，无独显选 CPU 构建；也可显式传 variant 换档，例如 GPU 变体在本机指令集/驱动不兼容时改装 cpu；作业模式有进度可取消）",
       "params": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "variant": {
+            "type": "string",
+            "enum": [
+              "cuda135",
+              "cuda124",
+              "vulkan",
+              "cpu"
+            ],
+            "description": "显式指定要安装的变体；缺省按显卡与驱动自动选择。与已装变体一致时不重复安装。"
+          }
+        }
       },
       "result": {
         "type": "object",

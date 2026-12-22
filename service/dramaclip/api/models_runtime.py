@@ -39,20 +39,23 @@ def _recommended_variant(component: str) -> str:
         return ""
 
 
-def llama_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """视觉推理运行时（llama.cpp）安装状态。"""
-    from dramaclip.infra.model_manager import llama_assets
-
-    return {
-        "installed": llama_assets.installed(context.data_dir),
-        "exe": str(llama_assets.server_exe(context.data_dir)),
-        "recommended_variant": _recommended_variant("llama.cpp"),
-        **llama_assets.marker_state(context.data_dir),
-    }
+#: 在线安装类运行时的展示名与作业/线程命名。选档门槛、归档与解压差异仍在各资产模块。
+_RUNTIME_SPECS: dict[str, dict[str, str]] = {
+    "llama.cpp": {
+        "label": "视觉运行时",
+        "job_type": "llama_runtime",
+        "job_ref": "llama-runtime",
+    },
+    "audio.cpp": {
+        "label": "语音运行时",
+        "job_type": "audiocpp_runtime",
+        "job_ref": "audiocpp-runtime",
+    },
+}
 
 
 def _needs_variant_change(state: dict[str, Any], desired: str) -> bool:
-    """已装变体与推荐变体不一致时需要重装（内置 CPU 基础版升级 / 换档 / 驱动变化）。
+    """已装变体与目标变体不一致时需要重装（内置 CPU 基础版升级 / 换档 / 驱动变化）。
 
     无安装标记（手动放置）不算：无法判断它是什么档，不覆盖。
     """
@@ -60,90 +63,72 @@ def _needs_variant_change(state: dict[str, Any], desired: str) -> bool:
     return bool(installed_variant and desired and installed_variant != desired)
 
 
-def llama_install(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
-    """一键下载 llama.cpp 视觉推理运行时（可从内置 CPU 基础版升级到显卡变体）。"""
-    from dramaclip.infra.model_manager import llama_assets, runtime_manifest
+def _runtime_status(context: AppContext, component: str) -> dict[str, Any]:
+    """audio.cpp / llama.cpp 共用的安装状态组装。"""
+    from dramaclip.infra.model_manager import runtime_manifest
 
-    state = llama_assets.marker_state(context.data_dir)
-    desired = runtime_manifest.variant_for_machine("llama.cpp")
-    installed = llama_assets.installed(context.data_dir)
-    if installed and not _needs_variant_change(state, desired):
-        raise RpcDomainError(_ERR_MODEL_STATE, "视觉运行时已就绪")
-    active = first_active_job(context, "llama_runtime")
-    if active is not None:
-        raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
+    module = runtime_manifest._module(component)  # noqa: SLF001 - 与安装共用同一资产模块
+    return {
+        "installed": module.installed(context.data_dir),
+        "exe": str(module.server_exe(context.data_dir)),
+        "recommended_variant": _recommended_variant(component),
+        **module.marker_state(context.data_dir),
+    }
 
-    def _install(job_id: str, cancel_event: threading.Event) -> str:
-        result = llama_assets.install(
-            context.data_dir,
-            cancel=cancel_event,
-            on_progress=lambda percent, stage: context.job_store.set_progress(
-                job_id, float(percent), stage
-            ),
-        )
-        return (
-            f"视觉运行时安装完成（{result['variant']}，{result['tag']}）："
-            f"{result.get('variant_reason', '')}"
-        )
 
-    job_id = launch_threaded_job(
-        context,
-        job_type="llama_runtime",
-        ref_id="llama-runtime",
-        thread_prefix="llama-runtime",
-        work=_install,
-        failure_message=_failure_with_origin,
-    )
-    return {"job_id": job_id}
+def llama_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
+    """视觉推理运行时（llama.cpp）安装状态。"""
+    return _runtime_status(context, "llama.cpp")
 
 
 def audiocpp_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:
     """语音运行时（audio.cpp）安装状态。"""
-    from dramaclip.infra.model_manager import audio_assets
-
-    return {
-        "installed": audio_assets.installed(context.data_dir),
-        "exe": str(audio_assets.server_exe(context.data_dir)),
-        "recommended_variant": _recommended_variant("audio.cpp"),
-        **audio_assets.marker_state(context.data_dir),
-    }
+    return _runtime_status(context, "audio.cpp")
 
 
-def audiocpp_install(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """下载/切换 audio.cpp 语音运行时变体。
+def _runtime_install(
+    context: AppContext, params: dict[str, Any], component: str
+) -> dict[str, Any]:
+    """audio.cpp / llama.cpp 共用的变体校验、去重判断与安装作业启动。
 
-    缺省按显卡自动选档；``params.variant`` 可显式指定（如 GPU 变体在本机崩溃时
-    改装官方 ``cpu`` 兼容版）。已装同一变体时不重复下载，换档才重装。
+    缺省按显卡自动选档（透传给资产模块内部探测，保留厂商原因文案）；
+    ``params.variant`` 显式指定时先过该组件白名单再透传，用于 GPU 变体在本机
+    崩溃后手动换装官方 CPU 构建。已装同一变体不重复下载，换档才重装。
     """
-    from dramaclip.infra.model_manager import audio_assets, runtime_manifest
+    from dramaclip.infra.model_manager import runtime_manifest
+
+    spec = _RUNTIME_SPECS[component]
+    label = spec["label"]
+    module = runtime_manifest._module(component)  # noqa: SLF001
 
     raw_variant = str((params or {}).get("variant") or "").strip()
     if raw_variant:
-        valid_variants = audio_assets.variants()
+        valid_variants = module.variants()
         if raw_variant not in valid_variants:
             raise RpcDomainError(
                 _ERR_IMPORT_PARAM,
-                f"未知语音运行时变体：{raw_variant}"
+                f"未知{label}变体：{raw_variant}"
                 f"（可选：{'、'.join(valid_variants)}）",
             )
         desired = raw_variant
     else:
-        desired = runtime_manifest.variant_for_machine("audio.cpp")
+        desired = runtime_manifest.variant_for_machine(component)
 
-    state = audio_assets.marker_state(context.data_dir)
-    installed = audio_assets.installed(context.data_dir)
+    state = module.marker_state(context.data_dir)
+    installed = module.installed(context.data_dir)
     if installed and not _needs_variant_change(state, desired):
-        raise RpcDomainError(_ERR_MODEL_STATE, "语音运行时已就绪")
-    active = first_active_job(context, "audiocpp_runtime")
+        raise RpcDomainError(_ERR_MODEL_STATE, f"{label}已就绪")
+    active = first_active_job(context, spec["job_type"])
     if active is not None:
         raise RpcDomainError(_ERR_MODEL_STATE, "已有安装任务进行中，请等待完成或取消")
 
     def _install(job_id: str, cancel_event: threading.Event) -> str:
         install_kwargs: dict[str, Any] = {}
-        # 自动选档保持 install 内部探测路径（含厂商原因文案）；仅显式换档时透传。
+        # 仅显式换档时透传 variant；自动路径保持 install 内部探测，也兼容不接受
+        # variant 形参的安装替身/旧调用。
         if raw_variant:
             install_kwargs["variant"] = raw_variant
-        result = audio_assets.install(
+        result = module.install(
             context.data_dir,
             cancel=cancel_event,
             on_progress=lambda percent, stage: context.job_store.set_progress(
@@ -152,19 +137,29 @@ def audiocpp_install(context: AppContext, params: dict[str, Any]) -> dict[str, A
             **install_kwargs,
         )
         return (
-            f"语音运行时安装完成（{result['variant']}，{result['tag']}）："
+            f"{label}安装完成（{result['variant']}，{result['tag']}）："
             f"{result.get('variant_reason', '')}"
         )
 
     job_id = launch_threaded_job(
         context,
-        job_type="audiocpp_runtime",
-        ref_id="audiocpp-runtime",
-        thread_prefix="audiocpp-runtime",
+        job_type=spec["job_type"],
+        ref_id=spec["job_ref"],
+        thread_prefix=spec["job_ref"],
         work=_install,
         failure_message=_failure_with_origin,
     )
     return {"job_id": job_id}
+
+
+def llama_install(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """下载/切换 llama.cpp 视觉推理运行时（可从内置 CPU 基础版升级，也可换装 CPU 兼容版）。"""
+    return _runtime_install(context, params, "llama.cpp")
+
+
+def audiocpp_install(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """下载/切换 audio.cpp 语音运行时变体（默认自动选档，可显式换档/换装 CPU）。"""
+    return _runtime_install(context, params, "audio.cpp")
 
 
 def runtime_import_local(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
