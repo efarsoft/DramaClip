@@ -9,15 +9,13 @@ CUDA 13.5 / 12.4 两档里选，AMD / Intel 等显卡用 Vulkan 档，无可用�
 from __future__ import annotations
 
 import json
-import shutil
-import tempfile
 import threading
-import uuid
 import zipfile
 from pathlib import Path
 from typing import Any
 
 from dramaclip.infra import gpu
+from dramaclip.infra.model_manager import runtime_install
 from dramaclip.infra.model_manager.archive_utils import member_parts as _member_parts
 from dramaclip.infra.model_manager.fetch import download_file, require_sha256
 
@@ -259,94 +257,22 @@ def install(
     on_progress: Any | None = None,
     variant: str | None = None,
 ) -> dict[str, Any]:
-    """下载并安装所选 llama.cpp 变体。
-
-    先把全部归档下完校验，再统一解压：中途失败不会留下「只有 exe、没有运行库」
-    的半装状态（那时 installed() 会误报已就绪，重试还被拒）。
-    """
-    if variant is None:
-        snapshot = gpu.snapshot_sync()
-        raw = snapshot.get("adapters") or []
-        adapters = [a for a in raw if isinstance(a, dict)] if isinstance(raw, list) else []
-        max_cuda = str(snapshot.get("max_cuda_version") or "")
-        compute_cap = str(snapshot.get("compute_cap") or "")
-        variant = variant_for(adapters, max_cuda, compute_cap)
-        vendor = str(snapshot.get("vendor") or "")
-        reason = variant_reason(variant, max_cuda, compute_cap, vendor)
-    else:
-        reason = f"指定 {variant} 档"
-    assets = assets_for(variant)
-    dest = tool_dir(data_dir)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{dest.name}.install-", dir=str(dest.parent)))
-    backup: Path | None = None
-    try:
-        archives: list[Path] = []
-        for name, size, sha in assets:
-            if cancel.is_set():
-                raise RuntimeError("已取消")
-            expected_sha = require_sha256(sha, label=name)
-            archive = staging / name
-            last: Exception | None = None
-            for url in _sources_for(name):
-                if cancel.is_set():
-                    raise RuntimeError("已取消")
-                try:
-                    download_file(
-                        url, archive, size, expected_sha256=expected_sha, cancel=cancel
-                    )
-                    last = None
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    last = exc
-            if last is not None:
-                archive.unlink(missing_ok=True)
-                for done_archive in archives:
-                    done_archive.unlink(missing_ok=True)
-                raise RuntimeError(f"{name} 全部源下载失败: {last}") from last
-            archives.append(archive)
-            if on_progress is not None:
-                on_progress(min(80.0, len(archives) / len(assets) * 80), f"下载 {name}")
-
-        landed: list[str] = []
-        for index, archive in enumerate(archives):
-            if cancel.is_set():
-                raise RuntimeError("已取消")
-            with zipfile.ZipFile(archive) as zf:
-                for member in zf.infolist():
-                    _member_parts(member.filename)
-            landed.extend(_extract_zip_flat(archive, staging))
-            archive.unlink(missing_ok=True)
-            if on_progress is not None:
-                on_progress(
-                    min(99.0, 80 + (index + 1) / len(archives) * 19),
-                    f"解压 {archive.name}",
-                )
-
-        if not (staging / "llama-server.exe").is_file():
-            raise RuntimeError("解压后未找到 llama-server.exe，请更新资产登记")
-
-        marker = {"tag": LLAMA_TAG, "variant": variant, "files": sorted(set(landed))}
-        (staging / _MARKER).write_text(
-            json.dumps(marker, ensure_ascii=False, indent=1), encoding="utf-8"
-        )
-        if dest.exists():
-            backup = dest.parent / f".{dest.name}.backup-{uuid.uuid4().hex}"
-            dest.rename(backup)
-        staging.rename(dest)
-        if backup is not None:
-            shutil.rmtree(backup, ignore_errors=True)
-            backup = None
-    except Exception:
-        shutil.rmtree(staging, ignore_errors=True)
-        if backup is not None and backup.exists() and not dest.exists():
-            backup.rename(dest)
-        raise
-    if on_progress is not None:
-        on_progress(100.0, "完成")
-    return {
-        "dir": str(dest),
-        "variant": variant,
-        "tag": LLAMA_TAG,
-        "variant_reason": reason,
-    }
+    """下载并安装所选 llama.cpp 变体（下载/校验/回滚管道见 runtime_install）。"""
+    chosen, reason = runtime_install.select_variant(variant_for, variant_reason, variant)
+    return runtime_install.install_archives(
+        data_dir,
+        tag=LLAMA_TAG,
+        marker_name=_MARKER,
+        variant=chosen,
+        reason=reason,
+        assets=assets_for(chosen),
+        dest=tool_dir(data_dir),
+        sources_for=_sources_for,
+        extract=_extract_zip_flat,
+        required_files=("llama-server.exe",),
+        cancel=cancel,
+        on_progress=on_progress,
+        # 显式传本模块原语，保留测试对 llama_assets.download_file 的 monkeypatch 接缝。
+        download_file=download_file,
+        require_sha256=require_sha256,
+    )
