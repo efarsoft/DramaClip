@@ -14,10 +14,15 @@ import json
 from typing import Any
 
 from dramaclip.engines.analysis import character_naming
+from dramaclip.engines.analysis.speaker_identity import speaker_key
+from dramaclip.flows import story_bible_flow
+from dramaclip.infra import config
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.infra.storage.repos import speaker_suggestions as suggestions_repo
+
+SPEAKER_MAPPING_KEY = config.SPEAKER_MAPPING_KEY
 
 
 def _segments_of(record: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -56,7 +61,7 @@ def resolve(context: Any, project_id: str) -> dict[str, Any]:
 
     suggestions = character_naming.project_naming_suggestions(per_episode)
     rows: list[dict[str, Any]] = []
-    for speaker_key, item in suggestions.items():
+    for suggestion_key, item in suggestions.items():
         number = int(item["episode_number"])
         episode_id = episode_id_by_number.get(number)
         if episode_id is None:  # pragma: no cover - 编号来自同一批 episodes
@@ -65,7 +70,7 @@ def resolve(context: Any, project_id: str) -> dict[str, Any]:
             {
                 "episode_id": episode_id,
                 "episode_number": number,
-                "speaker_key": speaker_key,
+                "speaker_key": suggestion_key,
                 "label": str(item["label"]),
                 "name": str(item["name"]),
                 "confidence": str(item["confidence"]),
@@ -93,3 +98,170 @@ def list_suggestions(
     if projects_repo.get(context.conn, project_id) is None:
         raise ValueError(f"项目不存在：{project_id}")
     return suggestions_repo.list_by_project(context.conn, project_id, status=status)
+
+
+def _mapping_of(settings: dict[str, Any]) -> dict[str, str]:
+    raw = settings.get(SPEAKER_MAPPING_KEY)
+    try:
+        parsed = json.loads(str(raw)) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    return {str(key): str(value) for key, value in parsed.items() if str(value).strip()}
+
+
+def _merge_warnings(
+    episode_names: dict[int, dict[str, str]],
+) -> list[str]:
+    """同一集里两个不同标签最终同名 = 可能把两个人并成一个，必须提示但不阻断。"""
+    warnings: list[str] = []
+    for number in sorted(episode_names):
+        by_name: dict[str, list[str]] = {}
+        for label, name in episode_names[number].items():
+            by_name.setdefault(name, []).append(label)
+        for name, labels in sorted(by_name.items()):
+            if len(labels) > 1:
+                joined = "」「".join(sorted(labels))
+                warnings.append(
+                    f"第 {number} 集里「{joined}」都会叫「{name}」，"
+                    "若他们不是同一人，请在采纳后到说话人映射里拆开。"
+                )
+    return warnings
+
+
+def _select_targets(
+    rows: list[dict[str, Any]],
+    keys: list[str] | None,
+    *,
+    all_pending: bool,
+) -> list[dict[str, Any]]:
+    if all_pending:
+        return [row for row in rows if row["status"] != suggestions_repo.DISMISSED]
+    if not keys:
+        raise ValueError("请选择要采纳的建议（keys），或显式采纳全部待确认项")
+    by_key = {row["speaker_key"]: row for row in rows}
+    targets: list[dict[str, Any]] = []
+    missing: list[str] = []
+    for raw_key in keys:
+        key = str(raw_key).strip()
+        row = by_key.get(key)
+        if row is None:
+            missing.append(key)
+        else:
+            targets.append(row)
+    if missing:
+        raise ValueError(f"建议不存在或已过期：{'、'.join(missing[:5])}")
+    return targets
+
+
+def adopt(
+    context: Any,
+    project_id: str,
+    keys: list[str] | None = None,
+    *,
+    all_pending: bool = False,
+    rebuild_bible: bool = True,
+) -> dict[str, Any]:
+    """采纳建议：精确写「集号|标签」映射（不按裸标签跨集扩散），随后重建故事档案。
+
+    与手动改名同一纪律：只写集内键；跨集同一角色靠「多集映射到同一规范名」由
+    档案/规划聚合，而不是假设不同集的同标签是同一人。已忽略的键被显式采纳时允许复活。
+    """
+    if projects_repo.get(context.conn, project_id) is None:
+        raise ValueError(f"项目不存在：{project_id}")
+
+    rows = suggestions_repo.list_by_project(context.conn, project_id)
+    targets = _select_targets(rows, keys, all_pending=all_pending)
+    if not targets:
+        raise ValueError("没有可采纳的建议")
+
+    settings = projects_repo.get_settings(context.conn, project_id)
+    mapping = _mapping_of(settings)
+
+    # 每集 label -> 最终名字：以现有集号键为底，叠加本次采纳，用于同集误并检测。
+    episode_names: dict[int, dict[str, str]] = {}
+    for key, name in mapping.items():
+        if "|" not in key:
+            continue
+        ep_text, label = key.split("|", 1)
+        if ep_text.isdigit():
+            episode_names.setdefault(int(ep_text), {})[label] = name
+
+    overridden = 0
+    adopted: list[dict[str, Any]] = []
+    target_keys: list[str] = []
+    for row in targets:
+        number = int(row["episode_number"])
+        label = str(row["label"])
+        name = str(row["name"])
+        key = speaker_key(number, label)
+        previous = mapping.get(key)
+        if previous and previous != name:
+            overridden += 1
+        mapping[key] = name
+        episode_names.setdefault(number, {})[label] = name
+        target_keys.append(str(row["speaker_key"]))
+        adopted.append(
+            {
+                "speaker_key": key,
+                "episode_number": number,
+                "label": label,
+                "name": name,
+                "confidence": row["confidence"],
+            }
+        )
+
+    projects_repo.update_settings(
+        context.conn,
+        project_id,
+        {SPEAKER_MAPPING_KEY: json.dumps(mapping, ensure_ascii=False)},
+    )
+    suggestions_repo.set_status(
+        context.conn, project_id, target_keys, suggestions_repo.ADOPTED
+    )
+
+    warnings = _merge_warnings(episode_names)
+
+    bible: dict[str, Any] = {"rebuilt": False}
+    if rebuild_bible:
+        try:
+            story_bible_flow.rebuild(context, project_id)
+            bible["rebuilt"] = True
+        except Exception as exc:  # 命名已落库；档案重建失败不应回滚采纳，提示稍后手动重建
+            bible["error"] = str(exc)
+
+    return {
+        "ok": True,
+        "adopted": adopted,
+        "count": len(adopted),
+        "overridden": overridden,
+        "warnings": warnings,
+        "bible": bible,
+        "pending": suggestions_repo.list_by_project(
+            context.conn, project_id, status=suggestions_repo.PENDING
+        ),
+    }
+
+
+def dismiss(context: Any, project_id: str, keys: list[str]) -> dict[str, Any]:
+    """忽略建议：只改裁决状态，不写映射。"""
+    if projects_repo.get(context.conn, project_id) is None:
+        raise ValueError(f"项目不存在：{project_id}")
+    if not keys:
+        raise ValueError("请选择要忽略的建议（keys）")
+    rows = suggestions_repo.list_by_project(context.conn, project_id)
+    valid = {row["speaker_key"] for row in rows}
+    target_keys = [str(key).strip() for key in keys if str(key).strip() in valid]
+    if not target_keys:
+        raise ValueError("没有可忽略的有效建议")
+    suggestions_repo.set_status(
+        context.conn, project_id, target_keys, suggestions_repo.DISMISSED
+    )
+    return {
+        "ok": True,
+        "dismissed": len(target_keys),
+        "pending": suggestions_repo.list_by_project(
+            context.conn, project_id, status=suggestions_repo.PENDING
+        ),
+    }

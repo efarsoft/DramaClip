@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from dramaclip.api import analysis_speakers
+from dramaclip.api import analysis_characters, analysis_speakers
 from dramaclip.api.context import AppContext
 from dramaclip.engines.analysis import (
     prescreen as prescreen_engine,  # noqa: F401 - 测试经 analysis_api.prescreen_engine 打桩，引用面保留
@@ -82,6 +82,7 @@ def register(router: Router, context: AppContext) -> None:
         "analysis.rebuild_story_bible", lambda params: rebuild_story_bible(context, params)
     )
     analysis_speakers.register(router, context)
+    analysis_characters.register(router, context)
 
 
 
