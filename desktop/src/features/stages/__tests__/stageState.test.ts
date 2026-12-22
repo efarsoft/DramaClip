@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { JobInfo } from '@dramaclip/protocol';
 import {
   allStagesDone,
+  analysisSettleSignature,
   continueRoute,
   stageFactsOf,
   deriveBlockNote,
@@ -50,6 +51,37 @@ function job(partial: Partial<JobInfo> = {}): JobInfo {
     ...partial,
   };
 }
+
+describe('analysisSettleSignature 分析终态签名', () => {
+  it('只收本项目 analysis/prescreen 的终态行；在跑进度、别的项目与 narration 不进签名', () => {
+    const empty = analysisSettleSignature('p1', [
+      job({ id: 'running', status: 'running', progress: 41 }),
+      job({ id: 'other-project', ref_id: 'p2', status: 'completed' }),
+      job({ id: 'narration-job', type: 'narration', status: 'completed' }),
+    ]);
+    expect(empty).toBe('');
+
+    const done = analysisSettleSignature('p1', [
+      job({ id: 'running', status: 'running' }),
+      job({ id: 'a1', status: 'completed', updated_at: 100 }),
+    ]);
+    expect(done).toContain('a1:completed:100');
+
+    const failed = analysisSettleSignature('p1', [
+      job({ id: 'a1', status: 'failed', updated_at: 200 }),
+    ]);
+    expect(failed).toContain('a1:failed:200');
+    expect(failed).not.toBe(done);
+  });
+
+  it('终态后进度字段再抖动也不改变签名（轮询不触发重复刷新）', () => {
+    const settled = [job({ id: 'a1', status: 'completed', progress: 100, updated_at: 100 })];
+    const jitter = settled.map((item) => ({ ...item, progress: 99 }));
+    expect(analysisSettleSignature('p1', jitter)).toBe(
+      analysisSettleSignature('p1', settled),
+    );
+  });
+});
 
 describe('deriveStages 四阶段灯', () => {
   it('① 进素材：有集数即完成，零集数未开始；加了素材没重跑分析=过期金灯', () => {

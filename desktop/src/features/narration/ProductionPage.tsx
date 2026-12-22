@@ -33,6 +33,7 @@ import { useExportQueue } from './useExportQueue';
 import { useFocusScroll } from './useFocusScroll';
 import { usePlanBatch, type PlanEvidenceMode } from './usePlanBatch';
 import { ProjectVoiceSection } from '../voices/ProjectVoiceField';
+import { useAnalysisSettleRefresh } from '../jobs/useAnalysisSettleRefresh';
 import { useGenerationScope } from './useGenerationScope';
 import { useModeRecommendation } from './useModeRecommendation';
 import './productionWorkspace.css';
@@ -152,9 +153,11 @@ function useProductionProject(projectId: string): {
   const [episodeCovers, setEpisodeCovers] = useState<
     Record<string, { cover: string | null; number: number }>
   >({});
-  useEffect(() => {
-    setCurrentProjectId(projectId === '' ? null : projectId);
-    void projectApi.get(projectId).then((detail) => {
+
+  const reload = useCallback(async (): Promise<void> => {
+    if (projectId === '') return;
+    try {
+      const detail = await projectApi.get(projectId);
       setProject(detail.project);
       setEpisodes(detail.episodes);
       setEpisodeCount(detail.episodes.length);
@@ -167,11 +170,22 @@ function useProductionProject(projectId: string): {
         ),
       );
       rememberDrama(detail.project.id, detail.project.name);
-    });
+    } catch {
+      // 后台对账刷新失败时保留现有取材快照，不清空成「0 集不可选」；下次终态或重进再拉。
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    setCurrentProjectId(projectId === '' ? null : projectId);
+    void reload();
     return () => {
       setCurrentProjectId(null);
     };
-  }, [projectId, setCurrentProjectId]);
+  }, [projectId, setCurrentProjectId, reload]);
+
+  // 素材分析跑完后，保活的规划页取材范围也要从挂载旧快照刷新，不必手动重进剧。
+  useAnalysisSettleRefresh(projectId, reload);
+
   return { project, episodes, episodeCount, episodeCovers };
 }
 

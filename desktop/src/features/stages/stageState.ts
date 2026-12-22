@@ -327,6 +327,30 @@ export function jobFactsFor(dramaId: string, jobs: readonly JobInfo[]): JobFacts
   return { activeTypes, activeLabel, activeProgress, failed, analysisEverCompleted, jobsPresent: true };
 }
 
+const SETTLED_JOB_STATUSES: ReadonlySet<JobInfo['status']> = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+]);
+
+/** 本项目分析/预筛作业的终态签名：只收终态行的「id:状态:更新时间」。
+ *
+ *  高频进度抖动不进签名；只有作业真正完成/失败/取消（status 与 updated_at 落定）才变。
+ *  剧壳计数与保活的规划页据此在一批集状态落库后重拉 `project.get`——素材分析页自己
+ *  轮询刷新，壳和规划面板挂载后不重载，曾出现「素材页已完成 15 集、顶部与取材仍 0」。 */
+export function analysisSettleSignature(dramaId: string, jobs: readonly JobInfo[]): string {
+  return jobs
+    .filter(
+      (job) =>
+        job.ref_id === dramaId &&
+        ANALYSIS_TYPES.has(job.type) &&
+        SETTLED_JOB_STATUSES.has(job.status),
+    )
+    .map((job) => `${job.id}:${job.status}:${String(job.updated_at)}`)
+    .sort()
+    .join('|');
+}
+
 /** 事实装配：聚合计数与对账三戳取项目行的聚合字段（analyzed_count/plan_count/
  * analyzed_at/last_episode_at/latest_plan_at）。字段缺省 = 旧服务未供数；戳缺
  * （null）= 没分析过或没方案——都走宁灰勿假绿，金灯（已过期）不点。

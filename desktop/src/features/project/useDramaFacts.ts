@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Project, WorkItem } from '@dramaclip/protocol';
 import { listWorks, projectApi } from '../../services/client';
 import { useJobsStore } from '../../stores/jobs';
+import { useAnalysisSettleRefresh } from '../jobs/useAnalysisSettleRefresh';
 import { WORKS_SCAN_LIMIT } from '../home/stats';
 import {
   activeStageOf,
@@ -99,6 +100,9 @@ export function useDramaFacts(projectId: string): DramaFacts {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // 素材页跑完一批分析后，顶部 analyzed_count 靠作业终态主动对账，不等重进剧。
+  useAnalysisSettleRefresh(projectId, reload);
 
   const state = useMemo<DramaFactsState>(() => {
     if (local.kind !== 'ok') return local;
