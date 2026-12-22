@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** 概览块渲染：五块都在、代称不加粗、未配置不给假按钮。 */
 import { App as AntdApp } from 'antd';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OverviewNarrative, ProjectOverview } from '@dramaclip/protocol';
@@ -199,5 +199,34 @@ describe('概览块', () => {
       expect(narrativeApi).toHaveBeenCalledTimes(1);
     });
     expect(narrativeApi.mock.calls[0]?.[1]).toBe(false);
+  });
+
+  it('手动生成失败：不弹「梗概写好了」，原因落到梗概位并给重试', async () => {
+    // analyzed_numbers 留空，避免挂载时的后台自动补一次抢先，只测点击路径。
+    overviewApi.mockResolvedValue(
+      overview({ analyzed_numbers: [], narrative: narrative({ state: 'empty' }) }),
+    );
+    narrativeApi.mockRejectedValue(new Error('还没有可引用的分析快照'));
+    mount();
+
+    fireEvent.click(await screen.findByRole('button', { name: '生成梗概' }));
+
+    expect(await screen.findByText('还没有可引用的分析快照')).toBeTruthy();
+    expect(screen.queryByText('梗概写好了')).toBeNull();
+    // antd 会给两字按钮自动插空格，可访问名归一为「重 试」，用空白容错匹配。
+    expect(await screen.findByRole('button', { name: /重\s*试/ })).toBeTruthy();
+  });
+
+  it('手动生成成功：正文更新并提示「梗概写好了」', async () => {
+    overviewApi.mockResolvedValue(
+      overview({ analyzed_numbers: [], narrative: narrative({ state: 'empty' }) }),
+    );
+    narrativeApi.mockResolvedValue(narrative({ state: 'ready', logline: '新写好的梗概' }));
+    mount();
+
+    fireEvent.click(await screen.findByRole('button', { name: '生成梗概' }));
+
+    expect(await screen.findByText('新写好的梗概')).toBeTruthy();
+    expect(await screen.findByText('梗概写好了')).toBeTruthy();
   });
 });

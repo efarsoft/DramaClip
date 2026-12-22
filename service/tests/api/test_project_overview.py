@@ -204,6 +204,39 @@ def test_narrative_discards_unanalyzed_basis(
     assert story_bible_flow.status(ctx, project_id)["payload"]["narrative"]["state"] == "failed"
 
 
+def test_generate_without_bible_auto_builds(
+    ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """没有档案行也能直接生成：用已有分析就地建档再写梗概，不要求先手动 rebuild。"""
+    project_id = _project(ctx.conn, episodes=3, analyzed=2)
+    assert story_bible_flow.status(ctx, project_id)["present"] is False
+    _fake_llm(
+        monkeypatch,
+        {"logline": "自动建档梗概", "throughline": "主线", "basis_episodes": [1, 2]},
+    )
+    result = overview_flow.generate_narrative(ctx, project_id, force=True)
+    assert result["state"] == "ready"
+    assert result["logline"] == "自动建档梗概"
+    saved = story_bible_flow.status(ctx, project_id)
+    assert saved["present"] is True
+    assert saved["payload"]["narrative"]["state"] == "ready"
+
+
+def test_generate_without_analysis_refuses_and_leaves_no_bible(
+    ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一集都没真分析：不建空档案、不调 LLM，把 rebuild 的可行动错误抛给 RPC 层。"""
+    project_id = _project(ctx.conn, episodes=3, analyzed=0)
+
+    def _boom(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("没有分析时不许构造 LLM 客户端")
+
+    monkeypatch.setattr(llm_client, "client_for", _boom)
+    with pytest.raises(ValueError):
+        overview_flow.generate_narrative(ctx, project_id, force=True)
+    assert story_bible_flow.status(ctx, project_id)["present"] is False
+
+
 def test_llm_unconfigured_never_calls(
     ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

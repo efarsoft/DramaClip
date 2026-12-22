@@ -13,11 +13,26 @@ export interface OverviewState {
   readonly error: string | null;
   readonly generating: boolean;
   readonly reload: () => Promise<void>;
-  readonly generate: (force?: boolean) => Promise<void>;
+  /** 生成结果是否为可展示的 ready；失败已落到 narrative 行内态，调用方只决定提示。 */
+  readonly generate: (force?: boolean) => Promise<boolean>;
 }
 
 function reasonOf(error: unknown): string {
   return error instanceof Error && error.message !== '' ? error.message : String(error);
+}
+
+/** RPC 直接失败（如还没有可引用的分析档案）时，把错误落成梗概块的 failed 视图，
+ *  让行内「重试」与失败文案接管，而不是停在 empty 又被外层误报「写好了」。 */
+function failedNarrative(failure: string): OverviewNarrative {
+  return {
+    state: 'failed',
+    logline: null,
+    throughline: null,
+    basis_episodes: [],
+    stale: null,
+    failure,
+    at: null,
+  };
 }
 
 export function useOverview(projectId: string): OverviewState {
@@ -27,13 +42,20 @@ export function useOverview(projectId: string): OverviewState {
   const autoTried = useRef(false);
 
   const generate = useCallback(
-    async (force = false): Promise<void> => {
+    async (force = false): Promise<boolean> => {
       setGenerating(true);
       try {
         const narrative: OverviewNarrative = await projectApi.overviewNarrative(projectId, force);
         setData((previous) => (previous === null ? previous : { ...previous, narrative }));
+        // unavailable/failed 是服务端正常返回的非成功态：不能弹「写好了」。
+        return narrative.state === 'ready';
       } catch (failure) {
-        setError(reasonOf(failure));
+        const reason = reasonOf(failure);
+        setError(reason);
+        setData((previous) =>
+          previous === null ? previous : { ...previous, narrative: failedNarrative(reason) },
+        );
+        return false;
       } finally {
         setGenerating(false);
       }

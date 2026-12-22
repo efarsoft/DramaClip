@@ -57,14 +57,15 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
   }
 
   const generate = (force: boolean): void => {
-    overview.generate(force).then(
-      () => {
+    // hook 已把失败落到梗概行内态并吞掉 rejection；这里只按成败给轻提示，
+    // 不能再像旧实现那样 Promise 一落定就弹「梗概写好了」。
+    void overview.generate(force).then((ready) => {
+      if (ready) {
         message.success(force ? '梗概已按当前分析重写' : '梗概写好了');
-      },
-      (error: unknown) => {
-        message.error(`梗概没写成：${String(error)}`);
-      },
-    );
+        return;
+      }
+      message.error('梗概没写成：可在下方梗概处查看原因后重试');
+    });
   };
 
   const action = overviewPrimaryAction(id, data.next_step);

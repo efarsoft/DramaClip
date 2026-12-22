@@ -144,10 +144,17 @@ def generate_narrative(
 
     `force=False` 且缓存新鲜 → 一次模型都不调（页面「重生成」才传 `force=True`）。
     """
-    state = story_bible_flow.status(context, project_id)
     record = story_bible_repo.get(context.conn, project_id)
-    if not state.get("present") or record is None:
-        raise ValueError("先有分析再建档案：这部剧还没有可引用的分析快照")
+    if record is None:
+        # 档案是分析快照的纯函数：首次写梗概时就地补建，不把用户支到素材页手动点
+        # 「生成档案」。零真分析集时 rebuild 自己会拒绝，原话包成可行动的梗概错误。
+        try:
+            story_bible_flow.rebuild(context, project_id)
+        except ValueError as exc:
+            raise ValueError(f"还没有可写梗概的分析：{exc}") from exc
+        record = story_bible_repo.get(context.conn, project_id)
+        if record is None:  # pragma: no cover - rebuild 成功必落库，仅防御
+            raise ValueError("档案建立失败：没有可引用的分析快照")
     payload = dict(record["payload"])
     analyzed = bible_narrative.analyzed_numbers(payload)
     settings = _settings_of(context, project_id)
