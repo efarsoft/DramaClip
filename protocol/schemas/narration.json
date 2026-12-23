@@ -299,6 +299,91 @@
               "type": "string"
             },
             "description": "重掷此条：被替换的方案，其角度名进选题排除清单。方案行永不覆写"
+          },
+          "promo_tasks": {
+            "type": "array",
+            "description": "一剧三版交付形态，可多选；每个形态各出 k 条。空/缺省=不按投放目标分化。旧版单值 promo_task 仅为兼容旧客户端保留。",
+            "items": {
+              "type": "string",
+              "enum": [
+                "pull_new",
+                "follow_next",
+                "retain"
+              ]
+            }
+          },
+          "promo_task": {
+            "type": "string",
+            "description": "旧版单值交付形态（pull_new/follow_next/retain，空串=不分化）；新客户端使用 promo_tasks。"
+          },
+          "episode_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "显式取材集 id；null 或缺省=全部已完成分析的集。"
+          },
+          "raw_options": {
+            "type": "object",
+            "description": "纯原片模式的软时长/取材偏好；其他模式忽略。",
+            "additionalProperties": false,
+            "properties": {
+              "target_duration_s": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 5,
+                "maximum": 1800,
+                "description": "目标成片秒数（软目标，整数 5~1800）；null=不设时长目标。"
+              },
+              "source_mode": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "cross",
+                  "single"
+                ],
+                "description": "取材偏好：自动混剪/优先跨集/优先单集高光；候选不足时编排仍会回退。"
+              },
+              "avoid_history": {
+                "type": "boolean",
+                "description": "避开已采用方案的重复片段。"
+              }
+            }
+          },
+          "evidence": {
+            "type": "object",
+            "description": "本次规划的证据校验覆盖（仅本作业生效，不写全局/项目设置）；缺省跟随设置。",
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "strict",
+                  "loose",
+                  "warn"
+                ],
+                "description": "证据档位：严格/宽松/仅警告。"
+              },
+              "threshold": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "证据相似度阈值；null 或空=跟随所选档位默认。"
+              },
+              "min_quotes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "最少证据句数；null=跟随所选档位默认。"
+              }
+            }
           }
         },
         "additionalProperties": false

@@ -59,6 +59,55 @@ def test_jobs_limit_constants_match_schema(repo_root: Path) -> None:
     assert limit["default"] == jobs_api._LIMIT_DEFAULT
 
 
+def test_plan_variants_params_match_runtime_inputs(repo_root: Path) -> None:
+    """narration.plan_variants 的 schema 入参必须覆盖 API 实际读取的键。
+
+    Router 不按 schema 校验 params（见 test_jobs_limit_constants_match_schema 注），
+    前端 client 又是手写类型；promo_tasks/episode_ids/raw_options/evidence 曾长期
+    只存在于实现里、协议文档仍停在最初四参且 additionalProperties:false。这里把
+    「API 读取键集合 + 关键枚举/边界」与 schema 钉在一起，新增入参不补登记即红。
+    """
+    from dramaclip.engines.narration import promo_task as promo_task_rules
+
+    method = _schema_method(repo_root / "protocol" / "schemas", "narration.plan_variants")
+    params = method["params"]
+    props = params["properties"]
+
+    # 来源：api/narration.py 的 plan_variants 主体，以及 _promo_tasks_of /
+    # _raw_options_of / _requested_episode_ids / angles.normalize_evidence_override。
+    assert set(props) == {
+        "project_id",
+        "modes",
+        "k",
+        "exclude_plan_ids",
+        "promo_tasks",
+        "promo_task",
+        "episode_ids",
+        "raw_options",
+        "evidence",
+    }
+    assert params["required"] == ["project_id", "modes"]
+
+    assert props["promo_tasks"]["items"]["enum"] == list(promo_task_rules.TASK_IDS)
+    assert props["episode_ids"]["type"] == ["array", "null"]
+
+    raw_options = props["raw_options"]
+    assert raw_options["additionalProperties"] is False
+    assert set(raw_options["properties"]) == {
+        "target_duration_s",
+        "source_mode",
+        "avoid_history",
+    }
+    assert raw_options["properties"]["source_mode"]["enum"] == ["auto", "cross", "single"]
+    assert raw_options["properties"]["target_duration_s"]["minimum"] == 5
+    assert raw_options["properties"]["target_duration_s"]["maximum"] == 1800
+
+    evidence = props["evidence"]
+    assert evidence["additionalProperties"] is False
+    assert set(evidence["properties"]) == {"mode", "threshold", "min_quotes"}
+    assert evidence["properties"]["mode"]["enum"] == ["strict", "loose", "warn"]
+
+
 def test_notifier_payloads_match_declared_notifications(repo_root: Path) -> None:
     """通知面无运行时校验，渲染层拿到什么全凭约定：实际发出的字段必须都在 protocol 声明里。
 
