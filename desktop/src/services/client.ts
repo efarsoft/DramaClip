@@ -387,6 +387,9 @@ export const analysisApi = {
   /** 扫描所有已分析集，重算待确认建议（不写映射）。 */
   characterResolve: (projectId: string): Promise<CharacterResolveResult> =>
     rpc<CharacterResolveResult>('analysis.character_resolve', { project_id: projectId }),
+  /** 云端大模型跨集全篇角色消解，与规则证据融合后返回待确认建议（可能较慢）。 */
+  characterResolveAi: (projectId: string): Promise<CharacterResolveResult> =>
+    rpc<CharacterResolveResult>('analysis.character_resolve_ai', { project_id: projectId }),
   /** 采纳建议：精确写「集|标签」映射并由后端重建故事档案；allPending=一键采纳全部。 */
   characterAdopt: (
     projectId: string,

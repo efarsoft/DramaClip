@@ -481,11 +481,15 @@ export interface CharacterSuggestion {
   readonly updated_at: number;
 }
 
-/** analysis.character_resolve：扫描已分析集后的本轮结果（pending 行）。 */
+/** analysis.character_resolve / character_resolve_ai：本轮结果（pending 行）。 */
 export interface CharacterResolveResult {
   readonly suggestions: CharacterSuggestion[];
   readonly generated: number;
   readonly episodes_scanned: number;
+  /** 仅 AI 全篇解析返回：模型有效候选、规则候选与最终来源计数。 */
+  readonly llm_candidates?: number;
+  readonly rule_candidates?: number;
+  readonly sources?: { readonly llm: number; readonly rule: number };
 }
 
 export interface CharacterAdoptedItem {

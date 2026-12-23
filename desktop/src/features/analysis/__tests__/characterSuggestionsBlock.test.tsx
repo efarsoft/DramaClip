@@ -9,9 +9,10 @@ import { App as AntdApp } from 'antd';
 import { CharacterSuggestionsBlock } from '../CharacterSuggestionsBlock';
 import type { CharacterSuggestion } from '@dramaclip/protocol';
 
-const { list, resolve, adopt, dismiss } = vi.hoisted(() => ({
+const { list, resolve, resolveAi, adopt, dismiss } = vi.hoisted(() => ({
   list: vi.fn(),
   resolve: vi.fn(),
+  resolveAi: vi.fn(),
   adopt: vi.fn(),
   dismiss: vi.fn(),
 }));
@@ -20,6 +21,7 @@ vi.mock('../../../services/client', () => ({
   analysisApi: {
     characterSuggestions: list,
     characterResolve: resolve,
+    characterResolveAi: resolveAi,
     characterAdopt: adopt,
     characterDismiss: dismiss,
   },
@@ -83,8 +85,8 @@ it('列出建议名、集号与证据，采纳后用返回的 pending 刷新并�
   await waitFor(() => {
     expect(onApplied).toHaveBeenCalledTimes(1);
   });
-  // pending 清空后收敛为扫描入口。
-  expect(await screen.findByRole('button', { name: '扫描全篇命名建议' })).toBeTruthy();
+  // pending 清空后收敛为 AI/规则两个扫描入口。
+  expect(await screen.findByRole('button', { name: /AI\s*全篇解析角色/ })).toBeTruthy();
 });
 
 it('忽略只调 dismiss，不触发采纳刷新', async () => {
@@ -103,16 +105,58 @@ it('忽略只调 dismiss，不触发采纳刷新', async () => {
   expect(onApplied).not.toHaveBeenCalled();
 });
 
-it('无待确认项时显示扫描入口，点击触发 resolve', async () => {
+it('无待确认项时显示规则扫描入口，点击触发 resolve', async () => {
   list.mockResolvedValue({ suggestions: [] });
   resolve.mockResolvedValue({ suggestions: [], generated: 0, episodes_scanned: 3 });
   renderBlock();
 
-  const scan = await screen.findByRole('button', { name: '扫描全篇命名建议' });
+  const scan = await screen.findByRole('button', { name: /仅按称呼/ });
   fireEvent.click(scan);
   await waitFor(() => {
     expect(resolve).toHaveBeenCalledWith('p1');
   });
+});
+
+it('空态 AI 按钮调用 characterResolveAi 并展示 AI 来源建议', async () => {
+  list.mockResolvedValue({ suggestions: [] });
+  resolveAi.mockResolvedValue({
+    suggestions: [
+      suggestion({
+        source: 'llm',
+        evidence: [{ kind: 'llm', text: '结合全篇称谓推断', at: 0 }],
+      }),
+    ],
+    generated: 1,
+    episodes_scanned: 1,
+    llm_candidates: 1,
+    rule_candidates: 0,
+    sources: { llm: 1, rule: 0 },
+  });
+  renderBlock();
+
+  fireEvent.click(await screen.findByRole('button', { name: /AI\s*全篇解析角色/ }));
+
+  await waitFor(() => {
+    expect(resolveAi).toHaveBeenCalledWith('p1');
+  });
+  expect(await screen.findByText('子瑶')).toBeTruthy();
+  expect(screen.getByText('AI 全篇')).toBeTruthy();
+  expect(screen.getByText(/结合全篇称谓推断/)).toBeTruthy();
+});
+
+it('AI 解析失败（如未配置 Key）不写入建议且入口仍可重试', async () => {
+  list.mockResolvedValue({ suggestions: [] });
+  resolveAi.mockRejectedValue(new Error('尚未配置大模型：请先在模型中心填写 API Key'));
+  renderBlock();
+
+  const button = await screen.findByRole('button', { name: /AI\s*全篇解析角色/ });
+  fireEvent.click(button);
+
+  await waitFor(() => {
+    expect(resolveAi).toHaveBeenCalledWith('p1');
+  });
+  // 失败后仍是空态入口，可再次点击，没有把异常建议渲染出来。
+  expect(await screen.findByRole('button', { name: /AI\s*全篇解析角色/ })).toBeTruthy();
 });
 
 it('全部采纳把当前 pending 的键一次性提交', async () => {

@@ -18,6 +18,7 @@ const META = {
 const EVIDENCE_LABEL: Record<string, string> = {
   self_report: '自报家门',
   vocative_reply: '对话称呼',
+  llm: 'AI 推断',
 };
 
 function evidenceText(item: CharacterSuggestion): string {
@@ -25,6 +26,10 @@ function evidenceText(item: CharacterSuggestion): string {
   if (!first) return '';
   const kind = EVIDENCE_LABEL[first.kind] ?? '对白证据';
   return `${kind}：「${first.text}」`;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function SuggestionRow({
@@ -53,6 +58,9 @@ function SuggestionRow({
           {item.confidence === 'high' ? '高可信' : '待确认'}
         </Tag>
       </Tooltip>
+      <Tag color={item.source === 'llm' ? 'blue' : 'default'} style={{ marginInlineEnd: 0 }}>
+        {item.source === 'llm' ? 'AI 全篇' : '对白证据'}
+      </Tag>
       {evidenceText(item) && (
         <span
           style={{
@@ -83,8 +91,10 @@ function SuggestionList({
   items,
   busyKey,
   resolving,
+  aiResolving,
   warnings,
   onResolve,
+  onResolveAi,
   onAdoptAll,
   onAdopt,
   onDismiss,
@@ -92,8 +102,10 @@ function SuggestionList({
   items: CharacterSuggestion[];
   busyKey: string | null;
   resolving: boolean;
+  aiResolving: boolean;
   warnings: string[];
   onResolve: () => void;
+  onResolveAi: () => void;
   onAdoptAll: () => void;
   onAdopt: (item: CharacterSuggestion) => void;
   onDismiss: (item: CharacterSuggestion) => void;
@@ -114,13 +126,26 @@ function SuggestionList({
           跨集扫描对白推断，采纳后写入本集映射并更新故事档案
         </span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: tokens.spaceSm }}>
-          <Button size="small" loading={resolving} onClick={onResolve}>
-            重新扫描
+          <Button
+            size="small"
+            loading={aiResolving}
+            disabled={resolving}
+            onClick={onResolveAi}
+          >
+            AI 全篇解析
+          </Button>
+          <Button
+            size="small"
+            loading={resolving}
+            disabled={aiResolving}
+            onClick={onResolve}
+          >
+            规则扫描
           </Button>
           <Button
             size="small"
             type="primary"
-            disabled={items.length === 0}
+            disabled={items.length === 0 || aiResolving || resolving}
             loading={busyKey === '__all__'}
             onClick={onAdoptAll}
           >
@@ -146,6 +171,51 @@ function SuggestionList({
   );
 }
 
+function EmptySuggestions({
+  aiResolving,
+  resolving,
+  onResolveAi,
+  onResolve,
+}: {
+  aiResolving: boolean;
+  resolving: boolean;
+  onResolveAi: () => void;
+  onResolve: () => void;
+}): ReactElement {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: tokens.spaceSm,
+        flexWrap: 'wrap',
+      }}
+    >
+      <Button
+        size="small"
+        type="primary"
+        loading={aiResolving}
+        disabled={resolving}
+        onClick={onResolveAi}
+      >
+        AI 全篇解析角色
+      </Button>
+      <Button
+        size="small"
+        type="link"
+        loading={resolving}
+        disabled={aiResolving}
+        onClick={onResolve}
+      >
+        仅按称呼/自报扫描
+      </Button>
+      <span style={{ ...META, color: tokens.textTertiary, flexBasis: '100%' }}>
+        AI 会跨集结合称呼、应答与剧情推断同一角色；建议确认后才写入映射
+      </span>
+    </div>
+  );
+}
+
 export function CharacterSuggestionsBlock({
   projectId,
   onApplied,
@@ -158,6 +228,7 @@ export function CharacterSuggestionsBlock({
   const [items, setItems] = useState<CharacterSuggestion[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [aiResolving, setAiResolving] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
 
@@ -188,9 +259,28 @@ export function CharacterSuggestionsBlock({
         message.success(`找到 ${String(res.generated)} 条命名建议`);
       }
     } catch (error) {
-      message.error(`扫描命名建议失败：${String(error)}`);
+      message.error(`扫描命名建议失败：${errorText(error)}`);
     } finally {
       setResolving(false);
+    }
+  };
+
+  const runResolveAi = async (): Promise<void> => {
+    setAiResolving(true);
+    try {
+      const res = await analysisApi.characterResolveAi(projectId);
+      setItems(res.suggestions);
+      setWarnings([]);
+      if (res.generated === 0) {
+        message.info('这轮对白没有得到可采纳的角色名，可补充更多集或手动改名');
+      } else {
+        const aiCount = res.sources?.llm ?? res.llm_candidates ?? 0;
+        message.success(`AI 全篇解析完成，共 ${String(res.generated)} 条建议（AI ${String(aiCount)} 条），确认后采纳`);
+      }
+    } catch (error) {
+      message.error(`AI 全篇解析失败：${errorText(error)}`);
+    } finally {
+      setAiResolving(false);
     }
   };
 
@@ -209,7 +299,7 @@ export function CharacterSuggestionsBlock({
       }
       onApplied?.();
     } catch (error) {
-      message.error(`采纳失败：${String(error)}`);
+      message.error(`采纳失败：${errorText(error)}`);
     } finally {
       setBusyKey(null);
     }
@@ -221,7 +311,7 @@ export function CharacterSuggestionsBlock({
       const res = await analysisApi.characterDismiss(projectId, [item.speaker_key]);
       setItems(res.pending);
     } catch (error) {
-      message.error(`忽略失败：${String(error)}`);
+      message.error(`忽略失败：${errorText(error)}`);
     } finally {
       setBusyKey(null);
     }
@@ -229,14 +319,12 @@ export function CharacterSuggestionsBlock({
 
   if (loaded && items.length === 0) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
-        <Button size="small" type="link" loading={resolving} onClick={() => void runResolve()}>
-          扫描全篇命名建议
-        </Button>
-        <span style={{ ...META, color: tokens.textTertiary }}>
-          从各集对话称呼与自报里推断角色名，确认后才生效
-        </span>
-      </div>
+      <EmptySuggestions
+        aiResolving={aiResolving}
+        resolving={resolving}
+        onResolveAi={() => void runResolveAi()}
+        onResolve={() => void runResolve()}
+      />
     );
   }
 
@@ -245,8 +333,10 @@ export function CharacterSuggestionsBlock({
       items={items}
       busyKey={busyKey}
       resolving={resolving}
+      aiResolving={aiResolving}
       warnings={warnings}
       onResolve={() => void runResolve()}
+      onResolveAi={() => void runResolveAi()}
       onAdoptAll={() => void handleAdopt(items)}
       onAdopt={(item) => void handleAdopt([item])}
       onDismiss={(item) => void handleDismiss(item)}
