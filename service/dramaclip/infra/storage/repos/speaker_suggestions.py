@@ -87,7 +87,7 @@ def replace_pending(
                 int(row.get("self_reports", 0)),
                 int(row.get("vocative_replies", 0)),
                 json.dumps(row.get("evidence") or [], ensure_ascii=False),
-                source,
+                str(row.get("source") or source),
                 PENDING,
                 stamp,
                 stamp,

@@ -27,6 +27,10 @@ def register(router: Router, context: AppContext) -> None:
         lambda params: resolve(context, params),
     )
     router.register(
+        "analysis.character_resolve_ai",
+        lambda params: resolve_ai(context, params),
+    )
+    router.register(
         "analysis.character_adopt",
         lambda params: adopt(context, params),
     )
@@ -70,6 +74,14 @@ def resolve(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     project_id = _project_id(context, params)
     try:
         return character_resolve_flow.resolve(context, project_id)
+    except ValueError as exc:
+        raise RpcDomainError(_ERR_INVALID_PARAMS, str(exc)) from exc
+
+
+def resolve_ai(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    project_id = _project_id(context, params)
+    try:
+        return character_resolve_flow.resolve_ai(context, project_id)
     except ValueError as exc:
         raise RpcDomainError(_ERR_INVALID_PARAMS, str(exc)) from exc
 

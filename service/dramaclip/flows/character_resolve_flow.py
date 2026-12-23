@@ -13,8 +13,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from dramaclip.engines.analysis import character_naming
+from dramaclip.engines.analysis import character_llm, character_naming
 from dramaclip.engines.analysis.speaker_identity import speaker_key
+from dramaclip.engines.semantic import llm_client
 from dramaclip.flows import story_bible_flow
 from dramaclip.infra import config
 from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -38,11 +39,10 @@ def _segments_of(record: dict[str, Any] | None) -> list[dict[str, Any]]:
     return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
 
 
-def resolve(context: Any, project_id: str) -> dict[str, Any]:
-    """重算本剧规则命名建议并替换未裁决行；已采纳/忽略的决定保留。"""
-    if projects_repo.get(context.conn, project_id) is None:
-        raise ValueError(f"项目不存在：{project_id}")
-
+def _load_dialogue(
+    context: Any, project_id: str
+) -> tuple[dict[int, str], list[tuple[int, list[dict[str, Any]]]], int]:
+    """扫已分析集，返回 集号→episode_id、(集号, 台词段) 列表、扫描集数。"""
     episodes = episodes_repo.list_by_project(context.conn, project_id)
     per_episode: list[tuple[int, list[dict[str, Any]]]] = []
     episode_id_by_number: dict[int, str] = {}
@@ -58,7 +58,13 @@ def resolve(context: Any, project_id: str) -> dict[str, Any]:
         scanned += 1
         episode_id_by_number[number] = episode_id
         per_episode.append((number, segments))
+    return episode_id_by_number, per_episode, scanned
 
+
+def _rule_rows(
+    episode_id_by_number: dict[int, str],
+    per_episode: list[tuple[int, list[dict[str, Any]]]],
+) -> list[dict[str, Any]]:
     suggestions = character_naming.project_naming_suggestions(per_episode)
     rows: list[dict[str, Any]] = []
     for suggestion_key, item in suggestions.items():
@@ -78,8 +84,88 @@ def resolve(context: Any, project_id: str) -> dict[str, Any]:
                 "self_reports": int(item["self_reports"]),
                 "vocative_replies": int(item["vocative_replies"]),
                 "evidence": item["evidence"],
+                "source": "rule",
             }
         )
+    return rows
+
+
+def _settings_of(context: Any, project_id: str) -> dict[str, str]:
+    """全局模型配置叠加项目级覆盖（与概览梗概同一合并顺序）。"""
+    merged: dict[str, str] = dict(getattr(context, "settings", {}) or {})
+    for key, value in projects_repo.get_settings(context.conn, project_id).items():
+        if value is not None:
+            merged[str(key)] = str(value)
+    return merged
+
+
+def resolve(context: Any, project_id: str) -> dict[str, Any]:
+    """重算本剧规则命名建议并替换未裁决行；已采纳/忽略的决定保留。"""
+    if projects_repo.get(context.conn, project_id) is None:
+        raise ValueError(f"项目不存在：{project_id}")
+
+    episode_ids, per_episode, scanned = _load_dialogue(context, project_id)
+    rows = _rule_rows(episode_ids, per_episode)
+
+    suggestions_repo.replace_pending(context.conn, project_id, rows, source="rule")
+    pending = suggestions_repo.list_by_project(
+        context.conn, project_id, status=suggestions_repo.PENDING
+    )
+    return {
+        "suggestions": pending,
+        "generated": len(rows),
+        "episodes_scanned": scanned,
+    }
+
+
+def resolve_ai(context: Any, project_id: str) -> dict[str, Any]:
+    """云端 LLM 全篇角色消解：跨集对白 + 规则线索 → 融合建议。
+
+    与规则解析共用建议表与采纳闭环；未配置 Key / 无对白 / 模型无有效结果都给
+    可行动错误，且不在空结果时清空已有待确认建议。
+    """
+    if projects_repo.get(context.conn, project_id) is None:
+        raise ValueError(f"项目不存在：{project_id}")
+
+    settings = _settings_of(context, project_id)
+    if not llm_client.is_configured(settings):
+        raise ValueError(
+            "尚未配置大模型：请先在「模型中心」填写 API Key 与模型，再用 AI 全篇解析。"
+        )
+
+    episode_ids, per_episode, scanned = _load_dialogue(context, project_id)
+    if not per_episode:
+        raise ValueError("还没有已转写的对白：请先分析至少一集，再进行 AI 角色解析。")
+
+    rule_rows = _rule_rows(episode_ids, per_episode)
+    hints = {str(row["speaker_key"]): str(row["name"]) for row in rule_rows}
+    user_prompt = character_llm.build_user_prompt(per_episode, rule_hints=hints)
+
+    try:
+        client = llm_client.client_for(settings, site="角色全篇解析")
+        raw = client.chat_json(character_llm.SYSTEM_PROMPT, user_prompt)
+    except llm_client.LlmUnavailable as exc:
+        raise ValueError(f"大模型暂不可用，请检查模型中心配置或网络：{exc}") from exc
+    except Exception as exc:  # noqa: BLE001 —— 超时/限流/网关错误统一转可行动提示
+        detail = " ".join(str(exc).split())[:160]
+        raise ValueError(f"AI 角色解析请求失败：{detail}") from exc
+
+    valid_keys = character_llm.valid_speaker_keys(per_episode)
+    llm_rows = character_llm.parse_suggestions(raw, valid_keys)
+    if not llm_rows and not rule_rows:
+        raise ValueError(
+            "模型本次没有给出可采纳的角色名（依据不足或返回格式异常），"
+            "已有待确认建议未改动，可稍后重试。"
+        )
+
+    merged = character_llm.merge_candidates(rule_rows, llm_rows)
+    rows: list[dict[str, Any]] = []
+    for item in merged:
+        number = int(item["episode_number"])
+        episode_id = episode_ids.get(number)
+        if episode_id is None:  # pragma: no cover - 编号来自同一批 episodes
+            continue
+        rows.append({**item, "episode_id": episode_id})
 
     suggestions_repo.replace_pending(context.conn, project_id, rows)
     pending = suggestions_repo.list_by_project(
@@ -89,6 +175,12 @@ def resolve(context: Any, project_id: str) -> dict[str, Any]:
         "suggestions": pending,
         "generated": len(rows),
         "episodes_scanned": scanned,
+        "llm_candidates": len(llm_rows),
+        "rule_candidates": len(rule_rows),
+        "sources": {
+            "llm": sum(1 for row in rows if str(row.get("source")) == "llm"),
+            "rule": sum(1 for row in rows if str(row.get("source")) == "rule"),
+        },
     }
 
 
