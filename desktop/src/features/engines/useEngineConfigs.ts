@@ -15,6 +15,8 @@ interface Editing {
 
 export interface EngineConfigActions {
   readonly configs: readonly EngineConfig[];
+  /** 首次 list 已落定（成功或失败）：避免加载中把“未配置”提示闪一下。 */
+  readonly loaded: boolean;
   readonly saving: boolean;
   /** 保存失败的原因原文：进弹窗内联横幅，不再只闪一次 toast（卷二 P-A）。 */
   readonly saveError: string | null;
@@ -138,6 +140,7 @@ function editActions(
 export function useEngineConfigs(domain: string, onChanged?: () => void): EngineConfigActions {
   const app = AntdApp.useApp();
   const [configs, setConfigs] = useState<readonly EngineConfig[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -151,6 +154,9 @@ export function useEngineConfigs(domain: string, onChanged?: () => void): Engine
       })
       .catch(() => {
         setConfigs([]);
+      })
+      .finally(() => {
+        setLoaded(true);
       });
   }, [domain]);
 
@@ -172,6 +178,7 @@ export function useEngineConfigs(domain: string, onChanged?: () => void): Engine
 
   return {
     configs,
+    loaded,
     saving,
     saveError,
     editing,

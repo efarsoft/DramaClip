@@ -13,9 +13,11 @@ const ENDPOINT_NOTE =
 
 export function LlmTab({ onChanged }: { onChanged: () => void }): ReactElement {
   const actions = useEngineConfigs('llm', onChanged);
+  // 仅在确实没有启用端点时提示；多端点列表加载中不闪“未配置”，避免与“使用中”矛盾。
+  const hasEnabled = actions.configs.some((item) => item.enabled === 1);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceMd }}>
-      <UnconfiguredNotice />
+      {actions.loaded && !hasEnabled ? <UnconfiguredNotice /> : null}
       <PageSection
         title="云端 / 本地端点"
         subtitle="OpenAI 兼容协议 · 多端点可存，同一时刻启用一条"

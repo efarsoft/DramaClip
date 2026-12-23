@@ -62,6 +62,7 @@ const noop = (): void => {
 function actions(over: Partial<EngineConfigActions> = {}): EngineConfigActions {
   return {
     configs: [],
+    loaded: true,
     saving: false,
     saveError: null,
     editing: null,
