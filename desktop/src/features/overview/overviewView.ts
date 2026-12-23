@@ -34,6 +34,14 @@ export function castMeta(character: StoryCharacter): string {
   return character.named ? `${String(episodes)} 集有戏` : `未命名 · ${String(episodes)} 集`;
 }
 
+/** 全量人物里还只有集内代称、没落到真名的数量（不受关键人物前 5 截断影响）。
+ *  概览据此决定跨集命名入口是强提示还是普通入口。 */
+export function unnamedCharacterCount(
+  characters: readonly StoryCharacter[] | undefined | null,
+): number {
+  return (characters ?? []).filter((character) => !character.named).length;
+}
+
 export function progressLine(overview: ProjectOverview): string {
   return `已分析 ${String(overview.project.analyzed_count ?? overview.analyzed_numbers.length)}/${String(overview.project.episode_count)} 集`;
 }

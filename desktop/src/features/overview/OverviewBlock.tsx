@@ -20,8 +20,10 @@ import {
   recentPlans,
   planModeLabel,
   topCast,
+  unnamedCharacterCount,
 } from './overviewView';
 import { CastRow, LoglineRow, OverviewPlaceholder, StorylineRow } from './OverviewRows';
+import { NamingEntry } from './NamingEntry';
 import { useOverview } from './useOverview';
 import { useOverviewMetrics } from './useOverviewMetrics';
 import { overviewTodos, type OverviewTodo } from './overviewTodos';
@@ -69,6 +71,7 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
   };
 
   const stale = data.narrative.stale === true || data.bible?.stale === true;
+  const unnamedCount = unnamedCharacterCount(data.bible?.payload?.characters);
   const gaps = gapItems(data);
   const total = data.project.episode_count;
   const done = data.project.analyzed_count ?? data.analyzed_numbers.length;
@@ -136,6 +139,7 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
           </div>
           <div className="dc-card-b dc-story-stack">
             <CastRow cast={topCast(data.bible?.payload?.characters)} />
+            <NamingEntry projectId={id} unnamedCount={unnamedCount} />
             <StorylineRow plans={metrics.plans} />
             <ProgressFootnote data={data} />
           </div>

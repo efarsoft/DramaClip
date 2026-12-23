@@ -18,6 +18,7 @@ import {
   stepPath,
   storylineItems,
   topCast,
+  unnamedCharacterCount,
 } from '../overviewView';
 
 function character(extra: Partial<StoryCharacter>): StoryCharacter {
@@ -87,6 +88,15 @@ describe('关键人物', () => {
     expect(castMeta(character({ canonical: '石头', named: true, episodes: [1, 2] }))).toBe(
       '2 集有戏',
     );
+  });
+
+  it('未命名计数覆盖全量人物，不受前 5 截断影响', () => {
+    const many = Array.from({ length: 9 }, (_, i) =>
+      character({ canonical: `C${String(i)}`, named: i % 2 === 0, seconds: i }),
+    );
+    expect(unnamedCharacterCount(many)).toBe(4);
+    expect(unnamedCharacterCount(null)).toBe(0);
+    expect(unnamedCharacterCount(undefined)).toBe(0);
   });
 });
 

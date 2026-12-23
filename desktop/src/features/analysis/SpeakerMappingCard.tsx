@@ -9,10 +9,8 @@ import type { ReactElement } from 'react';
 import { analysisApi } from '../../services/client';
 import { emitSpeakerMappingChanged } from '../../services/speakerMappingEvents';
 import { tokens } from '../../styles/theme';
-import { CharacterSuggestionsBlock } from './CharacterSuggestionsBlock';
 import { SpeakerRenameModal } from './SpeakerRenameModal';
 import { parseSpeakerKey, speakerKeyOf, speakerNameOf } from './speakerKeys';
-import { StoryBibleBlock } from './StoryBibleBlock';
 import { useRebuildSpeakers } from './useRebuildSpeakers';
 
 /** 行样式（与热词条同款 meta 字号）。 */
@@ -92,14 +90,13 @@ function SpeakerLabelRow({
   );
 }
 
-/** 卡片底部的三行说明：跨集人工键、全剧人物、重建人物结果。 */
+/** 卡片底部说明：跨集人工裸键（本集名字的来源之一）与重建人物结果。
+ *  全剧聚合、AI 跨集命名与故事档案已移到概览「关键人物」的项目级入口。 */
 function MappingFootnotes({
-  persons,
   manualKeys,
   mapping,
   rebuildMessage,
 }: {
-  persons: readonly { name: string; episodes: number[] }[];
   manualKeys: readonly string[];
   mapping: Record<string, string>;
   rebuildMessage: string;
@@ -109,15 +106,6 @@ function MappingFootnotes({
       {manualKeys.length > 0 && (
         <span style={{ ...META, color: tokens.textTertiary }}>
           跨集人工指定：{manualKeys.map((key) => `${key}→${mapping[key] ?? ''}`).join('，')}
-        </span>
-      )}
-      {persons.length > 0 && (
-        <span style={{ ...META, color: tokens.textTertiary }}>
-          全剧人物：
-          {persons
-            .map((person) => `${person.name}（${String(person.episodes.length)} 集）`)
-            .join('｜')}
-          ——名字填错直接在这行改，只影响本集
         </span>
       )}
       {rebuildMessage && (
@@ -233,7 +221,6 @@ export function SpeakerMappingCard({  projectId,
   const handleMappingSaved = useCallback(() => { onSaved(); emitSpeakerMappingChanged(projectId); }, [onSaved, projectId]);
   const handleExternalMappingApplied = useCallback(() => { void refreshMapping(); handleMappingSaved(); }, [refreshMapping, handleMappingSaved]);
 
-  const persons = useMemo(() => personsOf(mapping), [mapping]);
   const manualKeys = useMemo(
     () => Object.keys(mapping).filter((key) => !key.includes('|')),
     [mapping],
@@ -268,13 +255,9 @@ export function SpeakerMappingCard({  projectId,
     await commit(next);
   };
 
-  // 列表截断用「等」，不借「…」——那个符号在本产品里专指「还在测」，终局状态不得占用。
-  const title = persons.length
-    ? `人物（自动识别 ${String(persons.length)} 人：${persons
-        .slice(0, 3)
-        .map((person) => `${person.name}·${String(person.episodes.length)}集`)
-        .join('，')}${persons.length > 3 ? ' 等' : ''}）`
-    : '人物（声纹自动识别；还没识别过就跑一次）';
+  // 单集卡只讲本集：人数取本集声纹标签，不拼「顾晏辰·20集」这类全剧聚合——
+  // 跨集人物与命名建议统一在概览「关键人物」的项目级入口处理。
+  const title = `本集说话人（自动识别 ${String(labels.length)} 人）`;
 
   return (
     <Card
@@ -305,16 +288,10 @@ export function SpeakerMappingCard({  projectId,
           }}
         />
         <MappingFootnotes
-          persons={persons}
           manualKeys={manualKeys}
           mapping={mapping}
           rebuildMessage={rebuild.message}
         />
-        <CharacterSuggestionsBlock
-          projectId={projectId}
-          onApplied={handleExternalMappingApplied}
-        />
-        <StoryBibleBlock projectId={projectId} />
       </div>
       <SpeakerRenameModal
         open={renameOpen}
