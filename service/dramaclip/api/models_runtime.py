@@ -190,13 +190,98 @@ def runtime_import_local(context: AppContext, params: dict[str, Any]) -> dict[st
         raise RpcDomainError(_ERR_IMPORT_PARAM, str(exc)) from exc
 
 
+def _root_cause(exc: BaseException) -> BaseException:
+    """沿显式异常链（``raise ... from cause``）取最深处根因。
+
+    只跟 ``__cause__`` 不跟 ``__context__``：后者常是处理异常时的次生报错，
+    未必是真正原因。安装管道的下载失败正是 ``raise RuntimeError(...) from last``。
+    """
+    current = exc
+    seen: set[int] = set()
+    while current.__cause__ is not None and id(current.__cause__) not in seen:
+        seen.add(id(current))
+        current = current.__cause__
+    return current
+
+
+def _clip(text: str, limit: int = 200) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _install_hint(exc: BaseException, root: BaseException) -> str:
+    """按根因类别给一句下一步；认不出就不灌通用建议（避免正确的废话）。"""
+    if isinstance(exc, RuntimeError) and str(exc) == "已取消":
+        return ""
+    chain = [exc, root]
+    text = " ".join(str(e) for e in chain).lower()
+
+    errnos = {e.errno for e in chain if isinstance(e, OSError) and e.errno}
+    if 28 in errnos or "no space left" in text or "磁盘" in text or "空间不足" in text:
+        return "磁盘空间不足：清理安装目录所在磁盘后重试。"
+    if 13 in errnos or "permission denied" in text or "拒绝访问" in text or "权限" in text:
+        return "安装目录无写权限或被安全软件拦截：检查目录权限/杀软隔离后重试。"
+
+    network_types = ("URLError", "HTTPError", "TimeoutError", "ConnectionError", "SSLError")
+    if (
+        any(type(e).__name__ in network_types for e in chain)
+        or "全部源下载失败" in text
+        or "timed out" in text
+        or "connection" in text
+        or "ssl" in text
+    ):
+        return "网络或下载源异常：检查网络/代理后重试，或改用离线安装包导入。"
+
+    if (
+        "sha256" in text
+        or "校验失败" in text
+        or "大小校验" in text
+        or "truncated" in text
+        or "zip" in text
+        or "解压" in text
+        or "corrupt" in text
+    ):
+        return "安装包可能下载不完整或已损坏：重新下载，或使用官方离线安装包导入。"
+
+    if "解压后未找到" in text or "缺少有效 sha256" in text or "资产登记" in text:
+        return "安装包与当前版本不匹配：更新到最新版后重新安装，或改用匹配的离线包。"
+
+    return ""
+
+
 def _failure_with_origin(exc: Exception) -> str:
-    """异常消息带上最内层业务帧（文件:行 函数名）。"""
+    """作业 error：一句话现象 + 根因类型/文本 + 可执行建议 + 最内层业务帧。
+
+    完整 traceback 由 ``job_runner`` 在线程顶层写入后端日志；作业卡不堆堆栈，
+    但要保留第三方根因类型（下载/校验/解压/磁盘被外层话术压住时尤其重要）。
+    """
+    main = _clip(str(exc)) or type(exc).__name__
+    parts: list[str] = [main]
+
+    root = _root_cause(exc)
+    if root is not exc:
+        root_name = type(root).__name__
+        root_text = _clip(str(root))
+        # 外层常已用 f-string 把根因文本拼进主消息（如「全部源下载失败: {last}」），
+        # 此时只补类型名，不重复整句。普通业务异常（无 cause、消息自解释）不追加
+        # 类型名噪音，保持作业文案与旧契约一致。
+        if root_text and root_text not in main:
+            parts.append(f"底层原因（{root_name}）：{root_text}")
+        elif root_name not in main:
+            parts.append(f"底层异常：{root_name}")
+
+    hint = _install_hint(exc, root)
+    if hint:
+        parts.append(hint)
+
     frames = [
         f for f in traceback.extract_tb(exc.__traceback__)
         if "dramaclip" in Path(f.filename).as_posix().lower()
     ]
-    if not frames:
-        return str(exc)
-    last = frames[-1]
-    return f"{exc}（出处：{Path(last.filename).name}:{last.lineno} {last.name}）"
+    if frames:
+        last = frames[-1]
+        parts.append(
+            f"出处：{Path(last.filename).name}:{last.lineno} {last.name}"
+            "（完整堆栈见后端日志）"
+        )
+    return "；".join(parts)

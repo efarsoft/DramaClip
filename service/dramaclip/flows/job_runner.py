@@ -64,6 +64,10 @@ def launch_threaded_job(
             if message:
                 context.notifier.log("info", message)
         except Exception as exc:  # noqa: BLE001 - 作业失败原样落 error
+            # 线程顶层必须落完整堆栈：failure_message 只把一行原因（可能还被
+            # 外层话术压过）写进作业 error，深层 __cause__ 与第三方异常类型
+            # 此前无处可查——配音环境安装连续失败时只剩一句安装器文案。
+            logger.exception("后台作业失败 type=%s ref=%s: %s", job_type, ref_id, exc)
             context.job_store.mark_failed(job_id, failure_message(exc))
         finally:
             done_event.set()

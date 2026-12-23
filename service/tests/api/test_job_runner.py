@@ -79,6 +79,34 @@ def test_failure_lands_the_message(context: _Context) -> None:
     assert calls == ["venv 创建失败"]
 
 
+def test_failure_logs_full_traceback_with_cause(
+    context: _Context, caplog: pytest.LogCaptureFixture
+) -> None:
+    """作业失败时线程顶层必须落完整堆栈（含 __cause__），不能只写一行 error。"""
+
+    def boom(_job_id: str, _cancel: threading.Event) -> str:
+        try:
+            raise ConnectionError("reset by peer")
+        except ConnectionError as inner:
+            raise RuntimeError("归档全部源下载失败") from inner
+
+    with caplog.at_level("ERROR"):
+        job_id = launch_threaded_job(
+            context,  # type: ignore[arg-type]
+            job_type="probe",
+            ref_id="ref-cause",
+            thread_prefix="jr-cause",
+            work=boom,
+            failure_message=str,
+        )
+        _drain("jr-cause")
+
+    assert context.job_store.get(job_id)["status"] == "failed"
+    assert "后台作业失败" in caplog.text
+    assert "ConnectionError" in caplog.text
+    assert "reset by peer" in caplog.text
+
+
 def test_work_settled_terminal_wins_over_watch(context: _Context) -> None:
     """work 自己落过终态（如取消标 failed）→ 看门狗不再改判 completed。"""
     context.job_store.create("probe", ref_id="ref-3")
