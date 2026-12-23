@@ -37,6 +37,11 @@ const METHOD_TIMEOUT_MS: Readonly<Record<string, number>> = {
   'analysis.speaker_alias_table': 60_000,
   'analysis.speaker_rename_preview': 60_000,
   'analysis.speaker_rename_apply': 60_000,
+  // 跨集角色命名：规则扫描遍历全剧 ASR；AI 消解是多集云端 LLM 往返（分钟级）；
+  // 采纳要写「集|标签」映射并重建故事档案。只读列表/忽略单行仍吃默认 30s。
+  'analysis.character_resolve': 120_000,
+  'analysis.character_resolve_ai': 300_000,
+  'analysis.character_adopt': 120_000,
   // 音色库：建卡要复制 seed 并跑一遍参考音质检（解码 + 分帧），不是纯写一行
   'voice.list': 30_000,
   'voice.create': 120_000,

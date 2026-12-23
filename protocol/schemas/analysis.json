@@ -1102,6 +1102,114 @@
       "result": {
         "$ref": "#/x-models/SpeakerRenameApplied"
       }
+    },
+    {
+      "name": "analysis.character_suggestions",
+      "summary": "列出跨集角色命名建议（pending/adopted/dismissed）；只读，解析动作见 character_resolve / character_resolve_ai",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "adopted",
+              "dismissed"
+            ],
+            "description": "按裁决状态过滤；缺省返回全部"
+          }
+        }
+      }
+    },
+    {
+      "name": "analysis.character_resolve",
+      "summary": "规则扫描全部已分析集（自报姓名 + 呼语/应答归属），重算待确认命名建议；只产出建议，不写角色映射",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "analysis.character_resolve_ai",
+      "summary": "云端大模型跨集全篇角色消解，与规则证据融合后返回待确认建议；多集 LLM 往返可能较慢，只产出建议，不写角色映射",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "analysis.character_adopt",
+      "summary": "采纳命名建议：精确写「集号|标签」称呼映射，并默认重建故事档案；keys 指定条目，all_pending=true 采纳全部待确认",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "array",
+            "description": "要采纳的建议键（集号|标签）；与 all_pending 二选一",
+            "items": {
+              "type": "string"
+            }
+          },
+          "all_pending": {
+            "type": "boolean",
+            "default": false,
+            "description": "true=采纳当前全部 pending 建议"
+          },
+          "rebuild_bible": {
+            "type": "boolean",
+            "default": true,
+            "description": "采纳后是否同步重建故事档案"
+          }
+        }
+      }
+    },
+    {
+      "name": "analysis.character_dismiss",
+      "summary": "忽略命名建议：仅把建议裁决为 dismissed，不写角色映射",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "keys": {
+            "type": "array",
+            "description": "要忽略的建议键（集号|标签）；缺省为空列表",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
     }
   ]
 }
