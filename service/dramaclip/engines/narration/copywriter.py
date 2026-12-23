@@ -265,6 +265,9 @@ def _sanitize(
     raw: Any,
     texts: list[NarrationText],
     target_ids: set[str] | None = None,
+    *,
+    lenient_style: bool = False,
+    style_notes: list[str] | None = None,
 ) -> dict[str, str]:
     """按 id 取用，绝不按位置推断；漏答、空答、元叙述、整句复读都算没答。
 
@@ -292,46 +295,74 @@ def _sanitize(
         got[key] = value
     missing = [text.id for text in wanted.values() if text.id not in got]
     if missing:
+        # 缺槽真拼不成片：任何轮次（含末轮）都拒，由调用方重试或失败。
         raise ValueError(f"编剧漏了 {len(missing)} 个槽位：{', '.join(missing)}")
-    _reject_metanarrative(got)
-    _reject_duplicate_lines(got)
+    # 元叙述/整句复读是质量问题而非缺料：严格模式（前几轮）抛错触发带反馈重掷；
+    # 末轮宽容模式只收集问题、不抛，让调用方带批注收下（T0-2）。
+    style_issues = _metanarrative_issues(got) + _duplicate_issues(got)
+    if style_issues and not lenient_style:
+        raise ValueError(style_issues[0])
+    if lenient_style and style_notes is not None:
+        # 仅末轮宽容调用方传入收集器：把放行的软问题带回 trace 批注。
+        style_notes.extend(style_issues)
     return got
 
 
-def _reject_duplicate_lines(filled: dict[str, str]) -> None:
-    """跨槽整句复读硬闸（v0.2.5 7.2 实锤：mono「被看的，就是我」×2）：剥标点后
-    同一句在两个槽位出现=同句式复读，第二处挤掉新信息位。ValueError 原文经
-    「上一稿被判无效」通道进下一轮 prompt（:298 同款），重掷自动带上下文。
-    延迟 import audit 与 _reject_metanarrative 同款（模块加载期无环）。
+def _duplicate_issues(filled: dict[str, str]) -> list[str]:
+    """跨槽整句复读问题清单（剥标点后同句出现即报，按槽位顺序，首条与旧硬闸一致）。
+
+    v0.2.5 7.2 实锤：mono「被看的，就是我」×2——第二处挤掉新信息位。
+    延迟 import audit 与元叙述判定同款（模块加载期无环）。
     """
     from dramaclip.engines.narration.audit import _PUNCT_RE  # noqa: PLC0415
 
+    issues: list[str] = []
     seen: dict[str, str] = {}
     for key, text in filled.items():
         normalized = _PUNCT_RE.sub("", text)
         if not normalized:
             continue
         if normalized in seen:
-            raise ValueError(
+            issues.append(
                 f"槽位 {key} 与槽位 {seen[normalized]} 整句复读：「{text[:24]}」——"
                 "重复句保留首次出现，其余改写换角度（谁做了什么/数字怎么变）或删除"
             )
-        seen[normalized] = key
+        else:
+            seen[normalized] = key
+    return issues
 
 
-def _reject_metanarrative(filled: dict[str, str]) -> None:
-    """逐槽生产链的元叙述硬闸：prompt 零容忍，但离线 review_copy 只在网关/工具跑，
-    生产填词链此前只验行长与 id 覆盖——一句带「镜头/素材」的槽位文案会直接进 TTS。
-    延迟 import audit：audit 对本模块的引用也在函数内，模块加载期无环。
+def _reject_duplicate_lines(filled: dict[str, str]) -> None:
+    """整句复读严格闸：有问题即抛（旧调用方/单测沿用）。"""
+    issues = _duplicate_issues(filled)
+    if issues:
+        raise ValueError(issues[0])
+
+
+def _metanarrative_issues(filled: dict[str, str]) -> list[str]:
+    """逐槽元叙述问题清单（镜头/画面/素材/转写类出戏表述）。
+
+    prompt 零容忍，但离线 review_copy 只在网关/工具跑；生产填词链此前只验行长与
+    id 覆盖——一句带「镜头/素材」的槽位文案会直接进 TTS。延迟 import 避免加载期环。
     """
     from dramaclip.engines.narration.audit import _METANARRATIVE_RE  # noqa: PLC0415
 
+    issues: list[str] = []
     for key, text in filled.items():
         hit = _METANARRATIVE_RE.search(text)
         if hit:
-            raise ValueError(
-                f"槽位 {key} 出现元叙述「{hit.group(0)}」：禁止提及镜头/画面/素材/转写（零容忍）"
+            issues.append(
+                f"槽位 {key} 出现元叙述「{hit.group(0)}」："
+                "禁止提及镜头/画面/素材/转写（零容忍）"
             )
+    return issues
+
+
+def _reject_metanarrative(filled: dict[str, str]) -> None:
+    """元叙述严格闸：有问题即抛（旧调用方/单测沿用）。"""
+    issues = _metanarrative_issues(filled)
+    if issues:
+        raise ValueError(issues[0])
 
 
 def _spine_block(spine: StorySpine | None) -> str:
@@ -570,10 +601,20 @@ def write_plan_copy(
     filled: dict[str, str] | None = None
     round_prompt = user_prompt
     for round_index in range(_ATTEMPTS):
+        last_round = round_index == _ATTEMPTS - 1
+        style_notes: list[str] = []
         try:
             set_prompt_key("prompt.copywriter_system")
             raw = llm.chat_json(system, round_prompt, temperature=0.75)
-            filled = _sanitize(raw, plan.narration_texts, target_set)
+            # T0-2：末轮对元叙述/复读宽容（缺槽仍在 _sanitize 内 raise）；
+            # 前几轮保持严格，让这两类问题走带反馈重掷。
+            filled = _sanitize(
+                raw,
+                plan.narration_texts,
+                target_set,
+                lenient_style=last_round,
+                style_notes=style_notes,
+            )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
             # 结构/格式类（含 LlmResponseFormatError——它虽是 LlmUnavailable 子类，
             # 但端点是通的）退避等待无意义，应立即带纠错反馈重问；只有网络/限流/
@@ -622,7 +663,12 @@ def write_plan_copy(
                     type(exc).__name__,
                 )
             continue
-        attempts.append({"raw": raw, "accepted": True})
+        accepted_entry: dict[str, Any] = {"raw": raw, "accepted": True}
+        if style_notes:
+            # 末轮带批注收下：元叙述终稿另由 _attach_copy_defects 落 COPY_NO_METANARRATIVE；
+            # 整句复读暂无 copy_audit 规则，先在往返 trace 留痕。
+            accepted_entry["accepted_with_notes"] = style_notes
+        attempts.append(accepted_entry)
         break
     if filled is not None:
         filled, repair = _repair_closing(plan, filled, llm)

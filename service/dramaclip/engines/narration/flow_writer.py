@@ -674,6 +674,7 @@ def write_flow_script(
                     type(exc).__name__,
                 )
             continue
+        last_attempt = attempt == _MAX_ATTEMPTS - 1
         if len(script.segments) < _MIN_BODY_LINES:
             kept = len(script.segments)
             attempts.append(
@@ -701,9 +702,15 @@ def write_flow_script(
         hard_fails, soft_fails = _audit_hard(
             attempts, script, transcript, durations, prior_texts, by_number=bool(candidates)
         )
-        if hard_fails:
+        if hard_fails and not last_attempt:
             script = None
             continue
+        if hard_fails:
+            # T0-1：末轮带批注接受。audit 明细/反馈已由 _audit_hard 写入本 attempt，
+            # 终稿回到 script_driver 会再跑一次 audit_script 落 plan.defects。
+            attempts[-1].setdefault("accepted_with_notes", []).extend(
+                f.rule_id for f in hard_fails
+            )
         if semantic_left:
             _add_feedback(attempts, _soft_notes(soft_fails, script, candidates))
         gate = _run_semantic_gates(

@@ -266,6 +266,40 @@ def test_service_failure_backs_off_without_format_nag(
     assert "没有返回可解析的 JSON" not in llm.prompts[1], "网络错误不刷格式纠错"
 
 
+def test_final_round_hard_audit_is_accepted_with_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T0-1：末轮 audit hard 不再丢稿——返回 script，trace 留 accepted_with_notes。
+
+    非末轮仍按原纪律带规则重掷（调用次数恰好打满 _MAX_ATTEMPTS）。
+    """
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        flow_writer,
+        "_audit_hard",
+        lambda attempts, script, transcript, durations, prior_texts, by_number=False: (
+            [SimpleNamespace(rule_id="HARD_DEMO")],
+            [],
+        ),
+    )
+    llm = _AlwaysOkLlm(_flow_json())
+
+    script = flow_writer.write_flow_script(
+        llm,
+        _episode_inputs(),
+        project_name="测试剧",
+        angle_block="",
+        trace_path=tmp_path / "trace.json",
+    )
+
+    assert len(llm.prompts) == flow_writer._MAX_ATTEMPTS
+    assert len(script.segments) == 4, "末轮收下的是模型最后一稿，不删段"
+    trace = json.loads((tmp_path / "trace.json").read_text(encoding="utf-8"))
+    assert "HARD_DEMO" in trace["attempts"][-1].get("accepted_with_notes", [])
+    assert trace["attempts"][-1].get("accepted") is True
+
+
 def _write_with_settings(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

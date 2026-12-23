@@ -430,6 +430,81 @@ def test_retry_cap_is_three_attempts() -> None:
     assert llm.calls == 3
 
 
+def test_final_round_short_script_is_accepted_with_note(tmp_path) -> None:
+    """T0-1：可解析但段数低于下限的稿，末轮不再丢弃，带 accepted_with_notes 返回。
+
+    注意与 test_too_few_segments_raises 区分：那条是未知集号导致清洗后无有效集
+    （结构异常，仍抛）；本条集号/时间合法，只是篇幅短，属可出片的软问题。
+    """
+    # 3 段能过 Script 的 schema 硬下限（min_length=2），但低于业务 floor=5：
+    # 这才是「可解析但偏短」的软问题；1 段会在解析期 ValidationError，仍按结构失败抛。
+    payload = dict(_VALID_PAYLOAD)
+    trace = tmp_path / "llm_script_short.json"
+    llm = FakeLLM([payload])
+
+    script = write_script_episodes(
+        llm,
+        _EPISODES,
+        project_name="测试剧",
+        angle_block="",
+        trace_path=trace,
+        min_segments=5,
+    )
+
+    assert llm.calls == 3, "前两轮仍带原因重掷，第三轮（末轮）接受"
+    assert len(script.segments) == 3
+    attempts = json.loads(trace.read_text(encoding="utf-8"))["attempts"]
+    assert any(
+        "segments_below_floor:3<5" in note
+        for note in attempts[-1].get("accepted_with_notes", [])
+    )
+
+
+def test_final_round_hard_audit_failure_is_accepted_with_notes(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T0-1：末轮仍有 audit hard 违例：带 rule_id 批注接受，不抛「未产出合法剧本」。
+
+    终稿落 plan.defects 由上层 script_driver._attach_defects 负责（另有测试），
+    这里只钉 write 循环的末轮接受与 trace 批注。
+    """
+    from types import SimpleNamespace
+
+    from dramaclip.engines.narration import audit as audit_mod
+
+    fake_report = SimpleNamespace(
+        findings=[
+            SimpleNamespace(
+                severity="hard",
+                passed=False,
+                rule_id="HARD_DEMO",
+                prompt_quote="规则原句",
+                location=None,
+                message="违例",
+                fix_hint=None,
+            )
+        ]
+    )
+    monkeypatch.setattr(audit_mod, "audit_script", lambda *_a, **_k: fake_report)
+
+    trace = tmp_path / "llm_script_audit.json"
+    llm = FakeLLM([dict(_VALID_PAYLOAD)])
+    script = write_script_episodes(
+        llm,
+        _EPISODES,
+        project_name="测试剧",
+        angle_block="",
+        trace_path=trace,
+        min_segments=2,
+        audit_hard=True,
+    )
+
+    assert llm.calls == 3
+    assert len(script.segments) == 3
+    attempts = json.loads(trace.read_text(encoding="utf-8"))["attempts"]
+    assert "HARD_DEMO" in attempts[-1].get("accepted_with_notes", [])
+
+
 def test_retry_prompt_appends_format_reinforcement() -> None:
     """重试不能原样重问：不追加格式强化指令，模型大概率原样再犯一遍。"""
     llm = FakeLLM([ValueError("非法 JSON"), dict(_VALID_PAYLOAD)])

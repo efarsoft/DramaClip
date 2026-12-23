@@ -678,6 +678,45 @@ def test_reject_duplicate_lines_passes_distinct_lines() -> None:
     copywriter._reject_duplicate_lines(filled)  # 不抛=通过
 
 
+# ---- T0-2：末轮元叙述/复读带批注接受（缺槽仍拒，见 test_missing_slot_raises）----
+
+
+def test_final_round_metanarrative_is_accepted_and_audited(llm: Any) -> None:
+    """末轮仍有元叙述不再整条拒稿：收下原文，终稿审查落 COPY_NO_METANARRATIVE。
+
+    前一轮严格闸仍触发重试（_ATTEMPTS=2），故 LLM 被问两次。
+    """
+    payload = _lines()
+    payload["lines"][0]["text"] = "镜头给到赵狂当众羞辱陆家"
+    llm.queue = [payload]  # 单元素队列：两轮返回同一稿
+
+    plan = copywriter.write_plan_copy(
+        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+
+    assert len(llm.calls) == 2, "首轮严格拒绝后应重试一次，末轮才宽容接受"
+    by_id = {text.id: text.text for text in plan.narration_texts}
+    assert "镜头" in by_id["full-1"], "放行稿保留模型原文，不被静默删改"
+    assert any(
+        row["rule_id"] == "COPY_NO_METANARRATIVE" for row in plan.defects
+    ), "放行稿必须在终稿审查里留下元叙述记录（带批注接受）"
+
+
+def test_final_round_duplicate_lines_are_accepted(llm: Any) -> None:
+    """末轮整句复读同样放行，不再让整个模式 K 条因一句重复全灭。"""
+    payload = _lines()
+    payload["lines"][1]["text"] = payload["lines"][0]["text"]
+    llm.queue = [payload]
+
+    plan = copywriter.write_plan_copy(
+        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+
+    assert len(llm.calls) == 2
+    by_id = {text.id: text.text for text in plan.narration_texts}
+    assert by_id["full-1"] == by_id["full-2"]
+
+
 def test_rewrite_prompt_states_outcome_not_micro_steps() -> None:
     """重写给结果目标，不给逐句操作清单：少约束，让模型自己选修法。"""
     plan = _plan()

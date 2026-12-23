@@ -765,10 +765,19 @@ def write_script_episodes(
                 "segments_clamped": clamped,
             }
         )
+        last_attempt = attempt == _MAX_ATTEMPTS - 1
+        # T0-1 末轮带批注接受：只剩「能解析成稿但偏短/带 hard 审查违例」时，
+        # 最后一轮不再丢弃整条方案——保留 script 并把原因记进 accepted_with_notes，
+        # 终稿由 script_driver._attach_defects 重审落 plan.defects。
+        # 解析/结构异常（上面的 except）与缺集号等根本没有可用 script 的情况仍抛。
+        accepted_notes: list[str] = []
         if script is not None and len(script.segments) < floor:
             kept = len(script.segments)
-            attempts[-1]["rejected"] = f"正文仅 {kept} 段（要求至少 {floor} 段）"
-            script = None
+            if last_attempt:
+                accepted_notes.append(f"segments_below_floor:{kept}<{floor}")
+            else:
+                attempts[-1]["rejected"] = f"正文仅 {kept} 段（要求至少 {floor} 段）"
+                script = None
         if script is not None and audit_hard:
             report = A.audit_script(
                 script, transcript, episode_durations=durations, prior_texts=prior_texts
@@ -789,8 +798,13 @@ def write_script_episodes(
                     + (f"（改法：{f.fix_hint}）" if f.fix_hint else "")
                     for f in hard_fails
                 ]
-                script = None
+                if last_attempt:
+                    accepted_notes.extend(f.rule_id for f in hard_fails)
+                else:
+                    script = None
         if script is not None:
+            if accepted_notes:
+                attempts[-1]["accepted_with_notes"] = accepted_notes
             break
     dump_trace(
         trace_path,
