@@ -108,6 +108,8 @@ export interface PlanCardView {
   readonly pickable: boolean;
   /** 不能出片时的原因；可出片为空串。 */
   readonly gate: string;
+  /** 非阻断软提醒（开场偏短/违禁 CTA/缺导语）；不影响 pickable，仅卡面提示。 */
+  readonly advisories: readonly string[];
   /** 服务端文案审查结论（copy_audit 落库快照）；空数组=通过或该行未跑审查。 */
   readonly copyFindings: readonly CopyFindingView[];
   /** warn 证据档留下的未接地/不足句数说明；空数组=无警告或旧库行。 */
@@ -142,6 +144,7 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
     storyline: storylineLine(plan),
     pickable: plan.status === 'ready' && blockReason === '',
     gate: blockReason !== '' ? blockReason : (plan.status === 'ready' ? '' : '过不了转化门禁，不能出片'),
+    advisories: advisoriesOf(plan),
     copyFindings: copyFindingsOf(plan),
     evidenceWarnings: evidenceWarningsOf(data),
     feasibilityLevel: feasibilityOf(plan).level,
@@ -184,6 +187,13 @@ function feasibilityOf(plan: NarrationPlan): {
 function evidenceWarningsOf(data: ReturnType<typeof planDataRecord>): string[] {
   const raw = data.evidence_warnings;
   if (!isUnknownArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+}
+
+/** 服务端门禁软提醒（advisories）：只打标，不参与 pickable/gate 判定。 */
+function advisoriesOf(plan: NarrationPlan): string[] {
+  const raw = plan.advisories;
+  if (!Array.isArray(raw)) return [];
   return raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
 }
 

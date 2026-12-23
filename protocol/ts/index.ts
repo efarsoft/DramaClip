@@ -768,8 +768,10 @@ export interface NarrationPlan {
   readonly overlap_max?: number | null;
   /** 一次 plan_variants 调用产出全组的标识（= 该作业 job_id）。 */
   readonly batch_id?: string | null;
-  /** 过不了转化门禁时的第一条原因；ready 方案无此字段。 */
+  /** 渲不出来的硬门禁第一条原因（坏时间轴/方案数据损坏等）；非空时卡片不可勾选。 */
   readonly block_reason?: string;
+  /** 不阻断出片的软提醒（开场偏短/收尾违禁 CTA/长剧情缺导语）；仅卡面打标，可勾选可导出。 */
+  readonly advisories?: readonly string[];
   /** 文案实际来源（PlanData.planner 原样陈述）；与 expected 拼读出「是否降级」。 */
   readonly copy_source?: string;
   /** 该模式应有的文案来源（llm_script / rule，expected_copy_source 判据）。 */

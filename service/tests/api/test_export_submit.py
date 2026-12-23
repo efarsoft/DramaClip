@@ -541,3 +541,54 @@ def test_retry_with_empty_aigc_producer_hard_fails_before_render(
     assert "提供者编码" in str(row["error"]), f"失败理由不是 AIGC 守卫：{row['error']}"
     job = harness.context.job_store.get(str(result["job_id"]))
     assert job is not None and job["status"] == "failed"
+
+
+# ------------------------------------------------------------- T0-5 导出守卫分级（2026-12-23）
+
+
+def test_submit_accepts_plan_with_only_soft_advisory(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """收尾违禁 CTA 已降级为 advisory：导出守卫不再以 plan_defect 拒绝。"""
+    monkeypatch.setattr(export_api, "_run_export", lambda *_a, **_k: None)
+    soft = PlanData(
+        mode="full_narration",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=2.0, audio="ducked", narration_id="a"
+            )
+        ],
+        narration_texts=[NarrationText(id="a", text="关注我看全集")],
+    )
+    _project_id, plan_id = _seed_plan(memory_db, tmp_path, soft)
+    harness = _harness(memory_db, tmp_path)
+
+    result = _rpc(harness, "export.submit", {"plan_ids": [plan_id]})
+
+    assert result["rejected"] == [], f"软提醒不该挡导出：{result['rejected']}"
+    assert len(result["exports"]) == 1
+
+
+def test_submit_still_rejects_hard_timeline_blocker(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """负起点等时间轴硬伤仍以 plan_defect 拒绝（软/硬分级不能放跑坏时间轴）。"""
+    monkeypatch.setattr(export_api, "_run_export", lambda *_a, **_k: None)
+    hard = PlanData(
+        mode="full_narration",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=-1.0, end=2.0, audio="ducked", narration_id="a"
+            )
+        ],
+        narration_texts=[NarrationText(id="a", text="后面更狠——点进去看全集")],
+    )
+    _project_id, plan_id = _seed_plan(memory_db, tmp_path, hard)
+    harness = _harness(memory_db, tmp_path)
+
+    result = _rpc(harness, "export.submit", {"plan_ids": [plan_id]})
+
+    assert result["exports"] == []
+    rejection = result["rejected"][0]
+    assert rejection["reason_code"] == "plan_defect"
+    assert "起点为负" in rejection["reason"]

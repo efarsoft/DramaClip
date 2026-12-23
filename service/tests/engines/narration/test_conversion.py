@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from dramaclip.engines.narration.conversion import defects, grade
+from dramaclip.engines.narration.conversion import (
+    advisories,
+    blockers,
+    defects,
+    grade,
+)
 from dramaclip.engines.narration.models import NarrationText, PlanData, TimelineSegment
 
 
@@ -247,4 +252,57 @@ def test_ultra_short_dense_copy_passes() -> None:
     )
     # _cta_text 认最后一段旁白：时间轴尾段的 narration_id 必须接上 cta-1（与真实编排同形）
     assert defects(plan) == []
+
+
+# ------------------------------------------------------------- T0-5 缺陷分级（2026-12-23）
+# 开场偏短 / 违禁 CTA / 长剧情缺导语是 advisory：不决定 grade、不挡导出；
+# 只有时间轴硬伤（blockers）才把方案打回 draft。defects() 仍返回并集兼容旧消费者。
+
+
+def test_short_opening_is_advisory_not_a_blocker() -> None:
+    plan = _plan(last="后面更狠——点进去看全集", first_end=0.4)
+    assert blockers(plan) == []
+    assert any("开场不足" in item for item in advisories(plan))
+    assert grade(plan) == "ready"
+    assert any("开场不足" in item for item in defects(plan)), "defects() 并集仍应保留提醒"
+
+
+def test_banned_cta_is_advisory_not_a_blocker() -> None:
+    plan = _plan(last="关注我看全集")
+    assert blockers(plan) == []
+    assert any("收尾禁止" in item for item in advisories(plan))
+    assert grade(plan) == "ready"
+    assert any("收尾禁止" in item for item in defects(plan))
+
+
+def test_corrupt_span_remains_a_blocker_and_draft() -> None:
+    timeline, texts = _good_tail()
+    timeline[0] = timeline[0].model_copy(update={"start": -1.0})
+    plan = PlanData(mode="full_narration", timeline=timeline, narration_texts=texts)
+    assert any("起点为负" in item for item in blockers(plan))
+    assert grade(plan) == "draft"
+    assert not any("起点为负" in item for item in advisories(plan))
+
+
+def test_dialogue_overlap_remains_a_blocker() -> None:
+    timeline, texts = _good_tail()
+    timeline[1] = timeline[1].model_copy(update={"start": 2.0, "end": 6.0})
+    plan = PlanData(mode="dialogue_narration", timeline=timeline, narration_texts=texts)
+    assert any("重叠" in item for item in blockers(plan))
+    assert grade(plan) == "draft"
+
+
+def test_long_story_without_narration_slots_missing_intro_is_advisory() -> None:
+    """纯原声长剧情没有旁白槽：缺导语只是提醒。
+
+    若时间轴上存在引用空文本的旁白槽，导出守卫的 MISSING_COPY 会独立拦截，
+    不依赖这条 advisory（见 test_export_submit）。
+    """
+    plan = PlanData(
+        mode="long_story",
+        timeline=[TimelineSegment(episode_id="ep1", start=0.0, end=5.0, audio="original")],
+    )
+    assert blockers(plan) == []
+    assert any("导语" in item for item in advisories(plan))
+    assert grade(plan) == "ready"
 

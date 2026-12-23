@@ -249,3 +249,47 @@ def test_expected_copy_source_covers_every_supported_mode() -> None:
     for mode in narration_api.SUPPORTED_MODES:
         expected = "rule" if mode in narration_api._NO_TTS_MODES else "llm_script"
         assert narration_api.expected_copy_source(mode) == expected, mode
+
+
+# ------------------------------------------------------------- T0-5 门禁分级（2026-12-23）
+
+
+def test_soft_advisory_does_not_set_block_reason(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """违禁 CTA 是 advisory：block_reason 留空（前端可勾选），提醒随 advisories 出参。"""
+    project_id = str(projects_repo.create(memory_db, "软提醒剧", str(tmp_path))["id"])
+    plan = _plan_without_cta()
+    texts = [
+        item.model_copy(update={"text": "关注我看全集"}) if item.id == "b" else item
+        for item in plan.narration_texts
+    ]
+    plan = plan.model_copy(update={"narration_texts": texts})
+    plans_repo.create(
+        memory_db, project_id, "full_narration", ["ep1"], plan.model_dump(), status="ready"
+    )
+    harness = _harness(memory_db)
+
+    rows = _rpc(harness, "narration.list_plans", {"project_id": project_id})
+
+    assert rows[0].get("block_reason", "") == ""
+    assert any("收尾禁止" in warning for warning in rows[0].get("advisories", []))
+
+
+def test_hard_blocker_sets_block_reason_without_advisories_key(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """负起点仍是硬 blocker：进 block_reason；无软提醒时不挂 advisories 键（保快照）。"""
+    project_id = str(projects_repo.create(memory_db, "硬伤剧", str(tmp_path))["id"])
+    plan = _plan_without_cta()
+    timeline = [plan.timeline[0].model_copy(update={"start": -1.0}), plan.timeline[1]]
+    plan = plan.model_copy(update={"timeline": timeline})
+    plans_repo.create(
+        memory_db, project_id, "full_narration", ["ep1"], plan.model_dump(), status="ready"
+    )
+    harness = _harness(memory_db)
+
+    rows = _rpc(harness, "narration.list_plans", {"project_id": project_id})
+
+    assert "起点为负" in rows[0]["block_reason"]
+    assert "advisories" not in rows[0]

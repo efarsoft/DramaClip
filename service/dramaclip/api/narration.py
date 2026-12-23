@@ -23,7 +23,7 @@ from dramaclip.engines.narration import (
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration import promo_task as promo_task_rules
 from dramaclip.engines.narration import styles as styles_lib
-from dramaclip.engines.narration.conversion import defects
+from dramaclip.engines.narration.conversion import advisories, blockers
 from dramaclip.engines.narration.mode_vocab import (  # noqa: F401 - 两个集合供测试经 narration_api 直读
     _NO_TTS_MODES,
     SUPPORTED_MODES,
@@ -146,9 +146,15 @@ def _annotate_gate(
                 "slots": [],
                 "note": "可播性预检跳过",
             }
-    issues = defects(plan)
-    if issues:
-        annotated["block_reason"] = issues[0]
+    # T0-5：block_reason 只承载渲不出来的硬 blocker（前端据此禁用勾选）；
+    # 开场偏短/违禁 CTA 等软提醒走 advisories，仅打标、不挡选择与导出。
+    gate_blockers = blockers(plan)
+    if gate_blockers:
+        annotated["block_reason"] = gate_blockers[0]
+    gate_warnings = advisories(plan)
+    if gate_warnings:
+        # 仅在非空时挂键：无提醒的方案行与历史响应逐键一致（快照/旧前端无感知）。
+        annotated["advisories"] = gate_warnings
     return annotated
 
 

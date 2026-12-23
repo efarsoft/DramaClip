@@ -13,27 +13,71 @@ CTA_TOKENS = ("全集", "点进去", "后面更狠")
 _CTA_OK = CTA_TOKENS
 
 
-def defects(plan: PlanData) -> list[str]:
-    """返回缺陷列表；空列表 = 过关。raw_clip 无旁白，只查时间轴。"""
-    issues: list[str] = []
-    if not plan.timeline:
-        return ["空时间轴"]
+def _opening_issue(plan: PlanData) -> str | None:
     first = plan.timeline[0]
     if first.end - first.start < 0.5:
-        issues.append("开场不足半秒，钩子站不住")
-    issues.extend(_timeline_defects(plan))
-    # 纯剪辑（raw_clip）零旁白零 CTA：只查时间轴。
+        return "开场不足半秒，钩子站不住"
+    return None
+
+
+def _copy_advisories(plan: PlanData) -> list[str]:
+    """文案层软提醒（不影响可渲染性）。分支与历史 defects 逐字一致。
+
+    raw_clip 零旁白零 CTA；long_story 缺导语时只报导语这一条（不再落到 CTA 检查）；
+    其余模式仅在写了违禁导看时提醒——收尾 CTA 本身非必填（2026-12-08 裁决）。
+    """
     if plan.mode == "raw_clip":
-        return issues
+        return []
     if plan.mode == "long_story" and not plan.narration_texts:
-        # 长剧情收尾是原声（连放的最后一集），它该查的是导语有没有出。
-        issues.append("长剧情没有导语文案")
-        return issues
-    # 收尾 CTA 非必填（2026-12-08 业主裁决）：多数片子靠剧情与悬念本身留人，
-    # 收尾自然停在最高点就成立，不要求喊「看全集」。只有写了导看才查合规。
+        # 长剧情收尾是原声（连放的最后一集），它该提醒的是导语有没有出。
+        return ["长剧情没有导语文案"]
     last = _cta_text(plan)
     if last.strip() and any(token in last for token in _BANNED):
-        issues.append("收尾禁止关注/点赞/二维码")
+        return ["收尾禁止关注/点赞/二维码"]
+    return []
+
+
+def blockers(plan: PlanData) -> list[str]:
+    """硬伤：空时间轴、幻觉时间戳、LLM 模式同集素材重叠——渲出来是坏片，必须拦。
+
+    逐段缺旁白槽位不在此判定：它依赖时间轴↔文案映射，由导出守卫按段抛
+    MISSING_COPY（api/export.py），纯 plan 审查器不重复这套映射。
+    """
+    if not plan.timeline:
+        return ["空时间轴"]
+    return _timeline_defects(plan)
+
+
+def advisories(plan: PlanData) -> list[str]:
+    """提醒项：默认不阻断 grade、卡片勾选与导出，只在方案卡打标。
+
+    2026-12-23 T0-5：开场偏短、长剧情缺导语、收尾违禁 CTA 从「门禁缺陷」降级为
+    提醒——它们不阻止渲染，自动导出/无人值守不应被这类可返修的吸引力问题卡死；
+    但仍透传到界面，人工审查时可见。
+    """
+    if not plan.timeline:
+        return []
+    issues: list[str] = []
+    opening = _opening_issue(plan)
+    if opening:
+        issues.append(opening)
+    issues.extend(_copy_advisories(plan))
+    return issues
+
+
+def defects(plan: PlanData) -> list[str]:
+    """历史审查器：开场提醒 → 时间轴硬伤 → 文案提醒 的并集（保序，兼容旧消费者）。
+
+    新调用方请直接用 blockers()/advisories()；grade 与导出守卫已改看 blockers。
+    """
+    if not plan.timeline:
+        return ["空时间轴"]
+    issues: list[str] = []
+    opening = _opening_issue(plan)
+    if opening:
+        issues.append(opening)
+    issues.extend(_timeline_defects(plan))
+    issues.extend(_copy_advisories(plan))
     return issues
 
 
@@ -106,8 +150,8 @@ def _timeline_defects(plan: PlanData) -> list[str]:
 
 
 def grade(plan: PlanData) -> str:
-    """过关 → ready（可出片）；有缺陷 → draft（能看不能渲）。"""
-    return "draft" if defects(plan) else "ready"
+    """硬伤 → draft（能看不能渲）；仅软提醒 → ready（可出片，提醒不拦）。"""
+    return "draft" if blockers(plan) else "ready"
 
 
 def _cta_text(plan: PlanData) -> str:

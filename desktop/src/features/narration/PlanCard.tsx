@@ -143,6 +143,17 @@ export function PlanCard({
             {card.gate}
           </span>
         )}
+        {card.advisories.length > 0 && (
+          <span
+            style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}
+            title={`提醒（不影响出片，可在审查中优化）：\n${card.advisories
+              .map((item) => `· ${item}`)
+              .join('\n')}`}
+          >
+            {card.advisories[0] ?? ''}
+            {card.advisories.length > 1 ? ` 等 ${String(card.advisories.length)} 项` : ''}
+          </span>
+        )}
         {card.feasibilityLabel !== '' && (
           <span
             style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}

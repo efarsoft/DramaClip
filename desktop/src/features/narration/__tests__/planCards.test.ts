@@ -317,6 +317,15 @@ describe('转化门禁', () => {
     expect(card.gate).toBe('方案数据损坏');
   });
 
+  it('软提醒 advisories 不阻止勾选，只透出到卡面（T0-5）', () => {
+    const card = planCardView(
+      plan({ status: 'ready', advisories: ['开场不足半秒，钩子站不住'] }),
+    );
+    expect(card.pickable).toBe(true);
+    expect(card.gate).toBe('');
+    expect(card.advisories).toEqual(['开场不足半秒，钩子站不住']);
+  });
+
   it('坏 plan_data 缺 narration_texts 时不炸，钩子为空', () => {
     const card = planCardView(
       plan({

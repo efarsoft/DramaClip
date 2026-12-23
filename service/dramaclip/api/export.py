@@ -64,7 +64,7 @@ from dramaclip.engines.exporter import (
     loudness,
     selfcheck,
 )
-from dramaclip.engines.narration.conversion import defects
+from dramaclip.engines.narration.conversion import blockers
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic import llm_budget
 from dramaclip.flows import story_bible_flow
@@ -365,7 +365,9 @@ def _assert_renderable(plan_row: dict[str, Any], plan_data: PlanData) -> None:
                 REASON_MISSING_COPY,
                 f"旁白段 {segment.episode_id}@{segment.start} 没有解说文案",
             )
-    for issue in defects(plan_data):
+    # T0-5：导出只拦渲不出来的硬 blocker；开场偏短/违禁 CTA/缺导语等软提醒
+    # 不再阻止提交（方案卡 advisories 已打标），避免无人值守被吸引力问题卡死。
+    for issue in blockers(plan_data):
         raise RenderGuardRejected(REASON_PLAN_DEFECT, str(issue))
 
 
