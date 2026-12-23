@@ -62,6 +62,8 @@ const METHOD_TIMEOUT_MS: Readonly<Record<string, number>> = {
   'narration.publish_pack': 120_000,
   // 出片：提交要建任务并对封面板，重裁图逐平台拉起 ffmpeg
   'export.submit': 120_000,
+  // 一键选片在提交前还要做音色预检（可能探测本地引擎），预算与手动提交对齐。
+  'export.quick_cut': 120_000,
   'export.retry': 60_000,
   'export.platform_covers': LONG,
   'export.selfcheck': 60_000,

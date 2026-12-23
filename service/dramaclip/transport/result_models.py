@@ -441,6 +441,35 @@ class ExportSubmitResult(_WireModel):
     rejected: list[ExportSubmitRejected]
 
 
+class QuickCutExportEntry(_WireModel):
+    """一键出片受理的一条；deduped=True 表示复用了已在途的导出（未新建任务）。"""
+
+    plan_id: str
+    export_id: str
+    job_id: str | None = None
+    deduped: bool | None = None
+
+
+class QuickCutRejected(_WireModel):
+    """一键选片未受理的一条；advisories 是不拦截的软提醒（随原因一并带出）。"""
+
+    plan_id: str
+    reason: str
+    reason_code: str | None = None
+    advisories: list[str] | None = None
+
+
+class QuickCutResult(_WireModel):
+    """一键选优导出汇总：选中/已提交、因只出一条而跳过、逐条拒绝原因。"""
+
+    selected: str | None = None
+    exports: list[QuickCutExportEntry]
+    skipped: list[str]
+    rejected: list[QuickCutRejected]
+    advisories: list[str] = []
+    deduped: bool = False
+
+
 class ExportRetryResult(_WireModel):
     """重试导出：任务号 + 成片行号，两者都必须在。"""
 
@@ -573,6 +602,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "models.audiocpp_install": JobAcceptedResult,
     "models.runtime_import_local": RuntimeImportResult,
     "export.submit": ExportSubmitResult,
+    "export.quick_cut": QuickCutResult,
     "export.retry": ExportRetryResult,
     "export.list": ExportListResult,
     "export.get": ExportJob,

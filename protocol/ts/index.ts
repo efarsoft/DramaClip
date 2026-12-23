@@ -841,6 +841,35 @@ export interface ExportSubmitResult {
   readonly rejected: readonly ExportRejection[];
 }
 
+/** export.quick_cut 受理的一条；deduped=true 表示复用了已在途导出。 */
+export interface QuickCutExportEntry {
+  readonly plan_id: string;
+  readonly export_id: string;
+  readonly job_id?: string | null;
+  readonly deduped?: boolean;
+}
+
+/** export.quick_cut 未受理的一条；advisories 是不拦截的软提醒。 */
+export interface QuickCutRejection {
+  readonly plan_id: string;
+  readonly reason: string;
+  readonly reason_code?: string | null;
+  readonly advisories?: readonly string[];
+}
+
+/** export.quick_cut 一键选优导出汇总。 */
+export interface QuickCutResult {
+  readonly selected: string | null;
+  readonly exports: readonly QuickCutExportEntry[];
+  /** 本身可导出但单次只提交一条而未轮到的方案。 */
+  readonly skipped: readonly string[];
+  readonly rejected: readonly QuickCutRejection[];
+  /** 选中方案的软提醒（不影响提交）。 */
+  readonly advisories?: readonly string[];
+  /** 本次是否命中在途导出幂等复用。 */
+  readonly deduped?: boolean;
+}
+
 /** 自检单项（09-10 §4.5）：pass 三态——true 实测过线 / false 实测不过 / null 量不到。
  * 量不到的项徽章显示灰「—」，绝不发未验证绿勾（宁灰勿假绿）；其余字段是实测原文，
  * 供「看度量原文」展示，判据与 scripts/verify_modes.py 同源。
@@ -1681,6 +1710,7 @@ export const METHOD_NAMES = [
   'narration.pending_review',
   'narration.list_styles',
   'export.submit',
+  'export.quick_cut',
   'export.retry',
   'export.list',
   'export.list_works',

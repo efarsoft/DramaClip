@@ -196,43 +196,24 @@ def quick_export(
     voice_checker: VoiceChecker | None = None,
     submitter: Submitter | None = None,
     find_active: ActiveFinder | None = None,
+    expected_project_id: str | None = None,
 ) -> dict[str, Any]:
     """一键出样片：从候选里选第一条可导出方案并提交渲染。
 
     候选可直接给 ``rows``（调用方已通过方案列表拿到），或给 ``plan_ids`` 由
-    方案仓储读取（重复 id 去重，不存在的逐条记 ``plan_not_found``）。
+    方案仓储读取（重复 id 去重，不存在或不属于 ``expected_project_id`` 的逐条
+    记 ``plan_not_found``，避免跨项目按 id 导出）。
 
     选中后的建导出记录与任务投递完全走导出提交函数；未选中时不产生任何导出
     副作用，返回每条候选的结构化拒绝原因。因单次自动出片只提交一条，其余本身
     可导出但未轮到的方案记入 ``skipped``，而不是失败。
     """
-    from dramaclip.api import export as export_api
-    from dramaclip.infra.storage.repos import plans as plans_repo
-
-    candidates: list[dict[str, Any]] = []
-    rejected: list[dict[str, Any]] = []
-
-    if rows is not None:
-        candidates = list(rows)
-    else:
-        seen: set[str] = set()
-        for raw_id in plan_ids or []:
-            plan_id = str(raw_id)
-            if plan_id in seen:
-                continue
-            seen.add(plan_id)
-            row = plans_repo.get(context.conn, plan_id)
-            if row is None:
-                rejected.append(
-                    _reject_item(
-                        plan_id,
-                        f"编排方案不存在: {plan_id}",
-                        export_api.REASON_PLAN_NOT_FOUND,
-                        [],
-                    )
-                )
-            else:
-                candidates.append(row)
+    candidates, rejected = _load_candidates(
+        context,
+        plan_ids,
+        rows=rows,
+        expected_project_id=expected_project_id,
+    )
 
     selected, evaluations = pick_exportable(
         context, candidates, voice_checker=voice_checker
@@ -264,19 +245,97 @@ def quick_export(
             "deduped": False,
         }
 
-    selected_id = _plan_id(selected)
-    selected_notes = next(
+    return _submit_selected(
+        context,
+        selected,
+        evaluations,
+        skipped=skipped,
+        rejected=rejected,
+        finder=find_active,
+        submitter=submitter,
+    )
+
+
+def _selected_notes(
+    evaluations: list[dict[str, Any]], selected_id: str
+) -> list[str]:
+    return next(
         (item["advisories"] for item in evaluations if item["plan_id"] == selected_id),
         [],
     )
 
+
+def _load_candidates(
+    context: Any,
+    plan_ids: list[str] | None,
+    *,
+    rows: list[dict[str, Any]] | None,
+    expected_project_id: str | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """把显式 rows 或 plan_ids（去重 + 项目归属校验）变成候选行与预拒绝清单。"""
+    from dramaclip.api import export as export_api
+    from dramaclip.infra.storage.repos import plans as plans_repo
+
+    if rows is not None:
+        return list(rows), []
+
+    candidates: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw_id in plan_ids or []:
+        plan_id = str(raw_id)
+        if plan_id in seen:
+            continue
+        seen.add(plan_id)
+        row = plans_repo.get(context.conn, plan_id)
+        belongs = row is not None and (
+            not expected_project_id
+            or str(_field(row, "project_id")) == str(expected_project_id)
+        )
+        if not belongs:
+            rejected.append(
+                _reject_item(
+                    plan_id,
+                    f"编排方案不存在或不属于当前项目: {plan_id}",
+                    export_api.REASON_PLAN_NOT_FOUND,
+                    [],
+                )
+            )
+        else:
+            candidates.append(row)
+    return candidates, rejected
+
+
+def _find_active_export(
+    finder: ActiveFinder | None, context: Any, selected_id: str
+) -> dict[str, Any] | None:
+    # 去重查询是兜底增强：读不到（锁/连接异常）按无在途继续，不挡住正常提交。
+    resolve = finder or _default_active_finder
+    try:
+        return resolve(context, selected_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _submit_selected(
+    context: Any,
+    selected: dict[str, Any],
+    evaluations: list[dict[str, Any]],
+    *,
+    skipped: list[str],
+    rejected: list[dict[str, Any]],
+    finder: ActiveFinder | None,
+    submitter: Submitter | None,
+) -> dict[str, Any]:
+    """在途幂等复用或走统一导出提交，并汇总最终返回形状。"""
+    from dramaclip.api import export as export_api
+
+    selected_id = _plan_id(selected)
+    notes = _selected_notes(evaluations, selected_id)
+
     # 自动路径幂等：同一方案已有排队/渲染中的导出就直接复用，不重复烧 TTS/渲染。
     # 仅作用于一键自动提交；手动导出的失败重试不走这里，仍允许重新提交。
-    finder = find_active or _default_active_finder
-    try:
-        existing = finder(context, selected_id)
-    except Exception:  # noqa: BLE001 - 去重查询是兜底增强，读不到按无在途继续
-        existing = None
+    existing = _find_active_export(finder, context, selected_id)
     if existing is not None:
         return {
             "selected": selected_id,
@@ -289,7 +348,7 @@ def quick_export(
                 }
             ],
             "skipped": skipped,
-            "advisories": selected_notes,
+            "advisories": notes,
             "rejected": rejected,
             "deduped": True,
         }
@@ -298,6 +357,7 @@ def quick_export(
     result = do_submit(context, {"plan_ids": [selected_id]})
     exports = list(result.get("exports") or [])
     submit_rejected = list(result.get("rejected") or [])
+    merged_rejected = rejected + submit_rejected
 
     if not exports:
         # 选择与提交之间状态变化（并发删除、素材丢失等）：不伪造成功，
@@ -306,8 +366,8 @@ def quick_export(
             "selected": None,
             "exports": [],
             "skipped": skipped,
-            "rejected": rejected + submit_rejected,
-            "advisories": selected_notes,
+            "rejected": merged_rejected,
+            "advisories": notes,
             "deduped": False,
         }
 
@@ -315,7 +375,7 @@ def quick_export(
         "selected": selected_id,
         "exports": exports,
         "skipped": skipped,
-        "advisories": selected_notes,
-        "rejected": rejected + submit_rejected,
+        "advisories": notes,
+        "rejected": merged_rejected,
         "deduped": False,
     }

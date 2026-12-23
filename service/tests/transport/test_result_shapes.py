@@ -196,6 +196,8 @@ _INPUT_OBJECT_FROZEN: frozenset[str] = frozenset({
     "export.list_works",
     "export.platform_covers",
     "export.publish_report",
+    # 一键选片入参在 api.export_quick_cut 手写校验（必填 project_id/plan_ids）。
+    "export.quick_cut",
     "export.retry",
     "export.selfcheck",
     "export.set_publish_data",

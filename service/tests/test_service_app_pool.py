@@ -86,6 +86,7 @@ WRITE_OR_HEAVY = frozenset(
         "narration.update_titles",
         "narration.set_cta",
         "export.submit",
+        "export.quick_cut",
         "export.retry",
         "export.ensure_covers",
         "export.platform_covers",

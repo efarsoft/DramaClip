@@ -701,6 +701,128 @@
       }
     },
     {
+      "name": "export.quick_cut",
+      "summary": "一键出样片：服务端从候选方案选第一条可导出的并提交，在途导出幂等复用",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "plan_ids"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "当前项目；不属于该项目的 plan_id 按不存在拒绝"
+          },
+          "plan_ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "已按期望顺序（评分/批次）排好的候选方案，服务端只做准入选择"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "selected",
+          "exports",
+          "skipped",
+          "rejected"
+        ],
+        "properties": {
+          "selected": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "plan_id",
+                "export_id"
+              ],
+              "properties": {
+                "plan_id": {
+                  "type": "string"
+                },
+                "export_id": {
+                  "type": "string"
+                },
+                "job_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "deduped": {
+                  "type": "boolean",
+                  "description": "true=复用已在途导出，未新建任务"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "本身可导出但单次只提交一条而未轮到的方案"
+          },
+          "rejected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "plan_id",
+                "reason"
+              ],
+              "properties": {
+                "plan_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "reason_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "advisories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "不拦截自动提交的软提醒，仅随拒绝/选中结果带出"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "advisories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "选中方案的软提醒（不影响提交）"
+          },
+          "deduped": {
+            "type": "boolean",
+            "description": "true=本次命中在途导出幂等复用"
+          }
+        }
+      }
+    },
+    {
       "name": "export.retry",
       "summary": "重试失败导出：复用原 export_id 覆盖写，不新建记录",
       "params": {

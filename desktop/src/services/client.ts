@@ -14,7 +14,7 @@ import type {
   ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
   ToolsTtsResult, ToolsUsageResult,
   TtsCleanReferenceResult, TtsPreviewResult, VerifyReport, WorkItem as WorksItem,
-  PublishData, PublishReport, SetCtaResult, StorageInfo, MigrationResult,
+  PublishData, PublishReport, QuickCutResult, SetCtaResult, StorageInfo, MigrationResult,
   OverviewNarrative, OverviewStorylines, ProjectOverview,
   SpeakerAliasTableResult, SpeakerRenameApplied, SpeakerRenamePreview,
   CharacterAdoptResult, CharacterDismissResult, CharacterResolveResult, CharacterSuggestion,
@@ -528,6 +528,9 @@ export const subtitleApi = {
 export const exportApi = {
   submit: (planIds: string[]): Promise<ExportSubmitResult> =>
     rpc<ExportSubmitResult>('export.submit', { plan_ids: planIds }),
+  /** 一键出样片：服务端选第一条可导出方案并提交，在途导出幂等复用。 */
+  quickCut: (projectId: string, planIds: string[]): Promise<QuickCutResult> =>
+    rpc<QuickCutResult>('export.quick_cut', { project_id: projectId, plan_ids: planIds }),
   retry: (exportId: string): Promise<{ job_id: string; export_id: string }> =>
     rpc<{ job_id: string; export_id: string }>('export.retry', { export_id: exportId }),
   list: (projectId: string): Promise<ExportJob[]> =>

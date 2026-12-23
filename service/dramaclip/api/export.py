@@ -34,6 +34,7 @@ from dramaclip.api.export_publish import (
     import_settlement_csv,
     set_publish_data,
 )
+from dramaclip.api import export_quick_cut
 from dramaclip.api.export_render import (
     _AIGC_MISSING_PRODUCER_MSG,
     _ERR_AIGC_CONFIG,
@@ -95,6 +96,9 @@ _ERR_REPORT_PARAM = -32412  # 报告维度词表外（harness）
 
 def register(router: Router, context: AppContext) -> None:
     router.register("export.submit", lambda params: submit(context, params))
+    router.register(
+        "export.quick_cut", lambda params: export_quick_cut.quick_cut(context, params)
+    )
     router.register("export.retry", lambda params: retry(context, params))
     router.register("export.list", lambda params: list_exports(context, params))
     router.register("export.list_works", lambda params: list_works(context, params))
