@@ -93,15 +93,63 @@ def test_ultra_layout_picks_the_first_candidate_that_fits_measured_durations(
     ]
 
 
-def test_ultra_layout_reports_shortfalls_instead_of_failing_silently(
+def test_ultra_unfit_cta_without_rewriter_raises_actionable_error(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """全放不下：报错要给出每个候选差多少秒，指引重新生成方案，不静默不出坏片。"""
+    """核心槽放不下且没有收短出口：给可行动终态错误（实测/可用/配置模型），不静默出残片。"""
     plan = _ultra_plan([SceneCandidate(episode_id="ep1", start=60.0, end=64.5)])
-    with pytest.raises(RuntimeError, match=r"候选池里没有放得下.*集尾差 2\.5s"):
+    with pytest.raises(RuntimeError) as excinfo:
         _voice_slots(
             monkeypatch, tmp_path, plan, {"hook": 20.0, "cta": 8.0}, {"ep1": 70.0}
         )
+    message = str(excinfo.value)
+    assert "结尾引导实测 8.0s" in message
+    assert "5.5s" in message  # 集尾可用余量 70-64.5
+    assert "文案模型" in message
+
+
+def test_ultra_overlong_hook_is_rewritten_and_relayout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """钩子 67s 远超窗前 30s：进收短循环，重配到 10s 后第二轮按三拍落位并同步文案。"""
+    plan = _ultra_plan([SceneCandidate(episode_id="ep1", start=30.0, end=34.5)])
+    seen: dict[str, float] = {}
+
+    def probe(path: Path) -> float:
+        stem = Path(path).stem
+        if stem in seen:
+            return seen[stem]
+        if stem.startswith("hook"):
+            # 第一个内容文件是原始长稿；收短稿内容不同=新 stem，给短时长。
+            seen[stem] = 67.0 if not any(k.startswith("hook") for k in seen) else 10.0
+        else:
+            seen[stem] = 3.0
+        return seen[stem]
+
+    monkeypatch.setattr(synthesis, "create_tts", lambda *a, **k: StubTts())
+    monkeypatch.setattr(pipeline.tts_base, "audio_duration_s", probe)
+
+    calls: list[tuple[str, int]] = []
+
+    def rewrite(text: str, target_chars: int) -> str:
+        calls.append((text, target_chars))
+        return "短钩子"
+
+    result = pipeline.synthesize_narration_texts(
+        plan,
+        {"tts.engine": "edge"},
+        tmp_path,
+        source_durations={"ep1": 70.0},
+        rewrite_for_fit=rewrite,
+    )
+    assert calls and calls[0][0] == "钩子文案"
+    assert calls[0][1] == 8  # 4 字 / 67s 的极低语速下仍守 8 字下限
+    assert [(s.start, s.end, s.audio, s.narration_id) for s in result.timeline] == [
+        (20.0, 30.0, "narration", "hook-1"),
+        (30.0, 34.5, "original", None),
+        (34.5, 37.5, "narration", "cta-1"),
+    ]
+    assert result.narration_texts[0].text == "短钩子"
 
 
 def test_ultra_without_pool_falls_back_to_the_patch_ladder(

@@ -90,17 +90,25 @@ def _bridge_entry(
     }
 
 
+# 超短三拍里不可像桥段那样「弃段继续」的核心旁白槽：钩子/CTA 被弃等于结构残缺，
+# 必须交上层收短重配，耗尽后给可行动错误，而不是静默出残片。
+_ULTRA_REQUIRED_SLOTS = ("hook-1", "cta-1")
+
+
 def _layout_ultra_short(
     plan: PlanData,
     voiced: dict[str, tuple[str, str, float]],
     source_durations: dict[str, float],
     log: LogFn | None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """超短三拍整体重铺：候选池按实测时长选景，三拍精确落位、互不重叠。
 
-    候选窗按分值序找第一个「场景前放得下钩子实测、集尾放得下 CTA 实测」的；
-    全都放不下 → 如实报错并给出各候选差多少秒，不静默、不裁剪（业主裁决）。
-    钩子尾锚冲突窗开头（讲完正好进正片）、原声拍原样、CTA 接在窗后。
+    候选窗按分值序找第一个「场景前放得下钩子实测、集尾放得下 CTA 实测」的。
+    某个核心槽在**所有**候选上都放不下时，不在这里拼长异常，而是按该槽跨候选的
+    最大可用秒数产出 `required` unplaced，交 pipeline 的定向收短→重配→重回排循环
+    （2026-12-23 业主裁决：优先自动适配出片，而不是在导出期判死）。收短耗尽后由
+    pipeline 给可行动终态错误。钩子尾锚冲突窗开头（讲完正好进正片）、原声拍原样、
+    CTA 接在窗后；本层不裁旁白音频，也不截断冲突原声台词。
     """
     missing = [slot for slot in ("hook-1", "cta-1") if slot not in voiced]
     if missing:
@@ -140,6 +148,7 @@ def _layout_ultra_short(
         ]
 
     shortfalls: list[str] = []
+    valid: list[tuple[Any, float]] = []
     for candidate in plan.scene_pool:
         limit = source_durations.get(candidate.episode_id, 0.0)
         if limit <= 0:
@@ -147,29 +156,82 @@ def _layout_ultra_short(
                 f"{candidate.episode_id}@{candidate.start:.0f}s 查不到集时长"
             )
             continue  # 与守卫同口径：查不了 = 放不下，换下一个
-        if candidate.start < hook_dur:
+        valid.append((candidate, limit))
+        hook_fit = candidate.start >= hook_dur
+        cta_fit = candidate.end + cta_dur <= limit + _SOURCE_FIT_TOL_S
+        if not hook_fit:
             shortfalls.append(
                 f"{candidate.episode_id}@{candidate.start:.0f}s "
                 f"场景前素材 {candidate.start:.1f}s < 钩子 {hook_dur:.1f}s"
             )
-            continue
-        if candidate.end + cta_dur > limit + _SOURCE_FIT_TOL_S:
+        if not cta_fit:
             shortfalls.append(
                 f"{candidate.episode_id}@{candidate.start:.0f}s "
                 f"集尾差 {candidate.end + cta_dur - limit:.1f}s"
             )
-            continue
+        if hook_fit and cta_fit:
+            _emit(
+                log,
+                f"超短布局按实测时长选中冲突窗 {candidate.episode_id} "
+                f"{candidate.start:.2f}-{candidate.end:.2f}s"
+                f"（钩子 {hook_dur:.1f}s + CTA {cta_dur:.1f}s）",
+            )
+            return _placed(candidate.episode_id, candidate.start, candidate.end), []
+
+    if not valid:
+        # 所有候选都缺源时长：这是源数据硬问题，给不出可收短的空隙，直接判失败。
+        raise RuntimeError(
+            "超短方案的候选冲突窗都查不到源集时长，无法布局：" + "；".join(shortfalls)
+        )
+
+    # 单槽在全部候选上的最大可容纳秒数：只把「物理上确实过长」的核心槽送去收短，
+    # gap 取跨候选最大值，避免按某个短窗前把收短目标压得过狠。
+    hook_best = max(valid, key=lambda item: item[0].start)
+    cta_best = max(valid, key=lambda item: item[1] - item[0].end)
+    hook_room = max(float(hook_best[0].start), 0.0)
+    cta_room = max(float(cta_best[1] - cta_best[0].end), 0.0)
+
+    unplaced: list[dict[str, Any]] = []
+    if hook_dur > hook_room + _SOURCE_FIT_TOL_S:
+        unplaced.append(
+            {
+                "slot": "hook-1",
+                "text": voiced["hook-1"][1],
+                "duration": hook_dur,
+                "episode_id": hook_best[0].episode_id,
+                "gap_s": hook_room,
+                "required": True,
+            }
+        )
+    if cta_dur > cta_room + _SOURCE_FIT_TOL_S:
+        unplaced.append(
+            {
+                "slot": "cta-1",
+                "text": voiced["cta-1"][1],
+                "duration": cta_dur,
+                "episode_id": cta_best[0].episode_id,
+                "gap_s": cta_room,
+                "required": True,
+            }
+        )
+
+    if unplaced:
+        # 明细进任务日志，不把整屏候选缺口拼进用户可见异常；上层据此收短/终态报错。
         _emit(
             log,
-            f"超短布局按实测时长选中冲突窗 {candidate.episode_id} "
-            f"{candidate.start:.2f}-{candidate.end:.2f}s"
-            f"（钩子 {hook_dur:.1f}s + CTA {cta_dur:.1f}s）",
+            "超短实测时长暂放不进候选窗（"
+            + "；".join(shortfalls[:8])
+            + "），转定向收短重配",
+            "warn",
         )
-        return _placed(candidate.episode_id, candidate.start, candidate.end)
+        return [], unplaced
+
+    # 两槽在各自不同候选上放得下、却没有同一个冲突窗能同时容纳（选窗错配）：
+    # 不是单槽时长过长，收短目标不明确，维持显式失败并给换窗/换模式建议。
     raise RuntimeError(
-        "候选池里没有放得下实测时长的冲突窗（"
-        + "；".join(shortfalls)
-        + "）——重新生成方案即可换一批候选，文案与音频一秒不裁"
+        f"候选池里没有同一个冲突窗能同时容纳实测钩子（{hook_dur:.1f}s）"
+        f"与结尾引导（{cta_dur:.1f}s）——可重新生成方案换一批候选，"
+        "或改用交叉解说、剧情解说等长内容模式；旁白音频不会被裁剪。"
     )
 
 

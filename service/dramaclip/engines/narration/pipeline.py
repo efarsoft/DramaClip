@@ -31,6 +31,7 @@ from dramaclip.engines.narration.models import (
     PlanData,
     RawClipOptions,
     StorySpine,
+    Storyline,
     StrategySpec,
     TimelineSegment,
 )
@@ -86,6 +87,8 @@ def build_plan(
     spine: StorySpine | None = None,
     raw_options: RawClipOptions | None = None,
     history_spans: dict[str, list[tuple[float, float]]] | None = None,
+    storyline: Storyline | None = None,
+    promo_task: str = "",
 ) -> PlanData:
     """按模式生成编排方案（纯计算，不触 IO）。
 
@@ -134,6 +137,8 @@ def build_plan(
                 strategy,
                 material,
                 history_spans=history_spans,
+                storyline=storyline,
+                promo_task=promo_task,
             )
         )
     if mode == "intro_narration":
@@ -507,6 +512,40 @@ def _rewrite_and_resynth(
     return stats
 
 
+_ULTRA_SLOT_LABELS = {"hook-1": "钩子", "cta-1": "结尾引导"}
+
+
+def _ultra_fit_error(
+    required_left: list[dict[str, Any]],
+    fit_stats: dict[str, int],
+    rewriter_available: bool,
+) -> RuntimeError:
+    """超短核心槽收短耗尽后的可行动终态错误（候选明细已进日志，不堆进异常）。"""
+    parts: list[str] = []
+    for entry in required_left:
+        label = _ULTRA_SLOT_LABELS.get(str(entry["slot"]), str(entry["slot"]))
+        parts.append(
+            f"{label}实测 {float(entry['duration']):.1f}s，"
+            f"候选可用画面最多约 {float(entry['gap_s']):.1f}s"
+        )
+    rounds = int(fit_stats.get("rounds") or 0)
+    accepted = int(fit_stats.get("accepted") or 0)
+    if not rewriter_available:
+        action = "当前未配置可用的文案模型，未能自动收短重配；可在模型中心配置文案模型后重试。"
+    elif rounds > 0:
+        action = f"已自动收短重配 {rounds} 轮（成功重配 {accepted} 段）仍未压进可用画面。"
+    else:
+        action = "自动收短未产生更短的成稿。"
+    return RuntimeError(
+        "超短方案的核心旁白在候选素材内放不下："
+        + "；".join(parts)
+        + "。"
+        + action
+        + "可缩短对应文案后重新生成，或改用交叉解说、剧情解说等长内容模式，"
+        "也可选用素材更长的集；旁白音频不会被裁剪。"
+    )
+
+
 def _build_tts_pools(
     base_pool: _EnginePool,
     slots: int,
@@ -813,6 +852,12 @@ def synthesize_narration_texts(
             fit_stats[key] += stats[key]
         if stats["accepted"] == 0:
             break
+    # 超短钩子/CTA 是结构核心，不能像交叉桥段那样弃段后出残片：收短循环耗尽仍
+    # 放不下时，给可行动终态错误（配置模型/缩短文案/换模式/换长集），不进导出。
+    required_left = [entry for entry in unplaced if entry.get("required")]
+    if required_left:
+        raise _ultra_fit_error(required_left, fit_stats, rewrite_for_fit is not None)
+
     for entry in unplaced:
         _emit(
             log,
