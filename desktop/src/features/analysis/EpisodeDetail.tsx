@@ -97,25 +97,30 @@ export const EpisodeDetail = memo(function EpisodeDetail({
             videoRef={videoRef}
             onSeek={seek}
           />
+          {/* 分析完成后第一眼是「谁在什么时候说了什么」：台词前置到曲线/画面/人物管理之前。 */}
+          <TranscriptCard
+            segments={transcript}
+            resyncing={resync.running}
+            onSeek={seek}
+            onSaveEdit={saveEdit}
+            onResync={() => {
+              runResync(resync, notifyError);
+            }}
+            speakerMapping={speakerMapping}
+            episodeNumber={episode.episode_number}
+          />
           <CurveCard points={conflicts} onSeek={seek} />
           {visualFrames.length > 0 && (
             <VisualTrackCard frames={visualFrames} engine={visualTrack?.engine} onSeek={seek} />
           )}
           <BottomCards
-            transcript={transcript}
             cast={cast}
-            resyncing={resync.running}
-            onSeek={seek}
-            onSaveEdit={saveEdit}
             speakerLabels={speakerLabels}
             speakerMapping={speakerMapping}
             onSpeakerMapping={setSpeakerMapping}
             episodeNumber={episode.episode_number}
             projectId={projectId}
             onReload={onReload}
-            onRerun={() => {
-              runResync(resync, notifyError);
-            }}
           />
         </div>
         <aside className="dc-an-inspector">
@@ -132,20 +137,16 @@ export const EpisodeDetail = memo(function EpisodeDetail({
 });
 
 interface BottomProps {
-  transcript: readonly AsrSegment[];
   cast: readonly EpisodeCastMember[];
-  resyncing: boolean;
-  onSeek: (seconds: number) => void;
-  onSaveEdit: (index: number, text: string) => void;
   speakerLabels: string[];
   speakerMapping: Record<string, string>;
   onSpeakerMapping: (next: Record<string, string>) => void;
   episodeNumber: number;
   projectId: string;
   onReload: () => void;
-  onRerun: () => void;
 }
 
+/** 台词卡已前置到播放器下方；这里只留本集人物的只读表与改名管理。 */
 function BottomCards(props: BottomProps): React.ReactElement {
   return (
     <>
@@ -160,15 +161,6 @@ function BottomCards(props: BottomProps): React.ReactElement {
           onSaved={props.onReload}
         />
       )}
-      <TranscriptCard
-        segments={props.transcript}
-        resyncing={props.resyncing}
-        onSeek={props.onSeek}
-        onSaveEdit={props.onSaveEdit}
-        onResync={props.onRerun}
-        speakerMapping={props.speakerMapping}
-        episodeNumber={props.episodeNumber}
-      />
     </>
   );
 }
