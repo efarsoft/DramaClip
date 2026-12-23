@@ -499,7 +499,7 @@ def _run_plan_variants(
 
             # 纯原片剪辑的多个交付形态共用一份已接受池（2026-12-23）：同一模式的投流
             # 切片/结尾钩子片/二创回顾都是「同一条线的不同剪法」，跨形态比重叠率
-            # （卡面 overlap_max 标注 + 几乎同片的重叠闸门；同形态内仍按 60% 闸门）。
+            # （卡面 overlap_max 标注 + 几乎同片的高重叠提示；同形态内按 60% 提示线）。
             # 含文案的解说模式仍按 (模式, 形态) 各自计池：它们的形态差在文案与结构。
             accepted: list[tuple[_Variant, PlanData]] = (
                 accepted_by_mode.setdefault(mode, []) if mode in _ZERO_COPY_MODES else []
@@ -630,12 +630,12 @@ def _timeline_seq(plan: PlanData) -> list[tuple[str, float, float]]:
     return [(seg.episode_id, round(seg.start, 1), round(seg.end, 1)) for seg in plan.timeline]
 
 
-def _reject_overlap(plan: PlanData, accepted: list[tuple[_Variant, PlanData]]) -> None:
-    """取材重叠在填词前判掉：时间轴已定型，但文案/复述/配音的钱还没花。
+def _warn_high_overlap(
+    notifier: Any, plan: PlanData, accepted: list[tuple[_Variant, PlanData]]
+) -> None:
+    """高重叠只警告、不吞方案：继续生成落库，overlap_max 照标，由人取舍。
 
-    纯原片共享池下，跨交付形态是「同一条线的不同剪法」，共用素材是预期之内
-    （卡面 overlap_max 照实标注）；只有**同一批窗、同一顺序**——逐秒都是同一部
-    片——才判重。同形态兄弟仍按 60% 闸门（规格 §4.3）。
+    跨形态换排/换窗不提示；仅同形态超线、或跨形态同窗同序逐秒相同才警告。
     """
     for index, (variant, other) in enumerate(accepted, start=1):
         ratio = overlap.overlap(plan, other)
@@ -644,12 +644,12 @@ def _reject_overlap(plan: PlanData, accepted: list[tuple[_Variant, PlanData]]) -
         if ratio <= limit:
             continue
         if not same_form and _timeline_seq(plan) != _timeline_seq(other):
-            # 跨形态换排/换窗：同一批素材剪出了不同的片，不拦，留给 overlap_max 标注。
             continue
         note = "" if same_form else "（同一模式的另一交付形态剪出了逐秒相同的片）"
-        raise ValueError(
+        notifier.log(
+            "warning",
             f"取材与「{_slot_label(variant, index)}」重叠 {ratio:.0%}，"
-            f"超过 {limit:.0%}{note}——这条角度不出（规格 §4.3）"
+            f"超过 {limit:.0%}{note}——已保留，可在方案卡查看重叠率后取舍",
         )
 
 
@@ -725,7 +725,7 @@ def _plan_one(
                 "evidence_warnings": list(variant.evidence_warnings),
             }
         )
-        _reject_overlap(plan, accepted_plans or [])
+        _warn_high_overlap(context.notifier, plan, accepted_plans or [])
         # 复述质检：不达标只留痕不自动重写——整篇重写与首稿同价，是否换血让
         # 不达标率数据说话；卡点进通知面与 trace，人工裁决「重掷此条」。
         _retell_gate(plan, settings, trace_dir, context.notifier, context=context)
@@ -761,7 +761,7 @@ def _plan_one(
         # 故事线拍点在素材里定位不到（引文对不上台词）时编排器退回老路径；
         # 选题期接地的故事线仍随方案落库，卡片能看出这条线为什么没按线剪。
         plan = plan.model_copy(update={"storyline": variant.storyline})
-    _reject_overlap(plan, accepted_plans or [])
+    _warn_high_overlap(context.notifier, plan, accepted_plans or [])
     if plan.narration_texts:
         # 规则类两个模式走不到这里（它们的编排器不产槽位），故 angle_block 恒为空串
         # 也不会被任何人读到——这不是"悄悄留了个空值"，是两族的会合点本来就用不上它。

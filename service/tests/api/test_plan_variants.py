@@ -1260,16 +1260,17 @@ def test_episode_ids_come_from_the_timeline_not_the_brief(
     )
 
 
-def test_overlap_gate_runs_before_copy_for_slot_modes(
+def test_high_overlap_is_warned_but_plan_kept(
     memory_db: sqlite3.Connection,
     tmp_path: Path,
     sample_video: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """取材集互异、画面却几乎重合：时间轴定型后、成稿前就该拦下，省掉一次性文案钱。
+    """成稿后量出的高重叠不再吞方案：警告留痕，两条都继续成稿落库。
 
-    前置按集号的闸门拦不住这一类；旧实现等成稿后才量，白付一次 LLM。逐槽模式的时间轴
-    只由 `(mode, 取材集组合)` 决定，`build_plan` 出来就能算 Jaccard，因此闸门可以前移。
+    取材集互异、画面却几乎重合时，旧实现在 copywriter 前 raise 省文案钱；规划/
+    手动审查口径改为保留候选，由卡面 overlap_max 与警告提示让人比较取舍。自动
+    导出层的 skipped_duplicate 成本软闸是独立后项，不在本用例范围。
     """
     project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
@@ -1298,17 +1299,26 @@ def test_overlap_gate_runs_before_copy_for_slot_modes(
         {"project_id": project_id, "modes": ["full_narration"], "k": 2},
     )
     status = _wait_terminal(harness, str(result["job_id"]))
-    assert status["status"] == "failed", status
-    error = str(status["error"])
-    assert "全片解说·角度2:" in error and "重叠 90%" in error, error
-    assert "全片解说·角度1:" not in error, f"首条没有兄弟，不该被拦：{error}"
+    assert status["status"] == "completed", status.get("error")
+
     plans = plans_repo.list_by_batch(memory_db, project_id, str(result["batch_id"]))
-    assert [row["angle"] for row in plans] == ["角度1"]
-    copy_calls = sum(1 for system, _user in calls if "解说编剧" in system)
-    assert copy_calls == 1, (
-        f"被重叠拦下的第二条仍付了成稿，实得 {copy_calls} 次；"
-        "闸门必须排在 copywriter.write_plan_copy 之前"
+    assert sorted(str(row["angle"]) for row in plans) == ["角度1", "角度2"], (
+        "高重叠方案不应再被吞掉：两条都要落库"
     )
+    second = next(row for row in plans if row["angle"] == "角度2")
+    assert float(second["overlap_max"]) == pytest.approx(0.9), (
+        "保留的方案仍要如实落库最高重叠率"
+    )
+
+    copy_calls = sum(1 for system, _user in calls if "解说编剧" in system)
+    assert copy_calls == 2, "保留的第二条会继续走完文案生成（规划层不再为重叠提前省这笔）"
+
+    warnings = [
+        str(m["params"]["message"])
+        for m in harness.sent
+        if m["method"] == "log.append" and m["params"]["level"] == "warning"
+    ]
+    assert any("重叠 90%" in line and "保留" in line for line in warnings), warnings
 
 
 def test_overlapping_angle_is_dropped_not_stored(
@@ -1317,7 +1327,12 @@ def test_overlapping_angle_is_dropped_not_stored(
     sample_video: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """取材重叠超 60% 的角度当场不出（规格 §4.3）：不落库、点名到撞了谁。"""
+    """同一取材集在花成稿钱前的意图去重（R7）：不落库、点名撞了谁。
+
+    这是选题层按「同模式 + 同一组取材集必然同片」的确定性跳过，与成稿后按真实
+    Jaccard 度量、已改为警告保留的高重叠提示（_warn_high_overlap）不是同一道闸；
+    剧本驱动与带故事线的零文案模式在该意图闸里已豁免。
+    """
     project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
     harness.context.settings.update(_LLM_SETTINGS)

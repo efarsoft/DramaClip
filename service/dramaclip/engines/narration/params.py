@@ -80,18 +80,18 @@ def current_params(settings: dict[str, str] | None = None) -> list[dict[str, Any
         },
         {
             "key": "overlap.limit",
-            "label": "同形态方案取材重叠上限",
+            "label": "同形态方案取材重叠提示线",
             "value": overlap.OVERLAP_LIMIT,
             "unit": "比例",
-            "scope": "规划批内：同形态兄弟方案超出即拒绝",
+            "scope": "规划批内：同形态兄弟方案超出仅警告保留，卡面标注重叠率",
             "where": "engines/narration/overlap.py:OVERLAP_LIMIT",
         },
         {
             "key": "plan_runner.cross_form_overlap_limit",
-            "label": "跨形态重叠拦截线（仅逐段同序同窗时生效）",
+            "label": "跨形态重叠提示线（仅逐段同序同窗时提示）",
             "value": plan_runner._CROSS_FORM_OVERLAP_LIMIT,  # noqa: SLF001
             "unit": "比例",
-            "scope": "纯原片三形态之间：换排/换窗不拦，仅完全同剪法才拦",
+            "scope": "纯原片三形态之间：换排/换窗不提示，仅完全同剪法才警告保留",
             "where": "flows/plan_runner.py:_CROSS_FORM_OVERLAP_LIMIT",
         },
         {

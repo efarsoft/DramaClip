@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from dramaclip.engines.narration.models import PlanData
 
-# 规格 §4.3：超阈值直接不出该角度。不是设置项——改它就是改规格。
+# 规格 §4.3：规划层超阈值只警告保留并在卡面标注；自动导出层可另设成本前软闸。
+# 不是用户设置项——阈值口径变更属于规格调整。
 OVERLAP_LIMIT = 0.60
 
 # episode_id → 已合并的升序区间列表
