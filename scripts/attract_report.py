@@ -1,10 +1,10 @@
-r"""吸引力与出片健康只读体检（合并方案 T3-0 / 实施案 M0）。
+r"""吸引力与出片健康只读体检。
 
 对一批 ``narration_plans`` / ``export_jobs`` 输出：
 
 1. 交付健康：方案状态、缺陷快照、导出状态与错误关键词分布（回答「现在卡在哪」）；
 2. 八项吸引力结构指标：能纯读 ``plan_data`` 判的给 pass/fail，需要抽帧、评分表
-   或 M3 埋点（package_id / sfx 落库）的明确标 unknown，不伪造 0/1。
+   或需导出报告埋点（package_id / sfx 落库）才能判定的项标 unknown，不伪造 0/1。
 
 **只读**：以 SQLite ``mode=ro`` 打开，不写库、不改数据、不进 CI。WAL 库若被占用，
 请先把 ``data.db`` / ``data.db-wal`` / ``data.db-shm`` 复制到临时目录再对副本运行。

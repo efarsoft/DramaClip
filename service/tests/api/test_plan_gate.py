@@ -251,7 +251,7 @@ def test_expected_copy_source_covers_every_supported_mode() -> None:
         assert narration_api.expected_copy_source(mode) == expected, mode
 
 
-# ------------------------------------------------------------- T0-5 门禁分级（2026-12-23）
+# ------------------------------------------------------------- 门禁分级（软提醒不设 block_reason）
 
 
 def test_soft_advisory_does_not_set_block_reason(

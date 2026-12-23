@@ -254,7 +254,7 @@ def test_ultra_short_dense_copy_passes() -> None:
     assert defects(plan) == []
 
 
-# ------------------------------------------------------------- T0-5 缺陷分级（2026-12-23）
+# ------------------------------------------------------------- 缺陷分级（advisory vs blocker）
 # 开场偏短 / 违禁 CTA / 长剧情缺导语是 advisory：不决定 grade、不挡导出；
 # 只有时间轴硬伤（blockers）才把方案打回 draft。defects() 仍返回并集兼容旧消费者。
 

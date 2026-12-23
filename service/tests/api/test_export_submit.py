@@ -543,7 +543,7 @@ def test_retry_with_empty_aigc_producer_hard_fails_before_render(
     assert job is not None and job["status"] == "failed"
 
 
-# ------------------------------------------------------------- T0-5 导出守卫分级（2026-12-23）
+# ------------------------------------------------------------- 导出守卫分级（软提醒不拦）
 
 
 def test_submit_accepts_plan_with_only_soft_advisory(
