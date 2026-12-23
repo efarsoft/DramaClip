@@ -11,7 +11,7 @@ import type { ProjectVoiceState, VoiceProfileView } from '@dramaclip/protocol';
 import { PageSection } from '../../components/layout/PageKit';
 import { voiceApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
-import { engineLabel } from './voiceLibrary';
+import { capabilityLabel, engineLabel } from './voiceLibrary';
 import { useVoiceLibrary } from './useVoiceLibrary';
 
 const LABEL_WIDTH = 250;
@@ -43,7 +43,9 @@ export function ProjectVoiceSection({ projectId }: { projectId?: string }): Reac
     .filter((item: VoiceProfileView) => item.archived_at === null)
     .map((item) => ({
       value: item.id,
-      label: item.usable ? item.name : `${item.name}（质检没过）`,
+      label: item.usable
+        ? `${item.name} · ${capabilityLabel(item)}`
+        : `${item.name}（质检没过）`,
       disabled: !item.usable,
     }));
 
@@ -65,6 +67,7 @@ export function ProjectVoiceSection({ projectId }: { projectId?: string }): Reac
             state={state}
             error={error}
             boundName={bound?.name ?? ''}
+            boundCapability={bound === undefined ? '' : capabilityLabel(bound)}
             options={options}
             busy={library.busy !== ''}
             onChoose={choose}
@@ -85,6 +88,7 @@ function Body({
   state,
   error,
   boundName,
+  boundCapability,
   options,
   busy,
   onChoose,
@@ -93,6 +97,7 @@ function Body({
   state: ProjectVoiceState | null;
   error: string;
   boundName: string;
+  boundCapability: string;
   options: { value: string; label: string; disabled: boolean }[];
   busy: boolean;
   onChoose: (profileId: string | null) => void;
@@ -105,7 +110,9 @@ function Body({
   return (
     <>
       <span data-testid="project-voice-current" style={{ fontSize: tokens.text.body.size, color: tokens.textPrimary }}>
-        {state.inherited ? `跟随全局（当前：${fallback}）` : `${boundName === '' ? state.name : boundName} · ${engineLabel(state.engine)}`}
+        {state.inherited
+          ? `跟随全局（当前：${fallback}）`
+          : `${boundName === '' ? state.name : boundName}${boundCapability === '' ? '' : ` · ${boundCapability}`} · ${engineLabel(state.engine)}`}
       </span>
       {state.problem !== '' && (
         <span style={{ ...note, color: tokens.colorWarning }}>现在出片会失败：{state.problem}</span>

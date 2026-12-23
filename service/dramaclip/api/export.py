@@ -281,6 +281,7 @@ def _voice_issue_or_none(
     from dramaclip.flows.plan_runner import _effective_settings
     from dramaclip.infra.storage.repos import voice_profiles as voice_profiles_repo
     settings = _effective_settings(context, project_id)
+    data_dir = getattr(context, "data_dir", None)
     engine = str(settings.get("tts.engine") or "edge").strip()
     profile_id = voice_profiles_repo.project_voice_id(context.conn, project_id)
     profile = voice_profiles_repo.get(context.conn, profile_id) if profile_id else None
@@ -289,22 +290,24 @@ def _voice_issue_or_none(
             engine=engine,
             settings=settings,
             profile=profile,
-            data_dir=context.data_dir,
+            data_dir=data_dir,
         )
     except voice_chain.VoiceUnavailable as exc:
         return str(exc)
     if profile is not None:
         return None  # 绑定卡已通过能力/模型预检
-    probe = {
-        "kind": "reference"
-        if choice.voice and Path(choice.voice).is_file()
-        else "preset.local"
-    }
-    issue = voice_capability.profile_issue(
-        probe, engine=choice.engine, data_dir=context.data_dir
-    )
-    if issue:
-        return issue
+    if choice.engine == "audiocpp":
+        if choice.voice and Path(choice.voice).is_file():
+            probe_kind = "reference"
+        elif choice.voice:
+            probe_kind = "preset.local"
+        else:
+            probe_kind = "reference"  # 空音色走自动提取，前提是已装克隆模型
+        issue = voice_capability.profile_issue(
+            {"kind": probe_kind}, engine=choice.engine, data_dir=data_dir
+        )
+        if issue:
+            return issue
     engine = choice.engine
     if engine not in _VOICE_NEEDED_ENGINES:
         return None  # edge 云端 / auto 链首不需要参考音色

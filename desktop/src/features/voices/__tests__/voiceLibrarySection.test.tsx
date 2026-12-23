@@ -135,8 +135,8 @@ describe('VoiceLibrarySection · 三种形态', () => {
 
   it('行内用副标题与右侧来源列分别表达质量、来路和时长，并显示徽章', () => {
     show({ lib: library({ items: [card()] }) });
-    expect(screen.getByText('干净参考音')).toBeTruthy();
-    expect(screen.getByText('本剧提取')).toBeTruthy();
+    expect(screen.getByText('干净参考音 · 可克隆')).toBeTruthy();
+    expect(screen.getByText('本剧提取 · 可克隆')).toBeTruthy();
     expect(screen.getByText('样本 12.4s')).toBeTruthy();
     expect(screen.getByText('可用')).toBeTruthy();
     expect(screen.getByTestId('voice-card-vp_1')).toBeTruthy();
@@ -157,12 +157,15 @@ describe('VoiceLibrarySection · 三种形态', () => {
         ],
       }),
     });
-    expect(screen.getByText('模型自带音色')).toBeTruthy();
-    expect(screen.getByText('模型自带')).toBeTruthy();
+    expect(screen.getAllByText('模型固定音色（Kokoro 82M）').length).toBeGreaterThan(0);
+    expect(screen.getByText('Kokoro 82M 固定音色 · 不支持克隆')).toBeTruthy();
+    expect(screen.getByText('Kokoro 82M 模型固定 · 不参与克隆')).toBeTruthy();
     expect(screen.getByText('样本 12.4s')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: '详情' }));
     const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('模型固定音色（Kokoro 82M，不支持克隆）')).toBeTruthy();
+    expect(within(dialog).getByText('Kokoro 82M（kokoro_tts）')).toBeTruthy();
     expect(within(dialog).getByText(/Apache-2.0/)).toBeTruthy();
     expect(within(dialog).getByText(/engine=audiocpp/)).toBeTruthy();
   });

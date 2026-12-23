@@ -95,6 +95,19 @@ def test_import_creates_card_with_qc(ctx: SimpleNamespace, tmp_path: Path) -> No
     assert profile["fingerprint"] == voice_library.fingerprint_of(seed)
 
 
+def test_import_reference_always_targets_local_clone_engine(
+    ctx: SimpleNamespace, tmp_path: Path
+) -> None:
+    result = voice_library.import_reference(
+        ctx,
+        name="误从 Edge 导入",
+        source_file=_speech_like(tmp_path / "seed.wav"),
+        engine="edge",
+        speaker_probe=lambda _p: 1,
+    )
+    assert result["profile"]["engine"] == "audiocpp"
+
+
 def test_same_content_imports_once(ctx: SimpleNamespace, tmp_path: Path) -> None:
     source = _speech_like(tmp_path / "seed.wav")
     first = _import(ctx, source, name="温润男声", speakers=1)

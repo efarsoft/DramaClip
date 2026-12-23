@@ -22,11 +22,11 @@ const SOURCE_LABEL: Record<string, string> = {
   designed: '设计音色',
 };
 
-/** 形态：直用=引擎自带音色（不出模型）、克隆=用参考音复刻、云端=供应商音色名。 */
+/** 发声方式：可克隆=参考音复刻；固定=模型自带音色名；云端=供应商音色名。 */
 const KIND_LABEL: Record<string, string> = {
-  reference: '克隆',
-  'preset.local': '直用',
-  'preset.cloud': '直用·云端',
+  reference: '可克隆',
+  'preset.local': '固定音色',
+  'preset.cloud': '固定音色·云端',
   designed: '设计',
   cloud_live: '云端',
 };
@@ -66,17 +66,52 @@ export function canonicalEngine(engine: string): string {
 export type VoiceGroupKey = 'local' | 'clone' | 'cloud';
 
 export const VOICE_GROUP_LABELS: Record<VoiceGroupKey, string> = {
-  local: '本地音色',
-  clone: '我的克隆',
+  local: '模型固定音色（Kokoro 82M）',
+  clone: '参考音色（可克隆）',
   cloud: '云端音色',
 };
 
-/** 组标题右侧那句解释：分组已经表达了来源，就不在每行重复同一串词。 */
+/** 组标题右侧那句解释：分组已经表达了发声方式，就不在每行重复同一串词。 */
 export const VOICE_GROUP_TIPS: Record<VoiceGroupKey, string> = {
-  local: '随本地配音模型提供，离线可用',
-  clone: '导入或从剧集提取的参考音，用同一把嗓子复刻',
+  local: '由 Kokoro 82M 模型固定提供，不支持克隆；本地内置需要先下载 Kokoro 模型',
+  clone: '用参考音复刻，不绑定具体克隆模型；需已安装克隆模型',
   cloud: '由在线服务提供，音色可能随供应商调整',
 };
+
+/** 本地固定音色当前只来自 Kokoro 家族（与后端 KOKORO_FAMILY 同口径）。 */
+const AUDIOCPP_FIXED_MODEL_NAME = 'Kokoro 82M';
+const AUDIOCPP_FIXED_MODEL_FAMILY = 'kokoro_tts';
+
+/** 模型固定音色所属的模型名：本地 audio.cpp 预置音色固定为 Kokoro 82M；其他引擎返回空串。 */
+export function fixedModelLabel(profile: VoiceProfileView): string {
+  if (voiceGroup(profile) !== 'local') return '';
+  return canonicalEngine(profile.engine) === 'audiocpp' ? AUDIOCPP_FIXED_MODEL_NAME : '';
+}
+
+/** 详情/技术信息里的发声模型：模型名 + 家族标识；云端音色仍回落到供应商名。 */
+export function modelSourceLabel(profile: VoiceProfileView): string {
+  const fixed = fixedModelLabel(profile);
+  if (fixed !== '') return `${fixed}（${AUDIOCPP_FIXED_MODEL_FAMILY}）`;
+  return engineLabel(profile.engine);
+}
+
+export type VoiceCapability = 'clone' | 'fixed' | 'cloud';
+
+/** 这张卡的发声方式。 */
+export function capabilityOf(profile: VoiceProfileView): VoiceCapability {
+  if (profile.kind === 'reference') return 'clone';
+  return voiceGroup(profile) === 'cloud' ? 'cloud' : 'fixed';
+}
+
+export function capabilityLabel(profile: VoiceProfileView): string {
+  const capability = capabilityOf(profile);
+  if (capability === 'clone') return '参考音色（可克隆）';
+  if (capability === 'cloud') return '云端音色';
+  const model = fixedModelLabel(profile);
+  return model === ''
+    ? '模型固定音色（不支持克隆）'
+    : `模型固定音色（${model}，不支持克隆）`;
+}
 
 /**
  * 资源库分组：克隆（导入/本剧提取的参考音）优先；本地运行时自带的预设归「本地」；
@@ -164,11 +199,14 @@ export function kindLabel(kind: string): string {
  */
 export function descLine(profile: VoiceProfileView): string {
   const group = voiceGroup(profile);
-  if (group === 'cloud') return `${engineLabel(profile.engine)}在线音色`;
-  if (group === 'local') return '模型自带音色';
-  if (profile.archived_at !== null) return '参考音克隆';
-  if (!profile.usable) return '参考音待整理';
-  return gradeOf(profile) === 'good' ? '干净参考音' : '参考音克隆';
+  if (group === 'cloud') return `云端音色 · ${engineLabel(profile.engine)}`;
+  if (group === 'local') {
+    const model = fixedModelLabel(profile);
+    return model === '' ? '模型固定音色 · 不支持克隆' : `${model} 固定音色 · 不支持克隆`;
+  }
+  if (profile.archived_at !== null) return '参考音色 · 可克隆';
+  if (!profile.usable) return '参考音色待整理 · 可克隆';
+  return gradeOf(profile) === 'good' ? '干净参考音 · 可克隆' : '参考音色 · 可克隆';
 }
 
 export interface SourceLines {
@@ -188,17 +226,18 @@ export function sourceLines(profile: VoiceProfileView): SourceLines {
   const group = voiceGroup(profile);
   if (group === 'cloud') {
     return {
-      primary: `云端预设 · ${engineLabel(profile.engine)}`,
+      primary: `云端固定音色 · ${engineLabel(profile.engine)}`,
       secondary: profile.volatile ? '供应商可能调整或下架' : '需在引擎中心配置服务',
     };
   }
   if (group === 'local') {
+    const model = fixedModelLabel(profile);
     return {
-      primary: '模型自带',
+      primary: model === '' ? '模型固定 · 不参与克隆' : `${model} 模型固定 · 不参与克隆`,
       secondary: seconds === null ? '随模型安装' : `样本 ${seconds.toFixed(1)}s`,
     };
   }
-  return { primary: sourceLabel(profile), secondary: sample };
+  return { primary: `${sourceLabel(profile)} · 可克隆`, secondary: sample };
 }
 
 /**

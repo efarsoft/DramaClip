@@ -59,7 +59,7 @@ const ENGINE_KIND_LABEL: Record<string, string> = {
 };
 
 const VOICE_HINT: Record<string, string> = {
-  audiocpp: '预置音色使用本地 Kokoro 模型；选择参考音频则用已安装的克隆模型（IndexTTS-2.5 / Qwen3-TTS / CosyVoice3）',
+  audiocpp: '预置音色是模型固定音色，固定走 Kokoro；参考音频是可克隆音色，走已安装的克隆模型（未选定则自动选已装模型）',
   edge: '微软官方中文音色，覆盖普通话 / 东北 / 陕西 / 粤语 / 台湾',
   cosyvoice_cloud: '百炼预置音色，下拉可换；克隆音色在百炼控制台创建后把 id 填进自定义',
   openai_compat: '兼容端点音色=「模型名:音色名」（SiliconFlow）或克隆 speech: uri；其他服务商按其体系填',
@@ -332,11 +332,27 @@ function ActiveCard({
               />
             ),
           }]),
+      ...(engine === 'audiocpp'
+        ? [{
+            label: '发声方式',
+            value: isAudiocppPresetVoice(voice)
+              ? '模型固定音色（Kokoro 82M，不支持克隆）'
+              : '参考音色（可克隆）',
+          }]
+        : []),
       { label: '引擎类型', value: ENGINE_KIND_LABEL[engine] ?? '未登记引擎' },
       { label: '磁盘实占', value: active === undefined ? '—' : formatBytes(active.size_bytes ?? 0) },
       { label: '生效时机', value: '保存后下次任务' },
     ],
-    footnote: `${VOICE_HINT[engine] ?? '换引擎后各自的音色互不覆盖'} · 试听是引擎原声，成片还要过响度归一`,
+    footnote: `${
+      engine === 'audiocpp' &&
+      isAudiocppPresetVoice(voice) &&
+      settings['tts.audiocpp_model'] !== undefined &&
+      settings['tts.audiocpp_model'] !== '' &&
+      settings['tts.audiocpp_model'] !== 'audiocpp-kokoro'
+        ? '当前音色是模型固定音色，固定走 Kokoro；下方选中的克隆模型只有换成参考音频后才生效'
+        : VOICE_HINT[engine] ?? '换引擎后各自的音色互不覆盖'
+    } · 试听是引擎原声，成片还要过响度归一`,
   };
   return <ActiveEngineCard {...card} />;
 }
@@ -394,7 +410,7 @@ function AudiocppVoiceRow({
             onSave({ [key]: 'zf_xiaobei' });
           }}
         >
-          改用预置音色
+          改用固定音色（Kokoro）
         </Button>
         <RefCleanButton
           path={voice}

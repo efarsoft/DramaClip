@@ -40,6 +40,10 @@ vi.mock('../../../services/client', () => ({
     ),
     install: vi.fn(() => Promise.resolve({ job_id: 'j-local' })),
   },
+  audiocppRuntimeApi: {
+    status: vi.fn(() => Promise.resolve({ installed: true, dir: '', torch_variant: 'cpu', groups: {} })),
+    install: vi.fn(() => Promise.resolve({ job_id: 'j-audiocpp' })),
+  },
   jobsApi: { get: vi.fn() },
   enginesApi: {
     selftest: vi.fn(() => Promise.resolve({ ok: true })),

@@ -111,6 +111,48 @@ def test_clone_engine_without_speaker_analysis_is_rejected(
     assert issue is not None and "自动提取" in issue
 
 
+def test_clone_engine_without_kokoro_still_allows_auto_extract(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """空音色 + 只装了克隆模型：不能因为缺 Kokoro 误拦自动提取。"""
+    project_id, plan_id = _seed(memory_db, tmp_path)
+    _seed_done_analysis(memory_db, project_id)
+    data_dir = tmp_path / "data"
+    model_dir = data_dir / "models" / "tts" / "audiocpp" / "index_tts2"
+    model_dir.mkdir(parents=True)
+    (model_dir / "model.gguf").write_bytes(b"gguf")
+    context = SimpleNamespace(
+        conn=memory_db, settings=_settings("audiocpp"), data_dir=data_dir
+    )
+    plan_data = PlanData.model_validate(plans_repo.get(memory_db, plan_id)["plan_data"])
+    assert export_api._voice_issue_or_none(context, plan_data, project_id) is None
+
+
+def test_bound_reference_voice_rejected_on_edge_before_enqueue(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """绑了参考音色卡但当前引擎不支持克隆：出片受理前就拒绝，不创建 0 秒失败任务。"""
+    from dramaclip.infra.storage.repos import voice_profiles as profiles_repo
+
+    project_id, plan_id = _seed(memory_db, tmp_path)
+    profile = profiles_repo.create(
+        memory_db,
+        name="误标到 Edge 的参考音",
+        engine="edge",
+        kind="reference",
+        payload="voices/vp_x/seed.wav",
+        source="upload",
+        qc={"usable": True, "grade": "good"},
+    )
+    profiles_repo.set_project_voice(memory_db, project_id, str(profile["id"]))
+    context = SimpleNamespace(
+        conn=memory_db, settings=_settings("edge"), data_dir=tmp_path
+    )
+    plan_data = PlanData.model_validate(plans_repo.get(memory_db, plan_id)["plan_data"])
+    issue = export_api._voice_issue_or_none(context, plan_data, project_id)
+    assert issue is not None and "可克隆" in issue
+
+
 def _seed_done_analysis(memory_db: sqlite3.Connection, project_id: str) -> None:
     episode = episodes_repo.list_by_project(memory_db, project_id)[0]
     episodes_repo.set_status(memory_db, str(episode["id"]), "done")

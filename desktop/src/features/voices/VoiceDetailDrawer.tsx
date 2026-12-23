@@ -16,10 +16,11 @@ import { tokens } from '../../styles/theme';
 import { RenameModal } from './RenameModal';
 import {
   canonicalEngine,
+  capabilityLabel,
   descLine,
   durationOf,
-  engineLabel,
   humanizeSourceNote,
+  modelSourceLabel,
   qcReason,
   sourceLines,
 } from './voiceLibrary';
@@ -229,6 +230,7 @@ function QcGrid({ profile }: { profile: VoiceProfileView }): ReactElement {
   const clone = profile.kind === 'reference';
   const items: { k: string; v: string; warn?: boolean }[] = clone
     ? [
+        { k: '发声方式', v: capabilityLabel(profile) },
         { k: '样本时长', v: seconds === null ? '—' : `${seconds.toFixed(1)}s` },
         { k: '质检', v: profile.usable ? grade || '通过' : '待整理', warn: !profile.usable },
         { k: '信噪比', v: snr },
@@ -236,9 +238,9 @@ function QcGrid({ profile }: { profile: VoiceProfileView }): ReactElement {
         { k: '说话人', v: single },
       ]
     : [
-        { k: '形态', v: profile.kind === 'preset.cloud' ? '云端预设' : '模型自带' },
+        { k: '发声方式', v: capabilityLabel(profile) },
+        { k: '发声模型', v: modelSourceLabel(profile) },
         { k: '样本时长', v: seconds === null ? '—' : `${seconds.toFixed(1)}s` },
-        { k: '引擎', v: engineLabel(profile.engine) },
       ];
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 9 }}>

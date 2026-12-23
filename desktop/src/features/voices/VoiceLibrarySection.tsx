@@ -30,8 +30,8 @@ type FilterKey = 'all' | VoiceGroupKey;
 
 const FILTERS: readonly { key: FilterKey; label: string }[] = [
   { key: 'all', label: '全部' },
-  { key: 'local', label: '本地音色' },
-  { key: 'clone', label: '我的克隆' },
+  { key: 'clone', label: '参考音色（可克隆）' },
+  { key: 'local', label: '模型固定音色（Kokoro 82M）' },
   { key: 'cloud', label: '云端' },
 ];
 
@@ -569,8 +569,8 @@ function VoiceGroups({
   onDetail: (profileId: string) => void;
 }): ReactElement {
   const groups: { key: VoiceGroupKey; items: VoiceProfileView[] }[] = [
-    { key: 'local', items: [] },
     { key: 'clone', items: [] },
+    { key: 'local', items: [] },
     { key: 'cloud', items: [] },
   ];
   for (const profile of items) {

@@ -64,7 +64,11 @@ def profile_issue(
                     "到引擎中心下载后再用这张参考音色"
                 )
         return ""
-    if engine == "audiocpp" and kind.startswith("preset."):
-        if data_dir is not None and KOKORO_FAMILY not in installed_families(data_dir):
-            return "这张是 Kokoro 的模型固定音色，但还没下载 Kokoro 模型：到引擎中心下载后再用"
+    if (
+        engine == "audiocpp"
+        and kind.startswith("preset.")
+        and data_dir is not None
+        and KOKORO_FAMILY not in installed_families(data_dir)
+    ):
+        return "这张是 Kokoro 的模型固定音色，但还没下载 Kokoro 模型：到引擎中心下载后再用"
     return ""

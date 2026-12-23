@@ -5,10 +5,14 @@ import type { VoiceProfileView } from '@dramaclip/protocol';
 import {
   badgeOf,
   canonicalEngine,
+  capabilityLabel,
+  capabilityOf,
   descLine,
   engineLabel,
+  fixedModelLabel,
   humanizeSourceNote,
   kindLabel,
+  modelSourceLabel,
   setVoiceBlocked,
   sortCards,
   sourceLines,
@@ -72,11 +76,30 @@ describe('badgeOf · 四档状态', () => {
   });
 });
 
+describe('capabilityOf · 区分参考音色与模型固定音色', () => {
+  it('reference 是可克隆参考音，本地/云端 preset 是固定音色', () => {
+    expect(capabilityOf(card({ kind: 'reference' }))).toBe('clone');
+    expect(capabilityLabel(card({ kind: 'reference' }))).toBe('参考音色（可克隆）');
+
+    const kokoro = card({ kind: 'preset.local', engine: 'audiocpp' });
+    expect(capabilityOf(kokoro)).toBe('fixed');
+    expect(capabilityLabel(kokoro)).toBe('模型固定音色（Kokoro 82M，不支持克隆）');
+    expect(fixedModelLabel(kokoro)).toBe('Kokoro 82M');
+    expect(modelSourceLabel(kokoro)).toBe('Kokoro 82M（kokoro_tts）');
+
+    const cloud = card({ kind: 'preset.cloud', engine: 'dashscope' });
+    expect(capabilityOf(cloud)).toBe('cloud');
+    expect(capabilityLabel(cloud)).toBe('云端音色');
+    expect(fixedModelLabel(cloud)).toBe('');
+    expect(modelSourceLabel(cloud)).toBe('百炼');
+  });
+});
+
 describe('descLine / sourceLines · 列表副标题与来源列', () => {
-  it('优质克隆：副标题给质量结论，来源列给来路与样本时长', () => {
+  it('优质克隆：副标题写明可克隆，来源列给来路与样本时长', () => {
     const profile = card();
-    expect(descLine(profile)).toBe('干净参考音');
-    expect(sourceLines(profile)).toEqual({ primary: '本剧提取', secondary: '样本 12.4s' });
+    expect(descLine(profile)).toBe('干净参考音 · 可克隆');
+    expect(sourceLines(profile)).toEqual({ primary: '本剧提取 · 可克隆', secondary: '样本 12.4s' });
   });
 
   it('拿不到时长时来源列退化为「参考音频」，不写 0.0s', () => {
@@ -89,16 +112,19 @@ describe('descLine / sourceLines · 列表副标题与来源列', () => {
       usable: false,
       qc: { grade: 'fair', usable: false, reason: '底噪偏大' },
     });
-    expect(descLine(profile)).toBe('参考音待整理');
+    expect(descLine(profile)).toBe('参考音色待整理 · 可克隆');
   });
 
-  it('内置本地预设：副标题与来源分工，不重复堆引擎大类', () => {
+  it('模型固定音色：副标题和来源列都标注所属模型与不支持克隆', () => {
     const builtin = card({ source: 'builtin', kind: 'preset.local', engine: 'audiocpp' });
-    expect(descLine(builtin)).toBe('模型自带音色');
-    expect(sourceLines(builtin)).toEqual({ primary: '模型自带', secondary: '样本 12.4s' });
+    expect(descLine(builtin)).toBe('Kokoro 82M 固定音色 · 不支持克隆');
+    expect(sourceLines(builtin)).toEqual({
+      primary: 'Kokoro 82M 模型固定 · 不参与克隆',
+      secondary: '样本 12.4s',
+    });
   });
 
-  it('云端预设：副标题是在线音色，来源列写供应商与在线代价', () => {
+  it('云端预设：副标题是云端音色，来源列写供应商与在线代价', () => {
     const cloud = card({
       source: 'cloud_seed',
       kind: 'preset.cloud',
@@ -106,9 +132,9 @@ describe('descLine / sourceLines · 列表副标题与来源列', () => {
       qc: {},
       volatile: true,
     });
-    expect(descLine(cloud)).toBe('Edge在线音色');
+    expect(descLine(cloud)).toBe('云端音色 · Edge');
     expect(sourceLines(cloud)).toEqual({
-      primary: '云端预设 · Edge',
+      primary: '云端固定音色 · Edge',
       secondary: '供应商可能调整或下架',
     });
   });
@@ -122,8 +148,8 @@ describe('descLine / sourceLines · 列表副标题与来源列', () => {
     expect(waveBars('vp_2')).not.toEqual(a);
   });
 
-  it('云端预设的形态自己就带着代价：直用·云端', () => {
-    expect(kindLabel('preset.cloud')).toBe('直用·云端');
+  it('云端预设的形态自己就带着代价：固定音色·云端', () => {
+    expect(kindLabel('preset.cloud')).toBe('固定音色·云端');
   });
 
   it('没登记过的引擎照原名显示，不猜也不留空', () => {
