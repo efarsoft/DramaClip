@@ -21,6 +21,11 @@ _EFFECT_TAGS = {
     "scale_glow": "\\fscx112\\fscy112\\bord4",
 }
 
+# T3-1 词级放大只开放两档（1.0=不放大）。用 \fs 绝对号而非 \fscx：后者是缩放
+# 变换，内联进一行后会延续到行尾；\fs 同样延续，所以放大区间结束必须回插行级字号。
+_EMPHASIS_SCALES = (1.15, 1.3)
+_DEFAULT_EMPHASIS_EMOTIONS = ("anger", "triumph")
+
 # ASS 头部与拆行上限共用这一组几何：两处各写一份的话，改了字号/边距那一侧不会有人
 # 提醒另一侧，一行字幕就会超出演示区（业主立案②的实测形状：整行向两侧溢出、首尾被画框切掉）。
 _PLAY_RES_X = 1080
@@ -390,55 +395,149 @@ def _color_override(style_def: dict[str, Any]) -> str:
     return f"\\c{primary}\\3c{outline_color}"
 
 
+def _emphasis_config(dimensions: dict[str, Any]) -> dict[str, Any] | None:
+    """词级放大开关（T3-1）。None=关闭，span 输出与旧版逐字节一致。
+
+    预设 dimensions 内可写 ``"emphasis": {"enabled": true, "scale": 1.15,
+    "emotions": ["anger", "triumph"]}``；也兼容布尔 ``"subtitle_emphasis": true``。
+    """
+    cfg = dimensions.get("emphasis")
+    if isinstance(cfg, dict) and cfg.get("enabled"):
+        return cfg
+    if dimensions.get("subtitle_emphasis") is True:
+        return {}
+    return None
+
+
+def _coerce_emphasis_scale(value: Any) -> float | None:
+    """放大倍数只收 1.15/1.3；1.0、非法值、越档值一律 None（不放大）。"""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if abs(number - 1.0) < 1e-6:
+        return None
+    return next(
+        (allowed for allowed in _EMPHASIS_SCALES if abs(number - allowed) < 1e-6),
+        None,
+    )
+
+
+def _span_scale(
+    emotion: str, explicit: float | None, cfg: dict[str, Any] | None
+) -> float:
+    """单区间倍数：四元组显式档位优先；否则在开关开启时放大配置内的强情绪。"""
+    if explicit is not None:
+        return explicit
+    if cfg is None:
+        return 1.0
+    raw_emotions = cfg.get("emotions")
+    if isinstance(raw_emotions, (list, tuple)) and raw_emotions:
+        emotions = {str(item) for item in raw_emotions}
+    else:
+        emotions = set(_DEFAULT_EMPHASIS_EMOTIONS)
+    if emotion not in emotions:
+        return 1.0
+    configured = _coerce_emphasis_scale(cfg.get("scale", 1.15))
+    return configured if configured is not None else 1.15
+
+
 def _span_body(
     text: str,
     spans: list[Any],
     base_overrides: str,
     base_colors: str,
     emotion_styles: dict[str, Any],
+    *,
+    base_fs: int,
+    emphasis: dict[str, Any] | None = None,
 ) -> str:
     """按字符区间拼 span 化的行体：区间前插对应情绪颜色，区间后回插整行底色。
 
-    坏区间（非三元组/坐标非整数/空区间/倒序/越界）逐个丢弃不 raise：花字是增益，
-    一条脏数据不能把整段渲染炸掉。与底色同色的 span 不插标签，所以「span 恰好
+    坏区间（非三/四元组、坐标非整数、空区间、倒序、越界）逐个丢弃不 raise：花字是
+    增益，一条脏数据不能把整段渲染炸掉。与底色同色的 span 不插标签，所以「span 恰好
     覆盖整行且情绪与行级一致」时输出与不给 span 逐字节相同。重叠区间先到者得。
+
+    可选第四元素 scale（1.15/1.3）或 emphasis 开关命中强情绪时，区间额外带 ``\\fs``
+    绝对字号；字号同颜色一样会在区间结束/回普通文本时回插行级 ``base_fs``。
     """
-    valid: list[tuple[int, int, str]] = []
+    valid: list[tuple[int, int, str, float | None]] = []
     for span in spans:
-        if not isinstance(span, tuple) or len(span) != 3:
+        if not isinstance(span, tuple) or len(span) not in (3, 4):
             continue
-        start_raw, end_raw, label = span
+        start_raw, end_raw, label = span[0], span[1], span[2]
         if not isinstance(start_raw, int) or not isinstance(end_raw, int):
             continue
         start = max(start_raw, 0)
         end = min(end_raw, len(text))
         if start >= end or not str(label):
             continue
-        valid.append((start, end, str(label)))
-    valid.sort()
-    pieces: list[str] = [f"{{{base_overrides}}}"]
-    cursor = 0
-    active = base_colors  # 行首整段 override 已含底色，颜色状态从底色起算
-    for start, end, label in valid:
-        if start < cursor:
-            continue
+        explicit = _coerce_emphasis_scale(span[3]) if len(span) == 4 else None
+        valid.append((start, end, str(label), explicit))
+    valid.sort(key=lambda item: (item[0], item[1], item[2]))
+
+    resolved: list[tuple[int, int, str, str, float]] = []
+    ever_scaled = False
+    for start, end, label, explicit in valid:
         emotion = match_emotion("", label)  # 与整行同一套标签归一化
         style_def = emotion_styles.get(emotion) or emotion_styles.get("default") or {}
-        override = _color_override(style_def)
-        if start > cursor:
+        color = _color_override(style_def)
+        scale = _span_scale(emotion, explicit, emphasis)
+        ever_scaled = ever_scaled or scale != 1.0
+        resolved.append((start, end, color, emotion, scale))
+
+    if not ever_scaled:
+        # 无放大区间：沿用旧的颜色状态机，标签形状与逐字节输出保持不变。
+        pieces: list[str] = [f"{{{base_overrides}}}"]
+        cursor = 0
+        active = base_colors  # 行首整段 override 已含底色，颜色状态从底色起算
+        for start, end, color, _emotion, _scale in resolved:
+            if start < cursor:
+                continue
+            if start > cursor:
+                if active != base_colors:
+                    pieces.append(f"{{{base_colors}}}")
+                    active = base_colors
+                pieces.append(_escape(text[cursor:start]))
+            if color != active:
+                pieces.append(f"{{{color}}}")
+                active = color
+            pieces.append(_escape(text[start:end]))
+            cursor = end
+        if cursor < len(text):
             if active != base_colors:
+                # 回底色：不回插的话 span 之后所有字都染着区间颜色
                 pieces.append(f"{{{base_colors}}}")
-                active = base_colors
+            pieces.append(_escape(text[cursor:]))
+        return "".join(pieces)
+
+    # 有放大区间：\fs 是会延续的绝对字号，每次颜色/字号状态变化都把两者一起写出；
+    # 回到普通文本时显式回插行级字号，避免放大漏到区间之后的整行。
+    pieces = [f"{{{base_overrides}}}"]
+    cursor = 0
+    cur_color = base_colors
+    cur_fs = base_fs
+    for start, end, color, _emotion, scale in resolved:
+        if start < cursor:
+            continue
+        if start > cursor:
+            if cur_color != base_colors or cur_fs != base_fs:
+                pieces.append(f"{{{base_colors}\\fs{base_fs}}}")
+                cur_color = base_colors
+                cur_fs = base_fs
             pieces.append(_escape(text[cursor:start]))
-        if override != active:
-            pieces.append(f"{{{override}}}")
-            active = override
+        target_fs = round(base_fs * scale) if scale != 1.0 else base_fs
+        if color != cur_color or target_fs != cur_fs:
+            pieces.append(f"{{{color}\\fs{target_fs}}}")
+            cur_color = color
+            cur_fs = target_fs
         pieces.append(_escape(text[start:end]))
         cursor = end
     if cursor < len(text):
-        if active != base_colors:
-            # 回底色：不回插的话 span 之后所有字都染着区间颜色
-            pieces.append(f"{{{base_colors}}}")
+        if cur_color != base_colors or cur_fs != base_fs:
+            pieces.append(f"{{{base_colors}\\fs{base_fs}}}")
         pieces.append(_escape(text[cursor:]))
     return "".join(pieces)
 
@@ -477,6 +576,8 @@ def _event_line(
     alignment, margin_v = _placement(
         _layout_of(preset, layout_key), preset, source_band, canvas
     )
+    base_fs = canvas.font_px(preset) if canvas is not None else _font_size(preset)
+    emphasis_cfg = _emphasis_config(dimensions)
 
     rhythm = str(dimensions.get("rhythm", {}).get("type", "whole_line"))
     duration_s = float(line["end"]) - float(line["start"])
@@ -505,7 +606,15 @@ def _event_line(
         return _event_row(start, end, margin_v, body)
     spans = line.get("span_emotions")
     if spans:
-        body = _span_body(text, list(spans), overrides, colors, emotion_styles)
+        body = _span_body(
+            text,
+            list(spans),
+            overrides,
+            colors,
+            emotion_styles,
+            base_fs=base_fs,
+            emphasis=emphasis_cfg,
+        )
         return _event_row(start, end, margin_v, body)
     return _event_row(start, end, margin_v, f"{{{overrides}}}{_escape(text)}")
 
