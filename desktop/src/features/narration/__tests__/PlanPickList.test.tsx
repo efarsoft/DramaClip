@@ -5,7 +5,7 @@
  * 上一批的勾选如果留着，`export.submit` 就会收到本批根本不存在的 id。
  * 另钉（卷三图4 / 意见08 / 静默清单第2条）：覆盖度行常驻、成本预估一期口径。
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NarrationPlan } from '@dramaclip/protocol';
 import { PlanPickList } from '../PlanPickList';
@@ -36,6 +36,7 @@ const idleQueue = {
   rejected: [],
   error: '',
   run: vi.fn(),
+  runQuick: vi.fn(async () => true),
     rerollOne: vi.fn(() => Promise.resolve()),
 };
 
@@ -55,7 +56,7 @@ const idleBatch = {
 
 function pickList(plans: NarrationPlan[], queue = idleQueue, episodeCount = 2, avgBytes: number | null = null) {
   return render(
-    <PlanPickList batch={{ ...idleBatch, plans }} queue={queue} episodeCount={episodeCount} avgBytes={avgBytes} />,
+    <PlanPickList batch={{ ...idleBatch, plans }} queue={queue} projectId="proj" episodeCount={episodeCount} avgBytes={avgBytes} />,
   );
 }
 
@@ -65,6 +66,40 @@ it('默认每模式预选 2 条推荐，直接出片不用盲选', () => {
   fireEvent.click(screen.getByRole('button', { name: /生成成片/ }));
   expect(run).toHaveBeenCalledWith(['a', 'b']);
   expect(screen.getAllByText('推荐')).toHaveLength(2);
+});
+
+it('一键出样片不读勾选：带 projectId 与全部可出候选调用，成功后触发跳转', async () => {
+  const runQuick = vi.fn(async () => true);
+  const onExportSubmitted = vi.fn();
+  render(
+    <PlanPickList
+      batch={{ ...idleBatch, plans: [plan('a'), plan('b')] }}
+      queue={{ ...idleQueue, runQuick }}
+      projectId="proj-1"
+      episodeCount={2}
+      avgBytes={null}
+      onExportSubmitted={onExportSubmitted}
+    />,
+  );
+  // 取消默认勾选的 a：一键候选来自可出方案而非勾选集合。
+  fireEvent.click(screen.getByText('角度 a'));
+  fireEvent.click(screen.getByRole('button', { name: /一键出样片/ }));
+  expect(runQuick).toHaveBeenCalledWith('proj-1', ['a', 'b']);
+  await waitFor(() => expect(onExportSubmitted).toHaveBeenCalledTimes(1));
+});
+
+it('没有过门禁的方案时，一键按钮禁用', () => {
+  const blocked: NarrationPlan = { ...plan('x'), block_reason: '方案数据损坏' };
+  render(
+    <PlanPickList
+      batch={{ ...idleBatch, plans: [blocked] }}
+      queue={idleQueue}
+      projectId="proj-1"
+      episodeCount={1}
+      avgBytes={null}
+    />,
+  );
+  expect(screen.getByRole('button', { name: /一键出样片/ }).hasAttribute('disabled')).toBe(true);
 });
 
 it('取消一条推荐后，另一条保持勾选', () => {

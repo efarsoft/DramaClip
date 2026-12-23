@@ -432,6 +432,7 @@ function ReviewPanel({
       <PlanPickList
         batch={batch}
         queue={queue}
+        projectId={projectId}
         episodeCount={episodeCount}
         avgBytes={avgBytes}
         episodeCovers={episodeCovers}

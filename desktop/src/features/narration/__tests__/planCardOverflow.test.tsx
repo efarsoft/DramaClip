@@ -48,7 +48,7 @@ function longPlan(): NarrationPlan {
   };
 }
 
-const idleQueue = { submitting: false, rejected: [], error: '', run: vi.fn(), rerollOne: vi.fn(() => Promise.resolve()) };
+const idleQueue = { submitting: false, rejected: [], error: '', run: vi.fn(), runQuick: vi.fn(async () => true), rerollOne: vi.fn(() => Promise.resolve()) };
 const idleBatch = {
   planning: false,
   percent: 0,

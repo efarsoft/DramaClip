@@ -335,6 +335,22 @@ export function recommendedIds(plans: NarrationPlan[]): string[] {
   return [...best.values()].flatMap((list) => list.map((plan) => plan.id));
 }
 
+/**
+ * 一键出样片的候选顺序：只放前端已能判定可勾选（ready 且无硬 block_reason）的
+ * 方案，推荐项（每模式前两条）排在前面，其余按服务端批次顺序补后。
+ *
+ * 这里只做预选与排序，不是第二套准入：音色、逐段缺文案等依赖运行时上下文的
+ * 拒绝仍由 export.quick_cut / 导出守卫最终裁决。
+ */
+export function quickCutCandidateIds(plans: readonly NarrationPlan[]): string[] {
+  const pickable = plans.filter((plan) => planCardView(plan).pickable);
+  const recommended = new Set(recommendedIds([...pickable]));
+  return [
+    ...pickable.filter((plan) => recommended.has(plan.id)),
+    ...pickable.filter((plan) => !recommended.has(plan.id)),
+  ].map((plan) => plan.id);
+}
+
 /** 一组（同一解说模式）方案及其批量选择口径。 */
 export interface PlanModeGroup {
   readonly mode: string;

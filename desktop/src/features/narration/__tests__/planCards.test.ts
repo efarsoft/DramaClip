@@ -6,7 +6,13 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { NarrationPlan } from '@dramaclip/protocol';
-import { groupPlansByMode, planCardView, selectionStateOf, HOOK_MAX } from '../planCards';
+import {
+  groupPlansByMode,
+  planCardView,
+  quickCutCandidateIds,
+  selectionStateOf,
+  HOOK_MAX,
+} from '../planCards';
 
 function plan(over: Partial<NarrationPlan>): NarrationPlan {
   return {
@@ -37,6 +43,24 @@ function at<T>(items: readonly T[], index: number): T {
   if (item === undefined) throw new Error(`测试数组缺少下标 ${String(index)} 的元素`);
   return item;
 }
+
+describe('quickCutCandidateIds', () => {
+  it('排除未就绪与带硬阻断的方案，推荐项按原序排在其余可选项前', () => {
+    const ids = quickCutCandidateIds([
+      plan({ id: 'a', status: 'ready' }),
+      plan({ id: 'b', status: 'ready' }),
+      plan({ id: 'c', status: 'ready' }),
+      plan({ id: 'blocked', status: 'ready', block_reason: '方案数据损坏' }),
+      plan({ id: 'draft', status: 'draft' }),
+    ]);
+    // 同一模式默认推荐前两条 a、b；c 仍可出但非推荐，补在后面；坏方案不进候选。
+    expect(ids).toEqual(['a', 'b', 'c']);
+  });
+
+  it('没有可出方案时返回空数组', () => {
+    expect(quickCutCandidateIds([plan({ id: 'x', status: 'draft' })])).toEqual([]);
+  });
+});
 
 describe('钩子首句', () => {
   it('取第一条解说文案，到句末标点为止', () => {

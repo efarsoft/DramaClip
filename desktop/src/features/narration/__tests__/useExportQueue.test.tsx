@@ -10,10 +10,12 @@ import { useJobsStore } from '../../../stores/jobs';
 import { useExportQueue } from '../useExportQueue';
 
 const submit = vi.hoisted(() => vi.fn());
+const quickCut = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../services/client', () => ({
   exportApi: {
     submit: (planIds: string[]): unknown => submit(planIds),
+    quickCut: (projectId: string, planIds: string[]): unknown => quickCut(projectId, planIds),
   },
 }));
 
@@ -42,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   submit.mockReset();
+  quickCut.mockReset();
 });
 
 it('提交成功即展开任务抽屉；快照里全部终态才刷新出片记录', async () => {
@@ -143,4 +146,83 @@ it('submit 抛错：错误原文记账，不开抽屉', async () => {
   });
   expect(result.current.error).toBe('管道断开');
   expect(useJobsStore.getState().drawerOpen).toBe(false);
+});
+
+it('一键选优成功：带 projectId 与候选顺序调用，展开抽屉并守望新作业', async () => {
+  quickCut.mockResolvedValue({
+    selected: 'plan-2',
+    exports: [{ plan_id: 'plan-2', export_id: 'x-2', job_id: 'j-2', deduped: false }],
+    skipped: ['plan-3'],
+    rejected: [],
+    deduped: false,
+  });
+  const onDone = vi.fn();
+  const { result } = renderHook(() => useExportQueue(onDone));
+
+  let ok = false;
+  await act(async () => {
+    ok = await result.current.runQuick('proj-1', ['plan-2', 'plan-3']);
+  });
+  expect(ok).toBe(true);
+  expect(quickCut).toHaveBeenCalledWith('proj-1', ['plan-2', 'plan-3']);
+  expect(useJobsStore.getState().drawerOpen).toBe(true);
+
+  feed([job('j-2', 'completed')]);
+  await waitFor(() => {
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('一键命中在途导出（无新 job_id）：仍开抽屉、返回成功，但不启动终态守望', async () => {
+  quickCut.mockResolvedValue({
+    selected: 'plan-1',
+    exports: [{ plan_id: 'plan-1', export_id: 'x-1', job_id: null, deduped: true }],
+    skipped: [],
+    rejected: [],
+    deduped: true,
+  });
+  const onDone = vi.fn();
+  const { result } = renderHook(() => useExportQueue(onDone));
+
+  let ok = false;
+  await act(async () => {
+    ok = await result.current.runQuick('proj-1', ['plan-1']);
+  });
+  expect(ok).toBe(true);
+  expect(useJobsStore.getState().drawerOpen).toBe(true);
+  feed([job('j-other', 'running')]);
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+it('一键全部被拒：返回 false、不开抽屉，拒绝原因（含稳定码）留在界面', async () => {
+  quickCut.mockResolvedValue({
+    selected: null,
+    exports: [],
+    skipped: [],
+    rejected: [
+      { plan_id: 'plan-9', reason: '该方案没有可渲染的解说文案', reason_code: 'missing_copy' },
+    ],
+  });
+  const onDone = vi.fn();
+  const { result } = renderHook(() => useExportQueue(onDone));
+
+  let ok = true;
+  await act(async () => {
+    ok = await result.current.runQuick('proj-1', ['plan-9']);
+  });
+  expect(ok).toBe(false);
+  expect(result.current.rejected).toEqual([
+    { plan_id: 'plan-9', reason: '该方案没有可渲染的解说文案', reason_code: 'missing_copy' },
+  ]);
+  expect(useJobsStore.getState().drawerOpen).toBe(false);
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+it('一键缺少 projectId 或空候选：不发请求', async () => {
+  const { result } = renderHook(() => useExportQueue(vi.fn()));
+  await act(async () => {
+    expect(await result.current.runQuick('', ['plan-1'])).toBe(false);
+    expect(await result.current.runQuick('proj-1', [])).toBe(false);
+  });
+  expect(quickCut).not.toHaveBeenCalled();
 });

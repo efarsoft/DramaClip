@@ -10,6 +10,7 @@ import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
 import {
   recommendedIds,
+  quickCutCandidateIds,
   copyVerdict,
   planCardView,
   groupPlansByMode,
@@ -40,6 +41,7 @@ type EpisodeCoverMap = Record<string, { cover: string | null; number: number }>;
 export function PlanPickList({
   batch,
   queue,
+  projectId = '',
   episodeCount,
   avgBytes,
   episodeCovers = {},
@@ -49,6 +51,8 @@ export function PlanPickList({
 }: {
   batch: PlanBatch;
   queue: ExportQueue;
+  /** 当前项目 id；一键选优 RPC 必须带项目归属，由路由层传入。缺省时一键动作不提交。 */
+  projectId?: string;
   /** 全剧集数（覆盖度行的分母）；拿不到传 0，覆盖度行缺席而不是显示 0/0。 */
   episodeCount: number;
   /** 本剧已完成成片的实测均值字节（磁盘预估系数）；null = 无实测口径。 */
@@ -70,6 +74,13 @@ export function PlanPickList({
 
   const submitPicked = async (): Promise<void> => {
     const submitted = await queue.run(picked);
+    if (submitted) onExportSubmitted?.();
+  };
+
+  // 一键出样片不依赖勾选：候选只做前端预筛与推荐排序，最终准入由服务端裁决。
+  const quickIds = quickCutCandidateIds(plans);
+  const submitQuick = async (): Promise<void> => {
+    const submitted = await queue.runQuick(projectId, quickIds);
     if (submitted) onExportSubmitted?.();
   };
 
@@ -148,6 +159,8 @@ export function PlanPickList({
           error={queue.error}
           onLocatePlan={onLocatePlan}
           onProduce={() => { void submitPicked(); }}
+          quickCount={quickIds.length}
+          onQuickCut={() => { void submitQuick(); }}
         />
       </div>
     </PageSection>
@@ -494,6 +507,8 @@ function ProduceSideColumn({
   error,
   onLocatePlan,
   onProduce,
+  quickCount,
+  onQuickCut,
 }: {
   pickedCount: number;
   total: number;
@@ -508,6 +523,9 @@ function ProduceSideColumn({
   error: string;
   onLocatePlan?: (planId: string) => void;
   onProduce: () => void;
+  /** 一键选优可用候选数（过前端门禁的方案）；0 时按钮禁用。 */
+  quickCount: number;
+  onQuickCut: () => void;
 }): React.ReactElement {
   return (
     <aside className="dc-rv-col">
@@ -530,6 +548,8 @@ function ProduceSideColumn({
           error={error}
           onLocatePlan={onLocatePlan}
           onProduce={onProduce}
+          quickCount={quickCount}
+          onQuickCut={onQuickCut}
         />
       </div>
     </aside>
@@ -578,6 +598,8 @@ function ProduceBar({
   error,
   onLocatePlan,
   onProduce,
+  quickCount,
+  onQuickCut,
 }: {
   count: number;
   total: number;
@@ -592,6 +614,8 @@ function ProduceBar({
   error: string;
   onLocatePlan?: (planId: string) => void;
   onProduce: () => void;
+  quickCount: number;
+  onQuickCut: () => void;
 }) {
   const clean = count - dirtyCount;
   return (
@@ -624,7 +648,14 @@ function ProduceBar({
         <CostChip label="磁盘" value={diskGb ?? '—'} dim={diskGb === null} tooltip={diskSource} />
         <CostChip label="耗时" value="—" dim tooltip={NO_METRIC_TIP} />
         <CostChip label="LLM 成稿" value="—" dim tooltip={NO_METRIC_TIP} />
-        <Button type="primary" style={{ marginLeft: 'auto' }} disabled={count === 0} loading={submitting} onClick={onProduce}>
+        <Tooltip title="不用逐条勾选：自动挑一条当前可出片的方案直接排队；同一方案已有导出在跑时不会重复提交。">
+          <span style={{ marginLeft: 'auto' }}>
+            <Button disabled={quickCount === 0} loading={submitting} onClick={onQuickCut}>
+              一键出样片
+            </Button>
+          </span>
+        </Tooltip>
+        <Button type="primary" disabled={count === 0} loading={submitting} onClick={onProduce}>
           生成成片
         </Button>
       </div>

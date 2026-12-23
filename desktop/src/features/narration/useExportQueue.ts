@@ -1,6 +1,6 @@
 /** 阶段④「渲染」提交侧：export.submit 排队所选方案后**展开任务抽屉**看真进度（卷三图4：
  * 不原地假装进度）；守望任务快照，这批全部终态才刷新出片记录，失败原文上屏不截断。 */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ExportRejection } from '@dramaclip/protocol';
 import { exportApi } from '../../services/client';
 import { isActiveJob, useJobsStore } from '../../stores/jobs';
@@ -12,6 +12,9 @@ export interface ExportQueue {
   error: string;
   /** 至少一个导出任务成功入队时返回 true；全被拒、请求失败或空选返回 false。 */
   run: (planIds: string[]) => Promise<boolean>;
+  /** 一键选优：服务端在候选里挑第一条可出片方案，命中在途导出时幂等复用。
+   *  有导出（含复用在途）即返回 true；全部被拒、失败或无候选返回 false。 */
+  runQuick: (projectId: string, planIds: string[]) => Promise<boolean>;
 }
 
 export function useExportQueue(onDone: () => Promise<void>): ExportQueue {
@@ -19,12 +22,16 @@ export function useExportQueue(onDone: () => Promise<void>): ExportQueue {
   const [rejected, setRejected] = useState<ExportRejection[]>([]);
   const [error, setError] = useState('');
   const [tracked, setTracked] = useState<string[]>([]);
+  // 同步消费提交资格：state 闭包要等重渲染才更新，同一次手势的连续点击可能都读到 false。
+  // 外部系统仍有在途导出幂等兜底，这里只避免无意义的并发请求。
+  const inflightRef = useRef(false);
   const setDrawerOpen = useJobsStore((state) => state.setDrawerOpen);
   const jobs = useJobsStore((state) => state.jobs);
 
   const run = useCallback(
     async (planIds: string[]): Promise<boolean> => {
-      if (planIds.length === 0 || submitting) return false;
+      if (planIds.length === 0 || inflightRef.current) return false;
+      inflightRef.current = true;
       setSubmitting(true);
       setRejected([]);
       setError('');
@@ -40,10 +47,40 @@ export function useExportQueue(onDone: () => Promise<void>): ExportQueue {
         setError(cause instanceof Error ? cause.message : String(cause));
         return false;
       } finally {
+        inflightRef.current = false;
         setSubmitting(false);
       }
     },
-    [submitting, setDrawerOpen],
+    [setDrawerOpen],
+  );
+
+  const runQuick = useCallback(
+    async (projectId: string, planIds: string[]): Promise<boolean> => {
+      if (!projectId || planIds.length === 0 || inflightRef.current) return false;
+      inflightRef.current = true;
+      setSubmitting(true);
+      setRejected([]);
+      setError('');
+      try {
+        const result = await exportApi.quickCut(projectId, planIds);
+        setRejected([...result.rejected]);
+        if (result.exports.length === 0) return false; // 无一条可入队：拒绝原因留在界面
+        // 复用在途导出时没有新 job_id：抽屉照开（看那条在途作业），但不启动终态守望。
+        const jobIds = result.exports
+          .map((item) => item.job_id)
+          .filter((jobId): jobId is string => Boolean(jobId));
+        if (jobIds.length > 0) setTracked(jobIds);
+        setDrawerOpen(true);
+        return true;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        return false;
+      } finally {
+        inflightRef.current = false;
+        setSubmitting(false);
+      }
+    },
+    [setDrawerOpen],
   );
 
   // 守望：这批作业都进了快照且都不再活跃 → 刷记录；失败把原文说出来（不当成功报）。
@@ -61,5 +98,5 @@ export function useExportQueue(onDone: () => Promise<void>): ExportQueue {
     void onDone();
   }, [jobs, tracked, onDone]);
 
-  return { submitting, rejected, error, run };
+  return { submitting, rejected, error, run, runQuick };
 }
