@@ -470,6 +470,61 @@ class QuickCutResult(_WireModel):
     deduped: bool = False
 
 
+class AutoBatchSummary(_WireModel):
+    """自动批量导出计数；accepted 由 submitted + deduped 派生，网关层也会补。"""
+
+    candidates: int = 0
+    submitted: int = 0
+    deduped: int = 0
+    skipped: int = 0
+    rejected: int = 0
+    failed_transient: int = 0
+    failed_fatal: int = 0
+
+
+class AutoBatchExportEntry(_WireModel):
+    """自动批次受理的一条；status=deduped 表示复用在途导出而非新建。"""
+
+    plan_id: str
+    export_id: str = ""
+    job_id: str | None = None
+    deduped: bool | None = None
+    status: str | None = None
+    warnings: list[str] = []
+
+
+class AutoBatchItem(_WireModel):
+    """跳过 / 拒绝条目。跳过是成本策略（duplicate_overlap、batch_limit、
+    chain_stopped），拒绝是内容守卫；advisories 仅标记，overlap 字段用于展示撞片率。"""
+
+    plan_id: str
+    reason: str | None = None
+    reason_code: str | None = None
+    advisories: list[str] = []
+    overlap_max: float | None = None
+    matched: str | None = None
+
+
+class AutoBatchFailure(_WireModel):
+    """提交期异常；fatal=true 时编排已第一条即停并给出顶层 stop_reason。"""
+
+    plan_id: str
+    error: str = ""
+    fatal: bool = False
+    reason_code: str | None = None
+
+
+class AutoBatchResult(_WireModel):
+    """自动批量导出分组汇总，供无人值守链与桌面批次结果面板共用。"""
+
+    exports: list[AutoBatchExportEntry]
+    skipped: list[AutoBatchItem]
+    rejected: list[AutoBatchItem]
+    failures: list[AutoBatchFailure]
+    summary: AutoBatchSummary
+    stop_reason: str | None = None
+
+
 class ExportRetryResult(_WireModel):
     """重试导出：任务号 + 成片行号，两者都必须在。"""
 
@@ -603,6 +658,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "models.runtime_import_local": RuntimeImportResult,
     "export.submit": ExportSubmitResult,
     "export.quick_cut": QuickCutResult,
+    "export.auto_batch": AutoBatchResult,
     "export.retry": ExportRetryResult,
     "export.list": ExportListResult,
     "export.get": ExportJob,

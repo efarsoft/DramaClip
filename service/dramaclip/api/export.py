@@ -34,7 +34,7 @@ from dramaclip.api.export_publish import (
     import_settlement_csv,
     set_publish_data,
 )
-from dramaclip.api import export_quick_cut
+from dramaclip.api import export_auto_batch, export_quick_cut
 from dramaclip.api.export_render import (
     _AIGC_MISSING_PRODUCER_MSG,
     _ERR_AIGC_CONFIG,
@@ -98,6 +98,9 @@ def register(router: Router, context: AppContext) -> None:
     router.register("export.submit", lambda params: submit(context, params))
     router.register(
         "export.quick_cut", lambda params: export_quick_cut.quick_cut(context, params)
+    )
+    router.register(
+        "export.auto_batch", lambda params: export_auto_batch.auto_batch(context, params)
     )
     router.register("export.retry", lambda params: retry(context, params))
     router.register("export.list", lambda params: list_exports(context, params))

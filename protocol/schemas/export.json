@@ -823,6 +823,239 @@
       }
     },
     {
+      "name": "export.auto_batch",
+      "summary": "自动批量导出：按规划批次或显式候选执行条数硬顶、在途幂等、近重复成本软闸与致命即停，返回分组汇总",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "当前项目；显式 plan_ids 不属于该项目时按不存在拒绝"
+          },
+          "batch_id": {
+            "type": "string",
+            "description": "规划批次 id（通常等于规划 job_id）；与 plan_ids 二选一，批次路径会装配跨批近重复基准"
+          },
+          "plan_ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "已按期望顺序排好的显式候选；与 batch_id 二选一"
+          },
+          "max_exports": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "本批最多新提交的导出条数；在途复用不占名额，缺省为 3"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "exports",
+          "skipped",
+          "rejected",
+          "failures",
+          "summary"
+        ],
+        "properties": {
+          "exports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "plan_id"
+              ],
+              "properties": {
+                "plan_id": {
+                  "type": "string"
+                },
+                "export_id": {
+                  "type": "string"
+                },
+                "job_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "deduped": {
+                  "type": "boolean",
+                  "description": "true=复用已在途导出，未新建任务"
+                },
+                "status": {
+                  "type": "string",
+                  "description": "submitted=新提交，deduped=在途复用"
+                },
+                "warnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "description": "成本/授权软闸跳过（duplicate_overlap、batch_limit、chain_stopped），不是内容失败，手动仍可导出",
+            "items": {
+              "type": "object",
+              "required": [
+                "plan_id"
+              ],
+              "properties": {
+                "plan_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "reason_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "advisories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "overlap_max": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "matched": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "rejected": {
+            "type": "array",
+            "description": "内容守卫/音色/未就绪等不可导出条目",
+            "items": {
+              "type": "object",
+              "required": [
+                "plan_id"
+              ],
+              "properties": {
+                "plan_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "reason_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "advisories": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "failures": {
+            "type": "array",
+            "description": "提交期异常；fatal=true 时致命错误第一条即停",
+            "items": {
+              "type": "object",
+              "required": [
+                "plan_id"
+              ],
+              "properties": {
+                "plan_id": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "fatal": {
+                  "type": "boolean"
+                },
+                "reason_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "summary": {
+            "type": "object",
+            "required": [
+              "candidates",
+              "submitted",
+              "deduped",
+              "skipped",
+              "rejected",
+              "failed_transient",
+              "failed_fatal"
+            ],
+            "properties": {
+              "candidates": {
+                "type": "integer"
+              },
+              "submitted": {
+                "type": "integer",
+                "description": "本次新提交数（不含在途复用）"
+              },
+              "deduped": {
+                "type": "integer",
+                "description": "命中在途导出复用数"
+              },
+              "skipped": {
+                "type": "integer"
+              },
+              "rejected": {
+                "type": "integer"
+              },
+              "failed_transient": {
+                "type": "integer"
+              },
+              "failed_fatal": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": true
+          },
+          "stop_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "非空表示自动链提前停止（当前为 fatal_error）"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
       "name": "export.retry",
       "summary": "重试失败导出：复用原 export_id 覆盖写，不新建记录",
       "params": {

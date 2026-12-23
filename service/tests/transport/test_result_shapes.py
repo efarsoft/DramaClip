@@ -198,6 +198,8 @@ _INPUT_OBJECT_FROZEN: frozenset[str] = frozenset({
     "export.publish_report",
     # 一键选片入参在 api.export_quick_cut 手写校验（必填 project_id/plan_ids）。
     "export.quick_cut",
+    # 自动批量入参在 api.export_auto_batch 手写校验（batch_id/plan_ids 二选一、上限范围）。
+    "export.auto_batch",
     "export.retry",
     "export.selfcheck",
     "export.set_publish_data",

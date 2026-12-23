@@ -870,6 +870,55 @@ export interface QuickCutResult {
   readonly deduped?: boolean;
 }
 
+/** export.auto_batch 计数；accepted = submitted + deduped。 */
+export interface AutoBatchSummary {
+  readonly candidates: number;
+  readonly submitted: number;
+  readonly deduped: number;
+  readonly skipped: number;
+  readonly rejected: number;
+  readonly failed_transient: number;
+  readonly failed_fatal: number;
+}
+
+/** export.auto_batch 受理的一条；status=deduped 表示复用在途导出。 */
+export interface AutoBatchExportEntry {
+  readonly plan_id: string;
+  readonly export_id: string;
+  readonly job_id?: string | null;
+  readonly deduped?: boolean;
+  readonly status?: 'submitted' | 'deduped' | string;
+  readonly warnings?: readonly string[];
+}
+
+/** 自动批次的跳过（成本软闸）或拒绝（内容守卫）条目。 */
+export interface AutoBatchItem {
+  readonly plan_id: string;
+  readonly reason?: string | null;
+  readonly reason_code?: string | null;
+  readonly advisories?: readonly string[];
+  readonly overlap_max?: number | null;
+  readonly matched?: string | null;
+}
+
+/** 自动批次提交期异常；fatal=true 时已第一条即停。 */
+export interface AutoBatchFailure {
+  readonly plan_id: string;
+  readonly error: string;
+  readonly fatal: boolean;
+  readonly reason_code?: string | null;
+}
+
+/** export.auto_batch 分组汇总，供自动出片批次结果面板与转人工分组使用。 */
+export interface AutoBatchResult {
+  readonly exports: readonly AutoBatchExportEntry[];
+  readonly skipped: readonly AutoBatchItem[];
+  readonly rejected: readonly AutoBatchItem[];
+  readonly failures: readonly AutoBatchFailure[];
+  readonly summary: AutoBatchSummary;
+  readonly stop_reason?: 'fatal_error' | string | null;
+}
+
 /** 自检单项（09-10 §4.5）：pass 三态——true 实测过线 / false 实测不过 / null 量不到。
  * 量不到的项徽章显示灰「—」，绝不发未验证绿勾（宁灰勿假绿）；其余字段是实测原文，
  * 供「看度量原文」展示，判据与 scripts/verify_modes.py 同源。
@@ -1711,6 +1760,7 @@ export const METHOD_NAMES = [
   'narration.list_styles',
   'export.submit',
   'export.quick_cut',
+  'export.auto_batch',
   'export.retry',
   'export.list',
   'export.list_works',
