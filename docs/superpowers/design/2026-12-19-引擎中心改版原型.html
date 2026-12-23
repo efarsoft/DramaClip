@@ -1,0 +1,1247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DramaClip · 引擎中心改版原型</title>
+<style>
+:root{
+  --page:#0d1018; --bg:#141925; --panel:#171e2c; --panel-2:#1d2637; --panel-3:#263149; --side:#0a0d15;
+  --line:rgba(226,232,255,.08); --line-strong:rgba(226,232,255,.15);
+  --ink:#f2f5ff; --ink-2:#b9c2d8; --ink-3:#7f8aa5;
+  --accent:#8b83ff; --accent-2:#55d6c2; --accent-soft:rgba(139,131,255,.15); --accent-line:rgba(139,131,255,.32);
+  --ok:#48d497; --ok-soft:rgba(72,212,151,.12);
+  --warn:#e8b14a; --warn-soft:rgba(232,177,74,.12); --warn-line:rgba(232,177,74,.3);
+  --danger:#ff7b88; --danger-soft:rgba(255,123,136,.12); --danger-line:rgba(255,123,136,.3);
+  --info:#7ba8ff; --info-soft:rgba(123,168,255,.12); --info-line:rgba(123,168,255,.26);
+  --r-lg:14px; --r-md:10px; --r-sm:8px;
+  --shadow:0 18px 50px -24px rgba(0,0,0,.72), inset 0 1px 0 rgba(255,255,255,.04);
+  --font:"Microsoft YaHei UI","PingFang SC","Segoe UI",sans-serif;
+  --mono:"Cascadia Code","SFMono-Regular",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--page);color:var(--ink);font-family:var(--font);font-size:13px;overflow:hidden}
+button,input,select,textarea{font-family:inherit;color:inherit}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:rgba(226,232,255,.12);border-radius:8px;border:3px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-track{background:transparent}
+.ic{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.sm{width:13px;height:13px}.ic.lg{width:20px;height:20px}
+
+/* ---------- app shell ---------- */
+.app{display:grid;grid-template-columns:212px minmax(0,1fr);height:100vh}
+.rail{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:13px 11px 9px;min-height:0}
+.brand{display:flex;align-items:center;gap:9px;padding:2px 7px 12px}
+.logo{width:27px;height:27px;border-radius:8px;background:linear-gradient(145deg,#6f67f5,#9a8bff);display:grid;place-items:center;font-weight:800;font-size:14px;color:#fff;box-shadow:0 6px 16px -6px rgba(139,131,255,.8)}
+.brand b{font-size:13.5px;letter-spacing:.3px;line-height:1.1}.brand span{display:block;font-size:8.5px;letter-spacing:2.2px;color:var(--ink-3);margin-top:2px}
+.rail-collapse{margin-left:auto;color:var(--ink-3);background:none;border:0;cursor:pointer;padding:4px}
+.new-btn{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;padding:9px;border-radius:10px;border:0;cursor:pointer;
+  background:linear-gradient(180deg,#9a92ff,#7c73f0);color:#fff;font-weight:600;font-size:13px;box-shadow:0 10px 22px -12px rgba(124,115,240,.9);margin-bottom:13px}
+.nav-group{font-size:10.5px;color:var(--ink-3);padding:9px 9px 5px;letter-spacing:1px}
+.gnav{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;margin:1px 0;border:0;border-radius:9px;background:transparent;color:var(--ink-2);font-size:13px;cursor:pointer;text-align:left;position:relative}
+.gnav .ic{color:var(--ink-3)}
+.gnav:hover{background:rgba(255,255,255,.035);color:var(--ink)}
+.gnav.on{background:var(--accent-soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--accent-line)}
+.gnav.on .ic{color:var(--accent)}
+.rail-foot{margin-top:auto;border-top:1px solid var(--line);padding-top:8px}
+
+.col{display:grid;grid-template-rows:52px minmax(0,1fr) 27px;min-width:0}
+.topbar{display:flex;align-items:center;gap:15px;padding:0 17px;border-bottom:1px solid var(--line);background:rgba(13,16,24,.92)}
+.crumb{font-size:12px;color:var(--ink-3);white-space:nowrap}.crumb b{color:var(--ink-2);font-weight:600}
+.gsearch{margin:0 auto;width:min(430px,46%);display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:7px 11px;color:var(--ink-3);font-size:12px}
+.gsearch input{background:none;border:0;outline:none;flex:1;font-size:12px}.kbd{border:1px solid var(--line-strong);border-radius:6px;padding:0 6px;font-size:10.5px;color:var(--ink-3)}
+.win{display:flex;gap:6px;color:var(--ink-3)}.win i{width:11px;height:11px;border-radius:50%;background:var(--panel-3);display:block}
+.scroll{overflow:auto;min-height:0}
+.page{padding:18px 22px 26px;max-width:1560px;margin:0 auto}
+.page-head{display:flex;align-items:flex-end;gap:16px;margin-bottom:16px}
+.page-head h1{margin:0;font-size:20px;font-weight:700;letter-spacing:.3px}
+.page-head p{margin:5px 0 0;color:var(--ink-3);font-size:12.5px}
+.page-head .ph-actions{margin-left:auto;display:flex;gap:9px}
+
+.eng{display:grid;grid-template-columns:196px minmax(0,1fr);gap:16px;align-items:start}
+.subnav{background:linear-gradient(180deg,rgba(255,255,255,.02),transparent),var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:9px;position:sticky;top:0}
+.sn-label{font-size:10.5px;letter-spacing:1.2px;color:var(--ink-3);padding:9px 10px 5px}
+.sn{display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;margin:1px 0;border:0;border-left:3px solid transparent;border-radius:8px;background:transparent;color:var(--ink-2);font-size:12.5px;cursor:pointer;text-align:left}
+.sn .ic{color:var(--ink-3);width:15px;height:15px}
+.sn:hover{background:rgba(255,255,255,.03);color:var(--ink)}
+.sn.on{background:var(--accent-soft);color:var(--ink);border-left-color:var(--accent);font-weight:600}
+.sn.on .ic{color:var(--accent)}
+.sn .sd{margin-left:auto;width:7px;height:7px;border-radius:50%;background:var(--ink-3)}
+.sn .sd.ok{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.sn .sd.warn{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}
+.sn .sd.bad{background:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
+.sn-note{padding:10px 10px 4px;font-size:11px;line-height:1.6;color:var(--ink-3)}
+
+.statusbar{display:flex;align-items:center;gap:17px;padding:0 15px;border-top:1px solid var(--line);background:var(--side);color:var(--ink-3);font-size:10.5px}
+.statusbar .sg{display:flex;align-items:center;gap:6px}.dotg{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.statusbar .right{margin-left:auto;display:flex;gap:15px}
+
+.view{display:none;flex-direction:column;gap:14px;min-width:0}.view.on{display:flex}
+
+/* ---------- cards ---------- */
+.card{background:linear-gradient(180deg,rgba(255,255,255,.022),rgba(255,255,255,0)),var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow)}
+.card-h{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line)}
+.card-h h3{margin:0;font-size:13.5px;font-weight:700;display:flex;align-items:center;gap:9px}
+.card-h h3:before{content:"";width:3px;height:14px;border-radius:2px;background:var(--accent)}
+.card-h .extra{margin-left:auto;display:flex;align-items:center;gap:9px}
+.card-b{padding:15px 16px}
+.muted{color:var(--ink-3)}.small{font-size:11.5px;line-height:1.65}
+.mono{font-family:var(--mono);font-size:11px}
+a.link,button.link{color:var(--accent);background:none;border:0;padding:0;cursor:pointer;font-size:12px;text-decoration:none}
+a.link:hover,button.link:hover{text-decoration:underline}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line-strong);background:var(--panel-2);color:var(--ink-2);
+  border-radius:var(--r-sm);padding:7px 12px;font-size:12px;cursor:pointer;white-space:nowrap;line-height:1}
+.btn:hover{border-color:rgba(226,232,255,.26);color:var(--ink)}
+.btn.primary{background:linear-gradient(180deg,#9a92ff,#7c73f0);border-color:transparent;color:#fff;font-weight:600}
+.btn.primary:hover{filter:brightness(1.07);color:#fff}
+.btn.danger{color:var(--danger);border-color:var(--danger-line);background:var(--danger-soft)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.ghost:hover{background:rgba(255,255,255,.05)}
+.btn.sm{padding:5px 9px;font-size:11.5px;border-radius:7px}
+.btn.icon{padding:6px;width:28px;height:28px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn .spin{width:12px;height:12px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+.seg{display:inline-flex;padding:3px;background:var(--bg);border:1px solid var(--line);border-radius:9px;gap:2px}
+.seg button{border:0;background:transparent;color:var(--ink-3);padding:5px 13px;border-radius:7px;font-size:12px;cursor:pointer}
+.seg button.on{background:var(--panel-3);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.input,.select{background:var(--panel-2);border:1px solid var(--line-strong);color:var(--ink);border-radius:var(--r-sm);padding:7px 10px;font-size:12px;outline:none}
+.input:focus,.select:focus{border-color:var(--accent-line)}
+.select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--ink-3) 50%),linear-gradient(135deg,var(--ink-3) 50%,transparent 50%);background-position:calc(100% - 13px) 52%,calc(100% - 9px) 52%;background-size:4px 4px,4px 4px;background-repeat:no-repeat;padding-right:26px}
+.search{display:flex;align-items:center;gap:7px;background:var(--panel-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:6px 10px;color:var(--ink-3);width:190px}
+.search input{background:none;border:0;outline:none;flex:1;font-size:12px;min-width:0}
+
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;border-radius:6px;padding:3px 8px;border:1px solid var(--line);color:var(--ink-3);background:rgba(255,255,255,.03);white-space:nowrap}
+.badge .sd{width:6px;height:6px;border-radius:50%;background:currentColor}
+.badge.ok{color:var(--ok);border-color:rgba(72,212,151,.28);background:var(--ok-soft)}
+.badge.warn{color:var(--warn);border-color:var(--warn-line);background:var(--warn-soft)}
+.badge.bad{color:var(--danger);border-color:var(--danger-line);background:var(--danger-soft)}
+.badge.info{color:var(--info);border-color:var(--info-line);background:var(--info-soft)}
+.badge.accent{color:#d4d1ff;border-color:var(--accent-line);background:var(--accent-soft)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}.dot.ok{background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.dot.warn{background:var(--warn);box-shadow:0 0 0 3px var(--warn-soft)}.dot.bad{background:var(--danger);box-shadow:0 0 0 3px var(--danger-soft)}
+.dot.idle{background:var(--ink-3);box-shadow:0 0 0 3px rgba(127,138,165,.14)}
+
+.progress{height:5px;border-radius:6px;background:rgba(255,255,255,.08);overflow:hidden;min-width:90px}
+.progress i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));border-radius:inherit;transition:width .4s}
+.rating{display:flex;flex-direction:column;gap:3px;font-size:10.5px;color:var(--ink-3)}
+.dots{display:inline-flex;gap:2px}.dots i{width:5px;height:5px;border-radius:50%;background:rgba(255,255,255,.14)}.dots i.on{background:var(--accent-2)}
+
+.note-bar{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);background:rgba(255,255,255,.02);border-radius:var(--r-md);padding:10px 13px;font-size:12px;color:var(--ink-2);line-height:1.6}
+.note-bar.warn{border-color:var(--warn-line);background:var(--warn-soft);color:#f0d59a}
+.note-bar.info{border-color:var(--info-line);background:var(--info-soft);color:#c6d6ff}
+.note-bar .ic{margin-top:2px}
+.note-bar .acts{margin-left:auto;display:flex;gap:8px;flex:none}
+
+/* pipeline */
+.pipe{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;align-items:stretch}
+.step{border:1px solid var(--line);border-radius:var(--r-md);padding:10px 12px;background:var(--bg);cursor:pointer;min-width:0}
+.step:hover{border-color:var(--line-strong)}
+.step.bad{border-color:var(--danger-line);background:linear-gradient(180deg,rgba(255,123,136,.07),transparent)}
+.step.warn{border-color:var(--warn-line);background:linear-gradient(180deg,rgba(232,177,74,.06),transparent)}
+.step .st{display:flex;align-items:center;gap:7px;font-weight:700;font-size:12.5px}
+.step .sd2{margin-left:auto}.step .sd{font-size:11px;color:var(--ink-3);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step.bad .sd{color:var(--danger)}.step.warn .sd{color:var(--warn)}
+.pipe-arrow{align-self:center;color:var(--ink-3)}
+
+.attn{display:flex;align-items:center;gap:11px;padding:11px 2px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.attn:last-child{border-bottom:0}
+.attn .txt{flex:1 1 300px;min-width:0;font-size:12px;color:var(--ink-2);line-height:1.55}
+.attn .txt b{color:var(--ink);font-weight:600}
+.attn .cons{color:var(--ink-3)}
+.attn .acts{display:flex;gap:7px;align-items:center;flex:none}
+
+.dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(172px,1fr));gap:12px}
+.dcard{text-align:left;border:1px solid var(--line);border-radius:var(--r-lg);padding:14px;background:linear-gradient(180deg,rgba(255,255,255,.022),transparent),var(--panel);cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:9px;min-height:132px}
+.dcard:hover{border-color:var(--line-strong);transform:translateY(-1px);transition:.15s}
+.dcard .dic{width:36px;height:36px;border-radius:10px}
+.dcard h4{margin:0;font-size:13px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.dcard .meta{font-size:11.5px;line-height:1.5;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.dcard>span:last-child{display:flex;flex-direction:column;flex:1;min-width:0;width:100%}
+.dcard .go{margin-top:9px;font-size:11.5px;color:var(--accent);display:flex;align-items:center;gap:4px}
+
+.kpis{display:flex;gap:34px;flex-wrap:wrap}
+.kpi .v{font-size:19px;font-weight:700}.kpi .l{font-size:11px;color:var(--ink-3);margin-top:3px}
+
+/* hero current engine */
+.hero{padding:16px}
+.hero-top{display:flex;align-items:flex-start;gap:13px;flex-wrap:wrap}
+.eicon{width:44px;height:44px;border-radius:12px;background:linear-gradient(150deg,rgba(139,131,255,.28),rgba(85,214,194,.12));border:1px solid var(--accent-line);display:grid;place-items:center;color:#cfcbff;flex:none}
+.htitle{min-width:0;flex:1 1 320px}
+.htitle .row1{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.htitle h2{margin:0;font-size:15.5px;font-weight:700}
+.h-sub{color:var(--ink-3);font-size:11.5px;margin-top:5px;line-height:1.55}
+.h-actions{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
+.params{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:11px 16px;margin-top:15px;padding-top:14px;border-top:1px solid var(--line)}
+.pfield label{display:block;font-size:11px;color:var(--ink-3);margin-bottom:6px}
+.pfield .select,.pfield .input{width:100%}
+.hero-foot{margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.disclosure{font-size:11.5px;color:var(--ink-3);line-height:1.65}
+.disclosure summary{cursor:pointer;color:var(--ink-3);list-style:none;display:inline-flex;align-items:center;gap:5px}
+.disclosure summary:hover{color:var(--ink-2)}
+.disclosure[open] summary{color:var(--ink-2);margin-bottom:7px}
+.disclosure .body{background:rgba(0,0,0,.2);border:1px solid var(--line);border-radius:var(--r-sm);padding:9px 11px;margin-top:7px}
+
+/* asset table */
+.tbl-bar{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.tbl-bar .spacer{flex:1}
+.grp{display:flex;align-items:center;gap:9px;margin:14px 0 7px;font-size:12px;font-weight:700;color:var(--ink-2)}
+.grp:first-child{margin-top:0}
+.grp .cnt{font-weight:400;color:var(--ink-3);font-size:11px}
+.grp .hint{font-weight:400;color:var(--ink-3);font-size:11px;cursor:help}
+.grp .line{flex:1;height:1px;background:var(--line)}
+.arow{border:1px solid var(--line);border-radius:var(--r-md);background:linear-gradient(180deg,rgba(255,255,255,.018),transparent),var(--bg);margin-bottom:8px;overflow:hidden}
+.arow.active{border-color:var(--accent-line);box-shadow:inset 3px 0 0 var(--accent)}
+.arow-main{display:grid;grid-template-columns:minmax(250px,2.1fr) 120px 86px 96px auto;gap:13px;align-items:center;padding:11px 14px}
+.aname{display:flex;gap:11px;align-items:flex-start;min-width:0}
+.aname .t{font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.aname .d{font-size:11px;color:var(--ink-3);margin-top:4px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.aname .d.warn{color:var(--warn)}
+.astate{font-size:11.5px;line-height:1.5}.astate .sub{color:var(--ink-3);margin-top:3px}.astate .sub.bad{color:var(--danger)}.astate .sub.warn{color:var(--warn)}
+.size-chip{font-family:var(--mono);font-size:11px;color:var(--ink-2);border:1px solid var(--line);border-radius:6px;padding:3px 8px;justify-self:start}
+.row-actions{display:flex;gap:7px;align-items:center;justify-content:flex-end}
+.menu-wrap{position:relative}
+.menu{position:absolute;right:0;top:30px;z-index:30;min-width:158px;background:var(--panel-3);border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow);padding:5px;display:none}
+.menu.open{display:block}
+.menu button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;background:none;border:0;color:var(--ink-2);font-size:12px;padding:8px 9px;border-radius:7px;cursor:pointer}
+.menu button:hover{background:rgba(255,255,255,.07);color:var(--ink)}
+.menu button.danger{color:var(--danger)}
+.verify{border-top:1px solid var(--line);padding:11px 14px;background:rgba(0,0,0,.18);display:none}
+.verify.open{display:block}
+.vcheck{display:flex;gap:9px;align-items:flex-start;font-size:11.5px;color:var(--ink-2);padding:6px 0;border-bottom:1px dashed var(--line)}
+.vcheck:last-child{border-bottom:0}
+.vcheck .ic{margin-top:1px}
+
+/* cloud endpoints */
+.ep{display:flex;align-items:center;gap:13px;border:1px solid var(--line);border-radius:var(--r-md);padding:12px 14px;margin-bottom:9px;background:var(--bg);flex-wrap:wrap}
+.ep.on{border-color:var(--accent-line);background:var(--accent-soft)}
+.ep .info{flex:1;min-width:230px}.ep .t{font-weight:700;font-size:12.5px;display:flex;gap:9px;align-items:center}
+.ep .m{font-size:11px;color:var(--ink-3);margin-top:4px;line-height:1.5;word-break:break-all}
+.ep .test{font-size:11px;margin-top:4px}.ep .test.ok{color:var(--ok)}.ep .test.bad{color:var(--warn)}
+.add-dash{width:100%;border:1px dashed var(--line-strong);background:rgba(255,255,255,.015);color:var(--ink-2);border-radius:var(--r-md);padding:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px}
+.add-dash:hover{border-color:var(--accent-line);color:var(--ink)}
+
+/* runtime */
+.rt-grid{display:grid;grid-template-columns:1fr 1.25fr;gap:14px;align-items:start}
+.svc{display:flex;gap:22px;flex-wrap:wrap;font-size:12px;color:var(--ink-2)}
+.svc b{color:var(--ink);font-weight:600}
+.slot{border:1px solid var(--line);border-radius:var(--r-md);padding:13px 14px;margin-top:11px;background:var(--bg)}
+.slot:first-of-type{margin-top:13px}
+.slot .h{display:flex;align-items:center;gap:10px}.slot .h h4{margin:0;font-size:13px}
+.slot .h .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+.slot .meta{font-size:11.5px;color:var(--ink-3);margin:7px 0 10px;line-height:1.6}
+.vers{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.logbox{margin-top:10px;background:#070a11;border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-family:var(--mono);font-size:10.5px;color:var(--ink-3);max-height:120px;overflow:auto;display:none;white-space:pre-wrap}
+.logbox.open{display:block}
+
+/* music */
+.music-grid{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;align-items:start}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line-strong);background:var(--panel-2);color:var(--ink-2);border-radius:999px;padding:6px 13px;font-size:12px;cursor:pointer}
+.chip.on{background:var(--accent-soft);border-color:var(--accent-line);color:#dcd9ff}
+.frow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:13px 0}
+.frow label{display:block;font-size:11px;color:var(--ink-3);margin-bottom:6px}
+.task,.genq{border:1px solid var(--line);border-radius:var(--r-md);padding:11px 13px;margin-top:12px;background:var(--bg)}
+.task .t,.genq .t{display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:9px;color:var(--ink-2)}
+.genq .progress{margin-bottom:7px}
+.fld-l{display:block;font-size:11px;color:var(--ink-3);margin:0 0 7px;font-weight:400}
+textarea.input{resize:vertical;min-height:46px;line-height:1.6;font-family:inherit}
+.modal-b .fld-l{margin:0;color:var(--ink-3)}
+
+/* modal */
+.mask{position:fixed;inset:0;background:rgba(5,7,12,.66);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;z-index:60}
+.mask.open{display:flex}
+.modal{width:min(520px,92vw);background:var(--panel-2);border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--shadow);overflow:hidden}
+.modal-h{display:flex;align-items:center;padding:15px 18px;border-bottom:1px solid var(--line);font-weight:700;font-size:14px}
+.modal-h button{margin-left:auto}
+.modal-b{padding:16px 18px;display:grid;gap:13px}
+.modal-b label{display:grid;gap:6px;font-size:11.5px;color:var(--ink-3)}
+.modal-b .input,.modal-b .select{width:100%}
+.modal-f{display:flex;justify-content:flex-end;gap:9px;padding:13px 18px;border-top:1px solid var(--line)}
+.toast-wrap{position:fixed;right:22px;bottom:40px;display:grid;gap:9px;z-index:80}
+.toast{background:#20293b;border:1px solid var(--line-strong);box-shadow:var(--shadow);border-radius:10px;padding:11px 14px;color:var(--ink-2);font-size:12px;opacity:0;transform:translateY(8px);transition:.2s;max-width:340px;display:flex;gap:9px;align-items:center}
+.toast.show{opacity:1;transform:none}.toast .ic{color:var(--ok)}
+.empty{text-align:center;color:var(--ink-3);padding:34px 10px;font-size:12px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 10v9h12v-9"/></symbol>
+    <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
+    <symbol id="i-works" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 12l3 3 5-6"/></symbol>
+    <symbol id="i-toolbox" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="11" rx="2"/><path d="M8 8V6a2 2 0 012-2h4a2 2 0 012 2v2M3 13h18"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-2.9 1.2V21a2 2 0 11-4 0v-.1A1.7 1.7 0 007 19.4a1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1A1.7 1.7 0 002.6 14H2.5a2 2 0 110-4h.1A1.7 1.7 0 004.6 7a1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1A1.7 1.7 0 0010 2.6V2.5a2 2 0 114 0v.1a1.7 1.7 0 002.9 1.2l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9 1.7 1.7 0 001.5 1h.1a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 113.5 2.3c-.8.4-1 .9-1 1.7M12 17h.01"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 11-2.6-6.4M21 4v5h-5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-tool" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.6 2.6-2.4-2.4z"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></symbol>
+    <symbol id="i-audio" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 010 6M18.5 6.5a8 8 0 010 11"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5h.01"/></symbol>
+    <symbol id="i-xc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 21h16"/></symbol>
+    <symbol id="i-folderopen" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v1H3z"/><path d="M3 10h18l-2 9H5z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M6 7l1 13h10l1-13"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l2 2M14 9l2 2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m0 0L8 7m4-4l4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
+    <symbol id="i-folder2" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+  </defs>
+</svg>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">
+      <span class="logo">D</span>
+      <span><b>DramaClip</b><span>DRAMA STUDIO</span></span>
+      <button class="rail-collapse" title="折叠"><svg class="ic sm"><use href="#i-menu"/></svg></button>
+    </div>
+    <button class="new-btn"><svg class="ic sm"><use href="#i-plus"/></svg>新建剧</button>
+    <div class="nav-group">创作空间</div>
+    <button class="gnav"><svg class="ic"><use href="#i-home"/></svg>工作台</button>
+    <button class="gnav"><svg class="ic"><use href="#i-film"/></svg>剧库</button>
+    <button class="gnav"><svg class="ic"><use href="#i-works"/></svg>成片库</button>
+    <button class="gnav"><svg class="ic"><use href="#i-toolbox"/></svg>工具箱</button>
+    <div class="nav-group">资产与引导</div>
+    <button class="gnav"><svg class="ic"><use href="#i-folder"/></svg>资源库</button>
+    <button class="gnav"><svg class="ic"><use href="#i-edit"/></svg>文案中心</button>
+    <button class="gnav on"><svg class="ic"><use href="#i-cpu"/></svg>引擎</button>
+    <button class="gnav"><svg class="ic"><use href="#i-gear"/></svg>设置</button>
+    <div class="rail-foot">
+      <button class="gnav"><svg class="ic"><use href="#i-help"/></svg>帮助与关于</button>
+    </div>
+  </aside>
+
+  <div class="col">
+    <header class="topbar">
+      <div class="crumb">DramaClip / <b>引擎中心</b></div>
+      <div class="gsearch"><svg class="ic sm"><use href="#i-search"/></svg><input placeholder="搜索剧并跳转…" /><span class="kbd">Ctrl K</span></div>
+      <div class="win"><i></i><i></i><i></i></div>
+    </header>
+
+    <main class="scroll">
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1>引擎中心</h1>
+            <p>总览看能不能开工，域内管引擎与运行环境——看到异常，就地修。</p>
+          </div>
+          <div class="ph-actions">
+            <button class="btn"><svg class="ic sm"><use href="#i-refresh"/></svg>重新探测</button>
+          </div>
+        </div>
+
+        <div class="eng">
+          <nav class="subnav" id="subnav">
+            <div class="sn-label">总览</div>
+            <button class="sn on" data-view="overview"><svg class="ic"><use href="#i-grid"/></svg>开工总览<span class="sd warn"></span></button>
+            <button class="sn" data-view="runtime"><svg class="ic"><use href="#i-tool"/></svg>运行环境<span class="sd ok"></span></button>
+            <div class="sn-label">创作引擎</div>
+            <button class="sn" data-view="llm"><svg class="ic"><use href="#i-chat"/></svg>文案模型 LLM<span class="sd bad"></span></button>
+            <button class="sn" data-view="asr"><svg class="ic"><use href="#i-audio"/></svg>语音识别 ASR<span class="sd warn"></span></button>
+            <button class="sn" data-view="tts"><svg class="ic"><use href="#i-sound"/></svg>配音 TTS<span class="sd ok"></span></button>
+            <button class="sn" data-view="vision"><svg class="ic"><use href="#i-eye"/></svg>画面理解 VL<span class="sd idle"></span></button>
+            <button class="sn" data-view="music"><svg class="ic"><use href="#i-music"/></svg>配乐 BGM<span class="sd idle"></span></button>
+            <div class="sn-note">云端与本地引擎随时切换；设置保存后对下一次任务生效。</div>
+          </nav>
+
+          <section class="eng-main" style="min-width:0">
+            <!-- ============ 总览 ============ -->
+            <section class="view on" id="v-overview">
+              <div class="card">
+                <div class="card-h">
+                  <h3>开工就绪度</h3>
+                  <span class="badge warn"><span class="sd"></span>3 项待办</span>
+                  <span class="small muted" style="margin-left:4px">文件校验 + 能力自检都通过才算就绪</span>
+                  <div class="extra">
+                    <button class="btn sm" id="bulk-selftest"><svg class="ic sm"><use href="#i-shield"/></svg>全部自检（2）</button>
+                  </div>
+                </div>
+                <div class="card-b">
+                  <div class="pipe">
+                    <div class="step warn" data-go="asr">
+                      <div class="st"><span class="dot warn"></span>① 转写<svg class="ic sm" style="margin-left:auto;color:var(--ink-3)"><use href="#i-chev"/></svg></div>
+                      <div class="sd">MOSS-Transcribe · 待自检</div>
+                    </div>
+                    <div class="step bad" data-go="llm">
+                      <div class="st"><span class="dot bad"></span>② 文案<svg class="ic sm" style="margin-left:auto;color:var(--ink-3)"><use href="#i-chev"/></svg></div>
+                      <div class="sd">未配置 · 解说模式不可用</div>
+                    </div>
+                    <div class="step" data-go="tts">
+                      <div class="st"><span class="dot ok"></span>③ 配音<svg class="ic sm" style="margin-left:auto;color:var(--ink-3)"><use href="#i-chev"/></svg></div>
+                      <div class="sd">Edge 云端 · 免装</div>
+                    </div>
+                    <div class="step">
+                      <div class="st"><span class="dot ok"></span>④ 渲染</div>
+                      <div class="sd">FFmpeg 内置 · 1080×1920</div>
+                    </div>
+                  </div>
+
+                  <div style="margin-top:15px">
+                    <div class="attn">
+                      <span class="dot bad"></span>
+                      <div class="txt"><b>MOSS-Transcribe-Diarize GGUF</b>：文件校验有 1 项失败（缺少伴随说话人模型）<span class="cons"> —— 现在切过去会直接失败。</span></div>
+                      <div class="acts">
+                        <button class="btn sm primary" data-toast="开始补下载缺失分片">重新下载</button>
+                        <button class="btn sm" data-go="asr">定位</button>
+                      </div>
+                    </div>
+                    <div class="attn">
+                      <span class="dot warn"></span>
+                      <div class="txt"><b>MOSS-Transcribe-Diarize GGUF</b>：校验通过，但能力自检还没跑过<span class="cons"> —— 文件在不等于能推，没证实能加载。</span></div>
+                      <div class="acts">
+                        <button class="btn sm" data-selftest="MOSS">自检</button>
+                        <button class="btn sm ghost" data-go="asr">去语音页</button>
+                      </div>
+                    </div>
+                    <div class="attn">
+                      <span class="dot warn"></span>
+                      <div class="txt"><b>文案模型 LLM</b>：尚未配置可用端点<span class="cons"> —— 八个要文案的模式无法生成解说；纯原片剪辑不受影响。</span></div>
+                      <div class="acts">
+                        <button class="btn sm primary" data-go="llm">去配置</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="dgrid">
+                <button class="dcard" data-go="asr">
+                  <span class="dic"><svg class="ic lg"><use href="#i-audio"/></svg></span>
+                  <span style="min-width:0;flex:1">
+                    <h4>语音识别 ASR <span class="badge warn">1 待修</span></h4>
+                    <div class="meta">MOSS-Transcribe · 待自检；5 件可下载，2.77GB 已落盘</div>
+                    <span class="go">去处理 <svg class="ic sm"><use href="#i-chev"/></svg></span>
+                  </span>
+                </button>
+                <button class="dcard" data-go="llm">
+                  <span class="dic"><svg class="ic lg"><use href="#i-chat"/></svg></span>
+                  <span style="min-width:0;flex:1">
+                    <h4>文案 LLM <span class="badge bad">未配置</span></h4>
+                    <div class="meta">解说文案必须由编剧模型产出；支持云端与本地 OpenAI 兼容端点</div>
+                    <span class="go">去配置 <svg class="ic sm"><use href="#i-chev"/></svg></span>
+                  </span>
+                </button>
+                <button class="dcard" data-go="tts">
+                  <span class="dic"><svg class="ic lg"><use href="#i-sound"/></svg></span>
+                  <span style="min-width:0;flex:1">
+                    <h4>配音 TTS <span class="badge ok">就绪</span></h4>
+                    <div class="meta">Edge 云端免装；本地克隆模型可从剧集自动提取参考音</div>
+                    <span class="go">去调整 <svg class="ic sm"><use href="#i-chev"/></svg></span>
+                  </span>
+                </button>
+                <button class="dcard" data-go="vision">
+                  <span class="dic"><svg class="ic lg"><use href="#i-eye"/></svg></span>
+                  <span style="min-width:0;flex:1">
+                    <h4>画面理解 VL <span class="badge">可选</span></h4>
+                    <div class="meta">未启用本地视觉档；可接云端多模态端点或下载本地运行时</div>
+                    <span class="go">去看看 <svg class="ic sm"><use href="#i-chev"/></svg></span>
+                  </span>
+                </button>
+                <button class="dcard" data-go="music">
+                  <span class="dic"><svg class="ic lg"><use href="#i-music"/></svg></span>
+                  <span style="min-width:0;flex:1">
+                    <h4>配乐 BGM <span class="badge">可选</span></h4>
+                    <div class="meta">本地 ACE-Step 或云端 Fun-Music；曲库在资源库管理</div>
+                    <span class="go">去生成 <svg class="ic sm"><use href="#i-chev"/></svg></span>
+                  </span>
+                </button>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:14px">
+                <div class="card">
+                  <div class="card-h"><h3>模型资产</h3><span class="small muted">按落盘真实字节统计</span></div>
+                  <div class="card-b">
+                    <div class="kpis">
+                      <div class="kpi"><div class="v">8 / 26</div><div class="l">已装 / 清单</div></div>
+                      <div class="kpi"><div class="v">21.4 GB</div><div class="l">磁盘实占</div></div>
+                      <div class="kpi"><div class="v" style="color:var(--danger)">1</div><div class="l">不完整</div></div>
+                      <div class="kpi"><div class="v" style="color:var(--warn)">12</div><div class="l">引擎未接入（储备）</div></div>
+                    </div>
+                    <div class="progress" style="margin-top:15px"><i style="width:31%"></i></div>
+                    <div class="small muted" style="margin-top:8px">语音 2.77GB · 配音 6.1GB · 视觉 8.9GB · 配乐 3.6GB</div>
+                  </div>
+                </div>
+                <button class="card" data-go="runtime" style="text-align:left;cursor:pointer;padding:16px">
+                  <div style="display:flex;gap:13px;align-items:center;height:100%">
+                    <span class="dic" style="width:42px;height:42px;border-radius:11px"><svg class="ic lg"><use href="#i-tool"/></svg></span>
+                    <span style="flex:1">
+                      <b style="font-size:13.5px">运行环境</b>
+                      <div class="small muted" style="margin-top:5px;line-height:1.6">GPU / CUDA、语音、视觉与配乐运行时统一检测、安装与修复。</div>
+                    </span>
+                    <span class="link">打开 <svg class="ic sm"><use href="#i-chev"/></svg></span>
+                  </div>
+                </button>
+              </div>
+            </section>
+            <!-- ============ 运行环境 ============ -->
+            <section class="view" id="v-runtime">
+              <div class="card">
+                <div class="card-h"><h3>基础运行环境</h3>
+                  <div class="extra"><span class="badge ok"><span class="sd"></span>Python 服务运行中</span></div>
+                </div>
+                <div class="card-b">
+                  <div class="svc">
+                    <span>Python 服务：<b>ready</b></span>
+                    <span>FFmpeg：<b>内置 7.1</b></span>
+                    <span>数据目录：<b class="mono">D:\…\DramaClip\data</b></span>
+                    <button class="link" data-toast="已打开数据目录">打开目录</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="rt-grid">
+                <div class="card">
+                  <div class="card-h"><h3>GPU 与算力</h3><div class="extra"><button class="btn sm" data-toast="正在重新探测 GPU…"><svg class="ic sm"><use href="#i-refresh"/></svg>重新探测</button></div></div>
+                  <div class="card-b">
+                    <div style="display:flex;align-items:center;gap:12px;margin-bottom:13px">
+                      <span class="eicon" style="width:40px;height:40px"><svg class="ic lg"><use href="#i-cpu"/></svg></span>
+                      <div><b>Quadro M4000</b><div class="small muted">8GB 显存 · 驱动 582.78 · CUDA 12.4 运行时</div></div>
+                      <span class="badge warn" style="margin-left:auto">老架构 · 建议 CPU/Vulkan 兜底</span>
+                    </div>
+                    <div class="note-bar info"><svg class="ic"><use href="#i-shield"/></svg>
+                      <span>「自动」仅在能力与运行时都通过时使用 GPU，失败会回退并在任务回执写明原因；「CUDA」为承诺模式，失败即报错，不静默换 CPU。</span>
+                    </div>
+                    <div class="frow" style="margin-bottom:0">
+                      <div><label>ASR 运行设备</label><select class="select"><option>自动（检测 GPU）</option><option>CUDA</option><option>CPU</option></select></div>
+                      <div><label>TTS 运行设备</label><select class="select"><option>自动</option><option>CPU</option></select></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="card">
+                  <div class="card-h"><h3>本机适配</h3><span class="small muted">按显存 / 内存 / 磁盘给下载建议</span></div>
+                  <div class="card-b">
+                    <div class="vcheck"><svg class="ic" style="color:var(--ok)"><use href="#i-check"/></svg><span>内存 32GB：可运行 7B 级以下本地模型与全部配音模型。</span></div>
+                    <div class="vcheck"><svg class="ic" style="color:var(--warn)"><use href="#i-warn"/></svg><span>显存 8GB：视觉大模型建议选 Q4 量化或走云端端点。</span></div>
+                    <div class="vcheck"><svg class="ic" style="color:var(--ok)"><use href="#i-check"/></svg><span>D 盘剩余 186GB：足以容纳语音 + 配音 + 视觉基础档。</span></div>
+                    <div class="vcheck"><svg class="ic" style="color:var(--ink-3)"><use href="#i-clock"/></svg><span>首次在 CPU 上自检每件约十几秒到几十秒，期间可继续操作。</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-h"><h3>推理运行时槽位</h3><span class="small muted">安装包内置 CPU 基础档；检测到可用显卡时可下载加速档</span></div>
+                <div class="card-b" style="padding-top:6px">
+                  <div class="slot">
+                    <div class="h">
+                      <span class="dot ok"></span><h4>语音运行时 audio.cpp</h4>
+                      <span class="badge ok">CPU 基础档已装</span>
+                      <div class="right">
+                        <span class="small muted">v1.8.2 · 3.4GB</span>
+                        <button class="btn sm" data-toast="开始下载 CUDA 加速档（约 1.1GB）">下载 CUDA 档</button>
+                        <button class="btn sm ghost" data-log="log-audio">日志</button>
+                        <button class="btn sm" data-toast="正在校验运行时文件">修复</button>
+                      </div>
+                    </div>
+                    <div class="meta">本地识别、配音、人声分离与配乐统一依赖；加速档不可用时自动回退 CPU。</div>
+                    <div class="vers"><span class="badge accent">CPU · 内置</span><span class="badge">CUDA 12.x 可下载</span><span class="badge">Vulkan 可下载</span></div>
+                    <div class="logbox" id="log-audio">[audio.cpp] server listening on 127.0.0.1:8765
+[device] cuda unavailable (sm_52 deprecated in build), fallback cpu
+[asr] moss-transcribe-diarize loaded in 18.4s</div>
+                  </div>
+
+                  <div class="slot">
+                    <div class="h">
+                      <span class="dot warn"></span><h4>视觉推理运行时 llama.cpp</h4>
+                      <span class="badge warn">加速档待安装</span>
+                      <div class="right">
+                        <span class="small muted">CPU 档 1.2GB</span>
+                        <button class="btn sm primary" data-toast="开始安装视觉运行时">安装 / 修复</button>
+                        <button class="btn sm ghost" data-log="log-vision">日志</button>
+                      </div>
+                    </div>
+                    <div class="meta">本地画面理解（VL）依赖此运行时；未安装时可改用云端多模态端点。</div>
+                    <div class="progress"><i style="width:64%"></i></div>
+                    <div class="logbox" id="log-vision">[install] downloading llama-server-cpu.zip 64% …</div>
+                  </div>
+
+                  <div class="slot">
+                    <div class="h">
+                      <span class="dot idle"></span><h4>配乐运行时 ACE-Step</h4>
+                      <span class="badge">未安装</span>
+                      <div class="right">
+                        <button class="btn sm" data-go="music">去配乐页</button>
+                      </div>
+                    </div>
+                    <div class="meta">本地批量生成 BGM 时需要；也可使用云端 Fun-Music，或直接在资源库管理已有曲库。</div>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <!-- ============ LLM ============ -->
+            <section class="view" id="v-llm">
+              <div class="note-bar warn"><svg class="ic"><use href="#i-warn"/></svg>
+                <span><b>未配置编剧模型时：</b>分析（转写、冲突打分）降级为关键词打分，仍可跑完；但解说文案没有兜底——八个要文案的模式，每条方案都会失败并说明原因。仅「纯原片剪辑」不依赖编剧模型。</span>
+              </div>
+
+              <div class="card">
+                <div class="card-h"><h3>云端 / 本地端点</h3>
+                  <span class="small muted">OpenAI 兼容协议，可添加多个、同一时刻启用一条</span>
+                  <div class="extra"><button class="btn sm primary" data-open-modal="llm"><svg class="ic sm"><use href="#i-plus"/></svg>添加端点</button></div>
+                </div>
+                <div class="card-b">
+                  <div class="ep">
+                    <span class="dot idle"></span>
+                    <div class="info">
+                      <div class="t">阿里百炼 · 编剧主力 <span class="badge">未启用</span></div>
+                      <div class="m">qwen3.8-max · https://dashscope.aliyuncs.com/compatible-mode/v1 · sk-••••3f9a</div>
+                      <div class="test ok">上次测连正常 · 0.8s</div>
+                    </div>
+                    <button class="btn sm primary" data-toast="已启用该端点，保存后下次文案任务生效">启用</button>
+                    <button class="btn sm" data-test="ep1">测连接</button>
+                    <button class="btn sm icon" data-open-modal="llm" title="编辑"><svg class="ic sm"><use href="#i-edit"/></svg></button>
+                    <button class="btn sm icon danger" data-toast="删除前会要求确认（原型省略）" title="删除"><svg class="ic sm"><use href="#i-trash"/></svg></button>
+                  </div>
+
+                  <div class="ep">
+                    <span class="dot bad"></span>
+                    <div class="info">
+                      <div class="t">本地 Ollama <span class="badge bad">连接失败</span></div>
+                      <div class="m">qwen3:8b · http://127.0.0.1:11434/v1</div>
+                      <div class="test bad">连接被拒绝：Ollama 服务未启动（127.0.0.1:11434）</div>
+                    </div>
+                    <button class="btn sm" data-toast="已启用本地端点（原型）">启用</button>
+                    <button class="btn sm" data-test="ep2">重试</button>
+                    <button class="btn sm icon" title="编辑"><svg class="ic sm"><use href="#i-edit"/></svg></button>
+                    <button class="btn sm icon danger" title="删除"><svg class="ic sm"><use href="#i-trash"/></svg></button>
+                  </div>
+
+                  <button class="add-dash" data-open-modal="llm"><svg class="ic sm"><use href="#i-plus"/></svg>添加配置（服务商 / 接口地址 / 密钥 / 模型）</button>
+
+                  <details class="disclosure" style="margin-top:13px">
+                    <summary><svg class="ic sm"><use href="#i-help"/></svg> 密钥与数据说明</summary>
+                    <div class="body">密钥只存本机数据库、界面脱敏显示，分析日志与导出物不含密钥；未测通的配置可以保存，但启用前建议先测连接。本地端点（Ollama / LM Studio）数据不出本机。</div>
+                  </details>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-h"><h3>本地大模型</h3></div>
+                <div class="card-b small muted" style="line-height:1.8">
+                  不内置本地推理权重。要跑本地模型，请经 <b style="color:var(--ink-2)">Ollama</b>（<span class="mono">http://127.0.0.1:11434/v1</span>）或
+                  <b style="color:var(--ink-2)">LM Studio</b>（<span class="mono">http://127.0.0.1:1234/v1</span>）启动 OpenAI 兼容服务，再在上方添加一条端点即可。
+                </div>
+              </div>
+            </section>
+            <!-- ============ ASR ============ -->
+            <section class="view" id="v-asr">
+              <div class="note-bar info" id="asr-nudge">
+                <svg class="ic"><use href="#i-spark"/></svg>
+                <span>这台机器的 GPU 较老：云端转写免下载、免显存，按音频时长计费；也可以继续用本地模型，失败会自动回退 CPU。</span>
+                <span class="acts"><button class="btn sm" data-asr-cloud>看看云端</button><button class="btn sm ghost" data-close-bar="asr-nudge">暂不</button></span>
+              </div>
+
+              <div class="card hero">
+                <div class="hero-top">
+                  <span class="eicon"><svg class="ic lg"><use href="#i-audio"/></svg></span>
+                  <div class="htitle">
+                    <div class="row1">
+                      <h2>MOSS-Transcribe-Diarize GGUF</h2>
+                      <span class="badge accent">使用中</span>
+                      <span class="badge warn"><span class="sd"></span>待自检</span>
+                    </div>
+                    <div class="h-sub">本地转写 + 说话人分离 · 2.77GB · 文件校验已通过，能力自检还没跑过——资产行点「自检」，过了才叫就绪。</div>
+                  </div>
+                  <div class="h-actions">
+                    <select class="select" style="width:236px" id="asr-picker">
+                      <optgroup label="本地模型">
+                        <option selected>MOSS-Transcribe-Diarize GGUF</option>
+                        <option disabled>VibeVoice ASR GGUF（缺模型）</option>
+                        <option disabled>Qwen3-ASR 1.7B（缺模型）</option>
+                      </optgroup>
+                      <optgroup label="云端配置">
+                        <option>云端 · 阿里百炼 Qwen-Audio</option>
+                        <option>云端 · Groq Whisper V3 Turbo</option>
+                      </optgroup>
+                    </select>
+                    <button class="btn primary" data-selftest="MOSS"><svg class="ic sm"><use href="#i-shield"/></svg>自检</button>
+                    <button class="btn" data-toast="正在按判据校验资产文件">校验资产</button>
+                  </div>
+                </div>
+                <div class="params">
+                  <div class="pfield"><label>运行设备</label>
+                    <select class="select"><option>自动（检测 GPU）</option><option>CUDA（承诺，失败即报错）</option><option>CPU</option></select>
+                  </div>
+                  <div class="pfield"><label>识别语言</label>
+                    <select class="select"><option>中文</option><option>英文</option></select>
+                  </div>
+                  <div class="pfield"><label>说话人分离</label>
+                    <select class="select"><option>自动（按引擎能力）</option><option>强制开启</option><option>关闭</option></select>
+                  </div>
+                  <div class="pfield"><label>人声分离后再转写</label>
+                    <select class="select"><option>关闭（默认）</option><option>开启（BGM 重的剧）</option></select>
+                  </div>
+                </div>
+                <div class="hero-foot">
+                  <span class="badge">生效时机：保存后下次分析</span>
+                  <details class="disclosure" style="flex:1;min-width:240px">
+                    <summary><svg class="ic sm"><use href="#i-help"/></svg> 设备回退与人声分离的代价</summary>
+                    <div class="body">「自动」＝能力与运行时都通过才用 GPU，失败会回退并在任务回执写明原因；「CUDA」是承诺，失败即报错不静默换 CPU。「人声分离后再转写」会先剥掉 BGM，BGM 压得重的剧错字更少；代价是每集多一道分离时间（CPU 约为音频时长 2 倍），失败自动回退原音轨并写明原因。</div>
+                  </details>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-h">
+                  <h3 id="asr-lib-title">资产库</h3>
+                  <div class="extra">
+                    <div class="seg" id="asr-seg">
+                      <button class="on" data-pane="local">本地模型</button>
+                      <button data-pane="cloud">云端配置</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="card-b">
+                  <div id="asr-pane-local">
+                    <div class="tbl-bar">
+                      <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input placeholder="搜索模型" /></div>
+                      <button class="btn sm" data-toast="已开始批量校验已安装资产">批量校验</button>
+                      <button class="btn sm primary" data-toast="打开导入本地模型向导">导入本地模型</button>
+                      <span class="spacer"></span>
+                      <span class="small muted">速度 / 精度为内置评级，仅供选型参考</span>
+                    </div>
+
+                    <div class="grp">可用 · 引擎已接入 <span class="cnt">6</span><span class="line"></span></div>
+
+                    <!-- row active untested -->
+                    <div class="arow active">
+                      <div class="arow-main">
+                        <div class="aname"><span class="dot warn" style="margin-top:5px"></span>
+                          <div style="min-width:0">
+                            <div class="t">MOSS-Transcribe-Diarize GGUF <span class="badge accent">使用中</span><span class="badge info">本地导入</span></div>
+                            <div class="d">默认。虽自带说话人；文本不带标点，按停顿成句；逐字时间由随附对齐模型补齐。</div>
+                          </div>
+                        </div>
+                        <div class="astate"><span class="badge warn"><span class="sd"></span>待自检</span>
+                          <div class="sub">校验通过，未做能力层自检</div></div>
+                        <span class="size-chip">2.77GB</span>
+                        <div class="rating"><span>速度 <span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span></span>
+                          <span>精度 <span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span></span></div>
+                        <div class="row-actions">
+                          <button class="btn sm primary" data-selftest="MOSS">自检</button>
+                          <button class="btn sm" data-toggle-verify="v-moss">体检</button>
+                          <span class="menu-wrap">
+                            <button class="btn sm icon" data-menu><svg class="ic sm"><use href="#i-dots"/></svg></button>
+                            <div class="menu">
+                              <button data-toast="打开模型所在目录"><svg class="ic sm"><use href="#i-folderopen"/></svg>打开目录</button>
+                              <button data-toast="重新下载（原型）"><svg class="ic sm"><use href="#i-refresh"/></svg>重新下载</button>
+                              <button class="danger" data-toast="删除会清掉库内这一份文件"><svg class="ic sm"><use href="#i-trash"/></svg>删除</button>
+                            </div>
+                          </span>
+                        </div>
+                      </div>
+                      <div class="verify" id="v-moss">
+                        <div class="vcheck"><svg class="ic" style="color:var(--ok)"><use href="#i-check"/></svg><span>主模型权重完整（SHA 对账一致）。</span></div>
+                        <div class="vcheck"><svg class="ic" style="color:var(--ok)"><use href="#i-check"/></svg><span>随附说话人 / 对齐模型存在。</span></div>
+                        <div class="vcheck"><svg class="ic" style="color:var(--warn)"><use href="#i-warn"/></svg><span>存在 1 个多余临时分片（.part），可清理以回收 312MB，不影响推理。</span>
+                          <button class="btn sm" style="margin-left:auto" data-toast="已清理临时分片">清理</button></div>
+                      </div>
+                    </div>
+
+                    <!-- row missing downloading -->
+                    <div class="arow">
+                      <div class="arow-main">
+                        <div class="aname"><span class="dot idle" style="margin-top:5px"></span>
+                          <div style="min-width:0">
+                            <div class="t">VibeVoice ASR GGUF</div>
+                            <div class="d">文本带标点、自带说话人；体积大，CPU 上慢；逐字时间由随附模型提供。</div>
+                          </div>
+                        </div>
+                        <div class="astate"><span class="badge"><span class="sd"></span>缺模型</span>
+                          <div class="sub" data-dl-sub>约 10.2GB · 未下载</div></div>
+                        <span class="size-chip">~10.2GB</span>
+                        <div class="rating"><span>速度 <span class="dots"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></span></span>
+                          <span>精度 <span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span></span></div>
+                        <div class="row-actions">
+                          <button class="btn sm primary" data-download="VibeVoice">下载</button>
+                          <span class="menu-wrap"><button class="btn sm icon" data-menu><svg class="ic sm"><use href="#i-dots"/></svg></button>
+                            <div class="menu"><button data-toast="查看下载源"><svg class="ic sm"><use href="#i-download"/></svg>下载源</button></div></span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- row incomplete -->
+                    <div class="arow">
+                      <div class="arow-main">
+                        <div class="aname"><span class="dot bad" style="margin-top:5px"></span>
+                          <div style="min-width:0">
+                            <div class="t">SenseVoice-Small GGUF</div>
+                            <div class="d">最轻最快，原生逐字时间；错字略多；说话人由随附分离模型补齐。</div>
+                          </div>
+                        </div>
+                        <div class="astate"><span class="badge bad"><span class="sd"></span>不完整</span>
+                          <div class="sub bad">缺少 tokenizer.json，切过去会失败</div></div>
+                        <span class="size-chip">344MB</span>
+                        <div class="rating"><span>速度 <span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span></span>
+                          <span>精度 <span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></span></span></div>
+                        <div class="row-actions">
+                          <button class="btn sm primary" data-toast="开始补下载缺失文件">修复 / 重下</button>
+                          <button class="btn sm" data-toggle-verify="v-sense">详情</button>
+                          <span class="menu-wrap"><button class="btn sm icon" data-menu><svg class="ic sm"><use href="#i-dots"/></svg></button>
+                            <div class="menu">
+                              <button data-toast="打开目录"><svg class="ic sm"><use href="#i-folderopen"/></svg>打开目录</button>
+                              <button class="danger" data-toast="删除不完整资产"><svg class="ic sm"><use href="#i-trash"/></svg>删除</button>
+                            </div></span>
+                        </div>
+                      </div>
+                      <div class="verify" id="v-sense">
+                        <div class="vcheck"><svg class="ic" style="color:var(--ok)"><use href="#i-check"/></svg><span>主权重存在（231MB）。</span></div>
+                        <div class="vcheck"><svg class="ic" style="color:var(--danger)"><use href="#i-xc"/></svg><span>tokenizer.json 缺失或大小为 0。</span></div>
+                      </div>
+                    </div>
+
+                    <div class="grp">储备 · 待接入 <span class="cnt">2</span><span class="hint" title="下载备用可以，选为生效不行——推理路径还没接进工厂">为什么不能生效？</span><span class="line"></span></div>
+                    <div class="arow" style="opacity:.82">
+                      <div class="arow-main">
+                        <div class="aname"><span class="dot idle" style="margin-top:5px"></span>
+                          <div style="min-width:0"><div class="t">WhisperX Large-V3（实验档）</div>
+                          <div class="d">字级对齐更强；当前版本尚未接入自动分离流水线。</div></div>
+                        </div>
+                        <div class="astate"><span class="badge">待接入</span></div>
+                        <span class="size-chip">~3.1GB</span>
+                        <div class="rating">—</div>
+                        <div class="row-actions"><button class="btn sm" data-toast="已加入下载队列（原型）">下载备用</button></div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="asr-pane-cloud" style="display:none">
+                    <div class="note-bar info" style="margin-bottom:13px"><svg class="ic"><use href="#i-shield"/></svg>
+                      <span>启用云端后，分析任务会把本地音频切片上传到所选服务商；<b>不会上传视频文件、项目名或源文件路径</b>。密钥仅存本机、界面脱敏。</span>
+                    </div>
+                    <div class="ep on">
+                      <span class="dot ok"></span>
+                      <div class="info">
+                        <div class="t">阿里百炼 · 默认 <span class="badge accent">使用中</span></div>
+                        <div class="m">qwen-audio-3.1-asr-flash · 服务商标准端点 · sk-••••7c21</div>
+                        <div class="test ok">连通正常 · 0.9s · 支持时间戳与说话人分离</div>
+                      </div>
+                      <button class="btn sm" data-test="c1">测连接</button>
+                      <button class="btn sm icon" data-open-modal="asr" title="编辑"><svg class="ic sm"><use href="#i-edit"/></svg></button>
+                      <button class="btn sm icon danger" title="删除"><svg class="ic sm"><use href="#i-trash"/></svg></button>
+                    </div>
+                    <div class="ep">
+                      <span class="dot idle"></span>
+                      <div class="info">
+                        <div class="t">Groq Whisper V3 Turbo</div>
+                        <div class="m">whisper-large-v3-turbo · https://api.groq.com/openai/v1</div>
+                      </div>
+                      <button class="btn sm primary" data-toast="已启用该云端配置">启用</button>
+                      <button class="btn sm" data-test="c2">测连接</button>
+                      <button class="btn sm icon" title="编辑"><svg class="ic sm"><use href="#i-edit"/></svg></button>
+                      <button class="btn sm icon danger" title="删除"><svg class="ic sm"><use href="#i-trash"/></svg></button>
+                    </div>
+                    <button class="add-dash" data-open-modal="asr"><svg class="ic sm"><use href="#i-plus"/></svg>添加云端配置（预设 / 接口地址 / 密钥 / 模型）</button>
+                    <details class="disclosure" style="margin-top:12px">
+                      <summary>端点形态与兼容说明</summary>
+                      <div class="body">接口地址留空走百炼 SDK 固定端点（Qwen-Audio 有时间戳与说话人分离）；填写地址走标准 OpenAI <span class="mono">/audio/transcriptions</span>（Whisper 系有字级时间戳；SenseVoice 等只回文本，时间轴按停顿切片）。</div>
+                    </details>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <!-- ============ TTS ============ -->
+            <section class="view" id="v-tts">
+              <div class="card hero">
+                <div class="hero-top">
+                  <span class="eicon"><svg class="ic lg"><use href="#i-sound"/></svg></span>
+                  <div class="htitle">
+                    <div class="row1"><h2>Edge 云端配音</h2><span class="badge accent">使用中</span><span class="badge ok"><span class="sd"></span>就绪 · 免安装</span></div>
+                    <div class="h-sub">云端神经音色，按句合成；无需下载模型与显存。最近一次合成在 12 分钟前。</div>
+                  </div>
+                  <div class="h-actions">
+                    <select class="select" style="width:236px">
+                      <optgroup label="云端 / 免装"><option selected>Edge 云端配音</option></optgroup>
+                      <optgroup label="本地模型"><option>audiocpp-kokoro（就绪）</option><option disabled>IndexTTS2（缺模型）</option></optgroup>
+                      <optgroup label="云端配置"><option>阿里百炼 CosyVoice v3</option></optgroup>
+                    </select>
+                    <button class="btn primary" data-toast="开始试听当前音色"><svg class="ic sm"><use href="#i-play"/></svg>试听</button>
+                  </div>
+                </div>
+                <div class="params">
+                  <div class="pfield"><label>音色</label><select class="select"><option>云希 · 男声·解说（zh-CN-Yunxi）</option><option>晓晓 · 女声·旁白</option><option>云扬 · 新闻</option></select></div>
+                  <div class="pfield"><label>语速</label><select class="select"><option>标准</option><option>稍快（1.08×）</option><option>稍慢</option></select></div>
+                  <div class="pfield"><label>参考音色（克隆引擎）</label><select class="select"><option>自动从剧集提取（推荐）</option><option>手动选择样本…</option></select></div>
+                </div>
+                <div class="hero-foot"><span class="badge">生效时机：保存后下一次合成</span>
+                  <details class="disclosure" style="flex:1"><summary>克隆音色与自动提取说明</summary>
+                    <div class="body">克隆引擎未配置参考音色时，会在渲染启动时自动从已分析剧集中挑选 4–10 秒带说话人的连续台词；自动提取也不可行时才会在出片受理阶段拒绝并说明原因。密钥与样本仅存本机。</div>
+                  </details>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-h"><h3>配音模型与云端音色</h3>
+                  <div class="extra"><button class="btn sm" data-open-modal="tts"><svg class="ic sm"><use href="#i-plus"/></svg>添加云端音色</button></div>
+                </div>
+                <div class="card-b">
+                  <div class="tbl-bar">
+                    <div class="search"><svg class="ic sm"><use href="#i-search"/></svg><input placeholder="搜索模型 / 音色" /></div>
+                    <button class="btn sm">导入本地模型</button>
+                  </div>
+                  <div class="grp">可用 <span class="cnt">2</span><span class="line"></span></div>
+                  <div class="arow active">
+                    <div class="arow-main">
+                      <div class="aname"><span class="dot ok" style="margin-top:5px"></span><div style="min-width:0">
+                        <div class="t">Edge 云端配音 <span class="badge accent">使用中</span></div>
+                        <div class="d">免装云端音色族；需要联网，不消耗本地算力。</div></div></div>
+                      <div class="astate"><span class="badge ok">就绪</span></div>
+                      <span class="size-chip">免安装</span>
+                      <div class="rating">—</div>
+                      <div class="row-actions"><button class="btn sm primary" data-toast="试听云希音色">试听</button></div>
+                    </div>
+                  </div>
+                  <div class="arow">
+                    <div class="arow-main">
+                      <div class="aname"><span class="dot warn" style="margin-top:5px"></span><div style="min-width:0">
+                        <div class="t">Kokoro（audiocpp-kokoro）</div>
+                        <div class="d">本地轻量预置音色，CPU 可跑；适合离线与稳定批量合成。</div></div></div>
+                      <div class="astate"><span class="badge warn">待自检</span><div class="sub">文件完整，未做加载自检</div></div>
+                      <span class="size-chip">320MB</span>
+                      <div class="rating"><span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></span></div>
+                      <div class="row-actions">
+                        <button class="btn sm" data-selftest="Kokoro">自检</button>
+                        <button class="btn sm primary" data-toast="已选为生效配音">选为生效</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="grp">克隆模型 <span class="cnt">1 件缺模型</span><span class="line"></span></div>
+                  <div class="arow">
+                    <div class="arow-main">
+                      <div class="aname"><span class="dot idle" style="margin-top:5px"></span><div style="min-width:0">
+                        <div class="t">IndexTTS2 / CosyVoice3 等克隆家族</div>
+                        <div class="d">支持参考音色克隆；可自动从剧集提取样本。当前未下载。</div></div></div>
+                      <div class="astate"><span class="badge">缺模型</span></div>
+                      <span class="size-chip">~4–8GB</span>
+                      <div class="rating">—</div>
+                      <div class="row-actions"><button class="btn sm primary" data-download="克隆模型">下载</button></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ============ VISION ============ -->
+            <section class="view" id="v-vision">
+              <div class="note-bar"><svg class="ic"><use href="#i-eye"/></svg>
+                <span>画面理解用于镜头内容、人物与高光语义分析。可接云端多模态端点，或在「运行环境」安装本地视觉运行时。</span>
+                <span class="acts"><button class="btn sm" data-go="runtime">安装本地运行时</button></span>
+              </div>
+              <div class="card hero">
+                <div class="hero-top">
+                  <span class="eicon"><svg class="ic lg"><use href="#i-eye"/></svg></span>
+                  <div class="htitle"><div class="row1"><h2>云端视觉端点</h2><span class="badge">未启用</span></div>
+                    <div class="h-sub">启用后分析任务会上传抽帧图片（不上传整片）；本地档需先安装 llama.cpp 视觉运行时。</div></div>
+                  <div class="h-actions">
+                    <select class="select" style="width:240px"><option>暂不使用画面理解</option><option>阿里百炼 qwen3-vl-plus</option><option>本地 Q4 视觉模型</option></select>
+                    <button class="btn primary" data-open-modal="vision">添加端点</button>
+                  </div>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-h"><h3>端点与本地模型</h3><div class="extra"><span class="small muted">云端与本地同屏管理</span></div></div>
+                <div class="card-b">
+                  <div class="ep">
+                    <span class="dot idle"></span>
+                    <div class="info"><div class="t">阿里百炼 qwen3-vl-plus</div>
+                      <div class="m">qwen3-vl-plus · https://dashscope.aliyuncs.com/compatible-mode/v1</div></div>
+                    <button class="btn sm primary" data-toast="已启用视觉端点">启用</button>
+                    <button class="btn sm" data-test="v1">测连接</button>
+                  </div>
+                  <div class="arow" style="margin-top:10px">
+                    <div class="arow-main">
+                      <div class="aname"><span class="dot warn" style="margin-top:5px"></span><div style="min-width:0">
+                        <div class="t">本地 Qwen2.5-VL（Q4）</div><div class="d">需视觉运行时；当前运行时加速档未安装，可先使用 CPU 基础档。</div></div></div>
+                      <div class="astate"><span class="badge warn">运行时待修复</span></div>
+                      <span class="size-chip">~5.2GB</span><div class="rating">—</div>
+                      <div class="row-actions"><button class="btn sm primary" data-go="runtime">去修复</button></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <!-- ============ MUSIC ============ -->
+            <section class="view" id="v-music">
+              <div class="note-bar"><svg class="ic"><use href="#i-music"/></svg>
+                <span>配乐曲库已统一到<b>资源库 · BGM</b>，可试听、打标签、用于成片；本页只负责「生成新配乐」与生成引擎。</span>
+                <span class="acts"><button class="btn sm" data-toast="原型中跳转资源库 BGM（/assets/bgm）">前往曲库</button></span>
+              </div>
+
+              <div class="rt-grid">
+                <div class="card">
+                  <div class="card-h"><h3>生成配乐</h3><span class="small muted">ACE-Step 本地批量生成</span></div>
+                  <div class="card-b">
+                    <label class="fld-l">情绪（可多选）</label>
+                    <div class="chips" id="emo-chips">
+                      <button class="chip on">紧张推进</button><button class="chip on">反转爆发</button>
+                      <button class="chip">悲伤抒情</button><button class="chip">轻松日常</button>
+                      <button class="chip">燃向高潮</button><button class="chip">悬疑留白</button>
+                    </div>
+                    <div class="frow" style="margin-top:14px">
+                      <div><label class="fld-l">每种数量</label><select class="select"><option>2 首</option><option>4 首</option><option>6 首</option></select></div>
+                      <div><label class="fld-l">时长</label><select class="select"><option>120s</option><option>180s</option></select></div>
+                      <div><label class="fld-l">精度档</label><select class="select"><option>Q8（推荐，省显存）</option><option>BF16（音质优先）</option></select></div>
+                    </div>
+                    <label class="fld-l" style="margin-top:12px">补充描述（可选）</label>
+                    <textarea class="input" rows="2" placeholder="例如：中式鼓点 + 低频脉冲，不要人声…"></textarea>
+                    <div style="display:flex;gap:9px;margin-top:14px;align-items:center">
+                      <button class="btn primary" data-toast="已提交生成任务，可在任务中心查看进度"><svg class="ic sm"><use href="#i-spark"/></svg>提交生成</button>
+                      <span class="small muted">生成完成自动入库资源库 BGM。</span>
+                    </div>
+
+                    <div class="genq">
+                      <div class="t"><span class="dot warn"></span>紧张推进_02 · 生成中</div>
+                      <div class="progress"><i style="width:58%"></i></div>
+                      <div class="small muted">58% · 预计还需 1 分 40 秒（CPU 较慢，可后台进行）</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="card">
+                    <div class="card-h"><h3>生成模型</h3><div class="extra"><span class="badge warn">1 项缺失</span></div></div>
+                    <div class="card-b" style="padding-top:6px">
+                      <div class="slot">
+                        <div class="h"><span class="dot ok"></span><h4>ACE-Step 主模型</h4><span class="badge ok">就绪</span>
+                          <div class="right"><span class="small muted">3.6GB</span><button class="btn sm" data-toast="校验中">校验</button></div></div>
+                      </div>
+                      <div class="meta">必需。Q8 / BF16 权重随运行时一起管理。</div>
+                    </div>
+                    <div class="card-b" style="padding-top:0">
+                      <div class="slot">
+                        <div class="h"><span class="dot idle"></span><h4>人声 / 歌词条件模型（可选）</h4><span class="badge">未安装</span>
+                          <div class="right"><button class="btn sm" data-toast="开始下载可选模型">下载</button></div></div>
+                      </div>
+                      <div class="meta">纯器乐 BGM 不需要；需要带人声生成时再装。</div>
+                    </div>
+                  </div>
+
+                  <div class="card">
+                    <div class="card-h"><h3>云端生成</h3><div class="extra"><button class="btn sm" data-open-modal="music">配置</button></div></div>
+                    <div class="card-b">
+                      <div class="ep" style="margin-bottom:0">
+                        <span class="dot idle"></span>
+                        <div class="info"><div class="t">Fun-Music（百炼）</div><div class="m">免本地显存，按生成时长计费；适合临时补几首。</div></div>
+                        <button class="btn sm primary" data-toast="已启用云端配乐">启用</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <footer class="statusbar">
+      <span class="sg"><span class="dotg"></span>Python 服务 · 运行中</span>
+      <span class="sg">FFmpeg · 内置</span>
+      <span class="sg">GPU · Quadro M4000 · 驱动 582.78</span>
+      <span class="right"><span>没有在跑任务</span><span>DramaClip v0.3.0</span></span>
+    </footer>
+  </div>
+</div>
+
+<div class="mask" id="modal-mask">
+  <div class="modal" id="modal-box"></div>
+</div>
+<div class="toast-wrap" id="toasts"></div>
+
+<script>
+(function(){
+  "use strict";
+  var $=function(s,r){return (r||document).querySelector(s);};
+  var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));};
+
+  /* ---------- Toast ---------- */
+  var toastWrap=$("#toasts");
+  function toast(msg,type){
+    var t=document.createElement("div");
+    t.className="toast "+(type||"");
+    t.innerHTML='<svg class="ic sm"><use href="#i-check"/></svg><span></span>';
+    t.querySelector("span").textContent=msg;
+    toastWrap.appendChild(t);
+    requestAnimationFrame(function(){t.classList.add("show");});
+    setTimeout(function(){t.classList.remove("show");setTimeout(function(){t.remove();},220);},2600);
+  }
+  window.__toast=toast;
+
+  /* ---------- 视图切换 ---------- */
+  var tabs=$$(".sn[data-view]");
+  function go(name){
+    if(!name || !$("#v-"+name)) return;
+    $$(".view").forEach(function(v){v.classList.remove("on");});
+    $("#v-"+name).classList.add("on");
+    tabs.forEach(function(b){b.classList.toggle("on",b.dataset.view===name);});
+    var sc=$(".scroll"); if(sc) sc.scrollTop=0;
+    if(location.hash!=="#"+name) history.replaceState(null,"","#"+name);
+  }
+  tabs.forEach(function(b){b.addEventListener("click",function(){go(b.dataset.view);});});
+  document.addEventListener("click",function(e){
+    var g=e.target.closest("[data-go]");
+    if(g){go(g.dataset.go);return;}
+  });
+  var h=(location.hash||"").replace("#","");
+  if(h && $("#v-"+h)) go(h);
+
+  /* ---------- 分段控件 ---------- */
+  document.addEventListener("click",function(e){
+    var b=e.target.closest(".seg button");
+    if(!b) return;
+    var seg=b.parentElement;
+    $$("button",seg).forEach(function(x){x.classList.remove("on");});
+    b.classList.add("on");
+    var pane=b.dataset.pane;
+    if(pane){
+      var card=seg.closest(".card");
+      var l=$("#asr-pane-local",card), c=$("#asr-pane-cloud",card);
+      if(l) l.style.display=pane==="local"?"":"none";
+      if(c) c.style.display=pane==="cloud"?"":"none";
+    }
+  });
+  var asrCloudBtn=$("[data-asr-cloud]");
+  if(asrCloudBtn) asrCloudBtn.addEventListener("click",function(){
+    var seg=$("#asr-seg"); if(seg){var cb=$('button[data-pane="cloud"]',seg); if(cb) cb.click();}
+  });
+
+  /* ---------- 行内菜单 ---------- */
+  document.addEventListener("click",function(e){
+    var mb=e.target.closest("[data-menu]");
+    if(mb){
+      var w=mb.closest(".menu-wrap"), m=$(".menu",w);
+      var open=m.classList.contains("open");
+      $$(".menu.open").forEach(function(x){x.classList.remove("open");});
+      if(!open) m.classList.add("open");
+      e.stopPropagation();
+      return;
+    }
+    var mi=e.target.closest(".menu button");
+    if(mi){ mi.closest(".menu").classList.remove("open"); if(mi.dataset.toast) toast(mi.dataset.toast); return; }
+    if(!e.target.closest(".menu-wrap")) $$(".menu.open").forEach(function(x){x.classList.remove("open");});
+  });
+
+  /* ---------- 体检 / 日志 展开 ---------- */
+  document.addEventListener("click",function(e){
+    var v=e.target.closest("[data-toggle-verify]");
+    if(v){var box=document.getElementById(v.dataset.toggleVerify); if(box) box.classList.toggle("open"); return;}
+    var lg=e.target.closest("[data-log]");
+    if(lg){var lb=document.getElementById(lg.dataset.log); if(lb) lb.classList.toggle("open"); return;}
+    var cl=e.target.closest("[data-close-bar]");
+    if(cl){var bar=document.getElementById(cl.dataset.closeBar); if(bar) bar.remove(); return;}
+  });
+
+  /* ---------- 情绪 chips ---------- */
+  $$("#emo-chips .chip").forEach(function(c){c.addEventListener("click",function(){c.classList.toggle("on");});});
+
+  /* ---------- 自检模拟：待自检 -> 就绪 ---------- */
+  function markReady(scope){
+    if(!scope) return;
+    $$(".badge.warn",scope).forEach(function(b){
+      if(/待自检|未自检/.test(b.textContent)){
+        b.className="badge ok"; b.innerHTML='<span class="sd"></span>就绪';
+      }
+    });
+    var dot=$(".dot.warn",scope); if(dot) dot.className="dot ok";
+    var sub=$(".astate .sub",scope); if(sub) sub.textContent="文件与能力自检均已通过";
+  }
+  document.addEventListener("click",function(e){
+    var s=e.target.closest("[data-selftest]");
+    if(s){
+      if(s.disabled) return;
+      var old=s.innerHTML; s.disabled=true; s.innerHTML='自检中…';
+      var scope=s.closest(".arow")||s.closest(".hero")||document;
+      setTimeout(function(){
+        s.disabled=false; s.innerHTML=old;
+        markReady(scope);
+        toast((s.dataset.selftest||"模型")+" 自检通过：可正常加载与推理","ok");
+      },1400);
+      return;
+    }
+    var d=e.target.closest("[data-download]");
+    if(d){
+      if(d.disabled) return;
+      d.disabled=true; var o=d.textContent; d.textContent="下载中 0%";
+      var p=0; var timer=setInterval(function(){
+        p+=Math.floor(Math.random()*18)+8; if(p>=100){p=100;clearInterval(timer);d.disabled=false;d.textContent=o;toast("下载完成，可在资产行自检","ok");}
+        else d.textContent="下载中 "+p+"%";
+      },420);
+      return;
+    }
+    var t=e.target.closest("[data-test]");
+    if(t){
+      if(t.disabled) return;
+      var orig=t.textContent; t.disabled=true; t.textContent="测试中…";
+      setTimeout(function(){t.disabled=false;t.textContent=orig;toast("连接正常（原型模拟）","ok");},1100);
+      return;
+    }
+    var tt=e.target.closest("[data-toast]");
+    if(tt && !tt.closest(".menu")){ toast(tt.dataset.toast); }
+  });
+
+  var bs=$("#bulk-selftest");
+  if(bs) bs.addEventListener("click",function(){
+    toast("已开始批量自检，结果会逐行更新");
+    $$(".arow").forEach(function(r,i){
+      setTimeout(function(){markReady(r);},500+i*450);
+    });
+  });
+
+  /* ---------- 端点弹窗 ---------- */
+  var mask=$("#modal-mask"), box=$("#modal-box");
+  var PRESETS={
+    llm:["阿里百炼（OpenAI 兼容）","DeepSeek","Kimi","Ollama 本地","LM Studio 本地","自定义"],
+    asr:["阿里百炼 Qwen-Audio","Groq Whisper","自定义 OpenAI 兼容"],
+    tts:["阿里百炼 CosyVoice","Edge 云端（免密钥）","自定义 OpenAI 兼容"],
+    vision:["阿里百炼 qwen-vl","自定义 OpenAI 兼容"],
+    music:["阿里 Fun-Music","自定义"]
+  };
+  var TITLES={llm:"添加文案端点",asr:"添加语音云端配置",tts:"添加云端音色",vision:"添加视觉端点",music:"配置云端配乐"};
+  function openModal(domain){
+    var ps=(PRESETS[domain]||PRESETS.custom||["自定义"]).map(function(p){return "<option>"+p+"</option>";}).join("");
+    box.innerHTML=
+      '<div class="modal-h"><h3>'+(TITLES[domain]||"添加配置")+'</h3><button class="x" data-close>×</button></div>'+
+      '<div class="modal-b">'+
+        '<div class="frow"><div><label class="fld-l">名称</label><input class="input" placeholder="例如：百炼编剧主力"></div>'+
+        '<div><label class="fld-l">服务商预设</label><select class="select">'+ps+'</select></div></div>'+
+        '<label class="fld-l">接口地址（Base URL）</label><input class="input mono" placeholder="https://…/v1">'+
+        '<label class="fld-l">API Key</label><input class="input mono" type="password" placeholder="sk-…（仅存本机）">'+
+        '<label class="fld-l">模型名</label><input class="input mono" placeholder="例如 qwen3.8-max">'+
+        '<div class="note-bar" style="margin:6px 0 0"><svg class="ic"><use href="#i-shield"/></svg><span>密钥加密存于本机数据库，日志与导出物不含密钥。</span></div>'+
+      '</div>'+
+      '<div class="modal-f"><button class="btn" data-close>取消</button><button class="btn" data-test-modal>测连接</button><button class="btn primary" data-save>保存</button></div>';
+    mask.classList.add("open");
+  }
+  function closeModal(){mask.classList.remove("open");}
+  document.addEventListener("click",function(e){
+    var o=e.target.closest("[data-open-modal]");
+    if(o){openModal(o.dataset.openModal);return;}
+    if(e.target===mask || e.target.closest("[data-close]")){closeModal();return;}
+    if(e.target.closest("[data-save]")){closeModal();toast("已保存（原型，未写后端）","ok");return;}
+    if(e.target.closest("[data-test-modal]")){toast("连接测试通过（原型模拟）","ok");}
+  });
+  document.addEventListener("keydown",function(e){if(e.key==="Escape")closeModal();});
+})();
+</script>
+</body>
+</html>
