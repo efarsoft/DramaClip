@@ -65,6 +65,26 @@ from dramaclip.infra.storage.repos import projects as projects_repo
 #: （2026-11-26 实测占全量套件近四成）；等待可被取消打断。
 _VARIANT_GAP_S = 3.0
 
+#: 非致命连续失败达到该条数时警告一次（不中断批处理）；停批只留给致命错误。
+_CONTINUE_WARN_AFTER = 3
+
+
+def _is_fatal_plan_error(exc: BaseException) -> bool:
+    """规划期第一条就该停批的不可恢复错误：额度 / 鉴权 / 磁盘。
+
+    额度有专门异常类；鉴权与磁盘在底层客户端尚未统一异常类型前用消息子串兜底。
+    限流、网络抖动、单条素材不足或候选重叠等都不属于这一类——它们不该让整批中断。
+    """
+    if isinstance(exc, LlmQuotaExceeded):
+        return True
+    message = str(exc)
+    return (
+        "401" in message
+        or "403" in message
+        or "磁盘" in message
+        or "disk" in message.lower()
+    )
+
 
 def _effective_settings(context: AppContext, project_id: str) -> dict[str, str]:
     """全局默认 + 项目级覆盖（规格 §4.3 的「默认 + 覆盖」）。
@@ -420,9 +440,10 @@ def _run_plan_variants(
         total = sum(len(axis) * k for axis in axes.values())
         done_count = 0
         failures: list[str] = []
-        # 规划熔断（第二梯队②）：连续 3 条方案失败 → 停批（费钱的 LLM 调用
-        # 不再逐条烧完 K 条变体）；鉴权/额度耗尽/磁盘满类不可恢复 → 第一条
-        # 失败就停（重试没有意义）。ASR/TTS 域外错误照旧逐条跳过。
+        # 失败策略：鉴权/额度/磁盘类不可恢复错误第一条即停（重试没有意义）；
+        # 其余单条失败照旧记账并继续剩余变体，连续失败到阈值只警告一次——
+        # 候选内容问题与瞬时错误都不该拖垮整批，是否在持续失败时降速/减半
+        # 待真实失败分布校准后再定。
         consecutive_failures = 0
         # C1 预合成的候选：本批成功落库的方案（失败/超重叠的不预热）。
         presynth_candidates: list[PlanData] = []
@@ -560,26 +581,18 @@ def _run_plan_variants(
                     failures.append(f"{tag}: {exc}")
                     context.job_store.append_detail(job_id, failures[-1])
                     context.notifier.log("error", f"{tag} 方案失败: {exc}")
-                    consecutive_failures += 1
-                    _msg = str(exc)
-                    _fatal = (
-                        isinstance(exc, LlmQuotaExceeded)
-                        or "401" in _msg
-                        or "403" in _msg
-                        or "磁盘" in _msg
-                        or "disk" in _msg.lower()
-                    )
-                    if _fatal:
+                    if _is_fatal_plan_error(exc):
                         context.notifier.log(
                             "error", "不可恢复错误（鉴权/额度/磁盘），规划停批——修复配置后重新规划"
                         )
                         raise
-                    if consecutive_failures >= 3:
+                    consecutive_failures += 1
+                    if consecutive_failures == _CONTINUE_WARN_AFTER:
                         context.notifier.log(
-                            "error", f"连续 {consecutive_failures} 条方案失败，规划停批——"
-                            "检查网络/模型配置后重新规划"
+                            "warning",
+                            f"已连续 {consecutive_failures} 条方案失败，按当前策略继续尝试剩余方案；"
+                            "若长时间无成功，请检查网络或模型配置",
                         )
-                        raise
                 else:
                     consecutive_failures = 0
                 done_count += 1

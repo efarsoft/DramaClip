@@ -36,6 +36,7 @@ from dramaclip.engines.narration.models import (
     PlanData,
     TimelineSegment,
 )
+from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
 from dramaclip.flows import narration as flows_narration
 from dramaclip.flows import plan_runner
 from dramaclip.infra import jobs
@@ -2212,3 +2213,117 @@ def test_raw_clip_story_lines_soft_and_hard_avoid_across_batches(
     assert all(str(row["angle"]) != "药方调包" for row in third_plans), (
         "已导出的故事线不得再出"
     )
+
+
+@pytest.mark.parametrize(
+    ("exc", "fatal"),
+    [
+        (LlmQuotaExceeded("今日额度用尽"), True),
+        (RuntimeError("HTTP 401 unauthorized"), True),
+        (RuntimeError("403 forbidden"), True),
+        (RuntimeError("磁盘空间不足"), True),
+        (RuntimeError("disk full"), True),
+        (RuntimeError("429 rate limited"), False),
+        (ValueError("取材与第 1 条重叠 80%"), False),
+        (RuntimeError("connection reset by peer"), False),
+    ],
+)
+def test_plan_fatal_error_classification(exc: Exception, fatal: bool) -> None:
+    assert plan_runner._is_fatal_plan_error(exc) is fatal
+
+
+def _patch_all_variants_fail(
+    monkeypatch: pytest.MonkeyPatch,
+    calls: list[str],
+    failure_factory,
+) -> None:
+    """把选题与成稿都桩掉：固定 k 条意图，成稿按序抛 failure_factory(i)。
+
+    评分与变体间隔一并跳过——这组用例只验证批执行的失败策略，不烧 LLM、不 sleep。
+    """
+
+    def fake_angles(*args: Any, **kwargs: Any) -> list[flows_narration._Variant]:
+        k = int(kwargs.get("k", args[5] if len(args) > 5 else 1))
+        return [
+            flows_narration._Variant(
+                name=f"故障线 {i}", reason="", episode_numbers=[1], angle_block=""
+            )
+            for i in range(k)
+        ]
+
+    def fake_plan_one(*_args: Any, **_kwargs: Any) -> tuple[PlanData, list[str]]:
+        index = len(calls) + 1
+        calls.append(str(index))
+        raise failure_factory(index)
+
+    monkeypatch.setattr(plan_runner, "_traced_angle_variants", fake_angles)
+    monkeypatch.setattr(plan_runner, "_plan_one", fake_plan_one)
+    monkeypatch.setattr(plan_runner, "_score_batch", lambda *a, **k: None)
+    monkeypatch.setattr(plan_runner, "_VARIANT_GAP_S", 0.0)
+
+
+def test_consecutive_nonfatal_failures_do_not_abort_batch(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T0-3：连续 3 条非致命失败不再 raise 停批，剩余变体仍被尝试，失败照常汇总。"""
+    project_id = _seed_project_with_analysis(memory_db, tmp_path, sample_video)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    calls: list[str] = []
+    _patch_all_variants_fail(
+        monkeypatch,
+        calls,
+        lambda i: RuntimeError(f"模拟瞬时故障 #{i}"),
+    )
+
+    job_id = str(harness.rpc(
+        "narration.plan_variants",
+        {"project_id": project_id, "modes": ["raw_clip"], "k": 4},
+    )["job_id"])
+    status = _wait_terminal(harness, job_id)
+
+    # 旧实现在第 3 条后 raise，_plan_one 只会被调 3 次且 job 走「异常终止」覆盖。
+    assert calls == ["1", "2", "3", "4"], "非致命连续失败不应中断剩余变体"
+    assert status["status"] == "failed"
+    error = str(status.get("error") or "")
+    assert "模拟瞬时故障 #4" in error, "逐条失败原因仍要汇总进 job 错误"
+    assert "规划任务异常终止" not in error, "失败在单条守卫内消化，不应逃逸成外层异常"
+    warnings = [
+        str(m["params"]["message"])
+        for m in harness.sent
+        if m["method"] == "log.append" and m["params"]["level"] == "warning"
+    ]
+    assert any("继续尝试剩余方案" in line for line in warnings), (
+        f"达到连续阈值应给一条继续警告：{warnings}"
+    )
+    assert job_id not in harness.context.cancel_events
+
+
+def test_fatal_plan_error_stops_batch_immediately(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """额度/鉴权/磁盘类致命错误第一条即停：不尝试后续变体，异常落到外层终态。"""
+    project_id = _seed_project_with_analysis(memory_db, tmp_path, sample_video)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    calls: list[str] = []
+    _patch_all_variants_fail(
+        monkeypatch,
+        calls,
+        lambda i: LlmQuotaExceeded(f"额度耗尽 #{i}"),
+    )
+
+    job_id = str(harness.rpc(
+        "narration.plan_variants",
+        {"project_id": project_id, "modes": ["raw_clip"], "k": 4},
+    )["job_id"])
+    status = _wait_terminal(harness, job_id)
+
+    assert calls == ["1"], "致命错误必须立即停批，不继续烧后续调用"
+    assert status["status"] == "failed"
+    assert str(status.get("error") or "").startswith("规划任务异常终止: LlmQuotaExceeded")
+    assert job_id not in harness.context.cancel_events

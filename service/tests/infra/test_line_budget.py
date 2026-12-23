@@ -66,7 +66,9 @@ _FILE_RATCHET: dict[str, int] = {
     # 规划 flow：运行设置注入、评分/复述反馈与故事线兜底同链，随规划阶段拆分。
     "dramaclip/flows/narration.py": 999,
     # 方案批量执行器：选题、证据、故事线去重与单方案落库同链，随批量编排拆分。
-    "dramaclip/flows/plan_runner.py": 816,
+    # 失败批处理策略：致命错误判定抽为模块函数，非致命连续失败改为警告并继续，
+    # 不再因连续条数 raise 停批；待失败归因词表外迁后随降随收。
+    "dramaclip/flows/plan_runner.py": 829,
 }
 
 _FUNC_RATCHET: dict[str, int] = {
