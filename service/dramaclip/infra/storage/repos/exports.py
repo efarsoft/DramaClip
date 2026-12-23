@@ -93,6 +93,9 @@ STATUS_FAILED = "failed"
 STATUS_COMPLETED = "completed"
 STATUS_CANCELLED = "cancelled"
 
+# 仍占用渲染/配音资源、自动路径不应重复提交的状态。
+_ACTIVE_STATUSES = (STATUS_PENDING, STATUS_RUNNING)
+
 
 def create(
     conn: sqlite3.Connection,
@@ -250,6 +253,22 @@ def list_by_project(conn: sqlite3.Connection, project_id: str) -> list[dict[str,
         (project_id,),
     ).fetchall()
     return [_row(row) for row in rows]
+
+
+def find_active_by_plan(conn: sqlite3.Connection, plan_id: str) -> dict[str, Any] | None:
+    """该方案最近一条仍在排队/渲染中的导出；没有则 None。
+
+    一键自动路径据此对重复点击/重试去重，避免同一方案并发烧 TTS 与渲染；
+    手动失败重试不受影响（失败/取消/完成都不算在途）。
+    """
+    placeholders = ",".join("?" for _ in _ACTIVE_STATUSES)
+    row = conn.execute(
+        f"SELECT {', '.join(_COLUMNS)} FROM export_jobs"
+        f" WHERE narration_plan_id = ? AND status IN ({placeholders})"
+        " ORDER BY created_at DESC LIMIT 1",
+        (plan_id, *_ACTIVE_STATUSES),
+    ).fetchone()
+    return _row(row) if row is not None else None
 
 
 _WORKS_KEYS = (
