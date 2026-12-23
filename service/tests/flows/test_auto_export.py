@@ -193,3 +193,45 @@ def test_find_duplicate_ignores_cross_form_and_distinct_material() -> None:
         _clip(episode="ep9"), [("x", _clip(episode="ep1"))]
     )
     assert distinct is None
+
+
+def test_build_history_filters_status_batch_dedup_and_bad_rows() -> None:
+    export_rows = [
+        {"narration_plan_id": "done_old", "status": "completed"},
+        {"narration_plan_id": "running_old", "status": "running"},
+        {"narration_plan_id": "failed_old", "status": "failed"},
+        {"narration_plan_id": "in_batch", "status": "completed"},
+        {"narration_plan_id": "done_old", "status": "completed"},
+        {"narration_plan_id": "broken", "status": "completed"},
+    ]
+    plan_rows = {
+        "done_old": _row("done_old", _clip(episode="ep_old"), angle="旧成片"),
+        "running_old": _row("running_old", _clip(episode="ep_run")),
+        "in_batch": _row("in_batch", _clip()),
+        "broken": {"id": "broken", "plan_data": None},
+    }
+
+    history = auto_export.build_export_history(
+        export_rows,
+        lambda pid: plan_rows.get(pid),
+        exclude_plan_ids={"in_batch"},
+    )
+
+    labels = [label for label, _plan in history]
+    assert labels == ["旧成片", "角度running_old"]
+
+
+def test_build_history_respects_limit_and_loader_errors() -> None:
+    export_rows = [
+        {"narration_plan_id": f"p{i}", "status": "completed"} for i in range(5)
+    ]
+
+    def loader(pid: str):
+        if pid == "p0":
+            raise RuntimeError("db locked")
+        return _row(pid, _clip(episode=pid))
+
+    history = auto_export.build_export_history(export_rows, loader, limit=2)
+
+    assert len(history) == 2
+    assert [label for label, _ in history] == ["角度p1", "角度p2"]

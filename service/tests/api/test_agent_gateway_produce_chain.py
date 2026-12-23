@@ -22,6 +22,8 @@ class _FakeRouter:
         self.timeouts: list[float | None] = []
         # jobs.get 状态脚本：job_id → 依次弹出的状态（最后一个为驻留态）
         self.job_statuses: dict[str, list[dict[str, Any] | str]] = {}
+        # jobs.get 失败终态的错误文本覆盖（模拟额度 / 鉴权 / 磁盘等真实消息）
+        self.job_errors: dict[str, str] = {}
 
     def call(self, request: RpcRequest, *, timeout_s: float | None = None) -> RpcResponse:
         self.timeouts.append(timeout_s)
@@ -71,7 +73,7 @@ class _FakeRouter:
             status = statuses.pop(0) if len(statuses) > 1 else statuses[0]
             job: dict[str, Any] = {"id": job_id, "status": status}
             if status != "completed":
-                job["error"] = f"{job_id} 出错（测试注入）"
+                job["error"] = self.job_errors.get(job_id) or f"{job_id} 出错（测试注入）"
             result = {"job": job}
         return RpcResponse(id=request.id, result=result)
 
@@ -398,3 +400,208 @@ def test_produce_chain_other_domain_errors_propagate() -> None:
         agent_gateway.handle_produce_chain(
             lambda: router, {"project_id": "p1", "modes": ["full_narration"]}
         )
+
+
+def _auto_export_result(
+    *,
+    candidates: int = 2,
+    submitted: int = 1,
+    deduped: int = 0,
+    failed_fatal: int = 0,
+    stop_reason: str | None = None,
+    exports: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    if exports is None:
+        exports = (
+            [{"plan_id": "p1", "export_id": "e1", "status": "submitted", "warnings": []}]
+            if submitted or deduped
+            else []
+        )
+    return {
+        "exports": exports,
+        "skipped": [],
+        "rejected": [],
+        "failures": [],
+        "summary": {
+            "candidates": candidates,
+            "submitted": submitted,
+            "deduped": deduped,
+            "skipped": 0,
+            "rejected": 0,
+            "failed_transient": 0,
+            "failed_fatal": failed_fatal,
+        },
+        "stop_reason": stop_reason,
+    }
+
+
+class _ExportRunner:
+    """记录网关调用批次参数的注入导出器。"""
+
+    def __init__(self, result: dict[str, Any] | None = None) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.result = result or _auto_export_result()
+
+    def __call__(self, *, project_id: str, batch_id: str, max_exports: int):
+        self.calls.append(
+            {"project_id": project_id, "batch_id": batch_id, "max_exports": max_exports}
+        )
+        return self.result
+
+
+def _chain_body(**overrides: Any) -> dict[str, Any]:
+    body = {"project_id": "p1", "modes": ["full_narration"], "k": 2}
+    body.update(overrides)
+    return body
+
+
+def test_auto_export_runs_after_completed_plan_with_cap() -> None:
+    router = _FakeRouter()
+    runner = _ExportRunner()
+
+    out = agent_gateway.handle_produce_chain(
+        lambda: router,
+        _chain_body(auto_export=True, max_exports=3),
+        auto_exporter=runner,
+    )
+
+    assert runner.calls == [
+        {"project_id": "p1", "batch_id": "j_plan", "max_exports": 3}
+    ]
+    assert out["ok"] is True
+    assert out["plan_status"] == "completed"
+    assert out["batch_id"] == "j_plan"
+    assert out["export_submitted"] is True
+    assert out["summary"]["accepted"] == 1
+    assert out["exports"][0]["export_id"] == "e1"
+    # 规划 RPC 入参不被自动导出选项污染（旧契约精确相等）
+    plan_call = next(c for c in router.calls if c[0] == "narration.plan_variants")
+    assert plan_call[1] == {"project_id": "p1", "modes": ["full_narration"], "k": 2}
+
+
+def test_auto_export_deduped_counts_as_accepted_but_not_new_submit() -> None:
+    runner = _ExportRunner(
+        _auto_export_result(submitted=0, deduped=2, candidates=2)
+    )
+    out = agent_gateway.handle_produce_chain(
+        lambda: _FakeRouter(),
+        _chain_body(auto_export=True, max_exports=3),
+        auto_exporter=runner,
+    )
+    assert out["summary"]["accepted"] == 2
+    assert out["summary"]["submitted"] == 0
+    assert out["summary"]["deduped"] == 2
+    assert out["export_submitted"] is True
+
+
+@pytest.mark.parametrize("cap", [None, 0, 4, -1, "3", True])
+def test_auto_export_requires_explicit_small_integer_cap(cap: Any) -> None:
+    router = _FakeRouter()
+    runner = _ExportRunner()
+
+    with pytest.raises(ValueError):
+        agent_gateway.handle_produce_chain(
+            lambda: router,
+            _chain_body(auto_export=True, max_exports=cap),
+            auto_exporter=runner,
+        )
+
+    assert runner.calls == []
+    assert not any(m == "analysis.start" for m, _ in router.calls)
+
+
+def test_auto_export_requires_runner_in_standalone_runtime() -> None:
+    with pytest.raises(NotImplementedError):
+        agent_gateway.handle_produce_chain(
+            lambda: _FakeRouter(),
+            _chain_body(auto_export=True, max_exports=3),
+            auto_exporter=None,
+        )
+
+
+def test_without_auto_flag_runner_is_never_called() -> None:
+    router = _FakeRouter()
+    runner = _ExportRunner()
+
+    out = agent_gateway.handle_produce_chain(
+        lambda: router, _chain_body(), auto_exporter=runner
+    )
+
+    assert runner.calls == []
+    assert out["export_submitted"] is False
+    assert "未执行" in out["hint"]
+
+
+def test_plan_failure_with_stored_plans_still_exports_partial() -> None:
+    router = _FakeRouter()
+    router.job_statuses["j_plan"] = ["running", "failed"]
+    runner = _ExportRunner(_auto_export_result(candidates=2, submitted=1))
+
+    out = agent_gateway.handle_produce_chain(
+        lambda: router,
+        _chain_body(auto_export=True, max_exports=3),
+        auto_exporter=runner,
+    )
+
+    assert out["plan_status"] == "failed"
+    assert "plan_warning" in out
+    assert runner.calls[0]["batch_id"] == "j_plan"
+    assert out["summary"]["submitted"] == 1
+
+
+def test_plan_failure_zero_plans_fatal_raises_non_2xx() -> None:
+    router = _FakeRouter()
+    router.job_statuses["j_plan"] = ["running", "failed"]
+    router.job_errors["j_plan"] = "LLM 鉴权失败 401 Unauthorized"
+    runner = _ExportRunner(
+        _auto_export_result(candidates=0, submitted=0, exports=[])
+    )
+
+    with pytest.raises(ValueError, match="未产出任何方案"):
+        agent_gateway.handle_produce_chain(
+            lambda: router,
+            _chain_body(auto_export=True, max_exports=3),
+            auto_exporter=runner,
+        )
+
+
+def test_plan_failure_zero_plans_nonfatal_returns_structured_empty() -> None:
+    router = _FakeRouter()
+    router.job_statuses["j_plan"] = ["running", "failed"]
+    runner = _ExportRunner(
+        _auto_export_result(candidates=0, submitted=0, exports=[])
+    )
+
+    out = agent_gateway.handle_produce_chain(
+        lambda: router,
+        _chain_body(auto_export=True, max_exports=3),
+        auto_exporter=runner,
+    )
+
+    assert out["plan_status"] == "failed"
+    assert out["ok"] is False
+    assert out["export_submitted"] is False
+    assert out["summary"]["accepted"] == 0
+
+
+def test_export_fatal_stop_is_partial_200_with_stop_reason() -> None:
+    runner = _ExportRunner(
+        _auto_export_result(
+            candidates=3,
+            submitted=1,
+            failed_fatal=1,
+            stop_reason="fatal_error",
+        )
+    )
+
+    out = agent_gateway.handle_produce_chain(
+        lambda: _FakeRouter(),
+        _chain_body(auto_export=True, max_exports=3),
+        auto_exporter=runner,
+    )
+
+    # 已提交一条后的导出致命停止是部分成功：HTTP 层不抛，交给汇总 / 界面转人工。
+    assert out["stop_reason"] == "fatal_error"
+    assert out["ok"] is False
+    assert out["summary"]["submitted"] == 1
+    assert out["summary"]["failed_fatal"] == 1

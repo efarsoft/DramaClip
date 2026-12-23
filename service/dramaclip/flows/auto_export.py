@@ -23,6 +23,12 @@ from dramaclip.flows import job_errors, quick_cut
 #: 自动批量导出的初始保守上限（条 / 批）。完整费用 / 时长预算与速率熔断在后续版本。
 DEFAULT_MAX_EXPORTS = 3
 
+#: 作为跨批近重复基准的导出状态：在途与已完成都已产生（或承诺）合成 / 渲染成本。
+_HISTORY_EXPORT_STATUSES = ("pending", "running", "completed")
+
+#: 近重复历史基准最多回看多少条有效导出，避免把项目全量历史拖进两两比较。
+DEFAULT_HISTORY_LIMIT = 20
+
 # (context, params) -> export.submit 的批量结果形状
 Submitter = Callable[[Any, dict[str, Any]], dict[str, Any]]
 # (context, plan_id) -> 在途导出记录或 None
@@ -323,3 +329,91 @@ def run_auto_export(
         "summary": summary,
         "stop_reason": stop_reason,
     }
+
+
+def build_export_history(
+    export_rows: list[dict[str, Any]],
+    plan_loader: Callable[[str], dict[str, Any] | None],
+    *,
+    exclude_plan_ids: set[str] | None = None,
+    limit: int = DEFAULT_HISTORY_LIMIT,
+) -> list[LabeledPlan]:
+    """把近期在途 / 已完成导出还原成近重复比较基准 ``(标签, PlanData)``。
+
+    ``export_rows`` 由调用方按时间倒序给出；本批方案通过 ``exclude_plan_ids``
+    排除（批内重复由 ``chosen`` 处理，避免自己跟自己比）。方案已删或数据损坏的
+    导出跳过，读取异常不影响自动导出主路径。
+    """
+    excluded = set(exclude_plan_ids or ())
+    history: list[LabeledPlan] = []
+    seen: set[str] = set()
+    for export_row in export_rows or []:
+        pid = str(
+            quick_cut._field(export_row, "narration_plan_id")  # noqa: SLF001
+            or quick_cut._field(export_row, "plan_id")  # noqa: SLF001
+            or ""
+        )
+        status = str(quick_cut._field(export_row, "status") or "")  # noqa: SLF001
+        if (
+            not pid
+            or pid in excluded
+            or pid in seen
+            or status not in _HISTORY_EXPORT_STATUSES
+        ):
+            continue
+        seen.add(pid)
+        try:
+            plan_row = plan_loader(pid)
+        except Exception:  # noqa: BLE001 - 历史基准是增强，读失败跳过该条
+            continue
+        plan = _parse_plan(plan_row)
+        if plan is None:
+            continue
+        label = str(quick_cut._field(plan_row, "angle") or pid)  # noqa: SLF001
+        history.append((label, plan))
+        if len(history) >= limit:
+            break
+    return history
+
+
+def run_auto_export_for_batch(
+    context: Any,
+    project_id: str,
+    batch_id: str,
+    *,
+    max_exports: int = DEFAULT_MAX_EXPORTS,
+    history_limit: int = DEFAULT_HISTORY_LIMIT,
+    voice_checker: quick_cut.VoiceChecker | None = None,
+    submitter: Submitter | None = None,
+    find_active: ActiveFinder | None = None,
+    dedupe_duplicates: bool = True,
+) -> dict[str, Any]:
+    """按规划批次读取本批方案与跨批导出历史后执行自动导出。
+
+    供服务装配层 / 网关注入器调用：调用方只给项目与批次，仓储读取与历史装配在
+    此闭合；提交、在途去重、音色与软闸行为与 :func:`run_auto_export` 完全一致。
+    """
+    from dramaclip.infra.storage.repos import exports as exports_repo
+    from dramaclip.infra.storage.repos import plans as plans_repo
+
+    conn = context.conn
+    rows = plans_repo.list_by_batch(conn, project_id, batch_id)
+    batch_ids = {quick_cut._plan_id(row) for row in rows}  # noqa: SLF001
+    export_rows = exports_repo.list_by_project(conn, project_id)
+    history = build_export_history(
+        export_rows,
+        lambda pid: plans_repo.get(conn, pid),
+        exclude_plan_ids=batch_ids,
+        limit=history_limit,
+    )
+    return run_auto_export(
+        context,
+        rows=rows,
+        expected_project_id=project_id,
+        max_exports=max_exports,
+        voice_checker=voice_checker,
+        submitter=submitter,
+        find_active=find_active,
+        history=history,
+        dedupe_duplicates=dedupe_duplicates,
+    )

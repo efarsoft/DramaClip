@@ -463,11 +463,21 @@ class ServiceApp:
         read_context, read_conn = _open_read_context(context, data_dir)
         read_router = build_router(read_context, self._shutdown)
         self._dispatcher_for(router, read_router, rpc_executor, query_executor)
-        # Agent 网关与桌面 IPC 共用同一个 dispatcher/执行池。
+        # Agent 网关与桌面 IPC 共用同一个 dispatcher/执行池。自动导出步骤需要
+        # AppContext（仓储、音色预检、export.submit），在此绑定为批次执行器注入，
+        # 网关 HTTP 层不直接碰数据库，也不另写一套导出软闸。
+        from dramaclip.flows import auto_export as auto_export_flow
+
+        def _auto_exporter(project_id: str, batch_id: str, max_exports: int):
+            return auto_export_flow.run_auto_export_for_batch(
+                context, project_id, batch_id, max_exports=max_exports
+            )
+
         gateway = AgentGateway(
             conn,
             trace_dir=llm_trace_dir(context),
             dispatcher_provider=lambda: self._dispatcher,
+            auto_exporter=_auto_exporter,
         )
         context.gateway = gateway
         if (state := gateway.sync(settings)) is not None:

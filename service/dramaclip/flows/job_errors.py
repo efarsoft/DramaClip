@@ -34,6 +34,20 @@ def is_fatal_job_error(exc: BaseException) -> bool:
     if isinstance(exc, LlmQuotaExceeded):
         return True
     message = str(exc)
+    return _is_fatal_text(message)
+
+
+def is_fatal_message(message: str) -> bool:
+    """作业终态只回传错误文本时（网关轮询 ``jobs.get``）的致命回溯判定。
+
+    与 :func:`is_fatal_job_error` 共用同一组词，不另立口径；额度异常若在落库
+    文本里只剩中文描述，可能识别不到——这里保守地只认稳定状态码与磁盘词，漏判
+    的后果是按「零方案非致命失败」返回结构化终态，而不是误停一条本可继续的链。
+    """
+    return _is_fatal_text(str(message or ""))
+
+
+def _is_fatal_text(message: str) -> bool:
     return (
         "401" in message
         or "403" in message

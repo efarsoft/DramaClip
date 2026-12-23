@@ -29,6 +29,7 @@ from dramaclip.engines.narration import titles as titles_engine
 from dramaclip.engines.narration.copy_audit import review_copy
 from dramaclip.engines.narration.findings import ReviewReport
 from dramaclip.engines.semantic.llm_client import LlmUnavailable
+from dramaclip.flows import job_errors
 from dramaclip.infra.storage.repos import settings as settings_repo
 from dramaclip.transport.dispatcher import RpcDispatchBusy, RpcDispatcher, RpcDispatchTimeout
 from dramaclip.transport.result_models import ExportSubmitResult, NarrationPlanListResult
@@ -60,6 +61,22 @@ _PRODUCTION_CHAIN_METHODS = frozenset(
 
 _CHAIN_POLL_S = 2.0  # 链等待轮询间隔（测试可调小）
 _CHAIN_TERMINAL = frozenset({"completed", "failed", "cancelled"})
+
+#: 网关无人值守自动导出的保守硬顶：外部 agent 一次 produce_chain 最多新提交条数。
+#: 桌面端批量上限走自己的设置，不经此 HTTP 工具面；完整预算 / 速率熔断在后续版本。
+_AUTO_EXPORT_MAX_CAP = 3
+
+#: 自动导出执行器：(project_id, batch_id, max_exports) -> run_auto_export 汇总。
+#: 由服务装配层注入（绑定 AppContext）；独立 CLI 不注入，开启自动导出时如实 501。
+AutoExporter = Callable[[str, str, int], dict[str, Any]]
+
+
+class _ChainStageFailed(ValueError):
+    """分析 / 规划作业走到失败或取消终态；携带终态名供部分成功裁决。"""
+
+    def __init__(self, status: str, message: str) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class _ListPlansBody(BaseModel):
@@ -93,10 +110,11 @@ def _wait_job_terminal(
         if status in _CHAIN_TERMINAL:
             if status != "completed":
                 detail = str(job.get("error") or "")[:200]
-                raise ValueError(
+                raise _ChainStageFailed(
+                    status,
                     f"{label}未完成（{status}）"
                     + (f"：{detail}" if detail else "")
-                    + f"（job {job_id}）——请排查后重试 produce_chain"
+                    + f"（job {job_id}）——请排查后重试 produce_chain",
                 )
             return dict(job)
         remaining = deadline - time.monotonic()
@@ -111,16 +129,27 @@ def _wait_job_terminal(
 def handle_produce_chain(
     dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
     body: dict[str, Any],
+    auto_exporter: AutoExporter | None = None,
 ) -> dict[str, Any]:
-    """生产链一条龙（B3-14 无人值守入口）：等待分析终态 → 等待规划终态，不执行出片。
+    """生产链一条龙：等待分析终态 → 等待规划终态 → 可选自动批量导出。
 
     复用统一 dispatcher 走与桌面端同一份库函数/执行池（契约零漂移），不重造业务逻辑。
-    缺 dispatcher_provider（独立 CLI 无生产运行时）时如实回 501，不静默假绿。
+    ``auto_export`` 默认 false，此时只到规划终态（旧行为）；显式开启时必须带较小的
+    ``max_exports``，并由服务装配层注入批次导出器（在途去重、成本软闸与提交都在
+    ``flows.auto_export``）。规划 job 失败但已有方案落库时按部分成功导出；只有零方案
+    且错误属不可恢复类型时才整体抛错（HTTP 非 2xx）。
+    缺 dispatcher / 导出器（独立 CLI）时如实回 501，不静默假绿。
     """
     dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
     if dispatcher is None:
         raise NotImplementedError(
             "生产链端点需要服务内网关（带统一 dispatcher）；独立 CLI 不承载生产运行时"
+        )
+    auto_export = body.get("auto_export") is True
+    cap = _auto_export_cap(body) if auto_export else None
+    if auto_export and auto_exporter is None:
+        raise NotImplementedError(
+            "当前网关运行时未装配自动导出执行器；独立 CLI 不承载导出提交"
         )
     project_id = str(body.get("project_id") or "")
     if not project_id:
@@ -159,20 +188,142 @@ def handle_produce_chain(
         {"project_id": project_id, "modes": modes, "k": k},
     )
     plan_job = str(plan_result.get("job_id") or "")
-    if plan_job:
-        _wait_job_terminal(dispatcher, plan_job, "规划阶段", plan_timeout_s)
-    return {
-        "ok": True,
+    plan_status, plan_error = _wait_plan_terminal(
+        dispatcher,
+        plan_job,
+        plan_timeout_s,
+        tolerate_failure=auto_export,
+    )
+    batch_id = str(plan_result.get("batch_id") or plan_job)
+
+    base = {
         "project_id": project_id,
         "analysis_job_id": analysis_job,
         "analysis_stage": analysis_stage,
         "plan_job_id": plan_job,
+        "batch_id": batch_id,
+        "plan_status": plan_status,
         "modes": modes,
         "k": k,
-        "export_submitted": False,
-        "hint": "分析与规划均已到终态；本端点未执行 export.submit。"
-        "需要成片时，先用 narration.list_plans 取 plan_id，再单独调用 export.submit。",
     }
+    if not auto_export:
+        return {
+            **base,
+            "ok": True,
+            "export_submitted": False,
+            "hint": "分析与规划均已到终态；本端点未执行 export.submit。"
+            "需要成片时，先用 narration.list_plans 取 plan_id，再单独调用 export.submit。",
+        }
+
+    assert auto_exporter is not None and cap is not None
+    return _auto_export_tail(
+        auto_exporter,
+        project_id,
+        batch_id,
+        cap,
+        base,
+        plan_status=plan_status,
+        plan_error=plan_error,
+    )
+
+
+def _auto_export_cap(body: dict[str, Any]) -> int:
+    """网关自动导出必须显式带较小整数上限；缺省 / 越界 / 布尔都按参数错误拒绝。"""
+    raw = body.get("max_exports")
+    if raw is None or isinstance(raw, bool) or not isinstance(raw, int):
+        raise ValueError(
+            f"auto_export=true 时必须显式提供 1..{_AUTO_EXPORT_MAX_CAP} 的整数 max_exports"
+        )
+    if not 1 <= raw <= _AUTO_EXPORT_MAX_CAP:
+        raise ValueError(
+            f"max_exports 必须在 1..{_AUTO_EXPORT_MAX_CAP} 之间（网关当前保守上限）"
+        )
+    return raw
+
+
+def _wait_plan_terminal(
+    dispatcher: RpcDispatcher,
+    plan_job: str,
+    timeout_s: int,
+    *,
+    tolerate_failure: bool,
+) -> tuple[str, str]:
+    """等规划终态；自动链容忍 failed/cancelled（可能已有部分落库方案），其余上抛。
+
+    等待超时不是终态失败（作业可能仍在写库），任何模式下都不把它误判成可导出的
+    部分成功，因此超时异常照常传播。
+    """
+    if not plan_job:
+        return "completed", ""
+    try:
+        _wait_job_terminal(dispatcher, plan_job, "规划阶段", timeout_s)
+    except _ChainStageFailed as exc:
+        if not tolerate_failure:
+            raise
+        return exc.status, str(exc)
+    return "completed", ""
+
+
+def _auto_export_tail(
+    exporter: AutoExporter,
+    project_id: str,
+    batch_id: str,
+    cap: int,
+    base: dict[str, Any],
+    *,
+    plan_status: str,
+    plan_error: str,
+) -> dict[str, Any]:
+    """规划后调用批次导出器，并按「有无方案 + 是否致命」决定整体成败与汇总形状。"""
+    result = exporter(project_id=project_id, batch_id=batch_id, max_exports=cap)
+    if not isinstance(result, dict):
+        result = {}
+    summary = result.get("summary")
+    summary = summary if isinstance(summary, dict) else {}
+    candidates = int(summary.get("candidates") or 0)
+
+    if (
+        plan_status != "completed"
+        and candidates == 0
+        and job_errors.is_fatal_message(plan_error)
+    ):
+        raise ValueError(
+            f"规划{plan_status}且未产出任何方案，错误属不可恢复类型："
+            f"{plan_error[:200]}"
+        )
+
+    submitted = int(summary.get("submitted") or 0)
+    deduped = int(summary.get("deduped") or 0)
+    failed_fatal = int(summary.get("failed_fatal") or 0)
+    response: dict[str, Any] = {
+        **base,
+        "ok": (
+            plan_status == "completed"
+            and failed_fatal == 0
+            and result.get("stop_reason") is None
+        ),
+        "export_submitted": submitted + deduped > 0,
+        "summary": {
+            "accepted": submitted + deduped,
+            "submitted": submitted,
+            "deduped": deduped,
+            "skipped": int(summary.get("skipped") or 0),
+            "rejected": int(summary.get("rejected") or 0),
+            "failed_transient": int(summary.get("failed_transient") or 0),
+            "failed_fatal": failed_fatal,
+        },
+        "exports": result.get("exports") or [],
+        "skipped": result.get("skipped") or [],
+        "rejected": result.get("rejected") or [],
+        "failures": result.get("failures") or [],
+        "stop_reason": result.get("stop_reason"),
+    }
+    if plan_status != "completed":
+        response["plan_warning"] = (
+            f"规划作业{plan_status}，以下为已落库方案的部分自动导出结果；"
+            f"规划错误：{plan_error[:200]}"
+        )
+    return response
 
 
 def handle_list_plans(
@@ -377,13 +528,16 @@ def _routes(
     settings_provider: Callable[[], dict[str, str]],
     trace_dir: Path | None,
     dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    auto_exporter: AutoExporter | None = None,
 ) -> dict[str, Callable[[dict[str, Any]], Any]]:
     return {
         "/tools/audit_script": handle_audit_script,
         "/tools/audit_copy": handle_audit_copy,
         "/tools/draft_titles": lambda b: handle_draft_titles(b, settings_provider(), trace_dir),
         "/tools/retell_check": lambda b: handle_retell_check(b, settings_provider()),
-        "/tools/produce_chain": lambda b: handle_produce_chain(dispatcher_provider, b),
+        "/tools/produce_chain": lambda b: handle_produce_chain(
+            dispatcher_provider, b, auto_exporter
+        ),
         "/tools/list_plans": lambda b: handle_list_plans(dispatcher_provider, b),
         "/tools/export_submit": lambda b: handle_export_submit(dispatcher_provider, b),
         "/tools/export_status": lambda b: handle_export_status(dispatcher_provider, b),
@@ -396,10 +550,11 @@ def make_handler(
     settings_provider: Callable[[], dict[str, str]],
     trace_dir: Path | None = None,
     dispatcher_provider: Callable[[], RpcDispatcher | None] | None = None,
+    auto_exporter: AutoExporter | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     """构造带鉴权、有界 body 读取与统一 dispatcher 的 handler 类。"""
     concurrency = threading.BoundedSemaphore(_GATEWAY_MAX_CONCURRENCY)
-    routes = _routes(settings_provider, trace_dir, dispatcher_provider)
+    routes = _routes(settings_provider, trace_dir, dispatcher_provider, auto_exporter)
 
     class Handler(BaseHTTPRequestHandler):
         timeout = _BODY_READ_TIMEOUT_S
@@ -503,10 +658,12 @@ class AgentGateway:
         conn: sqlite3.Connection,
         trace_dir: Path | None = None,
         dispatcher_provider: Callable[[], RpcDispatcher | None] | None = None,
+        auto_exporter: AutoExporter | None = None,
     ) -> None:
         self._conn = conn
         self._trace_dir = trace_dir
         self._dispatcher_provider = dispatcher_provider
+        self._auto_exporter = auto_exporter
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -543,6 +700,7 @@ class AgentGateway:
                     lambda: settings,
                     self._trace_dir,
                     self._dispatcher_provider,
+                    self._auto_exporter,
                 ),
             )
             thread = threading.Thread(
