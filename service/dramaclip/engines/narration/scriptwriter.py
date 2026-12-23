@@ -17,7 +17,11 @@ from dramaclip.engines.narration import audit as A
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
 from dramaclip.engines.narration.prompt_rules import assemble as _assemble_rules
 from dramaclip.engines.narration.text_repair import repair_narration
-from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable
+from dramaclip.engines.semantic.llm_client import (
+    LlmClient,
+    LlmResponseFormatError,
+    LlmUnavailable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -732,13 +736,25 @@ def write_script_episodes(
             if raw is not None:
                 attempt_trace["raw"] = raw
             attempts.append(attempt_trace)
-            if isinstance(exc, LlmUnavailable) and attempt < _MAX_ATTEMPTS - 1:
+            # JSON/结构错误（LlmResponseFormatError 是 LlmUnavailable 子类，但端点
+            # 可达）退避无意义：下一轮 ask 已带 _FORMAT_REINFORCEMENT，立即重问。
+            if (
+                not isinstance(exc, LlmResponseFormatError)
+                and isinstance(exc, LlmUnavailable)
+                and attempt < _MAX_ATTEMPTS - 1
+            ):
                 # 端点停顿窗口常在分钟级：退避等窗口过去，背靠背重试只会再撞一次
                 delay = _RETRY_BACKOFF_S[min(attempt, len(_RETRY_BACKOFF_S) - 1)]
                 logger.warning(
-                    "LLM 网络类失败，%.0fs 后重试 (%d/%d)", delay, attempt + 1, _MAX_ATTEMPTS
+                    "LLM 服务类失败，%.0fs 后重试 (%d/%d)", delay, attempt + 1, _MAX_ATTEMPTS
                 )
                 time.sleep(delay)
+            elif isinstance(exc, LlmResponseFormatError):
+                logger.info(
+                    "剧本第 %d 轮结构化输出失败（%s），带格式强化立即重问",
+                    attempt + 1,
+                    type(exc).__name__,
+                )
             continue
         attempts.append(
             {

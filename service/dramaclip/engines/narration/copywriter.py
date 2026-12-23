@@ -20,7 +20,12 @@ from dramaclip.engines.narration.models import (
 )
 from dramaclip.engines.narration.prompt_rules import assemble as _assemble_rules
 from dramaclip.engines.narration.text_repair import repair_narration
-from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable, client_for
+from dramaclip.engines.semantic.llm_client import (
+    LlmClient,
+    LlmResponseFormatError,
+    LlmUnavailable,
+    client_for,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +34,14 @@ _ATTEMPTS = 2
 # 端点停顿窗口常在分钟级（2026-10-06 真机：连续两波 >240s 的字节间停顿整条报废）：
 # 网络类失败退避后再试，别背靠背撞同一堵墙。格式类失败（模型手滑）不退避。
 _COPY_RETRY_BACKOFF_S = (15.0, 30.0)
+
+#: JSON 解析失败的下一轮纠错指令。不回拼异常里的模型原文（可能是大段散文），
+#: 只重申输出契约；与 flow_writer 的格式反馈同口径。
+_FORMAT_RETRY_NOTE = (
+    "\n\n【上一轮没有返回可解析的 JSON】本轮只输出一个 JSON 对象："
+    '{"lines": [{"id": "槽位id", "text": "解说文案"}]}，'
+    "不要解说正文、Markdown 代码围栏或任何解释；槽位 id 与数量严格按上面的清单。\n"
+)
 
 
 # 注册表/可编辑 UI 的缺省文本。运行时按模式组装见 _structure_prompt；
@@ -554,29 +567,51 @@ def write_plan_copy(
             raw = llm.chat_json(system, round_prompt, temperature=0.75)
             filled = _sanitize(raw, plan.narration_texts, target_set)
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
-            entry: dict[str, Any] = {"error": f"{type(exc).__name__}: {exc}"}
+            # 结构/格式类（含 LlmResponseFormatError——它虽是 LlmUnavailable 子类，
+            # 但端点是通的）退避等待无意义，应立即带纠错反馈重问；只有网络/限流/
+            # 截断等服务类 LlmUnavailable 才按分钟级退避。
+            format_like = isinstance(
+                exc,
+                (LlmResponseFormatError, ValueError, TypeError, KeyError),
+            )
+            entry: dict[str, Any] = {
+                "error": f"{type(exc).__name__}: {exc}",
+                "error_kind": "format" if format_like else "service",
+            }
             if isinstance(exc, LlmUnavailable):
                 if exc.raw_head:
                     entry["raw_head"] = exc.raw_head
                 if exc.finish_reason:
                     entry["finish_reason"] = exc.finish_reason
             attempts.append(entry)
-            if isinstance(exc, LlmUnavailable) and round_index < _ATTEMPTS - 1:
+            if (
+                not format_like
+                and isinstance(exc, LlmUnavailable)
+                and round_index < _ATTEMPTS - 1
+            ):
                 delay = _COPY_RETRY_BACKOFF_S[
                     min(round_index, len(_COPY_RETRY_BACKOFF_S) - 1)
                 ]
                 logger.warning(
-                    "LLM 网络类失败，%.0fs 后重试 (%d/%d)", delay, round_index + 1, _ATTEMPTS
+                    "LLM 服务类失败，%.0fs 后重试 (%d/%d)", delay, round_index + 1, _ATTEMPTS
                 )
                 time.sleep(delay)
-            elif isinstance(exc, ValueError) and round_index < _ATTEMPTS - 1:
-                # 违例反馈注入（编剧链 _FORMAT_REINFORCEMENT 同款纪律）：原样
-                # 重发同一 prompt 等于期待模型原样再犯——漏槽/元叙述/复读这些
-                # _sanitize 硬闸的具体违例必须喂回去，第二轮才有得改。
-                round_prompt = user_prompt + (
-                    f"\n\n【上一稿被判无效，原因】{exc}\n"
-                    "这一稿必须避开该问题：漏掉的槽位补齐、元叙述词（镜头/画面/素材类）"
-                    "换成故事内的表述、整句复读换角度；按原要求完整输出全部槽位。"
+            elif format_like and round_index < _ATTEMPTS - 1:
+                # 反馈注入（编剧链 _FORMAT_REINFORCEMENT 同款纪律）：原样重发同一
+                # prompt 等于期待模型原样再犯。JSON 解析失败只重申契约（异常里带
+                # 模型散文，不回拼）；_sanitize 硬闸违例则把具体原因喂回去。
+                if isinstance(exc, LlmResponseFormatError):
+                    round_prompt = user_prompt + _FORMAT_RETRY_NOTE
+                else:
+                    round_prompt = user_prompt + (
+                        f"\n\n【上一稿被判无效，原因】{exc}\n"
+                        "这一稿必须避开该问题：漏掉的槽位补齐、元叙述词（镜头/画面/素材类）"
+                        "换成故事内的表述、整句复读换角度；按原要求完整输出全部槽位。"
+                    )
+                logger.info(
+                    "文案第 %d 轮结构化输出失败（%s），带反馈立即重问",
+                    round_index + 1,
+                    type(exc).__name__,
                 )
             continue
         attempts.append({"raw": raw, "accepted": True})

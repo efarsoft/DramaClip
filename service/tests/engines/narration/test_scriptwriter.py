@@ -9,6 +9,7 @@ import pytest
 
 from dramaclip.engines.narration import scriptwriter
 from dramaclip.engines.narration.scriptwriter import Script, write_script_episodes
+from dramaclip.engines.semantic.llm_client import LlmResponseFormatError
 
 _VALID_PAYLOAD: dict[str, Any] = {
     "hook": "开场钩子",
@@ -437,6 +438,20 @@ def test_retry_prompt_appends_format_reinforcement() -> None:
     assert llm.users[1].startswith(llm.users[0]), "强化指令追加在原 prompt 末尾"
     assert "格式强化" in llm.users[1]
     assert "只输出 JSON" in llm.users[1]
+
+
+def test_json_format_failure_does_not_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    """JSON 解析失败虽是 LlmUnavailable 子类，但端点可达：不退避，按格式强化快速重试。"""
+    slept: list[float] = []
+    monkeypatch.setattr(scriptwriter.time, "sleep", slept.append)
+    llm = FakeLLM([LlmResponseFormatError("未返回有效 JSON（输出开头：一篇散文）")])
+
+    with pytest.raises(ValueError, match="未产出合法剧本"):
+        _run(llm)
+
+    assert llm.calls == 3
+    assert slept == [], "格式错误不应走 15/30s 网络退避"
+    assert "只输出 JSON" in llm.users[1], "第二轮应带格式强化"
 
 
 def test_bad_raw_response_is_kept_in_trace(tmp_path) -> None:

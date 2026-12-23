@@ -18,7 +18,10 @@ from dramaclip.engines.narration.models import (
 )
 from dramaclip.engines.narration.modes_w8 import build_full
 from dramaclip.engines.narration.story_contract import bind_contract
-from dramaclip.engines.semantic.llm_client import LlmUnavailable
+from dramaclip.engines.semantic.llm_client import (
+    LlmResponseFormatError,
+    LlmUnavailable,
+)
 from dramaclip.engines.semantic.models import ConflictScore
 from tests.llm_stub import patch_client_for
 
@@ -598,6 +601,31 @@ def test_format_failure_does_not_back_off(
             _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
         )
     assert slept == [], "格式类失败不该退避"
+
+
+def test_json_parse_failure_feeds_contract_and_skips_backoff(
+    llm: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """模型直接回散文（LlmResponseFormatError）：不退避，下一轮带 JSON 契约重问，
+    且不把异常里的散文 head 拼进反馈。"""
+    slept: list[float] = []
+    monkeypatch.setattr(copywriter.time, "sleep", slept.append)
+    prose_marker = "二十万高定西装五万的表"
+    llm.queue = [
+        LlmResponseFormatError(f"未返回有效 JSON（输出开头：{prose_marker}）"),
+        _lines(),
+    ]
+
+    plan = copywriter.write_plan_copy(
+        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+
+    assert slept == [], "JSON 格式错误不是网络停顿，不应退避"
+    assert plan.planner == "llm_script"
+    assert len(FakeLlm.calls) == 2
+    second_prompt = FakeLlm.calls[1]
+    assert "只输出一个 JSON 对象" in second_prompt
+    assert prose_marker not in second_prompt, "不得把模型散文原文喂回"
 
 
 # ------------------------------------------------- 收尾不再强制 CTA（2026-12-08）
