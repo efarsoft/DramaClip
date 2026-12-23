@@ -71,6 +71,14 @@ class LlmLengthExceeded(LlmUnavailable):
 class LlmContextOverflow(LlmUnavailable):
     """输入 prompt + 输出预算超过模型上下文：调用方应压缩输入后重试。"""
 
+
+class LlmResponseFormatError(LlmUnavailable):
+    """模型可达且已响应，但内容不是约定的结构化 JSON（寒暄/散文/字段无法解析）。
+
+    仍是 ``LlmUnavailable`` 子类以兼容既有兜底捕获；调用方可据此与网络/限流/
+    截断区分：格式问题退避等待无意义，应立即带格式纠错反馈重问或提示换模型。
+    """
+
 #: 云厂商内容审核拒绝的典型标识（错误体/消息关键词，小写匹配）
 _CONTENT_BLOCKED_MARKERS = (
     "datainspectionfailed",
@@ -675,7 +683,9 @@ def parse_json_blob(
             continue
         if isinstance(parsed, (dict, list)):
             return parsed
-    exc = LlmUnavailable(f"LLM 未返回有效 JSON（输出开头：{head or '空响应'}）")
+    exc = LlmResponseFormatError(
+        f"LLM 未返回有效 JSON（输出开头：{head or '空响应'}）"
+    )
     exc.raw_head = head
     exc.finish_reason = finish_reason
     raise exc

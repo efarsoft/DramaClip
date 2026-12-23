@@ -39,7 +39,11 @@ from dramaclip.engines.narration.flow_prompt import build_flow_request
 from dramaclip.engines.narration.retell import retell_check
 from dramaclip.engines.narration.scriptwriter import Script
 from dramaclip.engines.narration.text_repair import repair_narration
-from dramaclip.engines.semantic.llm_client import LlmClient, LlmUnavailable
+from dramaclip.engines.semantic.llm_client import (
+    LlmClient,
+    LlmResponseFormatError,
+    LlmUnavailable,
+)
 from dramaclip.engines.tts.emotion import normalize_emotion
 
 logger = logging.getLogger(__name__)
@@ -179,6 +183,65 @@ def _add_feedback(attempts: list[dict[str, Any]], items: list[str]) -> None:
     for item in items:
         if item not in bucket:
             bucket.append(item)
+
+
+def _is_format_failure(exc: BaseException) -> bool:
+    """模型可达但输出无法按结构化契约解析（区别于网络/限流/截断/额度）。
+
+    这类失败退避等待没有意义，下一轮应立即带上明确的格式/字段纠错反馈。
+    截断（LlmLengthExceeded）、额度、上下文溢出等虽是 LlmUnavailable，但不是
+    格式问题，仍走原退避/上层熔断路径。
+    """
+    return isinstance(
+        exc,
+        (LlmResponseFormatError, ValidationError, ValueError, TypeError, KeyError),
+    )
+
+
+def _format_failure_feedback(exc: BaseException) -> list[str]:
+    """把结构化解析失败转成下一轮可执行的纠错指令。
+
+    不回拼 ``str(exc)``：格式异常里带模型自己输出的大段散文，原样喂回只会强化
+    错误写法；只给确定的结构要求与 pydantic 字段级短错误。
+    """
+    if isinstance(exc, LlmResponseFormatError):
+        return [
+            "上一轮没有返回可解析的 JSON（可能直接输出了解说正文）。"
+            "本轮只输出系统约定的单个 JSON 对象，不要解说正文、Markdown 代码围栏"
+            "或任何解释文字；字段与选段编号严格按选段表。"
+        ]
+    if isinstance(exc, ValidationError):
+        details: list[str] = []
+        for err in exc.errors()[:5]:
+            loc = ".".join(str(part) for part in err.get("loc", ())) or "根对象"
+            details.append(f"{loc} {err.get('msg', '')}".strip())
+        return [
+            "上一轮 JSON 字段不符合约定："
+            + "；".join(details)
+            + "。请严格按系统约定的字段名、类型和嵌套结构输出。"
+        ]
+    return [
+        f"上一轮返回的 JSON 结构不符合约定（{type(exc).__name__}）。"
+        "请严格按系统约定的字段输出，不要新增、缺失或嵌套错关键字段，"
+        "选段编号必须来自选段表。"
+    ]
+
+
+def _terminal_flow_error(tail: dict[str, Any]) -> str:
+    """三轮耗尽后的用户可见错误：短、可行动，不把整段模型输出/原始 dict 拼进来。"""
+    prefix = f"整篇线 {_MAX_ATTEMPTS} 轮未产出合格解说"
+    if tail.get("error_kind") == "format":
+        return (
+            prefix
+            + "：模型连续未按约定的 JSON 结构返回。这通常是当前文案模型的结构化"
+            "输出能力不足，建议在引擎中心切换更强的文案模型后重试；原始返回已记入"
+            "任务诊断日志。"
+        )
+    reason = tail.get("rejected") or tail.get("error") or tail.get("rejected_by") or "未知原因"
+    reason = " ".join(str(reason).split())
+    if len(reason) > 200:
+        reason = reason[:200] + "…"
+    return f"{prefix}（最后状态：{reason}）"
 
 
 def _jump_feedback(script: Script, candidates: list[Candidate] | None) -> str | None:
@@ -582,16 +645,34 @@ def write_flow_script(
                 raw, episode_inputs, candidates
             )
         except (LlmUnavailable, ValidationError, ValueError, TypeError, KeyError) as exc:
-            attempt_trace: dict[str, Any] = {"error": f"{type(exc).__name__}: {exc}"}
+            format_like = _is_format_failure(exc)
+            attempt_trace: dict[str, Any] = {
+                "error": f"{type(exc).__name__}: {exc}",
+                "error_kind": "format" if format_like else "service",
+            }
             if raw is not None:
                 attempt_trace["raw"] = raw
+            if format_like:
+                # 解析/字段错误转成下一轮纠错反馈：循环开头会读
+                # attempts[-1].rewrite_feedback 拼进 ask，避免同温空转。
+                attempt_trace["rewrite_feedback"] = _format_failure_feedback(exc)
             attempts.append(attempt_trace)
-            if isinstance(exc, LlmUnavailable) and attempt < _MAX_ATTEMPTS - 1:
+            if (
+                not format_like
+                and isinstance(exc, LlmUnavailable)
+                and attempt < _MAX_ATTEMPTS - 1
+            ):
                 delay = _RETRY_BACKOFF_S[min(attempt, len(_RETRY_BACKOFF_S) - 1)]
                 logger.warning(
-                    "LLM 网络类失败，%.0fs 后重试 (%d/%d)", delay, attempt + 1, _MAX_ATTEMPTS
+                    "LLM 服务类失败，%.0fs 后重试 (%d/%d)", delay, attempt + 1, _MAX_ATTEMPTS
                 )
                 time.sleep(delay)
+            elif format_like:
+                logger.info(
+                    "整篇线第 %d 轮结构化输出失败（%s），带纠错反馈立即重问",
+                    attempt + 1,
+                    type(exc).__name__,
+                )
             continue
         if len(script.segments) < _MIN_BODY_LINES:
             kept = len(script.segments)
@@ -649,7 +730,7 @@ def write_flow_script(
         dump_trace(trace_path, {"attempts": attempts, "script": script.model_dump()})
         return script
     tail = attempts[-1] if attempts else {}
-    raise ValueError(f"整篇线 {_MAX_ATTEMPTS} 轮未产出合格解说（最后状态：{tail}）")
+    raise ValueError(_terminal_flow_error(tail))
 
 
 def _line_fields(raw: Any) -> FlowLine:

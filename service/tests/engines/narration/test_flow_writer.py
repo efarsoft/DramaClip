@@ -15,7 +15,10 @@ import pytest
 
 from dramaclip.engines.narration import flow_prompt, flow_writer
 from dramaclip.engines.narration.scriptwriter import Script, ScriptSegment
-from dramaclip.engines.semantic.llm_client import LlmUnavailable
+from dramaclip.engines.semantic.llm_client import (
+    LlmResponseFormatError,
+    LlmUnavailable,
+)
 from tests.llm_stub import FakeLlm
 
 
@@ -198,6 +201,69 @@ def test_llm_unavailable_backoff_then_raise(
     )
     assert attempts["n"] == 2, "第 1 轮失败 + 第 2 轮成功 = 恰好两次调用"
     assert script.segments
+
+
+class _AlwaysRaiseLlm:
+    """每轮 chat_json 都抛同一异常，并记录每轮实际发出的 user prompt。"""
+
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+        self.prompts: list[str] = []
+        self.calls = 0
+
+    def chat_json(self, _system: str, user: str, temperature: float = 0.3, **_k: Any) -> Any:
+        self.calls += 1
+        self.prompts.append(user)
+        raise self._exc
+
+
+def test_format_failure_feeds_correction_and_skips_backoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(flow_writer.time, "sleep", lambda s: sleeps.append(s))
+    # 异常消息里带模型输出的散文片段；终态用户错误不应把它整段回显。
+    prose_marker = "二十万的高定西装五万的表"
+    llm = _AlwaysRaiseLlm(
+        LlmResponseFormatError(f"LLM 未返回有效 JSON（输出开头：{prose_marker}）")
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        flow_writer.write_flow_script(
+            llm,
+            _episode_inputs(),
+            project_name="测试剧",
+            angle_block="",
+            trace_path=tmp_path / "trace.json",
+        )
+
+    assert llm.calls == flow_writer._MAX_ATTEMPTS
+    assert sleeps == [], "格式错误不应走 15/30s 网络退避"
+    assert "没有返回可解析的 JSON" in llm.prompts[1], "第 2 轮必须带上格式纠错反馈"
+    terminal = str(exc_info.value)
+    assert "JSON 结构" in terminal and "切换" in terminal
+    assert prose_marker not in terminal, "终态错误不得回显模型散文原文"
+
+
+def test_service_failure_backs_off_without_format_nag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(flow_writer.time, "sleep", lambda s: sleeps.append(s))
+    llm = _AlwaysRaiseLlm(LlmUnavailable("端点停顿"))
+
+    with pytest.raises(ValueError, match="端点停顿"):
+        flow_writer.write_flow_script(
+            llm,
+            _episode_inputs(),
+            project_name="测试剧",
+            angle_block="",
+            trace_path=tmp_path / "trace.json",
+        )
+
+    assert llm.calls == flow_writer._MAX_ATTEMPTS
+    assert len(sleeps) == flow_writer._MAX_ATTEMPTS - 1, "非末轮服务失败按退避等待"
+    assert "没有返回可解析的 JSON" not in llm.prompts[1], "网络错误不刷格式纠错"
 
 
 def _write_with_settings(

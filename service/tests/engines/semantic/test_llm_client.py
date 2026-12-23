@@ -565,6 +565,21 @@ def test_context_overflow_is_not_swallowed_by_param_fallback(
         client.chat_json("s", "u")
 
 
+def test_parse_prose_raises_format_error_but_still_unavailable() -> None:
+    """模型直接回解说散文：抛格式子类（可精确纠错），同时仍是 LlmUnavailable
+    以兼容所有既有兜底 except。"""
+    with pytest.raises(llm_client.LlmResponseFormatError) as caught:
+        llm_client.parse_json_blob("这不是 JSON，只是一段解说正文。")
+    assert isinstance(caught.value, llm_client.LlmUnavailable)
+    assert caught.value.raw_head  # 诊断面仍保留输出开头
+
+
+def test_parse_truncated_still_raises_length_not_format() -> None:
+    """finish_reason=length 优先归类为截断：不能被格式错误分支吞掉。"""
+    with pytest.raises(llm_client.LlmLengthExceeded):
+        llm_client.parse_json_blob('{"segments": [', finish_reason="length")
+
+
 def test_thinking_param_family_is_dropped_together() -> None:
     """错误点名任一思考方言时，请求里同组的思考字段一次剥净，减少往返。"""
     payload = {
