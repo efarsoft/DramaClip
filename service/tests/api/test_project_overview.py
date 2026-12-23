@@ -293,6 +293,61 @@ def test_stale_after_reanalysis_keeps_old_logline(
     assert calls == []
 
 
+def test_regenerate_refreshes_stale_bible_to_new_episodes(
+    ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """新增分析后直接点「重新生成」：先追平档案骨架，新集进 prompt 且集号不越界。
+
+    旧实现只在档案行不存在时 rebuild；档案已存在但停在旧集时，force 生成仍读旧
+    payload，模型引用新集还会被 parse 判越界整份丢弃。
+    """
+    project_id = _project(ctx.conn, episodes=10, analyzed=6)
+    story_bible_flow.rebuild(ctx, project_id)
+    _fake_llm(
+        monkeypatch,
+        {"logline": "旧梗概", "throughline": "旧主线", "basis_episodes": [1, 2]},
+    )
+    first = overview_flow.generate_narrative(ctx, project_id, force=True)
+    assert first["state"] == "ready"
+
+    # 第 7 集分析完成，但不手动 rebuild 档案（模拟分析作业只刷新计数）。
+    episode = next(
+        row
+        for row in episodes_repo.list_by_project(ctx.conn, project_id)
+        if int(row["episode_number"]) == 7
+    )
+    analysis_repo.upsert(
+        ctx.conn,
+        str(episode["id"]),
+        asr_segments=_segments(["第七集摊牌的关键台词"]),
+        scene_data=None,
+        audio_features=None,
+        genre="逆袭",
+    )
+    episodes_repo.mark_done(ctx.conn, str(episode["id"]))
+    assert story_bible_flow.status(ctx, project_id)["stale"] is True
+
+    seen: list[str] = []
+    _fake_llm(
+        monkeypatch,
+        {
+            "logline": "新梗概",
+            "throughline": "纳入第七集后的主线",
+            "basis_episodes": [1, 7],
+        },
+        seen=seen,
+    )
+    result = overview_flow.generate_narrative(ctx, project_id, force=True)
+
+    assert result["state"] == "ready"
+    assert result["basis_episodes"] == [1, 7]
+    assert result["stale"] is False
+    assert "第七集摊牌的关键台词" in seen[0]
+    assert 7 in bible_narrative.analyzed_numbers(
+        story_bible_flow.status(ctx, project_id)["payload"]
+    )
+
+
 def test_overview_does_not_need_llm(ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     """⑦ `client_for` 抛错也照开：首屏不等模型。"""
     project_id = _project(ctx.conn, episodes=2, analyzed=1)

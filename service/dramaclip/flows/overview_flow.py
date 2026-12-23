@@ -137,24 +137,39 @@ def build(context: AppContext, project_id: str) -> dict[str, Any]:
     }
 
 
+def _ensure_fresh_bible(context: AppContext, project_id: str) -> dict[str, Any]:
+    """显式生成梗概前把档案骨架追平到当前分析，返回最新档案行。
+
+    读概览（`build`）刻意不重建、不调模型；但用户主动生成/重新生成时，若骨架还停在
+    旧分析，必须先 rebuild：否则 prompt 只看得到旧集，模型即便引用了新分析的集号，
+    也会因 `basis_episodes` 越界被整份丢弃，页面表现为「重新生成也追不上新分析」。
+    `rebuild` 会原样保留旧梗概（见 `story_bible_flow.rebuild`），不会烧掉已有文案。
+    零真分析集时 rebuild 抛 ValueError，由调用方包成可行动的梗概错误。
+    """
+    state = story_bible_flow.status(context, project_id)
+    if state.get("present") and not state.get("stale"):
+        record = story_bible_repo.get(context.conn, project_id)
+        if record is not None:
+            return record
+    try:
+        story_bible_flow.rebuild(context, project_id)
+    except ValueError as exc:
+        raise ValueError(f"还没有可写梗概的分析：{exc}") from exc
+    record = story_bible_repo.get(context.conn, project_id)
+    if record is None:  # pragma: no cover - rebuild 成功必落库，仅防御
+        raise ValueError("档案建立失败：没有可引用的分析快照")
+    return record
+
+
 def generate_narrative(
     context: AppContext, project_id: str, *, force: bool = False
 ) -> dict[str, Any]:
     """生成/重试梗概，写回 `story_bibles.payload.narrative`。
 
     `force=False` 且缓存新鲜 → 一次模型都不调（页面「重生成」才传 `force=True`）。
+    无论是否 force，生成前都会先把档案骨架追平到最新分析（见 `_ensure_fresh_bible`）。
     """
-    record = story_bible_repo.get(context.conn, project_id)
-    if record is None:
-        # 档案是分析快照的纯函数：首次写梗概时就地补建，不把用户支到素材页手动点
-        # 「生成档案」。零真分析集时 rebuild 自己会拒绝，原话包成可行动的梗概错误。
-        try:
-            story_bible_flow.rebuild(context, project_id)
-        except ValueError as exc:
-            raise ValueError(f"还没有可写梗概的分析：{exc}") from exc
-        record = story_bible_repo.get(context.conn, project_id)
-        if record is None:  # pragma: no cover - rebuild 成功必落库，仅防御
-            raise ValueError("档案建立失败：没有可引用的分析快照")
+    record = _ensure_fresh_bible(context, project_id)
     payload = dict(record["payload"])
     analyzed = bible_narrative.analyzed_numbers(payload)
     settings = _settings_of(context, project_id)
