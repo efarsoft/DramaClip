@@ -6,21 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.tts import audiocpp_runtime, emotion
+from dramaclip.engines.tts.voice_capability import CLONE_FAMILIES as _CLONE_FAMILIES
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.infra import compute
 from dramaclip.infra.model_manager import audio_assets, registry
 from dramaclip.infra.paths import resolve_data_dir
 
-#: 克隆音色可用的家族，顺序即未选候选时的缺省顺序（先装的排在前面）
-_CLONE_FAMILIES: tuple[str, ...] = (
-    "index_tts2",
-    "qwen3_tts",
-    "cosyvoice3",
-    "ming3_tts",
-    "voxcpm2",
-    "moss_tts_local",
-    "fireredtts3",
-)
 _SYNTHESIS_TIMEOUT_S = 600.0
 _COMPONENT = "tts.audiocpp"
 
@@ -87,9 +78,10 @@ class AudiocppEngine:
             server.close()
 
     def _selected_family(self) -> str | None:
-        """所选配音候选（tts.audiocpp_model）对应的已落盘家族；没选或不是本地候选 id 时 None。
+        """所选配音候选（tts.audiocpp_model）对应的家族；没选或不是本地候选 id 时 None。
 
-        选了但那个模型的 GGUF 不在：明确报错，不静默换别的嗓音（换嗓子比不出声更糟）。
+        这里只认候选身份，不判落盘：候选与当前音色类型不兼容时（例如选了克隆候选
+        却仍用预置音色）按音色类型回流到对应家族，不因为一个没用上的候选挡住合成。
         """
         if self._model_id == "":
             return None
@@ -99,10 +91,24 @@ class AudiocppEngine:
         )
         if spec is None or spec.kind != "tts" or spec.engine != "audiocpp":
             return None
-        family = Path(spec.placement).name
+        return Path(spec.placement).name
+
+    def _require_installed(self, family: str) -> str:
+        """真正要用的候选家族没落盘：明确报错，不静默换别的嗓音。"""
         if family not in self._models:
+            spec = next(
+                (
+                    item
+                    for item in registry.builtin_specs()
+                    if item.kind == "tts"
+                    and item.engine == "audiocpp"
+                    and Path(item.placement).name == family
+                ),
+                None,
+            )
+            name = spec.name if spec is not None else family
             raise ValueError(
-                f"所选配音模型「{spec.name}」还没下载：到引擎中心下载，"
+                f"所选配音模型「{name}」还没下载：到引擎中心下载，"
                 "或对已装的模型重新点「选为生效」"
             )
         return family
@@ -110,22 +116,16 @@ class AudiocppEngine:
     def _family_for(self, voice: str) -> str:
         selected = self._selected_family()
         if voice and Path(voice).is_file():
-            if selected is not None:
-                if selected not in _CLONE_FAMILIES:
-                    raise ValueError(
-                        f"所选配音模型 {selected} 不能配参考音克隆：换用支持克隆的模型"
-                    )
-                return selected
+            if selected in _CLONE_FAMILIES:
+                return self._require_installed(selected)
             for family in _CLONE_FAMILIES:
                 if family in self._models:
                     return family
             raise ValueError(
                 f"audio.cpp 没有可克隆的模型（需 {' / '.join(_CLONE_FAMILIES)} 的 GGUF）"
             )
-        if selected is not None and selected != "kokoro_tts":
-            raise ValueError(
-                "所选配音模型不支持预置音色：预置音色用 Kokoro，或在资源库选参考音克隆"
-            )
+        if selected == "kokoro_tts":
+            return self._require_installed("kokoro_tts")
         if "kokoro_tts" in self._models:
             return "kokoro_tts"
         raise ValueError(

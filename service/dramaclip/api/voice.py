@@ -211,7 +211,11 @@ def project_state(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
     }
     try:
         choice = voice_chain.resolve(
-            engine=engine, settings=settings, profile=profile, explicit=""
+            engine=engine,
+            settings=settings,
+            profile=profile,
+            explicit="",
+            data_dir=context.data_dir,
         )
         state["usable"] = True
         state["effective_voice"] = choice.voice

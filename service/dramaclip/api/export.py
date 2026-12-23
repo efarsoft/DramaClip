@@ -277,10 +277,35 @@ def _voice_issue_or_none(
     """
     if not plan_data.narration_texts:
         return None  # 纯原片不需要配音
-    from dramaclip.engines.tts import auto_voice
+    from dramaclip.engines.tts import auto_voice, voice_capability, voice_chain
     from dramaclip.flows.plan_runner import _effective_settings
+    from dramaclip.infra.storage.repos import voice_profiles as voice_profiles_repo
     settings = _effective_settings(context, project_id)
     engine = str(settings.get("tts.engine") or "edge").strip()
+    profile_id = voice_profiles_repo.project_voice_id(context.conn, project_id)
+    profile = voice_profiles_repo.get(context.conn, profile_id) if profile_id else None
+    try:
+        choice = voice_chain.resolve(
+            engine=engine,
+            settings=settings,
+            profile=profile,
+            data_dir=context.data_dir,
+        )
+    except voice_chain.VoiceUnavailable as exc:
+        return str(exc)
+    if profile is not None:
+        return None  # 绑定卡已通过能力/模型预检
+    probe = {
+        "kind": "reference"
+        if choice.voice and Path(choice.voice).is_file()
+        else "preset.local"
+    }
+    issue = voice_capability.profile_issue(
+        probe, engine=choice.engine, data_dir=context.data_dir
+    )
+    if issue:
+        return issue
+    engine = choice.engine
     if engine not in _VOICE_NEEDED_ENGINES:
         return None  # edge 云端 / auto 链首不需要参考音色
     if str(settings.get(f"tts.voice.{engine}") or "").strip():

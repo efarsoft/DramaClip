@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   modelsList: vi.fn(),
   modelDownload: vi.fn(),
   analysisStart: vi.fn(),
+  exportRetry: vi.fn(),
 }));
 
 vi.mock('../../../services/client', () => ({
@@ -29,6 +30,7 @@ vi.mock('../../../services/client', () => ({
   projectApi: { list: api.projectList },
   modelsApi: { list: api.modelsList, download: api.modelDownload },
   analysisApi: { start: api.analysisStart },
+  exportApi: { retry: api.exportRetry },
   appVersion: vi.fn(() => Promise.resolve('0.2.0')),
   systemApi: { health: vi.fn(() => Promise.resolve({})) },
 }));
@@ -190,14 +192,30 @@ describe('JobDrawer', () => {
     });
   });
 
-  it('export 失败行不显示就地重试（依赖页面上下文），保持「去处理」路由', async () => {
-    const failedExport = job({ id: 'je', type: 'export', ref_id: 'p1', status: 'failed', progress: 0, error: '导出失败', updated_at: 900_000 });
-    useJobsStore.setState({ jobs: [failedExport], available: true, serverTimeMs: SERVER_NOW, drawerOpen: true });
+  it('export 失败行提供就地重试与「重试全部失败导出」，同时保留「去处理」', async () => {
+    api.exportRetry.mockReset();
+    api.exportRetry.mockResolvedValue({ job_id: 'j', export_id: 'p1' });
+    const first = job({ id: 'je1', type: 'export', ref_id: 'p1', status: 'failed', progress: 0, error: '导出失败', updated_at: 900_000 });
+    const second = job({ id: 'je2', type: 'export', ref_id: 'p2', status: 'failed', progress: 0, error: '导出失败', updated_at: 899_000 });
+    useJobsStore.setState({ jobs: [first, second], available: true, serverTimeMs: SERVER_NOW, drawerOpen: true });
     drawer();
 
-    expect(await screen.findByText('导出失败')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /重\s*试/ })).toBeNull();
-    expect(screen.getByRole('button', { name: '去处理' })).toBeTruthy();
+    expect((await screen.findAllByText('导出失败')).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: '去处理' }).length).toBeGreaterThan(0);
+    const rowRetry = screen.getAllByRole('button', { name: /^重\s*试$/ });
+    expect(rowRetry.length).toBeGreaterThan(0);
+    const firstRetry = rowRetry[0];
+    if (firstRetry === undefined) throw new Error('失败行该有重试按钮');
+    fireEvent.click(firstRetry);
+    await waitFor(() => {
+      expect(api.exportRetry).toHaveBeenCalledWith('p1');
+    });
+    api.exportRetry.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '重试全部失败导出（2）' }));
+    await waitFor(() => {
+      expect(api.exportRetry).toHaveBeenCalledWith('p1');
+      expect(api.exportRetry).toHaveBeenCalledWith('p2');
+    });
   });
 });
 

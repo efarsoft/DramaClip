@@ -68,12 +68,26 @@ def _runtime_status(context: AppContext, component: str) -> dict[str, Any]:
     from dramaclip.infra.model_manager import runtime_manifest
 
     module = runtime_manifest._module(component)  # noqa: SLF001 - 与安装共用同一资产模块
-    return {
+    status: dict[str, Any] = {
         "installed": module.installed(context.data_dir),
         "exe": str(module.server_exe(context.data_dir)),
         "recommended_variant": _recommended_variant(component),
         **module.marker_state(context.data_dir),
     }
+    # 离线包提示：告诉界面本机应下载/导入哪个目录与哪些归档（网盘按 组件/版本/变体 分目录）。
+    target = str(status.get("recommended_variant") or status.get("variant") or "")
+    if target:
+        try:
+            manifest = runtime_manifest.manifest_for(component, target)
+            status["target_version"] = str(manifest.get("version") or "")
+            status["target_files"] = [
+                str(entry.get("filename") or "")
+                for entry in manifest.get("files") or []
+                if entry.get("filename")
+            ]
+        except ValueError:
+            pass
+    return status
 
 
 def llama_status(context: AppContext, _params: dict[str, Any]) -> dict[str, Any]:

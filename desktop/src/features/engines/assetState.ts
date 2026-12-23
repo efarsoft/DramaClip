@@ -470,12 +470,18 @@ export function activeAsset(
     const engine = settings['tts.engine'] ?? '';
     if (engine === 'audiocpp') {
       const modelId = settings['tts.audiocpp_model'] ?? '';
-      // 选了具体配音候选就按候选找回；没选（老库/旧流程）仍按音色类型猜家族。
+      const voice = (settings['tts.voice.audiocpp'] ?? '').trim();
+      const usingRef = voice !== '' && (/[\\/]/.test(voice) || /\.(wav|mp3|flac|m4a|ogg)$/i.test(voice));
+      const compatible = usingRef
+        ? AUDIOCPP_CLONE_MODELS.includes(modelId)
+        : modelId === AUDIOCPP_PRESET_MODEL;
       const chosen = models.find(
         (model) =>
           model.kind === 'tts' && model.engine === 'audiocpp' && model.model_id === modelId,
       );
-      if (chosen !== undefined) return chosen;
+      // 只有候选与音色类型兼容才按候选展示；例如选了克隆候选但仍用预置音色，
+      // 实际合成走 Kokoro，生效卡也要如实显示 Kokoro。
+      if (compatible && chosen !== undefined) return chosen;
       return audiocppActiveAsset(models, settings);
     }
     return findAsset(models, 'tts', engine);

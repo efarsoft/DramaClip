@@ -20,9 +20,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.tts.factory import canonical_engine
+from dramaclip.engines.tts.voice_capability import profile_issue
 
 #: 音色在当前引擎上不可用（形态/引擎不匹配、卡不存在、designed 还没落种子）。
 ERR_VOICE_UNAVAILABLE = -32323
@@ -82,6 +84,7 @@ def resolve(
     profile: dict[str, Any] | None = None,
     explicit: str = "",
     allow_engine_override: bool = False,
+    data_dir: Path | None = None,
 ) -> VoiceChoice:
     """按固定顺序取一把嗓子；取不到就返回空 voice（由调用方按自己的场景报错）。"""
     # 旧设置/调用方可能传家族名（kokoro/indextts2），统一成工厂引擎再选音色键。
@@ -90,7 +93,9 @@ def resolve(
     if explicit:
         return VoiceChoice(voice=explicit, engine=engine, source="explicit")
     if profile is not None:
-        return _from_profile(profile, engine, allow_engine_override=allow_engine_override)
+        return _from_profile(
+            profile, engine, allow_engine_override=allow_engine_override, data_dir=data_dir
+        )
     for key, source in ((f"tts.voice.{engine}", "engine_key"), ("tts.voice", "legacy")):
         value = str(settings.get(key) or "").strip()
         if value:
@@ -99,7 +104,11 @@ def resolve(
 
 
 def _from_profile(
-    profile: dict[str, Any], engine: str, *, allow_engine_override: bool
+    profile: dict[str, Any],
+    engine: str,
+    *,
+    allow_engine_override: bool,
+    data_dir: Path | None = None,
 ) -> VoiceChoice:
     name = str(profile.get("name") or profile.get("id") or "这张音色")
     if profile.get("archived_at") is not None:
@@ -126,6 +135,9 @@ def _from_profile(
     payload = str(profile.get("payload") or "").strip()
     if not payload:
         raise VoiceUnavailable(f"「{name}」没有可用的音色值（payload 为空）")
+    issue = profile_issue(profile, engine=engine, data_dir=data_dir)
+    if issue:
+        raise VoiceUnavailable(f"「{name}」{issue}")
     return VoiceChoice(
         voice=payload,
         engine=engine,

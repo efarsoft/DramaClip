@@ -15,7 +15,7 @@ import type {
   ToolsTtsResult, ToolsUsageResult,
   TtsCleanReferenceResult, TtsPreviewResult, VerifyReport, WorkItem as WorksItem,
   PublishData, PublishReport, SetCtaResult, StorageInfo, MigrationResult,
-  OverviewNarrative, ProjectOverview,
+  OverviewNarrative, OverviewStorylines, ProjectOverview,
   SpeakerAliasTableResult, SpeakerRenameApplied, SpeakerRenamePreview,
   CharacterAdoptResult, CharacterDismissResult, CharacterResolveResult, CharacterSuggestion,
   VoiceBindResult, VoiceImportResult, VoiceProfileView,
@@ -264,6 +264,9 @@ export const projectApi = {
   /** 生成/重试剧集梗概：全案唯一会调 LLM 的一条，`force` 对应页面「重新生成」。 */
   overviewNarrative: (projectId: string, force = false): Promise<OverviewNarrative> =>
     rpc<OverviewNarrative>('project.overview_narrative', { project_id: projectId, force }),
+  /** 生成/重生成项目故事线候选：分析批次收尾自动调，也供概览「重新生成」。 */
+  overviewStorylines: (projectId: string, force = false): Promise<OverviewStorylines> =>
+    rpc<OverviewStorylines>('project.overview_storylines', { project_id: projectId, force }),
   /** 绑定/解绑项目音色：null=解绑回旧三级回退（已导出的片子不会自动重跑）。 */
   setVoice: (projectId: string, profileId: string | null): Promise<VoiceBindResult> =>
     rpc<VoiceBindResult>('project.set_voice', {
@@ -612,6 +615,9 @@ export interface RuntimeStatus {
   variant: string;
   files: string[];
   recommended_variant?: string;
+  /** 本机应装变体的版本号与需下载归档（供离线包提示，旧后端可能不返回）。 */
+  target_version?: string;
+  target_files?: string[];
 }
 
 /** 语音运行时可选变体；缺省由后端按显卡自动选。 */

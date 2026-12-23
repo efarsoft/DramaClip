@@ -246,6 +246,21 @@ describe('activateSettings', () => {
     expect(
       activeAsset(models, 'tts', { 'tts.engine': 'audiocpp', 'tts.voice.audiocpp': 'C:/ref.wav' })?.model_id,
     ).toBe('audiocpp-indextts2');
+    // 选了克隆候选但音色仍是预置：实际合成走 Kokoro，生效卡也必须显示 Kokoro。
+    expect(
+      activeAsset(models, 'tts', {
+        'tts.engine': 'audiocpp',
+        'tts.audiocpp_model': 'audiocpp-indextts2',
+        'tts.voice.audiocpp': 'zf_xiaobei',
+      })?.model_id,
+    ).toBe('audiocpp-kokoro');
+    expect(
+      activeAsset(models, 'tts', {
+        'tts.engine': 'audiocpp',
+        'tts.audiocpp_model': 'audiocpp-kokoro',
+        'tts.voice.audiocpp': 'C:/ref.wav',
+      })?.model_id,
+    ).toBe('audiocpp-indextts2');
   });
 });
 

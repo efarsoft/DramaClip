@@ -5,6 +5,7 @@ import { useLlamaRuntime } from './useLlamaRuntime';
 
 const COPY: RuntimeSlotCopy = {
   displayName: '视觉推理运行时',
+  componentDir: 'llama.cpp',
   missingDetail:
     '画面理解本地档依赖；安装包已内置 CPU 基础版，如被移除可重新下载：有显卡时下载 CUDA / Vulkan 加速档',
   cpuSlowHint: '画面理解速度较慢但兼容性最好',

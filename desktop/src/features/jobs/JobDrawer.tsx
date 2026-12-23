@@ -8,7 +8,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState, type ReactElement 
 import { Alert, Button, Drawer, Empty } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import type { JobInfo } from '@dramaclip/protocol';
-import { analysisApi, jobsApi, modelsApi, projectApi } from '../../services/client';
+import { analysisApi, exportApi, jobsApi, modelsApi, projectApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
 import { useJobsStore } from '../../stores/jobs';
 import { dominantFailure, type FailureGroup } from './jobFailure';
@@ -57,10 +57,11 @@ function JobsBody(): ReactElement {
   const [filter, setFilter] = useState<Filter>('all');
   const [notes, cancel] = useCancelJob();
   const [retryNotes, setRetryNotes] = useState<Readonly<Record<string, string>>>({});
+  const batchRetry = useBatchRetryExports();
   // 回调走派发（只吃 jobId，任务参数从 store 现查）：引用跨渲染稳定，JobRow 的 memo 才有意义。
   const retry = useCallback((jobId: string): void => {
-    // 通用重试只有两类有单条 API：模型下载（重发下载）与分析（重跑整项目）；
-    // export/narration 的重跑依赖页面上下文（方案参数/导出 id），保持「去处理」路由。
+    // 单条重试：模型下载/分析/导出三类有单条 API；narration 的重跑依赖页面上下文
+    // （方案参数），保持「去处理」路由。
     const job = useJobsStore.getState().jobs.find((item) => item.id === jobId);
     if (job === undefined) return;
     setRetryNotes((prev) => ({ ...prev, [jobId]: '已重新提交' }));
@@ -74,12 +75,21 @@ function JobsBody(): ReactElement {
       if (job.type === 'analysis' && job.ref_id !== null && job.ref_id !== '') {
         return analysisApi.start(job.ref_id).then(() => '已重新提交分析');
       }
+      if (job.type === 'export' && job.ref_id !== null && job.ref_id !== '') {
+        // export 类任务的 ref_id 就是 export_id：重走真实 export.retry（2026-12-23
+        // 统一失败动作），不再只把用户赶回页面。
+        return exportApi.retry(job.ref_id).then(() => '已重新提交导出');
+      }
       return Promise.reject(new Error('该任务类型请在对应页面重新发起'));
     })();
     call.catch((error: unknown) => {
       finish(error instanceof Error && error.message !== '' ? error.message : String(error));
     });
   }, []);
+
+  // 批内所有失败的导出（去重 export_id）：给统一失败动作「只重跑失败条目」，
+  // 不用逐条点或回导出页找。只在导出有失败时出现。
+  const failedExportIds = batchRetry.ids;
 
   // 派生值挂 useMemo：轮询快照/切过滤才重算，别在每次渲染重复排序过滤 200 行。
   // hooks 纪律：必须挂在下方早退之前（取不到时的短路渲染不能跳 hook）。
@@ -100,6 +110,18 @@ function JobsBody(): ReactElement {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceMd }}>
       {failure !== null && <FailureBanner group={failure} />}
+      {failedExportIds.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
+          <Button size="small" loading={batchRetry.busy} onClick={batchRetry.run}>
+            重试全部失败导出（{String(failedExportIds.length)}）
+          </Button>
+          {batchRetry.note !== '' && (
+            <span style={{ fontSize: tokens.text.badge.size, color: tokens.textSecondary }}>
+              {batchRetry.note}
+            </span>
+          )}
+        </div>
+      )}
       <JobsToolbar
         total={jobs.length}
         failed={summary.failed}
@@ -118,7 +140,7 @@ function JobsBody(): ReactElement {
               serverTimeMs={serverTimeMs}
               note={notes[job.id]}
               onCancel={cancel}
-              onRetry={job.type === 'model_download' || job.type === 'analysis' ? retry : undefined}
+              onRetry={job.type === 'model_download' || job.type === 'analysis' || job.type === 'export' ? retry : undefined}
             />
             {retryNote !== undefined && (
               <span style={{ fontSize: tokens.text.badge.size, color: tokens.textSecondary }}>
@@ -134,6 +156,45 @@ function JobsBody(): ReactElement {
       <SessionLogFeed />
     </div>
   );
+}
+
+/** 批量重试全部失败导出：去重 export_id → 逐条 export.retry；结果合并成一句注记。 */
+function useBatchRetryExports(): {
+  ids: string[];
+  busy: boolean;
+  note: string;
+  run: () => void;
+} {
+  const jobs = useJobsStore((state) => state.jobs);
+  const ids = useMemo(
+    () => [
+      ...new Set(
+        jobs
+          .filter((job) => job.status === 'failed' && job.type === 'export' && job.ref_id !== null && job.ref_id !== '')
+          .map((job) => String(job.ref_id)),
+      ),
+    ],
+    [jobs],
+  );
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const run = useCallback((): void => {
+    if (ids.length === 0) return;
+    setBusy(true);
+    setNote('');
+    void Promise.allSettled(ids.map((id) => exportApi.retry(id))).then((results) => {
+      const ok = results.filter((item) => item.status === 'fulfilled').length;
+      const fail = results.length - ok;
+      setNote(
+        fail === 0
+          ? `已重新提交 ${String(ok)} 条导出`
+          : `已重新提交 ${String(ok)} 条，${String(fail)} 条提交失败`,
+      );
+      setBusy(false);
+      useJobsStore.getState().requestRefresh();
+    });
+  }, [ids]);
+  return { ids, busy, note, run };
 }
 
 /** 同一原因的失败归并成一条：一段「6 条全红」在用户眼里是全线崩溃，

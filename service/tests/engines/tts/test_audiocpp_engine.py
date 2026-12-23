@@ -818,7 +818,7 @@ def test_selected_candidate_missing_fails_loud(tmp_path: Path, fake_server: Any)
         engine.synthesize("你好。", str(ref), tmp_path / "out.wav")
 
 
-def test_selected_clone_candidate_cannot_take_preset_voice(
+def test_selected_clone_candidate_routes_preset_voice_to_kokoro(
     tmp_path: Path, fake_server: Any
 ) -> None:
     data_dir = tmp_path / "data"
@@ -832,8 +832,38 @@ def test_selected_clone_candidate_cannot_take_preset_voice(
         data_dir=data_dir,
         model="audiocpp-voxcpm2",
     )
-    with pytest.raises(ValueError, match="预置音色"):
-        engine.synthesize("你好。", "zf_001", tmp_path / "out.wav")
+    out = tmp_path / "out.wav"
+    engine.synthesize("你好。", "zf_001", out)
+    assert fake_server.instances[-1].payloads[-1] == {
+        "model": "kokoro_tts",
+        "input": "你好。",
+        "voice": "zf_001",
+    }
+    engine.release_worker()
+
+
+def test_selected_kokoro_routes_reference_voice_to_clone(tmp_path: Path, fake_server: Any) -> None:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir, "cpu")
+    models_dir = data_dir / "models"
+    _write_model(models_dir, "kokoro_tts")
+    _write_model(models_dir, "index_tts2")
+    ref = tmp_path / "seed.wav"
+    ref.write_bytes(b"RIFF")
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"),
+        device="cpu",
+        data_dir=data_dir,
+        model="audiocpp-kokoro",
+    )
+    out = tmp_path / "out.wav"
+    engine.synthesize("你好。", str(ref), out)
+    assert fake_server.instances[-1].payloads[-1] == {
+        "model": "index_tts2",
+        "input": "你好。",
+        "voice_ref": str(ref.resolve()),
+    }
+    engine.release_worker()
 
 
 def test_selected_kokoro_keeps_preset_routing(tmp_path: Path, fake_server: Any) -> None:

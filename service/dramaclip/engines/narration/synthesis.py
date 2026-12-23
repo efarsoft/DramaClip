@@ -638,6 +638,7 @@ class _EnginePool:
                 engine=self._setting.strip() or "auto",
                 settings=settings,
                 profile=self._profile,
+                data_dir=self._data_dir,
             )
             return choice.voice
         return settings.get(f"tts.voice.{self._setting}") or settings.get("tts.voice") or ""

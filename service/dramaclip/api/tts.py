@@ -274,6 +274,7 @@ def _resolve_choice(
             profile=profile,
             explicit=str(params.get("voice") or "").strip(),
             allow_engine_override=profile is not None,
+            data_dir=context.data_dir,
         )
     except voice_chain.VoiceUnavailable as exc:
         raise RpcDomainError(_ERR_VOICE_UNAVAILABLE, str(exc)) from exc

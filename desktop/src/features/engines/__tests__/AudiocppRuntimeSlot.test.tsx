@@ -25,6 +25,11 @@ const jobInfo = (over: Partial<JobInfo>): JobInfo => ({
   ...over,
 });
 
+const installed = (variant: string, recommended: string) => ({
+  installed: true, exe: 'D:/data/tools/audio.cpp/audiocpp_server.exe',
+  tag: 'v-test', variant, files: [], recommended_variant: recommended,
+});
+
 vi.mock('../../../services/client', () => ({
   pickFolder: vi.fn(() => Promise.resolve('D:/offline/audio.cpp')),
   jobsApi: { get: vi.fn(() => Promise.resolve({ job: jobInfo({}) })) },
@@ -110,10 +115,7 @@ describe('AudiocppRuntimeSlot', () => {
   });
 
   it('已装变体与推荐变体不同时给切换入口（如 cuda124 → vulkan）', async () => {
-  vi.mocked(audiocppRuntimeApi.status).mockResolvedValue({
-    installed: true, exe: 'D:/data/tools/audio.cpp/audiocpp_server.exe',
-    tag: 'v-test', variant: 'cuda124', files: [], recommended_variant: 'vulkan',
-  });
+  vi.mocked(audiocppRuntimeApi.status).mockResolvedValue(installed('cuda124', 'vulkan'));
   render(<AudiocppRuntimeSlot showInstalled />);
   const button = await screen.findByRole('button', { name: /切换到 Vulkan/ });
   expect(screen.getByText(/已安装（CUDA 12\.4），可切换到 Vulkan/)).toBeTruthy();
@@ -142,15 +144,23 @@ it('GPU 变体即使仍是推荐档，也能二次确认后换装 CPU 兼容版'
   });
 });
 
-it('已装 CPU 变体时不再显示 CPU 换装入口', async () => {
+it('已安装时也提供「从本地离线包导入」入口，并标明网盘目录与需下载归档', async () => {
   vi.mocked(audiocppRuntimeApi.status).mockResolvedValue({
-    installed: true,
-    exe: 'D:/data/tools/audio.cpp/audiocpp_server.exe',
-    tag: 'v-test',
-    variant: 'cpu',
-    files: [],
-    recommended_variant: 'cpu',
+    ...installed('vulkan', 'vulkan'),
+    target_version: 'v0.9.8-mr3-acemusic',
+    target_files: ['audio-v0.9.8-mr3-acemusic-bin-windows-x64-vulkan.zip'],
   });
+  render(<AudiocppRuntimeSlot showInstalled />);
+  expect(await screen.findByText(/audio\.cpp \/ v0\.9\.8-mr3-acemusic \/ vulkan/)).toBeTruthy();
+  expect(screen.getByText(/bin-windows-x64-vulkan\.zip/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /从本地离线包导入/ }));
+  await waitFor(() => {
+    expect(audiocppRuntimeApi.importLocal).toHaveBeenCalledWith('D:/offline/audio.cpp');
+  });
+});
+
+it('已装 CPU 变体时不再显示 CPU 换装入口', async () => {
+  vi.mocked(audiocppRuntimeApi.status).mockResolvedValue(installed('cpu', 'cpu'));
   render(<AudiocppRuntimeSlot showInstalled />);
   await screen.findByText(/语音运行时已安装（CPU）/);
   expect(screen.queryByRole('button', { name: /CPU 兼容版/ })).toBeNull();

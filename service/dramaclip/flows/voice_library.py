@@ -171,7 +171,7 @@ def create_reference(
     row = profiles_repo.create(
         context.conn,
         name=name.strip() or src.stem,
-        engine=engine,
+        engine="audiocpp",
         kind="reference",
         payload=str(target.relative_to(Path(context.data_dir))).replace("\\", "/"),
         source=source,
