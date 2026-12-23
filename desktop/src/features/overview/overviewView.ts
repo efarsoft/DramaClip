@@ -16,6 +16,7 @@ import type {
 } from '@dramaclip/protocol';
 import { dramaFocusPath, dramaReviewPath } from '../../app/routes';
 import { MODE_INFO } from '../../components/modeMeta';
+import { isRecord, isUnknownArray, planDataRecord } from '../narration/planDataSafe';
 
 export const CAST_LIMIT = 5;
 export const GAP_LIMIT = 3;
@@ -185,5 +186,63 @@ export function planSummary(plan: NarrationPlan): string {
   const episodeCount = plan.episode_ids.length;
   const source = episodeCount > 0 ? `取材 ${String(episodeCount)} 集` : '取材范围待恢复';
   return `${source} · ${planStatusText(plan.status)}`;
+}
+
+/** 概览「故事档案·故事线」一条：只读聚合自纯原片方案的 plan_data.storyline（不调 LLM）。 */
+export interface StorylineItem {
+  readonly key: string;
+  readonly name: string;
+  /** 线内取场集号（升序）；旧行无 windows 时退化为拍点集号。 */
+  readonly episodes: readonly number[];
+  readonly climax: string;
+  readonly ending: string;
+}
+
+const STORYLINE_QUOTE_MAX = 18;
+
+function clipStorylineQuote(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const text = value.trim();
+  if (text === '') return '';
+  return text.length > STORYLINE_QUOTE_MAX ? `${text.slice(0, STORYLINE_QUOTE_MAX)}…` : text;
+}
+
+/** 最近几条互异故事线（最新批次在前、同名同结尾去重、至多 limit 条）。 */
+export function storylineItems(
+  plans: readonly NarrationPlan[] | null,
+  limit = 3,
+): StorylineItem[] {
+  if (plans === null) return [];
+  const ordered = [...plans]
+    .filter((plan) => plan.narration_mode === 'raw_clip')
+    .sort((a, b) => b.created_at - a.created_at);
+  const seen = new Set<string>();
+  const items: StorylineItem[] = [];
+  for (const plan of ordered) {
+    const raw = planDataRecord(plan.plan_data).storyline;
+    if (!isRecord(raw)) continue;
+    const beats = isUnknownArray(raw.beats) ? raw.beats.filter(isRecord) : [];
+    const windows = isUnknownArray(raw.windows) ? raw.windows.filter(isRecord) : [];
+    const climax = isRecord(raw.climax) ? raw.climax : null;
+    const ending = isRecord(raw.ending) ? raw.ending : null;
+    const source = windows.length > 0 ? windows : [...beats, ...(climax !== null ? [climax] : []), ...(ending !== null ? [ending] : [])];
+    const episodes = [
+      ...new Set(
+        source
+          .map((item) => item.episode)
+          .filter((episode): episode is number => typeof episode === 'number' && Number.isFinite(episode)),
+      ),
+    ].sort((a, b) => a - b);
+    const climaxQuote = climax !== null ? clipStorylineQuote(climax.quote) : '';
+    const endingQuote = ending !== null ? clipStorylineQuote(ending.quote) : '';
+    if (episodes.length === 0 && climaxQuote === '' && endingQuote === '') continue;
+    const name = (plan.angle ?? '').trim() || '未命名故事线';
+    const key = `${name}|${endingQuote}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({ key, name, episodes, climax: climaxQuote, ending: endingQuote });
+    if (items.length >= limit) break;
+  }
+  return items;
 }
 

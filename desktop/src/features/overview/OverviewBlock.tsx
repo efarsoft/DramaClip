@@ -6,12 +6,13 @@
 import { App as AntdApp, Button } from 'antd';
 import type { ReactElement } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import type { NarrationPlan } from '@dramaclip/protocol';
+import type { NarrationPlan, ProjectOverview } from '@dramaclip/protocol';
 import { PageSection } from '../../components/layout/PageKit';
 import { dramaFocusPath } from '../../app/routes';
 import {
   completedExportCount,
   gapItems,
+  genreView,
   overviewPrimaryAction,
   planSummary,
   progressLine,
@@ -20,13 +21,7 @@ import {
   planModeLabel,
   topCast,
 } from './overviewView';
-import {
-  CastRow,
-  GenreRow,
-  LoglineRow,
-  OverviewPlaceholder,
-  ProgressRow,
-} from './OverviewRows';
+import { CastRow, LoglineRow, OverviewPlaceholder, StorylineRow } from './OverviewRows';
 import { useOverview } from './useOverview';
 import { useOverviewMetrics } from './useOverviewMetrics';
 import { overviewTodos, type OverviewTodo } from './overviewTodos';
@@ -80,24 +75,30 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
   const pct = total <= 0 ? 0 : Math.min(100, Math.round((done / total) * 100));
   const readyCount = readyPlanCount(metrics.plans);
   const exportCount = completedExportCount(metrics.exports);
-  const plans = recentPlans(metrics.plans);
+  const plans = recentPlans(metrics.plans, 3);
   const todos = overviewTodos({ projectId: id, exports: metrics.exports, plans: metrics.plans });
-
-  const summaryParts = [
-    progressLine(data),
-    readyCount === null ? null : `${String(readyCount)} 条方案可审查`,
-    exportCount === null ? null : `${String(exportCount)} 条成片已完成`,
-    gaps.length > 0 ? `${String(gaps.length)} 项缺口待处理` : '素材与档案状态正常',
-  ].filter((part): part is string => part !== null);
+  // 状态行只说两件事（集数覆盖、缺口数）；可审查/成片计数归指标条，不在 Hero 重复。
+  const briefStatus =
+    gaps.length > 0
+      ? `${progressLine(data)} · ${String(gaps.length)} 项缺口待处理`
+      : `${progressLine(data)} · 素材与档案状态正常`;
 
   return (
     <section id="drama-section-overview" className="dc-ov">
-      <div className="dc-hero">
+      <div className={`dc-hero${todos.length === 0 ? ' is-solo' : ''}`}>
         <div className="dc-card dc-hero-main">
           <h1 className="dc-hero-title">{data.project.name}</h1>
-          <p className="dc-hero-desc">{summaryParts.join(' · ')}。</p>
+          <LoglineRow
+            hero
+            data={data}
+            generating={overview.generating}
+            onGenerate={() => {
+              generate(data.narrative.state !== 'empty');
+            }}
+          />
+          <p className="dc-hero-desc">{briefStatus}。</p>
           <div className="dc-hero-actions">
-            <Button type="primary" onClick={goNext}>
+            <Button type="primary" title={data.next_step.reason} onClick={goNext}>
               {action.label}
             </Button>
             <Button onClick={() => void navigate(dramaFocusPath(id, 'planning'))}>
@@ -107,13 +108,14 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
           </div>
         </div>
 
-        <NextStepsCard
-          reason={data.next_step.reason}
-          todos={todos}
-          onOpen={(path) => {
-            void navigate(path);
-          }}
-        />
+        {todos.length > 0 && (
+          <NextStepsCard
+            todos={todos}
+            onOpen={(path) => {
+              void navigate(path);
+            }}
+          />
+        )}
       </div>
 
       <OverviewKpis
@@ -129,19 +131,13 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
         <div className="dc-card">
           <div className="dc-card-h">
             <h2>故事档案</h2>
-            <span className="dc-hint">由已分析集自动沉淀，可在素材分析中核对</span>
+            <span className="dc-hint">由已分析集自动沉淀</span>
+            <GenreChip data={data} />
           </div>
           <div className="dc-card-b dc-story-stack">
-            <LoglineRow
-              data={data}
-              generating={overview.generating}
-              onGenerate={() => {
-                generate(data.narrative.state !== 'empty');
-              }}
-            />
             <CastRow cast={topCast(data.bible?.payload?.characters)} />
-            <GenreRow data={data} />
-            <ProgressRow data={data} />
+            <StorylineRow plans={metrics.plans} />
+            <ProgressFootnote data={data} />
           </div>
         </div>
 
@@ -155,29 +151,47 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
   );
 }
 
+/** 题材：收成卡头小 chip（不再占故事档案一整行）；「未判定」照常说明第 1 集没分析。 */
+function GenreChip({ data }: { data: ProjectOverview }) {
+  const genre = genreView(data);
+  return (
+    <span className="dc-tag dc-genre-chip" title={genre.hint}>
+      <span className="dc-hint">题材</span>
+      <span>{genre.text}</span>
+    </span>
+  );
+}
+
+/** 进度与缺口：降级为故事档案卡底脚注（集数与缺口已在 Hero 状态行与指标条出现，
+ *  这里只留「原文备注」给习惯看档案的人，不抢故事内容的主层级）。 */
+function ProgressFootnote({ data }: { data: ProjectOverview }) {
+  const gaps = gapItems(data);
+  return (
+    <div className="dc-story-foot">
+      <span>{progressLine(data)}</span>
+      {gaps.map((gap) => (
+        <span key={gap.text} className={gap.tone === 'error' ? 'is-error' : undefined}>
+          {gap.text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function NextStepsCard({
-  reason,
   todos,
   onOpen,
 }: {
-  reason: string;
   todos: readonly OverviewTodo[];
   onOpen: (path: string) => void;
 }) {
   return (
     <div className="dc-card">
       <div className="dc-card-h">
-        <h2>下一步</h2>
-        <span className="dc-right dc-tag accent">智能推荐</span>
+        <h2>待处理</h2>
+        <span className="dc-right dc-tag accent">{String(todos.length)} 项</span>
       </div>
       <div className="dc-card-b">
-        <div className="dc-next-item">
-          <span className="dc-step-dot">→</span>
-          <div>
-            <p>{reason}</p>
-          </div>
-        </div>
-        {todos.length > 0 && <div className="dc-todo-label">待处理</div>}
         {todos.map((todo) => (
           <button
             type="button"
@@ -201,6 +215,7 @@ function NextStepsCard({
   );
 }
 
+/** 指标条：四格合一卡（值 18px，不抢 Hero）；窄屏由 CSS 折 2×2。 */
 function OverviewKpis({
   done,
   total,
@@ -217,8 +232,8 @@ function OverviewKpis({
   gapCount: number;
 }) {
   return (
-    <div className="dc-kpis">
-      <div className="dc-card dc-kpi">
+    <div className="dc-card dc-kpi-strip">
+      <div className="dc-kpi-cell">
         <div className="dc-label">分析覆盖</div>
         <div className="dc-value">
           {done}
@@ -228,29 +243,26 @@ function OverviewKpis({
           <i style={{ width: `${String(pct)}%` }} />
         </div>
       </div>
-      <div className="dc-card dc-kpi">
+      <div className="dc-kpi-cell" title="草稿、失败和生成中不计入">
         <div className="dc-label">可审查方案</div>
         <div className="dc-value">
           {readyCount ?? '—'}
-          {readyCount !== null && <small>条 ready</small>}
+          {readyCount !== null && <small>条</small>}
         </div>
-        <div className="dc-muted">草稿、失败和生成中不计入</div>
       </div>
-      <div className="dc-card dc-kpi">
+      <div className="dc-kpi-cell" title="仅统计渲染完成的导出任务">
         <div className="dc-label">成片完成</div>
         <div className="dc-value">
           {exportCount ?? '—'}
           {exportCount !== null && <small>条</small>}
         </div>
-        <div className="dc-muted">仅统计渲染完成的导出任务</div>
       </div>
-      <div className="dc-card dc-kpi">
+      <div className="dc-kpi-cell" title="集数、梗概与档案缺口">
         <div className="dc-label">资料缺口</div>
         <div className="dc-value">
           {gapCount}
           <small>项</small>
         </div>
-        <div className="dc-muted">{gapCount === 0 ? '集数、梗概与档案无已知欠账' : '在下一步和故事档案中查看'}</div>
       </div>
     </div>
   );
@@ -266,7 +278,7 @@ function RecentPlans({
   onReview: () => void;
 }) {
   return (
-    <div className="dc-card">
+    <div className="dc-card dc-recent">
       <div className="dc-card-h">
         <h2>最近方案</h2>
         <span className="dc-right">

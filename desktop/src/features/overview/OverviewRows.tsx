@@ -5,11 +5,11 @@
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import type { ReactElement, ReactNode } from 'react';
-import type { ProjectOverview, StoryCharacter } from '@dramaclip/protocol';
+import type { NarrationPlan, ProjectOverview, StoryCharacter } from '@dramaclip/protocol';
 import { SkeletonLines } from '../../components/SkeletonLines';
 import { StatusChip } from '../../components/StatusChip';
 import { tokens } from '../../styles/theme';
-import { castMeta, gapItems, genreView, narrativeView, progressLine } from './overviewView';
+import { castMeta, gapItems, genreView, narrativeView, progressLine, storylineItems } from './overviewView';
 
 const LABEL = {
   fontSize: tokens.text.meta.size,
@@ -44,39 +44,57 @@ export function LoglineRow({
   data,
   generating,
   onGenerate,
+  hero = false,
 }: {
   data: ProjectOverview;
   generating: boolean;
   onGenerate: () => void;
+  /** true=放在 Hero 里当主视觉（无 72px 标签列、字号更大）；false=旧的故事档案行形态。 */
+  hero?: boolean;
 }): ReactElement {
   const view = narrativeView(data.narrative);
   const empty = view.text === '';
+  const body = (
+    <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spaceSm }}>
+      <div
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontSize: hero ? 16 : tokens.text.cardTitle.size,
+          lineHeight: hero ? 1.6 : tokens.text.cardTitle.leading,
+          fontWeight: generating ? tokens.text.body.weight : tokens.text.cardTitle.weight,
+          color: empty ? tokens.textTertiary : tokens.textPrimary,
+          display: '-webkit-box',
+          WebkitLineClamp: hero ? 2 : 3,
+          WebkitBoxOrient: 'vertical',
+          overflow: 'hidden',
+        }}
+      >
+        {generating ? '正在写…' : empty ? '还没有梗概' : view.text}
+      </div>
+      {view.actionLabel !== null && !generating && (
+        <Button size="small" onClick={onGenerate}>
+          {view.actionLabel}
+        </Button>
+      )}
+    </div>
+  );
+  const basisBlock =
+    view.basis !== '' ? (
+      <div style={{ ...META, marginTop: tokens.spaceXs }}>{view.basis}</div>
+    ) : null;
+  if (hero) {
+    return (
+      <div className="dc-hero-logline">
+        {body}
+        {basisBlock}
+      </div>
+    );
+  }
   return (
     <Row label="一句话">
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spaceSm }}>
-        <div
-          style={{
-            flex: 1,
-            minWidth: 0,
-            fontSize: tokens.text.cardTitle.size,
-            lineHeight: tokens.text.cardTitle.leading,
-            fontWeight: generating ? tokens.text.body.weight : tokens.text.cardTitle.weight,
-            color: empty ? tokens.textTertiary : tokens.textPrimary,
-            display: '-webkit-box',
-            WebkitLineClamp: 3,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-          }}
-        >
-          {generating ? '正在写…' : empty ? '还没有梗概' : view.text}
-        </div>
-        {view.actionLabel !== null && !generating && (
-          <Button size="small" onClick={onGenerate}>
-            {view.actionLabel}
-          </Button>
-        )}
-      </div>
-      {view.basis !== '' && <div style={{ ...META, marginTop: tokens.spaceXs }}>{view.basis}</div>}
+      {body}
+      {basisBlock}
     </Row>
   );
 }
@@ -210,6 +228,47 @@ export function ProgressRow({ data }: { data: ProjectOverview }): ReactElement {
           ))
         )}
       </div>
+    </Row>
+  );
+}
+
+/** 故事线：由纯原片方案的 storyline 只读聚合（集号 + 爆点/停在台词摘录），最新批次在前。 */
+export function StorylineRow({ plans }: { plans: readonly NarrationPlan[] | null }): ReactElement {
+  const items = storylineItems(plans);
+  return (
+    <Row label="故事线">
+      {plans === null ? (
+        <span style={META}>方案账暂时取不到；可到规划生成页查看已有故事线</span>
+      ) : items.length === 0 ? (
+        <span style={META}>还没有故事线：到规划生成选「纯原片剪辑」，选题会按故事线出片（不同角度不同线）</span>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
+          {items.map((item) => {
+            const parts = [
+              item.episodes.length > 0 ? `第${item.episodes.join('/')}集` : '',
+              item.climax !== '' ? `爆点「${item.climax}」` : '',
+              item.ending !== '' ? `停在「${item.ending}」` : '',
+            ].filter((part) => part !== '');
+            return (
+              <div
+                key={item.key}
+                style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spaceSm, flexWrap: 'wrap' }}
+              >
+                <span
+                  style={{
+                    ...BODY,
+                    fontWeight: tokens.text.body.weightActive,
+                    color: tokens.textPrimary,
+                  }}
+                >
+                  {item.name}
+                </span>
+                <span style={META}>{parts.join(' · ')}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </Row>
   );
 }

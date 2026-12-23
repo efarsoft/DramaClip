@@ -68,6 +68,15 @@
   gap: 13px;
 }
 
+.dc-ov .dc-hero.is-solo {
+  grid-template-columns: 1fr;
+}
+
+.dc-ov .dc-hero-logline {
+  margin: 4px 0 10px;
+  max-width: 760px;
+}
+
 .dc-ov .dc-hero-main {
   padding: 18px 19px;
   position: relative;
@@ -184,46 +193,51 @@
   background: var(--dc-warn-soft);
 }
 
-.dc-ov .dc-kpis {
+/* 指标条：一卡四格，竖线分隔；值 18px，退居 Hero 之下，不再与梗概抢主视觉。 */
+.dc-ov .dc-kpi-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 13px;
+  grid-template-columns: 1.4fr repeat(3, minmax(0, 1fr));
 }
 
-.dc-ov .dc-kpi {
-  padding: 14px 15px;
+.dc-ov .dc-kpi-cell {
+  padding: 11px 15px;
+  min-width: 0;
 }
 
-.dc-ov .dc-kpi .dc-label {
+.dc-ov .dc-kpi-cell + .dc-kpi-cell {
+  border-left: 1px solid var(--dc-line);
+}
+
+.dc-ov .dc-kpi-cell .dc-label {
   color: var(--dc-ink-3);
   font-size: 11px;
-  margin-bottom: 8px;
+  margin-bottom: 5px;
 }
 
-.dc-ov .dc-kpi .dc-value {
-  font-size: 22px;
-  line-height: 1.1;
-  font-weight: 750;
-  letter-spacing: -0.02em;
+.dc-ov .dc-kpi-cell .dc-value {
+  font-size: 18px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
 }
 
-.dc-ov .dc-kpi .dc-value small {
-  font-size: 12px;
+.dc-ov .dc-kpi-cell .dc-value small {
+  font-size: 11px;
   color: var(--dc-ink-3);
   font-weight: 500;
   margin-left: 3px;
 }
 
-.dc-ov .dc-kpi .dc-progress {
-  height: 6px;
-  margin-top: 10px;
+.dc-ov .dc-kpi-cell .dc-progress {
+  height: 5px;
+  margin-top: 7px;
   border-radius: 99px;
   background: var(--dc-panel-3);
   overflow: hidden;
 }
 
-.dc-ov .dc-kpi .dc-progress i {
+.dc-ov .dc-kpi-cell .dc-progress i {
   display: block;
   height: 100%;
   border-radius: inherit;
@@ -234,13 +248,48 @@
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
   gap: 13px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .dc-ov .dc-story-stack {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
+}
+
+/* 故事档案卡底：进度与缺口降级为脚注（与故事内容分开，不再当第五个同级段落）。 */
+.dc-ov .dc-story-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dc-line);
+  color: var(--dc-ink-3);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.dc-ov .dc-story-foot .is-error {
+  color: var(--dc-danger);
+}
+
+.dc-ov .dc-genre-chip {
+  margin-left: auto;
+}
+
+.dc-ov .dc-hero-main .dc-hero-desc {
+  margin: 0;
+  font-size: 12px;
+}
+
+/* 最近方案撑满右列，避免左高右空的空洞感。 */
+.dc-ov .dc-recent {
+  display: flex;
+  flex-direction: column;
+}
+
+.dc-ov .dc-recent .dc-card-b {
+  flex: 1;
 }
 
 .dc-ov .dc-plan-item {
@@ -305,7 +354,15 @@
     grid-template-columns: 1fr;
   }
 
-  .dc-ov .dc-kpis {
+  .dc-ov .dc-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dc-ov .dc-kpi-cell:nth-child(3) {
+    border-left: 0;
+  }
+
+  .dc-ov .dc-kpi-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--dc-line);
   }
 }

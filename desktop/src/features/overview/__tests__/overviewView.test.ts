@@ -16,6 +16,7 @@ import {
   recentPlans,
   stepIsOnPage,
   stepPath,
+  storylineItems,
   topCast,
 } from '../overviewView';
 
@@ -213,5 +214,68 @@ describe('概览 KPI 与最近方案', () => {
     const items = [plan('old', 'ready', 1), plan('new', 'draft', 2)];
     expect(recentPlans(items).map((item) => item.id)).toEqual(['new', 'old']);
     expect(planSummary(plan('old', 'ready', 1))).toBe('取材 2 集 · 可审查');
+  });
+});
+
+describe('概览故事档案：故事线只读聚合', () => {
+  const rawPlan = (
+    id: string,
+    angle: string,
+    createdAt: number,
+    storyline: unknown,
+  ): NarrationPlan => ({
+    id,
+    project_id: 'p1',
+    narration_mode: 'raw_clip',
+    episode_ids: ['e1', 'e2'],
+    plan_data: {
+      mode: 'raw_clip',
+      timeline: [],
+      narration_texts: [],
+      ...(storyline !== undefined ? { storyline } : {}),
+    },
+    status: 'ready',
+    created_at: createdAt,
+    angle,
+  });
+
+  it('取纯原片方案的最新故事线、同名同结尾去重、旧行/无故事线跳过', () => {
+    const items = [
+      rawPlan('old', '暗格辨认', 1, {
+        beats: [{ episode: 1, quote: '胎记在左手' }],
+        climax: { episode: 4, quote: '这就是当年抱错的证据，你自己看！' },
+        ending: { episode: 4, quote: '那我的亲生女儿到底在哪？' },
+        windows: [
+          { episode: 1, quote: '胎记在左手', start: 0, end: 3, role: 'beat' },
+          { episode: 4, quote: '这就是当年抱错的证据，你自己看！', start: 10, end: 14, role: 'climax' },
+          { episode: 4, quote: '那我的亲生女儿到底在哪？', start: 20, end: 23, role: 'ending' },
+        ],
+      }),
+      rawPlan('new', '暴雨送餐', 3, {
+        climax: { episode: 17, quote: '这一巴掌你受不起' },
+        ending: { episode: 20, quote: '你根本不是个送餐的' },
+        windows: [
+          { episode: 17, quote: '这一巴掌你受不起', start: 0, end: 4, role: 'climax' },
+          { episode: 20, quote: '你根本不是个送餐的', start: 8, end: 11, role: 'ending' },
+        ],
+      }),
+      rawPlan('dup', '暴雨送餐', 2, {
+        climax: { episode: 17, quote: '这一巴掌你受不起' },
+        ending: { episode: 20, quote: '你根本不是个送餐的' },
+        windows: [{ episode: 17, quote: '这一巴掌你受不起', start: 0, end: 4, role: 'climax' }],
+      }),
+      rawPlan('legacy', '旧角度', 5, undefined),
+    ];
+    const got = storylineItems(items);
+    expect(got.map((item) => item.name)).toEqual(['暴雨送餐', '暗格辨认']);
+    expect(got[0]?.episodes).toEqual([17, 20]);
+    expect(got[0]?.climax).toBe('这一巴掌你受不起');
+    expect(got[1]?.episodes).toEqual([1, 4]);
+    expect(got[1]?.ending).toBe('那我的亲生女儿到底在哪？');
+  });
+
+  it('方案账缺失或没有纯原片故事线时返回空表', () => {
+    expect(storylineItems(null)).toEqual([]);
+    expect(storylineItems([rawPlan('plain', '无故事线', 1, undefined)])).toEqual([]);
   });
 });
