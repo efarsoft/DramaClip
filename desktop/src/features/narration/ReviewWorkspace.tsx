@@ -100,6 +100,10 @@ export function ReviewDetail({
       <div className="dc-rv-scroll dc-rv-detail-body">
         {card.reason !== '' && <p className="dc-rv-angle-reason">{card.reason}</p>}
         {card.assets !== '' && <p className="dc-rv-assets">{card.assets}</p>}
+        {card.storyline !== '' && <p className="dc-rv-assets">{card.storyline}</p>}
+        {card.feasibilityLabel !== '' && (
+          <FeasibilityNotice label={card.feasibilityLabel} detail={card.feasibilityDetail} />
+        )}
         {card.copyFindings.length > 0 && (
           <div className="dc-rv-findings">
             {card.copyFindings.map((finding, findingIndex) => (
@@ -157,6 +161,19 @@ export function ReviewDetail({
         )}
       </div>
     </section>
+  );
+}
+
+/** 可播性预检提示条（规划期纯计算，只提示不阻断出片）。 */
+function FeasibilityNotice({ label, detail }: { label: string; detail: string }): ReactElement {
+  return (
+    <div className="dc-rv-findings">
+      <div className="dc-rv-issue">
+        <strong>可播性预检 · {label}</strong>
+        {detail !== '' && <p>{detail}</p>}
+        <p className="dc-rv-fix">只提示不阻断：未配音，按字数 3.4 字/秒估算；出片时仍会先自动收短重配。</p>
+      </div>
+    </div>
   );
 }
 

@@ -102,6 +102,8 @@ export interface PlanCardView {
   readonly dropped: string;
   /** 「关系 A→B｜证据 X」：选题期资产层的卡片预览；旧库无此字段为空串。 */
   readonly assets: string;
+  /** 纯原片故事线卡面一行：`线内取场 第1/2/4集 · 爆点 第3集「…」· 停在第4集「…」`；旧库/非纯原片为空串。 */
+  readonly storyline: string;
   /** 过了转化门禁才能勾选出片。 */
   readonly pickable: boolean;
   /** 不能出片时的原因；可出片为空串。 */
@@ -110,6 +112,12 @@ export interface PlanCardView {
   readonly copyFindings: readonly CopyFindingView[];
   /** warn 证据档留下的未接地/不足句数说明；空数组=无警告或旧库行。 */
   readonly evidenceWarnings: readonly string[];
+  /** 规划期可播性预检等级：tight/infeasible 才渲染；''=宽裕/未评估（unknown）。 */
+  readonly feasibilityLevel: 'tight' | 'infeasible' | '';
+  /** 卡面短标签：「预估偏紧」「预计放不下」；空串不渲染。 */
+  readonly feasibilityLabel: string;
+  /** 预检明细（每槽估算/可用/缺口 + 服务端 note），进 title 与详情栏。 */
+  readonly feasibilityDetail: string;
 }
 
 export function planCardView(plan: NarrationPlan): PlanCardView {
@@ -131,14 +139,48 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
     overlap: overlapText(plan.overlap_max),
     dropped: droppedText(data.dropped_segments),
     assets: assetLine(plan),
+    storyline: storylineLine(plan),
     pickable: plan.status === 'ready' && blockReason === '',
     gate: blockReason !== '' ? blockReason : (plan.status === 'ready' ? '' : '过不了转化门禁，不能出片'),
     copyFindings: copyFindingsOf(plan),
     evidenceWarnings: evidenceWarningsOf(data),
+    feasibilityLevel: feasibilityOf(plan).level,
+    feasibilityLabel: feasibilityOf(plan).label,
+    feasibilityDetail: feasibilityOf(plan).detail,
   };
 }
 
-/** 选题证据警告（evidence_mode=warn）：随 plan_data 落库的字符串数组，脏值/旧行归空。 */
+/** 规划期可播性预检（服务端 feasibility.precheck_plan）：只把 tight/infeasible 抬上卡面，
+ *  ok/unknown/旧库行一律不渲染——这是纯计算提示，不是出片门禁。 */
+function feasibilityOf(plan: NarrationPlan): {
+  level: 'tight' | 'infeasible' | '';
+  label: string;
+  detail: string;
+} {
+  const raw: unknown = plan.feasibility;
+  if (!isRecord(raw)) return { level: '', label: '', detail: '' };
+  const status = raw.status;
+  if (status !== 'tight' && status !== 'infeasible') {
+    return { level: '', label: '', detail: '' };
+  }
+  const slots = isUnknownArray(raw.slots) ? raw.slots.filter(isRecord) : [];
+  const lines = slots
+    .filter((item) => item.verdict !== 'ok')
+    .map((item) => {
+      const slot = typeof item.slot === 'string' ? item.slot : '槽位';
+      const reason = typeof item.reason === 'string' ? item.reason : '';
+      const gap = typeof item.gap_s === 'number' && item.gap_s > 0 ? `（缺口 ${item.gap_s.toFixed(1)} 秒）` : '';
+      return `${slot}：${reason}${gap}`;
+    });
+  const note = typeof raw.note === 'string' ? raw.note : '';
+  return {
+    level: status,
+    label: status === 'infeasible' ? '预计放不下' : '预估偏紧',
+    detail: [...lines, ...(note !== '' ? [note] : [])].join('\n'),
+  };
+}
+
+/** 选题证据警告（宽松/仅警告档）：随 plan_data 落库的字符串数组，脏值/旧行归空。 */
 function evidenceWarningsOf(data: ReturnType<typeof planDataRecord>): string[] {
   const raw = data.evidence_warnings;
   if (!isUnknownArray(raw)) return [];
@@ -233,6 +275,42 @@ function assetLine(plan: NarrationPlan): string {
     parts.push(`证据 ${firstProp.name}${status ? `·${status}` : ''}`);
   }
   return parts.join('｜');
+}
+
+/** 故事线引文摘录：卡面一行只放关键半句，完整引文留 title。 */
+function quoteClip(value: unknown, max = 14): string {
+  if (typeof value !== 'string') return '';
+  const text = value.trim();
+  if (text === '') return '';
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** 纯原片故事线的卡面摘要（线内取场）：集号 + 爆点/结尾台词摘录；旧库缺 storyline 为空串。 */
+function storylineLine(plan: NarrationPlan): string {
+  const raw = planDataRecord(plan.plan_data).storyline;
+  if (!isRecord(raw)) return '';
+  const windows = isUnknownArray(raw.windows) ? raw.windows.filter(isRecord) : [];
+  const beats = isUnknownArray(raw.beats) ? raw.beats.filter(isRecord) : [];
+  const climax = isRecord(raw.climax) ? raw.climax : null;
+  const ending = isRecord(raw.ending) ? raw.ending : null;
+  const numbersOf = (items: readonly Record<string, unknown>[]): number[] =>
+    items
+      .map((item) => item.episode)
+      .filter((episode): episode is number => typeof episode === 'number' && Number.isFinite(episode));
+  const episodes = [
+    ...new Set(
+      numbersOf(windows.length > 0 ? windows : [...beats, ...(climax !== null ? [climax] : []), ...(ending !== null ? [ending] : [])]),
+    ),
+  ].sort((a, b) => a - b);
+  const parts: string[] = [];
+  if (episodes.length > 0) parts.push(`线内取场 第${episodes.join('/')}集`);
+  if (climax !== null && typeof climax.quote === 'string') {
+    parts.push(`爆点 第${String(climax.episode)}集「${quoteClip(climax.quote)}」`);
+  }
+  if (ending !== null && typeof ending.quote === 'string') {
+    parts.push(`停在第${String(ending.episode)}集「${quoteClip(ending.quote)}」`);
+  }
+  return parts.join(' · ');
 }
 
 /** 每模式默认推荐：前两个可出片方案（列表已按评分降序——有分即分数最高的两条）。

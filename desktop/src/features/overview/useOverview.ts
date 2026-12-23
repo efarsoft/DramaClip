@@ -5,7 +5,7 @@
  * 一轮挂载只自动补一次：失败 24 小时不重试的纪律由服务端把关，前端别偷偷连点。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { OverviewNarrative, ProjectOverview } from '@dramaclip/protocol';
+import type { OverviewNarrative, OverviewStorylines, ProjectOverview } from '@dramaclip/protocol';
 import { projectApi } from '../../services/client';
 import {
   SPEAKER_MAPPING_CHANGED_EVENT,
@@ -16,9 +16,12 @@ export interface OverviewState {
   readonly data: ProjectOverview | null;
   readonly error: string | null;
   readonly generating: boolean;
+  /** 故事线候选生成中（概览「重新生成/生成故事线」按钮 loading）。 */
+  readonly generatingStorylines: boolean;
   readonly reload: () => Promise<void>;
   /** 生成结果是否为可展示的 ready；失败已落到 narrative 行内态，调用方只决定提示。 */
   readonly generate: (force?: boolean) => Promise<boolean>;
+  readonly generateStorylines: (force?: boolean) => Promise<boolean>;
 }
 
 function reasonOf(error: unknown): string {
@@ -43,6 +46,7 @@ export function useOverview(projectId: string): OverviewState {
   const [data, setData] = useState<ProjectOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [generatingStorylines, setGeneratingStorylines] = useState(false);
   const autoTried = useRef(false);
 
   const generate = useCallback(
@@ -62,6 +66,24 @@ export function useOverview(projectId: string): OverviewState {
         return false;
       } finally {
         setGenerating(false);
+      }
+    },
+    [projectId],
+  );
+
+  const generateStorylines = useCallback(
+    async (force = false): Promise<boolean> => {
+      setGeneratingStorylines(true);
+      try {
+        const storylines: OverviewStorylines = await projectApi.overviewStorylines(projectId, force);
+        setData((previous) => (previous === null ? previous : { ...previous, storylines }));
+        return storylines.state === 'ready';
+      } catch (failure) {
+        const reason = reasonOf(failure);
+        setError(reason);
+        return false;
+      } finally {
+        setGeneratingStorylines(false);
       }
     },
     [projectId],
@@ -103,5 +125,7 @@ export function useOverview(projectId: string): OverviewState {
     };
   }, [projectId, reload]);
 
-  return { data, error, generating, reload, generate };
+  return {
+    data, error, generating, generatingStorylines, reload, generate, generateStorylines,
+  };
 }

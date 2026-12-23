@@ -31,15 +31,15 @@ import {
 import { StyleSelectCard } from './StyleSelectCard';
 import { useExportQueue } from './useExportQueue';
 import { useFocusScroll } from './useFocusScroll';
-import { usePlanBatch, type PlanEvidenceMode } from './usePlanBatch';
+import { usePlanBatch } from './usePlanBatch';
 import { ProjectVoiceSection } from '../voices/ProjectVoiceField';
 import { useAnalysisSettleRefresh } from '../jobs/useAnalysisSettleRefresh';
 import { useGenerationScope } from './useGenerationScope';
 import { useModeRecommendation } from './useModeRecommendation';
 import './productionWorkspace.css';
 
-/** 全选一次满配：三个目标（每目标 k 条，默认 1 → 每模式 3 条）；模式数走合并视图的软下架后可选面。 */
-const ALL_PROMO_TASKS: PromoTask[] = ['pull_new', 'follow_next', 'retain'];
+/** 出厂默认形态：单选投流切片。 */
+const DEFAULT_PROMO_TASK: PromoTask = 'pull_new';
 /** K 的兜底值：设置读不到/读脏时用，与服务端 narration.variants_per_mode 默认值同口径。 */
 const DEFAULT_K = 3;
 /** K 下拉的合法区间（ModePicker K_OPTIONS 1–8）；设置值越界就不采用。 */
@@ -48,13 +48,6 @@ const K_MAX = 8;
 
 function toggleMode(setModes: React.Dispatch<React.SetStateAction<NarrationMode[]>>, mode: NarrationMode): void {
   setModes((prev) => (prev.includes(mode) ? prev.filter((m) => m !== mode) : [...prev, mode]));
-}
-
-/** 目标多选的最小状态机：至少留一个（点掉最后一个是「取消提交」，不是「没有目标」）。 */
-function togglePromoTask(prev: PromoTask[], task: PromoTask): PromoTask[] {
-  return prev.includes(task)
-    ? (prev.length > 1 ? prev.filter((item) => item !== task) : prev)
-    : [...prev, task];
 }
 
 /** K 默认初值读设置页同键 narration.variants_per_mode（键与消费端同源）；
@@ -72,38 +65,27 @@ function useKDefault(serviceState: string, setK: (k: number) => void): void {
   }, [serviceState, setK]);
 }
 
-/** 实话读数（外部审查 P0-C）：把「今天能出几条」提前算给用户，而不是等失败。
- * Y = 选中模式数 × K；素材集数不进读数（素材多少不构成产品分支，业主裁决）。
- * LLM 三态：null（读取失败）按已配置口径展示，不误导。 */
+/** 实话读数（外部审查 P0-C）：告诉用户哪种模型配置下能用哪些模式——不再重算条数：
+ *  条数由底栏唯一口径给出（模式 × 形态 × K，长剧情豁免）。这里曾用 modeCount×K，
+ *  没算形态倍增与长剧情豁免，和底栏的「共 N 条」同屏打架（2026-12-23 体检）。 */
 function CapacityReadout({
   llmConfigured,
-  modeCount,
-  k,
 }: {
   llmConfigured: boolean | null;
-  modeCount: number;
-  k: number;
 }): ReactElement | null {
   // 只有纯原片剪辑是真正零 LLM 的（字幕金句流需要 LLM 挑金句，已于 2026-12-07 完全下线）
   const FREE_MODE_COUNT = 1;
   const selectableCount = useModeCards().filter((card) => !card.hidden).length;
   if (llmConfigured === null) return null;
   const available = llmConfigured ? selectableCount : FREE_MODE_COUNT;
-  const planned = modeCount * k;
-  const llmPart =
-    !llmConfigured
-      ? `未配置文案 LLM · 可用 ${String(FREE_MODE_COUNT)} 种免文案模式 · `
-      : `已配置文案 LLM · 可用 ${String(available)} 种模式 · `;
-  if (planned === 0) {
-    return (
-      <Alert type="info" showIcon title={`${llmPart}勾选预设后开始出方案`} />
-    );
-  }
+  const llmPart = !llmConfigured
+    ? `未配置文案 LLM · 可用 ${String(FREE_MODE_COUNT)} 种免文案模式`
+    : `已配置文案 LLM · 可用 ${String(available)} 种模式`;
   return (
     <Alert
       type="info"
       showIcon
-      title={`${llmPart}当前勾选 ${String(modeCount)} 种 × 每种 ${String(k)} 条 = 本次将出 ${String(planned)} 条方案`}
+      title={`${llmPart}；在下方选预设、定条数与形态后生成方案`}
     />
   );
 }
@@ -275,10 +257,9 @@ function PlanningPanel({
   const serviceState = useUiStore((state) => state.serviceState);
   const [modes, setModes] = useState<NarrationMode[]>([]);
   const [k, setK] = useState<number>(DEFAULT_K);
-  const [promoTasks, setPromoTasks] = useState<PromoTask[]>(['pull_new']);
+  /** 交付形态默认单选（出厂=投流切片）；多选只由面板里显式的「每种各出一版」置成三种。 */
+  const [promoTasks, setPromoTasks] = useState<PromoTask[]>([DEFAULT_PROMO_TASK]);
   const [rawOptions, setRawOptions] = useState<RawClipGeneration>(DEFAULT_RAW_CLIP_OPTIONS);
-  // 规划面板「本次证据口径」：''=跟随全局设置；不随批次恢复，也不写回设置（临时覆盖）。
-  const [evidenceMode, setEvidenceMode] = useState<PlanEvidenceMode>('');
   const modeCards = useModeCards();
 
   useKDefault(serviceState, setK);
@@ -304,16 +285,9 @@ function PlanningPanel({
     (selectedModes: NarrationMode[], selectedK: number, tasks: PromoTask[]) => {
       if (scopeError !== '') return;
       setPromoTasks(tasks);
-      void batch.run(
-        selectedModes,
-        selectedK,
-        tasks,
-        requestEpisodeIds,
-        rawOptions,
-        evidenceMode,
-      );
+      void batch.run(selectedModes, selectedK, tasks, requestEpisodeIds, rawOptions);
     },
-    [batch, rawOptions, requestEpisodeIds, scopeError, evidenceMode],
+    [batch, rawOptions, requestEpisodeIds, scopeError],
   );
   const planCount = batch.plans.length;
 
@@ -341,7 +315,7 @@ function PlanningPanel({
         </div>
 
         <div className="dc-pr-col">
-          <CapacityReadout llmConfigured={llmConfigured} modeCount={modes.length} k={k} />
+          <CapacityReadout llmConfigured={llmConfigured} />
           <ModePicker
             batch={batch}
             modes={modes}
@@ -353,23 +327,22 @@ function PlanningPanel({
             onReroll={onRerollRecommendation}
             k={k}
             promoTasks={promoTasks}
-            evidenceMode={evidenceMode}
-            onEvidenceModeChange={setEvidenceMode}
-            onTogglePromoTask={(task) => {
-              setPromoTasks((prev) => togglePromoTask(prev, task));
-            }}
+            onChangePromoTasks={setPromoTasks}
             onToggleMode={(mode) => {
               const adding = !modes.includes(mode);
               const def = modeCards.find((card) => card.mode === mode)?.promo_tasks ?? [];
               toggleMode(setModes, mode);
-              // 勾选一张带「交付形态默认」的预设：并入预选（用户仍可临时改）
+              // 勾选一张带「交付形态默认」的预设：只在用户还没动过形态（仍是出厂单选）时，
+              // 换成预设推荐的那一种；已自选或已开「每种各出一版」时不覆盖，避免静默倍增。
               if (adding && def.length > 0) {
-                setPromoTasks((cur) => [...new Set([...cur, ...def])]);
+                setPromoTasks((cur) => (
+                  cur.length === 1 && cur[0] === DEFAULT_PROMO_TASK ? [def[0] ?? DEFAULT_PROMO_TASK] : cur
+                ));
               }
             }}
             onSelectAll={() => {
+              // 全选只勾满模式；形态与条数保持当前选择，不顺带把三种形态都打开。
               setModes(selectableModeCards().map((card) => card.mode));
-              setPromoTasks(ALL_PROMO_TASKS);
             }}
             onKChange={setK}
           />

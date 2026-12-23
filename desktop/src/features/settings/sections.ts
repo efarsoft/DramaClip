@@ -200,10 +200,10 @@ function productionSection(dynamic: DynamicOptions): SectionSpec {
         key: 'narration.evidence_mode',
         label: '选题证据校验',
         type: 'select',
-        help: '选题要求模型摘录的台词能逐句对回转写，防止编造。严格（默认）对不上就重掷、多次失败后判错；宽松降低字面相似度门槛，更容忍 ASR 同音错字与虚词差异；仅警告不阻断出片，接不上的句子移出证据并在方案卡标「证据待核」。人物表、关系、道具等结构校验不随本项放宽。',
+        help: '选题要求模型摘录的起支撑作用的台词能对回转写。宽松（默认）容忍 ASR 同音错字、虚词差异和合理演绎，单句对不上只移出证据并提示，不再判死整条角度；严格逐句核对，对不上就重掷、多次失败后判错；仅警告不阻断，卡片标「证据待核」。人物表各档都要有出处，关系/道具信息在宽松与仅警告档缺项只提示。规划底栏还能按本次任务临时覆盖档位。',
         options: () => [
-          { label: '严格（默认，逐句接地，防编造）', value: 'strict' },
-          { label: '宽松（容忍 ASR 错字与虚词差异）', value: 'loose' },
+          { label: '宽松（默认，合理演绎放行，单句对不上只提示）', value: 'loose' },
+          { label: '严格（逐句核对，对不上重掷/判错）', value: 'strict' },
           { label: '仅警告（不阻断，卡片提示证据待核）', value: 'warn' },
         ],
       },
@@ -216,8 +216,8 @@ function productionSection(dynamic: DynamicOptions): SectionSpec {
         max: 0.95,
         allowEmpty: true,
         advanced: true,
-        placeholder: '留空跟随档位（严格 0.88 / 宽松 0.72）',
-        help: '引文与转写句的字面相似度放行线（0.50~0.95）。越高越严格；留空时严格档用 0.88、宽松档用 0.72。仅影响字面匹配，不做语义裁判。',
+        placeholder: '留空跟随档位（宽松 0.72 / 严格 0.88）',
+        help: '引文与转写句的字面相似度放行线（0.50~0.95）。越高越严格；留空时宽松档用 0.72、严格档用 0.88。仅影响字面匹配，不做语义裁判。',
       },
       {
         key: 'narration.evidence_min_quotes',
@@ -228,8 +228,8 @@ function productionSection(dynamic: DynamicOptions): SectionSpec {
         max: 4,
         allowEmpty: true,
         advanced: true,
-        placeholder: '留空跟随档位（2 句）',
-        help: '每条角度至少要摘几句可接地的台词（1~4）；留空为 2 句。仅警告档下不足句数只产生提示，不会判失败。',
+        placeholder: '留空跟随档位（宽松 1 句 / 严格 2 句）',
+        help: '每条角度至少要摘几句可接地的台词（1~4）；留空时宽松档为 1 句、严格档为 2 句。宽松与仅警告档不足句数只产生提示，不会判失败。',
       },
       // 自动预合成配音（业主裁决 2026-12-10）：默认关——方案还没经你确认就跑配音
       // 不合适（预热的是本批全部方案，多半只挑一条，改稿还白烧）。开关只挡「自动

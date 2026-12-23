@@ -39,13 +39,13 @@ export const MODE_INFO: readonly ModeInfoItem[] = [
   { mode: 'inner_monologue', label: '内心独白', desc: '代入感最强，观众容易「我就是他」', needs: ['copy', 'voice'] },
 ];
 
-/** 静态默认的合并视图形状（task_scoped 服务端可派生，前端兜底口径：仅长剧情除外）。 */
+/** 静态默认的合并视图形状（task_scoped 服务端派生，前端兜底口径：仅长剧情豁免）。 */
 const DEFAULT_CARDS: readonly ModeCardMeta[] = MODE_INFO.map((item, index) => ({
   mode: item.mode,
   label: item.label,
   desc: item.desc,
   needs: item.needs,
-  task_scoped: item.mode !== 'long_story' && item.needs.includes('copy'),
+  task_scoped: item.mode !== 'long_story',
   hidden: false,
   order: index,
   overridden: false,

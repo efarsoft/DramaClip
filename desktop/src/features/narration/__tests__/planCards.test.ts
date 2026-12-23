@@ -176,6 +176,46 @@ describe('关系与证据资产', () => {
   });
 });
 
+describe('纯原片故事线卡面摘要（线内取场）', () => {
+  it('有线内取场窗口 → 集号 + 爆点/停在台词摘录', () => {
+    const withLine = plan({
+      narration_mode: 'raw_clip',
+      plan_data: {
+        mode: 'raw_clip',
+        timeline: [],
+        narration_texts: [],
+        storyline: {
+          beats: [{ episode: 1, quote: '胎记在左手' }],
+          climax: { episode: 4, quote: '这就是当年抱错的证据，你自己看！' },
+          ending: { episode: 4, quote: '那我的亲生女儿到底在哪？' },
+          windows: [
+            { episode: 1, quote: '胎记在左手', start: 0, end: 3, role: 'beat' },
+            { episode: 4, quote: '这就是当年抱错的证据，你自己看！', start: 10, end: 14, role: 'climax' },
+            { episode: 4, quote: '那我的亲生女儿到底在哪？', start: 20, end: 23, role: 'ending' },
+          ],
+        },
+      },
+    });
+    const line = planCardView(withLine).storyline;
+    expect(line).toContain('线内取场 第1/4集');
+    expect(line).toContain('爆点 第4集「这就是当年抱错的证据，你自己…」');
+    expect(line).toContain('停在第4集「那我的亲生女儿到底在哪？」');
+  });
+
+  it('旧库没有 storyline → 空串，卡片不占行', () => {
+    expect(planCardView(plan({})).storyline).toBe('');
+    const malformed = plan({
+      plan_data: {
+        mode: 'raw_clip',
+        timeline: [],
+        narration_texts: [],
+        storyline: '坏数据',
+      } as unknown as NarrationPlan['plan_data'],
+    });
+    expect(planCardView(malformed).storyline).toBe('');
+  });
+});
+
 describe('叙事任务徽标', () => {
   it('三种任务逐一映射人读名', () => {
     expect(

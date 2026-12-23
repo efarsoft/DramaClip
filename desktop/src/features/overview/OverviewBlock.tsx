@@ -29,6 +29,35 @@ import { useOverviewMetrics } from './useOverviewMetrics';
 import { overviewTodos, type OverviewTodo } from './overviewTodos';
 import './overviewWorkspace.css';
 
+/** 梗概/故事线候选的轻提示：服务端已把失败写进行内态，这里只按成败提示，不把失败说成「写好了」。 */
+function overviewActions(
+  overview: ReturnType<typeof useOverview>,
+  message: ReturnType<typeof AntdApp.useApp>['message'],
+) {
+  const notify = (task: Promise<boolean>, ok: string, fail: string): void => {
+    void task.then((ready) => {
+      if (ready) message.success(ok);
+      else message.error(fail);
+    });
+  };
+  return {
+    generate: (force: boolean): void => {
+      notify(
+        overview.generate(force),
+        force ? '梗概已按当前分析重写' : '梗概写好了',
+        '梗概没写成：可在下方梗概处查看原因后重试',
+      );
+    },
+    genStorylines: (force: boolean): void => {
+      notify(
+        overview.generateStorylines(force),
+        force ? '故事线候选已按当前分析重写' : '故事线候选已生成',
+        '故事线候选没生成成功：可在故事线行内查看原因后重试',
+      );
+    },
+  };
+}
+
 export function OverviewBlock({ projectId }: { projectId?: string }): ReactElement {
   const params = useParams();
   const id = projectId ?? params.projectId ?? '';
@@ -53,18 +82,7 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
     );
   }
 
-  const generate = (force: boolean): void => {
-    // hook 已把失败落到梗概行内态并吞掉 rejection；这里只按成败给轻提示，
-    // 不能再像旧实现那样 Promise 一落定就弹「梗概写好了」。
-    void overview.generate(force).then((ready) => {
-      if (ready) {
-        message.success(force ? '梗概已按当前分析重写' : '梗概写好了');
-        return;
-      }
-      message.error('梗概没写成：可在下方梗概处查看原因后重试');
-    });
-  };
-
+  const { generate, genStorylines } = overviewActions(overview, message);
   const action = overviewPrimaryAction(id, data.next_step);
   const goNext = (): void => {
     void navigate(action.path);
@@ -140,7 +158,12 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
           <div className="dc-card-b dc-story-stack">
             <CastRow cast={topCast(data.bible?.payload?.characters)} />
             <NamingEntry projectId={id} unnamedCount={unnamedCount} />
-            <StorylineRow plans={metrics.plans} />
+            <StorylineRow
+              data={data}
+              plans={metrics.plans}
+              generating={overview.generatingStorylines}
+              onGenerate={genStorylines}
+            />
             <ProgressFootnote data={data} />
           </div>
         </div>

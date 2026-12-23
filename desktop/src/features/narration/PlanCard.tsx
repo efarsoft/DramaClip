@@ -13,10 +13,10 @@ import { tokens } from '../../styles/theme';
 import { planCardView, copyFindingLabel, type PlanCardView } from './planCards';
 import { narrationTextsOf, timelineOf } from './planDataSafe';
 
-/** 成片时长预估（秒）：有旁白按 字数/4.2（与服务端 estimate_duration 同一口径，
- *  回填后段长=实测音频≈此数）；纯原片没有旁白，画面窗即成片。
- *  之前用画面窗合计，跨集剧本的画面窗是转写跨度，会高估两倍以上。 */
-const CHARS_PER_SECOND = 4.2;
+/** 成片时长预估（秒）：有旁白按 字数/3.4（与服务端 pace.estimate_duration 同一口径，
+ *  回填后段长=实测音频≈此数；旧值 4.2 是行业常识，比 IndexTTS 实测快 ~20%，
+ *  会让审查页系统性低估时长）。纯原片没有旁白，画面窗即成片。 */
+const CHARS_PER_SECOND = 3.4;
 
 export function estimatedDurationS(plan: NarrationPlan): number {
   const texts = narrationTextsOf(plan.plan_data);
@@ -133,9 +133,22 @@ export function PlanCard({
             {card.assets}
           </span>
         )}
+        {!compact && card.storyline !== '' && (
+          <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.textSecondary)} title={card.storyline}>
+            {card.storyline}
+          </span>
+        )}
         {card.gate !== '' && (
           <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)} title={card.gate}>
             {card.gate}
+          </span>
+        )}
+        {card.feasibilityLabel !== '' && (
+          <span
+            style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}
+            title={`可播性预检（未配音，按字数 3.4 字/秒估算；只提示不阻断）：\n${card.feasibilityDetail}`}
+          >
+            可播性 · {card.feasibilityLabel}
           </span>
         )}
         <CopyCheckLine card={card} />

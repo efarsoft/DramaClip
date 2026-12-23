@@ -248,7 +248,9 @@ function notShippedNote(facts: StageFacts, ctx: BlockContext): BlockNote | null 
   }
   // 任务账缺席：「还没开跑」是任务账里的话，账不在就不装知道。
   if (!facts.jobsPresent) return null;
-  if (!facts.analysisEverCompleted) {
+  // 分析已完成既看任务账，也看项目聚合的已分析集数：早期批次可能没有留任务行（或账被清理），
+// 只认任务账会在「已分析 20/43 集」的概览上误报「分析还没开跑」。
+  if (!facts.analysisEverCompleted && (facts.analyzedCount ?? 0) <= 0) {
     return {
       stage: 'analysis',
       tone: 'action',

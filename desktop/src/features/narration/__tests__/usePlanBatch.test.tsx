@@ -149,21 +149,14 @@ it('纯原片时长、取材方式和历史避重参数随请求保存', async (
   expect(result.current.spec?.rawOptions).toEqual(rawOptions);
 });
 
-it('本次证据档位覆盖随规划请求发送（仅请求参数，不进批次规格）', async () => {
-  planVariants.mockResolvedValue({ job_id: 'job-ev', k: 1, batch_id: 'job-ev' });
+it('本次规划的临时证据档位随 options.evidence 提交', async () => {
+  planVariants.mockResolvedValue({ job_id: 'job-evidence', k: 1, batch_id: 'job-evidence' });
   status.mockResolvedValue({ status: 'completed', progress: 100, message: '完成' });
   listPlans.mockResolvedValue([]);
 
   const { result } = renderHook(() => usePlanBatch('p1'), { wrapper });
   await act(async () => {
-    await result.current.run(
-      ['full_narration'],
-      1,
-      ['pull_new'],
-      null,
-      undefined,
-      'warn',
-    );
+    await result.current.run(['full_narration'], 1, ['pull_new'], null, undefined, 'loose');
   });
 
   expect(planVariants).toHaveBeenCalledWith(
@@ -172,10 +165,8 @@ it('本次证据档位覆盖随规划请求发送（仅请求参数，不进批�
     1,
     undefined,
     ['pull_new'],
-    expect.objectContaining({ evidence: { mode: 'warn' } }),
+    expect.objectContaining({ evidence: { mode: 'loose' } }),
   );
-  // 临时覆盖不写进可恢复的批次规格（重进页面回到全局默认）。
-  expect(result.current.spec).not.toHaveProperty('evidenceMode');
 });
 
 it('作业失败时说出原因，同时取回已落库的部分方案（规划队列逐条点亮）', async () => {

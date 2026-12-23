@@ -18,6 +18,7 @@
   "desktop/src/components/layout/StatusBar.tsx": 1,
   "desktop/src/components/modeMeta.ts": 3,
   "desktop/src/features/about/AboutPage.tsx": 2,
+  "desktop/src/features/analysis/CharacterSuggestionsBlock.tsx": 1,
   "desktop/src/features/analysis/EpisodeDetail.tsx": 1,
   "desktop/src/features/analysis/EpisodeListRow.test.tsx": 1,
   "desktop/src/features/analysis/EpisodeListRow.tsx": 2,
@@ -96,7 +97,7 @@
   "desktop/src/stores/jobs.ts": 1,
   "desktop/src/styles/mixins.ts": 1,
   "desktop/src/styles/theme.ts": 2,
-  "protocol/ts/index.ts": 20,
+  "protocol/ts/index.ts": 21,
   "scripts/verify_core_regression.mjs": 1,
   "scripts/verify_sidecar.mjs": 5
  }

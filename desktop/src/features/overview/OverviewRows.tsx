@@ -232,43 +232,124 @@ export function ProgressRow({ data }: { data: ProjectOverview }): ReactElement {
   );
 }
 
-/** 故事线：由纯原片方案的 storyline 只读聚合（集号 + 爆点/停在台词摘录），最新批次在前。 */
-export function StorylineRow({ plans }: { plans: readonly NarrationPlan[] | null }): ReactElement {
+/** 故事线：优先展示项目级候选档案（分析批次收尾自动沉淀），旧后端/空档回落方案只读聚合。 */
+export function StorylineRow({
+  data,
+  plans,
+  generating = false,
+  onGenerate,
+}: {
+  data: ProjectOverview;
+  plans: readonly NarrationPlan[] | null;
+  generating?: boolean;
+  onGenerate?: (force: boolean) => void;
+}): ReactElement {
+  const archive = data.storylines;
+  const candidates = archive?.state === 'ready' ? archive.items : [];
   const items = storylineItems(plans);
+  const hasAny = candidates.length > 0 || items.length > 0;
+  const renderAction = (): ReactElement | null => {
+    if (onGenerate === undefined || archive?.state === 'unavailable') return null;
+    return (
+      <Button
+        size="small"
+        type="link"
+        loading={generating}
+        onClick={() => {
+          onGenerate(hasAny || archive?.state === 'failed');
+        }}
+      >
+        {hasAny || archive?.state === 'failed' ? '重新生成' : '生成故事线'}
+      </Button>
+    );
+  };
   return (
     <Row label="故事线">
-      {plans === null ? (
-        <span style={META}>方案账暂时取不到；可到规划生成页查看已有故事线</span>
-      ) : items.length === 0 ? (
-        <span style={META}>还没有故事线：到规划生成选「纯原片剪辑」，选题会按故事线出片（不同角度不同线）</span>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
-          {items.map((item) => {
+      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
+        {archive?.state === 'failed' && candidates.length === 0 ? (
+          <span style={{ ...META, color: tokens.errorText }}>
+            {`故事线候选没生成成功：${archive.failure ?? '未给出原因'}`}
+          </span>
+        ) : null}
+        {archive?.state === 'unavailable' ? (
+          <span style={META}>还没配置模型，无法沉淀故事线候选；配置后可到规划生成现选线</span>
+        ) : null}
+        {archive?.state === 'empty' && items.length === 0 ? (
+          <span style={META}>
+            {data.analyzed_numbers.length === 0
+              ? '还没有已分析的剧集：分析完这一批后会生成故事线候选'
+              : '故事线候选还没生成：分析批次跑完会自动沉淀，也可点右侧「生成故事线」'}
+          </span>
+        ) : null}
+        {archive?.stale === true && candidates.length > 0 ? (
+          <span style={{ ...META, color: tokens.colorWarning }}>
+            分析批次有更新，候选可能对不上新集——可点「重新生成」追平
+          </span>
+        ) : null}
+        {candidates.length > 0 ? (
+          candidates.map((item) => {
+            const climax = item.climax?.quote ?? '';
+            const ending = item.ending?.quote ?? '';
             const parts = [
               item.episodes.length > 0 ? `第${item.episodes.join('/')}集` : '',
-              item.climax !== '' ? `爆点「${item.climax}」` : '',
-              item.ending !== '' ? `停在「${item.ending}」` : '',
+              climax !== '' ? `爆点「${climax.length > 18 ? `${climax.slice(0, 18)}…` : climax}」` : '',
+              ending !== '' ? `停在「${ending.length > 18 ? `${ending.slice(0, 18)}…` : ending}」` : '',
             ].filter((part) => part !== '');
             return (
-              <div
-                key={item.key}
-                style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spaceSm, flexWrap: 'wrap' }}
-              >
-                <span
-                  style={{
-                    ...BODY,
-                    fontWeight: tokens.text.body.weightActive,
-                    color: tokens.textPrimary,
-                  }}
-                >
-                  {item.name}
-                </span>
-                <span style={META}>{parts.join(' · ')}</span>
+              <div key={`${item.name}|${ending}`} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
+                  <span
+                    style={{
+                      ...BODY,
+                      fontWeight: tokens.text.body.weightActive,
+                      color: tokens.textPrimary,
+                    }}
+                  >
+                    {item.name}
+                  </span>
+                  <span style={META}>{parts.join(' · ')}</span>
+                </div>
+                {item.reason !== '' ? <span style={META}>{item.reason}</span> : null}
               </div>
             );
-          })}
+          })
+        ) : archive === undefined && plans === null ? (
+          <span style={META}>方案账暂时取不到；可到规划生成页查看已有故事线</span>
+        ) : archive === undefined && items.length === 0 ? (
+          <span style={META}>还没有故事线：到规划生成选「纯原片剪辑」，选题会按故事线出片（不同角度不同线）</span>
+        ) : null}
+        {candidates.length === 0 && items.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
+            {items.map((item) => {
+              const parts = [
+                item.episodes.length > 0 ? `第${item.episodes.join('/')}集` : '',
+                item.climax !== '' ? `爆点「${item.climax}」` : '',
+                item.ending !== '' ? `停在「${item.ending}」` : '',
+              ].filter((part) => part !== '');
+              return (
+                <div
+                  key={item.key}
+                  style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spaceSm, flexWrap: 'wrap' }}
+                >
+                  <span
+                    style={{
+                      ...BODY,
+                      fontWeight: tokens.text.body.weightActive,
+                      color: tokens.textPrimary,
+                    }}
+                  >
+                    {item.name}
+                  </span>
+                  <span style={META}>{parts.join(' · ')}</span>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
+          {renderAction()}
         </div>
-      )}
+      </div>
     </Row>
   );
 }

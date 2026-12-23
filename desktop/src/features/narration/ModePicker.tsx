@@ -3,25 +3,17 @@
  *  「管理」改卡名/副标题/显隐/排序、新增/编辑/归档变体；软下架（hidden）的卡不进
  *  网格，历史方案照常渲染。 */
 import { useState } from 'react';
-import { Alert, Button, Card, Select, Tag } from 'antd';
+import { Alert, Button, Card, Checkbox, Select, Tag } from 'antd';
 import { PageSection } from '../../components/layout/PageKit';
-import type { ModeRecommendation, NarrationMode, PromoTask } from '@dramaclip/protocol';
+import type { ModeCardMeta, ModeRecommendation, NarrationMode, PromoTask } from '@dramaclip/protocol';
 import { modeLabel, useModeCards } from '../../components/modeMeta';
 import { layout, tokens } from '../../styles/theme';
-import type { PlanBatch, PlanEvidenceMode } from './usePlanBatch';
+import type { PlanBatch } from './usePlanBatch';
 import { ModeManageModal } from './ModeManageModal';
 import { StageProgress } from './StageProgress';
 
 /** 与服务端 `_MAX_VARIANTS` 同口径；默认 3 = config 的 narration.variants_per_mode。 */
 const K_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8];
-
-/** 规划面板「本次证据口径」：'' 跟随全局设置；与服务端 evidence_mode 三档同值。 */
-const EVIDENCE_OPTIONS: readonly { value: PlanEvidenceMode; label: string }[] = [
-  { value: '', label: '证据：跟随设置' },
-  { value: 'strict', label: '证据：严格逐句' },
-  { value: 'loose', label: '证据：宽松匹配' },
-  { value: 'warn', label: '证据：仅警告放行' },
-];
 
 /** 底栏辅助文字（形态/计数/条数）统一的弱化字号。 */
 const META_STYLE = {
@@ -31,12 +23,27 @@ const META_STYLE = {
 } as const;
 
 /** 三种交付物形态（不是运营指标）：投流切片 / 结尾钩子片 / 二创回顾。
- *  名字按「要交什么东西」取，用户一看就知道这条片子拿去干嘛；不设秒数档。 */
+ *  名字按「要交什么东西」取，用户一看就知道这条片子拿去干嘛；不设秒数档。
+ *  默认单选；多选只走显式的「每种各出一版」，不再默认铺三个可勾芯片。 */
 const PROMO_TASK_OPTIONS: readonly { value: PromoTask; label: string; hint: string }[] = [
   { value: 'pull_new', label: '投流切片', hint: '只打一个最强冲突，结尾停在证据' },
   { value: 'follow_next', label: '结尾钩子片', hint: '一集一个证据/身份升级，结尾卡下一集' },
   { value: 'retain', label: '二创回顾', hint: '挑老观众认得的最高光几段，跳因果' },
 ];
+
+/** 「每种各出一版」的全选形态（顺序与芯片一致）。 */
+const ALL_PROMO_TASKS: readonly PromoTask[] = ['pull_new', 'follow_next', 'retain'];
+
+/** 只选了长剧情时底栏的灰字说明：长剧情不接形态轴，换「每条」就是换一段连续三集。 */
+const LONG_STORY_ONLY_HINT = '长剧情按连续三集窗口出片，换「每条」就是换几段不同的三集，不按交付形态倍增';
+
+/** 混选了含形态轴的解说模式与长剧情时的豁免说明。 */
+const LONG_STORY_EXEMPT_HINT = '长剧情按连续三集窗口出片，不按交付形态倍增';
+
+/** 该模式吃不吃交付形态轴：与服务端 mode_vocab.task_scoped 同源（仅长剧情豁免）。 */
+function isTaskScoped(card: ModeCardMeta | undefined): boolean {
+  return card?.task_scoped === true;
+}
 
 export function ModePicker({
   batch,
@@ -52,17 +59,12 @@ export function ModePicker({
   onToggleMode,
   onSelectAll,
   onKChange,
-  onTogglePromoTask,
-  evidenceMode,
-  onEvidenceModeChange,
+  onChangePromoTasks,
 }: {
   batch: PlanBatch;
   modes: NarrationMode[];
   k: number;
-  /** 本次规划的证据校验覆盖（''=跟随全局设置）。 */
-  evidenceMode: PlanEvidenceMode;
-  onEvidenceModeChange: (mode: PlanEvidenceMode) => void;
-  /** 已选形态，可多选：每种形态各出 k 条（2 种形态 = 每模式 2 条）。 */
+  /** 已选形态：默认单选一种；「每种各出一版」时三种全选。 */
   promoTasks: PromoTask[];
   /** LLM 配置状态：false=确认未配置才转警示；null=读取失败不误导（按已配置展示）。 */
   llmConfigured?: boolean | null;
@@ -76,8 +78,8 @@ export function ModePicker({
   onToggleMode: (mode: NarrationMode) => void;
   onSelectAll: () => void;
   onKChange: (k: number) => void;
-  onTogglePromoTask: (task: PromoTask) => void;
-}) {
+  onChangePromoTasks: (tasks: PromoTask[]) => void;
+}): React.ReactElement {
   const [managing, setManaging] = useState(false);
   return (
     <PageSection
@@ -112,10 +114,8 @@ export function ModePicker({
         generateBlocked={generateBlocked}
         onSelectAll={onSelectAll}
         onKChange={onKChange}
-        onTogglePromoTask={onTogglePromoTask}
+        onChangePromoTasks={onChangePromoTasks}
         onGenerate={onGenerate}
-        evidenceMode={evidenceMode}
-        onEvidenceModeChange={onEvidenceModeChange}
       />
       {batch.error !== '' && (
         <Alert
@@ -177,10 +177,8 @@ function PlanToolbar({
   generateBlocked,
   onSelectAll,
   onKChange,
-  onTogglePromoTask,
+  onChangePromoTasks,
   onGenerate,
-  evidenceMode,
-  onEvidenceModeChange,
 }: {
   batch: PlanBatch;
   modes: NarrationMode[];
@@ -189,106 +187,207 @@ function PlanToolbar({
   generateBlocked: boolean;
   onSelectAll: () => void;
   onKChange: (k: number) => void;
-  onTogglePromoTask: (task: PromoTask) => void;
+  onChangePromoTasks: (tasks: PromoTask[]) => void;
   onGenerate: (modes: NarrationMode[], k: number, promoTasks: PromoTask[]) => void;
-  evidenceMode: PlanEvidenceMode;
-  onEvidenceModeChange: (mode: PlanEvidenceMode) => void;
-}) {
+}): React.ReactElement {
   const cards = useModeCards();
   const selectable = cards.filter((card) => !card.hidden);
-  // 纯剪辑/字幕流没有旁白，形态对它不生效（只出 k 条）：总数与服务端 task_axis_of 同口径
-  const total = modes.reduce((sum, mode) => {
-    const item = cards.find((entry) => entry.mode === mode);
-    const scoped = item !== undefined && item.task_scoped && item.needs.includes('copy');
-    return sum + (scoped ? promoTasks.length : 1) * k;
-  }, 0);
-  // 证据接地只在含 AI 文案的模式生效；纯原片/字幕流没有 spine.evidence，不摆无效控件。
-  const evidenceScoped = modes.some((mode) =>
-    cards.find((card) => card.mode === mode)?.needs.includes('copy'),
-  );
+  const cardOf = (mode: NarrationMode): ModeCardMeta | undefined => cards.find((entry) => entry.mode === mode);
+  // 长剧情不吃形态轴（只出 k 条），其余模式（含纯原片剪辑）按已选形态数倍增；与服务端同口径。
+  const countOf = (mode: NarrationMode): number => (isTaskScoped(cardOf(mode)) ? promoTasks.length : 1) * k;
+  const total = modes.reduce((sum, mode) => sum + countOf(mode), 0);
+  const scopedModes = modes.filter((mode) => isTaskScoped(cardOf(mode)));
+  const hasScoped = scopedModes.length > 0;
+  const hasExempt = hasScoped && scopedModes.length < modes.length;
+  const multi = promoTasks.length > 1;
+  const activeHint = multi
+    ? `每种各出一版：同一模式按三种形态各出 ${String(k)} 条，批量更大`
+    : (PROMO_TASK_OPTIONS.find((item) => item.value === promoTasks[0])?.hint ?? '');
+  const hintLine = hasScoped
+    ? [activeHint, hasExempt ? LONG_STORY_EXEMPT_HINT : '']
+      .filter((part) => part !== '')
+      .join(' · ')
+    : '';
+  const multiple = modes.length > 1;
+  const breakdown = `（${modes.map((mode) => `${cardOf(mode)?.label ?? modeLabel(mode)} ${String(countOf(mode))}`).join(' + ')}）`;
+  const firstMode = modes[0];
+  const firstCount = firstMode === undefined ? 0 : countOf(firstMode);
+  const allSameCount = modes.every((mode) => countOf(mode) === firstCount);
+  const countSummary = !multiple
+    ? ''
+    : allSameCount
+      ? `${String(modes.length)} 种模式各 ${String(firstCount)} 条`
+      : `${String(modes.length)} 种模式`;
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', marginTop: tokens.spaceLg, gap: tokens.spaceSm, flexWrap: 'wrap' }}>
-        <PromoTaskField
-          promoTasks={promoTasks}
-          planning={batch.planning}
-          onToggle={onTogglePromoTask}
-        />
-        <span style={{ ...META_STYLE, marginLeft: tokens.spaceMd }}>
-          已选 {String(modes.length)} / {String(selectable.length)} 个模式
-        </span>
-        {modes.length === 0 && (
-          <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.colorWarning }}>
-            先勾选至少一个模式
+      <div
+        style={{
+          marginTop: tokens.spaceLg,
+          borderTop: `1px solid ${tokens.border}`,
+          paddingTop: tokens.spaceMd,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: tokens.spaceSm,
+        }}
+      >
+        {/* 第一层：选什么——形态（只对吃形态轴的已选模式有效）+ 已选模式数/全选 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
+          {modes.length > 0 && (
+            <PromoTaskField
+              promoTasks={promoTasks}
+              scoped={hasScoped}
+              planning={batch.planning}
+              onChange={onChangePromoTasks}
+            />
+          )}
+          {modes.length === 0 && (
+            <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.colorWarning }}>
+              先勾选至少一个模式
+            </span>
+          )}
+          <span style={{ flex: 1 }} />
+          <span style={META_STYLE}>
+            已选 {String(modes.length)} / {String(selectable.length)} 个模式
           </span>
-        )}
-        <Button
-          size="small"
-          disabled={
-            batch.planning
-            || (modes.length === selectable.length && promoTasks.length === PROMO_TASK_OPTIONS.length)
-          }
-          title="勾上全部模式与三种形态"
-          onClick={onSelectAll}
-        >
-          全选
-        </Button>
-        <span style={{ ...META_STYLE, marginLeft: tokens.spaceSm }} title="每个已选形态各出这么多条">
-          每个形态
-        </span>
-        <Select
-          size="small"
-          style={{ width: 92 }}
-          disabled={batch.planning}
-          value={k}
-          onChange={(value: number) => {
-            onKChange(value);
-          }}
-          options={K_OPTIONS.map((n) => ({ value: n, label: `${String(n)} 条` }))}
-        />
-        <span style={META_STYLE}>共 {String(total)} 条</span>
-        {evidenceScoped && (
-          <EvidenceModeSelect
-            planning={batch.planning}
-            value={evidenceMode}
-            onChange={onEvidenceModeChange}
-          />
-        )}
-        <Button
-          style={{ marginLeft: 'auto' }}
-          disabled={modes.length === 0 || generateBlocked}
-          loading={batch.planning}
-          onClick={() => {
-            onGenerate(modes, k, promoTasks);
-          }}
-        >
-          {batch.planning ? '规划中…' : '生成方案'}
-        </Button>
-        {batch.planning && (
           <Button
-            onClick={() => {
-              void batch.cancel();
-            }}
+            size="small"
+            type="text"
+            disabled={batch.planning || modes.length === selectable.length}
+            title="勾上全部模式（形态与条数保持当前选择）"
+            onClick={onSelectAll}
           >
-            取消规划
+            全选
           </Button>
+        </div>
+        {hasScoped && (
+          <div style={{ ...META_STYLE, maxWidth: 640 }}>{hintLine}</div>
         )}
+        {modes.length > 0 && !hasScoped && (
+          <div style={{ ...META_STYLE, maxWidth: 640 }}>{LONG_STORY_ONLY_HINT}</div>
+        )}
+
+        {/* 第二层：出多少 & 执行——条数/公式/生成 */}
+        <CountAndGenerateBar
+          modes={modes}
+          k={k}
+          batch={batch}
+          hasScoped={hasScoped}
+          total={total}
+          countSummary={countSummary}
+          breakdown={breakdown}
+          multiple={multiple}
+          promoTasks={promoTasks}
+          generateBlocked={generateBlocked}
+          onKChange={onKChange}
+          onGenerate={onGenerate}
+        />
       </div>
       {batch.planning && <StageProgress percent={batch.percent} stageText={batch.stageText} />}
     </>
   );
 }
 
-/** 交付形态多选芯片：和「出几条」同属生成前规格；口径解释挂 chip 的 title，底栏不铺说明行。 */
+/** 底栏第二层：条数/公式与生成按钮（从 PlanToolbar 拆出，控制单函数行数）。 */
+function CountAndGenerateBar({
+  modes,
+  k,
+  batch,
+  hasScoped,
+  total,
+  countSummary,
+  breakdown,
+  multiple,
+  promoTasks,
+  generateBlocked,
+  onKChange,
+  onGenerate,
+}: {
+  modes: NarrationMode[];
+  k: number;
+  batch: PlanBatch;
+  hasScoped: boolean;
+  total: number;
+  countSummary: string;
+  breakdown: string;
+  multiple: boolean;
+  promoTasks: PromoTask[];
+  generateBlocked: boolean;
+  onKChange: (k: number) => void;
+  onGenerate: (modes: NarrationMode[], k: number, promoTasks: PromoTask[]) => void;
+}): React.ReactElement {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: tokens.spaceSm,
+        flexWrap: 'wrap',
+        borderTop: `1px solid ${tokens.border}`,
+        paddingTop: tokens.spaceSm,
+      }}
+    >
+      <span
+        style={META_STYLE}
+        title={hasScoped ? '每个已选形态各出这么多条' : '长剧情按连续三集窗口出片，每条 = 一段不同的连续三集'}
+      >
+        {hasScoped ? '每个形态' : '每条'}
+      </span>
+      <Select
+        size="small"
+        style={{ width: 92 }}
+        disabled={batch.planning}
+        value={k}
+        onChange={(value: number) => {
+          onKChange(value);
+        }}
+        options={K_OPTIONS.map((n) => ({ value: n, label: `${String(n)} 条` }))}
+      />
+      <span style={META_STYLE} title={multiple ? `按模式拆开：${breakdown}` : undefined}>
+        共 {String(total)} 条
+      </span>
+      {countSummary !== '' && (
+        <span style={META_STYLE} title={multiple ? `按模式拆开：${breakdown}` : undefined}>
+          · {countSummary}
+        </span>
+      )}
+      <Button
+        style={{ marginLeft: 'auto' }}
+        disabled={modes.length === 0 || generateBlocked}
+        loading={batch.planning}
+        onClick={() => {
+          onGenerate(modes, k, promoTasks);
+        }}
+      >
+        {batch.planning ? '规划中…' : '生成方案'}
+      </Button>
+      {batch.planning && (
+        <Button
+          onClick={() => {
+            void batch.cancel();
+          }}
+        >
+          取消规划
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** 交付形态：默认三选一（单选替换），说明常显在底栏下一行；多选只走显式的「每种各出一版」。
+ *  只选长剧情（不吃形态轴）时不渲染芯片，由父级给一行灰字说明。 */
 function PromoTaskField({
   promoTasks,
+  scoped,
   planning,
-  onToggle,
+  onChange,
 }: {
   promoTasks: PromoTask[];
+  scoped: boolean;
   planning: boolean;
-  onToggle: (task: PromoTask) => void;
-}) {
+  onChange: (tasks: PromoTask[]) => void;
+}): React.ReactElement | null {
+  if (!scoped) return null;
+  const multi = promoTasks.length > 1;
   return (
     <>
       <span title="只锁形态/素材范围/结尾，不锁时长" style={META_STYLE}>
@@ -301,7 +400,7 @@ function PromoTaskField({
             key={item.value}
             checked={active}
             onChange={() => {
-              if (!planning) onToggle(item.value);
+              if (!planning) onChange([item.value]);
             }}
             style={{
               marginInlineEnd: 0,
@@ -316,32 +415,20 @@ function PromoTaskField({
           </Tag.CheckableTag>
         );
       })}
+      <Checkbox
+        checked={multi}
+        disabled={planning}
+        onChange={(event) => {
+          if (event.target.checked) {
+            onChange([...ALL_PROMO_TASKS]);
+          } else {
+            onChange([promoTasks[0] ?? 'pull_new']);
+          }
+        }}
+      >
+        <span style={META_STYLE}>每种各出一版</span>
+      </Checkbox>
     </>
-  );
-}
-
-/** 本次规划的证据接地档位覆盖；只在含 AI 文案的模式下由父级挂载。 */
-function EvidenceModeSelect({
-  planning,
-  value,
-  onChange,
-}: {
-  planning: boolean;
-  value: PlanEvidenceMode;
-  onChange: (mode: PlanEvidenceMode) => void;
-}) {
-  return (
-    <Select
-      size="small"
-      style={{ width: 140 }}
-      disabled={planning}
-      value={value}
-      title="仅作用于本次规划：严格=逐句核对转写；宽松=容忍 ASR 同音/虚词差异；仅警告=不阻断出片，接不上的引文在方案卡标「证据待核」。「跟随设置」用全局默认。"
-      onChange={(next: PlanEvidenceMode) => {
-        onChange(next);
-      }}
-      options={EVIDENCE_OPTIONS.map((item) => ({ ...item }))}
-    />
   );
 }
 
@@ -353,7 +440,7 @@ function ModeGrid({
   modes: NarrationMode[];
   onToggleMode: (mode: NarrationMode) => void;
   llmConfigured: boolean | null;
-}) {
+}): React.ReactElement {
   const selectable = useModeCards().filter((card) => !card.hidden);
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: tokens.spaceMd }}>
@@ -392,7 +479,7 @@ function ModeTile({
   llmConfigured: boolean | null;
   checked: boolean;
   onToggle: () => void;
-}) {
+}): React.ReactElement {
   // 变体卡的副标题前缀「基于：X」：一眼看出它沿用的是哪个模式，用户起的名不必自带这层信息
   const subline = templateOf === null ? desc : `基于：${modeLabel(templateOf)}${desc === '' ? '' : ` · ${desc}`}`;
   return (
