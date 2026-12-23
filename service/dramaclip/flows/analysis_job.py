@@ -318,6 +318,16 @@ def _run_job(
                 )
             except Exception as exc:  # noqa: BLE001 - 增强项失败不影响分析结论
                 context.notifier.log("warn", f"人物识别未完成：{exc}", job_id=job_id)
+            # 整批跑完才沉淀故事线候选（不逐集更新）：跨集因果链要全部目标集就位才看得准，
+            # 每批只生成一次；失败只留一条 warn，不把分析结论判红（规划仍可现选线）。
+            context.job_store.set_progress(job_id, 99.5, "沉淀故事线候选")
+            context.notifier.progress(job_id, 99.5, "沉淀故事线候选")
+            try:
+                from dramaclip.flows import storyline_flow
+
+                storyline_flow.generate(context, project_id)
+            except Exception as exc:  # noqa: BLE001 - 增强项失败不影响分析结论
+                context.notifier.log("warn", f"故事线候选未生成：{exc}", job_id=job_id)
             context.job_store.mark_completed(job_id)
     except Exception as exc:  # 引擎级致命错误（如模型加载失败）
         context.job_store.mark_failed(job_id, f"分析任务失败: {exc}")

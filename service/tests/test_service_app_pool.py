@@ -36,6 +36,8 @@ WRITE_OR_HEAVY = frozenset(
         # 两条同族一起留在工作池，别让只读小池的 3 个工人被首屏占住。
         "project.overview",
         "project.overview_narrative",
+        # 故事线候选生成：可能重建剧集档案并跑云端选题 LLM，与梗概同留工作池。
+        "project.overview_storylines",
         "analysis.prescreen",
         "analysis.update_asr",
         "analysis.speaker_mapping",
@@ -50,6 +52,13 @@ WRITE_OR_HEAVY = frozenset(
         "analysis.speaker_alias_table",
         "analysis.speaker_rename_preview",
         "analysis.speaker_rename_apply",
+        # 跨集角色命名：扫描/解析/采纳/忽略会写建议表与人物映射，AI 解析还要跑云端
+        # LLM，与 rename 同族留在工作池，不进只读小池。
+        "analysis.character_suggestions",
+        "analysis.character_resolve",
+        "analysis.character_resolve_ai",
+        "analysis.character_adopt",
+        "analysis.character_dismiss",
         # 音色库（0.2.8 A 线）：create 要复制 seed 并递归算 sha256、跑参考音质检；
         # import 还要多走一遍查重与说话人数探测（ASR 一次几秒），比 create 更重；
         # archive 会写行 + 发一条「还有 N 个项目绑着」的通知。

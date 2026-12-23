@@ -142,7 +142,12 @@ def build_plan(
             )
         )
     if mode == "intro_narration":
-        return _finish(modes.build_intro(scenes, strategy, material, settings=settings))
+        return _finish(
+            modes.build_intro(
+                scenes, strategy, material, settings=settings,
+                source_durations=source_durations,
+            )
+        )
     if mode == "cross_narration":
         return _finish(
             modes_w5.build_cross(scenes, strategy, material, source_durations, settings)

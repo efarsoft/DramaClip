@@ -15,6 +15,7 @@ from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import (
     angles,
     copy_audit,
+    feasibility,
     mode_recommend,
     mode_templates,
     variant_scoring,
@@ -92,7 +93,7 @@ def list_plans(context: AppContext, params: dict[str, Any]) -> list[dict[str, An
         rows = plans_repo.list_by_batch(context.conn, project_id, str(batch_id))
     else:
         rows = plans_repo.list_by_project(context.conn, project_id)
-    return variant_scoring.rank_variants([_annotate_gate(row) for row in rows])
+    return variant_scoring.rank_variants([_annotate_gate(row, context) for row in rows])
 
 
 def pending_review(context: AppContext) -> dict[str, Any]:
@@ -104,11 +105,17 @@ def pending_review(context: AppContext) -> dict[str, Any]:
     return {"count": plans_repo.pending_review_count(context.conn)}
 
 
-def _annotate_gate(row: dict[str, Any]) -> dict[str, Any]:
+def _annotate_gate(
+    row: dict[str, Any], context: AppContext | None = None
+) -> dict[str, Any]:
     """给方案卡补上文案来源判据与过不了门禁的原因；不改落库 status。
 
     「是否降级」是界面拿 copy_source 与 copy_source_expected 拼出来的判读——这里
     只原样陈述两键，不塞布尔结论（2026-10-16 规格 §1.1）。
+
+    `feasibility`：规划期可播性预检（估算时长 vs 候选画面，见
+    engines/narration/feasibility.py）。读时纯计算、只提示不阻断出片；旧库行
+    与无可计算候选池的模式返回 status=unknown，界面不展示。
     """
     annotated = dict(row)
     try:
@@ -122,6 +129,23 @@ def _annotate_gate(row: dict[str, Any]) -> dict[str, Any]:
         # 旧库行（0.2.6 之前落库的）没有 defects_json：读时按同一份审查器补算，
         # 别让界面去猜。补算不落库，只在这次载荷里带上。
         annotated["defects"] = copy_audit.review_plan_copy(plan)
+    if context is not None:
+        try:
+            ids = sorted(
+                {segment.episode_id for segment in plan.timeline}
+                | {candidate.episode_id for candidate in plan.scene_pool}
+            )
+            durations = {
+                str(episode["id"]): float(episode["duration"] or 0.0)
+                for episode in episodes_repo.list_by_ids(context.conn, ids)
+            }
+            annotated["feasibility"] = feasibility.precheck_plan(plan, durations)
+        except Exception:  # noqa: BLE001 - 预检是提示层，不能拖垮方案列表/详情
+            annotated["feasibility"] = {
+                "status": "unknown",
+                "slots": [],
+                "note": "可播性预检跳过",
+            }
     issues = defects(plan)
     if issues:
         annotated["block_reason"] = issues[0]
@@ -342,7 +366,7 @@ def get_plan(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     row = plans_repo.get(context.conn, plan_id)
     if row is None:
         raise RpcDomainError(_ERR_PLAN_NOT_FOUND, f"编排方案不存在: {plan_id}")
-    return {"plan": _annotate_gate(row), "cost": plan_cost(row)}
+    return {"plan": _annotate_gate(row, context), "cost": plan_cost(row)}
 
 
 def plan_cost(row: dict[str, Any]) -> dict[str, int]:

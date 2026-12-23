@@ -29,7 +29,7 @@ _SETTINGS = {
     "_genre": "复仇虐渣",
 }
 
-# 三集，每集两段转写：够选题看出「这部剧有三条线」
+_STRICT_SETTINGS = {**_SETTINGS, "narration.evidence_mode": "strict"}
 _EPISODES: list[dict[str, Any]] = [
     {
         "number": number,
@@ -424,7 +424,7 @@ def test_spine_evidence_must_be_verbatim_transcript(llm: Any) -> None:
     first["spine"]["evidence"] = ["模型自己编的一句目标", "另一句编造的证据"]
     llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
     with pytest.raises(ValueError, match="不在转写原文"):
-        _select()
+        _select(settings=_STRICT_SETTINGS)
 
 
 def test_spine_evidence_tolerates_minor_asr_variant_and_rebinds_verbatim(llm: Any) -> None:
@@ -442,14 +442,19 @@ def test_spine_evidence_tolerates_minor_asr_variant_and_rebinds_verbatim(llm: An
 
 
 def test_evidence_policy_defaults_loose_warn_and_overrides() -> None:
-    strict = angles.evidence_policy({})
+    # 2026-12-23 起默认 loose：相似度 0.72 / 1 句即放行，且不判死对不上的单句。
+    default = angles.evidence_policy({})
+    assert (default.mode, default.threshold, default.min_quotes, default.enforce) == (
+        "loose", 0.72, 1, False
+    )
+    strict = angles.evidence_policy({"narration.evidence_mode": "strict"})
     assert (strict.mode, strict.threshold, strict.min_quotes, strict.enforce) == (
         "strict", 0.88, 2, True
     )
     loose = angles.evidence_policy({"narration.evidence_mode": "loose"})
-    assert loose.threshold == 0.72 and loose.min_quotes == 2 and loose.enforce is True
+    assert loose.threshold == 0.72 and loose.min_quotes == 1 and loose.enforce is False
     warn = angles.evidence_policy({"narration.evidence_mode": "warn"})
-    assert warn.threshold == 0.88 and warn.enforce is False
+    assert warn.threshold == 0.88 and warn.min_quotes == 2 and warn.enforce is False
     custom = angles.evidence_policy(
         {
             "narration.evidence_match_threshold": "0.6",
@@ -465,8 +470,8 @@ def test_evidence_policy_defaults_loose_warn_and_overrides() -> None:
             "narration.evidence_min_quotes": "0",
         }
     )
-    assert (bad.mode, bad.threshold, bad.min_quotes) == ("strict", 0.88, 2)
-    # 显式留空 = 跟随当前档位默认（loose 仍只降阈值，不降级句数）。
+    assert (bad.mode, bad.threshold, bad.min_quotes) == ("loose", 0.72, 1)
+    # 显式留空 = 跟随当前档位默认（loose 0.72 / 1 句）。
     followed = angles.evidence_policy(
         {
             "narration.evidence_mode": "loose",
@@ -474,7 +479,7 @@ def test_evidence_policy_defaults_loose_warn_and_overrides() -> None:
             "narration.evidence_min_quotes": "",
         }
     )
-    assert followed.threshold == 0.72 and followed.min_quotes == 2
+    assert followed.threshold == 0.72 and followed.min_quotes == 1
 
 
 def test_normalize_evidence_override_maps_and_validates() -> None:
@@ -547,6 +552,19 @@ def test_validate_spine_passes_policy_threshold_to_grounding(
     assert warnings == []
     assert seen == [0.72, 0.72]
     assert spine.evidence == ["转写原句", "转写原句"]
+
+
+def test_default_loose_tolerates_unmatched_quote_without_killing_angle(llm: Any) -> None:
+    """默认 loose：一句引文对不上只移除该句并留提示，不再把整条角度判死。"""
+    first = _angle(1, 1)
+    first["spine"]["evidence"] = ["第 1 集台词一", "模型演绎的一句转写外台词"]
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}]
+    briefs = _select(settings={**_SETTINGS, "narration.evidence_mode": ""})
+    assert len(briefs) == 3, "一句引文对不上不该重掷或失败"
+    assert briefs[0].spine is not None
+    assert briefs[0].spine.evidence == ["第 1 集台词一"]
+    assert any("未能" in w and "核实" in w for w in briefs[0].warnings)
+    assert len(FakeLlm.calls) == 1
 
 
 def test_warn_evidence_mode_keeps_batch_and_attaches_warning(llm: Any) -> None:
@@ -643,7 +661,7 @@ def test_spine_relationship_endpoint_must_be_in_cast(llm: Any) -> None:
     first["spine"]["relationships"][0]["target"] = "龙傲天"
     llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
     with pytest.raises(ValueError, match="端点不在 cast"):
-        _select()
+        _select(settings=_STRICT_SETTINGS)
 
 
 def test_spine_relationship_needs_a_specific_relation(llm: Any) -> None:
@@ -652,7 +670,7 @@ def test_spine_relationship_needs_a_specific_relation(llm: Any) -> None:
     first["spine"]["relationships"][0]["relation"] = "  "
     llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
     with pytest.raises(ValueError, match="缺 relation"):
-        _select()
+        _select(settings=_STRICT_SETTINGS)
 
 
 def test_spine_evidence_prop_without_source_only_notes(llm: Any, caplog: Any) -> None:
@@ -714,7 +732,17 @@ def test_spine_evidence_props_need_unique_ids(llm: Any) -> None:
     )
     llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
     with pytest.raises(ValueError, match="prop_id 重复"):
-        _select()
+        _select(settings=_STRICT_SETTINGS)
+
+
+def test_loose_mode_downgrades_asset_issues_to_warning(llm: Any) -> None:
+    """默认宽松档：关系/道具账缺项只提示，不因此吃掉整条角度。"""
+    first = _angle(1, 1)
+    first["spine"]["relationships"] = []
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}]
+    briefs = _select(settings={**_SETTINGS, "narration.evidence_mode": ""})
+    assert len(briefs) == 3
+    assert any("关系或道具" in w for w in briefs[0].warnings)
 
 
 def test_prompt_block_skips_unknown_arc(llm: Any) -> None:
@@ -829,7 +857,7 @@ def test_same_arc_majority_rejects_batch(llm: Any) -> None:
         item["arc"] = _ARC_IDS[0]
     llm.queue.append({"angles": same})
     with pytest.raises(ValueError, match="母题"):
-        _select()
+        _select(settings=_STRICT_SETTINGS)
 
 
 def _payload_with_cast(names: list[str]) -> dict[str, Any]:

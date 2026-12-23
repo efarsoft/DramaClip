@@ -86,11 +86,13 @@ SLOT_FILLED_MODES = _NARRATION_MODES - _SCRIPT_DRIVEN_MODES
 def task_scoped(mode: str) -> bool:
     """交付物形态轴（投流切片/结尾钩子片/二创回顾）是否对该模式生效。
 
-    零文案模式没有旁白，一个交付形态就是一条片，按形态各出一批是重复出片；
-    长剧情同理——它的变体轴是「换一段集」。plan_runner 的 `_task_axis_for`
-    与 mode_meta 的卡片标记都从这里取判据，两处不再各写一遍同一条规则。
+    长剧情不接形态轴：它的变体轴是「换一段集」，三形态语义与「连续三集、集号
+    顺序唯一骨架」冲突。纯原片剪辑 2026-12-23 起**接回**形态轴：形态决定怎么剪
+    同一条故事线（投流切片=最强冲突链+爆点前置、结尾钩子片=时间序收在悬念、
+    二创回顾=跨集高光按分降序），不再按形态重复出同一条片。plan_runner 的
+    `_task_axis_for` 与 mode_meta 的卡片标记都从这里取判据，两处不再各写一遍。
     """
-    return not (mode in _ZERO_COPY_MODES or mode == "long_story")
+    return mode != "long_story"
 
 
 def expected_copy_source(mode: str) -> str:

@@ -115,7 +115,7 @@ DEFAULTS: dict[str, str] = {
     # loose=放宽字面相似度阈值（ASR 错字/虚词差异更易回填），句数要求不变；
     # warn=按严格口径判定但不阻断，接不上的引文降级为方案警告（证据待核）继续出片。
     # 自定义阈值/句数留空=跟随档位；非法值由 engines.narration.angles 解析时回退。
-    "narration.evidence_mode": "strict",
+    "narration.evidence_mode": "loose",
     "narration.evidence_match_threshold": "",
     "narration.evidence_min_quotes": "",
     # 字幕烧录开关：关（"false"）=成片不含生成的台词/旁白字幕（原声窗的原片台词

@@ -8,6 +8,7 @@ engines/narration/mode_vocab.py（flows 与 api 同向引入，不再有惰性�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis import hotwords as hotwords_engine
 from dramaclip.engines.narration import (
     angles,
+    angle_evidence,
     casting,
     copywriter,
     overlap,
@@ -36,7 +38,12 @@ from dramaclip.engines.narration.mode_vocab import (
     _NO_TTS_MODES,
     _SCRIPT_DRIVEN_MODES,
 )
-from dramaclip.engines.narration.models import PlanData, StorySpine
+from dramaclip.engines.narration.models import (
+    PlanData,
+    StoryBeat,
+    StorySpine,
+    Storyline,
+)
 from dramaclip.engines.narration.plan_inputs import (
     audio_of,
     parse_beats,
@@ -396,6 +403,32 @@ class _Variant:
     # warn 证据档下放行但未逐句接地的说明：随方案落库并在卡片提示「证据待核」，
     # 不参与文案生成约束（问题句已在选题验收时从 spine.evidence 移除）。
     evidence_warnings: tuple[str, ...] = ()
+    # 零文案故事线（2026-12-23）：拍点/爆点/结尾均已逐句接地；剪辑期按线选窗。
+    # None = 旧角度 / 旧冻结 / 确定性兜底取不到台词，剪辑层退回老的时间序高光合集。
+    storyline: Storyline | None = None
+
+
+def line_signature(storyline: Storyline | None) -> str:
+    """故事线签名（跨批避重）：对已接地的拍点/爆点/结尾引文归一后取短哈希。
+
+    不依赖角度名（模型换个名字仍是同一条线）；旧库行缺 storyline 时返回空串，
+    调用方退化为按角度名比对。
+    """
+    if storyline is None:
+        return ""
+    beats = [
+        *storyline.beats,
+        *([storyline.climax] if storyline.climax is not None else []),
+        *([storyline.ending] if storyline.ending is not None else []),
+    ]
+    parts: list[str] = []
+    for beat in beats:
+        norm = angle_evidence.normalize(str(beat.quote or ""))
+        if norm:
+            parts.append(f"{int(beat.episode)}:{norm}")
+    if not parts:
+        return ""
+    return hashlib.sha1("|".join(sorted(set(parts))).encode("utf-8")).hexdigest()[:12]
 
 
 def _slot_label(variant: _Variant, index: int) -> str:
@@ -428,8 +461,14 @@ def _reject_same_episode_sibling(
     mode: str, variant: _Variant, accepted: list[tuple[_Variant, PlanData]]
 ) -> None:
     """成稿**之前**的重叠闸门（R7）：同模式、**同一组取材集**的两条角度，取材必然逐秒相同。
+
+    零文案模式带故事线时不适用：同集集合下的时间轴由故事线拍点选窗（以及交付
+    形态重排）决定，不再逐秒相同——是否重叠交给成稿后的 `_reject_overlap` 按
+    真实时间轴量。没有故事线的旧角度仍按原口径在成稿前拦掉，省一次成稿往返。
     """
     if mode in _SCRIPT_DRIVEN_MODES:
+        return
+    if mode in _NO_TTS_MODES and variant.storyline is not None:
         return
     wanted = frozenset(variant.episode_numbers)
     for index, (sibling, _plan) in enumerate(accepted, start=1):
@@ -441,6 +480,113 @@ def _reject_same_episode_sibling(
             )
 
 
+def _line_quote(segments: list[Any], start: float, end: float) -> str:
+    """窗口内最长的一句台词（信息量最大、最像爆点）；窗内无台词返回空串。"""
+    inside = [
+        seg
+        for seg in segments
+        if seg.end > start and seg.start < end and str(seg.text or "").strip()
+    ]
+    if not inside:
+        return ""
+    best = max(inside, key=lambda seg: (len(str(seg.text).strip()), seg.start))
+    return str(best.text).strip()
+
+
+def _episode_lines(context: AppContext, episode_id: str) -> tuple[list[Any], list[Any]]:
+    """一集的 (台词段, 冲突场景)；缺记录/坏记录返回空表（兜底线退化为无故事线）。"""
+    record = analysis_repo.get(context.conn, episode_id)
+    if record is None:
+        return [], []
+    try:
+        return (
+            list(narration_pipeline.parse_asr_segments(record["asr_segments"])),
+            list(parse_conflicts(record["conflict_scores"])),
+        )
+    except Exception:  # noqa: BLE001 - 兜底线不因单集坏数据判死
+        return [], []
+
+
+def _deterministic_storyline(
+    context: AppContext, episode_inputs: list[dict[str, Any]], anchor: int
+) -> tuple[Storyline | None, list[int]]:
+    """确定性故事线（2026-12-23）：选题模型不可用时的兜底——不再是「只锚一集」，
+    而是「爆点句（锚定集）+ 相邻集埋线句 + 锚定集收尾悬念句」拼成一条线。
+
+    全部引文逐字取自该集转写（与选题链同一份接地语义：可被剪辑期对拍点定位）。
+    返回 (故事线, 涉及集号)；取不到台词时返回 (None, [anchor])，剪辑层退回老路径。
+    """
+    by_number = {int(ep["number"]): str(ep["episode_id"]) for ep in episode_inputs}
+    anchor_id = by_number.get(anchor)
+    if anchor_id is None:
+        return None, [anchor]
+    asr, conflicts = _episode_lines(context, anchor_id)
+    if not asr:
+        return None, [anchor]
+    top_scene = max(conflicts, key=lambda scene: scene.score, default=None)
+    climax_quote = (
+        _line_quote(asr, top_scene.start, top_scene.end) if top_scene is not None else ""
+    )
+    if not climax_quote:
+        climax_quote = _line_quote(asr, 0.0, float("inf"))
+    if not climax_quote:
+        return None, [anchor]
+    # 结尾悬念：优先取锚定集最后一句与爆点不同的台词（收尾停在未决处）。
+    ending_quote = ""
+    for seg in reversed(asr):
+        text = str(seg.text or "").strip()
+        if text and angle_evidence.normalize(text) != angle_evidence.normalize(climax_quote):
+            ending_quote = text
+            break
+    if not ending_quote:
+        ending_quote = climax_quote
+
+    # 埋线只取**上一集**（前因所在）：若同时允许下一集，相邻两个锚点会拼出同一条
+    # 线（锚 1 带 2、锚 2 带 1），Jaccard 重叠直接撞 60% 闸门。
+    setup_number = anchor - 1 if (anchor - 1) in by_number else None
+    setup_quote = ""
+    if setup_number is not None:
+        prev_asr, prev_conflicts = _episode_lines(context, by_number[setup_number])
+        prev_top = max(prev_conflicts, key=lambda scene: scene.score, default=None)
+        if prev_top is not None:
+            setup_quote = _line_quote(prev_asr, prev_top.start, prev_top.end)
+        if not setup_quote and prev_asr:
+            for seg in reversed(prev_asr):
+                text = str(seg.text or "").strip()
+                if text:
+                    setup_quote = text
+                    break
+    if not setup_quote or angle_evidence.normalize(setup_quote) == angle_evidence.normalize(climax_quote):
+        # 没有上一集可埋线（或凑不出不同拍点）：从锚定集爆点之前找一句当埋线，
+        # 单集内仍是一条线（有前因句 + 爆点句 + 收尾句）。
+        before = [
+            seg
+            for seg in asr
+            if (top_scene is None or seg.start < top_scene.start)
+            and angle_evidence.normalize(str(seg.text or ""))
+            != angle_evidence.normalize(climax_quote)
+            and str(seg.text or "").strip()
+        ]
+        setup_quote = str(before[0].text).strip() if before else ""
+        setup_number = anchor
+    if not setup_quote or angle_evidence.normalize(setup_quote) == angle_evidence.normalize(climax_quote):
+        # 实在凑不出两个不同拍点：仍给爆点+结尾，至少剪辑期按线选窗成立。
+        words: list[StoryBeat] = [StoryBeat(episode=anchor, quote=climax_quote)]
+    else:
+        words = [
+            StoryBeat(episode=setup_number, quote=setup_quote),
+            StoryBeat(episode=anchor, quote=climax_quote),
+        ]
+    words.sort(key=lambda item: item.episode)
+    storyline = Storyline(
+        beats=words,
+        climax=StoryBeat(episode=anchor, quote=climax_quote),
+        ending=StoryBeat(episode=anchor, quote=ending_quote),
+    )
+    used = sorted({anchor, *(beat.episode for beat in words), setup_number})
+    return storyline, used
+
+
 def _deterministic_variants(
     context: AppContext,
     mode: str,
@@ -449,11 +595,13 @@ def _deterministic_variants(
     k: int,
     excluded_angles: list[str],
 ) -> list[_Variant]:
-    """零文案模式的兜底取材：按集冲突峰锚定（跨集选线失败时回落，可用性优先）。
+    """零文案模式的兜底取材：按集冲突峰锚定，并拼一条「埋线→爆点→悬念」的故事线。
 
     2026-10-20 曾作为主路线，业主否掉——吸引力在跨集因果链，单集锚定出不了。
-    现仅当选线 LLM 不可用/不合格时兜底：互异轴=锚定集，天然满足重叠闸门；
-    K 封顶于集数；无冲突数据的集排最后（按集号）。
+    现仅当选线 LLM 不可用/不合格时兜底：名字仍标「锚定第 N 集」（可读可排除），
+    但内部带上确定性故事线（爆点句 + 相邻集埋线句 + 收尾悬念句），剪辑期按线
+    选窗——不同锚点/不同故事线出的不再是同一部片。K 封顶于集数；无冲突数据的
+    集排最后（按集号）。
     """
     ranked: list[tuple[int, int]] = []
     for episode in episode_inputs:
@@ -477,13 +625,24 @@ def _deterministic_variants(
         name = f"{label}·锚定第{number}集"
         if name in excluded_angles:
             continue
+        storyline, used = _deterministic_storyline(context, episode_inputs, number)
+        if storyline is not None:
+            reason = (
+                f"以第 {number} 集爆点为锚的确定性故事线："
+                f"带第 {'、'.join(str(n) for n in used if n != number)} 集埋线、收在悬念句"
+                if any(n != number for n in used)
+                else f"以第 {number} 集爆点为锚的确定性故事线：爆点句 + 收尾悬念句"
+            )
+        else:
+            reason = f"以第 {number} 集冲突峰为锚的确定性取材（零文案模式不跑选题模型）"
         variants.append(
             _Variant(
                 name=name,
-                reason=f"以第 {number} 集冲突峰为锚的确定性取材（零文案模式不跑选题模型）",
-                episode_numbers=[number],
+                reason=reason,
+                episode_numbers=[number] if storyline is None else used,
                 angle_block="",
                 arc="",
+                storyline=storyline,
             )
         )
     return variants
@@ -523,7 +682,9 @@ def _episode_profile(
 
 
 def _binge_windows(
-    profile: dict[int, tuple[int, bool]], k: int
+    profile: dict[int, tuple[int, bool]],
+    k: int,
+    suspense: dict[int, float] | None = None,
 ) -> list[list[int]]:
     """从「集号 → (冲突峰, 可编排)」里选出 K 个互不重叠的连续集窗口。
 
@@ -532,7 +693,8 @@ def _binge_windows(
     - 先在连续段内滑 `_BINGE_WINDOW` 集窗口，窗口内每集都必须可编排（缺一集整窗
       弃用——连续性一断，「连着看」就没了立身之本，与 `_deterministic_variants`
       的「缺数据排最后」相反）；
-    - 按窗口冲突峰之和降序贪心取，选中即剔除与它重叠的窗口；
+    - 按窗口冲突峰之和（+ 收官集悬念尾劲）降序贪心取，选中即剔除与它重叠的窗口；
+      ``suspense``（集号 → 0~100 悬念分，可选）给「停在钩子上」的窗口加权；
     - 输出按起始集号升序（播出顺序），不是得分顺序。
     """
     numbers = sorted(profile)
@@ -543,13 +705,16 @@ def _binge_windows(
         else:
             runs.append([number])
 
-    windows: list[tuple[int, list[int], int]] = []
+    windows: list[tuple[int, list[int], float]] = []
     for run in runs:
         for i in range(len(run) - _BINGE_WINDOW + 1):
             span = run[i : i + _BINGE_WINDOW]
             if not all(profile[n][1] for n in span):
                 continue
-            windows.append((span[0], span, sum(profile[n][0] for n in span)))
+            score = float(sum(profile[n][0] for n in span))
+            if suspense:
+                score += _BINGE_SUSPENSE_WEIGHT * float(suspense.get(span[-1], 0.0))
+            windows.append((span[0], span, score))
 
     windows.sort(key=lambda item: (-item[2], item[0]))
     chosen: list[list[int]] = []
@@ -565,6 +730,64 @@ def _binge_windows(
     return chosen
 
 
+#: 收官集悬念分对窗口排序的权重：悬念分 0~100，×0.5 最多加 50，约等于半集冲突峰。
+_BINGE_SUSPENSE_WEIGHT = 0.5
+
+
+def _episode_suspense(context: AppContext, episode_inputs: list[dict[str, Any]]) -> dict[int, float]:
+    """集号 → 悬念尾劲（0~100）：最后一拍冲突越靠集尾、越强、台词收在问/叹/省略，越像「停在钩子上」。"""
+    out: dict[int, float] = {}
+    for episode in episode_inputs:
+        number = int(episode["number"])
+        record = analysis_repo.get(context.conn, str(episode["episode_id"]))
+        if record is None:
+            out[number] = 0.0
+            continue
+        try:
+            conflicts = parse_conflicts(record["conflict_scores"])
+            asr = narration_pipeline.parse_asr_segments(record["asr_segments"])
+        except Exception:  # noqa: BLE001 - 坏记录=悬念分 0，不挡窗口选择
+            out[number] = 0.0
+            continue
+        if not conflicts:
+            out[number] = 0.0
+            continue
+        last = max(conflicts, key=lambda scene: scene.end)
+        duration = max(
+            float(episode.get("duration") or 0.0),
+            max(scene.end for scene in conflicts),
+        )
+        tail_ratio = last.end / duration if duration > 0 else 0.0
+        tail_text = str(asr[-1].text or "").strip() if asr else ""
+        hook_tail = 1.0 if tail_text.endswith(("？", "?", "！", "!", "…", "...")) else 0.0
+        out[number] = float(last.score) * (0.5 + 0.5 * tail_ratio) + 10.0 * hook_tail
+    return out
+
+
+def _binge_window_hook(
+    context: AppContext, episode_inputs: list[dict[str, Any]], span: list[int]
+) -> str:
+    """窗口的故事线名（≤12 字）：取窗口里冲突峰最高那一场的 reason。"""
+    by_number = {int(ep["number"]): str(ep["episode_id"]) for ep in episode_inputs}
+    best: tuple[int, str] = (0, "")
+    for episode in span:
+        episode_id = by_number.get(episode)
+        if episode_id is None:
+            continue
+        record = analysis_repo.get(context.conn, episode_id)
+        if record is None:
+            continue
+        try:
+            conflicts = parse_conflicts(record["conflict_scores"])
+        except Exception:  # noqa: BLE001
+            conflicts = []
+        for scene in conflicts:
+            reason = str(getattr(scene, "reason", "") or "").strip()
+            if reason and scene.score > best[0]:
+                best = (scene.score, reason)
+    return re.sub(r"[\s，。！？、：；…“”‘’（）()·,.:;!?\"']+", "", best[1])[:12]
+
+
 def _binge_variants(
     context: AppContext,
     label: str,
@@ -577,25 +800,31 @@ def _binge_variants(
     与其他模式的根本区别：它的编排是确定性的（同一窗口重跑逐帧相同），所以变体
     不能靠「换个叙事角度」（`_angle_variants`），也不能靠「换一个锚定集」
     （`_deterministic_variants` 的单集锚定会把长剧情退化回原声直出）。唯一成立的
-    变体轴是**换一段集**。
-
-    选法：把可用集切成连续段 → 段内滑 3 集窗口 → 窗口内每集必须可编排（缺一集
-    整窗弃用，与 `_deterministic_variants` 的「缺数据排最后」相反：连续性一断，
-    「连着看」就没有立身之本）→ 按窗口冲突峰之和降序贪心取，选中即剔除重叠窗口
-    → 取前 K 条按起始集号升序输出（输出顺序 = 播出顺序，不是得分顺序）。
+    变体轴是**换一段集**。2026-12-23 故事线化：窗口排序额外偏爱收官集停在悬念的
+    窗口，窗口名带线名（冲突峰那场的理由）、理由说清这条线从哪铺到哪。
     """
     profile = _episode_profile(context, episode_inputs)
-    chosen = _binge_windows(profile, k)
+    suspense = _episode_suspense(context, episode_inputs)
+    chosen = _binge_windows(profile, k, suspense)
 
     variants: list[_Variant] = []
     for span in chosen:
-        name = f"{label}·第{span[0]}-{span[-1]}集"
-        if name in excluded_angles:
+        hook = _binge_window_hook(context, episode_inputs, span)
+        base = f"{label}·第{span[0]}-{span[-1]}集"
+        name = f"{base}·{hook}" if hook else base
+        if name in excluded_angles or base in excluded_angles:
             continue
+        if hook:
+            reason = (
+                f"第 {span[0]}–{span[-1]} 集连着放：「{hook}」这条线从第 {span[0]} 集铺到"
+                f"第 {span[-1]} 集，收在悬念上——看到一半就想追全集"
+            )
+        else:
+            reason = f"第 {span[0]}–{span[-1]} 集连着放：这三集冲突最密，看到一半就想追全集"
         variants.append(
             _Variant(
                 name=name,
-                reason=f"第 {span[0]}–{span[-1]} 集连着放：这三集冲突最密，看到一半就想追全集",
+                reason=reason,
                 episode_numbers=list(span),
                 angle_block="",
             )
@@ -613,13 +842,24 @@ def _angle_variants(
     excluded_angles: list[str],
     zero_copy: bool = False,
     promo_task: str = "",
+    recent_angles: list[str] | None = None,
+    candidate_storylines: list[dict[str, Any]] | None = None,
 ) -> list[_Variant]:
     """解说类：一次选题调用 → K 条卖点互异的角度（《定案二》）。
 
-    ``zero_copy``：换零文案选线提示词（只挑跨集冲突链+命名），且不组装
-    angle_block——没有旁白槽位，结构卡无人可读。
+    ``zero_copy``：换零文案选线提示词（挑跨集故事线 + 命名 + 逐句接地的
+    拍点/爆点/结尾），且不组装 angle_block——没有旁白槽位，结构卡无人可读。
     ``promo_task``：一剧三版的叙事任务，只进选题 prompt，不携带秒数。
+    ``recent_angles``：最近几批已生成过的故事线（软避重，提示词里劝换线）。
+    ``candidate_storylines``：分析完成后沉淀的项目故事线候选——已排除的过滤掉，
+    其余进选题提示词优先沿用。
     """
+    blocked = set(excluded_angles) | set(recent_angles or [])
+    usable_candidates = [
+        item
+        for item in (candidate_storylines or [])
+        if str(item.get("name") or "") not in blocked
+    ]
     briefs = angles.select_angles(
         mode,
         mode_label=label,
@@ -630,6 +870,8 @@ def _angle_variants(
         trace_dir=llm_trace_dir(context),
         zero_copy=zero_copy,
         promo_task=promo_task,
+        recent=list(recent_angles or []),
+        candidates=usable_candidates if zero_copy else None,
     )
     # 人工显式选了风格：情绪配方让位（两套节拍永不同场，styles.is_manual_style）
     include_style = not styles_lib.is_manual_style(settings)
@@ -645,6 +887,7 @@ def _angle_variants(
             arc=brief.arc,
             spine=brief.spine,
             evidence_warnings=tuple(brief.warnings),
+            storyline=brief.storyline() if zero_copy else None,
         )
         for brief in briefs
     ]

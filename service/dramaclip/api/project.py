@@ -48,6 +48,9 @@ def register(router: Router, context: AppContext) -> None:
     router.register(
         "project.overview_narrative", lambda params: overview_narrative(context, params)
     )
+    router.register(
+        "project.overview_storylines", lambda params: overview_storylines(context, params)
+    )
     # 音色绑定挂在 project 命名空间（它是项目级状态），业务在 api/voice.py。
     from dramaclip.api import voice as voice_api
 
@@ -242,6 +245,17 @@ def overview_narrative(context: AppContext, params: dict[str, Any]) -> dict[str,
     project_id = str(params.get("project_id", ""))
     try:
         return overview_flow.generate_narrative(
+            context, project_id, force=bool(params.get("force", False))
+        )
+    except ValueError as exc:
+        raise RpcDomainError(_ERR_NO_BIBLE, str(exc)) from exc
+
+
+def overview_storylines(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """生成/重生成项目故事线候选；`force` 对应概览里的「重新生成」。"""
+    project_id = str(params.get("project_id", ""))
+    try:
+        return overview_flow.generate_storylines(
             context, project_id, force=bool(params.get("force", False))
         )
     except ValueError as exc:

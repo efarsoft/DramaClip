@@ -92,7 +92,11 @@ def _common(plan: PlanData) -> list[Finding]:
             )
             break
     same_episode: dict[str, float] = {}
-    for index, segment in enumerate(plan.timeline):
+    # 纯原片剪辑的两种形态按设计重排时间轴：投流切片 climax 前置开场、二创回顾按
+    # 冲突分降序跳时间序——同集内「回到更早位置」是形态承诺，不是走样（结尾钩子片
+    # 仍是时间序，照查）。
+    reorder_by_design = plan.mode == "raw_clip" and plan.promo_task in ("pull_new", "retain")
+    for index, segment in enumerate(plan.timeline if not reorder_by_design else []):
         last = same_episode.get(segment.episode_id)
         if last is not None and segment.start < last:
             found.append(

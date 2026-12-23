@@ -59,8 +59,11 @@ def rebuild(context: AppContext, project_id: str) -> dict[str, Any]:
     if not payload["analyzed_episodes"]:
         raise ValueError("这个项目还没有分析过任何一集，档案无从谈起")
     previous = story_bible_repo.get(context.conn, project_id)
-    if previous is not None and previous["payload"].get("narrative") is not None:
-        payload["narrative"] = previous["payload"]["narrative"]
+    if previous is not None:
+        # 梗概与故事线候选各自带 digest 判过期，重算骨架时原样带回（见上）。
+        for key in ("narrative", "storylines"):
+            if previous["payload"].get(key) is not None:
+                payload[key] = previous["payload"][key]
     story_bible_repo.save(
         context.conn,
         project_id,

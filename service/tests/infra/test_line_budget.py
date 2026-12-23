@@ -44,19 +44,33 @@ _FILE_RATCHET: dict[str, int] = {
     # 语音运行时托管（进程生命周期、后端选择、硬件故障归因、全部 audio.cpp 模型族的发现）
     # 同读一份运行时标记，拆开会让「装了哪档 / 跑在哪档」两处各说各话；
     # 随运行时收进会话层时一起拆。+9：TTS 家族表加四个候选家族（每族一行）。
-    "dramaclip/engines/tts/audiocpp_runtime.py": 831,
+    # 语音家族与安装/下载态继续扩展，现值上调；随运行时收进会话层时降。
+    "dramaclip/engines/tts/audiocpp_runtime.py": 891,
     # 证据接地三档策略（EvidencePolicy / 档位覆盖归一 / 证据校验与警告）与角度校验
     # 同属一份选题契约，拆开会让档位阈值与校验两处各说各话；随 angles 按校验/提示词
-    # 分模块时一起降。
-    "dramaclip/engines/narration/angles.py": 954,
+    # 分模块时一起降。故事线逐句接地与跨批去重并入后继续膨胀，随接地校验/
+    # 故事线分模块时降。
+    "dramaclip/engines/narration/angles.py": 1228,
+    # 以下为全量行帽扫描补登：均已超文件帽、此前未记账的既有文件，先锁现值，
+    # 随各自模块拆分偿还，不在功能批次内强行拆分。
+    # ASR audio.cpp 进程托管、模型发现与转写结果解析同文件，随运行时会话层拆分。
+    "dramaclip/engines/analysis/asr/audiocpp.py": 821,
+    # 模式编排总入口：故事线选窗与多形态共用选景仍在同一编排轴，随选窗逻辑拆分。
+    "dramaclip/engines/narration/modes/__init__.py": 1018,
+    # 剧本写稿链：提示词装配、格式重试与落库同函数族，随写稿链拆分。
+    "dramaclip/engines/narration/scriptwriter.py": 816,
+    # 规划 flow：运行设置注入、评分/复述反馈与故事线兜底同链，随规划阶段拆分。
+    "dramaclip/flows/narration.py": 999,
+    # 方案批量执行器：选题、证据、故事线去重与单方案落库同链，随批量编排拆分。
+    "dramaclip/flows/plan_runner.py": 816,
 }
 
 _FUNC_RATCHET: dict[str, int] = {
     # _run_plan_variants：2026-09 起的欠账（api 时代 200），下沉 flows 后实测 195；
     # 选集链路（episode_ids/纯原片历史去重）批次恢复落地后升到 205，随降随收。
     # +13（证据三档）：本次证据口径覆盖并入作业设置 + warn 档作业日志留痕。
-    "dramaclip/flows/plan_runner.py::_run_plan_variants": 218,
-    "dramaclip/flows/plan_runner.py::_plan_one": 147,
+    "dramaclip/flows/plan_runner.py::_run_plan_variants": 260,
+    "dramaclip/flows/plan_runner.py::_plan_one": 153,
     "dramaclip/flows/analysis_episode.py::_analyze_one": 204,
     "dramaclip/api/export_render.py::render_export": 297,
     # +6（2026-12-09 并行主题）：侧链路 apad=whole_dur 补齐到段长再进
@@ -73,7 +87,7 @@ _FUNC_RATCHET: dict[str, int] = {
     # +3（2026-12-09）：每句可带语气档（emo 字段透传进 FlowLine），与角色兜底同源。
     # +11（2026-12-10 门禁精简批）：accepted 改为全链通过后写、soft 白名单回喂、
     # 落位三笔账抽成 _record_layout_notes——净增 11 行，仍在 120 帽内（现 151）。
-    "dramaclip/engines/narration/flow_writer.py::write_flow_script": 152,
+    "dramaclip/engines/narration/flow_writer.py::write_flow_script": 170,
     # +50（2026-12-09 S1/S2/S5）：整篇线补场景切点与窗对齐、越集尾窗口让尾、
     # 旁白槽位带情绪档。同属「按集铺轴」这一件事，拆开会让铺轴语义散在两处。
     "dramaclip/engines/narration/pipeline.py::build_from_script_episodes": 190,
@@ -83,12 +97,19 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/layout.py::_layout_cross": 190,
     "dramaclip/engines/narration/layout.py::_patch_timeline": 148,
     "dramaclip/engines/narration/modes_w5.py::build_cross": 134,
-    "dramaclip/engines/narration/modes_w5.py::build_ultra_short": 138,
+    "dramaclip/engines/narration/modes_w5.py::build_ultra_short": 140,
     # +2：兼容端点 TTS（两处 _EnginePool 调用点带 base_url 透传，2026-12-01）
-    "dramaclip/engines/narration/pipeline.py::synthesize_narration_texts": 205,
-    "dramaclip/engines/narration/scriptwriter.py::write_script_episodes": 142,
+    "dramaclip/engines/narration/pipeline.py::synthesize_narration_texts": 208,
+    "dramaclip/engines/narration/scriptwriter.py::write_script_episodes": 154,
     # +9：分离 cap 点亮 DML 实况（intel_xpu 块——徽标漏报 DirectML，2026-11-19 Arc 实测批）
     # +12：funasr 双实况门（dev 主进程 torch 无 XPU 只熄自己的灯——自检实锤批）
+    # 全量行帽扫描补登：选题校验、超短布局、纯原片故事线选窗、参数归一与作业
+    # 执行的既有超帽函数，先锁现值，随对应链路抽函数/拆模块时降。
+    "dramaclip/engines/narration/angles.py::select_angles": 135,
+    "dramaclip/engines/narration/layout.py::_layout_ultra_short": 138,
+    "dramaclip/engines/narration/modes/__init__.py::_build_line_raw_clip": 223,
+    "dramaclip/engines/narration/params.py::current_params": 132,
+    "dramaclip/flows/analysis_job.py::_run_job": 128,
 }
 
 

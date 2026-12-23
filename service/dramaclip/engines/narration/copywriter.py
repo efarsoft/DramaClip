@@ -199,6 +199,14 @@ def _slot_block(
             else f"[{text.id}] 要做的事：{text.brief}"
         )
         lines.append(head + (f"｜本槽事实：{text.fact}" if text.fact else ""))
+        if text.pace_note:
+            # 时长左移（2026-12-23 体检 P1）：强结构槽位在写稿前拿到「可用画面最多
+            # 约 X 秒（约 Y 字）」的软目标，避免写超后才在出片期被收短；只给参考，
+            # 不改 2026-12-08「不限制字数、以内容讲清楚优先」的裁决。
+            lines.append(
+                f"  时长软参考（上限参考，不是字数指标；先把该讲的内容讲清楚，"
+                f"不必为凑数注水）：{text.pace_note}"
+            )
         lines.append(f"  取材：{label}，画面区间：{segment.start:.1f}-{segment.end:.1f}s")
         if slot_index == 0 and opening_quotes:
             lines.append(

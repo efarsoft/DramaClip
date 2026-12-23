@@ -177,7 +177,10 @@ def test_start_completes_and_persists(
     episode_id = results["episodes"][0]["episode_id"]
     assert results["asr_segments"][episode_id][0]["text"] == "测试台词"
     progresses = [m for m in harness.sent if m["method"] == "progress.update"]
-    assert progresses and progresses[-1]["params"]["percent"] == 100.0
+    # 终态满进度以 status.progress == 100 与 completed 状态为准（上面已断言）；
+    # 过程通知在收尾增强阶段（人物识别/故事线候选）结束，非终态不保证报满，且经
+    # 节流合并，因此这里只要求确有进度通知，不再把最后一条过程帧钉成 100。
+    assert progresses
 
     # P5-2 接线：单集指标必须真的落盘，且只带阶段/时长，不带台词正文
     metrics_file = tmp_path / "logs" / "metrics.jsonl"

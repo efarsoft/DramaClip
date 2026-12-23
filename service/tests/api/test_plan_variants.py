@@ -697,6 +697,61 @@ def _seed_project_with_episodes(
     return project_id
 
 
+def _seed_raw_line_project(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    count: int = 3,
+) -> str:
+    """纯原片故事线测试种：每集 3 段冲突窗 + 窗内台词（第 N 集第 i 句台词）。
+
+    与 `_seed_project_with_episodes` 的区别：台词区间与冲突窗对齐（窗 k 里正好有
+    第 k 句台词），故事线拍点（引文）才能定位到窗；每集冲突峰逐窗递增、逐集递增，
+    锚定集与锚定窗可预期。
+    """
+    for index in range(1, count + 1):
+        shutil.copy(sample_video, tmp_path / f"ep{index}.mp4")
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    project = harness.rpc("project.create", {"name": "原片故事线", "source_path": str(tmp_path)})
+    harness.rpc("project.scan_episodes", {"project_id": project["id"]})
+    project_id = str(project["id"])
+    for episode in episodes_repo.list_by_project(memory_db, project_id):
+        number = int(episode["episode_number"])
+        offset = 100.0 * number
+        scenes = [
+            {
+                "scene_index": i,
+                "start": offset + i * 10.0,
+                "end": offset + i * 10.0 + 8.0,
+                "score": 60 + i * 10 + number,
+                "reason": f"第{number}集冲突{i + 1}",
+            }
+            for i in range(3)
+        ]
+        asr = [
+            {
+                "start": offset + i * 10.0 + 0.5,
+                "end": offset + i * 10.0 + 7.5,
+                "text": f"第{number}集第{i + 1}句台词",
+            }
+            for i in range(3)
+        ]
+        analysis_repo.upsert(
+            memory_db,
+            str(episode["id"]),
+            asr_segments=json.dumps(asr, ensure_ascii=False),
+            scene_data="[]",
+            audio_features=AudioFeatures().model_dump_json(),
+            conflict_scores=json.dumps(scenes, ensure_ascii=False),
+        )
+        memory_db.execute(
+            "UPDATE episodes SET duration = ? WHERE id = ?",
+            (offset + 40.0, str(episode["id"])),
+        )
+        episodes_repo.set_status(memory_db, str(episode["id"]), "done")
+    return project_id
+
+
 def _stub_language_and_tts(
     monkeypatch: pytest.MonkeyPatch, llm_calls: list[tuple[str, str]]
 ) -> None:
@@ -1705,8 +1760,10 @@ def test_zero_copy_modes_deterministically_anchor_episodes(
     )
     status = _wait_terminal(harness, str(result["job_id"]))
     assert status["status"] == "completed", status.get("error")
-    assert angle_calls, "零文案模式仍要选线（跨集冲突链），只是提示词瘦身"
-    assert any("跨集冲突链" in s for s in angle_calls), "选线提示词应为零文案专用版"
+    assert angle_calls, "零文案模式仍要选线（故事线），只是提示词瘦身"
+    assert any("故事线" in s and "beats" in s for s in angle_calls), (
+        "选线提示词应为零文案专用版：要求交出一条逐句接地的故事线（beats/climax/ending）"
+    )
     assert not any("叙事母题" in s for s in angle_calls), (
         "母题菜单不进零文案选题——结构卡无处落地，付了也不收货"
     )
@@ -1726,9 +1783,21 @@ def test_zero_copy_modes_deterministically_anchor_episodes(
         assert row["status"] == "ready", "确定性取材的方案应可直接出片"
         anchor = int(row["angle"].rsplit("第", 1)[1].rstrip("集"))
         assert plan.timeline, "锚定集的冲突窗应产出非空时间轴"
-        assert {seg.episode_id for seg in plan.timeline} == {id_by_number[anchor]}, (
-            f"时间轴全部落在锚定集（EP{anchor}）内"
+        assert plan.storyline is not None, "确定性兜底也要拼故事线（拍点/爆点/结尾）"
+        assert plan.storyline.climax is not None and plan.storyline.climax.episode == anchor
+        assert plan.storyline.windows, "线内取场窗口应回填，供方案卡摘要"
+        anchor_episode = id_by_number[anchor]
+        assert anchor_episode in {seg.episode_id for seg in plan.timeline}, (
+            f"时间轴必须包含锚定集（EP{anchor}）的爆点窗"
         )
+        if anchor == 1:
+            assert {seg.episode_id for seg in plan.timeline} == {anchor_episode}, (
+                "第 1 集没有上一集可埋线：确定性故事线仍落在锚定集内"
+            )
+        else:
+            assert id_by_number[anchor - 1] in {seg.episode_id for seg in plan.timeline}, (
+                f"EP{anchor} 的确定性故事线应带上一集（EP{anchor - 1}）的埋线"
+            )
 
 
 def test_motif_formula_and_genre_directives_never_coexist(
@@ -1929,14 +1998,18 @@ def test_plan_variants_rejects_unknown_task_in_list(
         )
 
 
-def test_zero_copy_mode_ignores_the_task_axis(
+def test_zero_copy_mode_follows_the_task_axis(
     memory_db: sqlite3.Connection,
     tmp_path: Path,
     sample_video: Path,
 ) -> None:
-    """纯原片剪辑没有旁白：多选目标也不该把同一条原片重复出两遍。"""
-    project_id = _seed_project_with_episodes(memory_db, tmp_path, sample_video, 6)
+    """纯原片剪辑 2026-12-23 接回形态轴：多选形态各出一条，按形态剪出不同的片。"""
+    project_id = _seed_raw_line_project(memory_db, tmp_path, sample_video, 3)
     harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    id_by_number = {
+        int(e["episode_number"]): str(e["id"])
+        for e in episodes_repo.list_by_project(memory_db, project_id)
+    }
 
     result = harness.rpc(
         "narration.plan_variants",
@@ -1951,5 +2024,191 @@ def test_zero_copy_mode_ignores_the_task_axis(
     assert status["status"] == "completed", status.get("error")
 
     plans = plans_repo.list_by_batch(memory_db, project_id, str(result["job_id"]))
-    assert len(plans) == 1, f"零文案模式不随目标数复制：{len(plans)}"
+    assert len(plans) == 2, f"纯原片按形态各出一条：{len(plans)}"
+    data = [PlanData.model_validate(row["plan_data"]) for row in plans]
+    assert [item.promo_task for item in data] == ["pull_new", "retain"]
+    pull, retain = data
+    for item in data:
+        assert item.storyline is not None and item.storyline.windows, (
+            "每种形态都应带线内取场窗口"
+        )
+    climax_window = next(w for w in pull.storyline.windows if w.role == "climax")
+    assert pull.timeline, "投流切片应产出非空时间轴"
+    assert pull.timeline[0].episode_id == id_by_number[climax_window.episode], (
+        "投流切片 climax 前置开场（hook-first）"
+    )
+    assert abs(pull.timeline[0].start - climax_window.start) <= 1.0
+    assert [(s.episode_id, round(s.start, 1)) for s in pull.timeline] != [
+        (s.episode_id, round(s.start, 1)) for s in retain.timeline
+    ], "两种形态不能剪出逐段相同的片"
 
+
+
+def test_zero_copy_storyline_flows_from_angles_to_plan(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """选题交出的故事线（beats/climax/ending）一路落到方案：逐句接地 → 线内选窗 → 卡面窗口。"""
+    project_id = _seed_raw_line_project(memory_db, tmp_path, sample_video, 3)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    harness.context.settings.update(_LLM_SETTINGS)
+    calls: list[tuple[str, str]] = []
+
+    class _LineLlm:
+        def __init__(self, *_a: Any, timeout_s: float = 60.0) -> None:
+            self.timeout_s = timeout_s
+
+        def chat_json(
+            self, system: str, user: str, temperature: float = 0.3, **_k: Any
+        ) -> dict[str, Any]:
+            calls.append((system, user))
+            return {
+                "angles": [
+                    {
+                        "name": "药方调包",
+                        "reason": "调包线从第一集铺到第二集",
+                        "episode_numbers": [1, 2],
+                        "beats": [
+                            {"episode": 1, "quote": "第1集第1句台词"},
+                            {"episode": 1, "quote": "第1集第2句台词"},
+                        ],
+                        "climax": {"episode": 2, "quote": "第2集第3句台词"},
+                        "ending": {"episode": 2, "quote": "第2集第2句台词"},
+                    },
+                    {
+                        "name": "暴雨身世",
+                        "reason": "身世线在第二三集反转",
+                        "episode_numbers": [2, 3],
+                        "beats": [
+                            {"episode": 2, "quote": "第2集第1句台词"},
+                            {"episode": 3, "quote": "第3集第1句台词"},
+                        ],
+                        "climax": {"episode": 3, "quote": "第3集第3句台词"},
+                        "ending": {"episode": 3, "quote": "第3集第2句台词"},
+                    },
+                ]
+            }
+
+    patch_client_for(monkeypatch, angles, _LineLlm)
+    result = harness.rpc(
+        "narration.plan_variants",
+        {
+            "project_id": project_id,
+            "modes": ["raw_clip"],
+            "k": 2,
+            "promo_tasks": ["pull_new"],
+        },
+    )
+    status = _wait_terminal(harness, str(result["job_id"]))
+    assert status["status"] == "completed", status.get("error")
+    assert any("beats" in user and "quote" in user for _system, user in calls), (
+        "零文案选题提示词必须要求带引文的故事线（beats/climax/ending）"
+    )
+    plans = plans_repo.list_by_batch(memory_db, project_id, str(result["job_id"]))
+    assert [row["angle"] for row in plans] == ["药方调包", "暴雨身世"]
+    for row in plans:
+        plan = PlanData.model_validate(row["plan_data"])
+        assert plan.promo_task == "pull_new", "默认形态：投流切片"
+        assert plan.timeline, "按故事线选窗应产出非空时间轴"
+        assert plan.storyline is not None
+        assert plan.storyline.windows, "线内取场窗口回填到方案（卡面摘要数据源）"
+        assert plan.storyline.climax is not None and plan.storyline.ending is not None
+        roles = {window.role for window in plan.storyline.windows}
+        assert {"climax", "ending"} <= roles
+
+
+def test_raw_clip_story_lines_soft_and_hard_avoid_across_batches(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """跨批故事线去重：最近批生成过=软避（提示词劝换线），已导出成片=硬避（不再出）。"""
+    from dramaclip.infra.storage.repos import exports as exports_repo
+
+    project_id = _seed_raw_line_project(memory_db, tmp_path, sample_video, 3)
+    harness = Harness(memory_db, tmp_path / "cache" / "analysis", data_dir=tmp_path)
+    harness.context.settings.update(_LLM_SETTINGS)
+    calls: list[tuple[str, str]] = []
+
+    class _EchoLlm:
+        def __init__(self, *_a: Any, timeout_s: float = 60.0) -> None:
+            self.timeout_s = timeout_s
+
+        def chat_json(
+            self, system: str, user: str, temperature: float = 0.3, **_k: Any
+        ) -> dict[str, Any]:
+            calls.append((system, user))
+            return {
+                "angles": [
+                    {
+                        "name": "药方调包",
+                        "reason": "调包线",
+                        "episode_numbers": [1, 2],
+                        "beats": [
+                            {"episode": 1, "quote": "第1集第1句台词"},
+                            {"episode": 1, "quote": "第1集第2句台词"},
+                        ],
+                        "climax": {"episode": 2, "quote": "第2集第3句台词"},
+                        "ending": {"episode": 2, "quote": "第2集第2句台词"},
+                    },
+                    {
+                        "name": "暴雨身世",
+                        "reason": "身世线",
+                        "episode_numbers": [2, 3],
+                        "beats": [
+                            {"episode": 2, "quote": "第2集第1句台词"},
+                            {"episode": 3, "quote": "第3集第1句台词"},
+                        ],
+                        "climax": {"episode": 3, "quote": "第3集第3句台词"},
+                        "ending": {"episode": 3, "quote": "第3集第2句台词"},
+                    },
+                ]
+            }
+
+    patch_client_for(monkeypatch, angles, _EchoLlm)
+
+    first = harness.rpc(
+        "narration.plan_variants",
+        {"project_id": project_id, "modes": ["raw_clip"], "k": 2},
+    )
+    assert _wait_terminal(harness, str(first["job_id"]))["status"] == "completed"
+    first_plans = plans_repo.list_by_batch(memory_db, project_id, str(first["job_id"]))
+    assert len(first_plans) == 2
+
+    # 第二批：最近一批生成过 → 软避（提示词里劝换线），但同名同线仍可重出，不判死。
+    calls.clear()
+    second = harness.rpc(
+        "narration.plan_variants",
+        {"project_id": project_id, "modes": ["raw_clip"], "k": 2},
+    )
+    assert _wait_terminal(harness, str(second["job_id"]))["status"] == "completed"
+    assert any("近期已生成过" in user and "药方调包" in user for _system, user in calls), (
+        "软避：最近批已用故事线写进选题提示词"
+    )
+
+    # 导出其中一条（成片）→ 硬避：该角度进 excluded，不再允许被提出。
+    exported_plan_id = str(first_plans[0]["id"])
+    exports_repo.create(memory_db, project_id, exported_plan_id, "raw_clip")
+    memory_db.execute(
+        "UPDATE export_jobs SET status = 'completed' WHERE narration_plan_id = ?",
+        (exported_plan_id,),
+    )
+    memory_db.commit()
+
+    calls.clear()
+    third = harness.rpc(
+        "narration.plan_variants",
+        {"project_id": project_id, "modes": ["raw_clip"], "k": 2},
+    )
+    assert _wait_terminal(harness, str(third["job_id"]))["status"] == "completed"
+    assert any("不得重复的角度" in user and "药方调包" in user for _system, user in calls), (
+        "硬避：已导出成片的故事线进排除名单"
+    )
+    third_plans = plans_repo.list_by_batch(memory_db, project_id, str(third["job_id"]))
+    assert third_plans, "硬避后仍由确定性故事线兜底出片"
+    assert all(str(row["angle"]) != "药方调包" for row in third_plans), (
+        "已导出的故事线不得再出"
+    )

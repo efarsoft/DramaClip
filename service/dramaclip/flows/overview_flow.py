@@ -22,7 +22,7 @@ from dramaclip.engines.llm_prompts import system_override
 from dramaclip.engines.narration import bible_narrative
 from dramaclip.engines.narration import story_bible as bible_engine
 from dramaclip.engines.semantic import llm_client
-from dramaclip.flows import story_bible_flow
+from dramaclip.flows import story_bible_flow, storyline_flow
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
@@ -125,6 +125,17 @@ def build(context: AppContext, project_id: str) -> dict[str, Any]:
         digest = bible_narrative.digest(
             str(state["source_hash"]), analyzed, str(settings.get("llm.model") or "")
         )
+    storyline_digest = None
+    if payload is not None and state.get("source_hash"):
+        storyline_digest = storyline_flow.digest(
+            str(state["source_hash"]), analyzed, str(settings.get("llm.model") or "")
+        )
+    archive = payload.get("storylines") if payload else None
+    storylines = storyline_flow.view(
+        archive if isinstance(archive, dict) else None,
+        digest_value=storyline_digest,
+        configured=configured,
+    )
     return {
         "project": project,
         "analyzed_numbers": analyzed,
@@ -133,8 +144,22 @@ def build(context: AppContext, project_id: str) -> dict[str, Any]:
         "bible": story_bible_flow.render_for_api(state),
         "narrative": _narrative_view(payload.get("narrative") if payload else None,
                                      digest=digest, configured=configured),
+        "storylines": storylines,
         "next_step": _next_step(project, pending),
     }
+
+
+def generate_storylines(
+    context: AppContext, project_id: str, *, force: bool = False
+) -> dict[str, Any]:
+    """概览「重新生成/生成故事线」入口：与批次收尾生成共用 storyline_flow。"""
+    project = projects_repo.get(context.conn, project_id)
+    if project is None:
+        raise ValueError(f"项目不存在：{project_id}")
+    try:
+        return storyline_flow.generate(context, project_id, force=force)
+    except ValueError as exc:
+        raise ValueError(f"还没有可提炼故事线的分析：{exc}") from exc
 
 
 def _ensure_fresh_bible(context: AppContext, project_id: str) -> dict[str, Any]:

@@ -656,6 +656,30 @@ export interface PlanRawClipOptions {
   readonly avoid_history?: boolean;
 }
 
+/** 零文案（纯原片）故事线的一个拍点：哪一集的哪一句台词（选题期已逐句接地）。 */
+export interface PlanStoryBeat {
+  readonly episode: number;
+  readonly quote: string;
+}
+
+/** 剪辑期回填：拍点定位到的源片窗口（方案卡「线内取场」摘要用）。 */
+export interface PlanStoryWindow {
+  readonly episode: number;
+  readonly quote: string;
+  readonly start: number;
+  readonly end: number;
+  /** beat / climax / ending；空串=未标注。 */
+  readonly role?: string;
+}
+
+/** 零文案（纯原片）故事线：选题期定线（拍点/爆点/结尾），剪辑期按线选窗。旧库行缺省。 */
+export interface PlanStoryline {
+  readonly beats?: readonly PlanStoryBeat[];
+  readonly climax?: PlanStoryBeat | null;
+  readonly ending?: PlanStoryBeat | null;
+  readonly windows?: readonly PlanStoryWindow[];
+}
+
 export interface PlanStrategy {
   readonly platform?: string;
   readonly raw?: PlanRawClipOptions;
@@ -664,7 +688,7 @@ export interface PlanStrategy {
 export interface PlanData {
   readonly mode: NarrationMode;
   readonly timeline: TimelineSegment[];
-  readonly narration_texts: ReadonlyArray<{ id: string; text: string; voice?: string; audio_path?: string; duration?: number }>;
+  readonly narration_texts: ReadonlyArray<{ id: string; text: string; voice?: string; audio_path?: string; duration?: number; pace_note?: string }>;
   /** 生成策略与纯原片取材偏好；旧库行可能缺省。 */
   readonly strategy?: PlanStrategy;
   /** 剧本清洗层丢掉的段数（未知集号/越界/重叠/空文案）；仅编剧链会写，其余模式为 0。 */
@@ -675,10 +699,32 @@ export interface PlanData {
   readonly style_seed?: string;
   /** 选题期定型的叙事脊柱；旧库行/零文案模式可能缺省。 */
   readonly spine?: PlanStorySpine | null;
+  /** 零文案（纯原片）故事线：拍点/爆点/结尾 + 线内取场窗口；旧库行缺省。 */
+  readonly storyline?: PlanStoryline | null;
   /** 一剧三版的交付物形态；空串/缺省 = 旧库行/未指定。 */
   readonly promo_task?: PromoTask | '';
   /** 本次方案配音各引擎的算力回执（只记真实推理过的引擎）。 */
   readonly compute?: readonly ComputeReport[];
+}
+
+/** 规划期可播性预检的单槽结论（service feasibility.precheck_plan）。 */
+export interface PlanFeasibilitySlot {
+  readonly slot: string;
+  /** 该槽旁白按字数估算的时长（秒，3.4 字/秒）。 */
+  readonly estimated_s: number;
+  /** 候选画面能提供的最多时长（秒；超短按窗前/集尾几何）。 */
+  readonly available_s: number;
+  /** 估算超出的秒数；0=装得下。 */
+  readonly gap_s: number;
+  readonly verdict: 'ok' | 'tight' | 'infeasible';
+  readonly reason: string;
+}
+
+/** 方案读时附带的规划期可播性预检（不配音、不阻断出片；unknown=该模式不评估）。 */
+export interface PlanFeasibility {
+  readonly status: 'ok' | 'tight' | 'infeasible' | 'unknown';
+  readonly slots: readonly PlanFeasibilitySlot[];
+  readonly note: string;
 }
 
 /** 生成时规则审查未通过项（narration_plans.defects_json 原样；空数组=通过或未跑审查）。 */
@@ -732,6 +778,8 @@ export interface NarrationPlan {
   readonly publish_meta?: PublishMeta | null;
   /** 生成时规则审查未通过项；空数组=审查通过或该行未跑审查（旧库）。 */
   readonly defects?: PlanDefect[];
+  /** 规划期可播性预检（服务端读时纯计算；旧库/无候选池模式为 unknown）。 */
+  readonly feasibility?: PlanFeasibility | null;
 }
 
 /** 一条方案的成本账（规格 4.4 成本预估卡数据源）。 */
@@ -1109,7 +1157,35 @@ export interface ProjectOverview {
   readonly genre: string | null;
   readonly bible: StoryBibleResult | null;
   readonly narrative: OverviewNarrative;
+  /** 项目级故事线候选（分析批次收尾自动沉淀；概览「故事线」行展示）。 */
+  readonly storylines?: OverviewStorylines;
   readonly next_step: OverviewNextStep;
+}
+
+/** 故事线候选的一个引文拍点（与方案 plan_data.storyline 同形）。 */
+export interface OverviewStorylineBeat {
+  readonly episode: number;
+  readonly quote: string;
+}
+
+/** 项目故事线候选一条：概览展示用；规划纯原片时作为优先候选池。 */
+export interface OverviewStoryline {
+  readonly name: string;
+  readonly reason: string;
+  readonly episodes: readonly number[];
+  readonly beats: readonly OverviewStorylineBeat[];
+  readonly climax: OverviewStorylineBeat | null;
+  readonly ending: OverviewStorylineBeat | null;
+}
+
+/** 故事线候选档案：state 四态 + 缓存是否过期；旧后端不返回此字段。 */
+export interface OverviewStorylines {
+  readonly state: NarrativeState;
+  readonly items: readonly OverviewStoryline[];
+  readonly basis_episodes: readonly number[];
+  readonly stale: boolean | null;
+  readonly failure: string | null;
+  readonly at: number | null;
 }
 
 export type NarrativeState = 'unavailable' | 'empty' | 'ready' | 'failed';
@@ -1569,6 +1645,7 @@ export const METHOD_NAMES = [
   'project.reorder_episodes',
   'project.overview',
   'project.overview_narrative',
+  'project.overview_storylines',
   'project.set_voice',
   'analysis.prescreen',
   'analysis.update_asr',
@@ -1728,7 +1805,7 @@ export interface ModeCardMeta {
   readonly desc: string;
   /** 该模式自动生成的内容：文案/配音（纯剪辑类两者皆无）。 */
   readonly needs: readonly ('copy' | 'voice')[];
-  /** 交付物形态轴是否生效（长剧情与零文案模式为 false；与服务端同源派生）。 */
+  /** 交付物形态轴是否生效（长剧情为 false；纯原片 2026-12-23 起已接回；与服务端同源派生）。 */
   readonly task_scoped: boolean;
   /** 软下架：不进选择网格与推荐，历史方案照常渲染出片。 */
   readonly hidden: boolean;

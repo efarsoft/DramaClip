@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dramaclip.engines import llm_prompts
+from dramaclip.engines.narration import feasibility
 from dramaclip.engines.narration.beat_align import snap_window_end
 from dramaclip.engines.narration.casting import (
     EpisodeScene,
@@ -420,6 +421,18 @@ def build_ultra_short(
         ranked[0],
     )
     conflict_start, conflict_end = _conflict_window(best)
+    # 时长左移（2026-12-23 体检 P1）：写稿前把「可用画面最多约 X 秒（约 Y 字）」作为
+    # 软目标交给编剧（进写稿提示，不进用户可见 brief）。只给强结构槽位——钩子尾锚
+    # 冲突窗开头、CTA 接在窗后，几何最硬；长解说仍按实测音频挑画面。
+    best_limit = (source_durations or {}).get(best.episode_id, 0.0)
+    hook_pace = (
+        feasibility.budget_note(max(conflict_start, 0.0)) if best_limit > 0 else ""
+    )
+    cta_pace = (
+        feasibility.budget_note(max(best_limit - conflict_end, 0.0))
+        if best_limit > 0
+        else ""
+    )
     # 吸引力是唯一标准（业主裁决：时长让位，不为短而短）——brief 只描述要达成
     # 的效果，不设字数锚。爆款节奏锚（抖音/快手公开复盘）：0-3s 生死线上第一句
     # 必须是身份反差/生死/数字冲击；4-8s 冲突递进；结尾撕新缺口不剧透最大反转。
@@ -428,10 +441,12 @@ def build_ultra_short(
         NarrationText(
             id="hook-1",
             brief=llm_prompts.current_text(settings or {}, "brief.hook_ultra"),
+            pace_note=hook_pace,
         ),
         NarrationText(
             id="cta-1",
             brief=llm_prompts.current_text(settings or {}, "brief.cta_ultra"),
+            pace_note=cta_pace,
         ),
     ]
     timeline = [

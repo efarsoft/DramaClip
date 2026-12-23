@@ -148,6 +148,99 @@
         }
       }
     },
+    "OverviewStorylineBeat": {
+      "type": "object",
+      "description": "故事线拍点引用：必须是该集转写里的原句，概览/规划据此回溯证据。",
+      "properties": {
+        "episode": {
+          "type": "integer"
+        },
+        "quote": {
+          "type": "string"
+        }
+      }
+    },
+    "OverviewStoryline": {
+      "type": "object",
+      "description": "一条跨集故事线候选（与方案 plan_data.storyline 同形）。",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "beats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/x-models/OverviewStorylineBeat"
+          }
+        },
+        "climax": {
+          "oneOf": [
+            {
+              "$ref": "#/x-models/OverviewStorylineBeat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ending": {
+          "oneOf": [
+            {
+              "$ref": "#/x-models/OverviewStorylineBeat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "OverviewStorylines": {
+      "type": "object",
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["unavailable", "empty", "ready", "failed"],
+          "description": "unavailable=LLM 未配置；empty=还没有候选；ready=有候选（stale 另判）；failed=上次生成失败，failure 给原因"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/x-models/OverviewStoryline"
+          }
+        },
+        "basis_episodes": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "候选依据的已分析集号"
+        },
+        "stale": {
+          "type": ["boolean", "null"],
+          "description": "true=分析快照/集号/模型变化，候选已过期（仍展示，可重新生成）"
+        },
+        "failure": {
+          "type": ["string", "null"]
+        },
+        "at": {
+          "type": ["integer", "null"],
+          "description": "生成/失败时间（服务毫秒）"
+        }
+      }
+    },
     "OverviewNextStep": {
       "type": "object",
       "required": ["kind", "label", "reason"],
@@ -571,6 +664,29 @@
       },
       "result": {
         "$ref": "#/x-models/OverviewNarrative"
+      }
+    },
+    {
+      "name": "project.overview_storylines",
+      "summary": "生成/重试概览跨集故事线候选：force=false 且分析快照/模型/集号未变时返回缓存；LLM 未配置返回 state=unavailable 而不是报错",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          },
+          "force": {
+            "type": "boolean",
+            "default": false,
+            "description": "概览「重新生成」传 true；false 只在缓存为空或过期时才真调模型"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/x-models/OverviewStorylines"
       }
     },
     {

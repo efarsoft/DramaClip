@@ -58,6 +58,9 @@ class NarrationText(BaseModel):
     duration: float | None = None
     # 槽位职责，进编剧 prompt：如「原声之间的串联：承接上一幕、留下一幕的悬念」
     brief: str = ""
+    # 强结构槽位的时长软参考（超短钩子/CTA、片头引子/CTA）：由编排器按可用画面
+    # 生成，只进写稿提示的上下文，不写进用户可见的 brief（brief 是职责口径）。
+    pace_note: str = ""
     # 槽位在全篇里的叙事角色（如「身份与目标」「交易」「悬念」）：与 brief 分开，
     # prompt 只加这一行角色，具体写法仍交给文案链自由决定。
     role: str = ""
@@ -182,6 +185,36 @@ class StorySpine(BaseModel):
     evidence_props: list[EvidenceProp] = Field(default_factory=list)
 
 
+class StoryBeat(BaseModel):
+    """故事线的一个拍点：哪一集的哪一句台词（选题期已对转写逐句接地）。"""
+
+    episode: int
+    quote: str
+
+
+class StoryWindow(BaseModel):
+    """剪辑期回填：拍点定位到的源片窗口（方案卡「线内取场」摘要用）。"""
+
+    episode: int
+    quote: str
+    start: float
+    end: float
+    role: str = ""  # beat / climax / ending
+
+
+class Storyline(BaseModel):
+    """零文案（纯原片）的故事线：选题期定线（拍点/爆点/结尾），剪辑期按线选窗。
+
+    旧库行 / 未跑选题的兜底线可能只有 beats 或整段缺省：字段全带默认，
+    读旧 plan_data 不缺键报错。
+    """
+
+    beats: list[StoryBeat] = Field(default_factory=list)
+    climax: StoryBeat | None = None
+    ending: StoryBeat | None = None
+    windows: list[StoryWindow] = Field(default_factory=list)
+
+
 class PlanData(BaseModel):
     """narration_plans.plan_data 的结构化定义。"""
 
@@ -202,6 +235,9 @@ class PlanData(BaseModel):
     style_seed: str = ""
     # 选题期定型的叙事脊柱（StorySpine）：文案层只读、不重写；旧库行/零文案模式为空。
     spine: StorySpine | None = None
+    # 零文案（纯原片）故事线：beats/climax/ending 由选题期定、grounded；
+    # windows 是剪辑期按线选场后回填的源片窗口。旧库行缺键为 None。
+    storyline: Storyline | None = None
     # 选题证据警告（evidence_mode=warn 时的未接地/不足句数说明）：随 plan_data 落库，
     # 方案卡显示「证据待核」。与 defects 分开：不触发文案重写、不阻断出片；
     # 问题引文已从 spine.evidence 移除，这里只留人工核对线索。旧库行缺键为空表。

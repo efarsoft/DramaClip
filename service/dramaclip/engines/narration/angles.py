@@ -8,7 +8,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +30,7 @@ from dramaclip.engines.narration import (
     promo_task as promo_task_rules,
 )
 from dramaclip.engines.narration.angle_profiles import episode_profiles_block
-from dramaclip.engines.narration.models import StorySpine
+from dramaclip.engines.narration.models import StoryBeat, Storyline, StorySpine
 from dramaclip.engines.semantic.llm_client import (
     LlmContextOverflow,
     LlmUnavailable,
@@ -57,17 +57,22 @@ _MAX_PROP_NAME_CHARS = 30
 _SPINE_REQUIRED = ("protagonist", "goal", "counterpart", "cliffhanger")
 _PUNCT_RE = re.compile(r"[\s，。！？、：；…—“”‘’（）()·,.:;!?\"']+")
 
-# —— 选题引文（spine.evidence）接地严格度 ——
-# strict：历史行为，相似度 0.88、至少 2 句，不达标重掷直至判失败；
-# loose：只放宽字面相似度（ASR 同音/虚词差异），句数与结构要求不变；
-# warn：仍按严格口径判定，但不阻断选题——接不上的引文降级为方案警告（证据待核）。
+# —— 选题引文（spine.evidence / 故事线拍点）接地严格度 ——
+# 2026-12-23 业主裁决：默认不能太严——短剧解说允许合理演绎，别让一句引文对不上
+# 就把整条角度/整批规划判死。
+# strict：逐句核对；相似度 0.88、至少 2 句，对不上重掷直至失败（防硬编造用）。
+# loose（默认）：相似度 0.72、至少 1 句即放行；对不上的单句移出证据并留提示，
+#   不再判死整条角度；容忍 ASR 同音/虚词差异与合理改写。
+# warn：不阻断，接不上的引文移出证据并在方案卡标「证据待核」。
 EVIDENCE_STRICT = "strict"
 EVIDENCE_LOOSE = "loose"
 EVIDENCE_WARN = "warn"
+_DEFAULT_EVIDENCE_MODE = EVIDENCE_LOOSE
 _EVIDENCE_MODES = (EVIDENCE_STRICT, EVIDENCE_LOOSE, EVIDENCE_WARN)
 _DEFAULT_EVIDENCE_THRESHOLD = 0.88
 _LOOSE_EVIDENCE_THRESHOLD = 0.72
 _DEFAULT_EVIDENCE_MIN_QUOTES = 2
+_LOOSE_EVIDENCE_MIN_QUOTES = 1
 _EVIDENCE_THRESHOLD_BOUNDS = (0.5, 0.95)
 _EVIDENCE_MIN_QUOTES_BOUNDS = (1, 4)
 
@@ -76,14 +81,33 @@ _EVIDENCE_MIN_QUOTES_BOUNDS = (1, 4)
 class EvidencePolicy:
     """一次选题运行的证据接地口径（全局/项目设置 + 规划单次覆盖解析而来）。"""
 
-    mode: str = EVIDENCE_STRICT
-    threshold: float = _DEFAULT_EVIDENCE_THRESHOLD
-    min_quotes: int = _DEFAULT_EVIDENCE_MIN_QUOTES
+    mode: str = _DEFAULT_EVIDENCE_MODE
+    # 显式传值优先；None 时按 mode 补档位内置默认（loose 0.72/1，strict 0.88/2）。
+    threshold: float = field(default=None)  # type: ignore[assignment]
+    min_quotes: int = field(default=None)  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        mode = self.mode if self.mode in _EVIDENCE_MODES else _DEFAULT_EVIDENCE_MODE
+        object.__setattr__(self, "mode", mode)
+        if self.threshold is None:
+            default_threshold = (
+                _LOOSE_EVIDENCE_THRESHOLD
+                if mode == EVIDENCE_LOOSE
+                else _DEFAULT_EVIDENCE_THRESHOLD
+            )
+            object.__setattr__(self, "threshold", default_threshold)
+        if self.min_quotes is None:
+            default_quotes = (
+                _LOOSE_EVIDENCE_MIN_QUOTES
+                if mode == EVIDENCE_LOOSE
+                else _DEFAULT_EVIDENCE_MIN_QUOTES
+            )
+            object.__setattr__(self, "min_quotes", default_quotes)
 
     @property
     def enforce(self) -> bool:
-        """warn 档只记账不判死；strict/loose 不达标仍走重掷/失败。"""
-        return self.mode != EVIDENCE_WARN
+        """只有 strict 档对引文对不上判死；loose/warn 移出问题引文并留提示。"""
+        return self.mode == EVIDENCE_STRICT
 
 
 def _optional_float(raw: Any) -> float | None:
@@ -109,13 +133,14 @@ def _optional_int(raw: Any) -> int | None:
 def evidence_policy(settings: dict[str, str] | None) -> EvidencePolicy:
     """从设置解析证据档位；空值/越界/脏值一律回退到当前档位的内置默认。
 
-    阈值与最少句数是高级自定义项：留空跟随档位（loose 只降阈值，句数仍为 2），
+    默认 loose（宽松）：短剧解说允许合理演绎，一句引文对不上不该判死整条角度。
+    阈值与最少句数是高级自定义项：留空跟随档位（loose 0.72 / 1 句，strict 0.88 / 2 句），
     显式给出但越界或无法解析时也回退，绝不让一个坏设置把选题链打挂。
     """
     settings = settings or {}
-    mode = str(settings.get("narration.evidence_mode") or EVIDENCE_STRICT).strip().lower()
+    mode = str(settings.get("narration.evidence_mode") or _DEFAULT_EVIDENCE_MODE).strip().lower()
     if mode not in _EVIDENCE_MODES:
-        mode = EVIDENCE_STRICT
+        mode = _DEFAULT_EVIDENCE_MODE
     threshold_default = (
         _LOOSE_EVIDENCE_THRESHOLD if mode == EVIDENCE_LOOSE else _DEFAULT_EVIDENCE_THRESHOLD
     )
@@ -125,7 +150,9 @@ def evidence_policy(settings: dict[str, str] | None) -> EvidencePolicy:
         low, high = _EVIDENCE_THRESHOLD_BOUNDS
         if low <= custom_threshold <= high:
             threshold = custom_threshold
-    min_quotes = _DEFAULT_EVIDENCE_MIN_QUOTES
+    min_quotes = (
+        _LOOSE_EVIDENCE_MIN_QUOTES if mode == EVIDENCE_LOOSE else _DEFAULT_EVIDENCE_MIN_QUOTES
+    )
     custom_quotes = _optional_int(settings.get("narration.evidence_min_quotes"))
     if custom_quotes is not None:
         low, high = _EVIDENCE_MIN_QUOTES_BOUNDS
@@ -259,25 +286,37 @@ _SYSTEM_PROMPT = (
 # 零文案模式（raw_clip）专用：没有旁白槽位，母题/钩子/
 # 句式规则无处落地——选题只干一件不可替代的事：挑跨集冲突链并命名（2026-10-20，
 # 业主否掉单集锚定：吸引力在跨集因果链）。提示词不付母题菜单与文案约束的成本。
+# 2026-12-23 升级：光选集号剪出来全是同一部片——每条方案必须交出一条**可执行
+# 故事线**（拍点/爆点/结尾各一句台词，逐句对转写接地），剪辑期按线选窗。
 _REEL_SYSTEM_PROMPT = (
     "【身份】\n"
-    "你是短剧切片分销的选题操盘手：判断这部剧能切出哪几条互不相同的跨集冲突链。\n"
+    "你是短剧切片分销的选题操盘手：判断这部剧能切出哪几条互不相同的跨集故事线。\n"
     "【任务】\n"
     "下面给出一部剧的跨集台词转写、每集冲突档案与一个零解说出片模式，"
     "为它选出若干条**卖点互异**的取材方案：每条绑定一条完整故事线（前集埋线→后集爆发的因果链），"
-    "而不是把同一段剧情换个说法。\n"
+    "并写清这条线从哪句起、爆在哪句、停在哪句，而不是把同一段剧情换个说法。\n"
     "【输出】\n"
     '只输出 JSON：{"angles": [{"name": "方案名", "reason": "为什么值得单出一条片",'
-    ' "episode_numbers": [集号整数]}]}，不要其他文字。\n'
+    ' "episode_numbers": [集号整数],'
+    ' "beats": [{"episode": 集号整数, "quote": "该集台词原文一句"}],'
+    ' "climax": {"episode": 集号整数, "quote": "最强冲突那句原文"},'
+    ' "ending": {"episode": 集号整数, "quote": "这条线停在那句原文"}}]}，不要其他文字。\n'
     "【硬约束（解析器会校验）】\n"
     "- 方案名互不相同，各不超过 12 字；reason 不超过 60 字。\n"
+    "- beats 至少 2 个（按集号从埋线到升级排列）、climax、ending 都是必填；"
+    "每条的 episode 必须落在本条 episode_numbers 里。\n"
+    "- 所有 quote 必须**逐字摘抄**对应集转写里的原句：不改写、不概括、不加省略号、不拼接两句；"
+    "连一句都对不上原文，这条方案会被整条退回。\n"
     "【选题质量（决定这条片成不成立）】\n"
     "- 每条方案的 episode_numbers 必须覆盖该故事线的全部关键集（从埋线到反转），"
     "鼓励跨集组合——单集出片讲不完一条因果链；\n"
-    "- 各条方案的取材集尽量不重叠；\n"
+    "- ending 选这条线最有「接下来会怎样」的一拍（身份/证据刚亮出、当场要揭晓、"
+    "人刚赶到），给结尾钩子片留悬念；climax 选冲突最炸、台词最有劲的一句；\n"
+    "- 各条方案讲不同的故事线：不同主角关系、不同秘密或不同反转，取材集尽量不重叠；\n"
     "- 方案名与理由只能来自给定转写，禁止编造。\n"
     "【交稿前自检】\n"
-    "- 任取两条方案，能不能一句话说出它们讲的是不同的故事线？"
+    "- 任取两条方案，能不能一句话说出它们讲的是不同的故事线？\n"
+    "- 每个 quote 回对应集转写里搜一遍，是不是能原样找到？"
 )
 
 
@@ -291,9 +330,19 @@ class AngleBrief(BaseModel):
     arc: str = ""
     spine: StorySpine | None = None  # 零文案模式无文案，不强制；解说链必填
     episode_numbers: list[int]
+    # 零文案故事线（2026-12-23）：逐句接地的拍点/爆点/结尾；旧冻结 JSON 无此键为空。
+    beats: list[StoryBeat] = Field(default_factory=list)
+    climax: StoryBeat | None = None
+    ending: StoryBeat | None = None
     # 放行但有话说的账（warn 档未接地引文、道具无出处等）：随方案透传到卡片
     # 「证据待核」，不进淘汰路径。旧冻结 JSON 无此键时为空表。
     warnings: list[str] = Field(default_factory=list)
+
+    def storyline(self) -> Storyline | None:
+        """有故事线字段时组装成 PlanData 的形状；全空（旧角度/旧冻结）返回 None。"""
+        if not self.beats and self.climax is None and self.ending is None:
+            return None
+        return Storyline(beats=list(self.beats), climax=self.climax, ending=self.ending)
 
 
 def prompt_block(
@@ -411,7 +460,11 @@ def _validate_spine(
     for key in _SPINE_REQUIRED:
         value = str(getattr(spine, key) or "").strip()
         if not value or value == "没有":
-            raise ValueError(f"spine.{key} 为空：这条角度没有主动目标或不完整，换线")
+            if key == "transaction" and not policy.enforce:
+                # 没有交易的线本来就多：模型漏填不判死，补「没有」继续。
+                spine.transaction = "没有"
+            else:
+                raise ValueError(f"spine.{key} 为空：这条角度没有主动目标或不完整，换线")
         # 长度只截断不抛：这条线的事实已经成立，句子啰嗦不该让整条角度陪葬。
         if len(value) > _MAX_SPINE_CHARS:
             setattr(spine, key, grounding.truncate(value, _MAX_SPINE_CHARS))
@@ -434,10 +487,11 @@ def _validate_spine(
                 else f"至少 {policy.min_quotes} 句"
             )
             raise ValueError(f"spine.evidence {requirement}：事实要指回转写")
-        warnings.append(
-            f"支撑台词不足 {policy.min_quotes} 句（实有 {len(spine.evidence)} 句），"
-            "证据待人工核对"
-        )
+        if spine.evidence:
+            warnings.append(
+                f"支撑台词不足 {policy.min_quotes} 句（实有 {len(spine.evidence)} 句），"
+                "证据待人工核对"
+            )
     grounded: list[str] = []
     missing: list[str] = []
     for quote in spine.evidence:
@@ -455,12 +509,163 @@ def _validate_spine(
                 f"spine.evidence 有 {len(missing)} 句不在转写原文里：{sample!r}"
                 "——必须来自转写，不能概括或编造"
             )
-        # warn 档：不判死，但未核实句子不回填、不进入文案证据，只留警告上卡片。
+        # loose/warn：不判死，未核实句子不回填、不进入文案证据，只留警告上卡片。
         warnings.append(
             f"{len(missing)} 句支撑台词未能在转写中核实，已从证据中移除：{sample!r}"
         )
     spine.evidence = grounded
     return warnings
+
+
+def _episode_transcript_text(episode: dict[str, Any]) -> str:
+    """单集完整转写（不做提示词取样）：接地要拿全量原句对，不能只对进 prompt 的摘录。"""
+    lines: list[str] = []
+    for seg in episode.get("segments") or ():
+        text = str(seg.get("text", "")).strip()
+        if not text:
+            continue
+        start_text = scriptwriter.clock(float(seg.get("start", 0)))
+        end_text = scriptwriter.clock(float(seg.get("end", 0)))
+        span = f"{start_text}-{end_text}"
+        speaker = str(seg.get("speaker") or "").strip()
+        prefix = f"[{speaker}] " if speaker else ""
+        lines.append(f"{span} {prefix}{text}")
+    return "\n".join(lines)
+
+
+def _episode_transcripts_of(episode_inputs: list[dict[str, Any]]) -> dict[int, str]:
+    """集号 → 该集完整转写（带时间戳前缀，供 angle_evidence.ground_evidence 逐句接地）。"""
+    return {int(ep["number"]): _episode_transcript_text(ep) for ep in episode_inputs}
+
+
+# 零文案故事线至少几个拍点：一个埋线、一个升级，两条才称得上「线」。
+_MIN_STORY_BEATS = 2
+
+
+def _ground_line_beat(
+    beat: StoryBeat,
+    *,
+    label: str,
+    numbers: list[int],
+    episode_transcripts: dict[int, str],
+    policy: EvidencePolicy,
+) -> tuple[StoryBeat | None, str | None, str]:
+    """校验并接地一个故事线拍点：返回 (接地后的拍点, 错误, 警告)。
+
+    拍点集号必须落在本条角度的取材集里，引文必须在该集转写里逐字（容忍 ASR
+    同音/虚词差异）找到。strict 档对不上即判这条角度不合格；loose/warn 档丢弃
+    这个拍点并留一条警告（未接地的引文不喂给剪辑层，但不因一句引文判死整条）。
+    """
+    episode = int(beat.episode)
+    quote = str(beat.quote or "").strip()
+
+    def _tolerate(message: str) -> tuple[None, None, str]:
+        if policy.enforce:
+            return None, message, ""
+        return None, None, f"{message}（已忽略，不影响本条继续）"
+
+    if not quote:
+        return _tolerate(f"{label} 的 quote 为空")
+    if episode not in numbers:
+        return _tolerate(f"{label} 的第 {episode} 集不在 episode_numbers {numbers} 里")
+    transcript = episode_transcripts.get(episode, "")
+    if not transcript:
+        return _tolerate(f"{label} 的第 {episode} 集没有台词转写，无从接地")
+    source = angle_evidence.ground_evidence(quote, transcript, threshold=policy.threshold)
+    if source is None:
+        sample = quote[:40]
+        return _tolerate(
+            f"{label} 的引文未能在第 {episode} 集转写中核实（与原文对不上）：{sample!r}"
+            "——quote 应逐字摘自对应集台词原文"
+        )
+    return StoryBeat(episode=episode, quote=source), None, ""
+
+
+def _validate_storyline(
+    candidate: AngleBrief,
+    *,
+    numbers: list[int],
+    episode_transcripts: dict[int, str],
+    policy: EvidencePolicy,
+) -> tuple[Storyline | None, list[str]]:
+    """零文案故事线逐句接地（2026-12-23）：拍点/爆点/结尾都必须是该集台词原文。
+
+    旧形状（没有 beats/climax/ending：旧冻结 briefs 或用户自定义提示词）原样
+    放行返回 None——没有故事线时剪辑层退回老的时间序高光合集，不因升级把老
+    配置判死。只要有任一项新字段，就按新契约验收：beats≥2、climax、ending
+    均必填且逐句接地。
+    """
+    has_any = bool(candidate.beats) or candidate.climax is not None or candidate.ending is not None
+    if not has_any:
+        return None, []
+    warnings: list[str] = []
+    beats: list[StoryBeat] = []
+    episodes = sorted(set(numbers))
+    for index, beat in enumerate(candidate.beats, start=1):
+        grounded, error, warning = _ground_line_beat(
+            beat,
+            label=f"beats[{index}]",
+            numbers=episodes,
+            episode_transcripts=episode_transcripts,
+            policy=policy,
+        )
+        if error:
+            raise ValueError(error)
+        if warning:
+            warnings.append(warning)
+        if grounded is not None:
+            beats.append(grounded)
+    if len(beats) < _MIN_STORY_BEATS:
+        message = (
+            f"故事线 beats 至少 {_MIN_STORY_BEATS} 个扎根拍点（实有 {len(beats)} 个）："
+            "一条线要能看出从埋线到升级"
+        )
+        if policy.enforce:
+            raise ValueError(message)
+        # warn 档只记账不判死：保留已接地的拍点（0 个也算），由剪辑层按已有拍点选窗。
+        warnings.append(message)
+    beats.sort(key=lambda item: item.episode)
+    climax: StoryBeat | None = None
+    if candidate.climax is None:
+        message = "故事线缺 climax：这条线最强冲突那一句没给出"
+        if policy.enforce:
+            raise ValueError(message)
+        warnings.append(f"{message}（已跳过 climax，按其余拍点继续）")
+    else:
+        grounded, error, warning = _ground_line_beat(
+            candidate.climax,
+            label="climax",
+            numbers=episodes,
+            episode_transcripts=episode_transcripts,
+            policy=policy,
+        )
+        if error:
+            raise ValueError(error)
+        if warning:
+            warnings.append(warning)
+        climax = grounded
+    ending: StoryBeat | None = None
+    if candidate.ending is None:
+        message = "故事线缺 ending：这条线停在哪一句没给出"
+        if policy.enforce:
+            raise ValueError(f"{message}（结尾钩子片靠它卡悬念）")
+        warnings.append(f"{message}（已跳过 ending，按其余拍点继续）")
+    else:
+        grounded, error, warning = _ground_line_beat(
+            candidate.ending,
+            label="ending",
+            numbers=episodes,
+            episode_transcripts=episode_transcripts,
+            policy=policy,
+        )
+        if error:
+            raise ValueError(error)
+        if warning:
+            warnings.append(warning)
+        ending = grounded
+    if climax is None and ending is None:
+        return None, warnings
+    return Storyline(beats=beats, climax=climax, ending=ending), warnings
 
 
 def _validate_relationships(spine: StorySpine) -> None:
@@ -581,6 +786,7 @@ def _accept_angle(
     seen: set[str],
     arc_seen: dict[str, int],
     policy: EvidencePolicy | None = None,
+    episode_transcripts: dict[int, str] | None = None,
 ) -> tuple[AngleBrief, list[str]]:
     """验收单条角度；不合格就抛，由 ``_sanitize`` 记下原因后跳过这一条。
 
@@ -626,6 +832,16 @@ def _accept_angle(
     if unknown:
         raise ValueError(f"角度「{name}」取材集不存在：{unknown}")
     warnings: list[str] = []
+    storyline: Storyline | None = None
+    if zero_copy:
+        # 零文案故事线逐句接地（旧形状无新字段时返回 None，走老的时间序高光）。
+        storyline, line_warnings = _validate_storyline(
+            candidate,
+            numbers=numbers,
+            episode_transcripts=episode_transcripts or {},
+            policy=policy or EvidencePolicy(),
+        )
+        warnings.extend(line_warnings)
     if not zero_copy and candidate.spine is not None:
         evidence_warnings = _validate_spine(
             candidate.spine,
@@ -633,15 +849,22 @@ def _accept_angle(
             allowed=allowed_cast,
             policy=policy,
         )
-        asset_warnings = _validate_assets(candidate.spine, transcript)
+        try:
+            asset_warnings = _validate_assets(candidate.spine, transcript)
+        except ValueError as exc:
+            if policy is not None and policy.enforce:
+                raise
+            # 关系账/道具账缺项不该吃掉整条角度：宽松档降为提示，继续出方案。
+            asset_warnings = [f"关系或道具信息不完整，已保留方案：{exc}"]
         warnings = [*evidence_warnings, *asset_warnings]
     if not zero_copy and arc_seen.get(arc, 0) >= 2:
-        # 批内同母题超过一半：prompt 承诺「母题尽量不重复」——母题轮换本身是
-        # 对单一套路疲劳的解药（story_arc docstring），K 条全押一张卡等于白跑。
-        raise ValueError(
-            f"母题「{arc}」在本批出现 {arc_seen[arc] + 1} 次（上限 2）：母题要轮换，"
-            "同一骨架的多条角度是伪多样性"
+        message = (
+            f"母题「{arc}」在本批出现 {arc_seen[arc] + 1} 次（建议上限 2）："
+            "同骨架多条角度容易伪多样性"
         )
+        if policy is not None and policy.enforce:
+            raise ValueError(message)
+        warnings.append(message)
     seen.add(name)
     arc_seen[arc] = arc_seen.get(arc, 0) + 1
     brief = AngleBrief(
@@ -651,6 +874,9 @@ def _accept_angle(
         arc="" if zero_copy else arc,
         spine=None if zero_copy else candidate.spine,
         episode_numbers=numbers,
+        beats=[] if storyline is None else list(storyline.beats),
+        climax=None if storyline is None else storyline.climax,
+        ending=None if storyline is None else storyline.ending,
         warnings=warnings,
     )
     return brief, warnings
@@ -666,6 +892,7 @@ def _sanitize(
     transcript: str = "",
     allowed_cast: tuple[str, ...] = (),
     policy: EvidencePolicy | None = None,
+    episode_transcripts: dict[int, str] | None = None,
 ) -> list[AngleBrief]:
     """逐条验收：坏的那条只淘汰自己，凑够 K 条就交付，凑不够才抛。
 
@@ -697,6 +924,7 @@ def _sanitize(
                 seen=seen,
                 arc_seen=arc_seen,
                 policy=policy,
+                episode_transcripts=episode_transcripts,
             )
         except (ValueError, TypeError) as exc:
             rejects.append(str(exc))
@@ -705,7 +933,10 @@ def _sanitize(
         notes.extend(warnings)
     if len(briefs) < k:
         detail = "；".join(dict.fromkeys(rejects)) or "没有可用角度"
-        raise ValueError(f"只产出 {len(briefs)} 条合格角度（要求 {k} 条）：{detail}")
+        raise ValueError(
+            f"只产出 {len(briefs)} 条合格角度（要求 {k} 条）：{detail}。"
+            "可以少生成几条、分批出方案，或在规划底栏/设置里把证据校验改为「宽松」后重试。"
+        )
     if notes:
         # 放行但有话说：进日志（任务留痕里看得到），不进淘汰路径，也不改角度内容。
         logging.getLogger(__name__).warning("选题提示：%s", "；".join(dict.fromkeys(notes)))
@@ -739,6 +970,8 @@ def _prompt(
     excluded_block: str,
     cast_hints: list[str],
     transcript: str,
+    line_block: str = "",
+    candidates_block: str = "",
 ) -> str:
     """选题的 user prompt：拼装与取样规则分开，规则块各由调用方算好传进来。"""
     hints_block = (
@@ -753,7 +986,9 @@ def _prompt(
         + promo_task_rules.block(promo_task)
         + "每条角度的 episode_numbers 给出这条片要用到的全部集号（至少一个，可多个）："
         "一条方案可以从多集取画面拼在同一条时间轴上。\n"
-        f"{profiles_block}"
+        + line_block
+        + candidates_block
+        + f"{profiles_block}"
         f"{hints_block}"
         f"{shift_block}"
         f"{excluded_block}\n"
@@ -761,7 +996,7 @@ def _prompt(
     )
 
 
-def _retry_prompt(base: str, last_error: str) -> str:
+def _retry_prompt(base: str, last_error: str, *, zero_copy: bool = False) -> str:
     """首轮原样，重试时把上一轮校验失败原因钉进提示词末尾。
 
     模型看不见校验器，同一段提示词重问一遍只会重复同一个错
@@ -769,6 +1004,13 @@ def _retry_prompt(base: str, last_error: str) -> str:
     """
     if not last_error:
         return base
+    if zero_copy:
+        return (
+            f"{base}\n\n上一轮输出没通过校验：{last_error}\n"
+            "请按上面的要求重出：只输出完整 JSON；每条的 beats（≥2）/climax/ending "
+            "都要带 episode 与 quote，episode 落在该条 episode_numbers 内，"
+            "quote 逐字摘自对应集台词转写原句（不改写、不概括、不加省略号）。"
+        )
     return (
         f"{base}\n\n上一轮输出没通过校验：{last_error}\n"
         "请按上面的要求重出：只输出完整 JSON；人物表里的每个名字必须是台词转写里"
@@ -791,6 +1033,7 @@ def _run_angle_attempts(
     cast_hints: tuple[str, ...],
     build_prompt: Callable[[str], str],
     policy: EvidencePolicy | None = None,
+    episode_transcripts: dict[int, str] | None = None,
 ) -> tuple[list[AngleBrief] | None, list[dict[str, Any]], bool, Exception | None, str]:
     """选题请求 + 校验重试；上下文超限时压缩转写与输出预算。"""
     attempts: list[dict[str, Any]] = []
@@ -812,7 +1055,7 @@ def _run_angle_attempts(
             max_tokens = _COMPACT_MAX_TOKENS
             compacted = True
             last_error = ""
-        prompt = _retry_prompt(user_prompt, last_error)
+        prompt = _retry_prompt(user_prompt, last_error, zero_copy=zero_copy)
         try:
             set_prompt_key("prompt.angles_system")
             raw = llm.chat_json(
@@ -830,6 +1073,7 @@ def _run_angle_attempts(
                 transcript=transcript,
                 allowed_cast=cast_hints,
                 policy=policy,
+                episode_transcripts=episode_transcripts,
             )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
             last_exc = exc
@@ -858,6 +1102,8 @@ def select_angles(
     trace_dir: Path | None = None,
     zero_copy: bool = False,
     promo_task: str = "",
+    recent: list[str] | None = None,
+    candidates: list[dict[str, Any]] | None = None,
 ) -> list[AngleBrief]:
     """为一个模式选出 K 条互异角度；答不出互异就抛，不凑数。
 
@@ -899,9 +1145,34 @@ def select_angles(
     excluded_block = (
         f"\n已存在、不得重复的角度：{'、'.join(excluded)}" if excluded else ""
     )
+    # 跨批软避重（2026-12-23）：最近几批生成过的故事线写进提示词，让模型优先换线；
+    # 不放进 excluded——软避是「尽量换」，硬避（已导出）走 excluded。
+    recent_block = (
+        f"\n近期已生成过、尽量换一条不同故事线：{'、'.join(recent)}" if recent else ""
+    )
+    line_block = (
+        "\n每条方案还必须交出一条可剪的故事线：\n"
+        "- beats：2~4 个关键拍点（前因→升级，按集号顺序）；\n"
+        "- climax：这条线最强冲突那一句；\n"
+        "- ending：这条线停在哪一句（优先这条线最后一集里让观众悬着未决的那一拍）。\n"
+        '每个拍点写成 {"episode": 集号, "quote": "该集台词原文一句"}；'
+        "quote 必须逐字摘自对应集台词转写（整句原样，不改写、不概括、不加省略号），"
+        "episode 必须落在本条 episode_numbers 里。\n"
+        if zero_copy
+        else ""
+    )
+    candidates_block = (
+        "\n已沉淀的故事线候选（优先从中挑选：可直接沿用其中的 name / episode_numbers / "
+        "beats / climax / ending；若候选已被排除或确实不合适，再新开线，新线不得与候选重复）：\n"
+        + json.dumps(candidates, ensure_ascii=False)
+        + "\n"
+        if zero_copy and candidates
+        else ""
+    )
     shift_block = _shift_block(settings)
     # 证据接地档位（strict/loose/warn + 阈值/句数自定义）：本次选题全程同一口径。
     policy = evidence_policy(settings)
+    episode_transcripts = _episode_transcripts_of(episode_inputs)
     # 剧里怎么喊人（OCR 字幕条派生）：转写只有「角色A」时，这是模型唯一能
     # 落地的合法称呼；不提供就只能自己编「寡妇」「老板」这类身份代称。
     cast_hints = _cast_hints_of(settings)
@@ -914,9 +1185,11 @@ def select_angles(
             promo_task=promo_task,
             profiles_block=profiles_block,
             shift_block=shift_block,
-            excluded_block=excluded_block,
+            excluded_block=excluded_block + recent_block,
             cast_hints=cast_hints,
             transcript=transcript_text,
+            line_block=line_block,
+            candidates_block=candidates_block,
         )
 
     user_prompt = build_prompt(transcript)
@@ -937,6 +1210,7 @@ def select_angles(
         cast_hints=tuple(cast_hints),
         build_prompt=build_prompt,
         policy=policy,
+        episode_transcripts=episode_transcripts,
     )
     stamp = time.strftime("%m%d_%H%M%S")
     dump_trace(

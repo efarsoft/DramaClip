@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+from dataclasses import dataclass
 from typing import Any
 
 from dramaclip.context import AppContext, llm_trace_dir
@@ -51,9 +52,11 @@ from dramaclip.flows.narration import (
     _slot_label,
     _Variant,
     _worst_overlap,
+    line_signature,
 )
 from dramaclip.flows.narration_inputs import speaker_mapping_of as _speaker_mapping_of
 from dramaclip.infra import config
+from dramaclip.infra.storage.repos import exports as exports_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 
@@ -195,6 +198,91 @@ def _settle_plan_batch(
             )
 
 
+#: 跨批故事线软避重回看的批次数：最近 N 批生成过的线，新批次尽量换一条。
+_STORY_HISTORY_BATCHES = 5
+
+
+@dataclass(frozen=True)
+class _LineHistory:
+    """跨批故事线去重账（2026-12-23）：已导出=硬避（不得再出），最近 N 批=软避（尽量换）。"""
+
+    hard_names: frozenset[str] = frozenset()
+    hard_sigs: frozenset[str] = frozenset()
+    soft_names: tuple[str, ...] = ()
+    soft_sigs: frozenset[str] = frozenset()
+
+    def is_hard(self, variant: _Variant) -> bool:
+        sig = line_signature(variant.storyline)
+        return variant.name in self.hard_names or (bool(sig) and sig in self.hard_sigs)
+
+    def is_soft(self, variant: _Variant) -> bool:
+        sig = line_signature(variant.storyline)
+        return variant.name in self.soft_names or (bool(sig) and sig in self.soft_sigs)
+
+
+def _line_history(context: AppContext, project_id: str) -> _LineHistory:
+    """汇总项目既往纯原片方案的故事线账。
+
+    - 硬避：已导出成片（export_jobs 里有 completed 行引用该方案）的角度名与线签名；
+    - 软避：最近 `_STORY_HISTORY_BATCHES` 批生成过（未导出）的角度名与线签名。
+    签名来自 plan_data.storyline（拍点/爆点/结尾引文归一哈希）；旧库行没有 story
+    line 时退化为只按角度名比对。读库失败由调用方兜住（不挡规划）。
+    """
+    rows = [
+        row
+        for row in plans_repo.list_by_project(context.conn, project_id)
+        if row.get("narration_mode") == "raw_clip"
+    ]
+    if not rows:
+        return _LineHistory()
+    exported: set[str] = set()
+    with contextlib.suppress(Exception):
+        for job in exports_repo.list_by_project(context.conn, project_id):
+            if str(job.get("status") or "") == "completed" and job.get("narration_plan_id"):
+                exported.add(str(job["narration_plan_id"]))
+    ordered = sorted(rows, key=lambda row: int(row.get("created_at") or 0), reverse=True)
+    recent_batches: list[str] = []
+    for row in ordered:
+        key = str(row.get("batch_id") or row.get("id") or "")
+        if key and key not in recent_batches:
+            recent_batches.append(key)
+        if len(recent_batches) >= _STORY_HISTORY_BATCHES:
+            break
+    recent = set(recent_batches)
+    hard_names: set[str] = set()
+    hard_sigs: set[str] = set()
+    soft_names: list[str] = []
+    soft_sigs: set[str] = set()
+    for row in ordered:
+        name = str(row.get("angle") or "").strip()
+        sig = ""
+        data = row.get("plan_data")
+        if isinstance(data, dict):
+            try:
+                parsed = PlanData.model_validate(data)
+                sig = line_signature(parsed.storyline)
+            except Exception:  # noqa: BLE001 - 单条坏行不影响历史账
+                sig = ""
+        if str(row.get("id") or "") in exported:
+            if name:
+                hard_names.add(name)
+            if sig:
+                hard_sigs.add(sig)
+            continue
+        batch_key = str(row.get("batch_id") or row.get("id") or "")
+        if batch_key in recent:
+            if name and name not in soft_names:
+                soft_names.append(name)
+            if sig:
+                soft_sigs.add(sig)
+    return _LineHistory(
+        hard_names=frozenset(hard_names),
+        hard_sigs=frozenset(hard_sigs),
+        soft_names=tuple(soft_names),
+        soft_sigs=frozenset(soft_sigs),
+    )
+
+
 def _task_axis_for(mode: str, tasks: list[str]) -> list[str]:
     """该模式要吃哪些叙事目标：纯剪辑没有旁白，一个目标就够（不重复出片）。
 
@@ -217,6 +305,8 @@ def _traced_angle_variants(
     job_id: str,
     project_id: str,
     promo_task: str = "",
+    recent_angles: list[str] | None = None,
+    candidate_storylines: list[dict[str, Any]] | None = None,
 ) -> list[_Variant]:
     """一次选题往返包进 plan 业务头：角度 token 归到本批 job/卡片，不留无主账。
 
@@ -234,11 +324,12 @@ def _traced_angle_variants(
             try:
                 return _angle_variants(
                     context, mode, label, episode_inputs, settings, k, excluded_angles,
-                    zero_copy=True, promo_task=promo_task,
+                    zero_copy=True, promo_task=promo_task, recent_angles=recent_angles,
+                    candidate_storylines=candidate_storylines,
                 )
-            except Exception as exc:  # noqa: BLE001 - 选线失败回落单集锚定
+            except Exception as exc:  # noqa: BLE001 - 选线失败回落确定性故事线
                 context.notifier.log(
-                    "warning", f"{label} 跨集选线失败，回落单集锚定：{str(exc)[:80]}"
+                    "warning", f"{label} 跨集选线失败，回落确定性故事线：{str(exc)[:80]}"
                 )
                 return _deterministic_variants(
                     context, mode, label, episode_inputs, k, excluded_angles
@@ -246,6 +337,7 @@ def _traced_angle_variants(
         return _angle_variants(
             context, mode, label, episode_inputs, settings, k, excluded_angles,
             promo_task=promo_task,
+            recent_angles=recent_angles if mode in _ZERO_COPY_MODES else None,
         )
 
 
@@ -293,6 +385,29 @@ def _run_plan_variants(
             context.notifier.log("error", f"任务上下文装配失败: {exc}")
             return
 
+        # 跨批故事线去重（2026-12-23）：已导出的线硬避（并进 excluded），最近几批生成过
+        # 的线软避（写进选题提示词 + 结果排序把没撞的排在前面）。
+        try:
+            history = _line_history(context, project_id)
+        except Exception as exc:  # noqa: BLE001 - 历史账读不了只退化为不去重
+            context.notifier.log("warning", f"故事线历史读取失败，本次不做跨批去重: {exc}")
+            history = _LineHistory()
+        effective_excluded = list(excluded_angles)
+        for name in history.hard_names:
+            if name not in effective_excluded:
+                effective_excluded.append(name)
+        recent_angles = list(history.soft_names)
+        # 项目故事线候选（分析批次收尾沉淀）：纯原片规划优先从候选池选线，
+        # 候选被历史硬避排除或不够用时提示词允许新开线；读不到只当没有。
+        candidate_storylines: list[dict[str, Any]] = []
+        if "raw_clip" in bases:
+            try:
+                from dramaclip.flows import storyline_flow
+
+                candidate_storylines = storyline_flow.ready_candidates(context, project_id)
+            except Exception as exc:  # noqa: BLE001 - 候选读不了不挡规划
+                context.notifier.log("warning", f"故事线候选读取失败，本次按现选线生成: {exc}")
+
         raw_generation = RawClipOptions.model_validate(raw_options or {})
         history_spans = None
         if "raw_clip" in bases and raw_generation.avoid_history:
@@ -318,6 +433,10 @@ def _run_plan_variants(
             for mode in modes
             for task_pos, task in enumerate(axes[mode])
         ]
+        # 跨形态共享的已接受池（2026-12-23）：同一模式的投流切片/结尾钩子片/二创回顾
+        # 共用一份 accepted——重叠率跨形态比，卡面标注（overlap_max）与兄弟重叠
+        # 闸门都按「同一部剧出的所有片」口径，不再形态之间互相撞车。
+        accepted_by_mode: dict[str, list[tuple[_Variant, PlanData]]] = {}
         for pos, (mode, task, index_base) in enumerate(units):
             if cancel_event.is_set():
                 break
@@ -337,9 +456,13 @@ def _run_plan_variants(
                 past_copies.extend(_collect_prior_texts(context, project_id))
             try:
                 variants = _traced_angle_variants(
-                    context, engine[mode], label, episode_inputs, settings, k, excluded_angles,
-                    job_id, project_id, promo_task=task,
+                    context, engine[mode], label, episode_inputs, settings, k,
+                    effective_excluded, job_id, project_id, promo_task=task,
+                    recent_angles=recent_angles, candidate_storylines=candidate_storylines,
                 )
+                if mode in _ZERO_COPY_MODES and (history.soft_names or history.soft_sigs):
+                    # 软避：撞了最近批次的线不判死，只把没撞的排到前面（st 稳定排序）。
+                    variants = sorted(variants, key=lambda item: 1 if history.is_soft(item) else 0)
             except Exception as exc:  # noqa: BLE001 - 取意图失败 = 这个模式的 K 条全没了
                 # 按 K 条记账：界面才不会把「这个模式一条都没出」显示成「这个模式本来就没有方案」
                 for i in range(index_base + 1, index_base + k + 1):
@@ -353,7 +476,13 @@ def _run_plan_variants(
                 )
                 continue
 
-            accepted: list[tuple[_Variant, PlanData]] = []
+            # 纯原片剪辑的多个交付形态共用一份已接受池（2026-12-23）：同一模式的投流
+            # 切片/结尾钩子片/二创回顾都是「同一条线的不同剪法」，跨形态比重叠率
+            # （卡面 overlap_max 标注 + 几乎同片的重叠闸门；同形态内仍按 60% 闸门）。
+            # 含文案的解说模式仍按 (模式, 形态) 各自计池：它们的形态差在文案与结构。
+            accepted: list[tuple[_Variant, PlanData]] = (
+                accepted_by_mode.setdefault(mode, []) if mode in _ZERO_COPY_MODES else []
+            )
             for index, variant in enumerate(variants, start=index_base + 1):
                 if cancel_event.is_set():
                     break
@@ -366,6 +495,11 @@ def _run_plan_variants(
                         f"{tag} 证据待核：{'；'.join(variant.evidence_warnings)[:200]}",
                     )
                 try:
+                    if mode in _ZERO_COPY_MODES and history.is_hard(variant):
+                        raise ValueError(
+                            f"故事线「{variant.name}」与已导出成片重复——跨批硬避，"
+                            "这条角度不出；重新规划换一条线"
+                        )
                     _reject_same_episode_sibling(engine[mode].base, variant, accepted)
                     # auto+母题配方：清任务级 _style_directives（题材静态映射的
                     # 节拍指令），让母题情绪配方独占文风——两套节拍永不同场；
@@ -474,13 +608,35 @@ def _defects_json(plan: PlanData) -> str | None:
     return json.dumps(plan.defects, ensure_ascii=False) if plan.defects else None
 
 
+#: 跨形态「几乎同一部片」闸门（纯原片共享池）。同形态兄弟仍按 overlap.OVERLAP_LIMIT
+#: (60%) 拦；不同交付形态本就取材同一条线，只有剪出来几乎逐秒相同时才判重。
+_CROSS_FORM_OVERLAP_LIMIT = 0.95
+
+
+def _timeline_seq(plan: PlanData) -> list[tuple[str, float, float]]:
+    return [(seg.episode_id, round(seg.start, 1), round(seg.end, 1)) for seg in plan.timeline]
+
+
 def _reject_overlap(plan: PlanData, accepted: list[tuple[_Variant, PlanData]]) -> None:
-    """取材重叠在填词前判掉：时间轴已定型，但文案/复述/配音的钱还没花。"""
-    worst = _worst_overlap(plan, accepted)
-    if worst is not None and worst.ratio > overlap.OVERLAP_LIMIT:
+    """取材重叠在填词前判掉：时间轴已定型，但文案/复述/配音的钱还没花。
+
+    纯原片共享池下，跨交付形态是「同一条线的不同剪法」，共用素材是预期之内
+    （卡面 overlap_max 照实标注）；只有**同一批窗、同一顺序**——逐秒都是同一部
+    片——才判重。同形态兄弟仍按 60% 闸门（规格 §4.3）。
+    """
+    for index, (variant, other) in enumerate(accepted, start=1):
+        ratio = overlap.overlap(plan, other)
+        same_form = (plan.promo_task or "") == (other.promo_task or "")
+        limit = overlap.OVERLAP_LIMIT if same_form else _CROSS_FORM_OVERLAP_LIMIT
+        if ratio <= limit:
+            continue
+        if not same_form and _timeline_seq(plan) != _timeline_seq(other):
+            # 跨形态换排/换窗：同一批素材剪出了不同的片，不拦，留给 overlap_max 标注。
+            continue
+        note = "" if same_form else "（同一模式的另一交付形态剪出了逐秒相同的片）"
         raise ValueError(
-            f"取材与「{worst.name}」重叠 {worst.ratio:.0%}，"
-            f"超过 {overlap.OVERLAP_LIMIT:.0%}——这条角度不出（规格 §4.3）"
+            f"取材与「{_slot_label(variant, index)}」重叠 {ratio:.0%}，"
+            f"超过 {limit:.0%}{note}——这条角度不出（规格 §4.3）"
         )
 
 
@@ -579,6 +735,8 @@ def _plan_one(
         spine=variant.spine,
         raw_options=raw_options,
         history_spans=history_spans,
+        storyline=variant.storyline,
+        promo_task=promo_task,
     )
     if not plan.timeline:
         # 空时间轴的方案渲染出来是一部 0 秒的片；规划期就该说清楚，不留到导出
@@ -586,6 +744,10 @@ def _plan_one(
             f"取材集 {sorted(set(variant.episode_numbers))} 没有可用素材，这条角度出不了片"
         )
     plan = plan.model_copy(update={"promo_task": promo_task})
+    if mode == "raw_clip" and variant.storyline is not None and plan.storyline is None:
+        # 故事线拍点在素材里定位不到（引文对不上台词）时编排器退回老路径；
+        # 选题期接地的故事线仍随方案落库，卡片能看出这条线为什么没按线剪。
+        plan = plan.model_copy(update={"storyline": variant.storyline})
     _reject_overlap(plan, accepted_plans or [])
     if plan.narration_texts:
         # 规则类两个模式走不到这里（它们的编排器不产槽位），故 angle_block 恒为空串

@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 
 from dramaclip.engines import llm_prompts
+from dramaclip.engines.narration import angle_evidence, feasibility
 from dramaclip.engines.narration import overlap as source_overlap
 from dramaclip.engines.narration.casting import (
     EpisodeScene,
@@ -20,6 +22,8 @@ from dramaclip.engines.narration.models import (
     NarrationText,
     PlanData,
     RawSourceMode,
+    StoryWindow,
+    Storyline,
     StrategySpec,
     TimelineSegment,
 )
@@ -108,20 +112,374 @@ def _window_visual_bonus(
     return (scene_visual_score(material, scene) - 5.0) * _RAW_CLIP_VISUAL_W
 
 
+def _scene_key(scene: EpisodeScene) -> tuple[str, float, float]:
+    return (scene.episode_id, round(float(scene.start), 3), round(float(scene.end), 3))
+
+
+# 故事线引文 → 该集台词段的时间窗：整句包含优先，其次模糊相似；低于此值视为没对上。
+_LINE_QUOTE_MIN_SIM = 0.55
+# 投流切片保底时长：锚点拍点合起来太短（< 8s）时从线内补一段最高分背景窗。
+_LINE_PULL_MIN_S = 8.0
+# 线内背景窗补窗上限：只补线内高分窗，不把整集撒网收回来。
+_LINE_CONTEXT_LIMIT = 2
+
+
+def _anchor_time_window(material: MaterialByEpisode, episode_id: str, quote: str) -> tuple[float, float] | None:
+    """在 material 的台词表里找引文所在句的时间窗；找不到返回 None。"""
+    entry = material.get(episode_id)
+    if entry is None:
+        return None
+    target = angle_evidence.normalize(quote)
+    if not target:
+        return None
+    best: tuple[float, float, object] | None = None
+    for seg in entry.asr:
+        text = str(seg.text or "").strip()
+        norm = angle_evidence.normalize(text)
+        if not norm:
+            continue
+        if target in norm or norm in target:
+            score = 1.0
+        else:
+            score = difflib.SequenceMatcher(None, target, norm).ratio()
+        key = (score, -abs(len(norm) - len(target)))
+        if best is None or key > (best[0], best[1]):
+            best = (key[0], key[1], seg)
+    if best is None or best[0] < _LINE_QUOTE_MIN_SIM:
+        return None
+    seg = best[2]
+    return float(getattr(seg, "start", 0.0)), float(getattr(seg, "end", 0.0))
+
+
+def _resolve_line_anchors(
+    storyline: Storyline,
+    scenes: list[EpisodeScene],
+    material: MaterialByEpisode | None,
+) -> list[tuple[str, int, str, float, float]]:
+    """故事线拍点 → (role, 集号, 接地引文, 起点, 止点)；material 缺/对不上原句返回空表。"""
+    if material is None:
+        return []
+    number_to_id: dict[int, str] = {}
+    for episode_id, entry in material.items():
+        number_to_id[int(entry.number)] = episode_id
+    for scene in scenes:
+        number_to_id.setdefault(int(scene.number), scene.episode_id)
+    items: list[tuple[str, object]] = [("beat", beat) for beat in storyline.beats]
+    if storyline.climax is not None:
+        items.append(("climax", storyline.climax))
+    if storyline.ending is not None:
+        items.append(("ending", storyline.ending))
+    anchors: list[tuple[str, int, str, float, float]] = []
+    for role, beat in items:
+        number = int(getattr(beat, "episode"))
+        quote = str(getattr(beat, "quote", "") or "").strip()
+        episode_id = number_to_id.get(number)
+        if episode_id is None or not quote:
+            continue
+        span = _anchor_time_window(material, episode_id, quote)
+        if span is None:
+            continue
+        anchors.append((role, number, quote, span[0], span[1]))
+    return anchors
+
+
+def _scene_for_anchor(
+    anchor: tuple[str, int, str, float, float],
+    pool: list[EpisodeScene],
+    number_to_id: dict[int, str],
+) -> EpisodeScene | None:
+    """给拍点在候选池里找承接窗：时间相交优先（重叠最长→分高），否则最近的窗。"""
+    _role, number, _quote, start, end = anchor
+    episode_id = number_to_id.get(number)
+    if episode_id is None:
+        return None
+    in_episode = [scene for scene in pool if scene.episode_id == episode_id]
+    if not in_episode:
+        return None
+
+    def _overlap(scene: EpisodeScene) -> float:
+        return max(0.0, min(float(scene.end), end) - max(float(scene.start), start))
+
+    best = max(in_episode, key=lambda s: (_overlap(s), s.score, -abs(float(s.start) - start)))
+    if _overlap(best) > 0:
+        return best
+    return min(
+        in_episode,
+        key=lambda s: (
+            min(abs(float(s.start) - end), abs(start - float(s.end))),
+            -s.score,
+        ),
+    )
+
+
+def _apply_history_filter(
+    pool: list[EpisodeScene],
+    anchors_keys: set[tuple[str, float, float]],
+    history_spans: source_overlap.Spans | None,
+    avoid_history: bool,
+) -> list[EpisodeScene]:
+    """历史避重：锚点拍点永不剔（线本身），其余窗重叠超阈才避。"""
+    if not history_spans or not avoid_history:
+        return pool
+    fresh = [
+        scene
+        for scene in pool
+        if _scene_key(scene) in anchors_keys
+        or source_overlap.window_overlap_ratio(
+            history_spans, scene.episode_id, scene.start, scene.end
+        )
+        < _RAW_HISTORY_LIMIT
+    ]
+    return fresh if len(fresh) >= min(3, len(pool)) else pool
+
+
+def _build_line_raw_clip(
+    scenes: list[EpisodeScene],
+    candidates: list[EpisodeScene],
+    strategy: StrategySpec,
+    material: MaterialByEpisode,
+    history_spans: source_overlap.Spans | None,
+    storyline: Storyline,
+    promo_task: str,
+) -> PlanData | None:
+    """按故事线选窗（2026-12-23）：同一条线三种交付形态剪出不同的片。
+
+    - 投流切片 pull_new：只打这一条最强冲突链——climax 前置开场（hook-first），
+      其余拍点时间序，结尾停在 ending；拍点合计太短时线内补最多 2 段高分窗。
+    - 结尾钩子片 follow_next：时间序，在线内从埋线铺到 ending，最后一段卡在
+      ending（悬念未决窗）；ending 之后的线内窗不收。
+    - 二创回顾 retain：线内跨集名场面按冲突分降序、跳时间序（高光混剪形态）。
+    - 未指定形态 / 兜底线：等价于结尾钩子片的时间序线内选场。
+
+    返回 None 表示故事线拍点在素材里定位不到（引文对不上台词）——调用方退回老路径，
+    不让一条对不上的线把整条方案判空。
+    """
+    number_to_id: dict[int, str] = {
+        int(entry.number): episode_id for episode_id, entry in material.items()
+    }
+    for scene in scenes:
+        number_to_id.setdefault(int(scene.number), scene.episode_id)
+    anchors = _resolve_line_anchors(storyline, scenes, material)
+    if not anchors:
+        return None
+    # 拍点 → 承接窗（优先候选池，候选池没有就看全部场景）。
+    resolved: list[tuple[str, int, str, EpisodeScene]] = []
+    for anchor in anchors:
+        scene = _scene_for_anchor(anchor, candidates, number_to_id) or _scene_for_anchor(
+            anchor, scenes, number_to_id
+        )
+        if scene is None:
+            continue
+        role, number, quote, _start, _end = anchor
+        resolved.append((role, number, quote, scene))
+    if not resolved:
+        return None
+    anchor_scene_list: list[EpisodeScene] = []
+    seen_keys: set[tuple[str, float, float]] = set()
+    anchor_keys: set[tuple[str, float, float]] = set()
+    for _role, _number, _quote, scene in resolved:
+        key = _scene_key(scene)
+        anchor_keys.add(key)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            anchor_scene_list.append(scene)
+    anchor_episode_ids = {scene.episode_id for scene in anchor_scene_list}
+    climax_scene = next((scene for role, _n, _q, scene in resolved if role == "climax"), None)
+    ending_scene = next((scene for role, _n, _q, scene in resolved if role == "ending"), None)
+    form = promo_task if promo_task in ("pull_new", "follow_next", "retain") else "follow_next"
+    raw_options = getattr(strategy, "raw", None)
+    avoid_history = bool(getattr(raw_options, "avoid_history", True))
+    target_duration = getattr(raw_options, "target_duration_s", None)
+    source_mode: RawSourceMode = getattr(raw_options, "source_mode", "auto")
+
+    if form == "retain":
+        # 二创回顾：线内各集名场面（候选池全量），按冲突分降序取——不挑「线」的顺序。
+        pool = list(candidates)
+        if len([scene for scene in pool if scene.episode_id in anchor_episode_ids]) >= 3:
+            pool = [scene for scene in pool if scene.episode_id in anchor_episode_ids]
+    else:
+        # 时间序形态：以最早拍点为起点、ending 为终点，只收线上这段窗口。
+        stop = ending_scene or max(anchor_scene_list, key=episode_order)
+        stop_key = episode_order(stop)
+        start = min(anchor_scene_list, key=episode_order)
+        start_key = episode_order(start)
+        context: list[EpisodeScene] = []
+        for scene in candidates:
+            key = _scene_key(scene)
+            if key in anchor_keys:
+                continue
+            if scene.episode_id not in anchor_episode_ids:
+                continue
+            if not (start_key <= episode_order(scene) <= stop_key):
+                continue
+            context.append(scene)
+        context.sort(key=lambda scene: (-scene.score, episode_order(scene)))
+        if form == "pull_new":
+            # 投流切片只打一条最强链：拍点为主；拍点太短才线内补最多 2 段高分窗。
+            anchor_duration = sum(scene.end - scene.start for scene in anchor_scene_list)
+            budget_context = (
+                context[:_LINE_CONTEXT_LIMIT] if anchor_duration < _LINE_PULL_MIN_S else []
+            )
+            pool = [*anchor_scene_list, *budget_context]
+        else:
+            # 结尾钩子片 / 兜底：线内上下文按时间序收进来，至少 3 段；不足才放宽到线内其余高分窗。
+            pool = [*anchor_scene_list, *context]
+            if len(pool) < 3:
+                extras = [
+                    scene
+                    for scene in candidates
+                    if _scene_key(scene) not in {_scene_key(item) for item in pool}
+                ]
+                extras.sort(key=lambda scene: (-scene.score, episode_order(scene)))
+                pool = [*pool, *extras[: 3 - len(pool)]]
+
+    # 去重 + 历史避重（锚点永不剔）
+    deduped: dict[tuple[str, float, float], EpisodeScene] = {}
+    for scene in pool:
+        deduped.setdefault(_scene_key(scene), scene)
+    pool = _apply_history_filter(list(deduped.values()), anchor_keys, history_spans, avoid_history)
+
+    if form != "retain":
+        # single 偏好：只留最高分集（拍点不在那集就保拍点所在集），与老路径同语义。
+        if source_mode == "single":
+            scores_by_ep: dict[str, float] = {}
+            for scene in pool:
+                scores_by_ep[scene.episode_id] = max(
+                    scores_by_ep.get(scene.episode_id, 0.0), scene.score
+                )
+            if scores_by_ep:
+                best_ep = max(scores_by_ep, key=lambda key: scores_by_ep[key])
+                scoped = [scene for scene in pool if scene.episode_id == best_ep]
+                if len(scoped) >= 3:
+                    pool = scoped
+        stop_scene = ending_scene
+        if stop_scene is not None:
+            stop_key = episode_order(stop_scene)
+            kept = [
+                scene
+                for scene in pool
+                if _scene_key(scene) in anchor_keys or episode_order(scene) <= stop_key
+            ]
+            pool = kept or pool
+        pool.sort(key=episode_order)
+
+    # 软时长预算：锚点拍点带加分（+1000），保证预算筛选先保线、再保高光。
+    selected_scores = {_scene_key(scene): scene.score for scene in pool}
+    if form == "retain":
+        ordered = sorted(pool, key=score_order)
+    else:
+        ordered = sorted(pool, key=episode_order)
+    if target_duration:
+        boosted = [
+            scene.model_copy(
+                update={"score": scene.score + (1000 if _scene_key(scene) in anchor_keys else 0)}
+            )
+            for scene in ordered
+        ]
+        budgeted = _select_duration_budget(boosted, target_duration, source_mode)
+        # _select_duration_budget 返回时间序：retain 需要还原冲突分序
+        if form == "retain":
+            budgeted.sort(key=lambda scene: (-selected_scores.get(_scene_key(scene), scene.score), episode_order(scene)))
+        ordered = budgeted
+
+    timeline = _fit_duration(ordered, strategy)
+    timeline = _snap_windows_to_dialogue(timeline, material)
+    timeline = extend_openings_over_connectives(timeline, material)
+    timeline = extend_endings_over_dialogue_chains(timeline, material)
+    timeline = _retract_unanswered_questions(timeline, material)
+
+    # 形态重排（句界吸附/扩窗都按时间序做完，再换播放顺序）。
+    keys_in_order = [_scene_key(scene) for scene in ordered]
+    if len(timeline) == len(keys_in_order) and timeline:
+        indices = list(range(len(timeline)))
+        climax_idx = next(
+            (i for i, key in enumerate(keys_in_order) if climax_scene is not None and key == _scene_key(climax_scene)),
+            None,
+        )
+        ending_idx = next(
+            (i for i, key in enumerate(keys_in_order) if ending_scene is not None and key == _scene_key(ending_scene)),
+            None,
+        )
+        if form == "pull_new" and climax_idx is not None:
+            rest = [i for i in indices if i != climax_idx and i != ending_idx]
+            new_indices = [climax_idx, *rest]
+            if ending_idx is not None and ending_idx != climax_idx:
+                new_indices.append(ending_idx)
+            indices = new_indices
+        elif form == "retain":
+            indices.sort(
+                key=lambda i: (
+                    -selected_scores.get(keys_in_order[i], 0),
+                    i,
+                )
+            )
+        elif ending_idx is not None and indices:
+            # 时间序形态：结尾必须停在 ending 窗（后面若有线内窗挪到 ending 前）。
+            rest = [i for i in indices if i != ending_idx]
+            indices = [*rest, ending_idx]
+        timeline = [timeline[i] for i in indices]
+        # 记录拍点 → 最终窗口（方案卡「线内取场」摘要用）：按重排前的对齐下标取段。
+        segment_by_chrono = {orig: timeline[pos] for pos, orig in enumerate(indices)}
+        window_by_key: dict[tuple[str, float, float], StoryWindow] = {}
+        for i, key in enumerate(keys_in_order):
+            seg = segment_by_chrono.get(i)
+            if seg is not None:
+                window_by_key[key] = StoryWindow(episode=0, quote="", start=seg.start, end=seg.end)
+        windows: list[StoryWindow] = []
+        seen_windows: set[tuple[str, int, float]] = set()
+        for role, number, quote, scene in resolved:
+            base = window_by_key.get(_scene_key(scene))
+            if base is None:
+                continue
+            dedupe_key = (role, number, round(base.start, 1))
+            if dedupe_key in seen_windows:
+                continue
+            seen_windows.add(dedupe_key)
+            windows.append(
+                StoryWindow(
+                    episode=number,
+                    quote=quote,
+                    start=round(base.start, 3),
+                    end=round(base.end, 3),
+                    role=role,
+                )
+            )
+        return PlanData(
+            mode="raw_clip",
+            timeline=timeline,
+            strategy=strategy,
+            storyline=Storyline(
+                beats=list(storyline.beats),
+                climax=storyline.climax,
+                ending=storyline.ending,
+                windows=windows,
+            ),
+        )
+    return PlanData(mode="raw_clip", timeline=timeline, strategy=strategy, storyline=storyline)
+
+
 def build_raw_clip(
     scenes: list[EpisodeScene],
     highlights: list[HighlightSegment],
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
     history_spans: source_overlap.Spans | None = None,
+    *,
+    storyline: Storyline | None = None,
+    promo_task: str = "",
 ) -> PlanData:
-    """纯原片剪辑编排：有台词在场的高冲突场景，纯时间序连播。零加工（不遮罩）。
+    """纯原片剪辑编排：有台词在场的高冲突场景。零加工（不遮罩）。
 
     预告式开场（最高冲突前置）曾是设计，真机 2026-10-20 被业主否掉：无解说模式
     里一段 3.6 秒的异集无台词动作孤插当开场，观众只会莫名其妙——预告式开场
     需要旁白兜底（片头解说有），本模式的卖点是「原声台词高光合集」，要的是连贯。
     因此：①不前置；②候选必须有台词在场（material 可注入时过滤哑段，过滤后
     不足三条或缺该集原料时回退，可用性优先）。
+
+    2026-12-23 故事线选窗：带 storyline（拍点/爆点/结尾，均已逐句接地）时改走
+    `_build_line_raw_clip`——按线选场、按交付形态（promo_task）重排：投流切片
+    只打一条最强链且 climax 前置、结尾钩子片时间序收在 ending、二创回顾按冲突
+    分降序跳时间序。没有 storyline（旧角度/对不上原句）时保持原时间序高光合集。
 
     门槛判定吃**窗级综合分**（v0.2.5 3.2）：冲突分 + 画面加成（见
     `_window_visual_bonus`）——视觉炸裂的台词窗不再被冲突线一刀切掉；排序仍是
@@ -147,6 +505,13 @@ def build_raw_clip(
         if material is not None:
             ranked = [scene for scene in ranked if has_dialogue(material, scene)]
         candidates = ranked[:_RAW_CLIP_FALLBACK_COUNT] or ranked
+
+    if storyline is not None and material is not None:
+        lined = _build_line_raw_clip(
+            scenes, candidates, strategy, material, history_spans, storyline, promo_task
+        )
+        if lined is not None:
+            return lined
 
     raw_options = getattr(strategy, "raw", None)
     avoid_history = bool(getattr(raw_options, "avoid_history", True))
@@ -299,6 +664,7 @@ def build_intro(
     strategy: StrategySpec,
     material: MaterialByEpisode | None = None,
     settings: dict[str, str] | None = None,
+    source_durations: dict[str, float] | None = None,
 ) -> PlanData:
     """片头解说编排（原案 6.4）：引子旁白段（画面为**最高冲突镜**）+ 正片高光（原声）。
 
@@ -350,6 +716,11 @@ def build_intro(
             narration_id=_CTA_SLOT_ID,
         )
     )
+    # 时长左移（2026-12-23 体检 P1）：片头引子/CTA 与超短同属强结构槽位，写稿前给
+    # 「可用画面最多约 X 秒（约 Y 字）」的软参考；拿不到源时长时不注入（旧行为）。
+    intro_room = max(timeline[0].end - timeline[0].start, 0.0)
+    limit = (source_durations or {}).get(last.episode_id, 0.0)
+    cta_room = max(limit - last.end, 0.0) if limit > 0 else 0.0
     return PlanData(
         mode="intro_narration",
         timeline=timeline,
@@ -360,6 +731,7 @@ def build_intro(
                 # 但只能放第二句起（v0.2.5 7.3 实锤：氛围指令占黄金首句位，
                 # 钩子前置不足，rhythm 全线被压）。
                 brief=llm_prompts.current_text(settings or {}, "brief.intro_hook"),
+                pace_note=feasibility.budget_note(intro_room),
             ),
             NarrationText(
                 id=_CTA_SLOT_ID,
@@ -367,6 +739,7 @@ def build_intro(
                 # 原来写「一句留缺口并指向看全集，不超过 15 字」——缺口和导看挤进
                 # 15 字，模型只能压成半句（抽检包 CTA 不成句 44/50）。
                 brief=llm_prompts.current_text(settings or {}, "brief.cta_intro"),
+                pace_note=feasibility.budget_note(cta_room),
             ),
         ],
         strategy=strategy,

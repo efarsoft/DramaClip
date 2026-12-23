@@ -61,7 +61,8 @@ def test_default_labels_match_pipeline_and_vocab_derivation(memory_db) -> None:
         assert card["needs"] == (["copy", "voice"] if spec.tts else [])
         assert card["task_scoped"] == mode_vocab.task_scoped(card["mode"])
     raw_clip = harness.card("raw_clip")
-    assert raw_clip["needs"] == [] and raw_clip["task_scoped"] is False
+    # 2026-12-23：纯原片剪辑接回形态轴（三形态对同一条故事线是三种不同剪法）。
+    assert raw_clip["needs"] == [] and raw_clip["task_scoped"] is True
     long_story = harness.card("long_story")
     assert long_story["task_scoped"] is False and long_story["needs"] == ["copy", "voice"]
 

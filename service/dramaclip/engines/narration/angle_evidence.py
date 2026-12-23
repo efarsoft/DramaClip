@@ -25,6 +25,11 @@ def _similarity(query: str, candidate: str) -> float:
     return best
 
 
+def normalize(text: str) -> str:
+    """去标点/空白后的纯文本：故事线引文与台词段对拍点定位用。"""
+    return _norm(text)
+
+
 def ground_evidence(quote: str, transcript: str, threshold: float = 0.88) -> str | None:
     """返回转写出处；找不到足够接近的句子时返回 None。
 
