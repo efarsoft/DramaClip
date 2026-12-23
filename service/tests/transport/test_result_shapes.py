@@ -153,6 +153,13 @@ _REF_RESULT_FROZEN: frozenset[str] = frozenset({
 #: 入参带对象结构、但没有请求模型的 RPC 方法（只许减不许增）。
 _INPUT_OBJECT_FROZEN: frozenset[str] = frozenset({
     "analysis.cancel",
+    # 跨集角色命名五法：入参在 api/analysis_characters.py 手写校验（必填键/枚举/
+    # keys 形状），与同域 speaker_rename_* 一致暂不建 pydantic 请求模型。
+    "analysis.character_adopt",
+    "analysis.character_dismiss",
+    "analysis.character_resolve",
+    "analysis.character_resolve_ai",
+    "analysis.character_suggestions",
     "analysis.episode_detail",
     "analysis.episodes",
     "analysis.export_transcripts",
