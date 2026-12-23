@@ -23,6 +23,15 @@ export const RAW_DURATION_PRESETS: readonly { value: number; label: string }[] =
   { value: 180, label: '约 3 分钟' },
 ];
 
+/**
+ * 首次进入「自定义」时的草稿秒数。
+ *
+ * 下拉选中项由「当前数值是否命中 RAW_DURATION_PRESETS」反推，因此这里必须取
+ * 预设之外的值：若初始值等于某档预设（例如 60=约 1 分钟），选中「自定义」后
+ * 会立刻被反推回该预设档，自定义秒数输入框也因仅在 custom 态渲染而永不出现。
+ */
+export const CUSTOM_DURATION_DEFAULT_S = 45;
+
 export function normalizeRawClipOptions(stored: unknown): RawClipGeneration {
   if (!stored || typeof stored !== 'object') return { ...DEFAULT_RAW_CLIP_OPTIONS };
   const record = stored as Record<string, unknown>;

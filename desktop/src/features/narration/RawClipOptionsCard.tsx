@@ -3,6 +3,7 @@ import { Card, Checkbox, InputNumber, Select } from 'antd';
 import type { ReactElement } from 'react';
 import { layout, tokens } from '../../styles/theme';
 import {
+  CUSTOM_DURATION_DEFAULT_S,
   RAW_DURATION_PRESETS,
   type RawClipGeneration,
   type RawSourceMode,
@@ -60,8 +61,9 @@ export function RawClipOptionsCard({
           ]}
           onChange={(next) => {
             if (next === 'auto') onChange({ ...value, targetDurationS: null });
-            else if (next === 'custom') onChange({ ...value, targetDurationS: 60 });
-            else onChange({ ...value, targetDurationS: Number(next) });
+            else if (next === 'custom') {
+              onChange({ ...value, targetDurationS: CUSTOM_DURATION_DEFAULT_S });
+            } else onChange({ ...value, targetDurationS: Number(next) });
           }}
         />
         {durationSelectValue === 'custom' && (
