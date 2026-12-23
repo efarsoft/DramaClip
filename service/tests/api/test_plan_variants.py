@@ -38,6 +38,7 @@ from dramaclip.engines.narration.models import (
 )
 from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
 from dramaclip.flows import narration as flows_narration
+from dramaclip.flows.job_errors import is_fatal_job_error
 from dramaclip.flows import plan_runner
 from dramaclip.infra import jobs
 from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -2244,7 +2245,7 @@ def test_raw_clip_story_lines_soft_and_hard_avoid_across_batches(
     ],
 )
 def test_plan_fatal_error_classification(exc: Exception, fatal: bool) -> None:
-    assert plan_runner._is_fatal_plan_error(exc) is fatal
+    assert is_fatal_job_error(exc) is fatal
 
 
 def _patch_all_variants_fail(

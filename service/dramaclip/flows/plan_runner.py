@@ -35,7 +35,7 @@ from dramaclip.engines.narration import styles as styles_lib
 from dramaclip.engines.narration.conversion import grade
 from dramaclip.engines.narration.mode_vocab import _ZERO_COPY_MODES, task_scoped
 from dramaclip.engines.narration.models import PlanData, RawClipOptions
-from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
+from dramaclip.flows.job_errors import is_fatal_job_error
 from dramaclip.flows.job_runner import launch_threaded_job
 from dramaclip.flows.narration import (
     _angle_variants,
@@ -67,23 +67,6 @@ _VARIANT_GAP_S = 3.0
 
 #: 非致命连续失败达到该条数时警告一次（不中断批处理）；停批只留给致命错误。
 _CONTINUE_WARN_AFTER = 3
-
-
-def _is_fatal_plan_error(exc: BaseException) -> bool:
-    """规划期第一条就该停批的不可恢复错误：额度 / 鉴权 / 磁盘。
-
-    额度有专门异常类；鉴权与磁盘在底层客户端尚未统一异常类型前用消息子串兜底。
-    限流、网络抖动、单条素材不足或候选重叠等都不属于这一类——它们不该让整批中断。
-    """
-    if isinstance(exc, LlmQuotaExceeded):
-        return True
-    message = str(exc)
-    return (
-        "401" in message
-        or "403" in message
-        or "磁盘" in message
-        or "disk" in message.lower()
-    )
 
 
 def _effective_settings(context: AppContext, project_id: str) -> dict[str, str]:
@@ -581,7 +564,7 @@ def _run_plan_variants(
                     failures.append(f"{tag}: {exc}")
                     context.job_store.append_detail(job_id, failures[-1])
                     context.notifier.log("error", f"{tag} 方案失败: {exc}")
-                    if _is_fatal_plan_error(exc):
+                    if is_fatal_job_error(exc):
                         context.notifier.log(
                             "error", "不可恢复错误（鉴权/额度/磁盘），规划停批——修复配置后重新规划"
                         )
