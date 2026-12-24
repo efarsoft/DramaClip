@@ -11,7 +11,6 @@ import { dramaProducePath } from '../../app/routes';
 import { tokens } from '../../styles/theme';
 import { PageHeader, PageSection, PageShell } from '../../components/layout/PageKit';
 import { BatchBar } from './BatchBar';
-import { PreviewModal } from './PreviewModal';
 import { PublishReportDrawer } from './PublishReportDrawer';
 import { WorkCard } from './WorkCard';
 import { DramaTabs } from './DramaTabs';
@@ -44,7 +43,6 @@ export function WorksPage(): React.ReactElement {
   const [sort, setSort] = useState<WorksSortKey>('recent');
   const [view, setView] = useState<WorksViewMode>('list');
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<WorkItem | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
 
   const { works, error, covers, createdAtById, load } = useWorksLoad();
@@ -80,6 +78,8 @@ export function WorksPage(): React.ReactElement {
   const activeDramaName = project === 'all' ? null : tabs.find((t) => t.projectId === project)?.name ?? null;
 
   const openFull = (work: WorkItem): void => { void navigate(`/works/${work.id}`); };
+  // 播放统一进详情页：详情页内嵌竖版播放器，不再另起一个盖住整屏的大弹层。
+  const play = openFull;
   const jumpPlan = (work: WorkItem): void => { void navigate(dramaProducePath(work.project_id)); };
 
   return (
@@ -141,7 +141,7 @@ export function WorksPage(): React.ReactElement {
         onToggle={batch.toggle}
         onOpenDetail={(w) => { setDetailId(w.id); }}
         onOpenFull={openFull}
-        onPreview={setPreview}
+        onPreview={play}
         onJumpPlan={jumpPlan}
         onFolder={onFolder}
       />
@@ -150,13 +150,10 @@ export function WorksPage(): React.ReactElement {
         batch={batch}
         detailWork={detailWork}
         onCloseDetail={() => { setDetailId(null); }}
-        preview={preview}
-        onClosePreview={() => { setPreview(null); }}
         reportOpen={reportOpen}
         onCloseReport={() => { setReportOpen(false); }}
         filledCount={coverage.filled}
         pendingCount={coverage.pending.length}
-        onPreview={setPreview}
         onFolder={onFolder}
         onJumpPlan={jumpPlan}
         onOpenFull={openFull}
@@ -170,13 +167,10 @@ function WorksOverlays({
   batch,
   detailWork,
   onCloseDetail,
-  preview,
-  onClosePreview,
   reportOpen,
   onCloseReport,
   filledCount,
   pendingCount,
-  onPreview,
   onFolder,
   onJumpPlan,
   onOpenFull,
@@ -184,13 +178,10 @@ function WorksOverlays({
   batch: ReturnType<typeof useWorksBatch>;
   detailWork: WorkItem | null;
   onCloseDetail: () => void;
-  preview: WorkItem | null;
-  onClosePreview: () => void;
   reportOpen: boolean;
   onCloseReport: () => void;
   filledCount: number;
   pendingCount: number;
-  onPreview: (work: WorkItem) => void;
   onFolder: (work: WorkItem) => void;
   onJumpPlan: (work: WorkItem) => void;
   onOpenFull: (work: WorkItem) => void;
@@ -209,12 +200,10 @@ function WorksOverlays({
       <WorkDetailDrawer
         work={detailWork}
         onClose={onCloseDetail}
-        onPreview={onPreview}
         onFolder={onFolder}
         onJumpPlan={onJumpPlan}
         onOpenFull={onOpenFull}
       />
-      <PreviewModal work={preview} onClose={onClosePreview} />
       <PublishReportDrawer
         open={reportOpen}
         onClose={onCloseReport}

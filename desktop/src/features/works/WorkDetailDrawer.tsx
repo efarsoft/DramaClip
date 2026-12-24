@@ -24,7 +24,6 @@ import {
 export interface WorkDetailDrawerProps {
   work: WorkItem | null;
   onClose: () => void;
-  onPreview: (work: WorkItem) => void;
   onFolder: (work: WorkItem) => void;
   onJumpPlan: (work: WorkItem) => void;
   onOpenFull: (work: WorkItem) => void;
@@ -163,17 +162,16 @@ function CheckRow({ badge }: { badge: SelfCheckBadge }): React.ReactElement {
 }
 
 function DrawerFooter(props: WorkDetailDrawerProps & { work: WorkItem }): React.ReactElement {
-  const { work, onPreview, onFolder, onJumpPlan, onOpenFull } = props;
+  const { work, onFolder, onJumpPlan, onOpenFull } = props;
   const hasPlan = work.narration_plan_id !== null && work.narration_plan_id !== undefined && work.narration_plan_id !== '';
   return (
     <div style={{ display: 'flex', gap: tokens.spaceSm }}>
-      <Button onClick={() => { onPreview(work); }}>预览</Button>
       <Button onClick={() => { onFolder(work); }}>文件夹</Button>
       <Tooltip title={hasPlan ? '' : '方案已删除，追溯链断'}>
         <Button disabled={!hasPlan} onClick={() => { onJumpPlan(work); }}>方案卡</Button>
       </Tooltip>
       <Button type="primary" style={{ marginLeft: 'auto' }} onClick={() => { onOpenFull(work); }}>
-        完整详情
+        播放与详情
       </Button>
     </div>
   );

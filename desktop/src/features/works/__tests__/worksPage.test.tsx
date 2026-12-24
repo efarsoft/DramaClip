@@ -6,7 +6,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { SelfCheck, WorkItem } from '@dramaclip/protocol';
 import { useJobsStore } from '../../../stores/jobs';
 import { useUiStore } from '../../../stores/ui';
@@ -91,7 +91,10 @@ function page(): void {
   render(
     <MemoryRouter>
       <AntdApp>
-        <WorksPage />
+        <Routes>
+          <Route path="/" element={<WorksPage />} />
+          <Route path="/works/:exportId" element={<div>成片详情页</div>} />
+        </Routes>
       </AntdApp>
     </MemoryRouter>,
   );
@@ -169,6 +172,14 @@ describe('成品列表行与质检抽屉', () => {
     expect(screen.getByText('— 配音未检')).toBeTruthy();
     expect(screen.getByText('— 静音段未检')).toBeTruthy();
     expect(screen.getByText('— 冻结帧未检')).toBeTruthy();
+  });
+
+  it('列表点「预览」统一进入详情页播放，不再弹出盖屏大窗口', async () => {
+    api.listWorks.mockResolvedValue([work()]);
+    page();
+    fireEvent.click(await screen.findByRole('button', { name: '预览' }));
+    expect(await screen.findByText('成片详情页')).toBeTruthy();
+    expect(document.querySelector('.ant-modal')).toBeNull();
   });
 
   it('方案已删的卡：行内方案卡按钮禁用（缺席而非假控件）', async () => {
