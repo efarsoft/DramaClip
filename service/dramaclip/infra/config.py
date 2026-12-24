@@ -203,6 +203,9 @@ DEFAULTS: dict[str, str] = {
     # 导出终态系统通知开关（桌面渲染层消费，非 Python）：窗口在后台时导出完成/失败
     # 发操作系统通知。登记在 DEFAULTS 是因为 settings.update 拒未知键、设置备份也要带走。
     "desktop.notify_export_done": "1",
+    # 无人值守链召回通知（桌面渲染层消费）：窗口在后台且自动链转入待人工/致命/完成时
+    # 发系统通知。与逐条导出通知分开：用户可能嫌成片提示频繁，却仍要被硬阻断叫回。
+    "desktop.notify_autopilot": "1",
     "hardware.max_parallel_jobs": "2",
     # 配音并行槽位（2026-12-05 效率专项，真机实测后默认 1=串行）：本地克隆引擎一个
     # 槽位一个常驻 worker 进程。8C/16T 实测——1 槽位 RTF 15.8、2 槽位（每槽 8 线程）

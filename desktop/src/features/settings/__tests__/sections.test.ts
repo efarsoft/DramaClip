@@ -48,6 +48,7 @@ const KNOWN_KEYS = new Set([
   'narration.rewrite_loop',
   'narration.script_audit',
   'desktop.notify_export_done',
+  'desktop.notify_autopilot',
   'export.output_dir',
   'autopilot.enabled_global',
   'autopilot.batch_exports',
