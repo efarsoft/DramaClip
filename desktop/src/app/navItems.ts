@@ -33,7 +33,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { path: '/works', label: '成片库', icon: PlaySquareOutlined, group: 'loop' },
   { path: '/tools', label: '工具箱', icon: ToolOutlined, group: 'loop' },
   { path: '/assets', label: '资源库', icon: DatabaseOutlined, group: 'config', alsoActiveFor: ['/assets'] },
-  { path: '/copy', label: '文案中心', icon: EditOutlined, group: 'config' },
+  { path: '/copy', label: '文案', icon: EditOutlined, group: 'config' },
   { path: '/engines', label: '引擎', icon: CloudServerOutlined, group: 'config' },
   { path: '/settings', label: '设置', icon: SettingOutlined, group: 'config' },
   { path: '/about', label: '帮助与关于', icon: InfoOutlined, group: 'support' },

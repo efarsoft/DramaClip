@@ -24,7 +24,7 @@ describe('全局侧边栏', () => {
     expect(within(configNav).queryByRole('button', { name: /帮助与关于/ })).toBeNull();
     expect(screen.getByRole('navigation', { name: '帮助与关于' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /帮助与关于/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /文案中心/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /文案/ })).toBeTruthy();
     expect(
       screen.getByRole('button', { name: /工作台/ }).getAttribute('aria-current'),
     ).toBe('page');
@@ -40,7 +40,7 @@ describe('全局侧边栏', () => {
     renderRail(true);
     expect(screen.getByRole('button', { name: '展开侧边栏' })).toBeTruthy();
     expect(
-      screen.getByRole('button', { name: /文案中心/ }).getAttribute('title'),
-    ).toBe('文案中心');
+      screen.getByRole('button', { name: /文案/ }).getAttribute('title'),
+    ).toBe('文案');
   });
 });
