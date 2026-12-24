@@ -13,6 +13,7 @@ const list = vi.hoisted(() => vi.fn());
 const pause = vi.hoisted(() => vi.fn());
 const resume = vi.hoisted(() => vi.fn());
 const cancel = vi.hoisted(() => vi.fn());
+const start = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../services/productionChainApi', () => ({
   productionChainApi: {
@@ -20,7 +21,7 @@ vi.mock('../../../services/productionChainApi', () => ({
     pause: (id: string, version?: number): unknown => pause(id, version),
     resume: (id: string, version?: number): unknown => resume(id, version),
     cancel: (id: string, version?: number): unknown => cancel(id, version),
-    start: vi.fn(),
+    start: (projectId: string, params?: unknown): unknown => start(projectId, params),
     get: vi.fn(),
   },
 }));
@@ -138,4 +139,49 @@ it('切换项目后，旧项目迟到响应不覆盖新项目链', async () => {
   });
 
   expect(result.current.chain?.id).toBe('p2-chain');
+});
+
+it('start 携带手动触发与每批上限，成功后直接接管新链', async () => {
+  list.mockResolvedValue([]);
+  const created = chain({ id: 'new-chain', status: 'enrolled', stage: '' });
+  start.mockResolvedValue(created);
+  const { result } = renderHook(() => useProductionChain('p1'));
+  await waitFor(() => {
+    expect(result.current.loading).toBe(false);
+  });
+
+  let ok = false;
+  await act(async () => {
+    ok = await result.current.start(3);
+  });
+
+  expect(ok).toBe(true);
+  expect(start).toHaveBeenCalledWith('p1', {
+    trigger: 'manual',
+    settings: { batch_exports: 3 },
+  });
+  expect(result.current.chain?.id).toBe('new-chain');
+  expect(result.current.starting).toBe(false);
+});
+
+it('start 冲突或失败时落错误并强制刷新出占用链，返回 false', async () => {
+  list
+    .mockResolvedValueOnce([])
+    .mockResolvedValue([chain({ id: 'occupying', status: 'paused' })]);
+  start.mockRejectedValue(new Error('该项目已有进行中的自动链'));
+  const { result } = renderHook(() => useProductionChain('p1'));
+  await waitFor(() => {
+    expect(result.current.loading).toBe(false);
+  });
+
+  let ok = true;
+  await act(async () => {
+    ok = await result.current.start(3);
+  });
+
+  expect(ok).toBe(false);
+  expect(result.current.startError).toContain('已有进行中的自动链');
+  await waitFor(() => {
+    expect(result.current.chain?.id).toBe('occupying');
+  });
 });

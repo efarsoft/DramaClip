@@ -80,7 +80,9 @@ export function DramaShell({
             activeStage={state.kind === 'ok' ? state.activeStage : null}
             activeProgress={state.kind === 'ok' ? state.activeProgress : null}
           />
-          {state.kind === 'ok' && <AutopilotBarHost projectId={id} />}
+          {state.kind === 'ok' && (
+            <AutopilotBarHost projectId={id} episodeCount={state.project.episode_count} />
+          )}
           {state.kind === 'ok' && state.note !== null && (
             <BlockNoteLine
               note={state.note}
