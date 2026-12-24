@@ -1,0 +1,177 @@
+/** 项目级自动链（production_chains）前端视图模型与纯状态映射。
+ *
+ * 字段与后端 protocol/schemas/production_chain.json 保持 snake_case 一致；这里只放
+ * 不发请求、不碰定时器的选择/文案/操作位推导，轮询与动作在 hook / 组件层接入。
+ */
+
+export type ChainStatus =
+  | 'enrolled'
+  | 'running'
+  | 'waiting_human'
+  | 'paused'
+  | 'done'
+  | 'failed_fatal'
+  | 'cancelled';
+
+export type ChainStage = 'analyzing' | 'planning' | 'exporting' | 'rendering' | '';
+
+export type ChainTrigger = 'import' | 'manual' | 'gateway';
+
+export interface ChainWaitingItem {
+  reason_code: string;
+  message: string;
+  plan_id?: string | null;
+  episode_id?: string | null;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface ChainTotals {
+  submitted?: number;
+  deduped?: number;
+  skipped?: number;
+  rejected?: number;
+  failed_transient?: number;
+  failed_fatal?: number;
+  failure_streak?: number;
+  used?: number;
+  rendered_completed?: number;
+  render_failed?: number;
+  render_cancelled?: number;
+  [key: string]: unknown;
+}
+
+export interface ProductionChain {
+  id: string;
+  project_id: string;
+  trigger_source: ChainTrigger;
+  status: ChainStatus;
+  stage: ChainStage;
+  settings: Record<string, unknown>;
+  scope: Record<string, unknown>;
+  plan_batch_id?: string | null;
+  export_batch_id?: string | null;
+  totals: ChainTotals;
+  waiting: ChainWaitingItem[];
+  stop_reason: string;
+  version: number;
+  created_at: number;
+  updated_at: number;
+  finished_at?: number | null;
+}
+
+export const TERMINAL_STATUSES: ReadonlySet<string> = new Set([
+  'done',
+  'failed_fatal',
+  'cancelled',
+]);
+
+/** 仍占用项目、可被后台推进或需要人处理的状态；终态历史不在内。 */
+export const ACTIVE_STATUSES: ReadonlySet<string> = new Set([
+  'enrolled',
+  'running',
+  'waiting_human',
+  'paused',
+]);
+
+const STAGE_LABELS: Record<string, string> = {
+  analyzing: '自动分析中',
+  planning: '规划方案中',
+  exporting: '自动出片中',
+  rendering: '渲染成片中',
+};
+
+export function isActiveChain(chain: ProductionChain): boolean {
+  return ACTIVE_STATUSES.has(chain.status);
+}
+
+/** 列表按创建时间倒序：取第一条未终结链作为自动驾驶条对象；没有返回 null。 */
+export function selectActiveChain(
+  chains: readonly ProductionChain[] | null | undefined,
+): ProductionChain | null {
+  for (const chain of chains ?? []) {
+    if (isActiveChain(chain)) return chain;
+  }
+  return null;
+}
+
+export interface ChainHeadline {
+  /** 语义色调，供状态条映射到 AntD Tag/Alert type，避免组件各自猜状态。 */
+  tone: 'default' | 'processing' | 'warning' | 'success' | 'error';
+  title: string;
+  /** 计数补充行（已提交/渲染完成/失败等）；无可靠口径时为 null，不编数字。 */
+  detail: string | null;
+}
+
+function numberOrZero(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function progressDetail(chain: ProductionChain): string | null {
+  const totals = chain.totals;
+  if (chain.stage === 'rendering') {
+    const completed = numberOrZero(totals.rendered_completed);
+    const failed = numberOrZero(totals.render_failed);
+    if (completed === 0 && failed === 0) return null;
+    const parts = [`已成片 ${String(completed)}`];
+    if (failed > 0) parts.push(`失败 ${String(failed)}`);
+    return parts.join(' · ');
+  }
+  if (chain.stage === 'exporting') {
+    const submitted = numberOrZero(totals.submitted);
+    const rejected = numberOrZero(totals.rejected);
+    const skipped = numberOrZero(totals.skipped);
+    if (submitted === 0 && rejected === 0 && skipped === 0) return null;
+    const parts = [`已提交 ${String(submitted)}`];
+    if (skipped > 0) parts.push(`跳过 ${String(skipped)}`);
+    if (rejected > 0) parts.push(`未准入 ${String(rejected)}`);
+    return parts.join(' · ');
+  }
+  return null;
+}
+
+/** 链状态 → 自动驾驶条主文案与计数；waiting 项数与后端 waiting_json 对齐。 */
+export function describeChain(chain: ProductionChain): ChainHeadline {
+  const waitingCount = chain.waiting.length;
+  const detail = progressDetail(chain);
+
+  switch (chain.status) {
+    case 'enrolled':
+      return { tone: 'processing', title: '已加入自动队列，等待开始', detail };
+    case 'paused':
+      return { tone: 'default', title: '自动出片已暂停', detail };
+    case 'waiting_human':
+      return {
+        tone: 'warning',
+        title: waitingCount > 0 ? `待你处理 ${String(waitingCount)} 项后继续` : '等待人工处理',
+        detail,
+      };
+    case 'done':
+      return { tone: 'success', title: '自动出片已完成', detail };
+    case 'failed_fatal':
+      return { tone: 'error', title: '遇到不可恢复错误，已停止', detail };
+    case 'cancelled':
+      return { tone: 'default', title: '自动出片已终止', detail };
+    case 'running':
+    default: {
+      const stageLabel = STAGE_LABELS[chain.stage] ?? '自动推进中';
+      return { tone: 'processing', title: stageLabel, detail };
+    }
+  }
+}
+
+export interface ChainControls {
+  canPause: boolean;
+  canResume: boolean;
+  canCancel: boolean;
+}
+
+/** 操作位严格跟随后端生命周期白名单：终态无动作，待人工/暂停可继续，活跃可暂停/终止。 */
+export function chainControls(chain: ProductionChain): ChainControls {
+  const status = chain.status;
+  return {
+    canPause: status === 'enrolled' || status === 'running',
+    canResume: status === 'paused' || status === 'waiting_human',
+    canCancel: !TERMINAL_STATUSES.has(status),
+  };
+}

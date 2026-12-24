@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import {
+  chainControls,
+  describeChain,
+  selectActiveChain,
+  type ProductionChain,
+} from '../chainModel';
+
+function chain(overrides: Partial<ProductionChain> = {}): ProductionChain {
+  return {
+    id: 'c1',
+    project_id: 'p1',
+    trigger_source: 'manual',
+    status: 'running',
+    stage: '',
+    settings: {},
+    scope: {},
+    totals: {},
+    waiting: [],
+    stop_reason: '',
+    version: 0,
+    created_at: 1,
+    updated_at: 1,
+    ...overrides,
+  };
+}
+
+describe('selectActiveChain', () => {
+  it('返回倒序列表中第一条非终态链，跳过 done/cancelled 历史', () => {
+    const active = chain({ id: 'active', status: 'paused' });
+    const rows = [
+      chain({ id: 'done', status: 'done' }),
+      active,
+      chain({ id: 'old', status: 'cancelled' }),
+    ];
+    expect(selectActiveChain(rows)?.id).toBe('active');
+  });
+
+  it('全部终态或空列表返回 null', () => {
+    expect(selectActiveChain([chain({ status: 'done' })])).toBeNull();
+    expect(selectActiveChain([])).toBeNull();
+    expect(selectActiveChain(null)).toBeNull();
+  });
+});
+
+describe('describeChain', () => {
+  it('按阶段给进行中文案', () => {
+    expect(describeChain(chain({ status: 'running', stage: 'analyzing' })).title).toBe('自动分析中');
+    expect(describeChain(chain({ status: 'running', stage: 'planning' })).title).toBe('规划方案中');
+    expect(describeChain(chain({ status: 'running', stage: 'exporting' })).title).toBe('自动出片中');
+    expect(describeChain(chain({ status: 'running', stage: 'rendering' })).title).toBe('渲染成片中');
+  });
+
+  it('等待人工时显示待处理项数，暂停/完成/致命/终止各有终态文案与色调', () => {
+    const waiting = chain({
+      status: 'waiting_human',
+      waiting: [
+        { reason_code: 'voice_unavailable', message: '缺音色' },
+        { reason_code: 'export_budget_cap', message: '到上限' },
+      ],
+    });
+    const waitingView = describeChain(waiting);
+    expect(waitingView.title).toBe('待你处理 2 项后继续');
+    expect(waitingView.tone).toBe('warning');
+
+    expect(describeChain(chain({ status: 'paused' })).title).toBe('自动出片已暂停');
+    expect(describeChain(chain({ status: 'done' })).tone).toBe('success');
+    expect(describeChain(chain({ status: 'failed_fatal' })).tone).toBe('error');
+    expect(describeChain(chain({ status: 'cancelled' })).title).toBe('自动出片已终止');
+  });
+
+  it('渲染阶段只在有真实计数时给明细，不编在途数字', () => {
+    const withCounts = describeChain(
+      chain({
+        status: 'running',
+        stage: 'rendering',
+        totals: { rendered_completed: 5, render_failed: 1 },
+      }),
+    );
+    expect(withCounts.detail).toBe('已成片 5 · 失败 1');
+
+    const empty = describeChain(chain({ status: 'running', stage: 'rendering' }));
+    expect(empty.detail).toBeNull();
+  });
+
+  it('导出阶段汇总已提交/跳过/未准入', () => {
+    const view = describeChain(
+      chain({
+        status: 'running',
+        stage: 'exporting',
+        totals: { submitted: 8, skipped: 2, rejected: 1 },
+      }),
+    );
+    expect(view.detail).toBe('已提交 8 · 跳过 2 · 未准入 1');
+  });
+});
+
+describe('chainControls', () => {
+  it('进行中可暂停/终止，不可继续', () => {
+    expect(chainControls(chain({ status: 'running' }))).toEqual({
+      canPause: true,
+      canResume: false,
+      canCancel: true,
+    });
+  });
+
+  it('暂停与待人工可继续；待人工不提供暂停', () => {
+    expect(chainControls(chain({ status: 'paused' })).canResume).toBe(true);
+    const waiting = chainControls(chain({ status: 'waiting_human' }));
+    expect(waiting.canResume).toBe(true);
+    expect(waiting.canPause).toBe(false);
+  });
+
+  it('终态无任何操作', () => {
+    for (const status of ['done', 'failed_fatal', 'cancelled'] as const) {
+      expect(chainControls(chain({ status }))).toEqual({
+        canPause: false,
+        canResume: false,
+        canCancel: false,
+      });
+    }
+  });
+});
