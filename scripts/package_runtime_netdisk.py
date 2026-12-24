@@ -1,11 +1,12 @@
 """生成运行时网盘离线包目录（audio.cpp / llama.cpp 各版本、各变体）。
 
 读取应用内置的运行时清单，校验本地已有归档的文件名、字节数与 SHA256，
-按组件/版本/变体复制到输出目录并写入每层 manifest.json、根 manifest.json、
+按组件/变体复制到输出目录并写入变体层 manifest.json、根 manifest.json、
 README.txt 与 files.txt，供人工上传网盘后给用户离线导入。
 
 用法：
-    python scripts/package_runtime_netdisk.py --source-dir D:/runtimes --output D:/DramaClip-runtimes
+    python scripts/package_runtime_netdisk.py \
+        --source-dir D:/runtimes --output D:/DramaClip-runtimes
 """
 
 from __future__ import annotations
@@ -31,8 +32,9 @@ def _source_path(source_dir: Path, manifest: dict[str, Any], filename: str) -> P
     variant = manifest["variant"]
     candidates = (
         source_dir / filename,
-        source_dir / component / version / variant / filename,
+        source_dir / component / variant / filename,
         source_dir / component / filename,
+        source_dir / component / version / variant / filename,
     )
     for path in candidates:
         if path.is_file():
@@ -43,7 +45,6 @@ def _source_path(source_dir: Path, manifest: dict[str, Any], filename: str) -> P
 def _relative_path(manifest: dict[str, Any], filename: str) -> str:
     return "/".join((
         manifest["component"],
-        manifest["version"],
         manifest["variant"],
         filename,
     ))
@@ -79,13 +80,13 @@ def _readme(selected: list[dict[str, Any]]) -> str:
         "在应用「运行环境」页选择本地文件导入即可。不要改动文件名。",
         "",
         "目录说明：",
-        "<组件>/<版本>/<变体>/ 下是该变体需要的归档与 manifest.json。",
+        "<组件>/<变体>/ 下是该变体需要的归档与 manifest.json，版本号记录在各自清单内。",
         "根目录 files.txt 列出全部文件的 SHA256 与字节数，可用于核对下载完整性。",
         "",
         "本次打包内容：",
     ]
     for manifest in selected:
-        path = f"{manifest['component']}/{manifest['version']}/{manifest['variant']}/"
+        path = f"{manifest['component']}/{manifest['variant']}/"
         names = "、".join(entry["filename"] for entry in manifest["files"])
         lines.append(f"- {path}：{names}")
     return "\n".join(lines) + "\n"
@@ -114,7 +115,7 @@ def package(
         component = manifest["component"]
         version = manifest["version"]
         variant = manifest["variant"]
-        target = output_dir / component / version / variant
+        target = output_dir / component / variant
         target.mkdir(parents=True, exist_ok=True)
         for entry in manifest["files"]:
             source = _source_path(source_dir, manifest, entry["filename"])
@@ -129,7 +130,7 @@ def package(
             "component": component,
             "version": version,
             "variant": variant,
-            "path": f"{component}/{version}/{variant}/manifest.json",
+            "path": f"{component}/{variant}/manifest.json",
         })
 
     root_manifest = {

@@ -222,7 +222,7 @@ def _check_matches(expected: dict[str, Any], actual: dict[str, Any]) -> None:
     if actual["variant"] != variant:
         raise ValueError(
             f"当前机器应使用 {variant}，你选择的是 {actual['variant']}。"
-            f"请下载 {component}/{expected['version']}/{variant}/ 下的文件。"
+            f"请下载 {component}/{variant}/ 下的文件。"
         )
     if actual["files"] != expected["files"]:
         raise ValueError("清单文件列表与内置清单不一致，拒绝导入")
@@ -260,7 +260,7 @@ def _resolve_directory_manifest(
             hint = f"（包内同组件变体：{'、'.join(available)}）" if available else ""
             raise ValueError(
                 f"离线包清单里没有当前需要的 {component} {variant}{hint}。"
-                f"当前机器应使用 {component}/{expected['version']}/{variant}/"
+                f"当前机器应使用 {component}/{variant}/"
             )
         rel = matched[0].get("path")
         if not isinstance(rel, str) or not rel or Path(rel).is_absolute():

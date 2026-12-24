@@ -3,12 +3,19 @@
  * 「检查更新」未实装——缺席而非假控件，实装后在此补。
  */
 import { Button } from 'antd';
-import { BookOutlined } from '@ant-design/icons';
+import { BookOutlined, DownloadOutlined } from '@ant-design/icons';
 import { useEffect, useState, type CSSProperties, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader, PageSection, PageShell } from '../../components/layout/PageKit';
-import { appVersion, systemApi } from '../../services/client';
+import {
+  appVersion,
+  audiocppRuntimeApi,
+  llamaRuntimeApi,
+  systemApi,
+  type RuntimeStatus,
+} from '../../services/client';
 import { errorText } from '../engines/errorText';
+import { NETDISK_LINKS } from '../engines/netdiskLinks';
 import { tokens, layout } from '../../styles/theme';
 import { OPEN_SOURCE } from './openSource';
 import logo from '../../assets/logo.png';
@@ -36,6 +43,7 @@ export function AboutPage(): ReactElement {
         }
       />
       <ProjectBlock />
+      <DownloadInstallCard />
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: tokens.space2xl, alignItems: 'start' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.space2xl, minWidth: 0, maxWidth: layout.readable.width }}>
           <DataEntryCard />
@@ -112,6 +120,101 @@ function ProjectBlock(): ReactElement {
           </span>
         </div>
       </div>
+    </PageSection>
+  );
+}
+
+function targetVariant(state: RuntimeStatus): string {
+  const recommended = state.recommended_variant ?? '';
+  return recommended !== '' ? recommended : state.variant;
+}
+
+/** 下载与安装：固定网盘地址 + 按本机显卡推荐适配版本 + 运行时离线包导入指引。 */
+function DownloadInstallCard(): ReactElement {
+  const [adapt, setAdapt] = useState('');
+  const [adaptReady, setAdaptReady] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    void Promise.all([
+      audiocppRuntimeApi
+        .status()
+        .then((state) => {
+          const variant = targetVariant(state);
+          return variant === '' ? '' : `语音 audio.cpp / ${variant}`;
+        })
+        .catch(() => ''),
+      llamaRuntimeApi
+        .status()
+        .then((state) => {
+          const variant = targetVariant(state);
+          return variant === '' ? '' : `视觉 llama.cpp / ${variant}`;
+        })
+        .catch(() => ''),
+    ]).then((parts) => {
+      if (stopped) return;
+      setAdapt(parts.filter((part) => part !== '').join('；'));
+      setAdaptReady(true);
+    });
+    return () => {
+      stopped = true;
+    };
+  }, []);
+  return (
+    <PageSection title="下载与安装">
+      <div style={COPY}>
+        客户端安装包与运行时离线包使用以下固定网盘地址，版本更新不换链接。
+      </div>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: tokens.spaceSm,
+          marginTop: tokens.spaceMd,
+        }}
+      >
+        {NETDISK_LINKS.map((item) => (
+          <Button
+            key={item.label}
+            icon={<DownloadOutlined />}
+            href={item.url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {item.code !== undefined ? `${item.label}（提取码 ${item.code}）` : item.label}
+          </Button>
+        ))}
+      </div>
+      <div style={{ ...COPY, marginTop: tokens.spaceMd }}>
+        {!adaptReady
+          ? '正在检测本机适配版本…'
+          : adapt !== ''
+            ? <>本机建议下载：<b>{adapt}</b></>
+            : '暂未检测到本机适配版本，请以「引擎中心 → 运行环境」里标注的本机档位为准。'}
+      </div>
+      <ol
+        style={{
+          ...COPY,
+          margin: `${tokens.spaceSm}px 0 0`,
+          paddingLeft: tokens.spaceLg,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: tokens.spaceXs,
+        }}
+      >
+        <li>从网盘进入最新客户端目录，下载安装包并完成安装。</li>
+        <li>
+          如需离线补齐运行时，按上方提示进入 <b>DramaClip-runtimes</b> 对应变体目录
+          （如&nbsp;
+          <span style={{ fontFamily: tokens.fontFamilyMono }}>audio.cpp/vulkan</span>
+          &nbsp;、&nbsp;
+          <span style={{ fontFamily: tokens.fontFamilyMono }}>llama.cpp/vulkan</span>
+          ），下载该目录下全部归档与 manifest.json，无需下载整个包。NVIDIA 显卡按驱动版本选
+          CUDA 档，AMD / Intel 或无独显选 Vulkan 或 CPU 档。
+        </li>
+        <li>
+          打开「引擎中心 → 运行环境」，点击对应运行时的「从本地离线包导入」，选择该变体目录即可。
+        </li>
+      </ol>
     </PageSection>
   );
 }

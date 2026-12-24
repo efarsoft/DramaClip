@@ -122,8 +122,9 @@ def test_package_writes_layout_and_manifests(
 
     summary = script.package(source, output, manifests=[manifest])
 
-    variant_dir = output / "audio.cpp" / "v-test" / "cuda124"
+    variant_dir = output / "audio.cpp" / "cuda124"
     assert (variant_dir / "bin.zip").read_bytes() == b"runtime-archive"
+    assert not (output / "audio.cpp" / "v-test").exists()
     saved = json.loads((variant_dir / "manifest.json").read_text(encoding="utf-8"))
     assert saved == manifest
     root = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
@@ -131,12 +132,15 @@ def test_package_writes_layout_and_manifests(
         "component": "audio.cpp",
         "version": "v-test",
         "variant": "cuda124",
-        "path": "audio.cpp/v-test/cuda124/manifest.json",
+        "path": "audio.cpp/cuda124/manifest.json",
     }]
-    assert "audio.cpp/v-test/cuda124/" in (output / "README.txt").read_text(encoding="utf-8")
+    assert "audio.cpp/cuda124/" in (output / "README.txt").read_text(encoding="utf-8")
     files_text = (output / "files.txt").read_text(encoding="utf-8")
     assert manifest["files"][0]["sha256"] in files_text
     assert summary["files"] == 1
+    resolved_dir, archives = rm.resolve_import_archives(output, manifest)
+    assert resolved_dir == variant_dir
+    assert archives == [variant_dir / "bin.zip"]
 
 
 def _make_zip(path: Path, entries: dict[str, bytes]) -> bytes:

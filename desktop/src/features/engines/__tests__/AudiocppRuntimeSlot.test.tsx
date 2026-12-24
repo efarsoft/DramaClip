@@ -79,6 +79,15 @@ describe('AudiocppRuntimeSlot', () => {
     expect(screen.getByRole('button', { name: /重试下载/ })).toBeTruthy();
   });
 
+  it('未安装时同时展示网盘离线包入口与提取码', async () => {
+    render(<AudiocppRuntimeSlot />);
+    const quark = await screen.findByRole('link', { name: '夸克网盘' });
+    expect(quark.getAttribute('href')).toBe('https://pan.quark.cn/s/a5458834ee93');
+    const baidu = screen.getByRole('link', { name: '百度网盘' });
+    expect(baidu.getAttribute('href')).toBe('https://pan.baidu.com/s/1ZgZv9nahcA4UQQrSLGy1zg?pwd=pvsf');
+    expect(screen.getByText(/提取码 pvsf/)).toBeTruthy();
+  });
+
   it('从本地离线包导入：选定目录后调 RPC，失败原话常驻', async () => {
     render(<AudiocppRuntimeSlot />);
     fireEvent.click(await screen.findByRole('button', { name: /从本地离线包导入/ }));
@@ -151,7 +160,7 @@ it('已安装时也提供「从本地离线包导入」入口，并标明网盘�
     target_files: ['audio-v0.9.8-mr3-acemusic-bin-windows-x64-vulkan.zip'],
   });
   render(<AudiocppRuntimeSlot showInstalled />);
-  expect(await screen.findByText(/audio\.cpp \/ v0\.9\.8-mr3-acemusic \/ vulkan/)).toBeTruthy();
+  expect(await screen.findByText(/audio\.cpp \/ vulkan/)).toBeTruthy();
   expect(screen.getByText(/bin-windows-x64-vulkan\.zip/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: /从本地离线包导入/ }));
   await waitFor(() => {

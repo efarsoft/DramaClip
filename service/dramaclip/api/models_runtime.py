@@ -74,7 +74,7 @@ def _runtime_status(context: AppContext, component: str) -> dict[str, Any]:
         "recommended_variant": _recommended_variant(component),
         **module.marker_state(context.data_dir),
     }
-    # 离线包提示：告诉界面本机应下载/导入哪个目录与哪些归档（网盘按 组件/版本/变体 分目录）。
+    # 离线包提示：告诉界面本机应下载/导入哪个目录与哪些归档（网盘按 组件/变体 分目录）。
     target = str(status.get("recommended_variant") or status.get("variant") or "")
     if target:
         try:

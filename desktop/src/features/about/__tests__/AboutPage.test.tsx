@@ -20,6 +20,16 @@ vi.mock('../../../services/client', () => ({
   }),
   revealInFolder: vi.fn().mockResolvedValue({ ok: true }),
   systemApi: { ping: vi.fn().mockResolvedValue({ service_version: '2.0.0', protocol_version: 1 }) },
+  audiocppRuntimeApi: {
+    status: vi.fn().mockResolvedValue({
+      installed: true, exe: '', tag: 'v-test', variant: 'vulkan', files: [], recommended_variant: 'vulkan',
+    }),
+  },
+  llamaRuntimeApi: {
+    status: vi.fn().mockResolvedValue({
+      installed: true, exe: '', tag: 'b-test', variant: 'vulkan', files: [], recommended_variant: 'vulkan',
+    }),
+  },
 }));
 
 import { AboutPage } from '../AboutPage';
@@ -49,14 +59,28 @@ describe('AboutPage', () => {
     expect(manual.getAttribute('target')).toBe('_blank');
   });
 
-  it('分区齐全：项目信息/版本/数据入口/开源许可/授权声明', () => {
+  it('分区齐全：项目信息/下载与安装/版本/数据入口/开源许可/授权声明', () => {
     page();
     for (const text of [
-      '项目信息', '版本', '本地数据与目录', '开源许可', '授权与合规声明',
+      '项目信息', '下载与安装', '版本', '本地数据与目录', '开源许可', '授权与合规声明',
       'DramaClip',
     ]) {
       expect(screen.getByText(text), `缺 ${text}`).toBeTruthy();
     }
+  });
+
+  it('下载与安装：固定网盘地址与运行时导入指引可见', async () => {
+    page();
+    const quark = screen.getByRole('link', { name: /夸克网盘/ });
+    expect(quark.getAttribute('href')).toBe('https://pan.quark.cn/s/a5458834ee93');
+    const baidu = screen.getByRole('link', { name: /百度网盘/ });
+    expect(baidu.getAttribute('href')).toBe('https://pan.baidu.com/s/1ZgZv9nahcA4UQQrSLGy1zg?pwd=pvsf');
+    expect(baidu.textContent).toContain('pvsf');
+    expect(screen.getByText(/DramaClip-runtimes/)).toBeTruthy();
+    expect(screen.getByText(/从本地离线包导入/)).toBeTruthy();
+    expect(await screen.findByText(/本机建议下载/)).toBeTruthy();
+    expect(screen.getByText(/audio\.cpp \/ vulkan/)).toBeTruthy();
+    expect(screen.getByText(/llama\.cpp \/ vulkan/)).toBeTruthy();
   });
 
   it('合规声明区分本地媒体处理与可选云端外发', () => {

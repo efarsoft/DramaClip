@@ -15,8 +15,7 @@ export interface RuntimeInstallState<V extends string> {
   readonly installed: boolean | null;
   readonly variant: string;
   readonly recommendedVariant: string;
-  /** 本机目标变体的版本号与需下载归档（网盘/离线包提示）；旧后端为空。 */
-  readonly targetVersion: string;
+  /** 本机目标变体需下载归档（网盘/离线包提示）；旧后端为空。 */
   readonly targetFiles: readonly string[];
   readonly jobId: string;
   readonly progress: number;
@@ -39,7 +38,6 @@ export function useRuntimeInstall<V extends string>(
   const [installed, setInstalled] = useState<boolean | null>(null);
   const [variant, setVariant] = useState('');
   const [recommendedVariant, setRecommendedVariant] = useState('');
-  const [targetVersion, setTargetVersion] = useState('');
   const [targetFiles, setTargetFiles] = useState<readonly string[]>([]);
   const [jobId, setJobId] = useState('');
   const [progress, setProgress] = useState(0);
@@ -53,7 +51,6 @@ export function useRuntimeInstall<V extends string>(
     setInstalled(state.installed);
     setVariant(state.variant);
     setRecommendedVariant(state.recommended_variant ?? '');
-    setTargetVersion(state.target_version ?? '');
     setTargetFiles(state.target_files ?? []);
     setProblem('');
   }, [api]);
@@ -141,7 +138,7 @@ export function useRuntimeInstall<V extends string>(
   };
 
   return {
-    installed, variant, recommendedVariant, targetVersion, targetFiles, jobId, progress, stage, busy, importing, problem,
+    installed, variant, recommendedVariant, targetFiles, jobId, progress, stage, busy, importing, problem,
     install, importLocal, retryProbe,
   };
 }

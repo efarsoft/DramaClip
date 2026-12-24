@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import { DownloadOutlined } from '@ant-design/icons';
 import { Button, Popconfirm, Progress } from 'antd';
 import { tokens, layout } from '../../styles/theme';
+import { NETDISK_LINKS } from './netdiskLinks';
 import type { RuntimeInstallState } from './useRuntimeInstall';
 
 const SLOT_BOX = {
@@ -30,6 +31,28 @@ const HINT_STYLE = {
   color: tokens.textSecondary,
 } as const;
 
+function NetdiskLinks(): ReactElement {
+  return (
+    <span style={HINT_STYLE}>
+      离线包网盘：
+      {NETDISK_LINKS.map((item, index) => (
+        <span key={item.label}>
+          {index > 0 ? ' · ' : ''}
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noreferrer"
+            style={{ color: tokens.colorPrimary }}
+          >
+            {item.label}
+          </a>
+          {item.code !== undefined ? `（提取码 ${item.code}）` : ''}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** 离线包选哪个：按本机目标变体拼出网盘目录与需下载归档，避免用户猜档位。 */
 function packageHintText<V extends string>(
   state: RuntimeInstallState<V>,
@@ -37,8 +60,8 @@ function packageHintText<V extends string>(
   label: (variant: string) => string,
 ): string {
   const target = state.recommendedVariant || state.variant;
-  if (target === '') return '离线包按「组件 / 版本 / 变体」分目录；导入时选与本机匹配的变体目录。';
-  const dir = [copy.componentDir, state.targetVersion, target].filter((part) => part !== '').join(' / ');
+  if (target === '') return '离线包按「组件 / 变体」分目录；导入时选与本机匹配的变体目录。';
+  const dir = [copy.componentDir, target].join(' / ');
   const files =
     state.targetFiles.length > 0
       ? `（需下载 ${state.targetFiles.join('、')} 与 manifest.json）`
@@ -89,6 +112,7 @@ function InstalledSlot<V extends string>({
           {state.problem !== '' ? `；${state.problem}` : ''}
         </span>
         <span style={HINT_STYLE}>{packageHintText(state, copy, label)}</span>
+        <NetdiskLinks />
       </span>
       {canChange && (
         <Button
@@ -172,6 +196,7 @@ export function RuntimeSlotView<V extends string>({
         </span>
         {state.problem !== '' && <span style={{ color: tokens.errorText }}>{state.problem}</span>}
         <span style={HINT_STYLE}>{packageHintText(state, copy, label)}</span>
+        <NetdiskLinks />
       </span>
       <Button
         size="small"
