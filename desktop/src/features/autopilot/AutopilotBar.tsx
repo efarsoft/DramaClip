@@ -10,10 +10,12 @@ import {
   chainControls,
   describeChain,
   waitingPlanId,
+  waitingReasonAction,
   type ChainControlAction,
   type ChainHeadline,
   type ChainWaitingItem,
   type ProductionChain,
+  type WaitingActionKind,
 } from './chainModel';
 
 export interface AutopilotBarProps {
@@ -24,6 +26,8 @@ export interface AutopilotBarProps {
   onDismissError: () => void;
   /** 待处理项带方案 id 时，「查看方案」回审查定位；未传则不显示深链。 */
   onLocatePlan?: (planId: string) => void;
+  /** 引擎/预算/取材等无单一方案的原因，跳到对应处理入口；未传则只显示文案。 */
+  onReasonAction?: (kind: WaitingActionKind) => void;
 }
 
 const ALERT_TYPE: Record<ChainHeadline['tone'], 'success' | 'info' | 'warning' | 'error'> = {
@@ -89,9 +93,11 @@ function ChainActionButtons({
 function WaitingDetails({
   waiting,
   onLocatePlan,
+  onReasonAction,
 }: {
   waiting: ChainWaitingItem[];
   onLocatePlan?: (planId: string) => void;
+  onReasonAction?: (kind: WaitingActionKind) => void;
 }): ReactElement {
   const [open, setOpen] = useState(true);
   return (
@@ -109,6 +115,7 @@ function WaitingDetails({
         <ul style={{ margin: '6px 0 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {waiting.map((item, index) => {
             const planId = waitingPlanId(item);
+            const reasonAction = waitingReasonAction(item);
             const key = `${item.reason_code}-${planId ?? item.episode_id ?? `row-${String(index)}`}`;
             return (
               <li key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -121,6 +128,16 @@ function WaitingDetails({
                     onClick={() => { onLocatePlan(planId); }}
                   >
                     查看方案
+                  </Button>
+                )}
+                {reasonAction !== null && onReasonAction && (
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0 }}
+                    onClick={() => { onReasonAction(reasonAction.kind); }}
+                  >
+                    {reasonAction.label}
                   </Button>
                 )}
               </li>
@@ -139,6 +156,7 @@ export function AutopilotBar({
   onAction,
   onDismissError,
   onLocatePlan,
+  onReasonAction,
 }: AutopilotBarProps): ReactElement {
   const headline = describeChain(chain);
   const waitingCount = chain.waiting.length;
@@ -167,7 +185,11 @@ export function AutopilotBar({
         />
       )}
       {waitingCount > 0 && (
-        <WaitingDetails waiting={chain.waiting} onLocatePlan={onLocatePlan} />
+        <WaitingDetails
+          waiting={chain.waiting}
+          onLocatePlan={onLocatePlan}
+          onReasonAction={onReasonAction}
+        />
       )}
       {showFatalHint && (
         <span style={{ color: tokens.textSecondary }}>

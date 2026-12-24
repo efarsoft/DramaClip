@@ -5,6 +5,7 @@ import {
   selectActiveChain,
   selectAutopilotChain,
   waitingPlanId,
+  waitingReasonAction,
   type ProductionChain,
 } from '../chainModel';
 
@@ -73,6 +74,23 @@ describe('waitingPlanId', () => {
     expect(waitingPlanId({ reason_code: 'x', message: 'm', plan_id: 'p1' })).toBe('p1');
     expect(waitingPlanId({ reason_code: 'x', message: 'm', plan_id: '' })).toBeNull();
     expect(waitingPlanId({ reason_code: 'x', message: 'm' })).toBeNull();
+  });
+});
+
+describe('waitingReasonAction', () => {
+  it('引擎/预算/取材/规划原因映射到对应处理入口', () => {
+    expect(waitingReasonAction({ reason_code: 'asr_unavailable', message: '' })?.kind).toBe('asrEngine');
+    expect(waitingReasonAction({ reason_code: 'voice_unavailable', message: '' })?.kind).toBe('ttsEngine');
+    expect(waitingReasonAction({ reason_code: 'export_budget_cap', message: '' })?.kind).toBe('autopilotBudget');
+    expect(waitingReasonAction({ reason_code: 'plan_defaults_missing', message: '' })?.kind).toBe('planning');
+    expect(waitingReasonAction({ reason_code: 'no_analyzed_episode', message: '' })?.kind).toBe('analysis');
+    expect(waitingReasonAction({ reason_code: 'analysis_failed', message: '' })?.kind).toBe('analysis');
+  });
+
+  it('熔断/致命/取消等聚合口径不臆造单一跳转', () => {
+    for (const code of ['failure_circuit', 'fatal_error', 'render_all_cancelled', 'render_empty', 'plan_failed']) {
+      expect(waitingReasonAction({ reason_code: code, message: '' })).toBeNull();
+    }
   });
 });
 

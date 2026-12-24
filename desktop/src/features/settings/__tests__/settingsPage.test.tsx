@@ -81,9 +81,9 @@ beforeAll(() => {
   globalThis.IntersectionObserver = NoObserver as unknown as typeof IntersectionObserver;
 });
 
-function page() {
+function page(initialEntry = '/settings') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <AntdApp>
         <SettingsPage />
       </AntdApp>
@@ -262,4 +262,19 @@ it('无人值守总闸默认关，开启后展开预算项并只提交该差异�
   await waitFor(() => { expect(api.update).toHaveBeenCalledTimes(1); });
   const params = api.update.mock.calls[0]?.[0] as { values: Record<string, string> };
   expect(params.values).toEqual({ 'autopilot.enabled_global': 'true' });
+});
+
+it('带 sec-autopilot 锚点进入时，分区渲染后滚动定位到自动出片区', async () => {
+  api.get.mockResolvedValue(VALUES);
+  api.listStyles.mockResolvedValue([]);
+  api.listPresets.mockResolvedValue([]);
+  const scrollIntoView = vi.fn();
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
+
+  page('/settings#sec-autopilot');
+
+  expect(await screen.findByText('无人值守出片')).toBeTruthy();
+  await waitFor(() => { expect(scrollIntoView).toHaveBeenCalledTimes(1); });
+  const target = scrollIntoView.mock.instances[0] as HTMLElement;
+  expect(target.id).toBe('sec-autopilot');
 });

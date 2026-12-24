@@ -1,7 +1,7 @@
 /** 偏好设置页 V2（2026-12 对齐设计稿 #view-settings）：数据/过滤在 hooks，本文件只装配。 */
 import { Alert, Button } from 'antd';
-import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { PageSection, PageShell } from '../../components/layout/PageKit';
 import { SpecSectionCard } from './SettingsFields';
 import {
@@ -14,12 +14,14 @@ import {
 import { useSettingsDraft } from './useSettingsDraft';
 import {
   computeVisibility,
+  scrollToAnchor,
   useActiveAnchor,
 } from './settingsNavigation';
 import './settingsWorkspace.css';
 
 export function SettingsPage(): React.ReactElement {
   const navigate = useNavigate();
+  const location = useLocation();
   const draftApi = useSettingsDraft();
   const { draft, original, loadError, reload, sections } = draftApi;
   const [query, setQuery] = useState('');
@@ -30,6 +32,15 @@ export function SettingsPage(): React.ReactElement {
   );
   const anchorIds = visibility.anchorIds;
   const activeAnchor = useActiveAnchor([...anchorIds], draft !== null);
+
+  // 从自动驾驶召回等入口带 #sec-* 跳入时，等草稿与分区挂载后滚动定位；
+  // 锚点被搜索/显隐过滤掉时不滚动，未知 id 由 scrollToAnchor 自身安全忽略。
+  const hashAnchor = location.hash.startsWith('#') ? location.hash.slice(1) : '';
+  useEffect(() => {
+    if (draft === null || hashAnchor === '' || !anchorIds.has(hashAnchor)) return;
+    const timer = window.setTimeout(() => { scrollToAnchor(hashAnchor); }, 60);
+    return () => { window.clearTimeout(timer); };
+  }, [draft, hashAnchor, anchorIds]);
 
   const sectionByAnchor = useMemo(() => {
     const map = new Map<string, (typeof sections)[number]>();

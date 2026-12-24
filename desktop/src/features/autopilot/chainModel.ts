@@ -124,6 +124,37 @@ export function waitingPlanId(item: ChainWaitingItem): string | null {
   return typeof item.plan_id === 'string' && item.plan_id.length > 0 ? item.plan_id : null;
 }
 
+/** 无单一责任方案、但有明确处理入口的召回原因；kind 由 Host 映射到具体路由。 */
+export type WaitingActionKind =
+  | 'asrEngine'
+  | 'ttsEngine'
+  | 'autopilotBudget'
+  | 'analysis'
+  | 'planning';
+
+export interface WaitingReasonAction {
+  kind: WaitingActionKind;
+  label: string;
+}
+
+/**
+ * 原因码 → 可执行入口。只收录目标页能真正解决该阻塞的码：
+ * 引擎不可用去对应引擎域，预算帽去自动档设置，取材/规划缺口回对应剧内阶段。
+ * 致命错误、连败熔断、取消/空批等聚合或环境口径不臆造单一跳转，仍只展示文案。
+ */
+const REASON_ACTIONS: Partial<Record<string, WaitingReasonAction>> = {
+  asr_unavailable: { kind: 'asrEngine', label: '检查转写引擎' },
+  voice_unavailable: { kind: 'ttsEngine', label: '检查配音引擎' },
+  export_budget_cap: { kind: 'autopilotBudget', label: '调整出片上限' },
+  plan_defaults_missing: { kind: 'planning', label: '补规划参数' },
+  no_analyzed_episode: { kind: 'analysis', label: '去分析' },
+  analysis_failed: { kind: 'analysis', label: '查看分析' },
+};
+
+export function waitingReasonAction(item: ChainWaitingItem): WaitingReasonAction | null {
+  return REASON_ACTIONS[item.reason_code] ?? null;
+}
+
 export interface ChainHeadline {
   /** 语义色调，供状态条映射到 AntD Tag/Alert type，避免组件各自猜状态。 */
   tone: 'default' | 'processing' | 'warning' | 'success' | 'error';

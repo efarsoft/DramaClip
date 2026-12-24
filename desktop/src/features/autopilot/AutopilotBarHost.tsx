@@ -1,10 +1,11 @@
 /** 自动驾驶条的项目级接线：轮询当前链、执行控制动作、待处理方案深链回审查。 */
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { dramaReviewPath } from '../../app/routes';
+import { dramaReviewPath, dramaTabPath } from '../../app/routes';
 import { AutopilotBar } from './AutopilotBar';
 import { AutopilotStartBar } from './AutopilotStartBar';
 import { useProductionChain } from './useProductionChain';
+import type { WaitingActionKind } from './chainModel';
 
 export interface AutopilotBarHostProps {
   projectId: string;
@@ -22,6 +23,25 @@ export function AutopilotBarHost({
   if (controller.loading) return null;
 
   if (controller.chain !== null) {
+    const handleReasonAction = (kind: WaitingActionKind): void => {
+      switch (kind) {
+        case 'asrEngine':
+          void navigate('/engines/asr');
+          break;
+        case 'ttsEngine':
+          void navigate('/engines/tts');
+          break;
+        case 'autopilotBudget':
+          void navigate('/settings#sec-autopilot');
+          break;
+        case 'analysis':
+          void navigate(dramaTabPath(projectId, 'analysis'));
+          break;
+        case 'planning':
+          void navigate(dramaTabPath(projectId, 'planning'));
+          break;
+      }
+    };
     return (
       <AutopilotBar
         key={controller.chain.id}
@@ -33,6 +53,7 @@ export function AutopilotBarHost({
         onLocatePlan={(planId) => {
           void navigate(dramaReviewPath(projectId, planId));
         }}
+        onReasonAction={handleReasonAction}
       />
     );
   }

@@ -94,6 +94,36 @@ it('待人工默认展开原因，带方案 id 的项可回审查定位', () => 
   expect(onLocatePlan).toHaveBeenCalledWith('plan-9');
 });
 
+it('引擎/预算类原因给处理入口动作；聚合熔断原因不臆造按钮', () => {
+  const waiting = chain({
+    status: 'waiting_human',
+    stage: 'exporting',
+    waiting: [
+      { reason_code: 'voice_unavailable', message: '缺少可用音色' },
+      { reason_code: 'export_budget_cap', message: '已达本剧上限' },
+      { reason_code: 'failure_circuit', message: '连续失败已熔断' },
+    ],
+  });
+  const onReasonAction = vi.fn();
+  renderBar({ chain: waiting, onReasonAction });
+
+  fireEvent.click(screen.getByRole('button', { name: '检查配音引擎' }));
+  expect(onReasonAction).toHaveBeenCalledWith('ttsEngine');
+  fireEvent.click(screen.getByRole('button', { name: '调整出片上限' }));
+  expect(onReasonAction).toHaveBeenCalledWith('autopilotBudget');
+  expect(screen.queryByRole('button', { name: /熔断|失败/ })).toBeNull();
+});
+
+it('未接原因动作回调时不渲染入口按钮，仅保留文案', () => {
+  const waiting = chain({
+    status: 'waiting_human',
+    waiting: [{ reason_code: 'asr_unavailable', message: '转写引擎不可用' }],
+  });
+  renderBar({ chain: waiting });
+  expect(screen.getByText('转写引擎不可用')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '检查转写引擎' })).toBeNull();
+});
+
 it('暂停态点继续触发 resume；动作进行中操作按钮禁用并显示 loading', () => {
   const paused = chain({ status: 'paused', stage: 'exporting' });
   const onAction = vi.fn();
