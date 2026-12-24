@@ -16,7 +16,7 @@ import logging
 import threading
 from typing import Any
 
-from dramaclip.api import chain_export_loop, chain_reconciler
+from dramaclip.api import chain_export_loop, chain_reconciler, chain_render_watch
 from dramaclip.flows.autopilot import load_policy
 from dramaclip.infra.storage.repos import production_chains as chains
 
@@ -67,6 +67,8 @@ class ChainReconcileDaemon:
             chain_export_loop.run_export_phase(
                 self._context, chain, exporter=self._exporter
             )
+        elif stage == chains.STAGE_RENDERING:
+            chain_render_watch.run_render_phase(self._context, chain)
         elif stage in (chains.STAGE_ANALYZING, chains.STAGE_PLANNING, ""):
             chain_reconciler.advance_chain(
                 self._context,

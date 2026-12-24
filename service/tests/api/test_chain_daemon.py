@@ -19,7 +19,7 @@ ENABLED = {"autopilot.enabled_global": "true"}
 
 @pytest.fixture
 def dispatched(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
-    calls: dict[str, list[str]] = {"advance": [], "export": []}
+    calls: dict[str, list[str]] = {"advance": [], "export": [], "render": []}
 
     def fake_advance(context, chain_id, **kwargs):  # noqa: ANN001
         calls["advance"].append(chain_id)
@@ -27,11 +27,17 @@ def dispatched(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     def fake_export(context, chain, **kwargs):  # noqa: ANN001
         calls["export"].append(chain["id"])
 
+    def fake_render(context, chain, **kwargs):  # noqa: ANN001
+        calls["render"].append(chain["id"])
+
     monkeypatch.setattr(
         daemon_mod.chain_reconciler, "advance_chain", fake_advance
     )
     monkeypatch.setattr(
         daemon_mod.chain_export_loop, "run_export_phase", fake_export
+    )
+    monkeypatch.setattr(
+        daemon_mod.chain_render_watch, "run_render_phase", fake_render
     )
     return calls
 
@@ -49,7 +55,7 @@ def test_disabled_switch_does_not_scan(
     daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db, {}))
 
     assert daemon.tick_once() == 0
-    assert dispatched == {"advance": [], "export": []}
+    assert dispatched == {"advance": [], "export": [], "render": []}
 
 
 def test_dispatch_by_stage_and_skip_human_states(
@@ -72,6 +78,14 @@ def test_dispatch_by_stage_and_skip_human_states(
         status=chains.STATUS_RUNNING,
         stage=chains.STAGE_EXPORTING,
     )
+    rendering = chains.create(memory_db, "p5")
+    chains.update_state(
+        memory_db,
+        rendering["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_RENDERING,
+    )
     paused = chains.create(memory_db, "p4")
     chains.update_state(memory_db, paused["id"], 0, status=chains.STATUS_PAUSED)
 
@@ -80,6 +94,7 @@ def test_dispatch_by_stage_and_skip_human_states(
 
     assert dispatched["advance"] == [enrolled["id"], planning["id"]]
     assert dispatched["export"] == [exporting["id"]]
+    assert dispatched["render"] == [rendering["id"]]
 
 
 def test_one_chain_failure_does_not_block_others(

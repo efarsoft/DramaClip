@@ -1,0 +1,227 @@
+"""rendering 终态守望：在途等待、成片完成、部分失败、全失败分类与批次隔离。"""
+
+from __future__ import annotations
+
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from dramaclip.api import chain_render_watch as watch
+from dramaclip.flows.autopilot import AutopilotPolicy
+from dramaclip.flows.job_errors import STOP_FAILURE_CIRCUIT, STOP_FATAL
+from dramaclip.infra.storage.repos import exports as exports_repo
+from dramaclip.infra.storage.repos import plans as plans_repo
+from dramaclip.infra.storage.repos import production_chains as chains
+from dramaclip.infra.storage.repos import projects as projects_repo
+
+BATCH = "batch-1"
+POLICY = AutopilotPolicy(
+    enabled=True, batch_exports=10, project_export_cap=100, failure_limit=3
+)
+
+
+@pytest.fixture
+def project(memory_db: sqlite3.Connection) -> str:
+    return projects_repo.create(memory_db, "剧 A", "D:/shows/a")["id"]
+
+
+def _plan(db: sqlite3.Connection, pid: str, batch_id: str = BATCH) -> dict:
+    return plans_repo.create(
+        db, pid, "quick_cut", ["e1"], {"clips": []}, batch_id=batch_id
+    )
+
+
+def _export(
+    db: sqlite3.Connection,
+    pid: str,
+    plan_id: str,
+    *,
+    status: str,
+    error: str | None = None,
+) -> str:
+    eid = exports_repo.create(db, pid, plan_id, "quick_cut")
+    if status == exports_repo.STATUS_COMPLETED:
+        exports_repo.mark_completed(db, eid, f"D:/out/{eid}.mp4")
+    elif status == exports_repo.STATUS_FAILED:
+        exports_repo.mark_failed(db, eid, error or "渲染失败")
+    elif status == exports_repo.STATUS_RUNNING:
+        exports_repo.mark_running(db, eid)
+    elif status == exports_repo.STATUS_CANCELLED:
+        exports_repo.mark_cancelled(db, eid)
+    return eid
+
+
+def _rendering_chain(
+    db: sqlite3.Connection, pid: str, batch_id: str = BATCH
+) -> dict:
+    chain = chains.create(db, pid)
+    return chains.update_state(
+        db,
+        chain["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_RENDERING,
+        plan_batch_id=batch_id,
+        export_batch_id=batch_id,
+    )
+
+
+def _context(db: sqlite3.Connection):
+    return SimpleNamespace(conn=db, settings={}, notifier=None)
+
+
+def test_active_render_stays_without_version_bump(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_RUNNING)
+    chain = _rendering_chain(memory_db, project)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == "stay"
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_RUNNING
+    assert fresh["version"] == chain["version"]
+
+
+def test_completed_exports_finish_chain(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    chain = _rendering_chain(memory_db, project)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_DONE
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_DONE
+    assert fresh["finished_at"] is not None
+    assert fresh["totals"]["rendered_completed"] == 1
+    assert fresh["totals"]["render_failed"] == 0
+
+
+def test_partial_failure_with_output_still_done_but_recorded(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _export(
+        memory_db,
+        project,
+        plan["id"],
+        status=exports_repo.STATUS_FAILED,
+        error="合成超时",
+    )
+    chain = _rendering_chain(memory_db, project)
+
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_DONE
+    assert fresh["totals"]["rendered_completed"] == 1
+    assert fresh["totals"]["render_failed"] == 1
+    assert fresh["totals"]["render_errors"][0]["error"] == "合成超时"
+
+
+def test_all_failed_below_threshold_waits_with_render_code(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_FAILED)
+    chain = _rendering_chain(memory_db, project)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == "wait_human"
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_WAITING_HUMAN
+    assert fresh["stop_reason"] == watch.REASON_RENDER_FAILED
+    assert fresh["waiting"][0]["reason_code"] == watch.REASON_RENDER_FAILED
+
+
+def test_fatal_render_error_waits_immediately(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    _export(
+        memory_db,
+        project,
+        plan["id"],
+        status=exports_repo.STATUS_FAILED,
+        error="401 Unauthorized: invalid api key",
+    )
+    chain = _rendering_chain(memory_db, project)
+
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_WAITING_HUMAN
+    assert fresh["stop_reason"] == STOP_FATAL
+
+
+def test_repeated_render_failures_hit_circuit(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    for _ in range(3):
+        _export(memory_db, project, plan["id"], status=exports_repo.STATUS_FAILED)
+    chain = _rendering_chain(memory_db, project)
+
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["stop_reason"] == STOP_FAILURE_CIRCUIT
+
+
+def test_all_cancelled_waits(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_CANCELLED)
+    chain = _rendering_chain(memory_db, project)
+
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_WAITING_HUMAN
+    assert fresh["stop_reason"] == watch.REASON_RENDER_CANCELLED
+
+
+def test_no_exports_waits_empty(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    chain = _rendering_chain(memory_db, project)
+
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["stop_reason"] == watch.REASON_RENDER_EMPTY
+
+
+def test_other_batch_exports_not_counted(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    other = _plan(memory_db, project, batch_id="batch-other")
+    _export(memory_db, project, other["id"], status=exports_repo.STATUS_COMPLETED)
+    chain = _rendering_chain(memory_db, project, batch_id=BATCH)
+
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["stop_reason"] == watch.REASON_RENDER_EMPTY
+
+
+def test_terminal_chain_is_noop(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    chain = _rendering_chain(memory_db, project)
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+    done = chains.get(memory_db, chain["id"])
+
+    result = watch.run_render_phase(_context(memory_db), done, policy=POLICY)
+    assert result.action == "noop"
