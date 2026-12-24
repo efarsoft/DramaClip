@@ -928,6 +928,18 @@ def test_possessive_appellation_with_unknown_owner_is_rejected(llm: Any) -> None
         _select()
 
 
+def test_possessive_single_char_kin_die_is_grounded_by_owner(llm: Any) -> None:
+    """口语单字亲属「爹/娘」与「妈/爸」同属合法称谓：「老周的爹」owner 有出处即可。"""
+    llm.queue.append(_payload_with_cast(["老周", "老周的爹"]))
+    assert len(_select()) == 3
+
+
+def test_possessive_extended_kin_titles_are_grounded_by_owner(llm: Any) -> None:
+    """父系/母系常见单字称谓（叔/舅/姑/奶等）在「X的称谓」结构里同样合法。"""
+    llm.queue.append(_payload_with_cast(["老周", "老周的舅"]))
+    assert len(_select()) == 3
+
+
 def test_one_bad_angle_does_not_kill_the_batch(llm: Any) -> None:
     """逐条淘汰：坏的那条只淘汰自己，凑够 K 条就交付、不重掷。"""
     bad = _angle(1, 1)
