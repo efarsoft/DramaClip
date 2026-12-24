@@ -88,6 +88,23 @@ export function isActiveChain(chain: ProductionChain): boolean {
   return ACTIVE_STATUSES.has(chain.status);
 }
 
+/** 后台对账器会自动推进的状态；全局暂停闸只门控这些链。 */
+export const RUNNABLE_STATUSES: ReadonlySet<string> = new Set([
+  'enrolled',
+  'running',
+]);
+
+export function isRunnableChain(chain: ProductionChain): boolean {
+  return RUNNABLE_STATUSES.has(chain.status);
+}
+
+/** 只读设置开关：与后端 config.get_bool 真值集对齐；缺键、脏值与非字符串按关闭。 */
+export function parseSwitchValue(raw: unknown): boolean {
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw !== 'string') return false;
+  return ['1', 'true', 'on', 'yes'].includes(raw.trim().toLowerCase());
+}
+
 /** 列表按创建时间倒序：取第一条未终结链作为自动驾驶条对象；没有返回 null。 */
 export function selectActiveChain(
   chains: readonly ProductionChain[] | null | undefined,

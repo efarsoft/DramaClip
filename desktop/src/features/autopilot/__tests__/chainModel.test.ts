@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   chainControls,
   describeChain,
+  isRunnableChain,
+  parseSwitchValue,
   selectActiveChain,
   selectAutopilotChain,
   waitingPlanId,
@@ -169,6 +171,25 @@ describe('chainControls', () => {
         canResume: false,
         canCancel: false,
       });
+    }
+  });
+});
+
+describe('全局暂停闸可见口径', () => {
+  it('只有 enrolled/running 是会被后台推进、受暂停闸门控的状态', () => {
+    expect(isRunnableChain(chain({ status: 'enrolled' }))).toBe(true);
+    expect(isRunnableChain(chain({ status: 'running' }))).toBe(true);
+    for (const status of ['waiting_human', 'paused', 'done', 'failed_fatal', 'cancelled'] as const) {
+      expect(isRunnableChain(chain({ status }))).toBe(false);
+    }
+  });
+
+  it('开关值对齐后端真值集，缺键与脏值按关闭', () => {
+    for (const on of ['1', 'true', 'TRUE', 'on', ' yes ', true]) {
+      expect(parseSwitchValue(on)).toBe(true);
+    }
+    for (const off of ['0', 'false', 'off', 'no', '', 'maybe', null, undefined, 1]) {
+      expect(parseSwitchValue(off)).toBe(false);
     }
   });
 });
