@@ -152,3 +152,35 @@ def test_lifecycle_transition_whitelist() -> None:
         lifecycle.ensure_transition(chains.STATUS_DONE, chains.STATUS_RUNNING)
     with pytest.raises(lifecycle.InvalidTransition):
         lifecycle.ensure_transition(chains.STATUS_PAUSED, chains.STATUS_DONE)
+
+
+def test_list_runnable_only_enrolled_and_running_oldest_first(
+    memory_db: sqlite3.Connection,
+) -> None:
+    enrolled = chains.create(memory_db, "p1")
+    running = chains.create(memory_db, "p2")
+    chains.update_state(
+        memory_db,
+        running["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_ANALYZING,
+    )
+    paused = chains.create(memory_db, "p3")
+    chains.update_state(memory_db, paused["id"], 0, status=chains.STATUS_PAUSED)
+    waiting = chains.create(memory_db, "p4")
+    chains.update_state(
+        memory_db, waiting["id"], 0, status=chains.STATUS_WAITING_HUMAN
+    )
+    cancelled = chains.create(memory_db, "p5")
+    chains.update_state(
+        memory_db, cancelled["id"], 0, status=chains.STATUS_CANCELLED
+    )
+
+    rows = chains.list_runnable(memory_db)
+    assert [row["id"] for row in rows] == [enrolled["id"], running["id"]]
+
+    assert [row["id"] for row in chains.list_runnable(memory_db, limit=1)] == [
+        enrolled["id"]
+    ]
+

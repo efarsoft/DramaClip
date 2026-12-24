@@ -173,6 +173,13 @@ def scan_episodes(context: AppContext, params: dict[str, Any]) -> list[dict[str,
     from dramaclip.api.analysis import autostart_after_scan
 
     autostart_after_scan(context, project_id, len(scanned))
+
+    # 无人值守总开关打开时登记持久自动链；默认关闭，不改变上面的既有自动分析行为。
+    from dramaclip.flows.chain_enrollment import enroll_for_import
+
+    enroll_for_import(
+        context.conn, project_id, getattr(context, "settings", None)
+    )
     return scanned
 
 

@@ -28,6 +28,9 @@ TERMINAL_STATUSES: tuple[str, ...] = (
     STATUS_CANCELLED,
 )
 
+#: 可被后台对账器自动推进的状态；paused / waiting_human 需人工显式继续，不在扫描内。
+RUNNABLE_STATUSES: tuple[str, ...] = (STATUS_ENROLLED, STATUS_RUNNING)
+
 STAGE_ANALYZING = "analyzing"
 STAGE_PLANNING = "planning"
 STAGE_EXPORTING = "exporting"
@@ -137,6 +140,23 @@ def list_by_project(
         f"SELECT {', '.join(_COLUMNS)} FROM production_chains"
         " WHERE project_id = ? ORDER BY created_at DESC, rowid DESC",
         (project_id,),
+    ).fetchall()
+    return [_row(row) for row in rows]
+
+
+def list_runnable(conn: sqlite3.Connection, limit: int = 50) -> list[dict[str, Any]]:
+    """跨项目取最早创建的一批 enrolled/running 链供后台对账。
+
+    按创建时间正序（同毫秒用 rowid 兜底），让先导入的剧先被推进；暂停与待人工链
+    不占用对账批次，用户 resume 把状态改回 running 后下一轮自然重新进入扫描。
+    """
+    placeholders = ", ".join("?" for _ in RUNNABLE_STATUSES)
+    safe_limit = max(1, min(int(limit), 200))
+    rows = conn.execute(
+        f"SELECT {', '.join(_COLUMNS)} FROM production_chains"
+        f" WHERE status IN ({placeholders})"
+        " ORDER BY created_at ASC, rowid ASC LIMIT ?",
+        (*RUNNABLE_STATUSES, safe_limit),
     ).fetchall()
     return [_row(row) for row in rows]
 

@@ -486,6 +486,11 @@ class ServiceApp:
         if (state := gateway.sync(settings)) is not None:
             print(f"[agent-gateway] {state}")
         _auto_resume_exports(context, settings)
+        # 导入即走持久链的后台对账器；总开关关闭时空转轮询不推进任何链，线程随进程退出。
+        from dramaclip.api.chain_daemon import ChainReconcileDaemon
+
+        chain_daemon = ChainReconcileDaemon(context)
+        chain_daemon.start()
         self._install_signal_handlers()
         try:
             self._serve(router, read_router, rpc_executor, query_executor)
@@ -515,6 +520,7 @@ class ServiceApp:
             while not self._stop.is_set():
                 self._stop.wait(_STOP_POLL_SECONDS)
         finally:
+            chain_daemon.stop()
             rpc_executor.shutdown(wait=True)
             job_executor.shutdown(wait=True)
             gateway.stop()

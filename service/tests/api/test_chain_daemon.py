@@ -1,0 +1,149 @@
+"""后台对账 daemon：开关、按阶段分派、异常隔离、同链锁与线程启停。
+
+执行器自身的状态推进由 chain_reconciler / chain_export_loop 的测试覆盖；这里只验证
+调度层从库里捞链、分派、隔离故障与可停止，不重复构造规划/导出业务数据。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+
+from dramaclip.api import chain_daemon as daemon_mod
+from dramaclip.infra.storage.repos import production_chains as chains
+
+ENABLED = {"autopilot.enabled_global": "true"}
+
+
+@pytest.fixture
+def dispatched(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
+    calls: dict[str, list[str]] = {"advance": [], "export": []}
+
+    def fake_advance(context, chain_id, **kwargs):  # noqa: ANN001
+        calls["advance"].append(chain_id)
+
+    def fake_export(context, chain, **kwargs):  # noqa: ANN001
+        calls["export"].append(chain["id"])
+
+    monkeypatch.setattr(
+        daemon_mod.chain_reconciler, "advance_chain", fake_advance
+    )
+    monkeypatch.setattr(
+        daemon_mod.chain_export_loop, "run_export_phase", fake_export
+    )
+    return calls
+
+
+def _context(db: sqlite3.Connection, settings: dict | None = None):
+    return SimpleNamespace(
+        conn=db, settings=ENABLED if settings is None else settings
+    )
+
+
+def test_disabled_switch_does_not_scan(
+    memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
+) -> None:
+    chains.create(memory_db, "p1")
+    daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db, {}))
+
+    assert daemon.tick_once() == 0
+    assert dispatched == {"advance": [], "export": []}
+
+
+def test_dispatch_by_stage_and_skip_human_states(
+    memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
+) -> None:
+    enrolled = chains.create(memory_db, "p1")  # 空 stage 按 analyzing
+    planning = chains.create(memory_db, "p2")
+    chains.update_state(
+        memory_db,
+        planning["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_PLANNING,
+    )
+    exporting = chains.create(memory_db, "p3")
+    chains.update_state(
+        memory_db,
+        exporting["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_EXPORTING,
+    )
+    paused = chains.create(memory_db, "p4")
+    chains.update_state(memory_db, paused["id"], 0, status=chains.STATUS_PAUSED)
+
+    daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db))
+    daemon.tick_once()
+
+    assert dispatched["advance"] == [enrolled["id"], planning["id"]]
+    assert dispatched["export"] == [exporting["id"]]
+
+
+def test_one_chain_failure_does_not_block_others(
+    memory_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = chains.create(memory_db, "p1")
+    second = chains.create(memory_db, "p2")
+    processed: list[str] = []
+
+    def flaky_advance(context, chain_id, **kwargs):  # noqa: ANN001
+        if chain_id == first["id"]:
+            raise RuntimeError("boom")
+        processed.append(chain_id)
+
+    monkeypatch.setattr(
+        daemon_mod.chain_reconciler, "advance_chain", flaky_advance
+    )
+    daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db))
+
+    # 不抛异常，且排在后面的链仍被处理。
+    daemon.tick_once()
+    assert processed == [second["id"]]
+
+
+def test_locked_chain_skipped_on_overlapping_tick(
+    memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
+) -> None:
+    chain = chains.create(memory_db, "p1")
+    daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db))
+    lock = daemon._lock_for(chain["id"])
+    lock.acquire()
+    try:
+        daemon.tick_once()
+    finally:
+        lock.release()
+
+    assert dispatched["advance"] == []
+
+
+def test_daemon_restart_recovers_runnable_chain_from_db(
+    memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
+) -> None:
+    chain = chains.create(memory_db, "p1")
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_ANALYZING,
+    )
+
+    # 不保留任何内存状态：新实例仅凭库里的 running 链继续推进。
+    daemon_mod.ChainReconcileDaemon(_context(memory_db)).tick_once()
+    assert dispatched["advance"] == [chain["id"]]
+
+
+def test_start_and_stop_joins_thread(
+    memory_db: sqlite3.Connection,
+) -> None:
+    daemon = daemon_mod.ChainReconcileDaemon(
+        _context(memory_db, {}), interval_s=60
+    )
+    daemon.start()
+    assert daemon._thread is not None and daemon._thread.is_alive()
+
+    daemon.stop(timeout=2)
+    assert daemon._thread is None
