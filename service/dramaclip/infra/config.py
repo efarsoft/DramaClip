@@ -216,6 +216,16 @@ DEFAULTS: dict[str, str] = {
     "agent_gateway.port": "8340",
     # 空 = 首次启用时自动生成并写回（偏好设置页可见）
     "agent_gateway.token": "",
+    # 无人值守自动链总开关与成本闸（唯一解析/钳制在 flows/autopilot.py）。默认关：
+    # 未经首次预算授权不自动发起规划、TTS 与渲染；编排器按这几个值决定每批提交数、
+    # 单剧累计帽与连续失败熔断。计数以 exports 持久记录为准，不放在编排进程内存里。
+    "autopilot.enabled_global": "false",
+    # 单次自动导出提交名额；服务端绝对硬顶与 export.auto_batch 入参校验共用同一常量。
+    "autopilot.batch_exports": "10",
+    # 单项目自动导出累计受理上限（跨批次，按 exports 记录重算，重启后续算）。
+    "autopilot.max_exports_per_project": "100",
+    # 连续非致命提交失败达到该数即熔断暂停；额度/鉴权/磁盘等致命错误不受阈值限制。
+    "autopilot.max_consecutive_failures": "3",
 }
 
 Settings = dict[str, str]

@@ -15,10 +15,11 @@ from typing import Any
 
 from dramaclip.api.context import AppContext
 from dramaclip.flows import auto_export as auto_export_flow
+from dramaclip.flows.autopilot import MAX_BATCH_EXPORTS_HARD
 from dramaclip.transport.rpc import INVALID_PARAMS, RpcDomainError
 
-#: 单次自动批量提交的服务端绝对上限（无论客户端传多大）。
-_HARD_MAX_EXPORTS = 20
+#: 单次自动批量提交的服务端绝对上限（无论客户端传多大）；与自动链预算策略同一真相。
+_HARD_MAX_EXPORTS = MAX_BATCH_EXPORTS_HARD
 
 
 def _cap(raw: Any) -> int:

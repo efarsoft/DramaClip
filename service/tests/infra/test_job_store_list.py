@@ -55,6 +55,24 @@ def test_list_recent_order_is_stable_within_same_millisecond(memory_db: sqlite3.
     assert len(set(first)) == 12
 
 
+def test_find_active_filters_by_ref_type_and_terminal(memory_db: sqlite3.Connection) -> None:
+    store = jobs_mod.JobStore(memory_db)
+    live_plan = store.create("narration", ref_id="p1")
+    store.mark_running(live_plan)
+    finished_plan = store.create("narration", ref_id="p1")
+    store.mark_completed(finished_plan)
+    live_analysis = store.create("analysis", ref_id="p1")
+    store.mark_running(live_analysis)
+    other_project = store.create("narration", ref_id="p2")
+    store.mark_running(other_project)
+
+    assert store.find_active("p1", ("narration",))["id"] == live_plan
+    assert store.find_active("p1", ("analysis",))["id"] == live_analysis
+    assert store.find_active("p2", ("narration",))["id"] == other_project
+    assert store.find_active("missing", ("narration",)) is None
+    assert store.find_active("p1", ()) is None
+
+
 def test_active_only_keeps_unknown_non_terminal_status(memory_db: sqlite3.Connection) -> None:
     """过滤按「不在终态集」，不是「在已知活跃集」——将来加新状态不会静默消失。"""
     store = jobs_mod.JobStore(memory_db)

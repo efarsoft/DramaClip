@@ -24,6 +24,9 @@ SKIP_STOPPED = "chain_stopped"
 #: 自动链整体停止的顶层原因（汇总 ``stop_reason``）：致命错误第一条即停。
 STOP_FATAL = "fatal_error"
 
+#: 非致命提交失败连续累积到阈值后熔断暂停（区别于单条致命错误的 ``fatal_error``）。
+STOP_FAILURE_CIRCUIT = "failure_circuit"
+
 
 def is_fatal_job_error(exc: BaseException) -> bool:
     """额度 / 鉴权 / 磁盘类错误重试必然再败：规划停批、自动导出停止提交。

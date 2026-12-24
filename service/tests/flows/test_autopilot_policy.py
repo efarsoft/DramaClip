@@ -1,0 +1,106 @@
+"""自动链预算与熔断纯策略：默认钳制、持久用量口径、连败归约。"""
+
+from __future__ import annotations
+
+from dramaclip.flows import autopilot, job_errors
+
+
+def test_load_policy_uses_registered_defaults() -> None:
+    policy = autopilot.load_policy({})
+
+    assert policy.enabled is False
+    assert policy.batch_exports == 10
+    assert policy.project_export_cap == 100
+    assert policy.failure_limit == 3
+
+
+def test_load_policy_clamps_dirty_and_out_of_range_values() -> None:
+    policy = autopilot.load_policy({
+        "autopilot.enabled_global": "true",
+        "autopilot.batch_exports": "999",
+        "autopilot.max_exports_per_project": "0",
+        "autopilot.max_consecutive_failures": "not-a-number",
+    })
+
+    assert policy.enabled is True
+    assert policy.batch_exports == autopilot.MAX_BATCH_EXPORTS_HARD
+    assert policy.project_export_cap == 1
+    # 脏值先由 config 回退 DEFAULTS，再进入区间钳制。
+    assert policy.failure_limit == 3
+
+
+def test_count_export_usage_counts_accepted_statuses_only() -> None:
+    rows = [
+        {"status": "pending"},
+        {"status": "running"},
+        {"status": "completed"},
+        {"status": "failed"},
+        {"status": "cancelled"},
+        {},
+    ]
+
+    assert autopilot.count_export_usage(rows) == 4
+
+
+def test_batch_limit_is_min_of_request_and_project_remaining() -> None:
+    remaining = autopilot.batch_limit_for_remaining
+
+    assert remaining(requested_batch=10, used=95, project_cap=100) == 5
+    assert remaining(requested_batch=10, used=100, project_cap=100) == 0
+    assert remaining(requested_batch=3, used=10, project_cap=100) == 3
+
+
+def test_fatal_stop_opens_circuit_immediately() -> None:
+    circuit = autopilot.observe_export_batch(
+        previous_streak=0,
+        failure_limit=3,
+        submitted=0,
+        stop_reason=job_errors.STOP_FATAL,
+    )
+
+    assert circuit.open is True
+    assert circuit.reason == job_errors.STOP_FATAL
+
+
+def test_successful_submission_resets_transient_streak() -> None:
+    circuit = autopilot.observe_export_batch(
+        previous_streak=2,
+        failure_limit=3,
+        submitted=1,
+        failed_transient=1,
+    )
+
+    assert circuit.open is False
+    assert circuit.streak == 0
+
+
+def test_cost_skips_and_content_rejections_do_not_grow_streak() -> None:
+    circuit = autopilot.observe_export_batch(
+        previous_streak=1,
+        failure_limit=3,
+        submitted=0,
+        failed_transient=0,
+    )
+
+    assert circuit.open is False
+    assert circuit.streak == 1
+
+
+def test_transient_failures_accumulate_until_circuit_opens() -> None:
+    first = autopilot.observe_export_batch(
+        previous_streak=0,
+        failure_limit=3,
+        submitted=0,
+        failed_transient=2,
+    )
+    assert first.open is False
+    assert first.streak == 2
+
+    second = autopilot.observe_export_batch(
+        previous_streak=first.streak,
+        failure_limit=3,
+        submitted=0,
+        failed_transient=1,
+    )
+    assert second.open is True
+    assert second.reason == job_errors.STOP_FAILURE_CIRCUIT

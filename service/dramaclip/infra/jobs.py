@@ -6,7 +6,7 @@ import json
 import logging
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -244,6 +244,28 @@ class JobStore:
             params,
         ).fetchall()
         return [self._parse_row(row) for row in rows]
+
+    def find_active(
+        self, ref_id: str, types: Collection[str]
+    ) -> dict[str, Any] | None:
+        """按业务归属（``ref_id``）与作业类型取最近一个非终态作业；没有则 None。
+
+        自动编排重入时用它认领已在跑的分析 / 规划批，避免重复创建作业与重复消耗
+        LLM；判活口径与 ``list_recent(active_only=True)`` 相同（不在终态集即活跃），
+        但不受最近 N 条列表窗口限制。
+        """
+        if not types:
+            return None
+        type_marks = ", ".join("?" for _ in types)
+        terminal_marks = ", ".join("?" for _ in _TERMINAL_STATUSES)
+        row = self._conn.execute(
+            f"SELECT {', '.join(self._LIST_COLUMNS)} FROM jobs"
+            f" WHERE ref_id = ? AND type IN ({type_marks})"
+            f" AND status NOT IN ({terminal_marks})"
+            " ORDER BY created_at DESC, id DESC LIMIT 1",
+            (ref_id, *types, *_TERMINAL_STATUSES),
+        ).fetchone()
+        return self._parse_row(row) if row is not None else None
 
     @classmethod
     def _parse_row(cls, row: tuple[Any, ...]) -> dict[str, Any]:
