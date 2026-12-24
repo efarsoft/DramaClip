@@ -426,6 +426,39 @@ const EXPORT_SECTION: SectionSpec = {
   ],
 };
 
+/** 无人值守自动链总闸与成本帽；键由 flows/autopilot 解析、扫集后 enroll 消费。 */
+const AUTOPILOT_SECTION: SectionSpec = {
+  id: 'autopilot',
+  title: '无人值守出片',
+  subtitle: '导入新剧后自动分析、规划并连续提交配音渲染，只在硬阻断与费用上限处停下叫人',
+  fields: [
+    {
+      key: 'autopilot.enabled_global',
+      label: '导入新剧后自动出片',
+      type: 'switch',
+      help: '默认关闭。开启并保存后，每次导入扫集完成都会自动建立一条生产链，按下面预算连续完成分析、规划、配音与渲染，无需逐集确认；达到预算或单剧上限、音色或引擎不可用、鉴权或磁盘错误、连续失败熔断时会自动暂停，并在剧内顶部状态条叫你处理。关闭只影响之后新导入的自动登记，已建立的链仍可在剧内继续、暂停或终止；已有项目不会补跑，可进入该剧手动开启。',
+    },
+    {
+      key: 'autopilot.batch_exports',
+      label: '每批自动提交条数',
+      type: 'number',
+      min: 1,
+      max: 20,
+      revealIfOn: 'autopilot.enabled_global',
+      help: '一轮最多连续提交多少条方案的配音与渲染；服务端硬顶为 20。',
+    },
+    {
+      key: 'autopilot.max_exports_per_project',
+      label: '单剧累计出片上限',
+      type: 'number',
+      min: 1,
+      max: 500,
+      revealIfOn: 'autopilot.enabled_global',
+      help: '同一部剧跨批次累计自动提交的总帽（失败重试也计入，手动取消的不计）；达到上限且没有在途渲染时停下叫人，避免无限产生配音与渲染开销。',
+    },
+  ],
+};
+
 const DOWNLOAD_SECTION: SectionSpec = {
   id: 'download',
   title: '下载加速',
@@ -517,6 +550,7 @@ const HARDWARE_SECTION: SectionSpec = {
 export function buildSections(dynamic: DynamicOptions): readonly SectionSpec[] {
   return [
     EXPORT_SECTION,
+    AUTOPILOT_SECTION,
     productionSection(dynamic),
     ANALYSIS_SECTION,
     subtitleSection(dynamic),

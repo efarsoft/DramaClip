@@ -4,6 +4,7 @@ import type { FieldSpec, SectionSpec, SettingsMap } from './sections';
 
 export const SETTINGS_ANCHORS: readonly { id: string; label: string }[] = [
   { id: 'sec-export', label: '出片与声音' },
+  { id: 'sec-autopilot', label: '自动出片' },
   { id: 'sec-production', label: '文案与解说' },
   { id: 'sec-analysis', label: '素材分析' },
   { id: 'sec-subtitle', label: '字幕' },

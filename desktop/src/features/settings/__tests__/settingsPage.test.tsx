@@ -243,3 +243,23 @@ it('自定义导出目录：选择目录后进入差异，保存提交 export.ou
   const params = api.update.mock.calls[0]?.[0] as { values: Record<string, string> };
   expect(params.values['export.output_dir']).toBe('D:\\Renders');
 });
+
+it('无人值守总闸默认关，开启后展开预算项并只提交该差异键', async () => {
+  api.get.mockResolvedValue(VALUES);
+  api.listStyles.mockResolvedValue([]);
+  api.listPresets.mockResolvedValue([]);
+  page();
+
+  const enabled = await screen.findByRole('switch', { name: '导入新剧后自动出片' });
+  expect(enabled.getAttribute('aria-checked')).toBe('false');
+  expect(screen.queryByText('每批自动提交条数')).toBeNull();
+
+  fireEvent.click(enabled);
+  expect(await screen.findByText('每批自动提交条数')).toBeTruthy();
+  expect(screen.getByText('单剧累计出片上限')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+  await waitFor(() => { expect(api.update).toHaveBeenCalledTimes(1); });
+  const params = api.update.mock.calls[0]?.[0] as { values: Record<string, string> };
+  expect(params.values).toEqual({ 'autopilot.enabled_global': 'true' });
+});

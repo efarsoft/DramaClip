@@ -49,6 +49,9 @@ const KNOWN_KEYS = new Set([
   'narration.script_audit',
   'desktop.notify_export_done',
   'export.output_dir',
+  'autopilot.enabled_global',
+  'autopilot.batch_exports',
+  'autopilot.max_exports_per_project',
   'download.hf_mirror',
   'download.ms_base',
   'hardware.max_parallel_jobs',
@@ -203,9 +206,10 @@ describe('键与消费端同源验收', () => {
     }
   });
 
-  it('分区顺序：出片 → 生产线默认值 → 分析 → 字幕 → Agent 网关 → 下载 → 硬件', () => {
+  it('分区顺序：出片 → 自动出片 → 生产线默认值 → 分析 → 字幕 → Agent 网关 → 下载 → 硬件', () => {
     expect(buildSections(dynamic).map((s) => s.id)).toEqual([
       'export',
+      'autopilot',
       'production',
       'analysis',
       'subtitle',
@@ -287,5 +291,31 @@ describe('设置 V2 结构（2026-12 设计稿）', () => {
     for (const s of buildSections(dynamic)) {
       expect(s.subtitle && s.subtitle.length > 0, s.id).toBe(true);
     }
+  });
+});
+
+describe('无人值守自动出片总闸（导入即走）', () => {
+  it('主开关默认语义为关闭，预算字段随开关展开且范围对齐服务端硬顶', () => {
+    const auto = section('autopilot');
+    const enabled = auto.fields.find((f) => f.key === 'autopilot.enabled_global');
+    const batch = auto.fields.find((f) => f.key === 'autopilot.batch_exports');
+    const cap = auto.fields.find((f) => f.key === 'autopilot.max_exports_per_project');
+
+    expect(enabled?.type).toBe('switch');
+    expect(enabled?.help).toContain('默认关闭');
+    expect(batch?.type).toBe('number');
+    expect(batch?.min).toBe(1);
+    expect(batch?.max).toBe(20);
+    expect(batch?.revealIfOn).toBe('autopilot.enabled_global');
+    expect(cap?.type).toBe('number');
+    expect(cap?.min).toBe(1);
+    expect(cap?.max).toBe(500);
+    expect(cap?.revealIfOn).toBe('autopilot.enabled_global');
+  });
+
+  it('帮助文案说清停止条件与对已有链/已有项目的边界，不承诺自动补跑', () => {
+    const help = section('autopilot').fields[0]?.help ?? '';
+    expect(help).toContain('暂停');
+    expect(help).toContain('已有项目不会补跑');
   });
 });
