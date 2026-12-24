@@ -86,6 +86,27 @@ def test_cost_skips_and_content_rejections_do_not_grow_streak() -> None:
     assert circuit.streak == 1
 
 
+def test_chain_settings_override_batch_limit_with_clamp() -> None:
+    base = autopilot.load_policy({})
+
+    assert autopilot.policy_for_chain(base, {"batch_exports": 2}).batch_exports == 2
+    assert (
+        autopilot.policy_for_chain(base, {"batch_exports": 9999}).batch_exports
+        == autopilot.MAX_BATCH_EXPORTS_HARD
+    )
+
+
+def test_chain_settings_ignore_dirty_or_missing_batch_override() -> None:
+    base = autopilot.load_policy({})
+
+    assert autopilot.policy_for_chain(base, None) is base
+    assert autopilot.policy_for_chain(base, {}) is base
+    assert autopilot.policy_for_chain(base, {"batch_exports": "x"}) is base
+    assert autopilot.policy_for_chain(base, {"batch_exports": True}) is base
+    # 非预算键不影响基线。
+    assert autopilot.policy_for_chain(base, {"mode": "quick"}) is base
+
+
 def test_transient_failures_accumulate_until_circuit_opens() -> None:
     first = autopilot.observe_export_batch(
         previous_streak=0,

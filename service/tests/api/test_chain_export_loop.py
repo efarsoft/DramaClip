@@ -148,6 +148,32 @@ def test_submitted_exports_update_totals_and_cursor(
     assert saved["totals"]["failure_streak"] == 0
 
 
+def test_chain_batch_override_flows_to_exporter(
+    ctx: SimpleNamespace, memory_db: sqlite3.Connection
+) -> None:
+    pid = _project(memory_db)
+    batch = "batch-override"
+    plan_id = _plan(memory_db, pid, batch)
+    created = chains.create(memory_db, pid, settings={"batch_exports": 2})
+    chain = chains.update_state(
+        memory_db,
+        created["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_EXPORTING,
+        plan_batch_id=batch,
+    )
+    calls: list[dict[str, Any]] = []
+
+    loop.run_export_phase(
+        ctx,
+        chain,
+        exporter=_exporter(memory_db, pid, plan_id, submit=1, calls=calls),
+    )
+
+    assert calls[0]["max_exports"] == 2
+
+
 def test_consecutive_transient_failures_open_circuit(
     ctx: SimpleNamespace,
     memory_db: sqlite3.Connection,

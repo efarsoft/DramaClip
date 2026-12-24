@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from dramaclip.flows import job_errors
@@ -67,6 +67,30 @@ def load_policy(settings: Mapping[str, str]) -> AutopilotPolicy:
             1,
             MAX_FAILURE_LIMIT_HARD,
         ),
+    )
+
+
+def policy_for_chain(
+    base: AutopilotPolicy, chain_settings: Mapping[str, Any] | None
+) -> AutopilotPolicy:
+    """用链创建时的预算覆盖快照派生本轮策略；非法覆盖一律回退全局基线。
+
+    链 ``settings_json`` 是 RPC 可控的自由对象，不能直接信任：布尔、非数字、越界值
+    都经同一硬顶钳制或忽略，避免绕过 ``load_policy`` 的范围约束。当前只开放每批
+    提交上限；单剧总帽与连败阈值仍由全局设置决定。
+    """
+    if not isinstance(chain_settings, Mapping):
+        return base
+    raw = chain_settings.get("batch_exports")
+    if raw is None or isinstance(raw, bool):
+        return base
+    try:
+        requested = int(raw)
+    except (TypeError, ValueError):
+        return base
+    return replace(
+        base,
+        batch_exports=_clamp_int(requested, 1, MAX_BATCH_EXPORTS_HARD),
     )
 
 

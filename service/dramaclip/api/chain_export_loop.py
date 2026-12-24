@@ -274,7 +274,10 @@ def run_export_phase(
             export_batch_id,
         )
 
-    pol = policy or autopilot.load_policy(getattr(context, "settings", None) or {})
+    pol = policy or autopilot.policy_for_chain(
+        autopilot.load_policy(getattr(context, "settings", None) or {}),
+        chain.get("settings"),
+    )
     rows_before = exports_repo.list_by_project(context.conn, project_id)
     used_before = autopilot.count_export_usage(rows_before)
     active_before = _active_exports(rows_before)

@@ -48,14 +48,24 @@ def _context(db: sqlite3.Connection, settings: dict | None = None):
     )
 
 
-def test_disabled_switch_does_not_scan(
+def test_no_runnable_chain_scans_nothing(
     memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
 ) -> None:
-    chains.create(memory_db, "p1")
     daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db, {}))
 
     assert daemon.tick_once() == 0
     assert dispatched == {"advance": [], "export": [], "render": []}
+
+
+def test_manual_chain_advances_even_when_auto_enroll_disabled(
+    memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
+) -> None:
+    # enabled_global 缺省为 false：它只负责扫集后自动建链，不阻挡已显式创建的链。
+    chain = chains.create(memory_db, "p1", trigger_source=chains.TRIGGER_MANUAL)
+    daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db, {}))
+
+    assert daemon.tick_once() == 1
+    assert dispatched["advance"] == [chain["id"]]
 
 
 def test_dispatch_by_stage_and_skip_human_states(

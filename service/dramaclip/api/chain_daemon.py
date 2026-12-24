@@ -17,7 +17,6 @@ import threading
 from typing import Any
 
 from dramaclip.api import chain_export_loop, chain_reconciler, chain_render_watch
-from dramaclip.flows.autopilot import load_policy
 from dramaclip.infra.storage.repos import production_chains as chains
 
 logger = logging.getLogger("dramaclip.chain_daemon")
@@ -57,10 +56,6 @@ class ChainReconcileDaemon:
                 self._locks[chain_id] = lock
             return lock
 
-    def _enabled(self) -> bool:
-        settings = getattr(self._context, "settings", None)
-        return load_policy(settings if isinstance(settings, dict) else {}).enabled
-
     def _process(self, chain: dict[str, Any]) -> None:
         stage = chain.get("stage") or chains.STAGE_ANALYZING
         if stage == chains.STAGE_EXPORTING:
@@ -79,10 +74,12 @@ class ChainReconcileDaemon:
         # rendering 及未知阶段：终态守望接入前不做写动作。
 
     def tick_once(self) -> int:
-        """扫描并推进一轮，返回实际尝试处理的链数；总开关关闭时直接返回 0。"""
-        if not self._enabled():
-            return 0
+        """扫描并推进一轮，返回实际尝试处理的链数。
 
+        这里不再用「导入自动 enroll」总开关当推进闸：开关只决定扫集后是否自动建链；
+        已经存在的链（含用户手动启动）代表显式编排意图，daemon 都应推进。暂停、
+        待人工与终态链不在 ``list_runnable`` 的 SQL 状态集合内，用户介入后不会被捞起。
+        """
         handled = 0
         for chain in chains.list_runnable(self._context.conn, self._limit):
             lock = self._lock_for(chain["id"])
