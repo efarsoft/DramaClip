@@ -34,6 +34,9 @@ REASON_PLAN_CANCELLED = "plan_cancelled"
 REASON_PLAN_EMPTY = "plan_empty"
 REASON_PLAN_STATE_UNKNOWN = "plan_state_unknown"
 REASON_ANALYSIS_FAILED = "analysis_failed"
+#: 执行器在发起规划前发现缺少可用模式依据 / 真实规划入口同步报错时使用。
+REASON_PLAN_DEFAULTS_MISSING = "plan_defaults_missing"
+REASON_PLAN_START_FAILED = "plan_start_failed"
 
 #: 已暂停 / 待人工 / 终态的链不由周期对账自动推进，需用户显式继续。
 HUMAN_OR_TERMINAL_STATUSES = frozenset(

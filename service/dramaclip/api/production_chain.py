@@ -120,6 +120,7 @@ def _transition(
     *,
     target: str,
     clear_stop_reason: bool = False,
+    clear_waiting: bool = False,
 ) -> dict[str, Any]:
     chain = _load_chain(context, params)
 
@@ -136,6 +137,9 @@ def _transition(
             expected,
             status=target,
             reset_stop_reason=clear_stop_reason,
+            # waiting 是待人工收件箱快照；用户显式继续即视为已接手，清空旧阻断项，
+            # 否则同一原因会在收件箱里一直挂着（问题若仍在，下轮对账会重新写入）。
+            waiting=[] if clear_waiting else None,
         )
     except lifecycle.InvalidTransition as exc:
         raise RpcDomainError(_ERR_CHAIN_CONFLICT, str(exc)) from None
@@ -156,6 +160,7 @@ def resume(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         params,
         target=chains.STATUS_RUNNING,
         clear_stop_reason=True,
+        clear_waiting=True,
     )
 
 

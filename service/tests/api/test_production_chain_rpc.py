@@ -149,6 +149,28 @@ def test_pause_resume_cancel_lifecycle_and_idempotency(
     assert exc.value.code == -32503
 
 
+def test_resume_clears_waiting_inbox_and_stop_reason(
+    ctx: SimpleNamespace, memory_db: sqlite3.Connection
+) -> None:
+    pid = _project(memory_db)
+    chain = api.start(ctx, {"project_id": pid})
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        0,
+        status=chains.STATUS_WAITING_HUMAN,
+        stop_reason="asr_unavailable",
+        waiting=[{"code": "asr_unavailable", "message": "缺模型"}],
+    )
+
+    resumed = api.resume(ctx, {"chain_id": chain["id"]})
+
+    assert resumed["status"] == chains.STATUS_RUNNING
+    assert resumed["waiting"] == []
+    assert not resumed["stop_reason"]
+    _assert_model("production_chain.resume", resumed)
+
+
 def test_stale_expected_version_returns_conflict(
     ctx: SimpleNamespace, memory_db: sqlite3.Connection
 ) -> None:

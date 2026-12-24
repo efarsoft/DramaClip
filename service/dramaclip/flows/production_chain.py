@@ -12,6 +12,8 @@ from dramaclip.infra.storage.repos import production_chains as repo
 _ALLOWED: dict[str, frozenset[str]] = {
     repo.STATUS_ENROLLED: frozenset({
         repo.STATUS_RUNNING,
+        # 首次对账即遇缺 ASR / 0 可用集时，链不必先经过一次 running 才能叫人。
+        repo.STATUS_WAITING_HUMAN,
         repo.STATUS_PAUSED,
         repo.STATUS_CANCELLED,
         repo.STATUS_FAILED_FATAL,
