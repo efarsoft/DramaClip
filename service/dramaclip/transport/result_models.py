@@ -494,8 +494,11 @@ class AutoBatchExportEntry(_WireModel):
 
 
 class AutoBatchItem(_WireModel):
-    """跳过 / 拒绝条目。跳过是成本策略（duplicate_overlap、batch_limit、
-    chain_stopped），拒绝是内容守卫；advisories 仅标记，overlap 字段用于展示撞片率。"""
+    """跳过 / 拒绝条目。
+
+    跳过是成本策略（duplicate_overlap、batch_limit、already_exported、
+    chain_stopped），拒绝是内容守卫；advisories 仅标记，overlap 字段用于展示撞片率。
+    """
 
     plan_id: str
     reason: str | None = None

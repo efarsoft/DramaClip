@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
 from dramaclip.engines.narration.models import PlanData, TimelineSegment
+from dramaclip.engines.semantic.llm_client import LlmQuotaExceeded
 from dramaclip.flows import auto_export, job_errors
 
 
@@ -130,6 +130,36 @@ def test_active_export_is_reused_and_does_not_consume_new_quota() -> None:
     assert by_id["a"]["deduped"] is True and by_id["a"]["export_id"] == "e-running"
     assert by_id["b"]["status"] == "submitted"
     assert result["summary"]["deduped"] == 1 and result["summary"]["submitted"] == 1
+
+
+def test_completed_export_is_not_resubmitted_next_tick() -> None:
+    """导出完成后没有在途记录，下一周期也不能把同一方案当新候选重渲。"""
+    rows = [
+        _row("a", _clip(episode="ep1")),
+        _row("b", _clip(episode="ep2")),
+    ]
+
+    calls, result = _run(rows, exported_plan_ids={"a"})
+
+    assert calls == ["b"]
+    skipped = {item["plan_id"]: item for item in result["skipped"]}
+    assert skipped["a"]["reason_code"] == job_errors.SKIP_ALREADY_EXPORTED
+    assert result["summary"]["submitted"] == 1
+
+
+def test_completed_plan_ids_only_counts_success_and_aliases_field() -> None:
+    rows = [
+        {"narration_plan_id": "done", "status": "completed"},
+        {"plan_id": "done_alias", "status": "completed"},
+        {"narration_plan_id": "running", "status": "running"},
+        {"narration_plan_id": "failed", "status": "failed"},
+        {"narration_plan_id": "cancelled", "status": "cancelled"},
+        {"narration_plan_id": "done", "status": "completed"},
+        {"narration_plan_id": "", "status": "completed"},
+    ]
+
+    assert auto_export.completed_plan_ids(rows) == {"done", "done_alias"}
+    assert auto_export.completed_plan_ids(None) == set()
 
 
 def test_fatal_submit_error_stops_chain_and_marks_rest() -> None:

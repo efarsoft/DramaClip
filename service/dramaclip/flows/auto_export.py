@@ -14,7 +14,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from dramaclip.engines.narration import overlap
 from dramaclip.engines.narration.models import PlanData
@@ -25,6 +26,31 @@ DEFAULT_MAX_EXPORTS = 3
 
 #: 作为跨批近重复基准的导出状态：在途与已完成都已产生（或承诺）合成 / 渲染成本。
 _HISTORY_EXPORT_STATUSES = ("pending", "running", "completed")
+
+#: 已成功出片的导出状态：同一 plan 不再被自动循环重复提交。
+_DONE_EXPORT_STATUSES = ("completed",)
+
+
+def completed_plan_ids(export_rows: list[dict[str, Any]] | None) -> set[str]:
+    """已有成功导出的方案 id 集合（按 narration_plan_id/plan_id 兼容取值）。
+
+    自动链按周期对账，在途去重只挡 pending/running；导出完成后若没有这层终态
+    记忆，下一轮会把同一方案当新候选再次渲染。失败/取消不计入——它们仍交由
+    重试与熔断策略处理。
+    """
+    done: set[str] = set()
+    for row in export_rows or []:
+        status = str(quick_cut._field(row, "status") or "")  # noqa: SLF001
+        if status not in _DONE_EXPORT_STATUSES:
+            continue
+        pid = str(
+            quick_cut._field(row, "narration_plan_id")  # noqa: SLF001
+            or quick_cut._field(row, "plan_id")  # noqa: SLF001
+            or ""
+        )
+        if pid:
+            done.add(pid)
+    return done
 
 #: 近重复历史基准最多回看多少条有效导出，避免把项目全量历史拖进两两比较。
 DEFAULT_HISTORY_LIMIT = 20
@@ -115,12 +141,13 @@ def _gate_candidate(
     overlap_limit: float,
     submitted_new: int,
     cap: int,
+    exported_ids: set[str] | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """提交前的三道成本 / 幂等闸，返回 ``(动作, 已构造条目)``。
 
-    动作：``dedup``（已有在途导出，复用）、``limit``（达本批上限）、
-    ``duplicate``（近重复软跳过）、``submit``（可以发起新提交）。在途复用是已花
-    成本的事实，优先于名额与重复判断，且不占新提交名额。
+    动作：``dedup``（已有在途导出，复用）、``exported``（已成功导出，不重渲）、
+    ``limit``（达本批上限）、``duplicate``（近重复软跳过）、``submit``（可发起新提交）。
+    在途复用是已花成本的事实，优先于名额与重复判断，且不占新提交名额。
     """
     existing = quick_cut._find_active_export(find, context, pid)  # noqa: SLF001
     if existing is not None:
@@ -132,6 +159,14 @@ def _gate_candidate(
             "status": "deduped",
             "warnings": notes,
         }
+
+    if exported_ids and pid in exported_ids:
+        return "exported", _skip_item(
+            pid,
+            job_errors.SKIP_ALREADY_EXPORTED,
+            "该方案已成功导出，自动档不重复渲染；需要重导可在审查页手动导出",
+            notes,
+        )
 
     if submitted_new >= cap:
         return "limit", _skip_item(
@@ -223,6 +258,7 @@ def run_auto_export(
     history: list[LabeledPlan] | None = None,
     dedupe_duplicates: bool = True,
     overlap_limit: float = overlap.OVERLAP_LIMIT,
+    exported_plan_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """按调用方排好的顺序自动提交至多 ``max_exports`` 条并分组汇总。
 
@@ -253,9 +289,9 @@ def run_auto_export(
     failed_transient = 0
     failed_fatal = 0
     stop_reason: str | None = None
-    index = 0
+    stopped_at: int | None = None
 
-    for index, verdict in enumerate(evaluations):
+    for position, verdict in enumerate(evaluations):
         if stop_reason is not None:
             break
         pid = str(verdict["plan_id"])
@@ -272,14 +308,14 @@ def run_auto_export(
             pid, plan, label, notes,
             context=context, find=find, chosen=chosen, history=history_base,
             dedupe_duplicates=dedupe_duplicates, overlap_limit=overlap_limit,
-            submitted_new=submitted_new, cap=cap,
+            submitted_new=submitted_new, cap=cap, exported_ids=exported_plan_ids,
         )
         if action == "dedup":
             exports.append(payload)
             if plan is not None:
                 chosen.append((label, plan))
             continue
-        if action in ("duplicate", "limit"):
+        if action in ("duplicate", "limit", "exported"):
             skipped.append(payload)
             continue
 
@@ -296,6 +332,7 @@ def run_auto_export(
             if fatal:
                 failed_fatal += 1
                 stop_reason = job_errors.STOP_FATAL
+                stopped_at = position
                 break
             failed_transient += 1
             continue
@@ -307,8 +344,8 @@ def run_auto_export(
         else:
             rejected.extend(result_payload)
 
-    if stop_reason is not None:
-        tail_skipped, tail_rejected = _stopped_tail(evaluations, index + 1)
+    if stop_reason is not None and stopped_at is not None:
+        tail_skipped, tail_rejected = _stopped_tail(evaluations, stopped_at + 1)
         skipped.extend(tail_skipped)
         rejected.extend(tail_rejected)
 
@@ -416,4 +453,5 @@ def run_auto_export_for_batch(
         find_active=find_active,
         history=history,
         dedupe_duplicates=dedupe_duplicates,
+        exported_plan_ids=completed_plan_ids(export_rows),
     )

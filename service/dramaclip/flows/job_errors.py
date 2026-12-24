@@ -18,6 +18,9 @@ SKIP_DUPLICATE = "duplicate_overlap"
 #: 达到本批自动导出条数上限，剩余可导出方案本轮不再提交。
 SKIP_BATCH_LIMIT = "batch_limit"
 
+#: 同一方案已有成功导出：自动档不重复渲染（用户仍可在审查页手动重导）。
+SKIP_ALREADY_EXPORTED = "already_exported"
+
 #: 自动链因致命错误停止后，尚未尝试的候选记此跳过码（区别于内容拒绝）。
 SKIP_STOPPED = "chain_stopped"
 
