@@ -525,6 +525,31 @@ class AutoBatchResult(_WireModel):
     stop_reason: str | None = None
 
 
+class ProductionChain(_WireModel):
+    """项目级无人值守自动链状态；settings/scope/totals/waiting 为服务端解析后的 JSON。"""
+
+    id: str
+    project_id: str
+    trigger_source: str
+    status: str
+    stage: str = ""
+    settings: dict[str, Any] = {}
+    scope: dict[str, Any] = {}
+    plan_batch_id: str | None = None
+    export_batch_id: str | None = None
+    totals: dict[str, Any] = {}
+    waiting: list[dict[str, Any]] = []
+    stop_reason: str = ""
+    version: int = 0
+    created_at: int
+    updated_at: int
+    finished_at: int | None = None
+
+
+class ProductionChainListResult(_WireModel):
+    chains: list[ProductionChain]
+
+
 class ExportRetryResult(_WireModel):
     """重试导出：任务号 + 成片行号，两者都必须在。"""
 
@@ -659,6 +684,12 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "export.submit": ExportSubmitResult,
     "export.quick_cut": QuickCutResult,
     "export.auto_batch": AutoBatchResult,
+    "production_chain.start": ProductionChain,
+    "production_chain.get": ProductionChain,
+    "production_chain.list": ProductionChainListResult,
+    "production_chain.pause": ProductionChain,
+    "production_chain.resume": ProductionChain,
+    "production_chain.cancel": ProductionChain,
     "export.retry": ExportRetryResult,
     "export.list": ExportListResult,
     "export.get": ExportJob,

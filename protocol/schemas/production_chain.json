@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dramaclip.dev/protocol/production-chain.json",
+  "title": "无人值守自动链 RPC",
+  "description": "项目级「导入即走」自动链的持久状态面：建立、查询、暂停/继续/取消。后台推进由服务端对账器依据 production_chains 行执行；start 只建立链，不代表导出已开始。",
+  "definitions": {
+    "Chain": {
+      "type": "object",
+      "required": [
+        "id",
+        "project_id",
+        "trigger_source",
+        "status",
+        "stage",
+        "settings",
+        "scope",
+        "totals",
+        "waiting",
+        "stop_reason",
+        "version",
+        "created_at",
+        "updated_at"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "project_id": { "type": "string" },
+        "trigger_source": {
+          "type": "string",
+          "enum": ["import", "manual", "gateway"],
+          "description": "链的来源：导入后自动建立、桌面手动建立或 agent 网关建立"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "enrolled",
+            "running",
+            "waiting_human",
+            "paused",
+            "done",
+            "failed_fatal",
+            "cancelled"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "description": "当前推进阶段：analyzing|planning|exporting|rendering；未进入时为空串"
+        },
+        "settings": {
+          "type": "object",
+          "description": "本次链的预算/模式/证据等设置快照（消费时仍与项目设置和服务端钳制合并）"
+        },
+        "scope": {
+          "type": "object",
+          "description": "分析范围、取材集、滚动窗口等范围快照"
+        },
+        "plan_batch_id": {
+          "type": ["string", "null"],
+          "description": "规划批次 id（通常等于规划 job_id）"
+        },
+        "export_batch_id": {
+          "type": ["string", "null"],
+          "description": "导出聚合批次 id；缺省复用规划批次"
+        },
+        "totals": {
+          "type": "object",
+          "description": "submitted/deduped/skipped/rejected/failed 等累计计数"
+        },
+        "waiting": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "待人工处理项（blocker/音色/费用/致命错误等）"
+        },
+        "stop_reason": {
+          "type": "string",
+          "description": "最近一次停止原因码；正常推进或继续后为空串"
+        },
+        "version": { "type": "integer", "minimum": 0, "description": "乐观锁版本，每次状态/游标更新递增" },
+        "created_at": { "type": "integer" },
+        "updated_at": { "type": "integer" },
+        "finished_at": { "type": ["integer", "null"] }
+      }
+    }
+  },
+  "x-methods": [
+    {
+      "name": "production_chain.start",
+      "summary": "为项目建立一条自动链；同项目已有未终结链时返回 -32503 并指向占用链",
+      "params": {
+        "type": "object",
+        "required": ["project_id"],
+        "properties": {
+          "project_id": { "type": "string" },
+          "trigger": {
+            "type": "string",
+            "enum": ["import", "manual", "gateway"],
+            "description": "缺省 manual；导入自动触发由扫集后的编排显式传 import"
+          },
+          "settings": { "type": "object", "description": "本次设置覆盖快照，可省略" },
+          "scope": { "type": "object", "description": "本次范围快照，可省略" }
+        },
+        "additionalProperties": false
+      },
+      "result": { "$ref": "#/definitions/Chain" }
+    },
+    {
+      "name": "production_chain.get",
+      "summary": "按 chain_id 取单条链；可带 project_id 做归属校验，不属于该项目按不存在处理",
+      "params": {
+        "type": "object",
+        "required": ["chain_id"],
+        "properties": {
+          "chain_id": { "type": "string" },
+          "project_id": { "type": "string" }
+        },
+        "additionalProperties": false
+      },
+      "result": { "$ref": "#/definitions/Chain" }
+    },
+    {
+      "name": "production_chain.list",
+      "summary": "按创建时间倒序列出项目的全部链（含终态历史）",
+      "params": {
+        "type": "object",
+        "required": ["project_id"],
+        "properties": { "project_id": { "type": "string" } },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": ["chains"],
+        "properties": {
+          "chains": {
+            "type": "array",
+            "items": { "$ref": "#/definitions/Chain" }
+          }
+        }
+      }
+    },
+    {
+      "name": "production_chain.pause",
+      "summary": "暂停自动推进；已暂停时幂等返回。expected_version 用于并发 CAS，可省略",
+      "params": {
+        "type": "object",
+        "required": ["chain_id"],
+        "properties": {
+          "chain_id": { "type": "string" },
+          "expected_version": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      },
+      "result": { "$ref": "#/definitions/Chain" }
+    },
+    {
+      "name": "production_chain.resume",
+      "summary": "从暂停或待人工状态继续，并清掉最近停止原因；expected_version 用于并发 CAS",
+      "params": {
+        "type": "object",
+        "required": ["chain_id"],
+        "properties": {
+          "chain_id": { "type": "string" },
+          "expected_version": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      },
+      "result": { "$ref": "#/definitions/Chain" }
+    },
+    {
+      "name": "production_chain.cancel",
+      "summary": "取消未终结链并释放项目占用；已取消时幂等返回，其他终态返回 -32503",
+      "params": {
+        "type": "object",
+        "required": ["chain_id"],
+        "properties": {
+          "chain_id": { "type": "string" },
+          "expected_version": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      },
+      "result": { "$ref": "#/definitions/Chain" }
+    }
+  ]
+}

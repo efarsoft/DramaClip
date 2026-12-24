@@ -199,6 +199,7 @@ def update_state(
     export_batch_id: Any = _UNSET,
     totals: dict[str, Any] | None = None,
     waiting: list[dict[str, Any]] | None = None,
+    reset_stop_reason: bool = False,
 ) -> dict[str, Any]:
     """按版本 CAS 更新链状态 / 游标 / 计数；版本不符或链不存在时抛错，不静默覆盖。
 
@@ -221,7 +222,9 @@ def update_state(
     if stage is not _UNSET:
         assignments.append("stage = ?")
         params.append(str(stage or ""))
-    if stop_reason is not _UNSET:
+    if reset_stop_reason:
+        assignments.append("stop_reason = NULL")
+    elif stop_reason is not _UNSET:
         assignments.append("stop_reason = ?")
         params.append(None if stop_reason in (None, "") else str(stop_reason))
     if plan_batch_id is not _UNSET:

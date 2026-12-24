@@ -121,6 +121,9 @@ EXPLICIT_LIGHT_QUERIES = frozenset(
         "project.dashboard_summary",
         "project.get",
         "project.list",
+        # 自动链状态查询：按主键或项目索引的小读，走只读小池；写动作在工作池。
+        "production_chain.get",
+        "production_chain.list",
         "modes.meta.list",
         "prompts.list",
         "settings.get",

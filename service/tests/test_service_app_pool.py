@@ -114,6 +114,11 @@ WRITE_OR_HEAVY = frozenset(
         "bgm.rescan",
         "jobs.cancel",
         "jobs.clear_finished",
+        # 自动链建立与人工介入：写 production_chains 并做版本 CAS，走工作池。
+        "production_chain.start",
+        "production_chain.pause",
+        "production_chain.resume",
+        "production_chain.cancel",
         "engines.selftest",
         "engines.selftest_results",
         "engine_configs.create",

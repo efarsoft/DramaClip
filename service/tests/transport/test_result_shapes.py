@@ -229,6 +229,14 @@ _INPUT_OBJECT_FROZEN: frozenset[str] = frozenset({
     "narration.publish_pack",
     "narration.recommend_modes",
     "narration.update_titles",
+    # 自动链六法入参在 api/production_chain.py 手写校验（项目归属、trigger 枚举、
+    # CAS 版本与 settings/scope 对象形状），与同族 export.auto_batch 一致暂不建请求模型。
+    "production_chain.start",
+    "production_chain.get",
+    "production_chain.list",
+    "production_chain.pause",
+    "production_chain.resume",
+    "production_chain.cancel",
     "project.overview",
     "project.overview_narrative",
     "project.overview_storylines",
