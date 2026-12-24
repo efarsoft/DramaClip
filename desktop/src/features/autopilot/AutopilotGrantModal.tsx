@@ -1,14 +1,20 @@
 /** 首次开启项目级自动链的授权：说清会连续完成分析/规划/出片与停下条件。 */
 import { Checkbox, InputNumber, Modal } from 'antd';
 import { MAX_AUTO_BATCH_CAP } from '../narration/autoExportPrefs';
+import { PlanScopeFields, type PlanModeOption } from './PlanScopeFields';
 
 export interface AutopilotGrantModalProps {
   open: boolean;
   pendingCap: number;
   rememberGrant: boolean;
   submitting: boolean;
+  modeOptions: readonly PlanModeOption[];
+  pendingModes: readonly string[];
+  pendingK: number;
   onCapChange: (cap: number) => void;
   onRememberChange: (remember: boolean) => void;
+  onModesChange: (modes: string[]) => void;
+  onKChange: (k: number) => void;
   onOk: () => void;
   onCancel: () => void;
 }
@@ -18,8 +24,13 @@ export function AutopilotGrantModal({
   pendingCap,
   rememberGrant,
   submitting,
+  modeOptions,
+  pendingModes,
+  pendingK,
   onCapChange,
   onRememberChange,
+  onModesChange,
+  onKChange,
   onOk,
   onCancel,
 }: AutopilotGrantModalProps): React.ReactElement {
@@ -30,11 +41,19 @@ export function AutopilotGrantModal({
       okText="同意并开始"
       cancelText="再想想"
       confirmLoading={submitting}
+      okButtonProps={{ disabled: pendingModes.length === 0 }}
       onOk={onOk}
       onCancel={onCancel}
     >
-      <div style={{ marginTop: 0, marginBottom: 16 }}>
-        开启后会自动完成分析、选段规划，并按每批最多
+      <PlanScopeFields
+        modeOptions={modeOptions}
+        modes={pendingModes}
+        k={pendingK}
+        onModesChange={onModesChange}
+        onKChange={onKChange}
+      />
+      <div style={{ marginBottom: 16 }}>
+        规划完成后按每批最多
         <InputNumber
           min={1}
           max={MAX_AUTO_BATCH_CAP}
@@ -53,7 +72,7 @@ export function AutopilotGrantModal({
         checked={rememberGrant}
         onChange={(event) => { onRememberChange(event.target.checked); }}
       >
-        本项目不再询问（每批上限可随时调整）
+        本项目不再询问（规模与每批上限可随时调整）
       </Checkbox>
     </Modal>
   );

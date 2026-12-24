@@ -152,13 +152,16 @@ it('start 携带手动触发与每批上限，成功后直接接管新链', asyn
 
   let ok = false;
   await act(async () => {
-    ok = await result.current.start(3);
+    ok = await result.current.start(3, { modes: ['dialogue_narration'], k: 1 });
   });
 
   expect(ok).toBe(true);
   expect(start).toHaveBeenCalledWith('p1', {
     trigger: 'manual',
-    settings: { batch_exports: 3 },
+    settings: {
+      batch_exports: 3,
+      plan: { modes: ['dialogue_narration'], k: 1 },
+    },
   });
   expect(result.current.chain?.id).toBe('new-chain');
   expect(result.current.starting).toBe(false);
@@ -176,7 +179,7 @@ it('start 冲突或失败时落错误并强制刷新出占用链，返回 false'
 
   let ok = true;
   await act(async () => {
-    ok = await result.current.start(3);
+    ok = await result.current.start(3, { modes: ['dialogue_narration'], k: 1 });
   });
 
   expect(ok).toBe(false);

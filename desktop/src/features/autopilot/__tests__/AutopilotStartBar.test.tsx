@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
 /**
- * 无链启动条：首次开启走授权弹窗并记住每批上限；已授权项目一键直启；
+ * 无链启动条：首次开启走授权弹窗并记住每批上限与规划规模；已授权项目一键直启；
  * 启动失败错误可见。授权存储复用自动导出同一项目偏好。
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, beforeAll, expect, it, vi } from 'vitest';
 import { AutopilotStartBar } from '../AutopilotStartBar';
+import type { PlanScope } from '../planScopePrefs';
 
 const GRANT_KEY = 'dramaclip.auto-export.granted.p1';
 const CAP_KEY = 'dramaclip.auto-export.cap.p1';
+const PLAN_KEY = 'dramaclip.autopilot.plan.p1';
+
+const DEFAULT_PLAN = { modes: ['dialogue_narration'], k: 1 };
 
 beforeAll(() => {
   class NoResizeObserver {
@@ -35,7 +39,11 @@ afterEach(() => {
 });
 
 function renderBar(props: Partial<Parameters<typeof AutopilotStartBar>[0]> = {}) {
-  const onStart = vi.fn().mockResolvedValue(true);
+  const starts: { cap: number; plan: PlanScope }[] = [];
+  const onStart = vi.fn((batchCap: number, plan: PlanScope) => {
+    starts.push({ cap: batchCap, plan });
+    return Promise.resolve(true);
+  });
   const onDismissError = vi.fn();
   render(
     <AutopilotStartBar
@@ -47,10 +55,10 @@ function renderBar(props: Partial<Parameters<typeof AutopilotStartBar>[0]> = {})
       {...props}
     />,
   );
-  return { onStart, onDismissError };
+  return { onStart, starts, onDismissError };
 }
 
-it('首次开启先授权，确认后按默认上限启动并记住授权', () => {
+it('首次开启先授权，确认后按默认上限与规划规模启动并记住', () => {
   const { onStart } = renderBar();
 
   fireEvent.click(screen.getByRole('button', { name: /开\s*启/ }));
@@ -58,9 +66,44 @@ it('首次开启先授权，确认后按默认上限启动并记住授权', () =
 
   fireEvent.click(screen.getByRole('button', { name: '同意并开始' }));
 
-  expect(onStart).toHaveBeenCalledWith(3);
+  expect(onStart).toHaveBeenCalledWith(3, DEFAULT_PLAN);
   expect(window.localStorage.getItem(GRANT_KEY)).toBe('1');
   expect(window.localStorage.getItem(CAP_KEY)).toBe('3');
+  expect(JSON.parse(window.localStorage.getItem(PLAN_KEY) ?? '{}')).toEqual(DEFAULT_PLAN);
+});
+
+it('可追加规划模式，确认后随启动参数提交并持久化', () => {
+  const { starts } = renderBar();
+
+  fireEvent.click(screen.getByRole('button', { name: /开\s*启/ }));
+  fireEvent.click(screen.getByText('交叉解说'));
+  fireEvent.click(screen.getByRole('button', { name: '同意并开始' }));
+
+  expect(starts).toHaveLength(1);
+  const first = starts[0];
+  if (!first) throw new Error('应已触发一次启动');
+  expect(first.cap).toBe(3);
+  expect(first.plan.k).toBe(1);
+  expect([...first.plan.modes].sort()).toEqual(
+    ['cross_narration', 'dialogue_narration'].sort(),
+  );
+
+  const stored = JSON.parse(window.localStorage.getItem(PLAN_KEY) ?? '{}') as PlanScope;
+  expect(stored.k).toBe(1);
+  expect([...stored.modes].sort()).toEqual(
+    ['cross_narration', 'dialogue_narration'].sort(),
+  );
+});
+
+it('取消全部模式后禁止确认，避免空规划提交', () => {
+  renderBar();
+
+  fireEvent.click(screen.getByRole('button', { name: /开\s*启/ }));
+  fireEvent.click(screen.getByText('剧情解说'));
+
+  expect(
+    screen.getByRole('button', { name: '同意并开始' }).getAttribute('disabled'),
+  ).not.toBeNull();
 });
 
 it('已授权项目点击后直接启动，不再弹授权框', () => {
@@ -70,7 +113,7 @@ it('已授权项目点击后直接启动，不再弹授权框', () => {
 
   fireEvent.click(screen.getByRole('button', { name: /开\s*启/ }));
 
-  expect(onStart).toHaveBeenCalledWith(5);
+  expect(onStart).toHaveBeenCalledWith(5, DEFAULT_PLAN);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 

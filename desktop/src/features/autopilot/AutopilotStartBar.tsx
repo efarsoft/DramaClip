@@ -1,7 +1,8 @@
 /** 没有活跃自动链时的项目级入口：首次授权后启动导入即走编排，已授权则一键开始。 */
 import { Alert, Button } from 'antd';
-import { useEffect, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { tokens } from '../../styles/theme';
+import { useModeCards } from '../../components/modeMeta';
 import { AutopilotGrantModal } from './AutopilotGrantModal';
 import {
   clampBatchCap,
@@ -10,12 +11,17 @@ import {
   writeAutoExportGranted,
   writeBatchCap,
 } from '../narration/autoExportPrefs';
+import {
+  readPlanScope,
+  writePlanScope,
+  type PlanScope,
+} from './planScopePrefs';
 
 export interface AutopilotStartBarProps {
   projectId: string;
   starting: boolean;
   startError: string;
-  onStart: (batchCap: number) => Promise<boolean>;
+  onStart: (batchCap: number, plan: PlanScope) => Promise<boolean>;
   onDismissError: () => void;
 }
 
@@ -26,34 +32,52 @@ export function AutopilotStartBar({
   onStart,
   onDismissError,
 }: AutopilotStartBarProps): ReactElement {
+  const cards = useModeCards();
+  const modeOptions = useMemo(
+    () => cards.filter((card) => !card.hidden).map((card) => ({
+      value: card.mode,
+      label: card.label,
+    })),
+    [cards],
+  );
+  const availableModes = useMemo(
+    () => modeOptions.map((item) => item.value),
+    [modeOptions],
+  );
+
   const [grantOpen, setGrantOpen] = useState(false);
   const [cap, setCap] = useState(() => readBatchCap(projectId));
+  const [plan, setPlan] = useState<PlanScope>(() => readPlanScope(projectId, availableModes));
   const [remember, setRemember] = useState(true);
 
   useEffect(() => {
     setCap(readBatchCap(projectId));
-  }, [projectId]);
+    setPlan(readPlanScope(projectId, availableModes));
+  }, [projectId, availableModes]);
 
-  const beginWithCap = (batchCap: number): void => {
-    void onStart(clampBatchCap(batchCap));
+  const begin = (batchCap: number, scope: PlanScope): void => {
+    void onStart(clampBatchCap(batchCap), scope);
   };
 
   const handlePrimary = (): void => {
     const savedCap = readBatchCap(projectId);
+    const savedPlan = readPlanScope(projectId, availableModes);
     setCap(savedCap);
-    if (readAutoExportGranted(projectId)) {
-      beginWithCap(savedCap);
+    setPlan(savedPlan);
+    // 已授权且仍有可选模式时一键直启；模式被全部隐藏等异常落回弹窗给出原因。
+    if (readAutoExportGranted(projectId) && savedPlan.modes.length > 0) {
+      begin(savedCap, savedPlan);
       return;
     }
-    setRemember(true);
     setGrantOpen(true);
   };
 
   const handleGrantOk = (): void => {
-    const clamped = writeBatchCap(projectId, cap);
+    const clampedCap = writeBatchCap(projectId, cap);
+    const clampedPlan = writePlanScope(projectId, plan);
     if (remember) writeAutoExportGranted(projectId);
     setGrantOpen(false);
-    beginWithCap(clamped);
+    begin(clampedCap, clampedPlan);
   };
 
   return (
@@ -96,8 +120,13 @@ export function AutopilotStartBar({
         pendingCap={cap}
         rememberGrant={remember}
         submitting={starting}
+        modeOptions={modeOptions}
+        pendingModes={plan.modes}
+        pendingK={plan.k}
         onCapChange={setCap}
         onRememberChange={setRemember}
+        onModesChange={(modes) => { setPlan((prev) => ({ ...prev, modes })); }}
+        onKChange={(k) => { setPlan((prev) => ({ ...prev, k })); }}
         onOk={handleGrantOk}
         onCancel={() => { setGrantOpen(false); }}
       />

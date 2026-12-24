@@ -11,6 +11,7 @@ import {
   type ChainControlAction,
   type ProductionChain,
 } from './chainModel';
+import type { PlanScope } from './planScopePrefs';
 
 const ACTIVE_POLL_MS = 4000;
 const IDLE_POLL_MS = 15000;
@@ -31,7 +32,7 @@ export interface ProductionChainController {
   startError: string;
   refresh: () => Promise<void>;
   act: (action: ChainControlAction) => Promise<boolean>;
-  start: (batchCap: number) => Promise<boolean>;
+  start: (batchCap: number, plan: PlanScope) => Promise<boolean>;
   clearActionError: () => void;
   clearStartError: () => void;
 }
@@ -142,7 +143,7 @@ export function useProductionChain(projectId: string): ProductionChainController
   }, []);
 
   const start = useCallback(
-    async (batchCap: number): Promise<boolean> => {
+    async (batchCap: number, plan: PlanScope): Promise<boolean> => {
       if (!projectId || startInflight.current) return false;
       startInflight.current = true;
       setStarting(true);
@@ -150,7 +151,10 @@ export function useProductionChain(projectId: string): ProductionChainController
       try {
         const created = await productionChainApi.start(projectId, {
           trigger: 'manual',
-          settings: { batch_exports: batchCap },
+          settings: {
+            batch_exports: batchCap,
+            plan: { modes: plan.modes, k: plan.k },
+          },
         });
         setChain(created);
         return true;
