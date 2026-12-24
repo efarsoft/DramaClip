@@ -377,7 +377,9 @@ def _spine_block(spine: StorySpine | None) -> str:
         f"交易：{spine.transaction}\n"
         f"反转：{spine.turn}\n"
         f"结尾悬念：{spine.cliffhanger}\n"
-        f"人物表（统一称呼，不要另起外号）：{'、'.join(spine.cast) or '未提供'}"
+        f"人物表（优先沿用以下称呼并前后一致；原片无名或称呼难记时，可在解说里改用"
+        f"观众易记的稳定代称，如「女主」「这个女人」，但必须与表中人物一一对应，"
+        f"同一人全程不换名、不与其他人物混淆）：{'、'.join(spine.cast) or '未提供'}"
         + story_contract.asset_block(spine)
     )
 

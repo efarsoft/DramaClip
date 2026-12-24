@@ -243,7 +243,8 @@ def test_prompt_carries_the_story_spine(llm: Any) -> None:
     assert "他要什么：夺回父亲留下的药方" in prompt
     assert "交易：族长用一百两银子换他退出族谱" in prompt
     assert "结尾悬念：真药方在谁手里" in prompt
-    assert "人物表（统一称呼，不要另起外号）：沈修远、族长" in prompt
+    assert "沈修远、族长" in prompt
+    assert "稳定代称" in prompt and "一一对应" in prompt
     assert "关系账" in prompt and "沈修远→族长：被逐出族谱的亲子与掌族权的族长" in prompt
     assert "证据道具" in prompt and "药方（medicine-recipe）" in prompt
     assert "状态：被调包" in prompt

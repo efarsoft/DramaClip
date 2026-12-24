@@ -423,7 +423,8 @@ def _name_is_grounded(name: str, transcript_norm: str, allowed_norm: set[str]) -
     - 称谓词（岳母、婆婆、老板…）——它的身份是关系/职业，不可能是编出来的人名；
     - 「苏小雅的妈」——owner 必须查得到，指代本身合法。
 
-    「寡妇」「那个女人」「角色A」「龙傲天」仍一律拦下。
+    「寡妇」「那个女人」「角色A」「龙傲天」字面不接地；是否因此判死由
+    ``_validate_spine`` 按证据档位决定（strict 抛错，loose/warn 保留并警告）。
     """
     norm = _norm(name)
     if norm in transcript_norm or norm in allowed_norm:
@@ -452,9 +453,10 @@ def _validate_spine(
     ``allowed``：本剧字幕（OCR）里出现过的称呼。转写因说话人聚类塌缩只剩
     「角色A」时，这些是唯一可落地的写法——它们有出处（对白字幕），不是编的。
 
-    ``policy``：证据档位。仅 strict 对引文不足或接不上抛错重掷；loose/warn 不阻断，
-    返回警告串并把接不上的引文从证据中移除（不把疑似编造句子喂给文案层）。
-    人物表/必填槽位等结构校验不随档位放宽，始终硬抛。
+    ``policy``：证据档位。仅 strict（``enforce=True``）对引文不足/接不上、以及
+    人物称呼无出处抛错重掷；loose/warn 不阻断——问题引文从证据中移除，未接地的
+    称呼保留在人物表并追加警告（cast 同时是关系账的端点键，不能像引文那样删除）。
+    人物表数量、必填槽位、关系端点等结构校验与档位无关，始终硬抛。
     """
     policy = policy or EvidencePolicy()
     for key in _SPINE_REQUIRED:
@@ -468,6 +470,7 @@ def _validate_spine(
         # 长度只截断不抛：这条线的事实已经成立，句子啰嗦不该让整条角度陪葬。
         if len(value) > _MAX_SPINE_CHARS:
             setattr(spine, key, grounding.truncate(value, _MAX_SPINE_CHARS))
+    warnings: list[str] = []
     cast = [name.strip() for name in spine.cast if name.strip()]
     if len(cast) < 2:
         raise ValueError("spine.cast 至少 2 人：主角、对手/关键人要先定称呼")
@@ -477,8 +480,17 @@ def _validate_spine(
         name for name in cast if not _name_is_grounded(name, transcript_norm, allowed_norm)
     ]
     if invented:
-        raise ValueError(f"spine.cast 有名字不在转写里：{invented[0]!r}——不许给角色起新名")
-    warnings: list[str] = []
+        if policy.enforce:
+            raise ValueError(
+                f"spine.cast 有名字不在转写里：{invented[0]!r}——不许给角色起新名"
+            )
+        # 自动档不为一个称呼措辞废整条选题：cast 是关系结构的键，保留原名并打标，
+        # 由方案卡提示人工核对；成稿层可改用稳定的通俗代称。
+        shown = "、".join(invented[:3])
+        warnings.append(
+            f"人物称呼 {shown} 未在转写/字幕中逐字核实，可能是概括、化名或 ASR 漏字，"
+            "已保留并标记，成稿请统一为稳定代称"
+        )
     if len(spine.evidence) < policy.min_quotes:
         if policy.enforce:
             requirement = (

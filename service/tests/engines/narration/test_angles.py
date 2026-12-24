@@ -583,14 +583,24 @@ def test_warn_evidence_mode_keeps_batch_and_attaches_warning(llm: Any) -> None:
     assert briefs[1].warnings == []
 
 
-def test_warn_evidence_mode_still_rejects_invented_cast(llm: Any) -> None:
-    """放宽的只是字面接地；人物表等结构校验在 warn 档下依旧硬抛。"""
+@pytest.mark.parametrize("mode", ["loose", "warn"])
+def test_non_strict_cast_name_is_kept_with_warning(llm: Any, mode: str) -> None:
+    """自动档（loose/warn）：人物称呼对不上转写不再废整条选题，保留名字并打标。
+
+    cast 同时是关系账端点，不能像问题引文那样移除；警告挂到该条 brief 上供人工核对。
+    """
     first = _angle(1, 1)
     first["spine"]["cast"] = ["老周", "龙傲天"]
-    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
-    settings = {**_SETTINGS, "narration.evidence_mode": "warn"}
-    with pytest.raises(ValueError, match="spine.cast 有名字不在转写里"):
-        _select(settings=settings)
+    llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}]
+    settings = {**_SETTINGS, "narration.evidence_mode": mode}
+
+    briefs = _select(settings=settings)
+
+    assert len(briefs) == 3
+    assert briefs[0].spine is not None
+    assert briefs[0].spine.cast == ["老周", "龙傲天"]
+    assert any("龙傲天" in w and "称呼" in w for w in briefs[0].warnings)
+    assert briefs[1].warnings == []
 
 
 def test_context_overflow_compacts_transcript_and_output_budget(llm: Any) -> None:
@@ -625,13 +635,13 @@ def test_context_overflow_compacts_transcript_and_output_budget(llm: Any) -> Non
     assert FakeLlm.budgets == [angles.ANGLE_MAX_TOKENS, 8192]
 
 
-def test_spine_cast_must_use_transcript_names(llm: Any) -> None:
-    """人物表不许给角色起新名：名字必须在转写里出现。"""
+def test_strict_cast_must_use_transcript_names(llm: Any) -> None:
+    """strict 档人物表不许给角色起新名：名字必须在转写里出现（自动档降级见上）。"""
     first = _angle(1, 1)
     first["spine"]["cast"] = ["老周", "龙傲天"]
     llm.queue = [{"angles": [first, _angle(2, 2), _angle(3, 3)]}, {"angles": []}]
     with pytest.raises(ValueError, match="spine.cast 有名字不在转写里"):
-        _select()
+        _select(settings=_STRICT_SETTINGS)
 
 
 def test_spine_cast_needs_two_people(llm: Any) -> None:
@@ -831,7 +841,7 @@ def test_retry_tells_the_model_what_failed(llm: Any) -> None:
     bad = _payload()
     bad["angles"][0]["spine"]["cast"] = ["寡妇", "厂长"]
     llm.queue = [bad, _payload()]
-    briefs = _select()
+    briefs = _select(settings=_STRICT_SETTINGS)
     assert len(briefs) == 3
     assert len(FakeLlm.calls) == 2
     assert "上一轮输出没通过校验" not in FakeLlm.calls[0]
@@ -888,17 +898,17 @@ def test_cast_from_ocr_hints_passes(llm: Any) -> None:
 
 
 def test_cast_hints_do_not_open_the_door_to_invented_names(llm: Any) -> None:
-    """放行的是字幕里有出处的称呼，不是任意身份代称：寡妇照样被拒。"""
+    """strict 档：放行的是字幕里有出处的称呼，不是任意身份代称，寡妇照样被拒。"""
     llm.queue.append(_payload_with_cast(["老周", "寡妇"]))
     with pytest.raises(ValueError, match="不许给角色起新名"):
-        _select(settings={**_SETTINGS, "_cast_hints": "老婆、老公"})
+        _select(settings={**_STRICT_SETTINGS, "_cast_hints": "老婆、老公"})
 
 
 def test_hint_retry_tells_the_model_where_names_may_come_from(llm: Any) -> None:
     """第二次 prompt 要说清合法称呼的两个来源，别让模型继续猜。"""
     llm.queue.append(_payload_with_cast(["老周", "寡妇"]))
     with pytest.raises(ValueError):
-        _select(settings={**_SETTINGS, "_cast_hints": "老婆、老公"})
+        _select(settings={**_STRICT_SETTINGS, "_cast_hints": "老婆、老公"})
 
     retry_prompt = llm.calls[1]
     assert "上一轮输出没通过校验" in retry_prompt and "必须是" in retry_prompt
@@ -922,10 +932,10 @@ def test_possessive_appellation_is_grounded_by_its_owner(llm: Any) -> None:
 
 
 def test_possessive_appellation_with_unknown_owner_is_rejected(llm: Any) -> None:
-    """owner 查不到就等于凭空造人：龙傲天不存在，他的妈也不存在。"""
+    """strict 档 owner 查不到等于凭空造人：龙傲天不存在，他的妈也不存在。"""
     llm.queue.append(_payload_with_cast(["老周", "龙傲天的妈"]))
     with pytest.raises(ValueError, match="不许给角色起新名"):
-        _select()
+        _select(settings=_STRICT_SETTINGS)
 
 
 def test_possessive_single_char_kin_die_is_grounded_by_owner(llm: Any) -> None:
@@ -946,7 +956,7 @@ def test_one_bad_angle_does_not_kill_the_batch(llm: Any) -> None:
     bad["spine"]["cast"] = ["老周", "寡妇"]
     llm.queue = [{"angles": [bad, _angle(2, 2), _angle(3, 3)]}]
 
-    briefs = _select(k=2)
+    briefs = _select(k=2, settings=_STRICT_SETTINGS)
 
     assert [brief.name for brief in briefs] == ["角度2", "角度3"]
     assert len(FakeLlm.calls) == 1, "够数就该直接交付"
@@ -958,7 +968,7 @@ def test_rejected_angle_does_not_burn_its_name(llm: Any) -> None:
     dup["spine"]["cast"] = ["老周", "寡妇"]
     llm.queue = [{"angles": [dup, _angle(1, 2), _angle(3, 3)]}]
 
-    briefs = _select(k=2)
+    briefs = _select(k=2, settings=_STRICT_SETTINGS)
 
     assert [brief.name for brief in briefs] == ["角度1", "角度3"]
 
@@ -970,5 +980,5 @@ def test_not_enough_good_angles_still_raises_with_reasons(llm: Any) -> None:
     llm.queue = [{"angles": [bad, _angle(2, 2)]}, {"angles": []}]
 
     with pytest.raises(ValueError, match="只产出 1 条合格角度"):
-        _select(k=2)
+        _select(k=2, settings=_STRICT_SETTINGS)
     assert "不许给角色起新名" in FakeLlm.calls[1]
