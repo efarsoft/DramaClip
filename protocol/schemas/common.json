@@ -94,6 +94,11 @@
       "name": "models.sizes_ready",
       "params": {},
       "description": "模型磁盘实占后台补算完成（空参数）：资产列表页据此重拉 models.list 补上体积列。实际在发、前端在用，契约随线补齐。"
+    },
+    {
+      "name": "production_chain.changed",
+      "params": { "chain": "ProductionChain" },
+      "description": "后台自动推进把生产链转入 waiting_human/failed_fatal/done 时推送，供桌面在剧外发系统通知与多端同步；用户手动暂停/继续/终止不发。chain 完整字段见 production_chain.json#/x-models/ProductionChain。"
     }
   ]
 }

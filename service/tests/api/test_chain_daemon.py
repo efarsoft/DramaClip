@@ -68,6 +68,61 @@ def test_manual_chain_advances_even_when_auto_enroll_disabled(
     assert dispatched["advance"] == [chain["id"]]
 
 
+def test_waiting_transition_emits_chain_event(
+    memory_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chain = chains.create(memory_db, "p1")
+
+    def go_waiting(context, chain_id, **kwargs):  # noqa: ANN001
+        chains.update_state(
+            memory_db, chain_id, 0, status=chains.STATUS_WAITING_HUMAN
+        )
+
+    monkeypatch.setattr(daemon_mod.chain_reconciler, "advance_chain", go_waiting)
+    events: list[dict] = []
+    context = _context(memory_db, {})
+    context.notifier = SimpleNamespace(production_chain_changed=events.append)
+
+    daemon_mod.ChainReconcileDaemon(context).tick_once()
+
+    assert len(events) == 1
+    assert events[0]["id"] == chain["id"]
+    assert events[0]["status"] == chains.STATUS_WAITING_HUMAN
+
+
+def test_active_transition_does_not_emit_chain_event(
+    memory_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chains.create(memory_db, "p1")
+
+    def go_running(context, chain_id, **kwargs):  # noqa: ANN001
+        chains.update_state(memory_db, chain_id, 0, status=chains.STATUS_RUNNING)
+
+    monkeypatch.setattr(daemon_mod.chain_reconciler, "advance_chain", go_running)
+    events: list[dict] = []
+    context = _context(memory_db, {})
+    context.notifier = SimpleNamespace(production_chain_changed=events.append)
+
+    daemon_mod.ChainReconcileDaemon(context).tick_once()
+
+    assert events == []
+
+
+def test_settled_transition_without_notifier_does_not_raise(
+    memory_db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chains.create(memory_db, "p1")
+
+    def go_waiting(context, chain_id, **kwargs):  # noqa: ANN001
+        chains.update_state(
+            memory_db, chain_id, 0, status=chains.STATUS_WAITING_HUMAN
+        )
+
+    monkeypatch.setattr(daemon_mod.chain_reconciler, "advance_chain", go_waiting)
+
+    assert daemon_mod.ChainReconcileDaemon(_context(memory_db, {})).tick_once() == 1
+
+
 def test_dispatch_by_stage_and_skip_human_states(
     memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
 ) -> None:

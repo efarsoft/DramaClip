@@ -1857,6 +1857,7 @@ export const NOTIFICATION_NAMES = [
   'jobs.cleared',
   'models.download_progress',
   'models.sizes_ready',
+  'production_chain.changed',
 ] as const;
 
 export const PROTOCOL_VERSION = 1;

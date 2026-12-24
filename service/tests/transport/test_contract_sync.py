@@ -130,6 +130,7 @@ def test_notifier_payloads_match_declared_notifications(repo_root: Path) -> None
     notifier.sizes_ready()
     notifier.job_changed({"id": "job-1", "type": "analysis", "status": "running", "progress": 10.0})
     notifier.jobs_cleared(3)
+    notifier.production_chain_changed({"id": "chain-1", "status": "waiting_human"})
 
     assert {str(item["method"]) for item in sent} == set(declared), (
         "声明的通知与实际发出的不是一套"

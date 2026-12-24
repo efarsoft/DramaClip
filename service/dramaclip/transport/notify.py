@@ -148,5 +148,13 @@ class Notifier:
         """终态任务被清空：多窗口/他端据此同步摘掉终态行，不靠各自下一次轮询。"""
         self._emit("jobs.cleared", {"deleted": deleted})
 
+    def production_chain_changed(self, chain: dict[str, Any]) -> None:
+        """自动链转入待人工/致命/完成等需召回状态：桌面在剧外发系统通知与多端同步。
+
+        只在后台自动推进发生关键状态转换时由对账器调用；用户手动暂停/继续/终止
+        是用户自己的操作，不走这条通知。
+        """
+        self._emit("production_chain.changed", {"chain": chain})
+
     def _emit(self, method: str, params: dict[str, Any]) -> None:
         self._send(RpcNotification(method=method, params=params).model_dump())
