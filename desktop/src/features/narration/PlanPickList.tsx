@@ -648,6 +648,7 @@ function ProduceBar({
   autoBatch: AutoBatchControls;
 }) {
   const clean = count - dirtyCount;
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', marginTop: tokens.spaceLg, gap: tokens.spaceMd, flexWrap: 'wrap' }}>
@@ -672,56 +673,32 @@ function ProduceBar({
           </Button>
         )}
         <EstimateChips count={count} diskGb={diskGb} diskSource={diskSource} />
-        <Tooltip title="不用逐条勾选：自动挑一条当前可出片的方案直接排队；同一方案已有导出在跑时不会重复提交。">
-          <span style={{ marginLeft: 'auto' }}>
-            <Button disabled={quickCount === 0} loading={submitting} onClick={onQuickCut}>
-              一键出样片
-            </Button>
-          </span>
-        </Tooltip>
-        <AutoBatchActionButton
-          count={autoBatch.count}
-          cap={autoBatch.cap}
-          submitting={submitting}
-          onCapChange={autoBatch.onCapChange}
-          onRequest={autoBatch.onRequest}
-        />
-        <Button type="primary" disabled={count === 0} loading={submitting} onClick={onProduce}>
-          生成成片
-        </Button>
+        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <Button
+            type="text"
+            size="small"
+            aria-expanded={advancedOpen}
+            onClick={() => { setAdvancedOpen((open) => !open); }}
+          >
+            {`批量与样片${autoBatch.count > 0 ? `（${String(autoBatch.count)}）` : ''}`}
+            {advancedOpen
+              ? <DownOutlined style={{ marginLeft: 4 }} />
+              : <RightOutlined style={{ marginLeft: 4 }} />}
+          </Button>
+          <Button type="primary" disabled={count === 0} loading={submitting} onClick={onProduce}>
+            生成成片
+          </Button>
+        </span>
       </div>
-      {rejections.length > 0 && (
-        <Alert
-          style={{ marginTop: tokens.spaceMd, alignItems: 'flex-start' }}
-          type="warning"
-          showIcon
-          title={
-            <div>
-              <div>{`未进入出片队列 ${String(rejections.length)} 条`}</div>
-              {rejections.map((item) => (
-                <div
-                  key={item.planId}
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}
-                >
-                  <span style={{ flex: 1 }}>
-                    {item.label ? `${item.label}—` : ''}{item.reason}
-                  </span>
-                  {item.canLocate && onLocatePlan && (
-                    <Button
-                      type="link"
-                      size="small"
-                      style={{ padding: 0, flexShrink: 0 }}
-                      onClick={() => { onLocatePlan(item.planId); }}
-                    >
-                      查看方案
-                    </Button>
-                  )}
-                </div>
-              ))}
-            </div>
-          }
+      {advancedOpen && (
+        <AdvancedExportPanel
+          quickCount={quickCount}
+          submitting={submitting}
+          onQuickCut={onQuickCut}
+          autoBatch={autoBatch}
         />
       )}
+      <RejectionAlert rejections={rejections} onLocatePlan={onLocatePlan} />
       {autoBatch.report && (
         <AutoBatchReport
           report={autoBatch.report}
@@ -732,6 +709,87 @@ function ProduceBar({
       )}
       {error !== '' && <Alert style={{ marginTop: tokens.spaceMd }} type="error" showIcon title={error} />}
     </>
+  );
+}
+
+/** 收进「批量与样片」展开区的次级动作：一键试片与按预算批量自动导出。 */
+function AdvancedExportPanel({
+  quickCount,
+  submitting,
+  onQuickCut,
+  autoBatch,
+}: {
+  quickCount: number;
+  submitting: boolean;
+  onQuickCut: () => void;
+  autoBatch: AutoBatchControls;
+}): React.ReactElement {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'flex-start',
+        gap: 8,
+        marginTop: tokens.spaceMd,
+      }}
+    >
+      <Tooltip title="不用逐条勾选：自动挑一条当前可出片的方案直接排队；同一方案已有导出在跑时不会重复提交。">
+        <Button disabled={quickCount === 0} loading={submitting} onClick={onQuickCut}>
+          一键出样片
+        </Button>
+      </Tooltip>
+      <AutoBatchActionButton
+        count={autoBatch.count}
+        cap={autoBatch.cap}
+        submitting={submitting}
+        onCapChange={autoBatch.onCapChange}
+        onRequest={autoBatch.onRequest}
+      />
+    </div>
+  );
+}
+
+/** 未进入出片队列的方案分组；可定位的内容类拒绝给「查看方案」深链。 */
+function RejectionAlert({
+  rejections,
+  onLocatePlan,
+}: {
+  rejections: RejectionView[];
+  onLocatePlan?: (planId: string) => void;
+}): React.ReactElement | null {
+  if (rejections.length === 0) return null;
+  return (
+    <Alert
+      style={{ marginTop: tokens.spaceMd, alignItems: 'flex-start' }}
+      type="warning"
+      showIcon
+      title={
+        <div>
+          <div>{`未进入出片队列 ${String(rejections.length)} 条`}</div>
+          {rejections.map((item) => (
+            <div
+              key={item.planId}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}
+            >
+              <span style={{ flex: 1 }}>
+                {item.label ? `${item.label}—` : ''}{item.reason}
+              </span>
+              {item.canLocate && onLocatePlan && (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0, flexShrink: 0 }}
+                  onClick={() => { onLocatePlan(item.planId); }}
+                >
+                  查看方案
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      }
+    />
   );
 }
 

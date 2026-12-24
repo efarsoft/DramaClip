@@ -86,6 +86,7 @@ it('一键出样片不读勾选：带 projectId 与全部可出候选调用，�
   );
   // 取消默认勾选的 a：一键候选来自可出方案而非勾选集合。
   fireEvent.click(screen.getByText('角度 a'));
+  fireEvent.click(screen.getByRole('button', { name: /批量与样片/ }));
   fireEvent.click(screen.getByRole('button', { name: /一键出样片/ }));
   expect(runQuick).toHaveBeenCalledWith('proj-1', ['a', 'b']);
   await waitFor(() => { expect(onExportSubmitted).toHaveBeenCalledTimes(1); });
@@ -102,6 +103,7 @@ it('没有过门禁的方案时，一键按钮禁用', () => {
       avgBytes={null}
     />,
   );
+  fireEvent.click(screen.getByRole('button', { name: /批量与样片/ }));
   expect(screen.getByRole('button', { name: /一键出样片/ }).hasAttribute('disabled')).toBe(true);
 });
 
@@ -434,6 +436,7 @@ describe('自动批量导出', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /批量与样片/ }));
     fireEvent.click(screen.getByRole('button', { name: /自动导出可出片/ }));
     expect(await screen.findByText('开启批量自动导出？')).toBeTruthy();
 
@@ -458,6 +461,7 @@ describe('自动批量导出', () => {
       />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /批量与样片/ }));
     fireEvent.click(screen.getByRole('button', { name: /自动导出可出片/ }));
     expect(screen.queryByText('开启批量自动导出？')).toBeNull();
     await waitFor(() => {
