@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dramaclip.engines.narration import params, pace
+from dramaclip.engines.narration import pace, params
 
 
 def test_params_sheet_reads_live_constants() -> None:

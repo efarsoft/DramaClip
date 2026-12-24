@@ -32,6 +32,14 @@ REPO_PREFIXES = (
     "skills/",
 )
 
+# 代码位置引用（`…/file.py:118` 或带行段 `…/file.py:93-173,431`）指的是同一文件的
+# 某些行——存在性只看文件本身，行号后缀剥掉再查，否则位置引用全是假悬空。
+_LINE_SUFFIX_RE = re.compile(r"(?::\d[\d,\s\-]*)+$")
+
+
+def _strip_line_suffix(ref: str) -> str:
+    return _LINE_SUFFIX_RE.sub("", ref)
+
 
 def active_docs() -> list[Path]:
     files = [ROOT / "README.md", ROOT / "service/README.md", ROOT / "upgrade.md"]
@@ -43,7 +51,7 @@ def active_docs() -> list[Path]:
 
 
 def looks_like_path(ref: str) -> bool:
-    clean = ref.split("#", 1)[0].split("::", 1)[0].strip().strip("'\"")
+    clean = _strip_line_suffix(ref.split("#", 1)[0].split("::", 1)[0].strip().strip("'\""))
     if clean.startswith(("http://", "https://", "mailto:", "#")):
         return False
     if clean.startswith(GENERATED_PREFIXES) or clean.startswith(LOCAL_PREFIXES):
@@ -65,7 +73,7 @@ def doc_relative_prefix(ref: str) -> bool:
 
 
 def resolve_ref(doc: Path, ref: str) -> Path:
-    clean = ref.split("#", 1)[0].split("::", 1)[0].strip().strip("'\"")
+    clean = _strip_line_suffix(ref.split("#", 1)[0].split("::", 1)[0].strip().strip("'\""))
     if clean in ROOT_FILES or clean.startswith(REPO_PREFIXES):
         return ROOT / clean
     if clean.startswith(("./", "../")):

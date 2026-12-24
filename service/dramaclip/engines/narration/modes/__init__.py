@@ -22,8 +22,9 @@ from dramaclip.engines.narration.models import (
     NarrationText,
     PlanData,
     RawSourceMode,
-    StoryWindow,
+    StoryBeat,
     Storyline,
+    StoryWindow,
     StrategySpec,
     TimelineSegment,
 )
@@ -124,7 +125,9 @@ _LINE_PULL_MIN_S = 8.0
 _LINE_CONTEXT_LIMIT = 2
 
 
-def _anchor_time_window(material: MaterialByEpisode, episode_id: str, quote: str) -> tuple[float, float] | None:
+def _anchor_time_window(
+    material: MaterialByEpisode, episode_id: str, quote: str
+) -> tuple[float, float] | None:
     """在 material 的台词表里找引文所在句的时间窗；找不到返回 None。"""
     entry = material.get(episode_id)
     if entry is None:
@@ -132,7 +135,7 @@ def _anchor_time_window(material: MaterialByEpisode, episode_id: str, quote: str
     target = angle_evidence.normalize(quote)
     if not target:
         return None
-    best: tuple[float, float, object] | None = None
+    best: tuple[float, float, float, float] | None = None
     for seg in entry.asr:
         text = str(seg.text or "").strip()
         norm = angle_evidence.normalize(text)
@@ -144,11 +147,15 @@ def _anchor_time_window(material: MaterialByEpisode, episode_id: str, quote: str
             score = difflib.SequenceMatcher(None, target, norm).ratio()
         key = (score, -abs(len(norm) - len(target)))
         if best is None or key > (best[0], best[1]):
-            best = (key[0], key[1], seg)
+            best = (
+                key[0],
+                key[1],
+                float(getattr(seg, "start", 0.0)),
+                float(getattr(seg, "end", 0.0)),
+            )
     if best is None or best[0] < _LINE_QUOTE_MIN_SIM:
         return None
-    seg = best[2]
-    return float(getattr(seg, "start", 0.0)), float(getattr(seg, "end", 0.0))
+    return best[2], best[3]
 
 
 def _resolve_line_anchors(
@@ -164,19 +171,19 @@ def _resolve_line_anchors(
         number_to_id[int(entry.number)] = episode_id
     for scene in scenes:
         number_to_id.setdefault(int(scene.number), scene.episode_id)
-    items: list[tuple[str, object]] = [("beat", beat) for beat in storyline.beats]
+    items: list[tuple[str, StoryBeat]] = [("beat", beat) for beat in storyline.beats]
     if storyline.climax is not None:
         items.append(("climax", storyline.climax))
     if storyline.ending is not None:
         items.append(("ending", storyline.ending))
     anchors: list[tuple[str, int, str, float, float]] = []
     for role, beat in items:
-        number = int(getattr(beat, "episode"))
+        number = int(beat.episode)
         quote = str(getattr(beat, "quote", "") or "").strip()
-        episode_id = number_to_id.get(number)
-        if episode_id is None or not quote:
+        matched_id = number_to_id.get(number)
+        if matched_id is None or not quote:
             continue
-        span = _anchor_time_window(material, episode_id, quote)
+        span = _anchor_time_window(material, matched_id, quote)
         if span is None:
             continue
         anchors.append((role, number, quote, span[0], span[1]))
@@ -265,13 +272,13 @@ def _build_line_raw_clip(
     # 拍点 → 承接窗（优先候选池，候选池没有就看全部场景）。
     resolved: list[tuple[str, int, str, EpisodeScene]] = []
     for anchor in anchors:
-        scene = _scene_for_anchor(anchor, candidates, number_to_id) or _scene_for_anchor(
+        picked = _scene_for_anchor(anchor, candidates, number_to_id) or _scene_for_anchor(
             anchor, scenes, number_to_id
         )
-        if scene is None:
+        if picked is None:
             continue
         role, number, quote, _start, _end = anchor
-        resolved.append((role, number, quote, scene))
+        resolved.append((role, number, quote, picked))
     if not resolved:
         return None
     anchor_scene_list: list[EpisodeScene] = []
@@ -365,10 +372,7 @@ def _build_line_raw_clip(
 
     # 软时长预算：锚点拍点带加分（+1000），保证预算筛选先保线、再保高光。
     selected_scores = {_scene_key(scene): scene.score for scene in pool}
-    if form == "retain":
-        ordered = sorted(pool, key=score_order)
-    else:
-        ordered = sorted(pool, key=episode_order)
+    ordered = sorted(pool, key=score_order if form == "retain" else episode_order)
     if target_duration:
         boosted = [
             scene.model_copy(
@@ -379,7 +383,12 @@ def _build_line_raw_clip(
         budgeted = _select_duration_budget(boosted, target_duration, source_mode)
         # _select_duration_budget 返回时间序：retain 需要还原冲突分序
         if form == "retain":
-            budgeted.sort(key=lambda scene: (-selected_scores.get(_scene_key(scene), scene.score), episode_order(scene)))
+            budgeted.sort(
+                key=lambda scene: (
+                    -selected_scores.get(_scene_key(scene), scene.score),
+                    episode_order(scene),
+                )
+            )
         ordered = budgeted
 
     timeline = _fit_duration(ordered, strategy)
@@ -393,11 +402,19 @@ def _build_line_raw_clip(
     if len(timeline) == len(keys_in_order) and timeline:
         indices = list(range(len(timeline)))
         climax_idx = next(
-            (i for i, key in enumerate(keys_in_order) if climax_scene is not None and key == _scene_key(climax_scene)),
+            (
+                i
+                for i, key in enumerate(keys_in_order)
+                if climax_scene is not None and key == _scene_key(climax_scene)
+            ),
             None,
         )
         ending_idx = next(
-            (i for i, key in enumerate(keys_in_order) if ending_scene is not None and key == _scene_key(ending_scene)),
+            (
+                i
+                for i, key in enumerate(keys_in_order)
+                if ending_scene is not None and key == _scene_key(ending_scene)
+            ),
             None,
         )
         if form == "pull_new" and climax_idx is not None:

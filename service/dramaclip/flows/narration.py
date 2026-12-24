@@ -19,8 +19,8 @@ from dramaclip.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis import hotwords as hotwords_engine
 from dramaclip.engines.narration import (
-    angles,
     angle_evidence,
+    angles,
     casting,
     copywriter,
     overlap,
@@ -41,8 +41,8 @@ from dramaclip.engines.narration.mode_vocab import (
 from dramaclip.engines.narration.models import (
     PlanData,
     StoryBeat,
-    StorySpine,
     Storyline,
+    StorySpine,
 )
 from dramaclip.engines.narration.plan_inputs import (
     audio_of,
@@ -556,34 +556,36 @@ def _deterministic_storyline(
                 if text:
                     setup_quote = text
                     break
-    if not setup_quote or angle_evidence.normalize(setup_quote) == angle_evidence.normalize(climax_quote):
+    setup_norm = angle_evidence.normalize(setup_quote) if setup_quote else None
+    climax_norm = angle_evidence.normalize(climax_quote)
+    if setup_norm is None or setup_norm == climax_norm:
         # 没有上一集可埋线（或凑不出不同拍点）：从锚定集爆点之前找一句当埋线，
         # 单集内仍是一条线（有前因句 + 爆点句 + 收尾句）。
         before = [
             seg
             for seg in asr
             if (top_scene is None or seg.start < top_scene.start)
-            and angle_evidence.normalize(str(seg.text or ""))
-            != angle_evidence.normalize(climax_quote)
+            and angle_evidence.normalize(str(seg.text or "")) != climax_norm
             and str(seg.text or "").strip()
         ]
         setup_quote = str(before[0].text).strip() if before else ""
         setup_number = anchor
-    if not setup_quote or angle_evidence.normalize(setup_quote) == angle_evidence.normalize(climax_quote):
+    if not setup_quote or angle_evidence.normalize(setup_quote) == climax_norm:
         # 实在凑不出两个不同拍点：仍给爆点+结尾，至少剪辑期按线选窗成立。
         words: list[StoryBeat] = [StoryBeat(episode=anchor, quote=climax_quote)]
+        used = [anchor]
     else:
         words = [
-            StoryBeat(episode=setup_number, quote=setup_quote),
+            StoryBeat(episode=int(setup_number or anchor), quote=setup_quote),
             StoryBeat(episode=anchor, quote=climax_quote),
         ]
+        used = sorted({anchor, setup_number or anchor})
     words.sort(key=lambda item: item.episode)
     storyline = Storyline(
         beats=words,
         climax=StoryBeat(episode=anchor, quote=climax_quote),
         ending=StoryBeat(episode=anchor, quote=ending_quote),
     )
-    used = sorted({anchor, *(beat.episode for beat in words), setup_number})
     return storyline, used
 
 
@@ -734,8 +736,10 @@ def _binge_windows(
 _BINGE_SUSPENSE_WEIGHT = 0.5
 
 
-def _episode_suspense(context: AppContext, episode_inputs: list[dict[str, Any]]) -> dict[int, float]:
-    """集号 → 悬念尾劲（0~100）：最后一拍冲突越靠集尾、越强、台词收在问/叹/省略，越像「停在钩子上」。"""
+def _episode_suspense(
+    context: AppContext, episode_inputs: list[dict[str, Any]]
+) -> dict[int, float]:
+    """集号 → 悬念尾劲（0~100）：最后一拍冲突越靠集尾越强、台词收在问/叹/省略，越像停在钩子上。"""
     out: dict[int, float] = {}
     for episode in episode_inputs:
         number = int(episode["number"])

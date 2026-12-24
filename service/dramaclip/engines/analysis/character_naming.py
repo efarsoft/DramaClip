@@ -59,9 +59,13 @@ def _clean_segments(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
         text = str(item.get("text") or "").strip()
         if not speaker or not text:
             continue
+        raw_start = item.get("start")
+        raw_end = item.get("end")
+        if raw_start is None or raw_end is None:
+            continue
         try:
-            start = float(item.get("start"))
-            end = float(item.get("end"))
+            start = float(raw_start)
+            end = float(raw_end)
         except (TypeError, ValueError):
             continue
         if end < start:
@@ -122,7 +126,9 @@ def episode_votes(
     def bucket(label: str, name: str) -> dict[str, Any]:
         key = speaker_key(episode_number, label)
         entry = votes.setdefault(key, {"label": label, "candidates": {}})
-        return entry["candidates"].setdefault(name, _new_candidate())
+        candidates: dict[str, Any] = entry["candidates"]
+        found: dict[str, Any] = candidates.setdefault(name, _new_candidate())
+        return found
 
     for index, line in enumerate(lines):
         speaker = line["speaker"]

@@ -13,8 +13,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Sequence
 
 from dramaclip.engines.narration import overlap
 from dramaclip.engines.narration.models import PlanData, Storyline
@@ -157,7 +157,8 @@ def format_report(label: str, result: BatchDiversity) -> str:
         task = summary.promo_task or "未指定形态"
         storyline = f"故事线{summary.anchor_count}拍点" if summary.has_storyline else "无故事线"
         lines.append(
-            f"  - {summary.name} [{task}] {summary.segments}段/{summary.duration_s:.1f}s · {storyline}"
+            f"  - {summary.name} [{task}] {summary.segments}段"
+            f"/{summary.duration_s:.1f}s · {storyline}"
         )
     for pair in result.pairs:
         line = (

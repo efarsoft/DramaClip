@@ -250,8 +250,8 @@ class JobStore:
     ) -> dict[str, Any] | None:
         """按业务归属（``ref_id``）与作业类型取最近一个非终态作业；没有则 None。
 
-        自动编排重入时用它认领已在跑的分析 / 规划批，避免重复创建作业与重复消耗
-        LLM；判活口径与 ``list_recent(active_only=True)`` 相同（不在终态集即活跃），
+        自动编排再次进入时用它认领已在跑的分析 / 规划批，避免反复建作业与
+        重复消耗 LLM；判活口径与 ``list_recent(active_only=True)`` 相同（不在终态集即活跃），
         但不受最近 N 条列表窗口限制。
         """
         if not types:

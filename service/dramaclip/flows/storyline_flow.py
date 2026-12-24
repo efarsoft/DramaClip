@@ -46,7 +46,13 @@ def view(
     archive: dict[str, Any] | None, *, digest_value: str | None, configured: bool
 ) -> dict[str, Any]:
     """对外形状：state 只给四态，页面按 state 说话，不猜字段缺省。"""
-    base = {"items": [], "basis_episodes": [], "stale": None, "failure": None, "at": None}
+    base: dict[str, Any] = {
+        "items": [],
+        "basis_episodes": [],
+        "stale": None,
+        "failure": None,
+        "at": None,
+    }
     if archive is None:
         return {**base, "state": "empty" if configured else "unavailable"}
     stale = bool(digest_value) and archive.get("digest") != digest_value

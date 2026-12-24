@@ -16,8 +16,8 @@ from typing import Any
 
 import pytest
 
-from dramaclip.flows import quick_cut
 from dramaclip.engines.narration.models import NarrationText, PlanData, TimelineSegment
+from dramaclip.flows import quick_cut
 from dramaclip.infra.storage.repos import exports as exports_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo

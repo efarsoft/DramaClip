@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -66,9 +66,12 @@ _CHAIN_TERMINAL = frozenset({"completed", "failed", "cancelled"})
 #: 桌面端批量上限走自己的设置，不经此 HTTP 工具面；完整预算 / 速率熔断在后续版本。
 _AUTO_EXPORT_MAX_CAP = 3
 
-#: 自动导出执行器：(project_id, batch_id, max_exports) -> run_auto_export 汇总。
+#: 自动导出执行器：按关键字传入 (project_id, batch_id, max_exports) → run_auto_export 汇总。
 #: 由服务装配层注入（绑定 AppContext）；独立 CLI 不注入，开启自动导出时如实 501。
-AutoExporter = Callable[[str, str, int], dict[str, Any]]
+class AutoExporter(Protocol):
+    def __call__(
+        self, *, project_id: str, batch_id: str, max_exports: int
+    ) -> dict[str, Any]: ...
 
 
 class _ChainStageFailed(ValueError):

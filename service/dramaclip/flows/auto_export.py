@@ -19,7 +19,7 @@ from typing import Any
 
 from dramaclip.engines.narration import overlap
 from dramaclip.engines.narration.models import PlanData
-from dramaclip.flows import job_errors, quick_cut
+from dramaclip.flows import export_gate, job_errors, quick_cut
 
 #: 自动批量导出的初始保守上限（条 / 批）。完整费用 / 时长预算与速率熔断在后续版本。
 DEFAULT_MAX_EXPORTS = 3
@@ -265,10 +265,8 @@ def run_auto_export(
     在途复用不占名额，致命提交错误第一条即停、其余记 ``chain_stopped``；
     ``history`` 由调用方限定为近期同形态已导出方案。
     """
-    from dramaclip.api import export as export_api
-
     cap = max(0, int(max_exports))
-    do_submit = submitter or export_api.submit
+    do_submit = submitter or export_gate.default_submitter()
     find = find_active or quick_cut._default_active_finder  # noqa: SLF001
     history_base = list(history or [])
 
@@ -311,11 +309,13 @@ def run_auto_export(
             submitted_new=submitted_new, cap=cap, exported_ids=exported_plan_ids,
         )
         if action == "dedup":
+            assert payload is not None  # dedup 闸必带已构造条目（仅 submit 返回 None）
             exports.append(payload)
             if plan is not None:
                 chosen.append((label, plan))
             continue
         if action in ("duplicate", "limit", "exported"):
+            assert payload is not None  # 软跳过闸必带已构造条目
             skipped.append(payload)
             continue
 

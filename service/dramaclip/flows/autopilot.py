@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -95,7 +95,7 @@ def policy_for_chain(
 
 
 def count_export_usage(
-    export_rows: list[Mapping[str, Any]] | None,
+    export_rows: Sequence[Mapping[str, Any]] | None,
     *,
     statuses: tuple[str, ...] = COUNTED_EXPORT_STATUSES,
 ) -> int:

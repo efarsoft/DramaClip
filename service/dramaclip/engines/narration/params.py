@@ -14,9 +14,15 @@ from typing import Any
 def current_params(settings: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """返回当前代码里实际生效的阈值清单（每项含 value/raw/scope/where）。"""
     from dramaclip.api import narration as narration_api
-    from dramaclip.engines.narration import candidates, feasibility, overlap, pace
+    from dramaclip.engines.narration import (
+        candidates,
+        feasibility,
+        modes_p3,
+        modes_w5,
+        overlap,
+        pace,
+    )
     from dramaclip.engines.narration import modes as modes_pkg
-    from dramaclip.engines.narration import modes_p3, modes_w5
     from dramaclip.engines.narration.candidates import min_score_from_settings
     from dramaclip.flows import plan_runner
 
@@ -151,6 +157,7 @@ def format_table(rows: list[dict[str, Any]] | None = None) -> str:
     lines = ["| 参数 | 当前值 | 单位 | 影响范围 | 出处 |", "| --- | --- | --- | --- | --- |"]
     for item in items:
         lines.append(
-            f"| {item['label']} | {item['value']} | {item['unit']} | {item['scope']} | `{item['where']}` |"
+            f"| {item['label']} | {item['value']} | {item['unit']}"
+            f" | {item['scope']} | `{item['where']}` |"
         )
     return "\n".join(lines)

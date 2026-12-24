@@ -571,7 +571,7 @@ def _ground_line_beat(
     episode = int(beat.episode)
     quote = str(beat.quote or "").strip()
 
-    def _tolerate(message: str) -> tuple[None, None, str]:
+    def _tolerate(message: str) -> tuple[StoryBeat | None, str | None, str]:
         if policy.enforce:
             return None, message, ""
         return None, None, f"{message}（已忽略，不影响本条继续）"

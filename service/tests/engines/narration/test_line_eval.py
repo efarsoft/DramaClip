@@ -34,7 +34,7 @@ def test_same_timeline_batch_is_flagged_as_same_edit() -> None:
     assert pair.timeline_overlap == 1.0
     assert pair.scene_overlap == 1.0
     assert pair.shared_anchors, "同一条故事线互为锚点撞车"
-    assert not result.anchor_crashes == ()
+    assert result.anchor_crashes != ()
     report = format_report("测试批", result)
     assert "逐秒同片" in report and "锚点撞车" in report
 

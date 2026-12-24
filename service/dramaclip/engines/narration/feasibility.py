@@ -104,7 +104,11 @@ def _ultra_short_slots(
                     hook_dur,
                     hook_room,
                     verdict,
-                    "" if verdict == "ok" else f"钩子估计 {hook_dur:.1f} 秒，窗前素材 {hook_room:.1f} 秒",
+                    (
+                        ""
+                        if verdict == "ok"
+                        else f"钩子估计 {hook_dur:.1f} 秒，窗前素材 {hook_room:.1f} 秒"
+                    ),
                 )
             )
         if cta_text:
@@ -115,7 +119,11 @@ def _ultra_short_slots(
                     cta_dur,
                     cta_room,
                     verdict,
-                    "" if verdict == "ok" else f"收尾引导估计 {cta_dur:.1f} 秒，集尾余量 {cta_room:.1f} 秒",
+                    (
+                        ""
+                        if verdict == "ok"
+                        else f"收尾引导估计 {cta_dur:.1f} 秒，集尾余量 {cta_room:.1f} 秒"
+                    ),
                 )
             )
         return rows

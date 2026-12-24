@@ -73,7 +73,7 @@ def _active_exports(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _metrics(result: dict[str, Any]) -> dict[str, Any]:
     summary = result.get("summary")
     summary = summary if isinstance(summary, dict) else {}
-    metrics = {key: int(summary.get(key) or 0) for key in _COUNT_KEYS}
+    metrics: dict[str, Any] = {key: int(summary.get(key) or 0) for key in _COUNT_KEYS}
     metrics["stop_reason"] = result.get("stop_reason")
     metrics["summary"] = summary
     return metrics

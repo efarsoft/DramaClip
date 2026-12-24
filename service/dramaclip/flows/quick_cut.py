@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from dramaclip.engines.narration.conversion import advisories
 from dramaclip.engines.narration.models import PlanData
+from dramaclip.flows import export_gate
 
 # (context, plan_data, project_id) -> 不可用原因或 None
 VoiceChecker = Callable[[Any, PlanData, str], str | None]
@@ -58,8 +60,6 @@ def classify_plan(
     ``voice_issue`` 是项目级音色预检结论，由 :func:`pick_exportable` 统一解析
     后传入；直接调用本函数时也可自行注入。
     """
-    from dramaclip.api import export as export_api
-
     plan_id = _plan_id(row)
     try:
         plan = PlanData.model_validate(_field(row, "plan_data"))
@@ -78,8 +78,8 @@ def classify_plan(
 
     try:
         # 复用导出前唯一的可渲染守卫：状态、空时间轴、逐段缺文案、硬 blocker。
-        export_api._assert_renderable(row, plan)  # noqa: SLF001
-    except export_api.RenderGuardRejected as exc:
+        export_gate.assert_renderable(row, plan)
+    except export_gate.RenderGuardRejected as exc:
         return {
             "plan_id": plan_id,
             "exportable": False,
@@ -93,7 +93,7 @@ def classify_plan(
         return {
             "plan_id": plan_id,
             "exportable": False,
-            "reason_code": export_api.REASON_PLAN_NOT_READY,
+            "reason_code": export_gate.REASON_PLAN_NOT_READY,
             "reason": f"方案行不完整，无法校验可导出性: {exc}",
             "advisories": notes,
             "needs_voice": needs_voice,
@@ -103,7 +103,7 @@ def classify_plan(
         return {
             "plan_id": plan_id,
             "exportable": False,
-            "reason_code": export_api.REASON_VOICE_UNAVAILABLE,
+            "reason_code": export_gate.REASON_VOICE_UNAVAILABLE,
             "reason": voice_issue,
             "advisories": notes,
             "needs_voice": True,
@@ -122,9 +122,7 @@ def classify_plan(
 def _default_voice_checker(
     context: Any, plan: PlanData, project_id: str
 ) -> str | None:
-    from dramaclip.api import export as export_api
-
-    return export_api._voice_issue_or_none(context, plan, project_id)  # noqa: SLF001
+    return export_gate.voice_issue_or_none(context, plan, project_id)
 
 
 def _default_active_finder(context: Any, plan_id: str) -> dict[str, Any] | None:
@@ -150,8 +148,6 @@ def pick_exportable(
     音色是项目/引擎级结论：同一项目只探测一次并缓存；无解说的纯原片方案不被
     配音故障牵连，仍可被选中。
     """
-    from dramaclip.api import export as export_api
-
     checker = voice_checker or _default_voice_checker
     voice_cache: dict[str, str | None] = {}
     evaluations: list[dict[str, Any]] = []
@@ -170,7 +166,7 @@ def pick_exportable(
             issue = voice_cache[project_id]
             if issue:
                 verdict["exportable"] = False
-                verdict["reason_code"] = export_api.REASON_VOICE_UNAVAILABLE
+                verdict["reason_code"] = export_gate.REASON_VOICE_UNAVAILABLE
                 verdict["reason"] = issue
         evaluations.append(verdict)
         if selected is None and verdict["exportable"]:
@@ -273,7 +269,6 @@ def _load_candidates(
     expected_project_id: str | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """把显式 rows 或 plan_ids（去重 + 项目归属校验）变成候选行与预拒绝清单。"""
-    from dramaclip.api import export as export_api
     from dramaclip.infra.storage.repos import plans as plans_repo
 
     if rows is not None:
@@ -288,21 +283,20 @@ def _load_candidates(
             continue
         seen.add(plan_id)
         row = plans_repo.get(context.conn, plan_id)
-        belongs = row is not None and (
-            not expected_project_id
-            or str(_field(row, "project_id")) == str(expected_project_id)
-        )
-        if not belongs:
+        if row is None or (
+            expected_project_id
+            and str(_field(row, "project_id")) != str(expected_project_id)
+        ):
             rejected.append(
                 _reject_item(
                     plan_id,
                     f"编排方案不存在或不属于当前项目: {plan_id}",
-                    export_api.REASON_PLAN_NOT_FOUND,
+                    export_gate.REASON_PLAN_NOT_FOUND,
                     [],
                 )
             )
-        else:
-            candidates.append(row)
+            continue
+        candidates.append(row)
     return candidates, rejected
 
 
@@ -328,8 +322,6 @@ def _submit_selected(
     submitter: Submitter | None,
 ) -> dict[str, Any]:
     """在途幂等复用或走统一导出提交，并汇总最终返回形状。"""
-    from dramaclip.api import export as export_api
-
     selected_id = _plan_id(selected)
     notes = _selected_notes(evaluations, selected_id)
 
@@ -353,7 +345,7 @@ def _submit_selected(
             "deduped": True,
         }
 
-    do_submit = submitter or export_api.submit
+    do_submit = submitter or export_gate.default_submitter()
     result = do_submit(context, {"plan_ids": [selected_id]})
     exports = list(result.get("exports") or [])
     submit_rejected = list(result.get("rejected") or [])

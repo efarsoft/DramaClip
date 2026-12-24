@@ -19,9 +19,13 @@ def _ultra_plan(hook_text: str, cta_text: str, pool: list[SceneCandidate]) -> Pl
             NarrationText(id="cta-1", text=cta_text, brief="CTA"),
         ],
         timeline=[
-            TimelineSegment(episode_id="ep1", start=10.0, end=20.0, audio="narration", narration_id="hook-1"),
+            TimelineSegment(
+                episode_id="ep1", start=10.0, end=20.0, audio="narration", narration_id="hook-1"
+            ),
             TimelineSegment(episode_id="ep1", start=20.0, end=25.0, audio="original"),
-            TimelineSegment(episode_id="ep1", start=25.0, end=30.0, audio="narration", narration_id="cta-1"),
+            TimelineSegment(
+                episode_id="ep1", start=25.0, end=30.0, audio="narration", narration_id="cta-1"
+            ),
         ],
         scene_pool=pool,
     )
@@ -87,7 +91,9 @@ def test_pool_mode_flags_slot_over_candidate_length() -> None:
         ],
         timeline=[
             TimelineSegment(episode_id="ep1", start=0.0, end=5.0, audio="original"),
-            TimelineSegment(episode_id="ep1", start=5.0, end=9.0, audio="narration", narration_id="cross-1"),
+            TimelineSegment(
+                episode_id="ep1", start=5.0, end=9.0, audio="narration", narration_id="cross-1"
+            ),
         ],
         scene_pool=[
             SceneCandidate(episode_id="ep1", start=0.0, end=6.0, slot_id="cross-1"),
@@ -112,8 +118,8 @@ def test_budget_note_is_soft_reference_with_char_budget() -> None:
 
 def test_build_ultra_short_attaches_pace_note_only_when_durations_known() -> None:
     from dramaclip.engines.narration.casting import EpisodeScene
-    from dramaclip.engines.narration.modes_w5 import build_ultra_short
     from dramaclip.engines.narration.models import StrategySpec
+    from dramaclip.engines.narration.modes_w5 import build_ultra_short
 
     scene = EpisodeScene(
         number=1, episode_id="ep1", start=20.0, end=45.0, score=90, scene_index=0

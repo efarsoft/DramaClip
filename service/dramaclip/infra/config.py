@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from dramaclip.infra.storage.repos import engine_configs as engine_configs_repo
 from dramaclip.infra.storage.repos import settings as settings_repo
@@ -392,7 +392,7 @@ def load(conn: sqlite3.Connection) -> Settings:
     return stored
 
 
-def get_int(settings: Settings, key: str) -> int:
+def get_int(settings: Mapping[str, str], key: str) -> int:
     """按 int 读取；缺失/非法回退默认值（docs/service/03 第 2 节约定）。"""
     try:
         return int(settings[key])
@@ -400,7 +400,7 @@ def get_int(settings: Settings, key: str) -> int:
         return int(DEFAULTS.get(key, "0"))
 
 
-def get_float(settings: Settings, key: str) -> float:
+def get_float(settings: Mapping[str, str], key: str) -> float:
     """按 float 读取；settings 里缺失或脏值回退 DEFAULTS。
     """
     try:
@@ -409,7 +409,7 @@ def get_float(settings: Settings, key: str) -> float:
         return float(DEFAULTS[key])
 
 
-def get_bool(settings: Settings, key: str) -> bool:
+def get_bool(settings: Mapping[str, str], key: str) -> bool:
     """按 bool 读取；缺省回退 DEFAULTS，真值集 {"1","true","on","yes"}（大小写不敏感）。"""
     return str(settings.get(key, DEFAULTS.get(key, ""))).strip().lower() in {
         "1",

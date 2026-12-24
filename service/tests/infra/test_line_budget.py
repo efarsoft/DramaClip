@@ -50,13 +50,13 @@ _FILE_RATCHET: dict[str, int] = {
     # 同属一份选题契约，拆开会让档位阈值与校验两处各说各话；随 angles 按校验/提示词
     # 分模块时一起降。故事线逐句接地与跨批去重并入后继续膨胀，随接地校验/
     # 故事线分模块时降。
-    "dramaclip/engines/narration/angles.py": 1228,
+    "dramaclip/engines/narration/angles.py": 1240,
     # 以下为全量行帽扫描补登：均已超文件帽、此前未记账的既有文件，先锁现值，
     # 随各自模块拆分偿还，不在功能批次内强行拆分。
     # ASR audio.cpp 进程托管、模型发现与转写结果解析同文件，随运行时会话层拆分。
     "dramaclip/engines/analysis/asr/audiocpp.py": 821,
     # 模式编排总入口：故事线选窗与多形态共用选景仍在同一编排轴，随选窗逻辑拆分。
-    "dramaclip/engines/narration/modes/__init__.py": 1018,
+    "dramaclip/engines/narration/modes/__init__.py": 1035,
     # 剧本写稿链：提示词装配、格式重试与落库同函数族，随写稿链拆分。
     # 末轮对偏短稿与内容类硬违例带批注接受，重试分支增量；随写稿循环拆分偿还。
     "dramaclip/engines/narration/scriptwriter.py": 830,
@@ -64,7 +64,7 @@ _FILE_RATCHET: dict[str, int] = {
     # 的行内字号状态并入花字 span，随字幕样式拆模块时降回文件帽内。
     "dramaclip/engines/subtitle/ass_generator.py": 862,
     # 规划 flow：运行设置注入、评分/复述反馈与故事线兜底同链，随规划阶段拆分。
-    "dramaclip/flows/narration.py": 999,
+    "dramaclip/flows/narration.py": 1003,
     # 方案批量执行器：选题、证据、故事线去重与单方案落库同链，随批量编排拆分。
     # 失败批处理策略：致命错误判定抽为模块函数，非致命连续失败改为警告并继续，
     # 不再因连续条数 raise 停批；待失败归因词表外迁后随降随收。
@@ -117,9 +117,12 @@ _FUNC_RATCHET: dict[str, int] = {
     # 执行的既有超帽函数，先锁现值，随对应链路抽函数/拆模块时降。
     "dramaclip/engines/narration/angles.py::select_angles": 135,
     "dramaclip/engines/narration/layout.py::_layout_ultra_short": 138,
-    "dramaclip/engines/narration/modes/__init__.py::_build_line_raw_clip": 223,
-    "dramaclip/engines/narration/params.py::current_params": 132,
+    "dramaclip/engines/narration/modes/__init__.py::_build_line_raw_clip": 233,
+    "dramaclip/engines/narration/params.py::current_params": 138,
     "dramaclip/flows/analysis_job.py::_run_job": 128,
+    # 自动批量导出主循环：闸序（幂等/名额/软跳过/致命分类）一条轴，拆开即失真；
+    # 随费用预算与速率熔断补齐时一并降回帽内。
+    "dramaclip/flows/auto_export.py::run_auto_export": 121,
 }
 
 

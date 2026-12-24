@@ -471,7 +471,9 @@ class ServiceApp:
         # 网关 HTTP 层不直接碰数据库，也不另写一套导出软闸。
         from dramaclip.flows import auto_export as auto_export_flow
 
-        def _auto_exporter(project_id: str, batch_id: str, max_exports: int):
+        def _auto_exporter(
+            project_id: str, batch_id: str, max_exports: int
+        ) -> dict[str, Any]:
             return auto_export_flow.run_auto_export_for_batch(
                 context, project_id, batch_id, max_exports=max_exports
             )

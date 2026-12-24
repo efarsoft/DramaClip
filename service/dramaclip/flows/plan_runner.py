@@ -573,8 +573,8 @@ def _run_plan_variants(
                     if consecutive_failures == _CONTINUE_WARN_AFTER:
                         context.notifier.log(
                             "warning",
-                            f"已连续 {consecutive_failures} 条方案失败，按当前策略继续尝试剩余方案；"
-                            "若长时间无成功，请检查网络或模型配置",
+                            f"已连续 {consecutive_failures} 条方案失败，"
+                            "按当前策略继续尝试剩余方案；若长时间无成功，请检查网络或模型配置",
                         )
                 else:
                     consecutive_failures = 0

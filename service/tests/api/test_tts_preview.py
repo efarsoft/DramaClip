@@ -422,6 +422,11 @@ def test_preview_canonicalizes_engine_stored_on_voice_profile(
     """
     context = _context(tmp_path)
     _install_audiocpp_model(context.data_dir / "models")
+    # 固定音色卡要过「Kokoro 模型已下载」能力检查（voice_capability.profile_issue）：
+    # 本用例只验证家族名归一，把 Kokoro 家族的 GGUF 一并落盘。
+    kokoro_dir = context.data_dir / "models" / "tts" / "audiocpp" / "kokoro_tts"
+    kokoro_dir.mkdir(parents=True, exist_ok=True)
+    (kokoro_dir / "kokoro_tts.gguf").write_bytes(b"")
     profile = {
         "id": "vp_kokoro_seed",
         "engine": "kokoro",
