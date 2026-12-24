@@ -53,6 +53,7 @@ const KNOWN_KEYS = new Set([
   'autopilot.enabled_global',
   'autopilot.batch_exports',
   'autopilot.max_exports_per_project',
+  'autopilot.global_pause',
   'download.hf_mirror',
   'download.ms_base',
   'hardware.max_parallel_jobs',
@@ -301,6 +302,7 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     const enabled = auto.fields.find((f) => f.key === 'autopilot.enabled_global');
     const batch = auto.fields.find((f) => f.key === 'autopilot.batch_exports');
     const cap = auto.fields.find((f) => f.key === 'autopilot.max_exports_per_project');
+    const pause = auto.fields.find((f) => f.key === 'autopilot.global_pause');
 
     expect(enabled?.type).toBe('switch');
     expect(enabled?.help).toContain('默认关闭');
@@ -312,6 +314,11 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     expect(cap?.min).toBe(1);
     expect(cap?.max).toBe(500);
     expect(cap?.revealIfOn).toBe('autopilot.enabled_global');
+    // 全局暂停是运行时 kill switch，对手动启动的链也生效，不随 enroll 总闸折叠。
+    expect(pause?.type).toBe('switch');
+    expect(pause?.revealIfOn).toBeUndefined();
+    expect(pause?.help).toContain('已经在配音、渲染中的任务会跑完');
+    expect(pause?.help).toContain('不改变单条链的暂停或待处理状态');
   });
 
   it('帮助文案说清停止条件与对已有链/已有项目的边界，不承诺自动补跑', () => {
