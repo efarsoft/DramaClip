@@ -17,7 +17,9 @@ import threading
 from typing import Any
 
 from dramaclip.api import chain_export_loop, chain_reconciler, chain_render_watch
+from dramaclip.infra import config
 from dramaclip.infra.storage.repos import production_chains as chains
+from dramaclip.infra.storage.repos import settings as settings_repo
 
 logger = logging.getLogger("dramaclip.chain_daemon")
 
@@ -83,13 +85,25 @@ class ChainReconcileDaemon:
             )
         # rendering 及未知阶段：终态守望接入前不做写动作。
 
+    def _global_paused(self) -> bool:
+        """实时读取全局推进闸；设置表读取异常时不阻断后续调度（同一连接的故障会在扫描处暴露）。"""
+        try:
+            stored = settings_repo.get_all(self._context.conn)
+        except Exception:  # noqa: BLE001 - 门控读取失败退回原调度路径，避免静默停摆
+            logger.debug("全局暂停设置读取失败，本轮按未暂停处理", exc_info=True)
+            return False
+        return config.get_bool(stored, "autopilot.global_pause")
+
     def tick_once(self) -> int:
         """扫描并推进一轮，返回实际尝试处理的链数。
 
-        这里不再用「导入自动 enroll」总开关当推进闸：开关只决定扫集后是否自动建链；
-        已经存在的链（含用户手动启动）代表显式编排意图，daemon 都应推进。暂停、
-        待人工与终态链不在 ``list_runnable`` 的 SQL 状态集合内，用户介入后不会被捞起。
+        两道闸互不相同：``autopilot.enabled_global`` 只决定扫集后是否自动建链；
+        ``autopilot.global_pause`` 是运行时 kill switch，开启后本轮直接不捞链、不发起
+        任何新阶段，已在途的作业由各自执行器跑完。暂停、待人工与终态链本就不在
+        ``list_runnable`` 的 SQL 状态集合内，全局恢复也不会绕过单链的人工等待。
         """
+        if self._global_paused():
+            return 0
         handled = 0
         for chain in chains.list_runnable(self._context.conn, self._limit):
             lock = self._lock_for(chain["id"])

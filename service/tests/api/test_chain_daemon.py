@@ -13,6 +13,7 @@ import pytest
 
 from dramaclip.api import chain_daemon as daemon_mod
 from dramaclip.infra.storage.repos import production_chains as chains
+from dramaclip.infra.storage.repos import settings as settings_repo
 
 ENABLED = {"autopilot.enabled_global": "true"}
 
@@ -64,6 +65,41 @@ def test_manual_chain_advances_even_when_auto_enroll_disabled(
     chain = chains.create(memory_db, "p1", trigger_source=chains.TRIGGER_MANUAL)
     daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db, {}))
 
+    assert daemon.tick_once() == 1
+    assert dispatched["advance"] == [chain["id"]]
+
+
+def test_global_pause_skips_all_dispatch(
+    memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
+) -> None:
+    chain = chains.create(memory_db, "p1")
+    chains.update_state(
+        memory_db, chain["id"], 0, status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_EXPORTING,
+    )
+    settings_repo.set_value(memory_db, "autopilot.global_pause", "true")
+
+    handled = daemon_mod.ChainReconcileDaemon(_context(memory_db)).tick_once()
+
+    assert handled == 0
+    assert dispatched == {"advance": [], "export": [], "render": []}
+    # 暂停只门控调度，不篡改链状态，恢复后仍从原阶段续跑。
+    after = chains.get(memory_db, chain["id"])
+    assert after["status"] == chains.STATUS_RUNNING
+    assert after["stage"] == chains.STAGE_EXPORTING
+
+
+def test_global_pause_is_read_live_and_resumes_without_restart(
+    memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
+) -> None:
+    chain = chains.create(memory_db, "p1")
+    daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db))
+
+    settings_repo.set_value(memory_db, "autopilot.global_pause", "1")
+    assert daemon.tick_once() == 0
+    assert dispatched["advance"] == []
+
+    settings_repo.set_value(memory_db, "autopilot.global_pause", "false")
     assert daemon.tick_once() == 1
     assert dispatched["advance"] == [chain["id"]]
 

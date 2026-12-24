@@ -229,6 +229,10 @@ DEFAULTS: dict[str, str] = {
     "autopilot.max_exports_per_project": "100",
     # 连续非致命提交失败达到该数即熔断暂停；额度/鉴权/磁盘等致命错误不受阈值限制。
     "autopilot.max_consecutive_failures": "3",
+    # 全局推进闸（kill switch）：为 true 时后台对账器不再发起新的分析续段、规划、
+    # 导出提交与渲染推进；已经在跑的作业由执行器自然跑完，链状态保持不变，关闭后
+    # 从持久现状幂等续跑。与 enabled_global 正交：后者只决定扫集后是否自动建链。
+    "autopilot.global_pause": "false",
 }
 
 Settings = dict[str, str]
