@@ -233,6 +233,12 @@ DEFAULTS: dict[str, str] = {
     # 导出提交与渲染推进；已经在跑的作业由执行器自然跑完，链状态保持不变，关闭后
     # 从持久现状幂等续跑。与 enabled_global 正交：后者只决定扫集后是否自动建链。
     "autopilot.global_pause": "false",
+    # 导入即走的默认规划规模：只有该开关打开且默认模式非空时，扫集自动 enroll 才把
+    # 模式/K 快照进链 settings.plan；默认关，避免全新剧在未经规模确认时烧 LLM/TTS。
+    # 模式为逗号分隔的模式 id，K 为每模式候选方案数；由首次授权弹窗勾选同步写入。
+    "autopilot.default_plan_enabled": "false",
+    "autopilot.default_plan_modes": "",
+    "autopilot.default_plan_k": "1",
 }
 
 Settings = dict[str, str]
