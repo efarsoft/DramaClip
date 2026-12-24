@@ -2,7 +2,9 @@
 import { Button, Input, InputNumber, Select, Switch } from 'antd';
 import type { ReactElement } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
+import { useModeCards } from '../../components/modeMeta';
 import type { FieldSpec, SettingsMap } from './sections';
+import { joinModeCsv, parseModeCsv } from './modeCsv';
 import { switchOn, type SectionVisibility } from './settingsNavigation';
 
 export function SpecSectionCard({
@@ -99,6 +101,32 @@ function FieldBlock({
   );
 }
 
+interface ControlProps {
+  field: FieldSpec;
+  value: string;
+  onPatch: (key: string, value: string) => void;
+}
+
+function ModeMultiSelectControl({ field, value, onPatch }: ControlProps): ReactElement {
+  const cards = useModeCards();
+  const options = cards
+    .filter((card) => !card.hidden)
+    .map((card) => ({ value: card.mode, label: card.label }));
+  return (
+    <Select
+      mode="multiple"
+      style={{ minWidth: 280, maxWidth: 380 }}
+      placeholder="选择解说模式"
+      value={parseModeCsv(value)}
+      options={options}
+      onChange={(next: unknown) => {
+        const modes = Array.isArray(next) ? next.map((item) => String(item)) : [];
+        if (field.key !== undefined) onPatch(field.key, joinModeCsv(modes));
+      }}
+    />
+  );
+}
+
 function FieldControl({
   field,
   value,
@@ -112,6 +140,8 @@ function FieldControl({
 }): ReactElement {
   const key = field.key ?? '';
   switch (field.type) {
+    case 'modeMultiSelect':
+      return <ModeMultiSelectControl field={field} value={value} onPatch={onPatch} />;
     case 'number':
       return (
         <InputNumber

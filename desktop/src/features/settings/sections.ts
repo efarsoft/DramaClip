@@ -20,6 +20,7 @@ export type FieldType =
   | 'password'
   | 'number'
   | 'select'
+  | 'modeMultiSelect'
   | 'switch'
   | 'info'
   | 'sizePair';
@@ -51,8 +52,8 @@ export interface FieldSpec {
   readonly problem?: { readonly text: string; readonly onRetry: () => void };
   /** 收进「高级」折叠组（同分区低频/有代价的项）；折叠标题取 SectionSpec.advancedTitle。 */
   readonly advanced?: boolean;
-  /** 仅当指定开关键为开时显示（如 AIGC 编码随隐式标识展开）。 */
-  readonly revealIfOn?: string;
+  /** 仅当指定开关键为开时显示（如 AIGC 编码随隐式标识展开）；传数组时需全部为开。 */
+  readonly revealIfOn?: string | readonly string[];
   /** sizePair：与主数字框并排的第二个数字键。 */
   readonly pair?: PairSpec;
 }
@@ -474,7 +475,23 @@ const AUTOPILOT_SECTION: SectionSpec = {
       label: '新导入剧沿用统一规划规模',
       type: 'switch',
       revealIfOn: 'autopilot.enabled_global',
-      help: '默认关闭，此时每部新剧第一次开启时都在授权弹窗里选择解说模式与每模式条数。在某次授权弹窗勾选「作为以后导入新剧的默认规模」后会自动打开本开关并记住所选规模，之后扫集自动建立的链直接携带该规划参数，不再停在规划前等待；关闭本开关即恢复逐剧确认，已记住的模式与条数保留但不再用于新导入。',
+      help: '默认关闭，此时每部新剧第一次开启时都在授权弹窗里选择解说模式与每模式条数。开启后，扫集自动建立的链直接携带下方规划参数，不再停在规划前等待；关闭本开关即恢复逐剧确认，已保存的模式与条数保留但不再用于新导入。也可在某次授权弹窗勾选「作为以后导入新剧的默认规模」自动写入这里。',
+    },
+    {
+      key: 'autopilot.default_plan_modes',
+      label: '新剧默认解说模式',
+      type: 'modeMultiSelect',
+      revealIfOn: ['autopilot.enabled_global', 'autopilot.default_plan_enabled'],
+      help: '扫集自动 enroll 时快照进链的模式集合；多选与每模式条数会直接影响文案、配音与渲染产量，留空时不会自动规划，链停在规划前等待选择。',
+    },
+    {
+      key: 'autopilot.default_plan_k',
+      label: '每模式候选方案数',
+      type: 'number',
+      min: 1,
+      max: 8,
+      revealIfOn: ['autopilot.enabled_global', 'autopilot.default_plan_enabled'],
+      help: '每个选中模式一次生成的候选方案数（服务端硬顶 8）；候选再多也仍受每批提交条数与单剧累计上限约束。',
     },
   ],
 };

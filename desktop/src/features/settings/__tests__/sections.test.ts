@@ -309,6 +309,10 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     const defaultPlan = auto.fields.find(
       (f) => f.key === 'autopilot.default_plan_enabled',
     );
+    const defaultModes = auto.fields.find(
+      (f) => f.key === 'autopilot.default_plan_modes',
+    );
+    const defaultK = auto.fields.find((f) => f.key === 'autopilot.default_plan_k');
 
     expect(enabled?.type).toBe('switch');
     expect(enabled?.help).toContain('默认关闭');
@@ -330,6 +334,19 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     expect(defaultPlan?.revealIfOn).toBe('autopilot.enabled_global');
     expect(defaultPlan?.help).toContain('授权弹窗');
     expect(defaultPlan?.help).toContain('关闭本开关即恢复逐剧确认');
+    // 默认规模的模式多选与 K 仅在总闸和统一规模开关同时打开时出现。
+    expect(defaultModes?.type).toBe('modeMultiSelect');
+    expect(defaultModes?.revealIfOn).toEqual([
+      'autopilot.enabled_global',
+      'autopilot.default_plan_enabled',
+    ]);
+    expect(defaultK?.type).toBe('number');
+    expect(defaultK?.min).toBe(1);
+    expect(defaultK?.max).toBe(8);
+    expect(defaultK?.revealIfOn).toEqual([
+      'autopilot.enabled_global',
+      'autopilot.default_plan_enabled',
+    ]);
   });
 
   it('帮助文案说清停止条件与对已有链/已有项目的边界，不承诺自动补跑', () => {

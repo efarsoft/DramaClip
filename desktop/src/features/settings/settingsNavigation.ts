@@ -61,7 +61,12 @@ export function computeVisibility(
   for (const section of allSections) {
     const pass = (field: FieldSpec): boolean => {
       if (!fieldMatches(field, q)) return false;
-      if (field.revealIfOn !== undefined && !switchOn(draft?.[field.revealIfOn])) return false;
+      if (field.revealIfOn !== undefined) {
+        const reveal = field.revealIfOn;
+        const required: readonly string[] =
+          typeof reveal === 'string' ? [reveal] : reveal;
+        if (!required.every((key) => switchOn(draft?.[key]))) return false;
+      }
       return true;
     };
     const normal = section.fields.filter((f) => f.advanced !== true && pass(f));
