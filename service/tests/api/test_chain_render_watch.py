@@ -140,6 +140,7 @@ def test_all_failed_below_threshold_waits_with_render_code(
     assert fresh["status"] == chains.STATUS_WAITING_HUMAN
     assert fresh["stop_reason"] == watch.REASON_RENDER_FAILED
     assert fresh["waiting"][0]["reason_code"] == watch.REASON_RENDER_FAILED
+    assert fresh["waiting"][0]["plan_id"] == plan["id"]
 
 
 def test_fatal_render_error_waits_immediately(
@@ -160,6 +161,7 @@ def test_fatal_render_error_waits_immediately(
     fresh = chains.get(memory_db, chain["id"])
     assert fresh["status"] == chains.STATUS_WAITING_HUMAN
     assert fresh["stop_reason"] == STOP_FATAL
+    assert "plan_id" not in fresh["waiting"][0]
 
 
 def test_repeated_render_failures_hit_circuit(
@@ -174,6 +176,7 @@ def test_repeated_render_failures_hit_circuit(
 
     fresh = chains.get(memory_db, chain["id"])
     assert fresh["stop_reason"] == STOP_FAILURE_CIRCUIT
+    assert "plan_id" not in fresh["waiting"][0]
 
 
 def test_all_cancelled_waits(

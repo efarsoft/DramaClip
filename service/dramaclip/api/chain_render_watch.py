@@ -134,9 +134,10 @@ def _wait(
     reason_code: str,
     message: str,
     totals: dict[str, Any],
+    refs: dict[str, str] | None = None,
 ) -> AdvanceResult:
     waiting = lifecycle.upsert_waiting(
-        chain.get("waiting"), reason_code, message
+        chain.get("waiting"), reason_code, message, refs=refs
     )
     updated = _commit_terminal(
         context,
@@ -207,8 +208,27 @@ def run_render_phase(
             )
             if len(failed) < pol.failure_limit:
                 reason = REASON_RENDER_FAILED
+        # 仅普通渲染失败挂首个失败方案供回审查定位；致命鉴权/磁盘与连败熔断是
+        # 环境或连续失败口径，挂某个方案会把系统问题误标成该方案的责任。
+        refs: dict[str, str] | None = None
+        if reason == REASON_RENDER_FAILED:
+            plan_id = next(
+                (
+                    str(row["narration_plan_id"])
+                    for row in failed
+                    if row.get("narration_plan_id")
+                ),
+                None,
+            )
+            if plan_id:
+                refs = {"plan_id": plan_id}
         return _wait(
-            context, chain, reason_code=reason, message=message, totals=totals
+            context,
+            chain,
+            reason_code=reason,
+            message=message,
+            totals=totals,
+            refs=refs,
         )
 
     if cancelled:
