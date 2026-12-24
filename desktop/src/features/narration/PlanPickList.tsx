@@ -4,7 +4,7 @@ import { Alert, Button, Checkbox, Empty, Tooltip } from 'antd';
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
 import { useEffect, useRef, useState } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
-import type { AutoBatchResult, ExportRejection, NarrationPlan } from '@dramaclip/protocol';
+import type { ExportRejection, NarrationPlan } from '@dramaclip/protocol';
 import { MODE_INFO, modeLabel } from '../../components/modeMeta';
 import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
@@ -21,9 +21,6 @@ import { PlanCard } from './PlanCard';
 import { ReviewChecks, ReviewDetail } from './ReviewWorkspace';
 import { coverageOf, estimateDisk, type Coverage } from './produceView';
 import { rejectionCanLocate } from './exportRejections';
-import { AutoBatchReport } from './AutoBatchReport';
-import { AutoBatchGrantModal } from './AutoBatchGrantModal';
-import { AutoBatchActionButton } from './AutoBatchActionButton';
 import { useProduceActions } from './useProduceActions';
 import './reviewWorkspace.css';
 import type { ExportQueue } from './useExportQueue';
@@ -75,9 +72,8 @@ export function PlanPickList({
     toggleAll, toggleGroup, pickClean, toggleCollapsed, toggleCard,
   } = usePlanPicking(plans, focusPlanId);
 
-  // 勾选提交 / 一键选优 / 批量自动导出共用同一提交队列与成功跳转口径。
-  const { quickIds, submitPicked, submitQuick, autoBatch: autoBatchAction } =
-    useProduceActions(projectId, plans, picked, queue, onExportSubmitted);
+  // 勾选提交走统一提交队列与成功跳转；批量自动导出/一键样片由自动链接管，不在本页并排暴露。
+  const { submitPicked } = useProduceActions(projectId, plans, picked, queue, onExportSubmitted);
 
   if (plans.length === 0) {
     return <NoPlansSection planning={batch.planning} />;
@@ -149,47 +145,10 @@ export function PlanPickList({
           error={queue.error}
           onLocatePlan={onLocatePlan}
           onProduce={() => { void submitPicked(); }}
-          quickCount={quickIds.length}
-          onQuickCut={() => { void submitQuick(); }}
-          autoBatch={{
-            count: quickIds.length,
-            cap: autoBatchAction.cap,
-            submitting: queue.submitting,
-            report: queue.autoReport,
-            plans,
-            onCapChange: autoBatchAction.changeCap,
-            onRequest: autoBatchAction.request,
-            onCloseReport: queue.clearAutoReport,
-            onLocatePlan,
-          }}
         />
       </div>
-
-      <AutoBatchGrantModal
-        open={autoBatchAction.grantOpen}
-        pendingCap={autoBatchAction.pendingCap}
-        rememberGrant={autoBatchAction.rememberGrant}
-        submitting={queue.submitting}
-        onCapChange={autoBatchAction.setPendingCap}
-        onRememberChange={autoBatchAction.setRememberGrant}
-        onOk={() => { void autoBatchAction.confirm(); }}
-        onCancel={autoBatchAction.cancel}
-      />
     </PageSection>
   );
-}
-
-/** 自动批量导出的底栏控件与回执；状态与授权流程由 PlanPickList 持有。 */
-interface AutoBatchControls {
-  count: number;
-  cap: number;
-  submitting: boolean;
-  report: AutoBatchResult | null;
-  plans: NarrationPlan[];
-  onCapChange: (value: number | null) => void;
-  onRequest: () => void;
-  onCloseReport: () => void;
-  onLocatePlan?: (planId: string) => void;
 }
 
 /** 勾选/推荐/聚焦/分组折叠状态与批量动作；批次变化时勾选重置为默认推荐。 */
@@ -532,9 +491,6 @@ function ProduceSideColumn({
   error,
   onLocatePlan,
   onProduce,
-  quickCount,
-  onQuickCut,
-  autoBatch,
 }: {
   pickedCount: number;
   total: number;
@@ -549,10 +505,6 @@ function ProduceSideColumn({
   error: string;
   onLocatePlan?: (planId: string) => void;
   onProduce: () => void;
-  /** 一键选优可用候选数（过前端门禁的方案）；0 时按钮禁用。 */
-  quickCount: number;
-  onQuickCut: () => void;
-  autoBatch: AutoBatchControls;
 }): React.ReactElement {
   return (
     <aside className="dc-rv-col">
@@ -575,9 +527,6 @@ function ProduceSideColumn({
           error={error}
           onLocatePlan={onLocatePlan}
           onProduce={onProduce}
-          quickCount={quickCount}
-          onQuickCut={onQuickCut}
-          autoBatch={autoBatch}
         />
       </div>
     </aside>
@@ -612,7 +561,7 @@ function CoverageChip({ coverage }: { coverage: Coverage }): React.ReactElement 
   );
 }
 
-/** 底栏（图4）：成本预估四芯片 + 唯一 primary「开始出片」；被拒与失败原文照旧上屏。 */
+/** 底栏：成本预估芯片 + 唯一 primary「生成成片」；被拒与失败原文照旧上屏。 */
 function ProduceBar({
   count,
   total,
@@ -626,9 +575,6 @@ function ProduceBar({
   error,
   onLocatePlan,
   onProduce,
-  quickCount,
-  onQuickCut,
-  autoBatch,
 }: {
   count: number;
   total: number;
@@ -643,12 +589,8 @@ function ProduceBar({
   error: string;
   onLocatePlan?: (planId: string) => void;
   onProduce: () => void;
-  quickCount: number;
-  onQuickCut: () => void;
-  autoBatch: AutoBatchControls;
 }) {
   const clean = count - dirtyCount;
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', marginTop: tokens.spaceLg, gap: tokens.spaceMd, flexWrap: 'wrap' }}>
@@ -673,80 +615,19 @@ function ProduceBar({
           </Button>
         )}
         <EstimateChips count={count} diskGb={diskGb} diskSource={diskSource} />
-        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <Button
-            type="text"
-            size="small"
-            aria-expanded={advancedOpen}
-            onClick={() => { setAdvancedOpen((open) => !open); }}
-          >
-            {`批量与样片${autoBatch.count > 0 ? `（${String(autoBatch.count)}）` : ''}`}
-            {advancedOpen
-              ? <DownOutlined style={{ marginLeft: 4 }} />
-              : <RightOutlined style={{ marginLeft: 4 }} />}
-          </Button>
-          <Button type="primary" disabled={count === 0} loading={submitting} onClick={onProduce}>
-            生成成片
-          </Button>
-        </span>
+        <Button
+          type="primary"
+          style={{ marginLeft: 'auto' }}
+          disabled={count === 0}
+          loading={submitting}
+          onClick={onProduce}
+        >
+          生成成片
+        </Button>
       </div>
-      {advancedOpen && (
-        <AdvancedExportPanel
-          quickCount={quickCount}
-          submitting={submitting}
-          onQuickCut={onQuickCut}
-          autoBatch={autoBatch}
-        />
-      )}
       <RejectionAlert rejections={rejections} onLocatePlan={onLocatePlan} />
-      {autoBatch.report && (
-        <AutoBatchReport
-          report={autoBatch.report}
-          plans={autoBatch.plans}
-          onLocatePlan={autoBatch.onLocatePlan}
-          onClose={autoBatch.onCloseReport}
-        />
-      )}
       {error !== '' && <Alert style={{ marginTop: tokens.spaceMd }} type="error" showIcon title={error} />}
     </>
-  );
-}
-
-/** 收进「批量与样片」展开区的次级动作：一键试片与按预算批量自动导出。 */
-function AdvancedExportPanel({
-  quickCount,
-  submitting,
-  onQuickCut,
-  autoBatch,
-}: {
-  quickCount: number;
-  submitting: boolean;
-  onQuickCut: () => void;
-  autoBatch: AutoBatchControls;
-}): React.ReactElement {
-  return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'flex-start',
-        gap: 8,
-        marginTop: tokens.spaceMd,
-      }}
-    >
-      <Tooltip title="不用逐条勾选：自动挑一条当前可出片的方案直接排队；同一方案已有导出在跑时不会重复提交。">
-        <Button disabled={quickCount === 0} loading={submitting} onClick={onQuickCut}>
-          一键出样片
-        </Button>
-      </Tooltip>
-      <AutoBatchActionButton
-        count={autoBatch.count}
-        cap={autoBatch.cap}
-        submitting={submitting}
-        onCapChange={autoBatch.onCapChange}
-        onRequest={autoBatch.onRequest}
-      />
-    </div>
   );
 }
 
