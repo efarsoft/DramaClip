@@ -35,8 +35,11 @@ const idleQueue: ExportQueue = {
   submitting: false,
   rejected: [],
   error: '',
+  autoReport: null,
+  clearAutoReport: vi.fn(),
   run: vi.fn(() => Promise.resolve(true)),
   runQuick: vi.fn(() => Promise.resolve(true)),
+  runAutoBatch: vi.fn(() => Promise.resolve(true)),
 };
 
 /** 一条最小方案：文案只有一句拐点钩子，够 PlanPickList 画出勾选行。 */

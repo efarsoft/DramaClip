@@ -4,13 +4,12 @@ import { Alert, Button, Checkbox, Empty, Tooltip } from 'antd';
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
 import { useEffect, useRef, useState } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
-import type { ExportRejection, NarrationPlan } from '@dramaclip/protocol';
+import type { AutoBatchResult, ExportRejection, NarrationPlan } from '@dramaclip/protocol';
 import { MODE_INFO, modeLabel } from '../../components/modeMeta';
 import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
 import {
   recommendedIds,
-  quickCutCandidateIds,
   copyVerdict,
   planCardView,
   groupPlansByMode,
@@ -22,6 +21,10 @@ import { PlanCard } from './PlanCard';
 import { ReviewChecks, ReviewDetail } from './ReviewWorkspace';
 import { coverageOf, estimateDisk, type Coverage } from './produceView';
 import { rejectionCanLocate } from './exportRejections';
+import { AutoBatchReport } from './AutoBatchReport';
+import { AutoBatchGrantModal } from './AutoBatchGrantModal';
+import { AutoBatchActionButton } from './AutoBatchActionButton';
+import { useProduceActions } from './useProduceActions';
 import './reviewWorkspace.css';
 import type { ExportQueue } from './useExportQueue';
 import type { PlanBatch } from './usePlanBatch';
@@ -72,17 +75,9 @@ export function PlanPickList({
     toggleAll, toggleGroup, pickClean, toggleCollapsed, toggleCard,
   } = usePlanPicking(plans, focusPlanId);
 
-  const submitPicked = async (): Promise<void> => {
-    const submitted = await queue.run(picked);
-    if (submitted) onExportSubmitted?.();
-  };
-
-  // 一键出样片不依赖勾选：候选只做前端预筛与推荐排序，最终准入由服务端裁决。
-  const quickIds = quickCutCandidateIds(plans);
-  const submitQuick = async (): Promise<void> => {
-    const submitted = await queue.runQuick(projectId, quickIds);
-    if (submitted) onExportSubmitted?.();
-  };
+  // 勾选提交 / 一键选优 / 批量自动导出共用同一提交队列与成功跳转口径。
+  const { quickIds, submitPicked, submitQuick, autoBatch: autoBatchAction } =
+    useProduceActions(projectId, plans, picked, queue, onExportSubmitted);
 
   if (plans.length === 0) {
     return <NoPlansSection planning={batch.planning} />;
@@ -91,12 +86,7 @@ export function PlanPickList({
   const coverage = coverageOf(plans, episodeCount);
   const disk = estimateDisk(picked.length, avgBytes);
   // 拒绝项保留 plan_id 与稳定原因码：可在审查页改的给「查看方案」，其余只陈述原因。
-  const rejectionViews: RejectionView[] = queue.rejected.map((item: ExportRejection) => ({
-    planId: item.plan_id,
-    label: modeLabel(planMode(plans, item.plan_id)),
-    reason: item.reason,
-    canLocate: rejectionCanLocate(item.reason_code),
-  }));
+  const rejectionViews = toRejectionViews(plans, queue.rejected);
   // 选中的这几条里有几条念不通：卡面各写一行太散，出片前要一个合计（U4）
   const pickedPlans = plans.filter((plan) => picked.includes(plan.id));
   const dirtyPlans = pickedPlans.filter((plan) => copyVerdict(plan) === 'issue');
@@ -161,10 +151,45 @@ export function PlanPickList({
           onProduce={() => { void submitPicked(); }}
           quickCount={quickIds.length}
           onQuickCut={() => { void submitQuick(); }}
+          autoBatch={{
+            count: quickIds.length,
+            cap: autoBatchAction.cap,
+            submitting: queue.submitting,
+            report: queue.autoReport,
+            plans,
+            onCapChange: autoBatchAction.changeCap,
+            onRequest: autoBatchAction.request,
+            onCloseReport: queue.clearAutoReport,
+            onLocatePlan,
+          }}
         />
       </div>
+
+      <AutoBatchGrantModal
+        open={autoBatchAction.grantOpen}
+        pendingCap={autoBatchAction.pendingCap}
+        rememberGrant={autoBatchAction.rememberGrant}
+        submitting={queue.submitting}
+        onCapChange={autoBatchAction.setPendingCap}
+        onRememberChange={autoBatchAction.setRememberGrant}
+        onOk={() => { void autoBatchAction.confirm(); }}
+        onCancel={autoBatchAction.cancel}
+      />
     </PageSection>
   );
+}
+
+/** 自动批量导出的底栏控件与回执；状态与授权流程由 PlanPickList 持有。 */
+interface AutoBatchControls {
+  count: number;
+  cap: number;
+  submitting: boolean;
+  report: AutoBatchResult | null;
+  plans: NarrationPlan[];
+  onCapChange: (value: number | null) => void;
+  onRequest: () => void;
+  onCloseReport: () => void;
+  onLocatePlan?: (planId: string) => void;
 }
 
 /** 勾选/推荐/聚焦/分组折叠状态与批量动作；批次变化时勾选重置为默认推荐。 */
@@ -509,6 +534,7 @@ function ProduceSideColumn({
   onProduce,
   quickCount,
   onQuickCut,
+  autoBatch,
 }: {
   pickedCount: number;
   total: number;
@@ -526,6 +552,7 @@ function ProduceSideColumn({
   /** 一键选优可用候选数（过前端门禁的方案）；0 时按钮禁用。 */
   quickCount: number;
   onQuickCut: () => void;
+  autoBatch: AutoBatchControls;
 }): React.ReactElement {
   return (
     <aside className="dc-rv-col">
@@ -550,6 +577,7 @@ function ProduceSideColumn({
           onProduce={onProduce}
           quickCount={quickCount}
           onQuickCut={onQuickCut}
+          autoBatch={autoBatch}
         />
       </div>
     </aside>
@@ -600,6 +628,7 @@ function ProduceBar({
   onProduce,
   quickCount,
   onQuickCut,
+  autoBatch,
 }: {
   count: number;
   total: number;
@@ -616,6 +645,7 @@ function ProduceBar({
   onProduce: () => void;
   quickCount: number;
   onQuickCut: () => void;
+  autoBatch: AutoBatchControls;
 }) {
   const clean = count - dirtyCount;
   return (
@@ -641,13 +671,7 @@ function ProduceBar({
             只重掷这 {String(dirtyCount)} 条
           </Button>
         )}
-        <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
-          成本预估
-        </span>
-        <CostChip label="成片" value={`${String(count)} 条`} dim={false} tooltip="" />
-        <CostChip label="磁盘" value={diskGb ?? '—'} dim={diskGb === null} tooltip={diskSource} />
-        <CostChip label="耗时" value="—" dim tooltip={NO_METRIC_TIP} />
-        <CostChip label="LLM 成稿" value="—" dim tooltip={NO_METRIC_TIP} />
+        <EstimateChips count={count} diskGb={diskGb} diskSource={diskSource} />
         <Tooltip title="不用逐条勾选：自动挑一条当前可出片的方案直接排队；同一方案已有导出在跑时不会重复提交。">
           <span style={{ marginLeft: 'auto' }}>
             <Button disabled={quickCount === 0} loading={submitting} onClick={onQuickCut}>
@@ -655,6 +679,13 @@ function ProduceBar({
             </Button>
           </span>
         </Tooltip>
+        <AutoBatchActionButton
+          count={autoBatch.count}
+          cap={autoBatch.cap}
+          submitting={submitting}
+          onCapChange={autoBatch.onCapChange}
+          onRequest={autoBatch.onRequest}
+        />
         <Button type="primary" disabled={count === 0} loading={submitting} onClick={onProduce}>
           生成成片
         </Button>
@@ -691,7 +722,38 @@ function ProduceBar({
           }
         />
       )}
+      {autoBatch.report && (
+        <AutoBatchReport
+          report={autoBatch.report}
+          plans={autoBatch.plans}
+          onLocatePlan={autoBatch.onLocatePlan}
+          onClose={autoBatch.onCloseReport}
+        />
+      )}
       {error !== '' && <Alert style={{ marginTop: tokens.spaceMd }} type="error" showIcon title={error} />}
+    </>
+  );
+}
+
+/** 成本预估行：成片条数 + 实测磁盘；耗时/LLM 无实测口径时诚实显示「—」。 */
+function EstimateChips({
+  count,
+  diskGb,
+  diskSource,
+}: {
+  count: number;
+  diskGb: string | null;
+  diskSource: string;
+}): React.ReactElement {
+  return (
+    <>
+      <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
+        成本预估
+      </span>
+      <CostChip label="成片" value={`${String(count)} 条`} dim={false} tooltip="" />
+      <CostChip label="磁盘" value={diskGb ?? '—'} dim={diskGb === null} tooltip={diskSource} />
+      <CostChip label="耗时" value="—" dim tooltip={NO_METRIC_TIP} />
+      <CostChip label="LLM 成稿" value="—" dim tooltip={NO_METRIC_TIP} />
     </>
   );
 }
@@ -714,4 +776,17 @@ function CostChip({ label, value, dim, tooltip }: { label: string; value: string
 /** 被拒的是哪条方案，界面上只有模式名可读——id 对用户没有意义。 */
 function planMode(plans: NarrationPlan[], planId: string): string {
   return plans.find((plan) => plan.id === planId)?.narration_mode ?? '';
+}
+
+/** 提交拒绝项 → 底栏视图模型：可回审查定位与否由稳定原因码决定。 */
+function toRejectionViews(
+  plans: NarrationPlan[],
+  rejected: readonly ExportRejection[],
+): RejectionView[] {
+  return rejected.map((item) => ({
+    planId: item.plan_id,
+    label: modeLabel(planMode(plans, item.plan_id)),
+    reason: item.reason,
+    canLocate: rejectionCanLocate(item.reason_code),
+  }));
 }

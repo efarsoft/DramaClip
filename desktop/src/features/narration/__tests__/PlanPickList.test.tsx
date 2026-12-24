@@ -6,7 +6,7 @@
  * 另钉（卷三图4 / 意见08 / 静默清单第2条）：覆盖度行常驻、成本预估一期口径。
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NarrationPlan } from '@dramaclip/protocol';
 import { PlanPickList } from '../PlanPickList';
 
@@ -35,8 +35,11 @@ const idleQueue = {
   submitting: false,
   rejected: [],
   error: '',
+  autoReport: null,
+  clearAutoReport: vi.fn(),
   run: vi.fn(),
-  runQuick: vi.fn(async () => true),
+  runQuick: vi.fn(() => Promise.resolve(true)),
+  runAutoBatch: vi.fn(() => Promise.resolve(true)),
     rerollOne: vi.fn(() => Promise.resolve()),
 };
 
@@ -69,7 +72,7 @@ it('默认每模式预选 2 条推荐，直接出片不用盲选', () => {
 });
 
 it('一键出样片不读勾选：带 projectId 与全部可出候选调用，成功后触发跳转', async () => {
-  const runQuick = vi.fn(async () => true);
+  const runQuick = vi.fn(() => Promise.resolve(true));
   const onExportSubmitted = vi.fn();
   render(
     <PlanPickList
@@ -85,7 +88,7 @@ it('一键出样片不读勾选：带 projectId 与全部可出候选调用，�
   fireEvent.click(screen.getByText('角度 a'));
   fireEvent.click(screen.getByRole('button', { name: /一键出样片/ }));
   expect(runQuick).toHaveBeenCalledWith('proj-1', ['a', 'b']);
-  await waitFor(() => expect(onExportSubmitted).toHaveBeenCalledTimes(1));
+  await waitFor(() => { expect(onExportSubmitted).toHaveBeenCalledTimes(1); });
 });
 
 it('没有过门禁的方案时，一键按钮禁用', () => {
@@ -408,5 +411,104 @@ describe('审查台：全选 / 分组 / 快捷选择', () => {
     // 没有选中项后详情回到首条（未选），出现“加入选择”，点击可恢复。
     fireEvent.click(screen.getByRole('button', { name: '加入选择' }));
     expect(screen.getByText('已选 1 / 2 条方案')).toBeTruthy();
+  });
+});
+
+describe('自动批量导出', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('首次点击先轻量授权：确认后按默认上限调用并记住本项目选择', async () => {
+    const runAutoBatch = vi.fn(() => Promise.resolve(true));
+    render(
+      <PlanPickList
+        batch={{ ...idleBatch, plans: [plan('a'), plan('b')] }}
+        queue={{ ...idleQueue, runAutoBatch }}
+        projectId="proj-1"
+        episodeCount={2}
+        avgBytes={null}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /自动导出可出片/ }));
+    expect(await screen.findByText('开启批量自动导出？')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '同意并导出' }));
+    await waitFor(() => {
+      expect(runAutoBatch).toHaveBeenCalledWith('proj-1', ['a', 'b'], 3);
+    });
+    expect(window.localStorage.getItem('dramaclip.auto-export.granted.proj-1')).toBe('1');
+  });
+
+  it('已授权且记住上限：点击直接提交，不再弹确认', async () => {
+    window.localStorage.setItem('dramaclip.auto-export.granted.proj-1', '1');
+    window.localStorage.setItem('dramaclip.auto-export.cap.proj-1', '2');
+    const runAutoBatch = vi.fn(() => Promise.resolve(true));
+    render(
+      <PlanPickList
+        batch={{ ...idleBatch, plans: [plan('a'), plan('b')] }}
+        queue={{ ...idleQueue, runAutoBatch }}
+        projectId="proj-1"
+        episodeCount={2}
+        avgBytes={null}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /自动导出可出片/ }));
+    expect(screen.queryByText('开启批量自动导出？')).toBeNull();
+    await waitFor(() => {
+      expect(runAutoBatch).toHaveBeenCalledWith('proj-1', ['a', 'b'], 2);
+    });
+  });
+
+  it('回执分组呈现跳过与致命停批，仅内容类拒绝给回审查动作', () => {
+    const onLocatePlan = vi.fn();
+    const report = {
+      exports: [
+        { plan_id: 'a', export_id: 'e1', job_id: 'j1', status: 'submitted', warnings: ['开场偏短'] },
+      ],
+      skipped: [
+        { plan_id: 'b', reason_code: 'duplicate_overlap', reason: '与已有角度重叠 90%' },
+      ],
+      rejected: [
+        { plan_id: 'c', reason_code: 'missing_copy', reason: '缺少可渲染旁白' },
+      ],
+      failures: [
+        { plan_id: 'd', error: '403 forbidden', fatal: true, reason_code: 'auth' },
+      ],
+      summary: {
+        candidates: 4,
+        submitted: 1,
+        deduped: 0,
+        skipped: 1,
+        rejected: 1,
+        failed_transient: 0,
+        failed_fatal: 1,
+      },
+      stop_reason: 'fatal_error',
+    };
+    render(
+      <PlanPickList
+        batch={{ ...idleBatch, plans: [plan('a'), plan('b'), plan('c'), plan('d')] }}
+        queue={{ ...idleQueue, autoReport: report }}
+        projectId="proj-1"
+        episodeCount={4}
+        avgBytes={null}
+        onLocatePlan={onLocatePlan}
+      />,
+    );
+
+    expect(screen.getByTestId('auto-batch-report')).toBeTruthy();
+    expect(screen.getByText(/已提交 1 条/)).toBeTruthy();
+    expect(screen.getByText('高重叠跳过')).toBeTruthy();
+    expect(screen.getByText('致命，已停批')).toBeTruthy();
+    expect(screen.getByText(/已停止提交后续方案/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '查看方案' }));
+    expect(onLocatePlan).toHaveBeenCalledWith('c');
   });
 });

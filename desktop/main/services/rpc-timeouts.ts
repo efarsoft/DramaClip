@@ -64,6 +64,8 @@ const METHOD_TIMEOUT_MS: Readonly<Record<string, number>> = {
   'export.submit': 120_000,
   // 一键选片在提交前还要做音色预检（可能探测本地引擎），预算与手动提交对齐。
   'export.quick_cut': 120_000,
+  // 自动批量要串行完成多条音色预检与提交，预算在单条选片之上放宽。
+  'export.auto_batch': 180_000,
   'export.retry': 60_000,
   'export.platform_covers': LONG,
   'export.selfcheck': 60_000,

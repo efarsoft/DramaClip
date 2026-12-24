@@ -14,7 +14,7 @@ import type {
   ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
   ToolsTtsResult, ToolsUsageResult,
   TtsCleanReferenceResult, TtsPreviewResult, VerifyReport, WorkItem as WorksItem,
-  PublishData, PublishReport, QuickCutResult, SetCtaResult, StorageInfo, MigrationResult,
+  PublishData, PublishReport, QuickCutResult, AutoBatchResult, SetCtaResult, StorageInfo, MigrationResult,
   OverviewNarrative, OverviewStorylines, ProjectOverview,
   SpeakerAliasTableResult, SpeakerRenameApplied, SpeakerRenamePreview,
   CharacterAdoptResult, CharacterDismissResult, CharacterResolveResult, CharacterSuggestion,
@@ -531,6 +531,17 @@ export const exportApi = {
   /** 一键出样片：服务端选第一条可导出方案并提交，在途导出幂等复用。 */
   quickCut: (projectId: string, planIds: string[]): Promise<QuickCutResult> =>
     rpc<QuickCutResult>('export.quick_cut', { project_id: projectId, plan_ids: planIds }),
+  /** 批量自动导出：服务端按上限串行提交，并做在途去重、近重复软闸与音色/内容守卫。 */
+  autoBatch: (
+    projectId: string,
+    params: { planIds?: string[]; batchId?: string; maxExports: number },
+  ): Promise<AutoBatchResult> =>
+    rpc<AutoBatchResult>('export.auto_batch', {
+      project_id: projectId,
+      ...(params.batchId ? { batch_id: params.batchId } : {}),
+      ...(params.planIds ? { plan_ids: params.planIds } : {}),
+      max_exports: params.maxExports,
+    }),
   retry: (exportId: string): Promise<{ job_id: string; export_id: string }> =>
     rpc<{ job_id: string; export_id: string }>('export.retry', { export_id: exportId }),
   list: (projectId: string): Promise<ExportJob[]> =>

@@ -11,11 +11,16 @@ import { useExportQueue } from '../useExportQueue';
 
 const submit = vi.hoisted(() => vi.fn());
 const quickCut = vi.hoisted(() => vi.fn());
+const autoBatch = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../services/client', () => ({
   exportApi: {
     submit: (planIds: string[]): unknown => submit(planIds),
     quickCut: (projectId: string, planIds: string[]): unknown => quickCut(projectId, planIds),
+    autoBatch: (
+      projectId: string,
+      params: { planIds?: string[]; maxExports: number },
+    ): unknown => autoBatch(projectId, params),
   },
 }));
 
@@ -45,6 +50,7 @@ beforeEach(() => {
 afterEach(() => {
   submit.mockReset();
   quickCut.mockReset();
+  autoBatch.mockReset();
 });
 
 it('提交成功即展开任务抽屉；快照里全部终态才刷新出片记录', async () => {
@@ -225,4 +231,90 @@ it('一键缺少 projectId 或空候选：不发请求', async () => {
     expect(await result.current.runQuick('proj-1', [])).toBe(false);
   });
   expect(quickCut).not.toHaveBeenCalled();
+});
+
+function batchResult(overrides: Record<string, unknown> = {}) {
+  return {
+    exports: [],
+    skipped: [],
+    rejected: [],
+    failures: [],
+    summary: {
+      candidates: 0,
+      submitted: 0,
+      deduped: 0,
+      skipped: 0,
+      rejected: 0,
+      failed_transient: 0,
+      failed_fatal: 0,
+    },
+    stop_reason: null,
+    ...overrides,
+  };
+}
+
+it('自动批量有新提交：按上限调用、展开抽屉并保留分组汇总', async () => {
+  autoBatch.mockResolvedValue(
+    batchResult({
+      exports: [
+        { plan_id: 'p1', export_id: 'e1', job_id: 'j1', status: 'submitted' },
+        { plan_id: 'p2', export_id: 'e2', job_id: null, deduped: true, status: 'deduped' },
+      ],
+      summary: {
+        candidates: 3, submitted: 1, deduped: 1, skipped: 1, rejected: 0,
+        failed_transient: 0, failed_fatal: 0,
+      },
+      skipped: [{ plan_id: 'p3', reason_code: 'duplicate_overlap', reason: '高度重叠' }],
+    }),
+  );
+  const { result } = renderHook(() => useExportQueue(vi.fn()));
+
+  let ok = false;
+  await act(async () => {
+    ok = await result.current.runAutoBatch('proj-1', ['p1', 'p2', 'p3'], 3);
+  });
+
+  expect(ok).toBe(true);
+  expect(autoBatch).toHaveBeenCalledWith('proj-1', { planIds: ['p1', 'p2', 'p3'], maxExports: 3 });
+  expect(useJobsStore.getState().drawerOpen).toBe(true);
+  expect(result.current.autoReport?.summary.skipped).toBe(1);
+
+  // 只有带新 job_id 的 p1 进入终态守望；在途复用 p2 不启动守望。
+  feed([job('j1', 'completed')]);
+  await waitFor(() => { expect(result.current.autoReport).not.toBeNull(); });
+});
+
+it('自动批量全部跳过/拒绝：返回 false、不开抽屉，但汇总留在界面', async () => {
+  autoBatch.mockResolvedValue(
+    batchResult({
+      summary: {
+        candidates: 2, submitted: 0, deduped: 0, skipped: 1, rejected: 1,
+        failed_transient: 0, failed_fatal: 0,
+      },
+      skipped: [{ plan_id: 'p1', reason_code: 'batch_limit', reason: '达到上限' }],
+      rejected: [{ plan_id: 'p2', reason_code: 'missing_copy', reason: '缺文案' }],
+    }),
+  );
+  const { result } = renderHook(() => useExportQueue(vi.fn()));
+
+  let ok = true;
+  await act(async () => {
+    ok = await result.current.runAutoBatch('proj-1', ['p1', 'p2'], 3);
+  });
+
+  expect(ok).toBe(false);
+  expect(useJobsStore.getState().drawerOpen).toBe(false);
+  expect(result.current.autoReport?.rejected[0]?.reason_code).toBe('missing_copy');
+
+  act(() => { result.current.clearAutoReport(); });
+  expect(result.current.autoReport).toBeNull();
+});
+
+it('自动批量缺少 projectId 或空候选：不发请求', async () => {
+  const { result } = renderHook(() => useExportQueue(vi.fn()));
+  await act(async () => {
+    expect(await result.current.runAutoBatch('', ['p1'], 3)).toBe(false);
+    expect(await result.current.runAutoBatch('proj-1', [], 3)).toBe(false);
+  });
+  expect(autoBatch).not.toHaveBeenCalled();
 });
