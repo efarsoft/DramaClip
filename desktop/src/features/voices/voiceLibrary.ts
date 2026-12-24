@@ -103,6 +103,22 @@ export function capabilityOf(profile: VoiceProfileView): VoiceCapability {
   return voiceGroup(profile) === 'cloud' ? 'cloud' : 'fixed';
 }
 
+/** 跟随全局时的「当前声音」展示：能对上音色库里的卡就用卡名与能力标签；
+ *  对不上但像 Kokoro 预置 ID（zf_/zm_）时也不把内部 ID 赤裸展示。 */
+export function effectiveVoiceLabel(
+  effectiveVoice: string,
+  items: readonly VoiceProfileView[] | null,
+): string {
+  const raw = effectiveVoice.trim();
+  if (raw === '') return '未设置（出片时会提示）';
+  const hit = (items ?? []).find(
+    (profile) => profile.archived_at === null && (profile.payload === raw || profile.name === raw),
+  );
+  if (hit !== undefined) return `${hit.name} · ${capabilityLabel(hit)}`;
+  if (/^(zf_|zm_)/.test(raw)) return `${AUDIOCPP_FIXED_MODEL_NAME} 固定音色（${raw}）`;
+  return raw;
+}
+
 export function capabilityLabel(profile: VoiceProfileView): string {
   const capability = capabilityOf(profile);
   if (capability === 'clone') return '参考音色（可克隆）';

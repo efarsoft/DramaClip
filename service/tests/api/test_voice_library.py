@@ -388,14 +388,25 @@ def _fake_extraction(
     monkeypatch.setattr(
         episodes_repo,
         "list_by_project",
-        lambda _conn, _pid: [{"id": "ep1", "source_path": "D:/media/e1.mp4", "status": "done"}],
+        lambda _conn, _pid: [
+            {"id": "ep1", "source_path": "D:/media/e1.mp4", "status": "done", "episode_number": 1}
+        ],
     )
     monkeypatch.setattr(analysis_repo, "get", lambda _conn, _eid: {"speakers": []})
     monkeypatch.setattr(
         auto_voice,
         "pick_best_span",
         lambda _a, _e: (
-            ({"id": "ep1", "source_path": "D:/media/e1.mp4"}, 1.0, 6.0, "林晚")
+            (
+                {
+                    "id": "ep1",
+                    "source_path": "D:/media/e1.mp4",
+                    "episode_number": 1,
+                },
+                1.0,
+                6.0,
+                "S03",
+            )
             if span
             else None
         ),
@@ -415,12 +426,14 @@ def _fake_extraction(
 def test_extract_from_project_makes_card_without_binding(
     ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """提取只建卡：名字带剧名与说话人、seed 落在音色库、项目绑定保持空。"""
+    """提取只建卡：名字用角色真名而不是 S03、seed 落在音色库、项目绑定保持空。"""
     project_id = _project(ctx, "长夜")
+    projects_repo.update_settings(ctx.conn, project_id, {"speaker.mapping": '{"1|S03": "苏婉清"}'})
     calls = _fake_extraction(monkeypatch, ctx)
     view = voice_api.extract_from_project(ctx, {"project_id": project_id})
     assert calls == ["extract"]
-    assert view["name"] == "长夜 · 林晚"
+    assert view["name"] == "长夜 · 苏婉清"
+    assert "S03" not in view["name"]
     assert view["kind"] == "reference"
     assert view["source"] == "auto"
     assert view["usable"] is True

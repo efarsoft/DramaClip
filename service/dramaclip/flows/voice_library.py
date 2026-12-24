@@ -311,7 +311,9 @@ def extract_from_project(
     「从本剧提取」，只建卡、不碰项目绑定、不改全局设置——建完让人自己决定设不设。
     提取本身仍走同一套 `auto_voice`（选段 → MDX 人声分离），所以声音来源一致。
     """
+    from dramaclip.engines.analysis.speaker_identity import speaker_name_of
     from dramaclip.engines.tts import auto_voice
+    from dramaclip.flows import narration_inputs
     from dramaclip.infra.storage.repos import analysis as analysis_repo
     from dramaclip.infra.storage.repos import episodes as episodes_repo
     from dramaclip.infra.storage.repos import projects as projects_repo
@@ -321,7 +323,11 @@ def extract_from_project(
         raise ValueError(f"项目不存在: {project_id}")
     used_engine = "audiocpp"
     episode_rows = [
-        {"id": row["id"], "source_path": row["source_path"]}
+        {
+            "id": row["id"],
+            "source_path": row["source_path"],
+            "episode_number": row.get("episode_number"),
+        }
         for row in episodes_repo.list_by_project(context.conn, project_id)
         if row["status"] == "done"
     ]
@@ -335,6 +341,14 @@ def extract_from_project(
             "先回分析台把这一集跑完，或用「导入参考音」给一段现成人声。"
         )
     row, _start, _end, speaker = picked
+    # 卡名给用户看的：分析记录里的 S03 是集内说话人标签，换成项目里改好的角色名；
+    # 映射键带集号（同一标签在不同集可能是不同人），所以取被选中那一集的集号。
+    raw_number = row.get("episode_number")
+    episode_number = int(raw_number) if raw_number is not None else None
+    mapping = narration_inputs.speaker_mapping_of(
+        projects_repo.get_settings(context.conn, project_id)
+    )
+    speaker_label = speaker_name_of(mapping, episode_number, speaker) or speaker
     result = auto_voice.extract_auto_voice(
         {str(row["id"]): analysis_by_id.get(str(row["id"]))},
         context.data_dir,
@@ -342,7 +356,7 @@ def extract_from_project(
     )
     profile = create_reference(
         context,
-        name=name.strip() or f"{project['name']} · {speaker}",
+        name=name.strip() or f"{project['name']} · {speaker_label}",
         source_file=Path(result["path"]),
         engine=used_engine,
         source="auto",

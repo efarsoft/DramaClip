@@ -8,6 +8,7 @@ import {
   capabilityLabel,
   capabilityOf,
   descLine,
+  effectiveVoiceLabel,
   engineLabel,
   fixedModelLabel,
   humanizeSourceNote,
@@ -92,6 +93,28 @@ describe('capabilityOf · 区分参考音色与模型固定音色', () => {
     expect(capabilityLabel(cloud)).toBe('云端音色');
     expect(fixedModelLabel(cloud)).toBe('');
     expect(modelSourceLabel(cloud)).toBe('百炼');
+  });
+});
+
+describe('effectiveVoiceLabel · 跟随全局时把内部 ID 翻译成用户能认的声音', () => {
+  it('能对上音色库的卡：显示卡名与能力，不暴露 zf_xiaobei', () => {
+    const builtin = card({
+      id: 'builtin-zf026',
+      name: '温柔妈妈',
+      source: 'builtin',
+      kind: 'preset.local',
+      engine: 'audiocpp',
+      payload: 'zf_xiaobei',
+    });
+    expect(effectiveVoiceLabel('zf_xiaobei', [builtin])).toBe(
+      '温柔妈妈 · 模型固定音色（Kokoro 82M，不支持克隆）',
+    );
+  });
+
+  it('库里没有对应卡时也不赤裸显示 Kokoro 内部 ID，普通云端音色原样回显', () => {
+    expect(effectiveVoiceLabel('zf_xiaobei', [])).toBe('Kokoro 82M 固定音色（zf_xiaobei）');
+    expect(effectiveVoiceLabel('zh-CN-XiaoxiaoNeural', [])).toBe('zh-CN-XiaoxiaoNeural');
+    expect(effectiveVoiceLabel('', [])).toBe('未设置（出片时会提示）');
   });
 });
 

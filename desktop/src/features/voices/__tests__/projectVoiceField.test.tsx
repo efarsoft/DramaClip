@@ -13,6 +13,7 @@ import { ProjectVoiceSection } from '../ProjectVoiceField';
 
 const api = vi.hoisted(() => ({
   list: vi.fn<() => Promise<VoiceProfileView[]>>(),
+  extract: vi.fn<(id: string) => Promise<VoiceProfileView>>(),
   state: vi.fn<(id: string) => Promise<ProjectVoiceState>>(),
   setVoice: vi.fn<(id: string, profileId: string | null) => Promise<VoiceBindResult>>(),
   preview: vi.fn<(engine: string, voice: string, profileId: string) => Promise<TtsPreviewResult>>(),
@@ -25,7 +26,7 @@ vi.mock('../../../services/client', () => ({
     create: vi.fn(),
     update: vi.fn(),
     archive: vi.fn(),
-    extractFromProject: vi.fn(),
+    extractFromProject: (id: string) => api.extract(id),
   },
   projectApi: { setVoice: (id: string, profileId: string | null) => api.setVoice(id, profileId) },
   ttsApi: { preview: (engine: string, voice: string, profileId: string) => api.preview(engine, voice, profileId) },
@@ -138,6 +139,62 @@ describe('ProjectVoiceSection · 现状', () => {
     );
     show();
     expect(await screen.findByText(/现在出片会失败：音色「林晚」已归档/)).toBeTruthy();
+  });
+
+  it('跟随全局且是 Kokoro 预置音色时，显示音色卡名与模型，不暴露 zf_xiaobei', async () => {
+    api.list.mockResolvedValue([
+      card({
+        id: 'builtin-zf026',
+        name: '温柔妈妈',
+        engine: 'audiocpp',
+        kind: 'preset.local',
+        payload: 'zf_xiaobei',
+        source: 'builtin',
+        is_builtin: true,
+      }),
+    ]);
+    api.state.mockResolvedValue(
+      state({ engine: 'audiocpp', effective_voice: 'zf_xiaobei', inherited: true }),
+    );
+    show();
+    expect(
+      await screen.findByText('跟随全局（当前：温柔妈妈 · 模型固定音色（Kokoro 82M，不支持克隆））'),
+    ).toBeTruthy();
+  });
+
+  it('点「克隆本剧主角音色」：提取后自动绑为本剧旁白并刷新状态', async () => {
+    api.state
+      .mockResolvedValueOnce(state())
+      .mockResolvedValue(
+        state({
+          voice_profile_id: 'vp_new',
+          name: '错位的全家福 · SPEAKER_00',
+          engine: 'audiocpp',
+          inherited: false,
+          effective_voice: '错位的全家福 · SPEAKER_00',
+        }),
+      );
+    const created = card({
+      id: 'vp_new',
+      name: '错位的全家福 · SPEAKER_00',
+      kind: 'reference',
+      source: 'auto',
+    });
+    api.list.mockResolvedValue([card(), created]);
+    api.extract.mockResolvedValue(created);
+    api.setVoice.mockResolvedValue({
+      project_id: 'p1',
+      voice_profile_id: 'vp_new',
+      name: created.name,
+    });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /克隆本剧主角音色/ }));
+    await waitFor(() => {
+      expect(api.extract).toHaveBeenCalledWith('p1');
+      expect(api.setVoice).toHaveBeenCalledWith('p1', 'vp_new');
+    });
+    const current = await screen.findByTestId('project-voice-current');
+    expect(current.textContent).toContain('错位的全家福 · SPEAKER_00 · 参考音色（可克隆） · 本地配音');
   });
 
   it('读不出当前旁白时报错并保留重试口径（不是空白一行）', async () => {
