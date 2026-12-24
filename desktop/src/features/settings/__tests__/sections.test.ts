@@ -54,6 +54,9 @@ const KNOWN_KEYS = new Set([
   'autopilot.batch_exports',
   'autopilot.max_exports_per_project',
   'autopilot.global_pause',
+  'autopilot.default_plan_enabled',
+  'autopilot.default_plan_modes',
+  'autopilot.default_plan_k',
   'download.hf_mirror',
   'download.ms_base',
   'hardware.max_parallel_jobs',
@@ -303,6 +306,9 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     const batch = auto.fields.find((f) => f.key === 'autopilot.batch_exports');
     const cap = auto.fields.find((f) => f.key === 'autopilot.max_exports_per_project');
     const pause = auto.fields.find((f) => f.key === 'autopilot.global_pause');
+    const defaultPlan = auto.fields.find(
+      (f) => f.key === 'autopilot.default_plan_enabled',
+    );
 
     expect(enabled?.type).toBe('switch');
     expect(enabled?.help).toContain('默认关闭');
@@ -319,6 +325,11 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     expect(pause?.revealIfOn).toBeUndefined();
     expect(pause?.help).toContain('已经在配音、渲染中的任务会跑完');
     expect(pause?.help).toContain('不改变单条链的暂停或待处理状态');
+    // 新剧统一规划规模是 enroll 总闸下的可选项，关闭即恢复逐剧首次授权。
+    expect(defaultPlan?.type).toBe('switch');
+    expect(defaultPlan?.revealIfOn).toBe('autopilot.enabled_global');
+    expect(defaultPlan?.help).toContain('授权弹窗');
+    expect(defaultPlan?.help).toContain('关闭本开关即恢复逐剧确认');
   });
 
   it('帮助文案说清停止条件与对已有链/已有项目的边界，不承诺自动补跑', () => {

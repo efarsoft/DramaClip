@@ -3,6 +3,7 @@ import { Alert, Button } from 'antd';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { tokens } from '../../styles/theme';
 import { useModeCards } from '../../components/modeMeta';
+import { settingsApi } from '../../services/client';
 import { AutopilotGrantModal } from './AutopilotGrantModal';
 import {
   clampBatchCap,
@@ -49,6 +50,7 @@ export function AutopilotStartBar({
   const [cap, setCap] = useState(() => readBatchCap(projectId));
   const [plan, setPlan] = useState<PlanScope>(() => readPlanScope(projectId, availableModes));
   const [remember, setRemember] = useState(true);
+  const [syncDefault, setSyncDefault] = useState(false);
 
   useEffect(() => {
     setCap(readBatchCap(projectId));
@@ -64,6 +66,7 @@ export function AutopilotStartBar({
     const savedPlan = readPlanScope(projectId, availableModes);
     setCap(savedCap);
     setPlan(savedPlan);
+    setSyncDefault(false);
     // 已授权且仍有可选模式时一键直启；模式被全部隐藏等异常落回弹窗给出原因。
     if (readAutoExportGranted(projectId) && savedPlan.modes.length > 0) {
       begin(savedCap, savedPlan);
@@ -72,10 +75,24 @@ export function AutopilotStartBar({
     setGrantOpen(true);
   };
 
+  const persistGlobalDefault = (scope: PlanScope): void => {
+    if (!syncDefault) return;
+    void settingsApi
+      .update({
+        'autopilot.default_plan_enabled': 'true',
+        'autopilot.default_plan_modes': scope.modes.join(','),
+        'autopilot.default_plan_k': String(scope.k),
+      })
+      .catch(() => {
+        // 全局默认仅影响之后新导入的链；失败不阻断本次启动，本链已携带同一规模快照。
+      });
+  };
+
   const handleGrantOk = (): void => {
     const clampedCap = writeBatchCap(projectId, cap);
     const clampedPlan = writePlanScope(projectId, plan);
     if (remember) writeAutoExportGranted(projectId);
+    persistGlobalDefault(clampedPlan);
     setGrantOpen(false);
     begin(clampedCap, clampedPlan);
   };
@@ -123,10 +140,12 @@ export function AutopilotStartBar({
         modeOptions={modeOptions}
         pendingModes={plan.modes}
         pendingK={plan.k}
+        syncAsDefault={syncDefault}
         onCapChange={setCap}
         onRememberChange={setRemember}
         onModesChange={(modes) => { setPlan((prev) => ({ ...prev, modes })); }}
         onKChange={(k) => { setPlan((prev) => ({ ...prev, k })); }}
+        onSyncAsDefaultChange={setSyncDefault}
         onOk={handleGrantOk}
         onCancel={() => { setGrantOpen(false); }}
       />

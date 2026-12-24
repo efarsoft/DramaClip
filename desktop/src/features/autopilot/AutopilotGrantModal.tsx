@@ -11,10 +11,12 @@ export interface AutopilotGrantModalProps {
   modeOptions: readonly PlanModeOption[];
   pendingModes: readonly string[];
   pendingK: number;
+  syncAsDefault: boolean;
   onCapChange: (cap: number) => void;
   onRememberChange: (remember: boolean) => void;
   onModesChange: (modes: string[]) => void;
   onKChange: (k: number) => void;
+  onSyncAsDefaultChange: (sync: boolean) => void;
   onOk: () => void;
   onCancel: () => void;
 }
@@ -27,10 +29,12 @@ export function AutopilotGrantModal({
   modeOptions,
   pendingModes,
   pendingK,
+  syncAsDefault,
   onCapChange,
   onRememberChange,
   onModesChange,
   onKChange,
+  onSyncAsDefaultChange,
   onOk,
   onCancel,
 }: AutopilotGrantModalProps): React.ReactElement {
@@ -74,6 +78,14 @@ export function AutopilotGrantModal({
       >
         本项目不再询问（规模与每批上限可随时调整）
       </Checkbox>
+      <div style={{ marginTop: 8 }}>
+        <Checkbox
+          checked={syncAsDefault}
+          onChange={(event) => { onSyncAsDefaultChange(event.target.checked); }}
+        >
+          同时作为以后导入新剧的默认规模（写入全局自动档，可在设置关闭）
+        </Checkbox>
+      </div>
     </Modal>
   );
 }

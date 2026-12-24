@@ -8,6 +8,13 @@ import { afterEach, beforeEach, beforeAll, expect, it, vi } from 'vitest';
 import { AutopilotStartBar } from '../AutopilotStartBar';
 import type { PlanScope } from '../planScopePrefs';
 
+const settingsMocks = vi.hoisted(() => ({ update: vi.fn() }));
+
+vi.mock('../../../services/client', () => ({
+  settingsApi: { update: settingsMocks.update },
+  modesApi: { list: vi.fn() },
+}));
+
 const GRANT_KEY = 'dramaclip.auto-export.granted.p1';
 const CAP_KEY = 'dramaclip.auto-export.cap.p1';
 const PLAN_KEY = 'dramaclip.autopilot.plan.p1';
@@ -31,6 +38,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   window.localStorage.clear();
+  settingsMocks.update.mockResolvedValue({ ok: true });
 });
 
 afterEach(() => {
@@ -70,6 +78,22 @@ it('首次开启先授权，确认后按默认上限与规划规模启动并记�
   expect(window.localStorage.getItem(GRANT_KEY)).toBe('1');
   expect(window.localStorage.getItem(CAP_KEY)).toBe('3');
   expect(JSON.parse(window.localStorage.getItem(PLAN_KEY) ?? '{}')).toEqual(DEFAULT_PLAN);
+  expect(settingsMocks.update).not.toHaveBeenCalled();
+});
+
+it('勾选同步为新剧默认后，把规划规模写入全局自动档', () => {
+  const { starts } = renderBar();
+
+  fireEvent.click(screen.getByRole('button', { name: /开\s*启/ }));
+  fireEvent.click(screen.getByText(/同时作为以后导入新剧的默认规模/));
+  fireEvent.click(screen.getByRole('button', { name: '同意并开始' }));
+
+  expect(starts).toHaveLength(1);
+  expect(settingsMocks.update).toHaveBeenCalledWith({
+    'autopilot.default_plan_enabled': 'true',
+    'autopilot.default_plan_modes': 'dialogue_narration',
+    'autopilot.default_plan_k': '1',
+  });
 });
 
 it('可追加规划模式，确认后随启动参数提交并持久化', () => {
