@@ -160,7 +160,7 @@ def test_resume_clears_waiting_inbox_and_stop_reason(
         0,
         status=chains.STATUS_WAITING_HUMAN,
         stop_reason="asr_unavailable",
-        waiting=[{"code": "asr_unavailable", "message": "缺模型"}],
+        waiting=[{"reason_code": "asr_unavailable", "message": "缺模型"}],
     )
 
     resumed = api.resume(ctx, {"chain_id": chain["id"]})

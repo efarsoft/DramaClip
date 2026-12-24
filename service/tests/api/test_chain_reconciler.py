@@ -165,7 +165,7 @@ def test_missing_modes_waits_human_without_creating_job(
     assert saved["status"] == chains.STATUS_WAITING_HUMAN
     assert saved["stage"] == chains.STAGE_PLANNING
     assert saved["stop_reason"] == decide.REASON_PLAN_DEFAULTS_MISSING
-    assert saved["waiting"][0]["code"] == decide.REASON_PLAN_DEFAULTS_MISSING
+    assert saved["waiting"][0]["reason_code"] == decide.REASON_PLAN_DEFAULTS_MISSING
 
 
 def test_active_narration_without_cursor_is_claimed_not_restarted(
@@ -245,7 +245,6 @@ def test_zero_done_with_asr_blocker_waits_from_enrolled(
     assert saved["stage"] == chains.STAGE_ANALYZING
     assert saved["stop_reason"] == decide.REASON_ASR_UNAVAILABLE
     assert "ASR" in saved["waiting"][0]["message"]
-
 
 def test_failed_plan_batch_without_candidates_waits(
     ctx: SimpleNamespace,

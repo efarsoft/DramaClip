@@ -27,7 +27,6 @@ from typing import Any
 
 from dramaclip.flows import chain_reconcile as decide_mod
 from dramaclip.flows import production_chain as lifecycle
-from dramaclip.infra.clock import now_ms
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import production_chains as chains
@@ -203,24 +202,6 @@ def build_snapshot(
     return snapshot, done_ids
 
 
-def _upsert_waiting(
-    existing: Any, code: str, message: str | None
-) -> list[dict[str, Any]]:
-    """同一原因码只保留一条并刷新说明，避免每轮 tick 往收件箱追加重复项。"""
-    items = [dict(item) for item in (existing or []) if isinstance(item, dict)]
-    stamp = now_ms()
-    text = str(message or "")
-    for item in items:
-        if item.get("code") == code:
-            item["message"] = text or str(item.get("message") or "")
-            item["updated_at"] = stamp
-            return items
-    items.append(
-        {"code": code, "message": text, "created_at": stamp, "updated_at": stamp}
-    )
-    return items
-
-
 def _cas(
     context: Any,
     chain: dict[str, Any],
@@ -277,7 +258,7 @@ def _enter_waiting(
 ) -> dict[str, Any]:
     """迁移到待人工并 upsert 阻断项；用户已暂停/取消或 CAS 冲突时返回最新链。"""
     stage = chain.get("stage") or fallback_stage
-    waiting = _upsert_waiting(chain.get("waiting"), code, message)
+    waiting = lifecycle.upsert_waiting(chain.get("waiting"), code, message)
     try:
         updated = _cas(
             context,
