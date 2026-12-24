@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from typing import cast
 
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration import angle_evidence, feasibility
@@ -68,6 +69,16 @@ INTRO_HOOK_BRIEF = (
     "不要复述剧情梗概"
 )
 INTRO_CTA_BRIEF = closing_brief("留缺口，不超过十五字，禁止剧透最大反转")
+
+_SOURCE_MODES: tuple[RawSourceMode, ...] = ("auto", "cross", "single")
+
+
+def _raw_source_mode(raw_options: object) -> RawSourceMode:
+    """从策略的 raw 段取取材偏好；缺省或非法值回退 auto（与 RawClipOptions 默认一致）。"""
+    value = getattr(raw_options, "source_mode", "auto")
+    if value in _SOURCE_MODES:
+        return cast(RawSourceMode, value)
+    return "auto"
 
 
 def _merge_adjacent(ordered: list[EpisodeScene]) -> list[EpisodeScene]:
@@ -297,7 +308,7 @@ def _build_line_raw_clip(
     raw_options = getattr(strategy, "raw", None)
     avoid_history = bool(getattr(raw_options, "avoid_history", True))
     target_duration = getattr(raw_options, "target_duration_s", None)
-    source_mode: RawSourceMode = getattr(raw_options, "source_mode", "auto")
+    source_mode: RawSourceMode = _raw_source_mode(raw_options)
 
     if form == "retain":
         # 二创回顾：线内各集名场面（候选池全量），按冲突分降序取——不挑「线」的顺序。
@@ -545,7 +556,7 @@ def build_raw_clip(
         if len(fresh) >= 3:
             candidates = fresh
 
-    source_mode: RawSourceMode = getattr(raw_options, "source_mode", "auto")
+    source_mode: RawSourceMode = _raw_source_mode(raw_options)
     if source_mode == "single":
         episode_scores: dict[str, float] = {}
         for scene in candidates:
