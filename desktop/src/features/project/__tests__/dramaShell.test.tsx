@@ -37,6 +37,10 @@ vi.mock('../../narration/ProductionPage', () => ({
   ProductionPage: () => <div data-testid="produce-block">规划与成片内容</div>,
 }));
 
+vi.mock('../../autopilot/AutopilotBarHost', () => ({
+  AutopilotBarHost: () => null,
+}));
+
 function project(over: Partial<Project> = {}): Project {
   return {
     id: 'p1',

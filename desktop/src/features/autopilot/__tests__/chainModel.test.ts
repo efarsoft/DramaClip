@@ -3,6 +3,8 @@ import {
   chainControls,
   describeChain,
   selectActiveChain,
+  selectAutopilotChain,
+  waitingPlanId,
   type ProductionChain,
 } from '../chainModel';
 
@@ -40,6 +42,37 @@ describe('selectActiveChain', () => {
     expect(selectActiveChain([chain({ status: 'done' })])).toBeNull();
     expect(selectActiveChain([])).toBeNull();
     expect(selectActiveChain(null)).toBeNull();
+  });
+});
+
+describe('selectAutopilotChain', () => {
+  it('活跃链优先于更早的致命链', () => {
+    const running = chain({ id: 'run', status: 'running' });
+    const rows = [
+      running,
+      chain({ id: 'fatal-old', status: 'failed_fatal' }),
+    ];
+    expect(selectAutopilotChain(rows)?.id).toBe('run');
+  });
+
+  it('没有活跃链时召回最新致命终态；done/cancelled 不常驻', () => {
+    const fatal = chain({ id: 'fatal', status: 'failed_fatal' });
+    const rows = [
+      chain({ id: 'done', status: 'done' }),
+      fatal,
+      chain({ id: 'cancel', status: 'cancelled' }),
+    ];
+    expect(selectAutopilotChain(rows)?.id).toBe('fatal');
+    expect(selectAutopilotChain([chain({ status: 'done' })])).toBeNull();
+    expect(selectAutopilotChain(null)).toBeNull();
+  });
+});
+
+describe('waitingPlanId', () => {
+  it('仅非空 plan_id 可深链', () => {
+    expect(waitingPlanId({ reason_code: 'x', message: 'm', plan_id: 'p1' })).toBe('p1');
+    expect(waitingPlanId({ reason_code: 'x', message: 'm', plan_id: '' })).toBeNull();
+    expect(waitingPlanId({ reason_code: 'x', message: 'm' })).toBeNull();
   });
 });
 

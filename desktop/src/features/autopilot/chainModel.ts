@@ -17,6 +17,9 @@ export type ChainStage = 'analyzing' | 'planning' | 'exporting' | 'rendering' | 
 
 export type ChainTrigger = 'import' | 'manual' | 'gateway';
 
+/** 状态条可发起的三个控制动作；与 production_chain 的 pause/resume/cancel RPC 对齐。 */
+export type ChainControlAction = 'pause' | 'resume' | 'cancel';
+
 export interface ChainWaitingItem {
   reason_code: string;
   message: string;
@@ -93,6 +96,32 @@ export function selectActiveChain(
     if (isActiveChain(chain)) return chain;
   }
   return null;
+}
+
+/** 需要召回人工的终态：致命错误（额度/鉴权/磁盘/熔断）停下后仍要在状态条留痕。 */
+const ATTENTION_TERMINAL_STATUSES: ReadonlySet<string> = new Set(['failed_fatal']);
+
+/**
+ * 自动驾驶条的可见链选择：优先唯一活跃链（含待人工/暂停）；没有活跃链时，
+ * 取最近一条致命终态用于召回。done/cancelled 不常驻——成片记录与作业抽屉已承载结果。
+ * 入参按后端 list 约定为新→旧；返回的致命链是最新一条。
+ */
+export function selectAutopilotChain(
+  chains: readonly ProductionChain[] | null | undefined,
+): ProductionChain | null {
+  let latestFatal: ProductionChain | null = null;
+  for (const item of chains ?? []) {
+    if (isActiveChain(item)) return item;
+    if (latestFatal === null && ATTENTION_TERMINAL_STATUSES.has(item.status)) {
+      latestFatal = item;
+    }
+  }
+  return latestFatal;
+}
+
+/** 待处理项能否深链回审查定位：只有带方案 id 的内容类原因可跳，其余只陈述。 */
+export function waitingPlanId(item: ChainWaitingItem): string | null {
+  return typeof item.plan_id === 'string' && item.plan_id.length > 0 ? item.plan_id : null;
 }
 
 export interface ChainHeadline {

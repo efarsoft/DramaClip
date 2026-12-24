@@ -13,6 +13,7 @@ import { dramaTabFromFocus } from '../../app/routes';
 import { BlockNoteLine } from '../stages/StageMicro';
 import { useDramaFacts } from './useDramaFacts';
 import { DramaTabBar } from './DramaTabBar';
+import { AutopilotBarHost } from '../autopilot/AutopilotBarHost';
 import './dramaWorkspace.css';
 
 export function DramaShell({
@@ -79,6 +80,7 @@ export function DramaShell({
             activeStage={state.kind === 'ok' ? state.activeStage : null}
             activeProgress={state.kind === 'ok' ? state.activeProgress : null}
           />
+          {state.kind === 'ok' && <AutopilotBarHost projectId={id} />}
           {state.kind === 'ok' && state.note !== null && (
             <BlockNoteLine
               note={state.note}
