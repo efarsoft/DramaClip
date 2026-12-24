@@ -1,4 +1,4 @@
-/** 成片底栏的批量自动导出入口：每批上限 + 动作按钮，准入与去重由服务端最终裁决。 */
+/** 成片底栏的批量自动导出入口：每批上限 + 动作按钮，准入与在途判重由服务端最终裁决。 */
 import { Button, InputNumber, Tooltip } from 'antd';
 import { MAX_AUTO_BATCH_CAP } from './autoExportPrefs';
 

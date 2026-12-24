@@ -56,7 +56,7 @@ export function VoiceCard({
         gap: 14,
         alignItems: 'center',
         padding: '11px 16px',
-        background: bound ? tokens.checkedSoft : hover ? 'rgba(255,255,255,.025)' : 'transparent',
+        background: bound ? tokens.checkedSoft : hover ? tokens.cardTopHighlight : 'transparent',
         transition: 'background .12s',
       }}
     >

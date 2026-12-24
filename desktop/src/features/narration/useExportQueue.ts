@@ -18,7 +18,7 @@ export interface ExportQueue {
   /** 一键选优：服务端在候选里挑第一条可出片方案，命中在途导出时幂等复用。
    *  有导出（含复用在途）即返回 true；全部被拒、失败或无候选返回 false。 */
   runQuick: (projectId: string, planIds: string[]) => Promise<boolean>;
-  /** 批量自动导出：按每批上限串行提交，服务端做去重/软闸/守卫与致命即停。
+  /** 批量自动导出：按每批上限串行提交，服务端做在途判重/软闸/守卫与致命即停。
    *  有新提交或在途复用返回 true；全部跳过/拒绝/失败或请求异常返回 false，
    *  分组原因保留在 autoReport / error 供就地转人工。 */
   runAutoBatch: (

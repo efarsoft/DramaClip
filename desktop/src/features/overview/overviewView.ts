@@ -215,7 +215,7 @@ function clipStorylineQuote(value: unknown): string {
   return text.length > STORYLINE_QUOTE_MAX ? `${text.slice(0, STORYLINE_QUOTE_MAX)}…` : text;
 }
 
-/** 最近几条互异故事线（最新批次在前、同名同结尾去重、至多 limit 条）。 */
+/** 最近几条互异故事线（最新批次在前、同名同结尾只留一条、至多 limit 条）。 */
 export function storylineItems(
   plans: readonly NarrationPlan[] | null,
   limit = 3,

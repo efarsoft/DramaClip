@@ -76,8 +76,8 @@ function JobsBody(): ReactElement {
         return analysisApi.start(job.ref_id).then(() => '已重新提交分析');
       }
       if (job.type === 'export' && job.ref_id !== null && job.ref_id !== '') {
-        // export 类任务的 ref_id 就是 export_id：重走真实 export.retry（2026-12-23
-        // 统一失败动作），不再只把用户赶回页面。
+        // export 类任务的 ref_id 就是 export_id：重走真实 export.retry（统一失败
+        // 动作），不只把用户赶回页面。
         return exportApi.retry(job.ref_id).then(() => '已重新提交导出');
       }
       return Promise.reject(new Error('该任务类型请在对应页面重新发起'));
@@ -87,7 +87,7 @@ function JobsBody(): ReactElement {
     });
   }, []);
 
-  // 批内所有失败的导出（去重 export_id）：给统一失败动作「只重跑失败条目」，
+  // 批内所有失败的导出（同一 export_id 只留一条）：给统一失败动作「只重跑失败条目」，
   // 不用逐条点或回导出页找。只在导出有失败时出现。
   const failedExportIds = batchRetry.ids;
 
@@ -158,7 +158,7 @@ function JobsBody(): ReactElement {
   );
 }
 
-/** 批量重试全部失败导出：去重 export_id → 逐条 export.retry；结果合并成一句注记。 */
+/** 批量重试全部失败导出：同一 export_id 只取一条 → 逐条 export.retry；结果合并成一句注记。 */
 function useBatchRetryExports(): {
   ids: string[];
   busy: boolean;
@@ -274,7 +274,7 @@ function useCancelJob(): [Readonly<Record<string, CancelNote>>, (jobId: string) 
 }
 
 
-/** 本会话留痕（规格 §1.2 实时流）：log.append 按作业归档的滚动视图，只增不清——
+/** 本次运行留痕（规格 §1.2 实时流）：log.append 按作业归档的滚动视图，只增不清——
  * 事后可查的账在 export_jobs.degraded_notes，这里只服务「作业进行中」的即时观察。 */
 export function SessionLogFeed(): React.ReactElement {
   const notifyLog = useJobsStore((state) => state.notifyLog);

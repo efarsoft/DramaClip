@@ -113,7 +113,9 @@ describe('总览页 · 本机运行条件', () => {
       const button = screen.getByText('重新检测').closest('button');
       expect(button?.classList.contains('ant-btn-loading')).toBe(false);
     });
-    fireEvent.click(screen.getByText('重新检测').closest('button') as HTMLButtonElement);
+    const recheckButton = screen.getByText('重新检测').closest('button');
+    if (recheckButton === null) throw new Error('重新检测按钮不存在');
+    fireEvent.click(recheckButton);
     await waitFor(() => {
       expect(systemApi.recheck).toHaveBeenCalledTimes(2);
     });

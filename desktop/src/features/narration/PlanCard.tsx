@@ -41,6 +41,68 @@ interface SourceEpisode {
   number: number;
 }
 
+/** 紧凑密度下理由/关系证据移到中栏详情，左栏只留钩子与体检结论；
+ *  规划队列等非 compact 复用方仍在卡内展示。 */
+function PlanCardTextLines({ card, compact }: { card: PlanCardView; compact: boolean }): ReactElement {
+  return (
+    <>
+      {card.hook !== '' && (
+        <span style={clampLine(tokens.text.body.size, tokens.text.body.leading, tokens.textPrimary)} title={card.hook}>
+          {card.hook}
+        </span>
+      )}
+      {!compact && card.reason !== '' && (
+        <span style={clampLine(tokens.text.body.size, tokens.text.body.leading, tokens.textSecondary)} title={card.reason}>
+          {card.reason}
+        </span>
+      )}
+      {!compact && card.assets !== '' && (
+        <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.textSecondary)} title={card.assets}>
+          {card.assets}
+        </span>
+      )}
+      {!compact && card.storyline !== '' && (
+        <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.textSecondary)} title={card.storyline}>
+          {card.storyline}
+        </span>
+      )}
+    </>
+  );
+}
+
+function PlanCardFlags({ card }: { card: PlanCardView }): ReactElement {
+  return (
+    <>
+      {card.gate !== '' && (
+        <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)} title={card.gate}>
+          {card.gate}
+        </span>
+      )}
+      {card.advisories.length > 0 && (
+        <span
+          style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}
+          title={`提醒（不影响出片，可在审查中优化）：\n${card.advisories
+            .map((item) => `· ${item}`)
+            .join('\n')}`}
+        >
+          {card.advisories[0] ?? ''}
+          {card.advisories.length > 1 ? ` 等 ${String(card.advisories.length)} 项` : ''}
+        </span>
+      )}
+      {card.feasibilityLabel !== '' && (
+        <span
+          style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}
+          title={`可播性预检（未配音，按字数 3.4 字/秒估算；只提示不阻断）：\n${card.feasibilityDetail}`}
+        >
+          可播性 · {card.feasibilityLabel}
+        </span>
+      )}
+      <CopyCheckLine card={card} />
+      <EvidenceWarningLine warnings={card.evidenceWarnings} />
+    </>
+  );
+}
+
 export function PlanCard({
   plan,
   checked,
@@ -116,54 +178,8 @@ export function PlanCard({
           rerolling={rerolling}
           onToggle={onToggle}
         />
-        {card.hook !== '' && (
-          <span style={clampLine(tokens.text.body.size, tokens.text.body.leading, tokens.textPrimary)} title={card.hook}>
-            {card.hook}
-          </span>
-        )}
-        {/* 紧凑密度下理由/关系证据移到中栏详情，左栏只留钩子与体检结论；
-            规划队列等非 compact 复用方仍在卡内展示。 */}
-        {!compact && card.reason !== '' && (
-          <span style={clampLine(tokens.text.body.size, tokens.text.body.leading, tokens.textSecondary)} title={card.reason}>
-            {card.reason}
-          </span>
-        )}
-        {!compact && card.assets !== '' && (
-          <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.textSecondary)} title={card.assets}>
-            {card.assets}
-          </span>
-        )}
-        {!compact && card.storyline !== '' && (
-          <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.textSecondary)} title={card.storyline}>
-            {card.storyline}
-          </span>
-        )}
-        {card.gate !== '' && (
-          <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)} title={card.gate}>
-            {card.gate}
-          </span>
-        )}
-        {card.advisories.length > 0 && (
-          <span
-            style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}
-            title={`提醒（不影响出片，可在审查中优化）：\n${card.advisories
-              .map((item) => `· ${item}`)
-              .join('\n')}`}
-          >
-            {card.advisories[0] ?? ''}
-            {card.advisories.length > 1 ? ` 等 ${String(card.advisories.length)} 项` : ''}
-          </span>
-        )}
-        {card.feasibilityLabel !== '' && (
-          <span
-            style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}
-            title={`可播性预检（未配音，按字数 3.4 字/秒估算；只提示不阻断）：\n${card.feasibilityDetail}`}
-          >
-            可播性 · {card.feasibilityLabel}
-          </span>
-        )}
-        <CopyCheckLine card={card} />
-        <EvidenceWarningLine warnings={card.evidenceWarnings} />
+        <PlanCardTextLines card={card} compact={compact} />
+        <PlanCardFlags card={card} />
         <CardFooter card={card} plan={plan} materialsLabel={materialsLabel} />
       </div>
     </Card>

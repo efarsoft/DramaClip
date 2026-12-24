@@ -129,7 +129,7 @@ export function AutoBatchReport({
           )}
 
           <div style={{ marginTop: tokens.spaceSm, color: tokens.textTertiary, fontSize: tokens.text.meta.size }}>
-            内容类问题修好后再次点击「自动导出」即可；已提交或在途的方案会自动去重，不会重复渲染。
+            内容类问题修好后再次点击「自动导出」即可；已提交或在途的方案不会重复提交，也不会重复渲染。
           </div>
         </div>
       }

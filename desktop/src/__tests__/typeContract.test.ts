@@ -16,7 +16,9 @@ describe('§1.1 六档字阶：行高写进同一个 token', () => {
       cardTitle: { size: '16px', leading: '24px', weight: 600, weightLatin: 600 },
       body: { size: '14px', leading: '22px', weight: 400, weightLatin: 400, weightActive: 600 },
       meta: { size: '13px', leading: '18px', weight: 400, weightLatin: 400 },
+      control: { size: '12px', leading: '17px', weight: 400, weightLatin: 400, weightActive: 600 },
       badge: { size: '11px', leading: '14px', weight: 400, weightLatin: 400, weightActive: 600 },
+      metric: { size: '15px', leading: '20px', weight: 600, weightLatin: 600 },
     });
   });
 

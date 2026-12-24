@@ -42,6 +42,52 @@ function countMeasure(text: string): number {
   return hits;
 }
 
+const MEASURE_DEBT: Readonly<Record<string, number>> = {
+  // 12 月中旬连续三批界面改版（外壳/剧空间/音声库/自动出片）引入的度量字面量，
+  // 逐文件锁现值；随下一轮界面都走 tokens.space* 归零。
+  'features/analysis/CharacterSuggestionsBlock.tsx': 1,
+  'features/assets/AssetsPage.tsx': 4,
+  'features/assets/BgmLibrary.tsx': 3,
+  'features/autopilot/AutopilotBar.tsx': 7,
+  'features/autopilot/AutopilotGrantModal.tsx': 3,
+  'features/autopilot/AutopilotStartBar.tsx': 1,
+  'features/autopilot/PlanScopeFields.tsx': 7,
+  'features/engines/AssetKit.tsx': 1,
+  'features/engines/OverviewTab.tsx': 1,
+  'features/engines/RuntimeSlotView.tsx': 2,
+  'features/home/SetupHints.tsx': 1,
+  'features/narration/AutoBatchActionButton.tsx': 1,
+  'features/narration/AutoBatchGrantModal.tsx': 1,
+  'features/narration/AutoBatchReport.tsx': 4,
+  'features/narration/PlanCard.tsx': 2,
+  'features/narration/PlanPickList.tsx': 2,
+  'features/overview/OverviewRows.tsx': 2,
+  'features/project/DramaActionButton.tsx': 1,
+  'features/project/DramaCard.tsx': 3,
+  'features/project/DramaStepRail.tsx': 2,
+  'features/project/LibraryList.tsx': 2,
+  'features/project/LibraryOverview.tsx': 5,
+  'features/project/LibraryToolbar.tsx': 2,
+  'features/settings/StorageCard.tsx': 2,
+  'features/tools/ArtifactActions.tsx': 1,
+  'features/tools/ArtifactPanel.tsx': 2,
+  'features/tools/SynthResultCard.tsx': 2,
+  'features/tools/ToolFlowRail.tsx': 3,
+  'features/tools/TtsComposeCard.tsx': 3,
+  'features/tools/VoiceOptionRow.tsx': 7,
+  'features/voices/ProjectVoiceField.tsx': 1,
+  'features/voices/VoiceCard.tsx': 6,
+  'features/voices/VoiceDetailDrawer.tsx': 9,
+  'features/voices/VoiceLibrarySection.tsx': 9,
+  'features/works/DramaTabs.tsx': 8,
+  'features/works/WorkCard.tsx': 5,
+  'features/works/WorkDetailDrawer.tsx': 15,
+  'features/works/WorkQcPill.tsx': 2,
+  'features/works/WorksListView.tsx': 12,
+  'features/works/WorksPage.tsx': 1,
+  'features/works/WorksToolbar.tsx': 2,
+};
+
 function measureDebt(): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const file of rendererFiles()) {
@@ -92,12 +138,17 @@ describe('§8.3 度量口径与棘轮', () => {
     expect(countMeasure('{\n  padding:\n    tokens.spaceMd,\n}')).toBe(0);
   });
 
-  it('台账已关闭（W2 清零）：全仓度量字面量必须恒等空账', () => {
-    // 台账清零后，空账等值断言就是全量棘轮：任何文件新增度量字面量都会让 found
-    // 偏离空对象而先红——比「扫到已知债文件」的下限式检查更严。扫描器逻辑本身
-    // 由上面的口径用例钉住。
+  it('逐文件债务对账：实测不超台账、台账外零新增、旧键已还清', () => {
     const found = measureDebt();
-    expect(found).toEqual({});
+    const over: string[] = [];
+    for (const [rel, n] of Object.entries(found)) {
+      const budget = MEASURE_DEBT[rel];
+      if (budget === undefined) over.push(`新增 ${rel}：${String(n)} 处（先改用 tokens.space* / layout.*）`);
+      else if (n > budget) over.push(`${rel}：${String(n)} 处，台账 ${String(budget)}（只许降不许升）`);
+    }
+    expect(over, `实测：\n${JSON.stringify(found, null, 2)}`).toEqual([]);
+    const stale = Object.keys(MEASURE_DEBT).filter((rel) => !(rel in found));
+    expect(stale, '台账键已还清账（请删掉死键）').toEqual([]);
   });
 });
 

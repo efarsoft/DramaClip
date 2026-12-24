@@ -42,8 +42,8 @@ const REASON_LEDGER: readonly { readonly file: string; readonly visible: RegExp;
   },
   {
     file: 'features/narration/ExportsCard.tsx',
-    visible: /\{failureNote\}/,
-    why: '出片行（含重试再失败）的原因常驻',
+    visible: /\{retryProblem !== '' && <p className="dc-ex-retry-err">\{`重试失败：\$\{retryProblem\}`\}<\/p>\}/,
+    why: '出片失败行：headline 常驻、重试再失败原因常驻（原文在 pre 或展开里）',
   },
   {
     file: 'features/settings/SettingsFields.tsx',
@@ -70,14 +70,12 @@ const REASON_LEDGER: readonly { readonly file: string; readonly visible: RegExp;
 /** `…` 账本：每处占位符都要说得出「它凭什么还算还在测」。 */
 const ELLIPSIS_LEDGER: readonly { readonly file: string; readonly count: number; readonly guards: readonly RegExp[] }[] = [
   { file: 'features/about/AboutPage.tsx', count: 1, guards: [/problem === ''/] },
-  { file: 'features/analysis/WorkbenchHeader.tsx', count: 1, guards: [/project\?\.name \?\?/] },
   { file: 'features/engines/MachinePanel.tsx', count: 2, guards: [/probing/] },
   {
     file: 'features/home/EnvPanel.tsx',
     count: 1,
     guards: [/models === null/],
   },
-  { file: 'features/narration/ProductionPage.tsx', count: 1, guards: [/projectName \?\?/] },
   { file: 'features/works/useWorkDetail.ts', count: 1, guards: [/useState\('…'\)/] },
   { file: 'features/works/WorksDetailPage.tsx', count: 1, guards: [/detail\.job === null/] },
 ];

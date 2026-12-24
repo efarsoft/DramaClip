@@ -1,7 +1,7 @@
 /** 自动链召回系统通知：窗口在后台时，链转入待人工/致命/完成弹一条 OS 通知。
  *
  * 事件源是后台对账器在关键状态转换时推送的 production_chain.changed（用户手动
- * 暂停/终止不发）。按 链id+version+status 内存去重，事件重放或多窗口不重复弹；
+ * 暂停/终止不发）。按 链id+version+status 内存判重，事件重放或多窗口不重复弹；
  * 正在看应用（document.hidden=false）时不弹——剧内状态条已承载，避免前台打扰。
  * 偏好每次实时读 desktop.notify_autopilot；读不到时按默认开启处理（该键有服务端默认值）。
  * 点击通知聚焦窗口并深链回该剧：有责任方案回审查，完成回成片库，其余回剧空间顶部状态条。
@@ -24,7 +24,7 @@ const NOTIFY_STATUSES: ReadonlySet<ProductionChain['status']> = new Set([
 ]);
 
 export interface ChainNotification {
-  /** 去重键：同一链同一版本同一终态只通知一次。 */
+  /** 判重键：同一链同一版本同一终态只通知一次。 */
   dedupeKey: string;
   projectId: string;
   title: string;
@@ -141,7 +141,7 @@ export interface ChainNotificationDeps {
   onOpen?: (path: string) => void;
 }
 
-/** 订阅链终态事件并按前后台/开关/去重条件通知；返回取消订阅（App 装配一次）。 */
+/** 订阅链终态事件并按前后台/开关/判重条件通知；返回取消订阅（App 装配一次）。 */
 export function startChainNotifications(deps: ChainNotificationDeps = {}): () => void {
   const isHidden = deps.isHidden ?? (() => typeof document !== 'undefined' && document.hidden);
   const readEnabled =

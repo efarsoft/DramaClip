@@ -531,7 +531,7 @@ export const exportApi = {
   /** 一键出样片：服务端选第一条可导出方案并提交，在途导出幂等复用。 */
   quickCut: (projectId: string, planIds: string[]): Promise<QuickCutResult> =>
     rpc<QuickCutResult>('export.quick_cut', { project_id: projectId, plan_ids: planIds }),
-  /** 批量自动导出：服务端按上限串行提交，并做在途去重、近重复软闸与音色/内容守卫。 */
+  /** 批量自动导出：服务端按上限串行提交，并做在途判重、近重复软闸与音色/内容守卫。 */
   autoBatch: (
     projectId: string,
     params: { planIds?: string[]; batchId?: string; maxExports: number },

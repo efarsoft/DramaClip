@@ -277,7 +277,7 @@ function Toolbar({
                 height: 28,
                 padding: '0 13px',
                 borderRadius: tokens.radiusChip,
-                border: `1px solid ${active ? 'rgba(124,156,255,.4)' : tokens.borderSecondary}`,
+                border: `1px solid ${active ? tokens.colorPrimary : tokens.borderSecondary}`,
                 background: active ? tokens.accentSoft : tokens.bgInput,
                 color: active ? tokens.colorPrimary : tokens.textTertiary,
                 fontSize: tokens.text.control.size,

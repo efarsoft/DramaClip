@@ -1,5 +1,6 @@
 /** 首次授权弹窗里的规划规模选择：出哪些解说模式、每模式生成几条候选。 */
 import { Checkbox, InputNumber } from 'antd';
+import { tokens } from '../../styles/theme';
 import { MAX_PLAN_K } from './planScopePrefs';
 
 export interface PlanModeOption {
@@ -26,7 +27,7 @@ export function PlanScopeFields({
     <div style={{ marginBottom: 16 }}>
       <div style={{ marginBottom: 8 }}>
         <strong>自动规划规模</strong>
-        <span style={{ marginLeft: 8, color: 'var(--text-secondary, rgba(0,0,0,0.55))' }}>
+        <span style={{ marginLeft: 8, color: tokens.textSecondary }}>
           勾选的模式越多、每模式条数越多，文案与配音开销越高。
         </span>
       </div>
@@ -49,7 +50,7 @@ export function PlanScopeFields({
         条候选方案，再按每批上限自动提交配音渲染。
       </div>
       {modes.length === 0 ? (
-        <div style={{ marginTop: 8, color: 'var(--ant-color-error, #ff4d4f)' }}>
+        <div style={{ marginTop: 8, color: tokens.colorError }}>
           至少选择一个模式；若模式被全部隐藏，可先到模式管理恢复。
         </div>
       ) : null}

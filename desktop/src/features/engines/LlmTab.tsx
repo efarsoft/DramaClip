@@ -65,7 +65,7 @@ function UnconfiguredNotice(): ReactElement {
     >
       <WarningOutlined style={{ fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading, marginTop: layout.nudge.iconTop }} />
       <span>
-        未配置编剧模型时：分析（转写、冲突打分）降级为关键词打分，仍可跑完；但解说文案没有兜底——
+        未配置编剧模型时：分析（转写、冲突打分）改用关键词打分，仍可跑完；但解说文案没有兜底——
         八个要文案的模式，每条方案都会失败并说明原因。仅「纯原片剪辑」不依赖编剧模型。
       </span>
     </div>
