@@ -150,8 +150,12 @@ def _wait_human(
     message: str,
     totals: dict[str, Any],
     export_batch_id: str,
+    *,
+    refs: dict[str, str] | None = None,
 ) -> AdvanceResult:
-    waiting = lifecycle.upsert_waiting(chain.get("waiting"), reason_code, message)
+    waiting = lifecycle.upsert_waiting(
+        chain.get("waiting"), reason_code, message, refs=refs
+    )
     updated = _commit(
         context,
         chain,
@@ -166,22 +170,38 @@ def _wait_human(
     return AdvanceResult(decide_mod.WAIT_HUMAN, updated, export_batch_id, message)
 
 
-def _first_reason(result: dict[str, Any], keys: tuple[str, ...]) -> tuple[str, str]:
+def _item_plan_id(item: dict[str, Any]) -> str | None:
+    plan_id = item.get("plan_id")
+    if plan_id is None:
+        return None
+    text = str(plan_id)
+    return text or None
+
+
+def _first_reason(
+    result: dict[str, Any], keys: tuple[str, ...]
+) -> tuple[str, str, str | None]:
     for bucket in keys:
         for item in result.get(bucket) or []:
             if isinstance(item, dict) and item.get("reason"):
                 code = str(item.get("reason_code") or REASON_NONE_ACCEPTED)
-                return code, str(item["reason"])[:300]
-    return REASON_NONE_ACCEPTED, "本批没有可自动提交的导出方案"
+                return code, str(item["reason"])[:300], _item_plan_id(item)
+    return REASON_NONE_ACCEPTED, "本批没有可自动提交的导出方案", None
 
 
-def _no_accept_reason(result: dict[str, Any]) -> tuple[str, str]:
+def _no_accept_reason(
+    result: dict[str, Any],
+) -> tuple[str, str, str | None]:
     rejected = [item for item in (result.get("rejected") or []) if isinstance(item, dict)]
     voice_code = _voice_reason_code()
     for item in rejected:
         if str(item.get("reason_code") or "") == voice_code:
             fallback = "存在缺少可用配音音色的方案"
-            return voice_code, str(item.get("reason") or fallback)[:300]
+            return (
+                voice_code,
+                str(item.get("reason") or fallback)[:300],
+                _item_plan_id(item),
+            )
     return _first_reason(result, ("rejected", "skipped"))
 
 
@@ -219,8 +239,19 @@ def _settle(
 
     if metrics["submitted"] == 0 and not active_after:
         if used_after == 0:
-            code, message = _no_accept_reason(result)
-            return _wait_human(context, chain, code, message, totals, export_batch_id)
+            code, message, plan_id = _no_accept_reason(result)
+            # 仅内容/音色全拒这类能定位到具体方案的召回挂深链；预算/熔断/致命分支
+            # 走各自 _wait_human，不把某个方案误标成整批停止的责任方。
+            refs = {"plan_id": plan_id} if plan_id else None
+            return _wait_human(
+                context,
+                chain,
+                code,
+                message,
+                totals,
+                export_batch_id,
+                refs=refs,
+            )
 
         updated = _commit(
             context,

@@ -266,6 +266,8 @@ def test_project_cap_reached_without_active_waits_human(
     assert calls == []
     saved = chains.get(memory_db, chain["id"])
     assert saved["stop_reason"] == loop.REASON_BUDGET_CAP
+    # 预算帽是整批口径，不把某个历史方案误标成责任方案。
+    assert "plan_id" not in saved["waiting"][0]
 
 
 def test_project_cap_draining_with_active_stays(
@@ -326,6 +328,8 @@ def test_all_rejected_for_voice_waits_with_voice_code(
     assert result.action == decide.WAIT_HUMAN
     saved = chains.get(memory_db, chain["id"])
     assert saved["waiting"][0]["reason_code"] == export_api.REASON_VOICE_UNAVAILABLE
+    # 音色全拒能定位到责任方案：waiting 项带 plan_id，供前端深链回审查。
+    assert saved["waiting"][0]["plan_id"] == plan_id
 
 
 def test_candidates_exhausted_with_completed_exports_enters_rendering(
