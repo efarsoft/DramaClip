@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "dramaclip": {
+      "command": "uv",
+      "args": ["run", "--directory", "service", "python", "tools/mcp_server.py"],
+      "env": {
+        "DRAMACLIP_AGENT_URL": "http://127.0.0.1:8340"
+      }
+    }
+  }
+}

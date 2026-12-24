@@ -7,7 +7,7 @@ compatibility: >-
   未配文案 LLM 时用 raw_clip 这个免文案模式。
 metadata:
   owner: efarsoft
-  version: "0.2.7"
+  version: "0.3.0"
   source: https://github.com/efarsoft/DramaClip
 ---
 
@@ -23,35 +23,44 @@ metadata:
 ## 一条龙执行
 
 ```text
-工具：/tools/produce_chain
+工具：/tools/produce_chain（MCP：dramaclip_produce_chain）
 入参：project_id（必填）、modes（非空数组，如 ["raw_clip"] 免文案 / ["full_narration"] 需文案 LLM）、k（每模式条数，默认 1）
-返回：analysis_job_id / plan_job_id（调用返回时分析与规划均已到终态）；export_submitted=false，本端点不出片
+可选：auto_export（默认 false）、max_exports（auto_export=true 时必填，整数 1..3）、analysis_timeout_s / plan_timeout_s（默认 3600）
+返回：analysis_job_id / plan_job_id（调用返回时分析与规划均已到终态）
 ```
 
+- 默认 `auto_export=false`：`export_submitted=false`，本端点不出片；按 `batch_id` 用 `list_plans` 取方案后再 `export_submit`
+- `auto_export=true`：规划终态后由网关调用批次导出器，≤ `max_exports` 条；响应含 `summary`（submitted/deduped/rejected/failed_transient/failed_fatal 等）、`exports`、`failures`、`stop_reason`
+- 规划 job 失败但已有方案落库时按部分成功导出，并带 `plan_warning`；零方案且错误不可恢复时才整体失败
 - 分析阶段幂等：已分析过的集自动跳过，不重转写
 - 模式选择：未配文案 LLM 时只能用 `["raw_clip"]`（纯原片剪辑）——它是唯一免文案模式
 - 配了文案 LLM：可选全部九种模式，K=3 起步（候选互异 + 评分排序）
+- 独立 CLI（`tools/agent_server.py`）没有生产运行时：`produce_chain` / `list_plans` / `export_submit` / `job_status` / `export_status` 如实回 501，不静默假绿
 
 ## 任务状态查询
 
-| 端点 | 入参 | 用途 |
+| 端点（MCP 工具） | 入参 | 用途 |
 |---|---|---|
-| `jobs.get` / `jobs.list` | job_id / project_id | 单任务进度与终态 |
-| `analysis.status` | job_id | 分析任务阶段明细 |
-| `narration.list_plans` | project_id (+batch_id) | 产出方案列表 |
-| `export.list` | project_id | 出片记录与自检成绩单 |
+| `/tools/job_status`（`dramaclip_job_status`） | job_id | 单任务进度与终态（包装 jobs.get） |
+| `/tools/export_status`（`dramaclip_export_status`） | export_id | 出片记录与自检（包装 export.get） |
+| `/tools/list_plans`（`dramaclip_list_plans`） | project_id (+batch_id) | 产出方案列表（原样返回数组） |
+| `/tools/export_submit`（`dramaclip_export_submit`） | plan_ids | 按方案提交出片，返回 exports/rejected |
 
 任务终态：completed / failed / cancelled。失败行 error 字段是原文原因，处置见对应页面。
+完整 HTTP 契约见 `skills/dramaclip-agent/references/api.md`；MCP 接入见 `dramaclip-agent`。
 
 ## 出片
 
 规划产出方案后按 plan_id 提交导出：
 
 ```text
-工具：export.submit
+工具：/tools/export_submit（MCP：dramaclip_export_submit）
 入参：plan_ids（数组）
-返回：exports[]（export_id + job_id）——出片完成后作品进「作品库」
+返回：exports[]（export_id + job_id）与 rejected[]——出片完成后作品进「作品库」
 ```
+
+提交前服务端会做音色能力预检：模型固定音色不支持克隆，参考音色需可克隆模型；
+预检不过会拒绝受理。不要靠换音色绕过，必须显式选择并告知用户。
 
 ## 出片后自检（必做，不许跳）
 

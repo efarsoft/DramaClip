@@ -7,7 +7,7 @@ compatibility: >-
   references/prompt-cards.md 由 service/tools/export_skill.py 自动导出，勿手改。
 metadata:
   owner: efarsoft
-  version: "0.2.7"
+  version: "0.3.0"
   source: https://github.com/efarsoft/DramaClip
 ---
 
@@ -26,6 +26,7 @@ metadata:
 | 看研究实证（句式库/开场/揭晓词/剪辑节奏） | 读 `references/research-findings.md`（带日期） |
 | 为方案真实出稿并审计 | `uv run python tools/run_prompts.py run … --from-db`（service/ 目录下） |
 | 审查一份剧本/文案 | `uv run python tools/narration_review.py audit …` |
+| 闭卷复述质检（可懂度/卡点） | 网关 `/tools/retell_check` 或 MCP `dramaclip_retell_check`（需文案 LLM） |
 | 改提示词规则 | 改引擎常量 → 同步 audit.py 引文与测试锚点 → 重跑 export_skill → 跑门禁 |
 
 ## 出稿与审查（工具自查，不要凭记忆执行规则）
