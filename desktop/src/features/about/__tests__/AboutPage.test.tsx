@@ -72,7 +72,8 @@ describe('AboutPage', () => {
   it('下载与安装：固定网盘地址与运行时导入指引可见', async () => {
     page();
     const quark = screen.getByRole('link', { name: /夸克网盘/ });
-    expect(quark.getAttribute('href')).toBe('https://pan.quark.cn/s/a5458834ee93');
+    expect(quark.getAttribute('href')).toBe('https://pan.quark.cn/s/394acc57fdfa');
+    expect(quark.textContent).toContain('KJXN');
     const baidu = screen.getByRole('link', { name: /百度网盘/ });
     expect(baidu.getAttribute('href')).toBe('https://pan.baidu.com/s/1ZgZv9nahcA4UQQrSLGy1zg?pwd=pvsf');
     expect(baidu.textContent).toContain('pvsf');

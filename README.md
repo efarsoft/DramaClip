@@ -308,7 +308,7 @@ AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面�
 
 可直接从网盘获取运行时离线包与最新客户端（`DramaClip-runtimes` 按 `组件 / 变体` 分目录）：
 
-- **夸克网盘**：<https://pan.quark.cn/s/a5458834ee93>
+- **夸克网盘**：<https://pan.quark.cn/s/394acc57fdfa>　提取码：`KJXN`
 - **百度网盘**：<https://pan.baidu.com/s/1ZgZv9nahcA4UQQrSLGy1zg?pwd=pvsf>　提取码：`pvsf`
 
 ### 安装位置与数据目录（C 盘不够用？）
