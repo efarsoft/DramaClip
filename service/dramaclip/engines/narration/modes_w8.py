@@ -7,6 +7,7 @@ from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration import casting
 from dramaclip.engines.narration.casting import EpisodeScene, episode_order, score_order
 from dramaclip.engines.narration.models import (
+    KeyDialogueWindow,
     NarrationText,
     PlanData,
     SceneCandidate,
@@ -26,11 +27,16 @@ def build_full(
     spine: StorySpine | None = None,
     source_durations: dict[str, float] | None = None,
     settings: dict[str, str] | None = None,
+    material: casting.MaterialByEpisode | None = None,
 ) -> PlanData:
     """全片解说编排：场景按叙事顺序全程覆盖，全部原声压低（ducked）。
 
     TTS 实测前只存候选窗：原 10 秒基准窗、完整场景窗、以及邻接场景之间的
     连续素材区。实测时长到手后由布局层选窗，不在这里按估算秒数砍故事。
+
+    `material` 可选：给到时用 `strongest_span_of` 算每槽场景的最强 ASR span 作
+    关键台词窗（导出侧据此把该段原声床抬到关键档）；缺它不报错，只是全部走
+    普通档。
     """
     ranked = sorted(scenes, key=score_order)[:_MAX_SCENES]
     picked = sorted(ranked, key=episode_order)
@@ -41,6 +47,7 @@ def build_full(
     timeline: list[TimelineSegment] = []
     texts: list[NarrationText] = []
     candidates: list[SceneCandidate] = []
+    key_windows: list[KeyDialogueWindow] = []
     for index, scene in enumerate(picked):
         slot_id = f"full-{index + 1}"
         end = round(min(scene.start + _FULL_SCENE_S, scene.end), 3)
@@ -53,6 +60,16 @@ def build_full(
                 narration_id=slot_id,
             )
         )
+        span = casting.strongest_span_of(material, scene)
+        if span is not None:
+            key_windows.append(
+                KeyDialogueWindow(
+                    slot_id=slot_id,
+                    episode_id=scene.episode_id,
+                    start=round(float(span[0]), 3),
+                    end=round(float(span[1]), 3),
+                )
+            )
         role = roles[index]
         texts.append(
             NarrationText(
@@ -119,4 +136,5 @@ def build_full(
         strategy=strategy,
         spine=spine,
         scene_pool=candidates,
+        key_dialogue_windows=key_windows,
     )

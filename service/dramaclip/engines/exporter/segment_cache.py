@@ -17,6 +17,8 @@ from dramaclip.engines.exporter.bed_level import (
     bed_volume,
 )
 from dramaclip.engines.exporter.segment_command import (
+    _DEFAULT_SIDECHAIN_RATIO,
+    _FULL_NARRATION_SIDECHAIN_RATIO,
     _usable_erase_rects,
     cut_segment_args,
     seam_fades,
@@ -57,6 +59,38 @@ class BuildSegmentsInput:
     parallel: int = 2
     # libx264 编码档（export.x264_preset）：改的是每一段的画面编码，非默认必须进签名
     x264_preset: str = "medium"
+
+
+def _sidechain_ratio(config: BuildSegmentsInput) -> int:
+    """该方案段级侧链压缩比：只全片解说降到 4，其它模式保持 6（对拍不变）。"""
+    plan = getattr(config, "plan", None)
+    mode = getattr(plan, "mode", "") if plan is not None else ""
+    if mode == "full_narration":
+        return _FULL_NARRATION_SIDECHAIN_RATIO
+    return _DEFAULT_SIDECHAIN_RATIO
+
+
+def _key_dialogue(config: BuildSegmentsInput, segment: TimelineSegment) -> bool:
+    """该段是否覆盖全片解说的关键台词窗：槽位一致 + 同集 + 区间有重叠。
+
+    旧库行无 `key_dialogue_windows` → 全部 False（普通档 30%）。
+    """
+    plan = getattr(config, "plan", None)
+    if getattr(plan, "mode", "") != "full_narration":
+        return False
+    slot = str(segment.narration_id or "")
+    if not slot:
+        return False
+    windows = getattr(plan, "key_dialogue_windows", None) or []
+    for window in windows:
+        if (
+            window.slot_id == slot
+            and window.episode_id == segment.episode_id
+            and segment.start < window.end
+            and segment.end > window.start
+        ):
+            return True
+    return False
 
 
 def _subtitle_source(
@@ -119,13 +153,17 @@ def _declared_inputs(
     if config.drama_spec is not None:
         inputs["drama_name"] = config.drama_spec.fingerprint
     # 只有「抬了原声」才进签名：抬音量改的是成片听感，旧段必须重建，否则会把上一版 8%
-    # 的音频当成分档后的 25% 复用出去。等于旧口径的段不记这个键——否则一次升级会让
+    # 的音频当成分档后的 30% 复用出去。等于旧口径的段不记这个键——否则一次升级会让
     # 全库段缓存全部失效、整片重渲，而它们的音频本来是对的。
     legacy_bed = (
         _NARRATION_BED_VOLUME if segment.audio == "narration" else _DUCKED_BED_VOLUME
     )
     if bed != legacy_bed:
         inputs["bed_volume"] = bed
+    ratio = _sidechain_ratio(config)
+    if ratio != _DEFAULT_SIDECHAIN_RATIO:
+        # 全片解说侧链比降到 4：旧段是 ratio 6 的产物，必须重渲一次
+        inputs["sidechain_ratio"] = ratio
     # 尾接的源与窗口进签名：换了尾集或挪了尾窗，旧段必须重渲（画面从那一段取）。
     if segment.tail_episode_id and segment.tail_end is not None:
         tail_source = config.episode_paths.get(segment.tail_episode_id)
@@ -265,6 +303,7 @@ def _fresh_job(
         tail=tail_window,
         parallel=config.parallel,
         x264_preset=config.x264_preset,
+        sidechain_ratio=_sidechain_ratio(config),
         tail_erase_windows=(
             None
             if tail_window is None
@@ -334,6 +373,7 @@ def build_segment_jobs(config: BuildSegmentsInput) -> tuple[list[SegmentJob], in
             start=segment.start,
             end=segment.end,
             lift=lift_bed,
+            key_dialogue=_key_dialogue(config, segment),
         )
         inputs = _declared_inputs(
             config, segment, source, zones, tts_audio, subtitle_source, fades, bed

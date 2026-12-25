@@ -72,6 +72,21 @@ def test_modes_with_original_windows_do_not_lift() -> None:
     ) == bed_level._DUCKED_BED_VOLUME
 
 
+def test_key_dialogue_segment_gets_key_level() -> None:
+    """全片解说关键台词段：覆盖关键窗且有台词 → 抬到关键档 38%。"""
+    assert bed_level.bed_volume(
+        "ducked", zones=_zones((12.0, 14.5)), start=11.0, end=16.0, key_dialogue=True
+    ) == bed_level._KEY_DIALOGUE_BED_VOLUME
+    assert bed_level._KEY_DIALOGUE_BED_VOLUME == "0.38"
+
+
+def test_key_dialogue_without_dialogue_stays_low() -> None:
+    """关键窗标了但窗口里没台词（布局挪窗）→ 仍是 8%，不凭空抬原声。"""
+    assert bed_level.bed_volume(
+        "ducked", zones=_zones((0.0, 1.0)), start=11.0, end=16.0, key_dialogue=True
+    ) == bed_level._DUCKED_BED_VOLUME
+
+
 def test_cut_command_honours_explicit_bed_volume() -> None:
     args = segment_command.cut_segment_args(
         "src.mp4", "out.mp4", start=0.0, end=3.0, audio="ducked",
@@ -79,9 +94,43 @@ def test_cut_command_honours_explicit_bed_volume() -> None:
         bed_volume=bed_level._DIALOGUE_BED_VOLUME,
     )
     graph = args[args.index("-filter_complex") + 1]
-    assert "volume=0.25," in graph
+    assert "volume=0.3," in graph
     assert segment_command._SIDECHAIN_COMPRESS in graph, "抬了原声更不能丢侧链，否则旁白开口就糊"
     assert graph.index("sidechaincompress") < graph.index("amix")
+
+
+def test_cut_command_full_narration_uses_ratio_four() -> None:
+    """全片解说侧链比 4；默认仍是 6（其它模式对拍不变）。"""
+    args = segment_command.cut_segment_args(
+        "src.mp4", "out.mp4", start=0.0, end=3.0, audio="ducked",
+        tts_audio="tts.mp3", rng=random.Random(0),
+        bed_volume=bed_level._KEY_DIALOGUE_BED_VOLUME,
+        sidechain_ratio=segment_command._FULL_NARRATION_SIDECHAIN_RATIO,
+    )
+    graph = args[args.index("-filter_complex") + 1]
+    assert "sidechaincompress=threshold=0.05:ratio=4:attack=20:release=250" in graph
+    assert "ratio=6" not in graph
+
+
+def test_full_narration_sidechain_ratio_enters_segment_signature(tmp_path: Path) -> None:
+    """全片解说段签名带 sidechain_ratio=4（旧 ratio=6 段重渲）；其它模式不记。"""
+    from dramaclip.engines.narration.models import PlanData
+
+    source = tmp_path / "ep1.mp4"
+    source.write_bytes(b"x")
+    segment = TimelineSegment(episode_id="ep1", start=0.0, end=4.0, audio="ducked")
+    full_plan = PlanData(mode="full_narration", timeline=[segment])
+    raw_plan = PlanData(mode="raw_clip", timeline=[segment])
+    for plan, expected in ((full_plan, 4), (raw_plan, None)):
+        config = SimpleNamespace(
+            plan=plan, jitter_enabled=False, out_size=(1080, 1920), label_spec=None,
+            drama_spec=None, voice_chain=True, x264_preset="medium",
+        )
+        inputs = segment_cache._declared_inputs(
+            config, segment, str(source), [], "tts.mp3", "none",
+            (0.0, 0.0, 0.0, 0.0), "0.08",
+        )
+        assert inputs.get("sidechain_ratio") == expected
 
 
 def _declared(segment: TimelineSegment, tmp_path: Path) -> dict[str, object]:

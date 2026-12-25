@@ -124,6 +124,20 @@ class SceneCandidate(BaseModel):
     align: Literal["right", "left"] = "right"
 
 
+class KeyDialogueWindow(BaseModel):
+    """全片解说的关键台词窗：该槽场景最强 ASR 句的源片绝对区间。
+
+    `bed_level` 据此把该段原声床抬到关键档（35–40%）；旧库行缺该字段 → 空表，
+    全部按普通档（25–30%）走。由 `modes_w8.build_full` 用
+    `strongest_span_of` 现成信号算出，不新增 LLM 标注。
+    """
+
+    slot_id: str
+    episode_id: str
+    start: float
+    end: float
+
+
 class RelationshipEdge(BaseModel):
     """人物关系边：谁和谁、什么关系、谁欠谁。
 
@@ -248,6 +262,9 @@ class PlanData(BaseModel):
     # 候选画面窗：超短钩子按分值序全局选景；cross/full 按 slot_id 绑定槽位，
     # TTS 实测后在同事实候选窗里选可行组合。旧库行缺该键 → 空表，布局走原兜底。
     scene_pool: list[SceneCandidate] = Field(default_factory=list)
+    # 全片解说的关键台词窗：每槽场景最强 ASR span；原声床按它抬到关键档。
+    # 旧库行缺该键 → 空表（全部走普通档）。
+    key_dialogue_windows: list[KeyDialogueWindow] = Field(default_factory=list)
     # 本方案配音时真实推理的算力回执（按引擎去重）。全缓存命中的方案为空表：
     # 空 = 这次没真正跑过合成，不是「未知」。
     compute: list[ComputeReport] = Field(default_factory=list)

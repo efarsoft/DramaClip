@@ -66,3 +66,32 @@ def test_full_short_plan_keeps_suspense_slot() -> None:
 def test_full_empty_scenes() -> None:
     plan = build_full([], _STRATEGY)
     assert plan.timeline == []
+
+
+def test_full_key_windows_use_strongest_line_span() -> None:
+    """有 material 时每槽记下场景最强 ASR 句的源片 span 作关键台词窗。"""
+    from dramaclip.engines.analysis.models import AsrSegment
+    from dramaclip.engines.narration.casting import EpisodeMaterial
+
+    scenes = stamp([(1, "ep1", _scenes())])
+    material = {
+        "ep1": EpisodeMaterial(
+            number=1,
+            asr=[
+                AsrSegment(start=0.0, end=3.0, text="你嫁进顾家三年"),
+                AsrSegment(start=3.0, end=8.0, text="她当众撕了婚书，顾家没有一个人敢拦！"),
+            ],
+        )
+    }
+    plan = build_full(scenes, _STRATEGY, material=material)
+    assert plan.key_dialogue_windows, "有 material 时应算出关键台词窗"
+    first = plan.key_dialogue_windows[0]
+    assert first.slot_id == "full-1"
+    assert first.episode_id == "ep1"
+    assert (first.start, first.end) == (3.0, 8.0), "最强句 span（冲突/意象词密度最高）"
+
+
+def test_full_without_material_has_no_key_windows() -> None:
+    """缺 material 不报错：关键窗空表 → 导出侧全部走普通档。"""
+    plan = build_full(stamp([(1, "ep1", _scenes())]), _STRATEGY)
+    assert plan.key_dialogue_windows == []

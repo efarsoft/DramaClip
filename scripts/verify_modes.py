@@ -391,6 +391,12 @@ def _voice_chain_of(filter_complex: object) -> str:
     return "" if match is None else match.group(1)
 
 
+def _sidechain_filter_of(filter_complex: object) -> str:
+    """从生产滤镜串里读侧链压缩滤镜（全片解说 ratio 4、其它模式 6）。"""
+    match = re.search(r"sidechaincompress=[^;\[\]]+", str(filter_complex))
+    return encoder._SIDECHAIN_COMPRESS if match is None else match.group(0)
+
+
 def _declared_mix_lufs(
     source: Path,
     dry: Path,
@@ -418,6 +424,8 @@ def _declared_mix_lufs(
     fmt = encoder._audio_format_filter()
     # 人声链（E3）从生产那段滤镜串里原样取（关链时为空）：见 `_voice_chain_of`。
     chain = _voice_chain_of(filter_complex)
+    # 侧链滤镜同样从生产串里原样取（ratio 随模式：全片解说 4、其它 6）。
+    sidechain = _sidechain_filter_of(filter_complex)
     # 侧链补静音这一级必须照抄：生产用它把侧链补到段长，`sidechaincompress` 才不会在
     # 旁白说完处收尾、把床一起截短（2026-12-09 尾巴无声的根因）。探针少这一级，量的是
     # 一条比成片短的链，残差会随「旁白比画面短多少」漂。
@@ -426,7 +434,7 @@ def _declared_mix_lufs(
         f"[0:a]{fmt},volume={volume},atempo={speed}[bg];"
         f"[1:a]{fmt},atempo={speed},{chain}asplit=2[tts][sc0];"
         f"[sc0]apad=whole_dur={out_dur:.3f}[sc];"
-        f"[bg][sc]{encoder._SIDECHAIN_COMPRESS}[bed];"
+        f"[bg][sc]{sidechain}[bed];"
         f"[bed][tts]amix=inputs=2:duration=first:normalize=0,"
         f"{encoder._peak_ceiling_filter()},ebur128=framelog=quiet[a]"
     )
@@ -661,7 +669,11 @@ def _check_ducking(
     """
     allowed_volumes = {
         "narration": {encoder._NARRATION_BED_VOLUME},
-        "ducked": {encoder._DUCKED_BED_VOLUME, encoder._DIALOGUE_BED_VOLUME},
+        "ducked": {
+            encoder._DUCKED_BED_VOLUME,
+            encoder._DIALOGUE_BED_VOLUME,
+            encoder._KEY_DIALOGUE_BED_VOLUME,
+        },
     }
     failures: list[str] = []
     passthrough = [c for c in captured if c["audio"] == "original"]

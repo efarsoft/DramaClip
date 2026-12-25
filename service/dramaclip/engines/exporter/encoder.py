@@ -24,6 +24,9 @@ from dramaclip.engines.exporter import ai_label, aigc_metadata, drama_name_layer
 # 「导进来的名字」当作对外导出——门面要从定义处转（与下面其它私有名同一写法）。
 from dramaclip.engines.exporter.bed_level import _DIALOGUE_BED_VOLUME as _DIALOGUE_BED_VOLUME
 from dramaclip.engines.exporter.bed_level import _DUCKED_BED_VOLUME as _DUCKED_BED_VOLUME
+from dramaclip.engines.exporter.bed_level import (
+    _KEY_DIALOGUE_BED_VOLUME as _KEY_DIALOGUE_BED_VOLUME,
+)
 from dramaclip.engines.exporter.bed_level import _NARRATION_BED_VOLUME as _NARRATION_BED_VOLUME
 from dramaclip.engines.exporter.bgm_bed import _mix_bgm_bed as _mix_bgm_bed
 from dramaclip.engines.exporter.film_assembly import (  # noqa: F401

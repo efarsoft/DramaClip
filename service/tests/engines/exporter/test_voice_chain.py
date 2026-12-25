@@ -99,7 +99,7 @@ def test_segment_signature_records_both_states(tmp_path: Path) -> None:
     def declared(on: bool) -> dict[str, object]:
         config = SimpleNamespace(
             jitter_enabled=False, out_size=(1080, 1920), label_spec=None, drama_spec=None,
-            voice_chain=on,
+            voice_chain=on, x264_preset="medium",
         )
         return segment_cache._declared_inputs(
             config, segment, str(source), [], "tts.mp3", "none", (0.0, 0.0, 0.0, 0.0), "0.1"

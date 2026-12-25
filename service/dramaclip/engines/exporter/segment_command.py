@@ -14,6 +14,7 @@ from dramaclip.engines.dedup import params as dedup_params
 from dramaclip.engines.exporter.bed_level import (  # noqa: F401 - 转出口，调用方按名字读
     _DIALOGUE_BED_VOLUME,
     _DUCKED_BED_VOLUME,
+    _KEY_DIALOGUE_BED_VOLUME,
     _NARRATION_BED_VOLUME,
 )
 from dramaclip.engines.exporter.film_assembly import _COLOR_ARGS, _SEGMENT_SAMPLE_RATE
@@ -42,11 +43,24 @@ _SEGMENT_PEAK_CEILING_DBFS = -9.0
 _SEGMENT_CHANNEL_LAYOUT = "stereo"
 
 # 压底音量在这里只做转发：值定义在 `bed_level`（旁白段 10% / 衬底段 8% / 有台词的衬底段
-# 25%），判据与理由也留在那边，真机门禁与 encoder 一直按名字从这里读。
+# 30% / 全片解说关键段 38%），判据与理由也留在那边，真机门禁与 encoder 一直按名字从这里读。
 #
 # 旁白开口时再压原声：threshold 0.05 ≈ -26 dBFS，安静 TTS 不触发（静音旁白的避让深度
 # 仍等于 volume= 声明值，见 test_duck_depth_is_acoustically_real）。限幅器仍收尾。
+#
+# 侧链压缩比：默认 6；全片解说降到 4——关键段原声抬到 38%，ratio 6 会在旁白
+# 开口时把它压回去，听感等于没抬。attack/release 保持不变。
+_DEFAULT_SIDECHAIN_RATIO = 6
+_FULL_NARRATION_SIDECHAIN_RATIO = 4
 _SIDECHAIN_COMPRESS = "sidechaincompress=threshold=0.05:ratio=6:attack=20:release=250"
+
+
+def _sidechain_filter(ratio: int = _DEFAULT_SIDECHAIN_RATIO) -> str:
+    """归一化后的侧链压缩滤镜串；ratio=6 时与历史串逐字节一致。"""
+    return (
+        "sidechaincompress=threshold=0.05:"
+        f"ratio={ratio}:attack=20:release=250"
+    )
 
 #: 片尾收黑与收声时长（秒）：0.6s 给结尾一个明确的落点，短于 0.3s 的收黑在快节奏片里像硬切。
 _TAIL_FADE_S = 0.60
@@ -236,14 +250,15 @@ def _mix_audio_args(
     out_dur: float,
     audio_tail: str,
     vgraph: str,
+    sidechain_ratio: int = _DEFAULT_SIDECHAIN_RATIO,
 ) -> list[str]:
     """旁白/压底段的音频半边：TTS 主音 + 原声压底 + 侧链 + 求和。
 
     从 `cut_segment_args` 提出来的（0.2.8 E3 加人声链后主函数越过 286 行棘轮）：
     这一支只回答「声音怎么混」，画面那半边与编码参数留在原地。
     """
-    # 档位由调用方按段判好传进（`bed_level`：旁白 10%、衬底无台词 8% / 有台词 25%），
-    # 没传就按角色旧口径。
+    # 档位由调用方按段判好传进（`bed_level`：旁白 10%、衬底无台词 8% / 有台词 30% /
+    # 全片解说关键段 38%），没传就按角色旧口径。
     # normalize=0 必须显式给：ffmpeg 的 amix 默认把每路除以输入数（此处各砍 6dB），
     # 那样上面的 bg_volume 声明值与实际听感差一倍，响度无人负责。最终响度由 Phase C 统一收口。
     #
@@ -287,7 +302,7 @@ def _mix_audio_args(
         # 旁白与当侧链的副本）必须听到同一处理，否则躲床深度的判据与实际听感分家。
         + f"[{tts_idx}:a]{_audio_format_filter()},atempo={speed},{tts_chain}asplit=2[tts][sc0];"
         + f"[sc0]apad=whole_dur={out_dur:.3f}[sc];"
-        + f"[bg][sc]{_SIDECHAIN_COMPRESS}[bed];"
+        + f"[bg][sc]{_sidechain_filter(sidechain_ratio)}[bed];"
         + "[bed][tts]amix=inputs=2:duration=first:normalize=0,"
         + f"{audio_tail}[a]",
         "-map",
@@ -326,6 +341,7 @@ def cut_segment_args(
     tail_erase_windows: list[tuple[float, float]] | None = None,
     parallel: int = 2,
     x264_preset: str = "medium",
+    sidechain_ratio: int = _DEFAULT_SIDECHAIN_RATIO,
 ) -> list[str]:
     """构建单段切割命令（Phase A）。
 
@@ -480,6 +496,7 @@ def cut_segment_args(
             out_dur=out_dur,
             audio_tail=audio_tail,
             vgraph=vgraph,
+            sidechain_ratio=sidechain_ratio,
         )
     else:
         # 原声直通段：以前这里只有 atempo，源素材自己的热度原样进成片（真机实测

@@ -162,7 +162,9 @@ def build_plan(
         )
     if mode == "full_narration":
         return _finish(
-            modes_w8.build_full(scenes, strategy, spine, source_durations, settings)
+            modes_w8.build_full(
+                scenes, strategy, spine, source_durations, settings, material=material
+            )
         )
     if mode == "dual_host_chat":
         return _finish(modes_p2.build_dual_host(scenes, strategy, material, settings))
