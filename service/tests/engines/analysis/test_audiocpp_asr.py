@@ -771,6 +771,60 @@ def test_native_word_candidate_keeps_native_stamps_and_diarizes(
     assert host.releases == 1
 
 
+def test_whisper_native_words_keep_stamps_and_diarize_without_aligner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whisper large-v3-turbo：原生逐字时间 + 标点成句 + 分离认领说话人，不调对齐模型。"""
+    data_dir = tmp_path / "data"
+    models_dir = _write_candidate_assets(
+        data_dir, monkeypatch, spec_dir="whisper_large_v3_turbo"
+    )
+    host = _RotedHost({
+        "whisper_large_v3_turbo": {
+            "text": "你来了。快走！",
+            "words": [
+                {"word": "你", "start": 0.2, "end": 0.4},
+                {"word": "来", "start": 0.4, "end": 0.6},
+                {"word": "了。", "start": 0.6, "end": 0.9},
+                {"word": "快", "start": 1.1, "end": 1.3},
+                {"word": "走！", "start": 1.3, "end": 1.6},
+            ],
+        },
+        "nemotron_3_diar": {
+            "speaker_turns": [
+                {"start": 0.0, "end": 1.0, "speaker_id": "speaker_0"},
+                {"start": 1.0, "end": 2.0, "speaker_id": "speaker_1"},
+            ]
+        },
+    })
+    _FakeServer.created, _FakeServer.closed = [], 0
+    monkeypatch.setattr(audiocpp_runtime, "AudiocppServer", _FakeServer)
+    monkeypatch.setattr(audiocpp_runtime, "acquire_host", lambda *_a, **_k: host)
+    wav = _make_wav(tmp_path / "voice.wav", rate=24000)
+    engine = audiocpp_asr.AudiocppAsrEngine(
+        models_dir,
+        data_dir=data_dir,
+        device="cpu",
+        model_id="audiocpp-whisper-large-v3-turbo",
+    )
+
+    segments = engine.transcribe(wav, "zh")
+
+    assert [item.text for item in segments] == ["你来了。", "快走！"]
+    assert [item.speaker for item in segments] == ["S01", "S02"]
+    assert [(item.start, item.end) for item in segments] == [(0.2, 0.9), (1.1, 1.6)]
+    assert [name for name, _req in host.calls] == [
+        "whisper_large_v3_turbo",
+        "nemotron_3_diar",
+    ]
+    request = host.calls[0][1]
+    assert request.get("return_timestamps") is True
+    assert request.get("transcription_mode") == "intended"
+    assert _FakeServer.created == [], "Whisper 原生逐字时间不调对齐模型"
+    assert fusion._char_units(segments) is not None
+    assert host.releases == 1
+
+
 def test_candidate_without_hotword_channel_rejects_hotwords(tmp_path: Path) -> None:
     engine = audiocpp_asr.AudiocppAsrEngine(
         tmp_path / "models", data_dir=tmp_path, model_id="audiocpp-cohere-asr"
@@ -788,6 +842,7 @@ def test_host_discovery_maps_candidate_dirs_to_families(tmp_path: Path) -> None:
         "cohere_asr2",
         "sense_asr",
         "nemotron_3_diar",
+        "whisper_large_v3_turbo",
     ):
         weights = root / dname / "weights.gguf"
         weights.parent.mkdir(parents=True, exist_ok=True)
@@ -802,6 +857,7 @@ def test_host_discovery_maps_candidate_dirs_to_families(tmp_path: Path) -> None:
     assert found["cohere_asr2"] == ("cohere_asr2", "asr")
     assert found["sense_asr"] == ("sense_asr", "asr")
     assert found["nemotron_3_diar"] == ("nemotron_3_diar", "diar")
+    assert found["whisper_large_v3_turbo"] == ("crisperwhisper", "asr")
 
 
 def test_selftest_builds_the_selected_candidate(tmp_path: Path) -> None:

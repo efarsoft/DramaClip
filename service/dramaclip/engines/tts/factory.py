@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.tts.base import EngineCaps, TtsEngine
+from dramaclip.infra.dashscope_endpoint import is_dashscope_native
 
 # 引擎 → 模型子目录（相对 models_dir）；None = 云端引擎，不需要本地模型。
 _MODEL_DIRS: dict[str, Path | None] = {
@@ -92,11 +93,11 @@ def model_dir(models_dir: Path, engine: str) -> Path:
 def cloud_engine_for_endpoint(base_url: str) -> str:
     """tts_cloud 配置的端点形态 → 引擎名（镜像/连通测试/出片三处共用的单一判据）。
 
-    留空 = 百炼 SDK 固定端点（cosyvoice_cloud）；填了 = OpenAI 兼容端点
+    百炼原生地址（含留空）= cosyvoice_cloud；其余地址 = OpenAI 兼容端点
     （openai_compat，/v1/audio/speech）。地址既是服务地址也是形态开关——
     「一处定义，三处引用」：改判定不许可只改镜像或只改测试。
     """
-    return "openai_compat" if base_url.strip() != "" else "cosyvoice_cloud"
+    return "cosyvoice_cloud" if is_dashscope_native(base_url) else "openai_compat"
 
 
 def create(
@@ -143,7 +144,9 @@ def _create_engine(
     if engine == "cosyvoice_cloud":
         from dramaclip.engines.tts.engines.dashscope import DashscopeCosyVoiceEngine
 
-        return DashscopeCosyVoiceEngine(api_key=api_key, model=model or "cosyvoice-v2")
+        return DashscopeCosyVoiceEngine(
+            api_key=api_key, model=model or "cosyvoice-v2", base_url=base_url
+        )
     if engine == "openai_compat":
         from dramaclip.engines.tts.engines.openai_compat import OpenaiCompatTtsEngine
 

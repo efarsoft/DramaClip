@@ -31,12 +31,14 @@ const FIELDS = [
 const PLACEHOLDERS: Record<string, Partial<Record<keyof FormState, string>>> = {
   asr_cloud: {
     name: '如 百炼 Qwen-Audio 3.1 ASR',
-    base_url: '留空走百炼固定端点；兼容端点填如 https://api.siliconflow.cn/v1',
+    base_url:
+      '留空走百炼默认端点；业务空间填 https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1；兼容端点填 .../v1',
     model: 'qwen-audio-3.1-asr-flash',
   },
   tts_cloud: {
     name: '如 百炼 CosyVoice v3 Flash',
-    base_url: '留空走百炼固定端点；兼容端点填如 https://api.siliconflow.cn/v1',
+    base_url:
+      '留空走百炼默认端点；业务空间填 https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1；兼容端点填 .../v1',
     model: 'cosyvoice-v3-flash',
   },
   image: { name: '如 百炼 qwen3-vl-plus', model: 'qwen3-vl-plus' },

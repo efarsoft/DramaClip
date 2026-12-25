@@ -327,7 +327,9 @@ def _test_asr(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:
                 api_key=api_key, model=model, base_url=base_url
             )
         else:
-            engine = DashscopeCloudAsrEngine(api_key=api_key, model=model)
+            engine = DashscopeCloudAsrEngine(
+                api_key=api_key, model=model, base_url=base_url
+            )
         segments = engine.transcribe(sample)
     except Exception as exc:  # noqa: BLE001 - 连通失败是一条诚实结果
         return {"ok": False, "latency_s": None, "error": str(exc)[:300]}

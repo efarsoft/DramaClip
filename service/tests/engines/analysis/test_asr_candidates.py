@@ -76,6 +76,11 @@ def test_candidate_capabilities_match_the_combination_design() -> None:
     sense = candidates.candidate_for("audiocpp-sensevoice-asr")
     assert sense is not None and sense.stamps == "native" and sense.speakers == "diarize"
     assert sense.options["keep_tags"] is True
+    whisper = candidates.candidate_for("audiocpp-whisper-large-v3-turbo")
+    assert whisper is not None
+    assert whisper.family == "crisperwhisper"
+    assert whisper.speakers == "diarize" and whisper.stamps == "native"
+    assert whisper.split == "punctuation" and whisper.options["return_timestamps"] is True
 
 
 def test_punctuation_split_keeps_commas_in_place() -> None:

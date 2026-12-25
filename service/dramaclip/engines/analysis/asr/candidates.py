@@ -101,6 +101,16 @@ CANDIDATES: dict[str, Candidate] = {
         # keep_tags 打开才带情绪/事件标签；句尾早约 0.1s 的补偿交给融合层，不在这层伪造时间。
         options={"return_timestamps": True, "keep_tags": True},
     ),
+    "audiocpp-whisper-large-v3-turbo": Candidate(
+        model_id="audiocpp-whisper-large-v3-turbo",
+        family="crisperwhisper",
+        speakers="diarize",
+        stamps="native",
+        split="punctuation",
+        # audio.cpp 的 crisperwhisper 家族默认不返回逐词时间；要打开 return_timestamps。
+        # intended 输出干净台词（去掉口癖/停顿标注），适合短剧台词理解。
+        options={"return_timestamps": True, "transcription_mode": "intended"},
+    ),
 }
 
 

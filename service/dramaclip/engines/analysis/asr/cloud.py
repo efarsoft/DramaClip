@@ -1,12 +1,27 @@
-"""Dashscope 云端 ASR 引擎：百炼语音识别，同步切片，按音频时长计费。
+"""百炼云端 ASR：HTTP 直连原生端点，音频按 Base64 Data URI 提交。
 
-自 transcriber.py 拆出（拆分专项）：云端引擎独立成模块，依赖 common
-（_speaker_label）与 pause_split（能量停顿切分）。无本地模型、无 torch，
-依赖最轻。
+官方 qwen-audio-3.1-asr-flash 同步接口只接受公网 URL 或 Base64 Data URI；
+此前走 SDK 的 ``file://`` 会自动请求 ``/uploads?action=getPolicy`` 申请 OSS
+上传凭证，失败时报的 ``InvalidApiKey`` 来自上传凭证接口而非语音模型本身。
+现在按文档直接 POST
+``{base}/services/aigc/multimodal-generation/generation``，本地切片编码成
+Data URI 随请求发送，不再依赖 dashscope SDK 或 OSS 上传。
+
+整集 wav 先按能量停顿切 ≤4 分钟片（官方单次上限 5 分钟），逐片转写后按片
+起点偏移合并。qwen-audio-3.1 系开启 ``speaker_diarization_enabled`` 时响应
+带 ``output.sentences``；未开启时是单个 ``output.sentence``，两条形态都要读。
+各片独立分离，跨片编号不保证对齐——已知局限。
 """
 
 from __future__ import annotations
 
+import base64
+import json
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -15,23 +30,34 @@ from dramaclip.engines.analysis.asr.common import _LOGGER
 from dramaclip.engines.analysis.diarize import _speaker_label
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
 from dramaclip.infra import compute
+from dramaclip.infra.dashscope_endpoint import resolve_dashscope_endpoint
+from dramaclip.infra.openai_http import (
+    auth_headers,
+    json_body,
+    mask_key,
+    read_error_body,
+)
 
 _NO_WORDS_CODE = "ASR_RESPONSE_HAVE_NO_WORDS"  # 静音片/纯 BGM 片：无词不是失败
+_ASR_PATH = "/services/aigc/multimodal-generation/generation"
+_HTTP_TIMEOUT_S = 180
+
+
+def _error_fields(detail: str) -> tuple[str, str]:
+    """百炼错误体 → (code, message)；非 JSON 时把原文当 message。"""
+    try:
+        parsed = json.loads(detail)
+    except json.JSONDecodeError:
+        return "", detail
+    if not isinstance(parsed, dict):
+        return "", detail
+    code = str(parsed.get("code") or "")
+    message = str(parsed.get("message") or parsed.get("msg") or detail)
+    return code, message
 
 
 class DashscopeCloudAsrEngine:
-    """百炼语音识别（云端，同步切片）：无本地模型，按音频时长计费。
-
-    qwen-audio-3.1-asr-flash 走 DashScope 同步多模态端点——SDK 对 content
-    里本地文件路径自动上传并在请求头开启 OssResourceResolve 解析，无
-    filetrans「公网 URL 单收」死路。官方单次调用音频上限 5 分钟，整集 wav
-    先按能量停顿切 ≤4 分钟片（pause_split 同一套基础设施），逐片同步转写
-    后按片起点偏移合并。句级+字级时间戳固定开启；qwen-audio-3.1 系
-    speaker_diarization_enabled 开说话人分离，说话人取字级 speaker_id
-    （句级字段是聚合对象不可信）→ 角色A/B…，与本地聚类标签同格式。
-    各片独立分离，跨片编号不保证对齐——已知局限。fun-asr 系无分离，
-    说话人为 None。
-    """
+    """百炼语音识别（云端，同步切片）：无本地模型，按量计费。"""
 
     # 单片上限：官方 5 分钟/次，切 4 分钟留合并与边界余量
     _CHUNK_S = 240.0
@@ -44,12 +70,15 @@ class DashscopeCloudAsrEngine:
         api_key: str,
         model: str = "qwen-audio-3.1-asr-flash",
         diarization: bool = True,
+        base_url: str = "",
     ) -> None:
         # Key 缺失不在构造期拦：所有已接线引擎必须能空载构造（wired 不变量），
         # 真正的调用在 transcribe 期按分档报错。
         self._api_key = api_key.strip()
-        self._model = model
+        self._model = model.strip()
         self._diarization = diarization
+        self._base_url = base_url.strip()
+        self._endpoint = resolve_dashscope_endpoint(self._base_url, _ASR_PATH)
 
     @property
     def name(self) -> str:
@@ -71,28 +100,16 @@ class DashscopeCloudAsrEngine:
     def supports_diarization(self) -> bool:
         return self.supports_model(self._model)
 
-    supports_hotwords = False  # 同步接口的热词参数名官方文档未给出，如实不透传
+    supports_hotwords = False  # 同步接口的热词参数尚未接入，如实不透传
 
     def transcribe(
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
     ) -> list[AsrSegment]:
-        import tempfile
-        import wave
-
-        try:
-            from dashscope import MultiModalConversation
-        except ImportError as exc:
-            raise RuntimeError(
-                "百炼云端 ASR 缺少 dashscope SDK：请重新安装完整安装包，"
-                "或在服务环境执行 pip install dashscope==1.27.7"
-            ) from exc
-
         if self._api_key == "":
             raise ValueError(
                 "百炼语音识别（云端）需要 API Key：请在引擎中心填写 asr.api_key"
             )
-        # language/hotwords 同步端点参数名未在官方示例中给出，如实不透传
-        # （语种自动检测；热词待文档确认后接）
+        # language/hotwords 暂不透传：语种自动检测已可用，热词待接入。
         with wave.open(str(wav_path), "rb") as wf:
             sample_rate = wf.getframerate()
         chunks = self._chunks(wav_path)
@@ -101,15 +118,16 @@ class DashscopeCloudAsrEngine:
         with tempfile.TemporaryDirectory(prefix="asr-cloud-") as tmp:
             work = Path(tmp)
             for clip, clip_path in pause_split.split_wav(wav_path, chunks, work):
-                for sentence in self._call(MultiModalConversation, clip_path, sample_rate):
+                sentences = self._call(
+                    clip_path, sample_rate=sample_rate, clip_seconds=clip.end - clip.start
+                )
+                for sentence in sentences:
                     segments.append(self._segment(clip.start, sentence, labels))
         segments.sort(key=lambda s: s.start)
         return segments
 
     def _chunks(self, wav_path: Path) -> list[pause_split.Clip]:
         """能量停顿切 ≤_CHUNK_S 片；分析失败退整条，超限片硬等分兜底。"""
-        import wave
-
         try:
             clips = pause_split.speech_clips(wav_path, max_clip_s=self._CHUNK_S)
         except (OSError, pause_split.PauseAnalysisUnavailable) as exc:
@@ -136,67 +154,128 @@ class DashscopeCloudAsrEngine:
                 )
         return chunks
 
-    _NET_BACKOFF = (5.0, 15.0)  # SDK 网络类异常短退避：抖动型故障两轮内多数自愈
+    _NET_BACKOFF = (5.0, 15.0)  # 网络类异常短退避：抖动型故障两轮内多数自愈
 
     def _call(
-        self, client: Any, clip_path: Path, sample_rate: int
+        self, clip_path: Path, *, sample_rate: int, clip_seconds: float
     ) -> list[dict[str, Any]]:
-        """单片同步转写，返回 sentences 列表（字级 words 含 speaker_id）。
+        """单片同步转写，返回句子列表（字级 words 可能带 speaker_id）。
 
-        SDK 网络类异常短退避重试（一次抖动不该让整片切片连坐跳过）；业务
-        响应（status_code != 200：配额/参数/模型错）不重试如实上抛。
+        音频按文档用 Base64 Data URI 提交，不触发 OSS 上传凭证流程。
+        网络类异常短退避重试；业务响应（HTTP 4xx/5xx 或错误体）不重试如实上抛。
         """
-        import time  # noqa: PLC0415
-
-        kwargs: dict[str, Any] = {}
+        audio_b64 = base64.b64encode(clip_path.read_bytes()).decode("ascii")
+        parameters: dict[str, Any] = {
+            "format": "wav",
+            "sample_rate": str(sample_rate),
+        }
         if self._diarization:
-            kwargs["speaker_diarization_enabled"] = True
-        rsp = None
+            parameters["speaker_diarization_enabled"] = True
+        payload = {
+            "model": self._model,
+            "input": {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_audio",
+                                "input_audio": {
+                                    "data": f"data:audio/wav;base64,{audio_b64}"
+                                },
+                            }
+                        ],
+                    }
+                ]
+            },
+            "parameters": parameters,
+        }
+        request = urllib.request.Request(
+            self._endpoint,
+            data=json_body(payload),
+            headers=auth_headers(
+                self._api_key,
+                content_type="application/json",
+                accept="application/json",
+            ),
+        )
+        request.add_header("X-DashScope-SSE", "disable")
+        body = self._send(request)
+        return self._sentences(body, clip_seconds=clip_seconds)
+
+    def _send(self, request: urllib.request.Request) -> dict[str, Any]:
+        """发请求并解析 JSON；无词静音片返回空字典，其余失败如实报错。"""
         last_exc: Exception | None = None
         for attempt in range(len(self._NET_BACKOFF) + 1):
             try:
-                rsp = client.call(
-                    model=self._model,
-                    messages=[{"role": "user", "content": [{"audio": f"file://{clip_path}"}]}],
-                    format="wav",
-                    sample_rate=str(sample_rate),
-                    api_key=self._api_key,  # 逐请求带：SDK 的模块级 api_key 会被并发任务互覆
-                    **kwargs,
-                )
-                last_exc = None
-                break
-            except Exception as exc:  # noqa: BLE001 - SDK 网络层异常类型不承诺，宽捕
+                with urllib.request.urlopen(request, timeout=_HTTP_TIMEOUT_S) as resp:
+                    raw = resp.read().decode("utf-8")
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    raise RuntimeError("云端转写返回了非对象 JSON")
+                return parsed
+            except urllib.error.HTTPError as exc:
+                detail = mask_key(read_error_body(exc, limit=400), self._api_key)
+                code, message = _error_fields(detail)
+                if _NO_WORDS_CODE in f"{code} {message} {detail}".upper():
+                    # 静音片/纯 BGM 片：整集里有一片没人说话是正常素材，不是接口故障。
+                    _LOGGER.info("云端转写片无语音（%s）：按空片跳过", code)
+                    return {}
+                raise RuntimeError(
+                    f"云端转写失败（{self._model}）: {code} {message}".strip()
+                ) from exc
+            except json.JSONDecodeError as exc:
+                raise RuntimeError("云端转写返回了无法解析的 JSON") from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_exc = exc
                 if attempt >= len(self._NET_BACKOFF):
                     break
                 pause = self._NET_BACKOFF[attempt]
                 _LOGGER.warning(
                     "云端转写网络类失败（%s），%.0fs 后重试 (%d/%d)",
-                    exc, pause, attempt + 1, len(self._NET_BACKOFF),
+                    exc,
+                    pause,
+                    attempt + 1,
+                    len(self._NET_BACKOFF),
                 )
                 time.sleep(pause)
-        if last_exc is not None:
-            raise RuntimeError(
-                f"云端转写失败（{self._model}，已重试 {len(self._NET_BACKOFF)} 次）: {last_exc}"
-            ) from last_exc
-        assert rsp is not None
-        if rsp.status_code != 200:
-            code = str(getattr(rsp, "code", ""))
-            message = str(getattr(rsp, "message", ""))
+        raise RuntimeError(
+            f"云端转写失败（{self._model}，已重试 {len(self._NET_BACKOFF)} 次）: "
+            f"{last_exc}"
+        ) from last_exc
+
+    def _sentences(
+        self, body: dict[str, Any], *, clip_seconds: float
+    ) -> list[dict[str, Any]]:
+        """按官方响应形态取句子：分离走 sentences，未分离走 sentence，最后兜底 text。"""
+        if not body:
+            return []
+        out = body.get("output")
+        if not isinstance(out, dict):
+            code = str(body.get("code") or "")
+            message = str(body.get("message") or "")
             if _NO_WORDS_CODE in f"{code} {message}".upper():
-                # 静音片/纯 BGM 片：整集里有一片没人说话是正常素材，不是接口故障。
-                # 首尾静音、纯音乐段落此前会让整集转写在这里整条失败。
                 _LOGGER.info("云端转写片无语音（%s）：按空片跳过", code)
                 return []
             raise RuntimeError(
-                f"云端转写失败（{self._model}）: {code} {message}"
+                f"云端转写失败（{self._model}）: {code} {message}".strip()
             )
-        out = rsp.output
-        sents = out.get("sentences")
-        if not sents:
-            inner = out.get("output")
-            sents = inner.get("sentences") if isinstance(inner, dict) else None
-        return list(sents or [])
+        sentences = out.get("sentences")
+        if isinstance(sentences, list) and sentences:
+            return [item for item in sentences if isinstance(item, dict)]
+        sentence = out.get("sentence")
+        if isinstance(sentence, dict) and sentence:
+            return [sentence]
+        text = str(out.get("text") or "").strip()
+        if text:
+            return [
+                {
+                    "begin_time": 0,
+                    "end_time": int(max(clip_seconds, 0.0) * 1000),
+                    "text": text,
+                }
+            ]
+        return []
 
     def _segment(
         self, offset_s: float, sentence: dict[str, Any], labels: dict[int, str]

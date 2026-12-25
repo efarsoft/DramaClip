@@ -16,7 +16,7 @@ export interface DeviceOption {
 
 const GPU_LABEL = 'GPU 加速（自动选最优线路）';
 
-/** 视觉模型档位 → cap 名：`qwen3-vl-4b` → `local_visual_4b`（后端 device_profile 同一批键）。 */
+/** 视觉模型档位 → cap 名：`qwen3-vl-4b` → `local_visual_4b`、`gemma-4-e4b` → `local_visual_e4b`（后端 device_profile 同一批键）。 */
 export function visualCapKey(modelId: string): string {
   return `local_visual_${modelId.slice(modelId.lastIndexOf('-') + 1)}`;
 }

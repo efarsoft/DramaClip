@@ -13,6 +13,12 @@ const AMD_READY: GpuInfo = {
 };
 
 describe('deviceOptions', () => {
+  it('视觉档位 cap 名按模型 id 末段生成，Qwen 与 Gemma 同一口径', () => {
+    expect(visualCapKey('qwen3-vl-4b')).toBe('local_visual_4b');
+    expect(visualCapKey('gemma-4-e4b')).toBe('local_visual_e4b');
+    expect(visualCapKey('gemma-4-e2b')).toBe('local_visual_e2b');
+  });
+
   it('视觉档位在 caps 里 → 给可用 GPU', () => {
     const options = deviceOptions({
       engine: 'qwen3_vl', capKey: visualCapKey('qwen3-vl-2b'), saved: 'auto',

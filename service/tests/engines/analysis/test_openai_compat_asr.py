@@ -39,6 +39,12 @@ def test_endpoint_resolver_accepts_the_three_practical_shapes() -> None:
 
 def test_endpoint_shape_is_the_only_engine_switch() -> None:
     assert cloud_engine_for_endpoint("") == "dashscope_cloud"
+    assert cloud_engine_for_endpoint(
+        "https://ws.cn-beijing.maas.aliyuncs.com/api/v1"
+    ) == "dashscope_cloud"
+    assert cloud_engine_for_endpoint(
+        "https://dashscope.aliyuncs.com/api/v1"
+    ) == "dashscope_cloud"
     assert cloud_engine_for_endpoint("  https://api.siliconflow.cn/v1  ") == (
         "openai_compat_asr"
     )

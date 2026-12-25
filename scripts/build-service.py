@@ -51,9 +51,6 @@ HIDDEN_IMPORTS = [
     "soundfile",
     "scipy",
     "edge_tts",
-    # 云端 ASR 适配器：包内 import 写在函数里，静态扫描能看见；仍显式登记，
-    # 防止 PyInstaller 版本差异或条件分支把它漏掉（v0.2.6 安装包缺 SDK 的教训）。
-    "dashscope",
     # 测 BPM/拍点时 librosa 才被懒加载，它的依赖链里 scipy.sparse 经 array_api_compat
     # 动态克隆 numpy 命名空间才摸到 numpy.testing → unittest：静态分析看不见，只有
     # 真导入一次才知道。此前它躺在体积排除表里，冻结包里曲库 BPM 与床曲首拍测量
@@ -96,9 +93,6 @@ def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == _CLOSURE_FLAG:
         return _dump_runtime_closure(sys.argv[2:])
     # 旧 Python 语音运行时已退役；发布守卫由产物 PYZ/数据/懒加载依赖断言承担。
-    rc = _require_dashscope()
-    if rc != 0:
-        return rc
     # 算力变体必须在打包前钉死：混装时谁生效取决于安装顺序，产物不可复现
     rc = _assert_single_onnxruntime()
     if rc != 0:
@@ -116,9 +110,6 @@ def main() -> int:
         return result.returncode
 
     rc = _assert_pyz_free_of_torch()
-    if rc != 0:
-        return rc
-    rc = _assert_dashscope_packaged()
     if rc != 0:
         return rc
     rc = _assert_rapidocr_packaged()
@@ -175,28 +166,7 @@ def _pyinstaller_args() -> list[str]:
     # 分析静默降级成纯 ASR，字幕带拿不到（原片硬字幕擦不掉），dev/CI 从源码跑却一切
     # 正常（2026-12-08 导出打包的冒烟日志实锤：default_models.yaml 不存在）。
     args += ["--collect-data", "rapidocr"]
-    # dashscope 含 resources/qwen.tiktoken 等包内数据；只靠静态扫描会漏数据文件，
-    # 云端多模态 ASR 会在运行时缺资源。整包收集（约 9MB），并显式 hidden import。
-    args += ["--collect-all", "dashscope"]
     return args
-
-
-
-def _require_dashscope() -> int:
-    """构建前置：venv 必须装 dashscope，否则 PYZ 断言只能在产物里才发现缺包。"""
-    try:
-        from importlib.metadata import version
-
-        import dashscope  # noqa: F401 - 只验证可导入，构建期不调用
-    except Exception as exc:  # noqa: BLE001 - 缺依赖/装坏都要明确拒绝构建
-        print(
-            f"[build-service] 拒绝构建：当前 venv 无法导入 dashscope（{exc}）——"
-            "先安装 service[ml] extra",
-            file=sys.stderr,
-        )
-        return 2
-    print(f"[build-service] dashscope {version('dashscope')} 已就位")
-    return 0
 
 
 def _pyz_toc() -> set[str]:
@@ -234,35 +204,6 @@ def _assert_pyz_free_of_torch() -> int:
         return 2
     print(f"[build-service] PYZ 断言通过：产物零 torch 系（TOC {len(toc)} 项）")
     return 0
-
-
-def _assert_dashscope_packaged() -> int:
-    """产物断言：云端 ASR 的 SDK 与多模态入口必须进 PYZ，缺了就是安装包事故。"""
-    try:
-        toc = _pyz_toc()
-    except Exception as exc:  # noqa: BLE001 - 读取失败不许静默放行
-        print(f"[build-service] dashscope 断言无法执行（{exc}），拒绝发布", file=sys.stderr)
-        return 2
-    required = ("dashscope", "dashscope.aigc.multimodal_conversation")
-    missing = [name for name in required if name not in toc]
-    if missing:
-        print(
-            f"[build-service] 拒绝发布：PYZ 缺少 dashscope 模块 {missing}——"
-            "检查 hidden import / collect-all 是否生效",
-            file=sys.stderr,
-        )
-        return 2
-    # 包内资源（qwen.tiktoken）由 collect-all 落在 _internal；缺了多模态分词会在运行时崩。
-    tokenizer = DIST_DIR / "_internal" / "dashscope" / "resources" / "qwen.tiktoken"
-    if not tokenizer.is_file():
-        print(
-            f"[build-service] 拒绝发布：缺少 {tokenizer}——dashscope 包内资源未收集",
-            file=sys.stderr,
-        )
-        return 2
-    print("[build-service] dashscope 断言通过：SDK、多模态入口与分词资源均在包内")
-    return 0
-
 
 
 def _assert_rapidocr_packaged() -> int:
@@ -487,7 +428,8 @@ def _assert_lazy_imports_packaged() -> int:
     lines = [line for line in result.stdout.splitlines() if line.startswith(_CLOSURE_MARK)]
     if result.returncode != 0 or not lines:
         print(
-            f"[build-service] 拒绝发布：懒加载根在构建 venv 里导不动（{result.stderr.strip()[-300:]}）",
+            "[build-service] 拒绝发布：懒加载根在构建 venv 里导不动"
+            f"（{result.stderr.strip()[-300:]}）",
             file=sys.stderr,
         )
         return 2
@@ -500,7 +442,10 @@ def _assert_lazy_imports_packaged() -> int:
             file=sys.stderr,
         )
         return 2
-    print(f"[build-service] 懒加载闭包断言通过：{len(roots)} 个懒加载根的 {len(closure)} 个模块均在包内")
+    print(
+        f"[build-service] 懒加载闭包断言通过：{len(roots)} 个懒加载根的 "
+        f"{len(closure)} 个模块均在包内"
+    )
     return 0
 
 

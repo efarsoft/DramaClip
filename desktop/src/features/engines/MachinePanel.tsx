@@ -304,6 +304,8 @@ const CAP_LABEL: Record<string, string> = {
   local_visual_2b: '视觉 2B',
   local_visual_4b: '视觉 4B',
   local_visual_8b: '视觉 8B',
+  local_visual_e4b: '视觉 Gemma E4B',
+  local_visual_e2b: '视觉 Gemma E2B',
 };
 
 /** registry 全部本地模型中的最大体积（GB）。 */

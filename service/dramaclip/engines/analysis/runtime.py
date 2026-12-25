@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import logging
 import threading
 from pathlib import Path
@@ -82,11 +81,8 @@ def wired() -> frozenset[str]:
 
 
 def supported() -> frozenset[str]:
-    """当前机器真能构建出来的转写引擎名。"""
-    names = set(wired())
-    if importlib.util.find_spec("dashscope") is None:
-        names.discard("dashscope_cloud")
-    return frozenset(names)
+    """当前机器真能构建出来的转写引擎名；云端引擎为纯 HTTP，无额外依赖。"""
+    return wired()
 
 
 def _resolve_diarization(
@@ -121,6 +117,7 @@ def _build_transcriber(
             diarization=_resolve_diarization(
                 settings, engine=engine, supports=DashscopeCloudAsrEngine.supports_model(model)
             ),
+            base_url=settings.get("asr.base_url", ""),
         )
     if engine == "openai_compat_asr":
         _resolve_diarization(settings, engine=engine, supports=False)

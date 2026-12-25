@@ -396,7 +396,7 @@ def test_tts_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:
 
 
 def test_asr_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:
-    """ASR 连通与镜像同一判据：带地址构造兼容引擎，空地址构造百炼 SDK。"""
+    """ASR 连通与镜像同一判据：百炼原生地址构造原生引擎，其余构造兼容引擎。"""
     from dramaclip.engines.analysis import transcriber
 
     captured: dict[str, Any] = {}
@@ -410,8 +410,10 @@ def test_asr_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:
             return [SimpleNamespace(text="兼容端点")]
 
     class _FakeDashscope:
-        def __init__(self, *, api_key: str, model: str) -> None:
-            captured.update(engine="dashscope", api_key=api_key, model=model)
+        def __init__(self, *, api_key: str, model: str, base_url: str = "") -> None:
+            captured.update(
+                engine="dashscope", api_key=api_key, model=model, base_url=base_url
+            )
 
         def transcribe(self, _sample: Any, language: str = "zh") -> list[Any]:
             captured["language"] = language
@@ -430,6 +432,13 @@ def test_asr_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:
     result = engine_configs_api._test_asr("sk-x", "qwen-audio-3.1-asr-flash", "")
     assert result["ok"] is True
     assert captured["engine"] == "dashscope"
+
+    # 百炼业务空间地址仍是原生引擎，且地址要透传给引擎构造
+    ws = "https://ws.cn-beijing.maas.aliyuncs.com/api/v1"
+    result = engine_configs_api._test_asr("sk-x", "qwen-audio-3.1-asr-flash", ws)
+    assert result["ok"] is True
+    assert captured["engine"] == "dashscope"
+    assert captured["base_url"] == ws
 
 
 def test_enable_vision_cloud_mirrors_four_keys(memory_db: sqlite3.Connection) -> None:
@@ -561,9 +570,10 @@ def test_asr_connection_uses_real_speech_sample(monkeypatch: Any) -> None:
     seen: list[Any] = []
 
     class _FakeEngine:
-        def __init__(self, *, api_key: str, model: str) -> None:
+        def __init__(self, *, api_key: str, model: str, base_url: str = "") -> None:
             self.api_key = api_key
             self.model = model
+            self.base_url = base_url
 
         def transcribe(self, path: Any) -> list[Any]:
             seen.append(path)

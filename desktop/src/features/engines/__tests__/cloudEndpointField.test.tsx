@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * 接口地址这个框只该出现在真消费它的域：asr_cloud 的地址是端点形态开关
- * （留空=百炼 SDK 固定端点，填了=标准 OpenAI 音频转写）；tts_cloud 同理。
- * 地址不再是死控件，界面/后端口径保持一致。
+ * （留空或百炼业务空间地址=百炼原生端点，其余=标准 OpenAI 音频转写）；
+ * tts_cloud 同理。地址不再是死控件，界面/后端口径保持一致。
  */
 import { App as AntdApp } from 'antd';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';

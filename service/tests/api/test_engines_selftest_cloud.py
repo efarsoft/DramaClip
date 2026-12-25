@@ -53,9 +53,10 @@ def _fake_asr_cloud(
     captured: dict[str, Any] = {}
 
     class _Fake:
-        def __init__(self, *, api_key: str, model: str) -> None:
+        def __init__(self, *, api_key: str, model: str, base_url: str = "") -> None:
             captured["api_key"] = api_key
             captured["model"] = model
+            captured["base_url"] = base_url
             self.name = f"dashscope_cloud:{model}"
 
         def transcribe(self, wav: Path, language: str) -> list[Any]:

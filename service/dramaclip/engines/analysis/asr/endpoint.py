@@ -1,4 +1,4 @@
-"""ASR 云端端点形态：空地址=百炼 SDK 固定端点，填地址=标准 OpenAI 音频转写。
+"""ASR 云端端点形态：百炼原生地址=百炼云端，其余地址=标准 OpenAI 音频转写。
 
 单独成文件是为了让 runtime（构建引擎）、engine_configs（启用镜像）和
 自检共用同一份判定，避免「界面按兼容端点存、运行时仍走 SDK」的两本账。
@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 from urllib.parse import urlsplit
+
+from dramaclip.infra.dashscope_endpoint import is_dashscope_native
 
 _TRANSCRIPTIONS_SUFFIX = "/audio/transcriptions"
 
@@ -21,8 +23,8 @@ def _validate_http_url(raw: str) -> None:
 
 
 def cloud_engine_for_endpoint(base_url: str) -> str:
-    """地址是形态开关：留空→dashscope_cloud，填了→openai_compat_asr。"""
-    return "openai_compat_asr" if base_url.strip() != "" else "dashscope_cloud"
+    """百炼原生地址（含留空）→ dashscope_cloud，其余 → openai_compat_asr。"""
+    return "dashscope_cloud" if is_dashscope_native(base_url) else "openai_compat_asr"
 
 
 def resolve_transcription_endpoint(base_url: str) -> str:

@@ -1,7 +1,7 @@
 {
  "_doc": "注释棘轮台账：仓库根相对路径 → 注释与文档字符串里的历史标记行数。只许降不许升；清理后用 python -m tools.comment_audit write-ledger 重写。",
  "files": {
-  "scripts/build-service.py": 6,
+  "scripts/build-service.py": 5,
   "scripts/bump_version.py": 4,
   "scripts/doctor.py": 1,
   "scripts/verify_export.py": 1,
@@ -215,7 +215,7 @@
   "service/tests/engines/analysis/test_llm_refine.py": 3,
   "service/tests/engines/analysis/test_numpy_json.py": 1,
   "service/tests/engines/analysis/test_openai_compat_asr.py": 1,
-  "service/tests/engines/analysis/test_subtitle_ocr.py": 8,
+  "service/tests/engines/analysis/test_subtitle_ocr.py": 7,
   "service/tests/engines/bgm/test_bed.py": 1,
   "service/tests/engines/bgm/test_cues.py": 1,
   "service/tests/engines/exporter/test_ai_label.py": 1,

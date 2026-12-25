@@ -15,8 +15,8 @@ import { CloudDataNotice } from './CloudDataNotice';
 import { useEngineConfigs, type EngineConfigActions } from './useEngineConfigs';
 
 /** 按域的服务商预设：选中即填地址与默认模型；自定义=手填。
- * asr_cloud/tts_cloud 的地址都是形态开关——留空走百炼 SDK 固定端点，
- * 填了走标准 OpenAI 兼容端点（ASR=/audio/transcriptions，TTS=/audio/speech）。 */
+ * asr_cloud/tts_cloud 的地址是形态开关——留空或百炼业务空间地址走百炼原生
+ * 接口，其余地址走标准 OpenAI 兼容端点（ASR=/audio/transcriptions，TTS=/audio/speech）。 */
 export const CLOUD_PRESETS: Record<string, readonly CloudPreset[]> = {
   asr_cloud: [
     { label: '阿里百炼 Qwen-Audio 3.1 ASR（默认·说话人分离）', base_url: '', model: 'qwen-audio-3.1-asr-flash' },

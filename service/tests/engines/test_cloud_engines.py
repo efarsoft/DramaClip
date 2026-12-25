@@ -1,8 +1,10 @@
-"""云端引擎（P1）：Key 缺失的构造门 + 桩 SDK 的合成/解析链。"""
+"""云端引擎（P1）：Key 缺失的构造门 + 桩 HTTP 的合成/解析链。"""
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
 import wave
 from pathlib import Path
 from typing import Any
@@ -55,6 +57,7 @@ def _stub_tts_http(
     def _fake_urlopen(request: Any, timeout: float) -> _BytesResp:
         url = str(getattr(request, "full_url", request))
         if "SpeechSynthesizer" in url:
+            captured["url"] = url
             captured["payload"] = json.loads(request.data.decode("utf-8"))
             captured["auth"] = request.headers.get("Authorization")
             body = {"output": {"audio": {"url": "http://audio-result/x.wav"}}}
@@ -75,6 +78,9 @@ def test_dashscope_tts_synthesizes_wav_via_http_stub(
     out = engine.synthesize("第一句台词", "longwan_v2", tmp_path / "seg-1.mp3")
     assert out == tmp_path / "seg-1.wav" and out.read_bytes() == b"RIFF fake audio"
     assert captured["auth"] == "Bearer sk-test"
+    assert captured["url"] == (
+        "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer"
+    )
     assert captured["payload"] == {
         "model": "cosyvoice-v2",
         "input": {
@@ -84,6 +90,19 @@ def test_dashscope_tts_synthesizes_wav_via_http_stub(
             "sample_rate": 22050,
         },
     }
+
+
+def test_dashscope_tts_uses_workspace_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """业务空间地址原样进原生 TTS 端点，而不是被当成 OpenAI 兼容地址。"""
+    captured: dict[str, Any] = {}
+    _stub_tts_http(monkeypatch, captured, b"RIFF")
+    base = "https://ws-123.cn-beijing.maas.aliyuncs.com/api/v1"
+    DashscopeCosyVoiceEngine(api_key="sk-test", base_url=base).synthesize(
+        "台词", "longwan_v2", tmp_path / "t.wav"
+    )
+    assert captured["url"] == f"{base}/services/audio/tts/SpeechSynthesizer"
 
 
 def test_dashscope_tts_default_voice_follows_model_gen(
@@ -108,40 +127,49 @@ def _stub_sync_asr(
     monkeypatch: pytest.MonkeyPatch,
     captured: dict[str, Any],
     per_clip: list[list[dict[str, Any]]],
+    *,
+    diarized: bool = True,
 ) -> None:
-    """桩切片同步链：固定两片、逐片返回句表；每次调用的参数收进 captured。"""
+    """桩切片同步链：固定两片、逐片返回句表；每次 HTTP 请求的参数收进 captured。
+
+    按官方响应形态拼包：开启分离回 ``output.sentences``，关闭回单个
+    ``output.sentence``。
+    """
     from dramaclip.engines.analysis import pause_split
     from dramaclip.engines.analysis import transcriber as mod
 
     clips = [pause_split.Clip(0.0, 2.0), pause_split.Clip(2.0, 4.0)]
     monkeypatch.setattr(mod.pause_split, "speech_clips", lambda _p, **_k: clips)
-    monkeypatch.setattr(
-        mod.pause_split,
-        "split_wav",
-        lambda _wav, clip_list, out_dir: [
-            (clip, out_dir / f"clip-{index}.wav")
-            for index, clip in enumerate(clip_list)
-        ],
-    )
+    def _split(_wav: Any, clip_list: list[Any], out_dir: Path) -> list[Any]:
+        pairs = []
+        for index, clip in enumerate(clip_list):
+            path = out_dir / f"clip-{index}.wav"
+            path.write_bytes(b"RIFF")
+            pairs.append((clip, path))
+        return pairs
 
-    class _Resp:
-        status_code = 200
-        code = ""
-        message = ""
+    monkeypatch.setattr(mod.pause_split, "split_wav", _split)
 
-        def __init__(self, sentences: list[dict[str, Any]]) -> None:
-            self.output: dict[str, Any] = {"sentences": sentences}
-
-    def _call(**kwargs: Any) -> _Resp:
+    def _fake_urlopen(request: Any, timeout: float) -> _BytesResp:
         calls = captured.setdefault("calls", [])
-        calls.append(kwargs)
+        payload = json.loads(request.data.decode("utf-8"))
+        calls.append(
+            {
+                "url": str(request.full_url),
+                "payload": payload,
+                "headers": {k.lower(): v for k, v in request.headers.items()},
+            }
+        )
         index = min(len(calls) - 1, len(per_clip) - 1)
-        return _Resp(per_clip[index])
+        sentences = per_clip[index]
+        output: dict[str, Any] = (
+            {"sentences": sentences}
+            if diarized
+            else {"sentence": sentences[0] if sentences else None}
+        )
+        return _BytesResp(json.dumps({"output": output}).encode("utf-8"))
 
-    monkeypatch.setattr(
-        "dashscope.MultiModalConversation",
-        type("MultiModalConversation", (), {"call": staticmethod(_call)}),
-    )
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
 
 
 def test_dashscope_asr_chunks_offsets_and_call_shape(
@@ -187,13 +215,23 @@ def test_dashscope_asr_chunks_offsets_and_call_shape(
     # 空白占位词过滤；字级时间戳同样偏移
     assert [w.word for w in segments[0].words] == ["陛", "下"]
     assert segments[0].words[1].start == 0.5 and segments[0].words[1].end == 1.5
-    # 调用形状：本地路径 file:// 交 SDK 自动上传；格式/采样率/分离开关如实传
+    # 调用形状：Base64 Data URI（不走 OSS 上传凭证）；参数在 parameters 下
     assert len(captured["calls"]) == 2
     first = captured["calls"][0]
-    assert first["model"] == "qwen-audio-3.1-asr-flash"
-    assert first["format"] == "wav" and first["sample_rate"] == "16000"
-    assert first["speaker_diarization_enabled"] is True
-    assert first["messages"][0]["content"][0]["audio"].startswith("file://")
+    assert first["url"] == (
+        "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation"
+    )
+    assert first["headers"]["authorization"] == "Bearer sk-test"
+    assert first["headers"]["x-dashscope-sse"] == "disable"
+    payload = first["payload"]
+    assert payload["model"] == "qwen-audio-3.1-asr-flash"
+    assert payload["parameters"] == {
+        "format": "wav",
+        "sample_rate": "16000",
+        "speaker_diarization_enabled": True,
+    }
+    data = payload["input"]["messages"][0]["content"][0]["input_audio"]["data"]
+    assert data.startswith("data:audio/wav;base64,")
 
 
 def test_dashscope_asr_chunk_fallback_is_traced(
@@ -270,12 +308,13 @@ def test_dashscope_asr_diarization_off_and_wordless_model(
         monkeypatch,
         captured,
         [[{"begin_time": 0, "end_time": 1000, "text": "整句无字级"}]],
+        diarized=False,
     )
     wav = tmp_path / "ep.wav"
     _write_wav(wav)
     engine = DashscopeCloudAsrEngine(api_key="sk-test", diarization=False)
     segments = engine.transcribe(wav)
-    assert "speaker_diarization_enabled" not in captured["calls"][0]
+    assert "speaker_diarization_enabled" not in captured["calls"][0]["payload"]["parameters"]
     assert segments[0].speaker is None
     assert segments[0].words[0].word == "整句无字级"
     assert segments[0].words[0].start == 0.0 and segments[0].words[0].end == 1.0
@@ -290,46 +329,86 @@ def test_dashscope_asr_no_words_response_is_empty_chunk(
 
     clip = pause_split.Clip(0.0, 2.0)
     monkeypatch.setattr(mod.pause_split, "speech_clips", lambda _p, **_k: [clip])
-    monkeypatch.setattr(
-        mod.pause_split,
-        "split_wav",
-        lambda _wav, _clips, out_dir: [(clip, out_dir / "clip-0.wav")],
-    )
 
-    class _Resp:
-        status_code = 400
-        code = "CLIENT_ERRORASR_RESPONSE_HAVE_NO_WORDS"
-        message = "ASR_RESPONSE_HAVE_NO_WORDS"
+    def _split_one(_wav: Any, _clips: Any, out_dir: Path) -> list[Any]:
+        path = out_dir / "clip-0.wav"
+        path.write_bytes(b"RIFF")
+        return [(clip, path)]
 
-    monkeypatch.setattr(
-        "dashscope.MultiModalConversation",
-        type("MultiModalConversation", (), {"call": staticmethod(lambda **_kw: _Resp())}),
-    )
+    monkeypatch.setattr(mod.pause_split, "split_wav", _split_one)
+
+    def _fake_urlopen(_request: Any, timeout: float) -> Any:
+        raise urllib.error.HTTPError(
+            "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+            400,
+            "Bad Request",
+            {},
+            io.BytesIO(
+                b'{"code":"CLIENT_ERRORASR_RESPONSE_HAVE_NO_WORDS",'
+                b'"message":"ASR_RESPONSE_HAVE_NO_WORDS"}'
+            ),
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
     wav = tmp_path / "ep.wav"
     _write_wav(wav)
 
     assert DashscopeCloudAsrEngine(api_key="sk-test").transcribe(wav) == []
 
 
-def test_dashscope_asr_carries_the_key_per_call(
+def test_dashscope_asr_uses_workspace_endpoint_and_key_header(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Key 跟着请求走：`dashscope.api_key` 是进程全局，并发批任务各写一次会互相顶着用。"""
-    import dashscope
-
+    """业务空间专属地址直连原生 ASR；Key 逐请求放 Bearer 头，不碰进程全局。"""
     captured: dict[str, Any] = {}
     _stub_sync_asr(
         monkeypatch, captured, [[{"begin_time": 0, "end_time": 1000, "text": "一句"}]]
     )
-    other_job_key = "sk-别的任务"
-    monkeypatch.setattr(dashscope, "api_key", other_job_key)
     wav = tmp_path / "ep.wav"
     _write_wav(wav)
+    base = "https://ws-123.cn-beijing.maas.aliyuncs.com/api/v1"
 
-    DashscopeCloudAsrEngine(api_key="sk-mine").transcribe(wav)
+    DashscopeCloudAsrEngine(api_key="sk-mine", base_url=base).transcribe(wav)
 
-    assert [call.get("api_key") for call in captured["calls"]] == ["sk-mine", "sk-mine"]
-    assert dashscope.api_key == other_job_key, "全局 Key 被覆写：另一条任务的转写会用错凭据"
+    call = captured["calls"][0]
+    assert call["url"] == f"{base}/services/aigc/multimodal-generation/generation"
+    assert call["headers"]["authorization"] == "Bearer sk-mine"
+
+
+def test_dashscope_asr_http_error_keeps_service_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """鉴权/额度等业务错误原文进异常，且不把本密钥回显出去。"""
+    from dramaclip.engines.analysis import pause_split
+    from dramaclip.engines.analysis import transcriber as mod
+
+    clip = pause_split.Clip(0.0, 2.0)
+    monkeypatch.setattr(mod.pause_split, "speech_clips", lambda _p, **_k: [clip])
+
+    def _split_one(_wav: Any, _clips: Any, out_dir: Path) -> list[Any]:
+        path = out_dir / "clip-0.wav"
+        path.write_bytes(b"RIFF")
+        return [(clip, path)]
+
+    monkeypatch.setattr(mod.pause_split, "split_wav", _split_one)
+
+    def _fake_urlopen(_request: Any, timeout: float) -> Any:
+        raise urllib.error.HTTPError(
+            "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+            401,
+            "Unauthorized",
+            {},
+            io.BytesIO(
+                b'{"code":"InvalidApiKey","message":"key sk-secret rejected"}'
+            ),
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    wav = tmp_path / "ep.wav"
+    _write_wav(wav)
+    with pytest.raises(RuntimeError, match="InvalidApiKey") as info:
+        DashscopeCloudAsrEngine(api_key="sk-secret").transcribe(wav)
+    assert "sk-secret" not in str(info.value)
 
 
 # ------------------------------------------------------------------ openai_compat
@@ -443,6 +522,9 @@ def test_openai_compat_rides_cloud_engine_dispatch(monkeypatch: pytest.MonkeyPat
     from dramaclip.engines.tts import factory
 
     assert factory.cloud_engine_for_endpoint("") == "cosyvoice_cloud"
+    assert factory.cloud_engine_for_endpoint(
+        "https://ws.cn-beijing.maas.aliyuncs.com/api/v1"
+    ) == "cosyvoice_cloud"
     assert factory.cloud_engine_for_endpoint("https://sf/v1") == "openai_compat"
     assert "openai_compat" in factory.supported()
 

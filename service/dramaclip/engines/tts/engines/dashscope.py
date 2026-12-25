@@ -2,9 +2,11 @@
 
 P1 云端化的 TTS 跃升路径：弱机不装 IndexTTS2 运行环境，一个 API Key 直出。
 CosyVoice v2/v3 系与 Qwen-Audio-TTS 三族同走 audio/tts/SpeechSynthesizer HTTP
-端点（请求形状一致，均实测 22050Hz），非流式返回音频文件 URL（24 小时有效）
-再下载落盘——不依赖 SDK 的代际适配进度。三族音色体系互不相通（v2 音色 v3
-不收），默认音色按模型代际回落。`voice` 传云端音色 id 或已克隆的 voice id。
+端点（请求形状一致，默认 22050Hz），非流式返回音频文件 URL（24 小时有效）
+再下载落盘——不依赖 SDK 的代际适配进度。端点支持百炼业务空间专属域名
+（``https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api/v1``），留空回落
+旧默认域名。三族音色体系互不相通（v2 音色 v3 不收），默认音色按模型代际
+回落。`voice` 传云端音色 id 或已克隆的 voice id。
 """
 
 from __future__ import annotations
@@ -14,9 +16,10 @@ from typing import Any
 
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.infra import compute
+from dramaclip.infra.dashscope_endpoint import resolve_dashscope_endpoint
 from dramaclip.infra.openai_http import auth_headers, json_body, mask_key, read_error_body
 
-_TTS_URL = "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer"
+_TTS_PATH = "/services/audio/tts/SpeechSynthesizer"
 
 
 #: 内容审核降级词表（确定性兜底，零 LLM 成本）：短剧台词的打斗/血腥/亲密
@@ -54,7 +57,9 @@ def _default_voice(model: str) -> str:
 class DashscopeCosyVoiceEngine:
     """百炼云端合成（CosyVoice v2/v3 系与 Qwen-Audio-TTS 同引擎）：HTTP 直连。"""
 
-    def __init__(self, api_key: str, model: str = "cosyvoice-v2") -> None:
+    def __init__(
+        self, api_key: str, model: str = "cosyvoice-v2", base_url: str = ""
+    ) -> None:
         key = api_key.strip()
         if key == "":
             raise ValueError(
@@ -63,7 +68,9 @@ class DashscopeCosyVoiceEngine:
                 "已配置过仍报错时，重启服务即可自动同步"
             )
         self._api_key = key
-        self._model = model
+        self._model = model.strip() or "cosyvoice-v2"
+        self._base_url = base_url.strip()
+        self._endpoint = resolve_dashscope_endpoint(self._base_url, _TTS_PATH)
 
     @property
     def name(self) -> str:
@@ -104,7 +111,7 @@ class DashscopeCosyVoiceEngine:
             },
         }
         req = urllib.request.Request(
-            _TTS_URL,
+            self._endpoint,
             data=json_body(payload),
             headers=auth_headers(self._api_key),
         )
@@ -161,7 +168,7 @@ class DashscopeCosyVoiceEngine:
             if isinstance(payload.get("input"), dict):
                 payload["input"]["text"] = safe_text
             retry_req = urllib.request.Request(
-                _TTS_URL,
+                self._endpoint,
                 data=json_body(payload),
                 headers=auth_headers(self._api_key),
             )

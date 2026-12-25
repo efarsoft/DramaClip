@@ -24,6 +24,7 @@ CLONE_FAMILIES: tuple[str, ...] = (
     "voxcpm2",
     "moss_tts_local",
     "fireredtts3",
+    "dots_tts",
 )
 CLONE_ENGINES = frozenset({"audiocpp"})
 

@@ -33,6 +33,12 @@ def test_chat_endpoint_keeps_versioned_base() -> None:
     assert chat_endpoint("https://dashscope.aliyuncs.com/compatible-mode/v1") == (
         "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
     )
+    # 百炼业务空间专属域名（推荐入口）与旧域名同构，直接按 /compatible-mode/v1 拼
+    assert chat_endpoint(
+        "https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    ) == (
+        "https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
+    )
 
 
 def test_chat_endpoint_passthrough_full_url() -> None:

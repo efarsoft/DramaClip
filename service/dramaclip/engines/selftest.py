@@ -162,7 +162,8 @@ def run_asr_cloud(api_key: str, model: str, base_url: str = "") -> dict[str, Any
     「文件校验通过」不等于「链路能跑」，能力自检就是一次真实往返（短样例
     够出字，比 14 秒自检样例省一半上传与识别时间）。
 
-    地址是形态开关：空=百炼 SDK 固定端点，非空=标准 OpenAI 音频转写。
+    地址是形态开关：百炼原生地址（含留空）=百炼 HTTP 端点，其余=标准 OpenAI
+    音频转写。
     """
     from dramaclip.engines.analysis.asr.cloud import DashscopeCloudAsrEngine
     from dramaclip.engines.analysis.asr.endpoint import cloud_engine_for_endpoint
@@ -181,7 +182,9 @@ def run_asr_cloud(api_key: str, model: str, base_url: str = "") -> dict[str, Any
                 api_key=api_key, model=model, base_url=base_url
             )
         else:
-            engine = DashscopeCloudAsrEngine(api_key=api_key, model=model)
+            engine = DashscopeCloudAsrEngine(
+                api_key=api_key, model=model, base_url=base_url
+            )
         segments = engine.transcribe(sample, "zh")
     except Exception as exc:  # noqa: BLE001 - 自检要的就是真异常原文，不包装不吞
         return _fail(f"调用/推理失败：{type(exc).__name__}: {exc}")
