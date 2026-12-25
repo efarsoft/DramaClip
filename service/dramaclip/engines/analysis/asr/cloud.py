@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 import wave
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,10 @@ from dramaclip.infra.openai_http import (
 _NO_WORDS_CODE = "ASR_RESPONSE_HAVE_NO_WORDS"  # 静音片/纯 BGM 片：无词不是失败
 _ASR_PATH = "/services/aigc/multimodal-generation/generation"
 _HTTP_TIMEOUT_S = 180
+#: 多片并发识别上限：片内耗时主要是大块音频上传与远端转写等待，长集多片可重叠。
+#: 保守取 2——单片是数 MB~十余 MB Base64，弱网上行与云端 QPS 都不适合更高并发；
+#: 短剧单集通常只有一片，此时根本不开线程池。
+_CHUNK_WORKERS = 2
 
 
 def _error_fields(detail: str) -> tuple[str, str]:
@@ -113,18 +118,57 @@ class DashscopeCloudAsrEngine:
         with wave.open(str(wav_path), "rb") as wf:
             sample_rate = wf.getframerate()
         chunks = self._chunks(wav_path)
-        segments: list[AsrSegment] = []
-        labels: dict[int, str] = {}  # 云端 speaker_id → 角色X，出场顺序全局累计
         with tempfile.TemporaryDirectory(prefix="asr-cloud-") as tmp:
             work = Path(tmp)
-            for clip, clip_path in pause_split.split_wav(wav_path, chunks, work):
-                sentences = self._call(
-                    clip_path, sample_rate=sample_rate, clip_seconds=clip.end - clip.start
-                )
-                for sentence in sentences:
-                    segments.append(self._segment(clip.start, sentence, labels))
+            clips = pause_split.split_wav(wav_path, chunks, work)
+            recognized = self._recognize_clips(clips, sample_rate=sample_rate)
+        # 必须按片起点归并后再顺序分配时间戳与 speaker：并发请求的完成顺序不固定，
+        # 而 speaker 标签按出场顺序累计，乱序分配会让同一集的角色编号随调度抖动。
+        segments: list[AsrSegment] = []
+        labels: dict[int, str] = {}  # 云端 speaker_id → 角色X，按片时间序累计
+        for clip, sentences in recognized:
+            for sentence in sentences:
+                segments.append(self._segment(clip.start, sentence, labels))
         segments.sort(key=lambda s: s.start)
         return segments
+
+    def _recognize_clips(
+        self,
+        clips: list[tuple[pause_split.Clip, Path]],
+        *,
+        sample_rate: int,
+    ) -> list[tuple[pause_split.Clip, list[dict[str, Any]]]]:
+        """识别各切片，返回按片起点升序的 ``(clip, sentences)``。
+
+        并发只覆盖无共享状态的 HTTP 调用（endpoint/key/模型只读，``_call`` 不写
+        实例状态）；speaker 分配留在调用方归并后的主线程。单片直接顺序调用，
+        省掉线程池；任一片失败按 future 原样上抛，与串行首错语义一致。
+        """
+
+        def _one(
+            item: tuple[pause_split.Clip, Path],
+        ) -> tuple[pause_split.Clip, list[dict[str, Any]]]:
+            clip, clip_path = item
+            sentences = self._call(
+                clip_path,
+                sample_rate=sample_rate,
+                clip_seconds=clip.end - clip.start,
+            )
+            return clip, sentences
+
+        if len(clips) <= 1 or _CHUNK_WORKERS <= 1:
+            return [_one(item) for item in clips]
+
+        results: list[tuple[pause_split.Clip, list[dict[str, Any]]]] = []
+        with ThreadPoolExecutor(
+            max_workers=min(_CHUNK_WORKERS, len(clips)),
+            thread_name_prefix="asr-cloud-chunk",
+        ) as pool:
+            futures = [pool.submit(_one, item) for item in clips]
+            for future in as_completed(futures):
+                results.append(future.result())
+        results.sort(key=lambda item: item[0].start)
+        return results
 
     def _chunks(self, wav_path: Path) -> list[pause_split.Clip]:
         """能量停顿切 ≤_CHUNK_S 片；分析失败退整条，超限片硬等分兜底。"""
