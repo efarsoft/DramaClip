@@ -68,6 +68,13 @@ desktop/build/*
 scratch/
 /*ANALYSIS.md
 
+# UI 设计跑批与本机截图产物（不入库：style.json 是设计签名、
+# ui-design-runs/ 是设计跑批记录、thumb/ 是调试截图，见
+# docs/superpowers/analysis/2026-12-19-代码清理候选清单.md）
+/style.json
+/ui-design-runs/
+/thumb/
+
 # 会话/代理工具的工作区与状态（不入库：会话转录、调研产物、计划文件）
 .agnes/
 .adnify/
