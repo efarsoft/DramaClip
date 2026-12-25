@@ -24,6 +24,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,10 @@ _COMPONENT = "vision.llama"
 _SERVER_REL = llama_device.SERVER_REL
 _FRAMES_PER_REQUEST = 4
 _FRAME_WIDTH = 640
+# 云端 VL 多图组的并发请求上限：组间无共享状态、耗时主要是远端推理往返，适度并发
+# 把一整集 2~4 组的等待叠起来。本地 llama-server 单进程自身排队且算力已饱和，不走
+# 这条（group_workers=1）。没有真机 QPS 数据前保守取 3，避免瞬时并发触发云端限流。
+_CLOUD_GROUP_WORKERS = 3
 # 画面理解采样档位（vision.quality）：帧数 × 帧宽。fast 是速度换精度的档——分析
 # 明显提速、封面/开场选帧精度略降；档位值参与源签名的画面 stamp（转写不陪跑）。
 _QUALITY_SPECS: dict[str, tuple[int, int]] = {
@@ -319,8 +324,14 @@ def _describe_with(
     on_progress: Callable[[float, str], None] | None,
     ask_group: Callable[[list[Path], int], str],
     cancel: threading.Event | None = None,
+    group_workers: int = 1,
 ) -> list[dict[str, Any]]:
-    """采样 → 分组多图请求 → 解析的公共流程；ask_group 由本地/云端会话各自提供。"""
+    """采样 → 分组多图请求 → 解析的公共流程；ask_group 由本地/云端会话各自提供。
+
+    ``group_workers>1`` 时仅并发**请求**（云端远端往返），结果一律按组序归并后再
+    解析：并发完成顺序不固定，而帧时间戳依赖全局组偏移，乱序 extend 会让画面描述
+    与时间轴错位。默认 1 = 逐组串行（本地单推理进程的形态）。
+    """
     if episode_s <= 0:
         raise ValueError(f"集时长非法: {episode_s}")
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -335,20 +346,51 @@ def _describe_with(
     frames = sorted(work_dir.glob("frame-*.png"))
     if not frames:
         raise RuntimeError("帧采样未产出")
-    frames_out: list[dict[str, Any]] = []
     groups = [
         frames[i:i + _FRAMES_PER_REQUEST] for i in range(0, len(frames), _FRAMES_PER_REQUEST)
     ]
-    for index, group in enumerate(groups, start=1):
+    total_groups = len(groups)
+
+    def _request(group_index: int, group: list[Path]) -> tuple[int, str]:
+        # 取消检查放在真正发请求前：并发池里已排队但未开始的组，在取消后不再产生
+        # 云端调用（已在飞的 HTTP 无法强撤，与串行路径需等当前请求返回一致）。
         if cancel is not None and cancel.is_set():
             raise runner.FfmpegError("已取消", cancelled=True)
-        if on_progress is not None:
-            on_progress(index / len(groups), f"画面理解 {index}/{len(groups)} 组")
-        text = ask_group(group, len(group))
-        # 模型每组各自从 1 计数——解析按组序补全局偏移，时间戳才落在真实采样窗
+        return group_index, ask_group(group, len(group))
+
+    answered: list[tuple[int, str]] = []
+    if group_workers > 1 and total_groups > 1:
+        workers = min(group_workers, total_groups)
+        with ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="vision-group"
+        ) as pool:
+            futures = [
+                pool.submit(_request, group_index, group)
+                for group_index, group in enumerate(groups)
+            ]
+            for done, future in enumerate(as_completed(futures), start=1):
+                # 首错原样上抛，由上层按「视觉不可用只落空 frames」分档处理。
+                answered.append(future.result())
+                if on_progress is not None:
+                    on_progress(done / total_groups, f"画面理解 {done}/{total_groups} 组")
+        answered.sort(key=lambda item: item[0])
+    else:
+        for group_index, group in enumerate(groups):
+            if cancel is not None and cancel.is_set():
+                raise runner.FfmpegError("已取消", cancelled=True)
+            if on_progress is not None:
+                on_progress(
+                    (group_index + 1) / total_groups,
+                    f"画面理解 {group_index + 1}/{total_groups} 组",
+                )
+            answered.append(_request(group_index, group))
+
+    frames_out: list[dict[str, Any]] = []
+    for group_index, text in answered:
+        # 模型每组各自从 1 计数——解析按组序补全局偏移，时间戳才落在真实采样窗。
         frames_out.extend(
             parse_descriptions(
-                text, len(frames), episode_s, offset=(index - 1) * _FRAMES_PER_REQUEST
+                text, len(frames), episode_s, offset=group_index * _FRAMES_PER_REQUEST
             )
         )
     return frames_out
@@ -370,7 +412,7 @@ class CloudVisionSession:
 
     与本地 VisionSession 同接口（describe_episode/close）——帧采样、提示词、
     逐图 JSON 解析全量复用，只把传输从 llama-server 换成远端 chat/completions。
-    逐组同步调用（云端无会话生命周期），close 是空操作（接口对齐用）。
+    多图组有限并发请求、按组序归并解析（云端无会话生命周期），close 是空操作。
     """
 
     _REQUEST_TIMEOUT_S = 300.0
@@ -400,6 +442,7 @@ class CloudVisionSession:
         return _describe_with(
             video, episode_s, work_dir, count=count, width=frame_width,
             on_progress=on_progress, ask_group=self._ask_group, cancel=cancel,
+            group_workers=_CLOUD_GROUP_WORKERS,
         )
 
     def _ask_group(self, frames: list[Path], total: int) -> str:
