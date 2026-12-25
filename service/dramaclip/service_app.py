@@ -203,6 +203,13 @@ def _start_thread_watchdog(data_dir: Path) -> None:
     threading.Thread(target=_dump, name="thread-watchdog", daemon=True).start()
 
 
+def _configure_analysis_gate(settings: dict[str, str]) -> None:
+    """启动期按设置配置重分析并发闸；改动设置后重启服务生效。"""
+    from dramaclip.flows.analysis import configure_analysis_gate
+
+    configure_analysis_gate(settings.get("hardware.analysis_parallel"))
+
+
 def _auto_resume_exports(context: AppContext, settings: dict[str, str]) -> None:
     """断点续跑（job 级 checkpoint）：被中断的导出自动回队。
 
@@ -447,6 +454,7 @@ class ServiceApp:
             max_workers=QUERY_WORKERS, thread_name_prefix="rpc-query"
         )
 
+        _configure_analysis_gate(settings)
         _start_thread_watchdog(data_dir)
         context = AppContext(
             conn=conn,

@@ -33,9 +33,51 @@ from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import prescreen as prescreen_repo
 
-# 全局分析并发闸：按核数定槽数（8 核起 2 槽；每个作业内含转写/OCR/视觉多个线程组）
+# 全局分析并发闸：自动按核数定槽（8 核起 2 槽；每个作业内含转写/OCR/视觉多个线程组），
+# 可由 hardware.analysis_parallel 在服务启动时覆盖。容量不在请求期热伸缩——换信号量会
+# 与在途 release 错配；改设置后重启服务生效（与 hardware.max_parallel_jobs 同生命周期）。
 ANALYSIS_CAPACITY = compute_budget.analysis_slots()
-_analysis_semaphore = threading.Semaphore(ANALYSIS_CAPACITY)
+
+
+class _AnalysisGate:
+    """acquire/release 稳定代理：api 与测试长期持有同一对象，启动配置只换内部信号量。"""
+
+    def __init__(self, capacity: int) -> None:
+        self._lock = threading.Lock()
+        self._sem = threading.Semaphore(capacity)
+        self._capacity = capacity
+
+    @property
+    def capacity(self) -> int:
+        return self._capacity
+
+    def configure(self, capacity: int) -> None:
+        # 仅在启动阶段（无在途作业）调用；直接换新闸，旧闸此后不应再有 release。
+        with self._lock:
+            if capacity == self._capacity:
+                return
+            self._sem = threading.Semaphore(capacity)
+            self._capacity = capacity
+
+    def acquire(self, *args: Any, **kwargs: Any) -> bool:
+        return self._sem.acquire(*args, **kwargs)
+
+    def release(self) -> None:
+        self._sem.release()
+
+
+_analysis_gate = _AnalysisGate(ANALYSIS_CAPACITY)
+# 兼容旧引用名（api start 与既有测试直接 acquire/release 这个对象）。
+_analysis_semaphore = _analysis_gate
+
+
+def configure_analysis_gate(setting: str | int | None) -> int:
+    """按 hardware.analysis_parallel 解析并配置闸容量，返回生效容量（仅启动期调用）。"""
+    global ANALYSIS_CAPACITY
+    capacity = compute_budget.analysis_slots(setting)
+    ANALYSIS_CAPACITY = capacity
+    _analysis_gate.configure(capacity)
+    return capacity
 
 
 def _run_prescreen(

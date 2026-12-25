@@ -27,12 +27,16 @@ DEFAULTS: dict[str, str] = {
     "analysis.full_threshold": "15",
     "analysis.prescreen_threshold": str(PRESCREEN_THRESHOLD),
     "analysis.ocr_enabled": "1",
-    # OCR 算力档（2026-12-25 裁决）：auto=优先 DirectML 通用 GPU 后端，初始化/推理
+    # OCR 算力档：auto=优先 DirectML 通用 GPU 后端，初始化/推理
     # 失败自动回 CPU（OCR 是可降级增强通道，不做显式 gpu 硬承诺）；cpu=强制 CPU。
     "analysis.ocr_device": "auto",
     # OCR 长集资源预算：1fps 抽帧到 2h 帽即停；字符到帽停止后续帧，ASR 仍全量覆盖。
     "analysis.ocr_max_frames": "7200",
     "analysis.ocr_max_chars": "200000",
+    # OCR 单集内帧识别并发：0=自动（每 4 核 1 个、1~4，决策在
+    # compute_budget.ocr_workers）；显式 1~4。DML 下多个 Run 多在同一命令队列竞争，
+    # 显卡档建议 1~2；与 ORT 会话内部线程叠加，过高可能不升反降。
+    "analysis.ocr_workers": "0",
     "asr.engine": "audiocpp",
     # 本地识别候选（一个组合 = 转写模型 + 伴随模型）：kind=asr、engine=audiocpp 的 model_id。
     # 引擎由候选决定（当前候选都走 audio.cpp），所以「选为生效」必须写具体候选而不是引擎名。
@@ -162,6 +166,9 @@ DEFAULTS: dict[str, str] = {
     "export.loudness_target_lufs": "-14",
     "export.loudness_true_peak_dbtp": "-1.5",
     "export.encoder": "auto",
+    # 单条导出内部并行编码的片段数：0=自动（当前保守取 2）；1~4 显式。
+    # 软编按并发数均分每段 ffmpeg 线程；parallel 不进段缓存签名，调它不使已渲段失效。
+    "export.segment_parallel": "0",
     # libx264 编码档（仅软编路径；NVENC/AMF/QSV 硬编不吃此键）：medium=画质优先
     # （默认，同 CRF 观感优于 veryfast，编码时间约两倍）；fast/veryfast 换渲染速度，
     # CRF 随档 20/19/18 补偿。fast 渲染约快四成，交付观感以对比样片为准。
@@ -219,6 +226,11 @@ DEFAULTS: dict[str, str] = {
     # 发系统通知。与逐条导出通知分开：用户可能嫌成片提示频繁，却仍要被硬阻断叫回。
     "desktop.notify_autopilot": "1",
     "hardware.max_parallel_jobs": "2",
+    # 重分析作业并发闸（flows/analysis.py 信号量）：0=自动（8 核起
+    # 2 槽，compute_budget.analysis_slots）；1~4 显式。与 max_parallel_jobs 是两层：
+    # 后者是全部作业（分析/导出/配音）的线程池，本键只闸 ASR/OCR 精转作业。进程启动
+    # 时读取，改后重启服务生效；单剧内多集仍串行（全剧热词需先汇总），不是集间并行。
+    "hardware.analysis_parallel": "0",
     # 配音并行槽位（2026-12-05 效率专项，真机实测后默认 1=串行）：本地克隆引擎一个
     # 槽位一个常驻 worker 进程。8C/16T 实测——1 槽位 RTF 15.8、2 槽位（每槽 8 线程）
     # 只快 7%（4 段）/ 稳态吞吐约 1.2×，代价是双份模型内存；indexTTS 在 CPU 上

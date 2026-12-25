@@ -27,7 +27,7 @@ from dramaclip.engines.narration import scriptwriter
 from dramaclip.engines.subtitle.srt import SrtCue, format_srt
 from dramaclip.engines.tts import factory
 from dramaclip.engines.tts.cache_identity import tools_key
-from dramaclip.infra import config
+from dramaclip.infra import compute_budget, config
 from dramaclip.infra.atomic_file import atomic_write_json, atomic_write_text
 from dramaclip.infra.ffmpeg import runner
 from dramaclip.transport.rpc import Router, RpcDomainError
@@ -206,6 +206,9 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
                     max_frames=config.get_int(context.settings, "analysis.ocr_max_frames"),
                     max_chars=config.get_int(context.settings, "analysis.ocr_max_chars"),
                     device=str(context.settings.get("analysis.ocr_device", "auto")),
+                    workers=compute_budget.ocr_workers(
+                        context.settings.get("analysis.ocr_workers")
+                    ),
                     compute_sink=lambda report: ocr_report.__setitem__("compute", report),
                 )
             except Exception as exc:  # noqa: BLE001 - OCR 失败不阻塞文案主链路

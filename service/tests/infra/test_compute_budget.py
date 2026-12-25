@@ -127,3 +127,37 @@ def test_thread_budgets_scale_with_core_count(monkeypatch) -> None:
     assert compute_budget.analysis_slots() == 2
     assert compute_budget.encode_threads(2) == 32
     assert compute_budget.encode_threads(1) == 64
+
+
+def test_ocr_workers_setting_overrides_clamps_and_falls_back(monkeypatch) -> None:
+    _patch_cpus(monkeypatch, count=64)  # 自动档为上限 4
+    assert compute_budget.ocr_workers() == 4
+    assert compute_budget.ocr_workers(None) == 4
+    assert compute_budget.ocr_workers("0") == 4
+    assert compute_budget.ocr_workers("2") == 2
+    assert compute_budget.ocr_workers("99") == compute_budget._MAX_OCR_WORKERS
+    # 脏值/负数回自动，不抛
+    assert compute_budget.ocr_workers("abc") == 4
+    assert compute_budget.ocr_workers("-3") == 4
+
+
+def test_analysis_slots_manual_allows_four_but_auto_stays_conservative(monkeypatch) -> None:
+    _patch_cpus(monkeypatch, count=4)  # 自动档为 1
+    assert compute_budget.analysis_slots("0") == 1
+    assert compute_budget.analysis_slots("2") == 2
+    # 手动上限 4（多核 + 云端 ASR），但自动档不超过 2
+    assert compute_budget.analysis_slots("9") == compute_budget._MAX_ANALYSIS_SLOTS
+    assert compute_budget.analysis_slots("bad") == 1
+    _patch_cpus(monkeypatch, count=64)
+    assert compute_budget.analysis_slots("0") == 2
+
+
+def test_export_parallel_keeps_historical_two_as_auto() -> None:
+    # 自动档必须等于 export_plan 旧的硬编码默认 2，避免升级即改变导出调度。
+    assert compute_budget.export_parallel() == 2
+    assert compute_budget.export_parallel("0") == 2
+    assert compute_budget.export_parallel("1") == 1
+    assert compute_budget.export_parallel("4") == 4
+    assert compute_budget.export_parallel("8") == compute_budget._MAX_EXPORT_PARALLEL
+    assert compute_budget.export_parallel("") == 2
+    assert compute_budget.export_parallel("n/a") == 2

@@ -41,12 +41,14 @@ const KNOWN_KEYS = new Set([
   'export.bgm',
   'export.auto_resume',
   'export.tts_verify',
+  'export.segment_parallel',
   'export.x264_preset',
   'vision.quality',
   'analysis.ocr_enabled',
   'analysis.ocr_device',
   'analysis.ocr_max_frames',
   'analysis.ocr_max_chars',
+  'analysis.ocr_workers',
   'narration.retell_check',
   'narration.rewrite_loop',
   'narration.script_audit',
@@ -63,6 +65,7 @@ const KNOWN_KEYS = new Set([
   'download.hf_mirror',
   'download.ms_base',
   'hardware.max_parallel_jobs',
+  'hardware.analysis_parallel',
   'hardware.tts_parallel',
 ]);
 
@@ -260,6 +263,46 @@ describe('配音并行数（2026-12-09 内存超卖事故后补的入口）', ()
     const field = section('hardware').fields.find((f) => f.key === 'hardware.tts_parallel');
     expect(field?.help).toContain('预留');
     expect(field?.help).not.toContain('更快');
+  });
+});
+
+describe('分析/OCR/导出三个并发档位（2026-12-25 开放）', () => {
+  const parallelKeys = [
+    'hardware.analysis_parallel',
+    'analysis.ocr_workers',
+    'export.segment_parallel',
+  ];
+
+  it('都在「性能与硬件」分区，是选择器且自动档值为 0、含 1~4', () => {
+    for (const key of parallelKeys) {
+      const field = section('hardware').fields.find((candidate) => candidate.key === key);
+      expect(field?.type, key).toBe('select');
+      const values = (field?.options?.({}) ?? []).map((option) => option.value);
+      expect(values[0], key).toBe('0');
+      expect(values.slice(1), key).toEqual(['1', '2', '3', '4']);
+    }
+  });
+
+  it('分析并发文案澄清单剧内仍串行且重启生效，不暗示集间并行', () => {
+    const help =
+      section('hardware').fields.find((f) => f.key === 'hardware.analysis_parallel')?.help ?? '';
+    expect(help).toContain('重启');
+    expect(help).toContain('仍按顺序');
+    expect(help).toContain('不是集间并行');
+  });
+
+  it('OCR 并发文案提示 DirectML 同队列与保守档位', () => {
+    const help =
+      section('hardware').fields.find((f) => f.key === 'analysis.ocr_workers')?.help ?? '';
+    expect(help).toContain('DirectML');
+    expect(help).toContain('1–2');
+  });
+
+  it('导出并发文案说明软编线程均分且不使段缓存失效', () => {
+    const help =
+      section('hardware').fields.find((f) => f.key === 'export.segment_parallel')?.help ?? '';
+    expect(help).toContain('均分');
+    expect(help).toContain('缓存');
   });
 });
 

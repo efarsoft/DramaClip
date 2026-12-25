@@ -579,6 +579,17 @@ const AGENT_GATEWAY_SECTION: SectionSpec = {
   ],
 };
 
+/** 并发档位下拉：0=自动（服务端按硬件解析），显式 1~4。 */
+function parallelOptions(autoLabel: string): readonly Option[] {
+  return [
+    { label: autoLabel, value: '0' },
+    { label: '1', value: '1' },
+    { label: '2', value: '2' },
+    { label: '3', value: '3' },
+    { label: '4', value: '4' },
+  ];
+}
+
 const HARDWARE_SECTION: SectionSpec = {
   id: 'hardware',
   title: '性能与硬件',
@@ -596,6 +607,29 @@ const HARDWARE_SECTION: SectionSpec = {
       min: 1,
       max: 8,
       help: '分析 / 渲染等作业的全局并发上限；重启服务后完全生效。',
+    },
+    // 分析重作业闸（flows/analysis 信号量）：只闸 ASR/OCR 精转作业，与上面的作业线程池
+    // 是两层；单剧内多集仍串行，文案必须说清不是集间并行、且重启生效。
+    {
+      key: 'hardware.analysis_parallel',
+      label: '分析作业并发',
+      type: 'select',
+      help: '同时进行的语音转写 / OCR 精转作业数（不同剧或批量分析）；自动按 CPU 核数取 1–2。同一部剧内的多集仍按顺序分析（全剧热词要先汇总），这不是集间并行。修改后重启服务生效。',
+      options: () => parallelOptions('自动（按 CPU，推荐）'),
+    },
+    {
+      key: 'analysis.ocr_workers',
+      label: 'OCR 帧识别并发',
+      type: 'select',
+      help: '单集字幕识别同时处理的帧数；自动按 CPU 核数取 1–4。用显卡（DirectML）时多个识别请求多在同一队列排队，建议 1–2；调高后若变慢或卡顿，降回自动或 1。',
+      options: () => parallelOptions('自动（按 CPU，推荐）'),
+    },
+    {
+      key: 'export.segment_parallel',
+      label: '导出片段并发',
+      type: 'select',
+      help: '单条成片内并行编码的片段数；自动为 2。软件编码会按并发数均分每段线程，硬件编码受编码器并发上限约束，开太高可能变慢；调整不会使已缓存片段失效。',
+      options: () => parallelOptions('自动（当前 2，推荐）'),
     },
     // 配音槽位（2026-12-09 事故后补的入口）：一个克隆引擎 worker 约占一整份模型内存。
     {

@@ -49,14 +49,49 @@ def llama_threads() -> int:
     return min(8, max(2, cpu_count() // 2))
 
 
-def ocr_workers() -> int:
-    """字幕 OCR 帧识别并发：每 4 核 1 个 worker，1~4（每个 ORT 会话自己还会开线程）。"""
-    return max(1, min(4, cpu_count() // 4))
+#: 三类可由设置覆盖的并发档上限。
+_MAX_OCR_WORKERS = 4
+_MAX_ANALYSIS_SLOTS = 4
+_MAX_EXPORT_PARALLEL = 4
+#: 导出段级并发的历史固定值（export_plan 的 parallel 默认 2）。自动档不随核数漂移：
+#: 软编每段线程由 encode_threads 按并发数均分，硬件编码还受 session/显存上限约束。
+_DEFAULT_EXPORT_PARALLEL = 2
 
 
-def analysis_slots() -> int:
-    """同时运行的分析作业数：8 核起 2 槽（每作业内含转写/OCR/视觉多个线程组）。"""
-    return max(1, min(2, cpu_count() // 8))
+def _slot_setting(setting: str | int | None, *, auto: int, maximum: int) -> int:
+    """解析并发档位：None 沿用调用方自动值；空/0/非法=自动；显式值夹在 [1, maximum]。"""
+    if setting is None:
+        return auto
+    try:
+        value = int(str(setting).strip() or "0")
+    except (ValueError, TypeError):
+        value = 0
+    if value <= 0:
+        return auto
+    return max(1, min(value, maximum))
+
+
+def ocr_workers(setting: str | int | None = None) -> int:
+    """字幕 OCR 帧识别并发：自动每 4 核 1 个 worker、1~4（每个 ORT 会话还会自开线程）。"""
+    auto = max(1, min(_MAX_OCR_WORKERS, cpu_count() // 4))
+    return _slot_setting(setting, auto=auto, maximum=_MAX_OCR_WORKERS)
+
+
+def analysis_slots(setting: str | int | None = None) -> int:
+    """同时运行的分析作业数：自动 8 核起 2 槽（每作业内含转写/OCR/视觉多个线程组）。
+
+    手动档放宽到 4（多核 + 云端 ASR 等本地资源不打满的形态）；该槽位只闸**作业之间**，
+    单部剧内多集仍按顺序跑（全剧热词必须先汇总），不由此值变成集间并行。
+    """
+    auto = max(1, min(2, cpu_count() // 8))
+    return _slot_setting(setting, auto=auto, maximum=_MAX_ANALYSIS_SLOTS)
+
+
+def export_parallel(setting: str | int | None = None) -> int:
+    """单条导出内部的段级并行：自动维持历史值 2，显式档夹在 1~4。"""
+    return _slot_setting(
+        setting, auto=_DEFAULT_EXPORT_PARALLEL, maximum=_MAX_EXPORT_PARALLEL
+    )
 
 
 def encode_threads(parallel: int) -> int:

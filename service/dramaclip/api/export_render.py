@@ -66,7 +66,7 @@ from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic import llm_budget
 from dramaclip.engines.sfx import assets as sfx_assets
 from dramaclip.engines.subtitle.srt import SrtCue, format_srt
-from dramaclip.infra import compute, config
+from dramaclip.infra import compute, compute_budget, config
 from dramaclip.infra.ffmpeg import probe
 from dramaclip.infra.paths import outputs_root
 from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -345,6 +345,9 @@ def render_export(
             out_path,
             context.work_dir / "export" / export_id,
             video_codec=video_codec,
+            parallel=compute_budget.export_parallel(
+                context.settings.get("export.segment_parallel")
+            ),
             x264_preset=(
                 context.settings.get("export.x264_preset", "").strip().lower() or "medium"
             ),
