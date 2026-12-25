@@ -107,6 +107,79 @@ def _subtitle_source(
     return "none"
 
 
+def _effective_erase_rects(
+    config: BuildSegmentsInput, segment: TimelineSegment, *, ass_expected: bool
+) -> list[tuple[float, float]] | None:
+    """本段实际会送进 ffmpeg 的擦除矩形：显式逐行框优先，形状闸剔空后回退整带。
+
+    必须与 `_fresh_job` 传给 `cut_segment_args` 的 ``erase_rects`` 同一口径，段签名
+    与真实滤镜才不会各算各的。``ass_expected`` 对应 `_fresh_job` 里
+    ``ass_path is not None`` 的历史门控：本段不烧录/提供字幕 ass 时不挂擦除矩形。
+    """
+    if not ass_expected:
+        return None
+    episode_id = segment.episode_id
+    explicit = _usable_erase_rects(
+        (config.subtitle_erase_rects or {}).get(episode_id)
+    )
+    if explicit is not None:
+        return explicit
+    band = (config.subtitle_bands or {}).get(episode_id)
+    return [band] if band else None
+
+
+def _erase_windows_fingerprint(
+    windows: list[tuple[float, float]] | None,
+) -> list[list[float]]:
+    """驻留窗规范化为可 JSON 往返的有序列表。
+
+    与 `_erase_enable_suffix` 同一有效性底线（非正时长窗被丢弃），并排序消除 OCR
+    条拼接顺序抖动。这里保留**整集**窗口而不按段裁剪：切点安全化（jitter/保护区
+    顺延）发生在签名计算之后，按声明区间裁剪会在段边缘窗口上漏失效；整集命名空间
+    宁可让同集带擦除矩形的段多失效，也不漏掉一次时间窗修改。
+    """
+    return [
+        [float(start), float(end)]
+        for start, end in sorted(
+            window
+            for window in (windows or [])
+            if float(window[1]) - float(window[0]) > 0.0
+        )
+    ]
+
+
+def _erase_signature(
+    config: BuildSegmentsInput,
+    segment: TimelineSegment,
+    subtitle_source: str,
+) -> dict[str, Any] | None:
+    """delogo 几何/时间窗的段签名；本段不挂擦除矩形时为 None。
+
+    这些参数原本只进 ffmpeg 命令、不进段签名，微调擦除框或驻留窗后旧段会被
+    `_reuse_job` 错误复用（改了不生效）。矩形与窗口都按集隔离；跨集尾接段还要把
+    尾集窗口纳入（尾画面从尾集取、用尾集驻留窗开合）。矩形为空时窗口不参与滤镜
+    （`_erase_enable_suffix` 的结果没有矩形可挂），故不制造窗口失效。
+    """
+    rects = _effective_erase_rects(
+        config, segment, ass_expected=subtitle_source != "none"
+    )
+    if not rects:
+        return None
+    signature: dict[str, Any] = {
+        # 必须落 list 而非 tuple：签名经 JSON 往返后是 list，tuple 会让新旧 inputs
+        # 永远不等、缓存全量失效。
+        "rects": [[float(top), float(bottom)] for top, bottom in rects],
+        "windows": _erase_windows_fingerprint(
+            (config.subtitle_erase_windows or {}).get(segment.episode_id)
+        ),
+    }
+    if segment.tail_episode_id and segment.tail_end is not None:
+        signature["tail_windows"] = _erase_windows_fingerprint(
+            (config.subtitle_erase_windows or {}).get(segment.tail_episode_id)
+        )
+    return signature
+
+
 def _declared_inputs(
     config: BuildSegmentsInput,
     segment: TimelineSegment,
@@ -138,6 +211,9 @@ def _declared_inputs(
             else {"path": str(tts_audio), "sha256": _sha256_file(tts_audio)}
         ),
         "zones_sha256": _zones_fingerprint(zones),
+        # delogo 行框/字幕带几何与驻留时间窗：改了必须重渲本段，否则会复用旧涂抹。
+        # 无擦除矩形的段为 None（窗口不影响其滤镜），详见 _erase_signature。
+        "erase": _erase_signature(config, segment, subtitle_source),
         # 人声链开关进签名：它改的是段内音频，不记就会把旧链渲的段当新链复用。
         # 与 `bed_volume` 的「只有非默认才记」不同——那边默认档的旧段音频本来就是对的，
         # 这边新增的默认链会改变每一段的声音，旧段必须重渲一次。
@@ -287,15 +363,8 @@ def _fresh_job(
         fade_out_s=vout,
         afade_in_s=ain,
         afade_out_s=aout,
-        erase_rects=(
-            _usable_erase_rects((config.subtitle_erase_rects or {}).get(segment.episode_id))
-            or (
-                [band]
-                if (band := (config.subtitle_bands or {}).get(segment.episode_id))
-                else None
-            )
-            if ass_path is not None
-            else None
+        erase_rects=_effective_erase_rects(
+            config, segment, ass_expected=ass_path is not None
         ),
         erase_windows=(config.subtitle_erase_windows or {}).get(segment.episode_id),
         ai_label_vf=None if config.label_spec is None else config.label_spec.vf,
