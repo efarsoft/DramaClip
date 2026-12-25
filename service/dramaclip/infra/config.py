@@ -27,6 +27,9 @@ DEFAULTS: dict[str, str] = {
     "analysis.full_threshold": "15",
     "analysis.prescreen_threshold": str(PRESCREEN_THRESHOLD),
     "analysis.ocr_enabled": "1",
+    # OCR 算力档（2026-12-25 裁决）：auto=优先 DirectML 通用 GPU 后端，初始化/推理
+    # 失败自动回 CPU（OCR 是可降级增强通道，不做显式 gpu 硬承诺）；cpu=强制 CPU。
+    "analysis.ocr_device": "auto",
     # OCR 长集资源预算：1fps 抽帧到 2h 帽即停；字符到帽停止后续帧，ASR 仍全量覆盖。
     "analysis.ocr_max_frames": "7200",
     "analysis.ocr_max_chars": "200000",

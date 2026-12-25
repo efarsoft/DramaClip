@@ -110,6 +110,16 @@ const ANALYSIS_SECTION: SectionSpec = {
       help: '识别画面内嵌硬字幕并融入台词时间轴；关闭后仅使用语音转写。默认开启。',
     },
     {
+      key: 'analysis.ocr_device',
+      label: 'OCR 加速设备',
+      type: 'select',
+      help: '自动（默认）优先用 DirectML 调用显卡（NVIDIA / AMD / Intel 与核显统一后端）；驱动不支持、初始化或识别异常时自动回退 CPU，不影响转写。兼容优先或显卡异常时可强制 CPU。',
+      options: () => [
+        { label: '自动：显卡优先，失败回退 CPU（推荐）', value: 'auto' },
+        { label: '仅 CPU（兼容性最好）', value: 'cpu' },
+      ],
+    },
+    {
       key: 'analysis.ocr_max_frames',
       label: '单集最大识别帧数',
       type: 'number',

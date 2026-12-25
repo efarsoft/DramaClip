@@ -48,12 +48,15 @@ ml = [
   "scikit-learn>=1.3",
   "soundfile>=0.13",
   "rapidocr>=3.10",
-  # ORT 唯一消费者是 rapidocr（v0.2.5 1.2）：CPU 轮换 GPU 轮，OCR 预扫吃 CUDA EP
-  # （720ms/帧 CPU 地板 → M4000 真机 A/B）。钉 1.22.0 而非最新：1.23+ 是 CUDA 13
-  # 构建（丢 Maxwell/Pascal——M4000 sm_52 在 CUDA 12 支持矩阵内）；win 轮 205MB
-  # 自带 providers_cuda.dll（1.18 起 CUDA 运行库静态打包，无需 aiinfra 索引）。
-  # 无 N 卡机器：rapidocr provider 级回退静默走 CPU EP，代价只剩包体积。
-  "onnxruntime-gpu==1.22.0",
+  # OCR 推理后端（ORT 唯一消费者是 rapidocr 与 faster-whisper 的 silero VAD）。
+  # 2026-12-25 裁决改走 DirectML 通用 GPU 轮：一个 EP 覆盖 N/A/I 独显与核显，
+  # 不随 CUDA 主版本/算力矩阵发版；应用层 auto 优先 DML、初始化或推理失败自动
+  # 回 CPU（engines/analysis/subtitle_ocr.py），无 D3D12 设备也只是不挂 DML EP。
+  # 真机 spike（M4000 + PP-OCRv6 字幕样例）DML 656ms vs CPU 2732ms、文本一致；
+  # 历史 CUDA EP 在同卡无收益（1191 vs 1136ms）的结论仍记录在 docs/08。
+  # 钉死版本并经打包冒烟后再 bump；DirectML 仅 Windows 轮，非 Windows 回 CPU 包。
+  "onnxruntime-directml==1.24.4; sys_platform == 'win32'",
+  "onnxruntime==1.24.4; sys_platform != 'win32'",
   "opencc-python-reimplemented>=0.1.7",
   # 云端 ASR 适配器（dashscope_cloud）的运行时依赖：此前只在本机 ad-hoc 安装，
   # CI 打的安装包没带上它（v0.2.2 首次 CI 打包实证）。钉死真机验收版：
@@ -87,11 +90,12 @@ dramaclip-service = "dramaclip.__main__:main"
 packages = ["dramaclip"]
 
 [tool.uv]
-# faster-whisper 声明依赖 onnxruntime（CPU 发行包，供 silero VAD）：与 ml extra 的
-# onnxruntime-gpu 提供同名 import 模块，uv 装两份发行会文件冲突。GPU 轮就是同一
-# onnxruntime 模块的 CUDA 构建——摘掉 CPU 声明后 faster-whisper 的 import 落在
-# GPU 轮上，默认 CPU EP 照常跑（v0.2.5 1.2 主 venv 换轮）。不可能标记=从解析里
-# 移除该传递依赖的标准姿势。
+# faster-whisper/rapidocr 声明依赖 onnxruntime（CPU 发行包；silero VAD 与 OCR 的默认
+# EP）：与 ml extra 的 onnxruntime-directml（Windows）提供同名 import 模块，uv 装两份
+# 发行会文件冲突。DirectML 轮就是同一 onnxruntime 模块的 DML 构建——摘掉传递的 CPU
+# 声明后 import 落在 DirectML 轮上，无 D3D12 或应用未启用时 CPU EP 照常跑
+# （2026-12-25 OCR 改 DirectML 通用轮；更早 v0.2.5 曾用 CUDA 轮）。
+# 不可能标记=从解析里移除该传递依赖的标准姿势。
 override-dependencies = ["onnxruntime; python_version < '0'"]
 
 [tool.ruff]

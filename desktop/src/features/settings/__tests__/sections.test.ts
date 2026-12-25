@@ -42,6 +42,7 @@ const KNOWN_KEYS = new Set([
   'export.auto_resume',
   'export.tts_verify',
   'analysis.ocr_enabled',
+  'analysis.ocr_device',
   'analysis.ocr_max_frames',
   'analysis.ocr_max_chars',
   'narration.retell_check',

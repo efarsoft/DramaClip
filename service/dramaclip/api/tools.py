@@ -205,6 +205,8 @@ def _run_extract(context: AppContext, job_id: str, media_path: Path) -> None:
                     cancel=cancel,
                     max_frames=config.get_int(context.settings, "analysis.ocr_max_frames"),
                     max_chars=config.get_int(context.settings, "analysis.ocr_max_chars"),
+                    device=str(context.settings.get("analysis.ocr_device", "auto")),
+                    compute_sink=lambda report: ocr_report.__setitem__("compute", report),
                 )
             except Exception as exc:  # noqa: BLE001 - OCR 失败不阻塞文案主链路
                 if (cancel is not None and cancel.is_set()) or bool(

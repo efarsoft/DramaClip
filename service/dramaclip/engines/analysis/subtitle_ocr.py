@@ -39,7 +39,7 @@ _OCR_CHUNK_FRAMES = 300    # 1fps 下与 _OCR_CHUNK_S 对齐
 _MIN_BAR_CHARS = 2        # 字幕条最短字数：单字残条=切镜半帧噪声
 # 引擎代际标记：跨轮缓存按它判新旧（换代即失效）；-r2=带包络行距吸收（v0.2.5 6.1）
 ENGINE_TAG = "rapidocr3-ppocrv6-r2"
-# 回执只在首次构造引擎时记一条（detect_band / extract 各会构造一次）。
+# 回执只在首个引擎跑出终态后记一条（detect_band / extract 各会构造一次）。
 _OCR_REPORT_LOGGED = False
 
 # OCR 单帧结果：文本 + 归一化纵向位置（top, bottom）
@@ -87,11 +87,13 @@ def detect_band(
     *,
     duration_s: float,
     ocr: OcrCallable | None = None,
+    device: str | None = None,
+    compute_sink: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[float, float] | None:
     """探测台词字幕带位置（top/bottom 占帧高比例），供导出遮罩定位。"""
     work_dir.mkdir(parents=True, exist_ok=True)
     if ocr is None:
-        ocr = _rapidocr()
+        ocr = _rapidocr(device, compute_sink)
     probes = _probe_frames(video_path, work_dir, duration_s, ocr)
     band = _pick_band([boxes for _t, boxes in probes])
     if band is None:
@@ -109,6 +111,8 @@ def extract_subtitles(
     cancel: threading.Event | None = None,
     max_frames: int = _MAX_SAMPLE_FRAMES,
     max_chars: int = _MAX_OCR_CHARS,
+    device: str | None = None,
+    compute_sink: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[list[OcrSegment], tuple[float, float] | None, list[tuple[float, float]] | None]:
     """抽取全集硬字幕条，并回传 (segments, band, 行框列表)。
 
@@ -119,7 +123,7 @@ def extract_subtitles(
     """
     work_dir.mkdir(parents=True, exist_ok=True)
     if ocr is None:
-        ocr = _rapidocr()
+        ocr = _rapidocr(device, compute_sink)
     picked_band: _Band | None = None
     lines: list[_Band] | None = None
     try:
@@ -633,58 +637,251 @@ def _similar(a: str, b: str) -> bool:
     return a == b or SequenceMatcher(None, a, b).ratio() >= _MERGE_RATIO
 
 
-def _ocr_compute_report() -> dict[str, Any]:
-    """OCR 算力回执：固定 CPU 档（2026-12-08 业主裁决）。
+# ---- OCR 算力档（2026-12-25 裁决：auto 优先 DirectML，失败回 CPU）----
+# 2026-12-08 曾按 M4000 + CUDA EP 实测无收益（1191ms vs 1136ms/帧）固定 CPU；
+# DirectML 是覆盖 N/A/I 与核显的跨厂商通用后端，同机 PP-OCRv6 字幕样例实测
+# DML 显著快于 CPU 且文本一致（合成样例，真实帧/并发基准待补），故改为 auto
+# 优先 DML。OCR 是可降级增强通道，不做 ASR/TTS 那种显式 gpu 硬承诺。
+_OCR_COMPONENT = "analysis.ocr"
+_GPU_BACKEND = "dml"
 
-    历史上这里按 `nvidia-smi` 在场请求 CUDA，但真机 A/B 实测 CUDA EP 无收益
-    （M4000 上 1191ms/帧 vs CPU 1136ms/帧 = 0.95x，28 帧识别文本 26 帧逐字
-    一致；证据 `data/_ab/res_cpu.json` / `res_cuda118.json`，结论落在
-    `docs/08 §2.1`）。档位是裁决不是探测：要不要放开给新卡，得先改文档并
-    补新的逐帧证据，不能靠代码留旧分支「兼容两种说法」。
+# 进程级 GPU 熔断原因：OCR 每次提取都会新建引擎，DML 在某集初始化/首帧失败后，
+# 后续集直接走 CPU，不重复踩同一驱动/算子坑；空串表示尚未发生 GPU 失败。
+_gpu_disabled_reason = ""
+_LAST_REPORT: dict[str, Any] | None = None
 
-    回执让「安装态 ≠ 运行态」在 OCR 上也成立——日志能直接回答这一集跑了什么。
+
+def _device_intent(device: str | None) -> str:
+    """OCR 只保留 auto/cpu 两档意图。
+
+    gpu/cuda/dml/xpu 等请求在本增强通道统一按 auto 处理：愿意优先 GPU，但接受
+    回退（compute 的 fallback 不变量也只允许 requested=auto）。非法值仍由
+    normalize_requested 抛 ValueError，不静默吞掉配置错误。
     """
-    return compute.ComputeReport(
-        component="analysis.ocr",
-        requested="cpu",
-        resolved="cpu",
-        actual="cpu",
-        reason="fixed-tier",
-    ).to_dict()
+    requested = compute.normalize_requested(device or "auto")
+    return "cpu" if requested == "cpu" else "auto"
 
 
-def _rapidocr() -> OcrCallable:
-    """懒加载 RapidOCR（ml extras），输出归一化为 FrameResult。
+def _dml_available() -> bool:
+    """onnxruntime-directml 轮且系统具备 D3D12 设备时，DML EP 才在可用列表。"""
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return False
+    return "DmlExecutionProvider" in ort.get_available_providers()
 
-    rapidocr 3.x 统一包（PP-OCRv6 系模型，艺术字容错显著优于旧 v4 系）：
-    引擎 onnxruntime，模型随 wheel 分发首次用时校验。v3 返回 RapidOCROutput
-    （boxes/txts/scores 三列表），归一化回 FrameResult 与旧格式对齐。
 
-    构造不传 params：OCR 固定 CPU 档（见 `_ocr_compute_report`）。
+def _gpu_session_attached(engine: Any) -> bool | None:
+    """复核 det/cls/rec 会话是否真的接受 DML provider。
+
+    RapidOCR 在 EP 初始化失败时可能只告警并静默回落 CPU；能读到会话 provider
+    列表时据此判否。rapidocr 内部属性跨版本可能变，一个会话都读不到时返回
+    None（不武断回退，交给首次真实推理的异常兜底）。
     """
-    global _OCR_REPORT_LOGGED
+    session_lists: list[list[str]] = []
+    for attr in ("text_det", "text_cls", "text_rec"):
+        session = getattr(getattr(engine, attr, None), "session", None)
+        getter = getattr(session, "get_providers", None)
+        if callable(getter):
+            try:
+                session_lists.append([str(name) for name in getter()])
+            except Exception:  # noqa: BLE001 - 仅观测，不影响识别主路径
+                continue
+    if not session_lists:
+        return None
+    return all("DmlExecutionProvider" in providers for providers in session_lists)
+
+
+def _build_engine(use_dml: bool) -> Any:
     from rapidocr import RapidOCR
 
-    if not _OCR_REPORT_LOGGED:
-        _OCR_REPORT_LOGGED = True
-        _LOGGER.info("OCR 算力回执: %s", _ocr_compute_report())
-    engine = RapidOCR()
+    if not use_dml:
+        return RapidOCR()
+    # 点路径配置（RapidOCR 3.x ParseParams）；use_dml 仅 directml 轮可兑现，
+    # provider_config 在 EP 缺失时会告警，_gpu_session_attached 再复核一次。
+    return RapidOCR(params={"EngineConfig.onnxruntime.use_dml": True})
 
-    def call(image_path: str) -> FrameResult:
-        result = engine(image_path)
-        txts = getattr(result, "txts", None)
-        boxes = getattr(result, "boxes", None)
-        scores = getattr(result, "scores", None)
-        if txts is None or boxes is None or scores is None or len(txts) == 0:
-            return []
-        height = _image_height(image_path)
-        return [
-            (str(text), min(point[1] for point in box) / height,
-             max(point[1] for point in box) / height, float(score))
-            for text, box, score in zip(txts, boxes, scores, strict=False)
-        ]
 
-    return call
+def _normalize_result(result: Any, image_path: str) -> FrameResult:
+    """RapidOCROutput（boxes/txts/scores）归一化为 FrameResult。"""
+    txts = getattr(result, "txts", None)
+    boxes = getattr(result, "boxes", None)
+    scores = getattr(result, "scores", None)
+    if txts is None or boxes is None or scores is None or len(txts) == 0:
+        return []
+    height = _image_height(image_path)
+    return [
+        (str(text), min(point[1] for point in box) / height,
+         max(point[1] for point in box) / height, float(score))
+        for text, box, score in zip(txts, boxes, scores, strict=False)
+    ]
+
+
+class _RapidOcrCall:
+    """懒构造 RapidOCR：auto 优先 DML，初始化/运行失败熔断并回 CPU 重试。
+
+    抽帧线程池会并发调用同一实例：降级重建在锁内双检，避免每个失败线程各建一个
+    CPU 引擎。compute 回执只在首个终态（DML 成功 / 已回退 CPU / 强制 CPU /
+    本机无 DML）发出一次，并可经 sink 透传给作业 meta。
+    """
+
+    def __init__(
+        self,
+        device: str | None,
+        sink: Callable[[dict[str, Any]], None] | None,
+    ) -> None:
+        self._intent = _device_intent(device)
+        self._sink = sink
+        self._lock = threading.Lock()
+        self._engine: Any = None
+        self._backend = ""
+        self._absent_reason = ""
+        self._fallback_reason = ""
+        self._report_sent = False
+
+    def _select_gpu(self) -> bool:
+        if self._intent != "auto":
+            return False
+        if _gpu_disabled_reason:
+            # 进程内此前已失败过：本集直接 CPU，并沿用同一回退原因。
+            self._fallback_reason = _gpu_disabled_reason
+            return False
+        if not _dml_available():
+            self._absent_reason = (
+                "DmlExecutionProvider 不可用：需 onnxruntime-directml 运行时与 D3D12 显卡驱动"
+            )
+            return False
+        return True
+
+    def _mark_gpu_failure(self, detail: str) -> None:
+        global _gpu_disabled_reason
+        reason = detail[:300]
+        _gpu_disabled_reason = reason
+        self._fallback_reason = reason
+
+    def _ensure(self) -> tuple[Any, str]:
+        if self._engine is not None:
+            return self._engine, self._backend
+        with self._lock:
+            if self._engine is not None:
+                return self._engine, self._backend
+            if self._select_gpu():
+                try:
+                    engine = _build_engine(True)
+                    if _gpu_session_attached(engine) is False:
+                        raise RuntimeError("DmlExecutionProvider 未挂到 OCR 会话")
+                    self._engine, self._backend = engine, _GPU_BACKEND
+                except Exception as exc:  # noqa: BLE001 - 初始化失败必须回 CPU
+                    self._mark_gpu_failure(
+                        f"DML 初始化失败：{type(exc).__name__}: {exc}"
+                    )
+                    _LOGGER.warning("OCR DML 不可用，回退 CPU：%s", self._fallback_reason)
+                    self._engine = _build_engine(False)
+                    self._backend = "cpu"
+            else:
+                self._engine = _build_engine(False)
+                self._backend = "cpu"
+            return self._engine, self._backend
+
+    def __call__(self, image_path: str) -> FrameResult:
+        engine, backend = self._ensure()
+        try:
+            result = engine(image_path)
+        except Exception as exc:
+            if backend != _GPU_BACKEND:
+                raise
+            with self._lock:
+                if self._backend == _GPU_BACKEND:
+                    self._mark_gpu_failure(
+                        f"DML 推理失败：{type(exc).__name__}: {exc}"
+                    )
+                    _LOGGER.warning(
+                        "OCR DML 推理异常，本帧回退 CPU 重试：%s",
+                        self._fallback_reason,
+                    )
+                    self._engine = _build_engine(False)
+                    self._backend = "cpu"
+                cpu_engine = self._engine
+            # CPU 也失败则原样抛出，由外层既有边界按「OCR 失败不阻塞」处理。
+            result = cpu_engine(image_path)
+            self._send_report("cpu")
+            return _normalize_result(result, image_path)
+
+        self._send_report(backend)
+        return _normalize_result(result, image_path)
+
+    def _send_report(self, backend: str) -> None:
+        global _OCR_REPORT_LOGGED, _LAST_REPORT
+        with self._lock:
+            if self._report_sent:
+                return
+            self._report_sent = True
+            intent = self._intent
+            fallback_reason = self._fallback_reason
+            absent_reason = self._absent_reason
+
+        if intent == "cpu":
+            report = compute.ComputeReport(
+                component=_OCR_COMPONENT,
+                requested="cpu",
+                resolved="cpu",
+                actual="cpu",
+            )
+        elif fallback_reason:
+            # 试过 DML（初始化/挂载/运行期失败）才回 CPU：符合 compute 的
+            # auto + GPU resolved + fallback=true 不变量。
+            report = compute.ComputeReport(
+                component=_OCR_COMPONENT,
+                requested="auto",
+                resolved=_GPU_BACKEND,
+                actual="cpu",
+                fallback=True,
+                reason=fallback_reason,
+            )
+        elif backend == _GPU_BACKEND:
+            report = compute.ComputeReport(
+                component=_OCR_COMPONENT,
+                requested="auto",
+                resolved=_GPU_BACKEND,
+                actual=_GPU_BACKEND,
+            )
+        else:
+            # auto 但本机没有 DML EP：这是正常选型到 CPU，不是 GPU 失败回退。
+            report = compute.ComputeReport(
+                component=_OCR_COMPONENT,
+                requested="auto",
+                resolved="cpu",
+                actual="cpu",
+                reason=absent_reason or "dml-unavailable",
+            )
+
+        data = report.to_dict()
+        _LAST_REPORT = data
+        if not _OCR_REPORT_LOGGED:
+            _OCR_REPORT_LOGGED = True
+            _LOGGER.info("OCR 算力回执: %s", data)
+        if self._sink is not None:
+            try:
+                self._sink(data)
+            except Exception:  # noqa: BLE001 - 回执旁路不得影响识别
+                _LOGGER.debug("OCR compute 回执回调失败", exc_info=True)
+
+
+def last_compute_report() -> dict[str, Any] | None:
+    """最近一次 OCR 算力回执（测试与无 sink 调用方诊断用）。"""
+    return _LAST_REPORT
+
+
+def _rapidocr(
+    device: str | None = None,
+    sink: Callable[[dict[str, Any]], None] | None = None,
+) -> OcrCallable:
+    """构造 OCR 调用（rapidocr 3.x / PP-OCRv6，输出归一化为 FrameResult）。
+
+    引擎加载与首次试跑是懒的（首次抽帧）：设备探测和 DML→CPU 回退发生在有帧
+    可跑的分析作业内；测试注入 ocr 时不会加载 onnxruntime。
+    """
+    return _RapidOcrCall(device, sink)
 
 
 def _image_height(image_path: str) -> float:

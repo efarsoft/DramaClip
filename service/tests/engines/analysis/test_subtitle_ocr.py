@@ -435,41 +435,191 @@ def test_band_from_does_not_absorb_distant_decor() -> None:
     assert band.top >= 0.7, f"远簇被吸进带里：{band}"
 
 
-# ---- OCR 算力档位（2026-12-08 裁决：固定 CPU）----
+# ---- OCR 算力档（2026-12-25：auto 优先 DirectML，失败回 CPU）----
 
 
-def test_ocr_pinned_to_cpu_tier(monkeypatch: pytest.MonkeyPatch) -> None:
-    """OCR 固定 CPU 档（2026-12-08 业主裁决，docs/08 §2.1）。
+class _EmptyOcrOutput:
+    txts = None
+    boxes = None
+    scores = None
 
-    这里曾经按 nvidia-smi 在场就传 use_cuda——真机 A/B 实测 CUDA EP 无收益
-    （M4000 上 1191ms/帧 vs CPU 1136ms/帧 = 0.95x）。档位是裁决不是探测：
-    要放开给新卡，先改 docs/08 并补新的逐帧证据，别靠改这条测试「顺手修回去」。
-    """
-    import rapidocr
 
-    captured: dict[str, object] = {}
+class _ScriptedOcrEngine:
+    """记录后端与调用次数；raise_on_call 时 DML 调用抛后端错误。"""
 
-    class _FakeEngine:
-        def __init__(self, **kwargs: object) -> None:
-            captured.update(kwargs)
+    def __init__(self, use_dml: bool, *, raise_on_call: bool = False) -> None:
+        self.use_dml = use_dml
+        self.raise_on_call = raise_on_call
+        self.calls = 0
 
-        def __call__(self, _image_path: str) -> object:  # pragma: no cover - 不触发识别
-            return None
+    def __call__(self, _image_path: str) -> _EmptyOcrOutput:
+        self.calls += 1
+        if self.raise_on_call and self.use_dml:
+            raise RuntimeError("DML run failed")
+        return _EmptyOcrOutput()
 
-    monkeypatch.setattr(rapidocr, "RapidOCR", _FakeEngine)
-    # N 卡在场也不许请求 CUDA：档位来自裁决，不来自探测
-    monkeypatch.setattr(
-        subtitle_ocr.shutil, "which", lambda _name: r"C:\Program Files\NVIDIA\smi.exe"
-    )
-    subtitle_ocr._rapidocr()
-    assert "params" not in captured, "OCR 固定 CPU 档：构造不得传 params（docs/08 §2.1）"
 
-    report = subtitle_ocr._ocr_compute_report()
+@pytest.fixture
+def _reset_ocr_gpu_globals(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(subtitle_ocr, "_gpu_disabled_reason", "")
+    monkeypatch.setattr(subtitle_ocr, "_LAST_REPORT", None)
+    monkeypatch.setattr(subtitle_ocr, "_OCR_REPORT_LOGGED", False)
+
+
+def _install_factory(
+    monkeypatch: pytest.MonkeyPatch,
+    engines: list[_ScriptedOcrEngine],
+    *,
+    dml_init_raises: bool = False,
+    dml_call_raises: bool = False,
+) -> list[bool]:
+    constructed: list[bool] = []
+
+    def _fake_build(use_dml: bool) -> _ScriptedOcrEngine:
+        constructed.append(use_dml)
+        if use_dml and dml_init_raises:
+            raise RuntimeError("DML init failed")
+        engine = _ScriptedOcrEngine(use_dml, raise_on_call=dml_call_raises)
+        engines.append(engine)
+        return engine
+
+    monkeypatch.setattr(subtitle_ocr, "_build_engine", _fake_build)
+    return constructed
+
+
+def _run_once(device: str | None, reports: list[dict]) -> list:
+    ocr = subtitle_ocr._rapidocr(device, reports.append)
+    return ocr("frame.jpg")
+
+
+def test_ocr_cpu_intent_never_requests_dml(
+    monkeypatch: pytest.MonkeyPatch, _reset_ocr_gpu_globals: None
+) -> None:
+    monkeypatch.setattr(subtitle_ocr, "_dml_available", lambda: True)
+    engines: list[_ScriptedOcrEngine] = []
+    constructed = _install_factory(monkeypatch, engines)
+    reports: list[dict] = []
+
+    assert _run_once("cpu", reports) == []
+
+    assert constructed == [False]
+    assert engines[0].use_dml is False
+    report = reports[-1]
     assert report["component"] == "analysis.ocr"
-    assert report["requested"] == "cpu"
-    assert report["resolved"] == "cpu"
-    assert report["actual"] == "cpu"
+    assert (report["requested"], report["resolved"], report["actual"]) == (
+        "cpu",
+        "cpu",
+        "cpu",
+    )
     assert report["fallback"] is False
+
+
+def test_ocr_auto_uses_dml_when_available(
+    monkeypatch: pytest.MonkeyPatch, _reset_ocr_gpu_globals: None
+) -> None:
+    monkeypatch.setattr(subtitle_ocr, "_dml_available", lambda: True)
+    engines: list[_ScriptedOcrEngine] = []
+    constructed = _install_factory(monkeypatch, engines)
+    reports: list[dict] = []
+
+    _run_once("auto", reports)
+
+    assert constructed == [True]
+    assert engines[0].use_dml is True
+    report = reports[-1]
+    assert (report["requested"], report["resolved"], report["actual"]) == (
+        "auto",
+        "dml",
+        "dml",
+    )
+    assert report["fallback"] is False
+
+
+def test_ocr_auto_without_dml_ep_reports_plain_cpu(
+    monkeypatch: pytest.MonkeyPatch, _reset_ocr_gpu_globals: None
+) -> None:
+    monkeypatch.setattr(subtitle_ocr, "_dml_available", lambda: False)
+    engines: list[_ScriptedOcrEngine] = []
+    constructed = _install_factory(monkeypatch, engines)
+    reports: list[dict] = []
+
+    _run_once("auto", reports)
+
+    assert constructed == [False]
+    report = reports[-1]
+    # 根本没有 DML EP 是正常选型到 CPU，不是「试过 GPU 又失败」的 fallback。
+    assert (report["resolved"], report["actual"], report["fallback"]) == (
+        "cpu",
+        "cpu",
+        False,
+    )
+    assert report["reason"]
+
+
+def test_ocr_dml_init_failure_rebuilds_cpu_and_falls_back(
+    monkeypatch: pytest.MonkeyPatch, _reset_ocr_gpu_globals: None
+) -> None:
+    monkeypatch.setattr(subtitle_ocr, "_dml_available", lambda: True)
+    engines: list[_ScriptedOcrEngine] = []
+    constructed = _install_factory(monkeypatch, engines, dml_init_raises=True)
+    reports: list[dict] = []
+
+    _run_once("auto", reports)
+
+    assert constructed == [True, False]
+    report = reports[-1]
+    assert report["requested"] == "auto"
+    assert report["resolved"] == "dml"
+    assert report["actual"] == "cpu"
+    assert report["fallback"] is True
+    assert "DML 初始化失败" in report["reason"]
+    # 进程级熔断：后续实例不再重复尝试 DML。
+    assert subtitle_ocr._gpu_disabled_reason
+
+
+def test_ocr_dml_runtime_failure_retries_frame_on_cpu(
+    monkeypatch: pytest.MonkeyPatch, _reset_ocr_gpu_globals: None
+) -> None:
+    monkeypatch.setattr(subtitle_ocr, "_dml_available", lambda: True)
+    engines: list[_ScriptedOcrEngine] = []
+    constructed = _install_factory(monkeypatch, engines, dml_call_raises=True)
+    reports: list[dict] = []
+
+    _run_once("auto", reports)
+
+    assert constructed == [True, False]
+    dml_engine, cpu_engine = engines
+    assert dml_engine.calls == 1  # 失败的 DML 调用
+    assert cpu_engine.calls == 1  # 同一帧用 CPU 重试成功
+    report = reports[-1]
+    assert report["fallback"] is True
+    assert report["actual"] == "cpu"
+    assert "DML 推理失败" in report["reason"]
+
+
+def test_ocr_gpu_failure_circuit_breaker_skips_dml_next_instance(
+    monkeypatch: pytest.MonkeyPatch, _reset_ocr_gpu_globals: None
+) -> None:
+    monkeypatch.setattr(subtitle_ocr, "_dml_available", lambda: True)
+    engines: list[_ScriptedOcrEngine] = []
+    _install_factory(monkeypatch, engines, dml_init_raises=True)
+    first_reports: list[dict] = []
+    _run_once("auto", first_reports)
+
+    # 新一集 = 新的 _RapidOcrCall，但共享进程熔断原因：不再构造 DML。
+    second_engines: list[_ScriptedOcrEngine] = []
+    second_built = _install_factory(monkeypatch, second_engines)
+    second_reports: list[dict] = []
+    _run_once("auto", second_reports)
+
+    assert second_built == [False]
+    assert second_reports[-1]["fallback"] is True
+    assert second_reports[-1]["actual"] == "cpu"
+
+
+def test_ocr_unknown_device_rejected() -> None:
+    with pytest.raises(ValueError):
+        subtitle_ocr._rapidocr("tpu")
 
 
 # ---- 探针帧缩放：全帧 OCR 太贵，探针也走 800 宽 ----

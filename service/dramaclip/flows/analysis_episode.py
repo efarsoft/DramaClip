@@ -188,6 +188,7 @@ def _extract_bars(
             cancel=cancel,
             max_frames=config.get_int(context.settings, "analysis.ocr_max_frames"),
             max_chars=config.get_int(context.settings, "analysis.ocr_max_chars"),
+            device=str(context.settings.get("analysis.ocr_device", "auto")),
         )
     except ImportError:
         return None, None, None  # rapidocr 未安装：ml extras 约定的纯 ASR 路径
