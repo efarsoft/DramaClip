@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.analysis.models import OcrSegment
+from dramaclip.engines.analysis.ocr_blank import BlankShadowStats, read_ink_score
 from dramaclip.engines.analysis.ocr_profile import (
     OcrStageTimings,
     build_frame_profile,
@@ -191,13 +192,17 @@ def _recognize_frames(
     chars_used = 0
     budget_hit = False
     timings = OcrStageTimings()
+    blank_shadow = BlankShadowStats()
 
-    def _recognize(indexed: tuple[int, Path]) -> tuple[int, FrameResult]:
+    def _recognize(
+        indexed: tuple[int, Path],
+    ) -> tuple[int, FrameResult, float | None]:
         index, frame = indexed
         if cancel is not None and cancel.is_set():
             raise runner.FfmpegError("已取消", cancelled=True)
+        ink_score = read_ink_score(frame)
         boxes = [(t, top, bottom, c) for t, top, bottom, c in ocr(str(frame))]
-        return index, boxes
+        return index, boxes, ink_score
 
     processed = 0
     if workers is None:
@@ -215,11 +220,15 @@ def _recognize_frames(
         ):
             remaining = max_frames - processed
             items = iter(chunk[:remaining])
-            pending: dict[Future[tuple[int, FrameResult]], None] = {}
+            pending: dict[
+                Future[tuple[int, FrameResult, float | None]], None
+            ] = {}
 
             def submit_one(
                 items: Iterator[tuple[int, Path]] = items,
-                pending: dict[Future[tuple[int, FrameResult]], None] = pending,
+                pending: dict[
+                    Future[tuple[int, FrameResult, float | None]], None
+                ] = pending,
                 pool: ThreadPoolExecutor = pool,
             ) -> bool:
                 try:
@@ -236,12 +245,13 @@ def _recognize_frames(
                 done, _not_done = wait(pending, return_when=FIRST_COMPLETED)
                 for future in done:
                     pending.pop(future, None)
-                    index, boxes = future.result()
+                    index, boxes, ink_score = future.result()
                     if cancel is not None and cancel.is_set():
                         raise runner.FfmpegError("已取消", cancelled=True)
                     frame_chars = sum(
                         len(_strip_punctuation(t)) for t, _t, _b, _c in boxes
                     )
+                    blank_shadow.add(ink_score, has_text=frame_chars > 0)
                     if chars_used + frame_chars > max_chars:
                         budget_hit = True
                         break
@@ -281,6 +291,9 @@ def _recognize_frames(
             timings.extract_seconds,
             1000.0 * infer_seconds / processed,
         )
+        shadow_log = blank_shadow.format_log()
+        if shadow_log:
+            _LOGGER.info(shadow_log)
     return results_by_index, chars_used, budget_hit
 
 

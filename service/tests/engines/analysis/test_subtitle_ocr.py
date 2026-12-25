@@ -863,3 +863,102 @@ def test_cpu_inference_not_serialized_by_dml_lock(
 
     assert engine.calls == 12
     assert engine.max_active >= 2
+
+
+def test_ink_score_separates_strokes_from_flat_and_smooth_background() -> None:
+    import numpy as np
+
+    from dramaclip.engines.analysis.ocr_blank import ink_score
+
+    flat = np.full((96, 480), 128, dtype=np.uint8)
+    gradient = np.tile(np.linspace(40, 210, 480, dtype=np.uint8), (96, 1)).astype(
+        np.uint8
+    )
+    light_text = flat.copy()
+    light_text[30:40, 60:220] = 245
+    light_text[44:54, 60:180] = 245
+    dark_text = np.full((96, 480), 200, dtype=np.uint8)
+    dark_text[30:40, 60:220] = 15
+    dark_text[44:54, 60:180] = 15
+
+    assert ink_score(flat) < 0.01
+    assert ink_score(gradient) < 0.01
+    assert ink_score(light_text) > 0.05
+    assert ink_score(dark_text) > 0.05
+    assert ink_score(np.zeros((0, 0), dtype=np.uint8)) is None
+
+
+def test_blank_shadow_strict_threshold_only_counts_lower_empty_frames() -> None:
+    from dramaclip.engines.analysis.ocr_blank import BlankShadowStats
+
+    stats = BlankShadowStats()
+    for score in (0.001, 0.002, 0.09):
+        stats.add(score, has_text=False)
+    for score in (0.08, 0.10):
+        stats.add(score, has_text=True)
+
+    report = stats.report()
+    assert report is not None
+    assert report.ocr_empty == 3
+    assert report.ocr_text == 2
+    assert report.strict_threshold == pytest.approx(0.08)
+    # 严格小于阈值：0.001/0.002 可省，0.09 与有字最低分 0.08 都不算。
+    assert report.strict_skippable == 2
+    assert "未跳过推理" in stats.format_log()
+
+
+def test_blank_shadow_counts_unreadable_frames_without_threshold() -> None:
+    from dramaclip.engines.analysis.ocr_blank import BlankShadowStats
+
+    stats = BlankShadowStats()
+    stats.add(None, has_text=False)
+    stats.add(0.12, has_text=True)
+
+    report = stats.report()
+    assert report is not None
+    assert report.scored == 1
+    assert report.unscored == 1
+    assert "评分失败 1" in stats.format_log()
+
+
+def test_recognize_frames_shadow_reports_but_never_skips_ocr(
+    monkeypatch, tmp_path, caplog
+) -> None:
+    frame0 = tmp_path / "f0000.jpg"
+    frame1 = tmp_path / "f0001.jpg"
+    monkeypatch.setattr(
+        subtitle_ocr,
+        "_iter_sample_frame_chunks",
+        lambda *_args, **_kwargs: iter([[(0, frame0), (1, frame1)]]),
+    )
+    # 即使像素信号极低（未来可能被判空），shadow 阶段也必须照常调用 OCR。
+    monkeypatch.setattr(subtitle_ocr, "read_ink_score", lambda _path: 0.001)
+
+    ocr_calls: list[str] = []
+
+    def _fake_ocr(path: str):
+        ocr_calls.append(path)
+        if "f0000" in path:
+            return [("你好", 0.6, 0.7, 0.9)]
+        return []
+
+    caplog.set_level("INFO", logger="dramaclip.engines.analysis.subtitle_ocr")
+
+    results, chars, budget = subtitle_ocr._recognize_frames(
+        tmp_path / "ep.mp4",
+        tmp_path,
+        _B,
+        duration_s=2.0,
+        ocr=_fake_ocr,
+        max_frames=2,
+        max_chars=100,
+        cancel=None,
+        workers=1,
+    )
+
+    assert budget is False
+    assert chars == 2
+    assert len(ocr_calls) == 2
+    assert set(results) == {0, 1}
+    assert "空白门控 shadow" in caplog.text
+    assert "未跳过推理" in caplog.text
