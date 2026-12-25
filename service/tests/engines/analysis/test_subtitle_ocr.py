@@ -14,6 +14,29 @@ from dramaclip.infra import compute_budget
 _B = _Band(top=0.6, bottom=0.72)
 
 
+def test_extract_subtitles_forwards_workers_to_frame_pool(monkeypatch, tmp_path) -> None:
+    """analysis.ocr_workers 解析值必须到达帧识别池，而不是被 extract 层吞掉。"""
+    captured: dict[str, object] = {}
+
+    def _fake_recognize(*_args, **kwargs):
+        captured["workers"] = kwargs.get("workers")
+        return {}, 0, False
+
+    monkeypatch.setattr(subtitle_ocr, "_recognize_frames", _fake_recognize)
+    segments, band, lines = subtitle_ocr.extract_subtitles(
+        tmp_path / "ep.mp4",
+        tmp_path / "ocr",
+        duration_s=12.0,
+        band=(0.8, 0.9),  # 给定带位置：跳过探针帧与 ffmpeg
+        ocr=lambda _path: [],
+        workers=3,
+    )
+    assert captured["workers"] == 3
+    assert band == (0.8, 0.9)
+    assert segments == []
+    assert lines is None
+
+
 def _probes_with_banner() -> list[list[tuple[str, float, float, float]]]:
     """4 个探针帧：免责横幅（常驻）+ 逐帧变化的台词字幕（65% 高度）。"""
     probes = []
@@ -647,3 +670,196 @@ def test_probe_frames_scale_down_to_roi_width(
     for args in seen:
         vf = args[args.index("-vf") + 1]
         assert vf == f"scale={subtitle_ocr._ROI_WIDTH}:-2"
+
+
+def test_frame_profile_counts_empty_and_stable_frames() -> None:
+    from dramaclip.engines.analysis.ocr_profile import build_frame_profile
+
+    profile = build_frame_profile(
+        [(0.0, "你好", 0.9), (1.0, "你好", 0.9), (2.0, "", 0.0)],
+        similar=lambda a, b: a == b,
+    )
+
+    assert profile.frames == 3
+    assert profile.text_frames == 2
+    assert profile.empty_frames == 1
+    assert profile.stable_frames == 1
+    assert profile.chars == 4
+    assert profile.stable_ratio_all == pytest.approx(1 / 3)
+    assert profile.stable_ratio_text == pytest.approx(0.5)
+
+
+def test_frame_profile_blank_frame_restarts_continuity() -> None:
+    from dramaclip.engines.analysis.ocr_profile import build_frame_profile
+
+    profile = build_frame_profile(
+        [
+            (0.0, "你好", 0.9),
+            (1.0, "", 0.0),
+            (2.0, "你好", 0.9),
+            (3.0, "你好", 0.9),
+        ],
+        similar=lambda a, b: a == b,
+    )
+
+    assert profile.stable_frames == 1
+
+
+def test_frame_profile_uses_similar_predicate_for_jitter() -> None:
+    from dramaclip.engines.analysis.ocr_profile import build_frame_profile
+
+    profile = build_frame_profile(
+        [(0.0, "你好世界", 0.9), (1.0, "你好世界啊", 0.9)],
+        similar=subtitle_ocr._similar,
+    )
+
+    assert profile.stable_frames == 1
+
+
+def test_frame_profile_empty_input_ratios_are_zero() -> None:
+    from dramaclip.engines.analysis.ocr_profile import build_frame_profile
+
+    profile = build_frame_profile([], similar=lambda a, b: False)
+
+    assert profile.frames == 0
+    assert profile.text_frames == 0
+    assert profile.empty_frames == 0
+    assert profile.stable_frames == 0
+    assert profile.stable_ratio_all == 0.0
+    assert profile.stable_ratio_text == 0.0
+
+
+def test_extract_subtitles_emits_frame_profile_log(monkeypatch, tmp_path, caplog) -> None:
+    def _fake_recognize(*_args, **_kwargs):
+        results = {
+            0: [("你好", 0.6, 0.7, 0.9)],
+            1: [("你好", 0.6, 0.7, 0.9)],
+        }
+        return results, 4, False
+
+    monkeypatch.setattr(subtitle_ocr, "_recognize_frames", _fake_recognize)
+    caplog.set_level("INFO", logger="dramaclip.engines.analysis.subtitle_ocr")
+
+    segments, _band, _lines = subtitle_ocr.extract_subtitles(
+        tmp_path / "ep.mp4",
+        tmp_path / "ocr",
+        duration_s=3.0,
+        band=(0.8, 0.9),
+        ocr=lambda _path: [],
+    )
+
+    assert len(segments) == 1
+    assert "OCR 帧画像" in caplog.text
+    assert "稳定帧 1" in caplog.text
+
+
+def test_recognize_frames_logs_stage_timings(monkeypatch, tmp_path, caplog) -> None:
+    frame = tmp_path / "f0001.jpg"
+    monkeypatch.setattr(
+        subtitle_ocr,
+        "_iter_sample_frame_chunks",
+        lambda *_args, **_kwargs: iter([[(0, frame)]]),
+    )
+    caplog.set_level("INFO", logger="dramaclip.engines.analysis.subtitle_ocr")
+
+    results, _chars, budget = subtitle_ocr._recognize_frames(
+        tmp_path / "ep.mp4",
+        tmp_path,
+        _B,
+        duration_s=2.0,
+        ocr=lambda _path: [("你好", 0.6, 0.7, 0.9)],
+        max_frames=1,
+        max_chars=100,
+        cancel=None,
+        workers=1,
+    )
+
+    assert 0 in results
+    assert budget is False
+    assert "OCR 耗时" in caplog.text
+    assert "推理累计" in caplog.text
+    assert "抽帧" in caplog.text
+
+
+def test_sample_chunks_accumulate_extract_timing(monkeypatch, tmp_path) -> None:
+    import time
+
+    from dramaclip.engines.analysis.ocr_profile import OcrStageTimings
+
+    def fake_run(args, **_kwargs) -> None:
+        time.sleep(0.03)
+        template = Path(args[-1])
+        template.parent.mkdir(parents=True, exist_ok=True)
+        (template.parent / "f0001.jpg").write_bytes(b"frame")
+
+    monkeypatch.setattr(subtitle_ocr.runner, "run", fake_run)
+    timings = OcrStageTimings()
+
+    chunks = list(
+        subtitle_ocr._iter_sample_frame_chunks(
+            tmp_path / "ep.mp4",
+            tmp_path,
+            _B,
+            duration_s=1.0,
+            max_frames=10,
+            timings=timings,
+        )
+    )
+
+    assert len(chunks) == 1
+    assert timings.extract_seconds >= 0.01
+
+
+class _BlockingSpyEngine:
+    def __init__(self) -> None:
+        self._gate = threading.Lock()
+        self.active = 0
+        self.max_active = 0
+        self.calls = 0
+
+    def __call__(self, _image_path: str) -> object:
+        import time
+
+        with self._gate:
+            self.calls += 1
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        time.sleep(0.02)
+        with self._gate:
+            self.active -= 1
+        return object()
+
+
+def test_dml_inference_serialized_under_frame_pool(
+    monkeypatch: pytest.MonkeyPatch, _reset_ocr_gpu_globals: None
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(subtitle_ocr, "_dml_available", lambda: True)
+    engine = _BlockingSpyEngine()
+    monkeypatch.setattr(subtitle_ocr, "_build_engine", lambda _use_dml: engine)
+    ocr = subtitle_ocr._rapidocr("auto", None)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(ocr, [f"f{i}.jpg" for i in range(12)]))
+
+    assert engine.calls == 12
+    assert engine.max_active == 1
+    assert ocr.infer_seconds >= 0.1
+
+
+def test_cpu_inference_not_serialized_by_dml_lock(
+    monkeypatch: pytest.MonkeyPatch, _reset_ocr_gpu_globals: None
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(subtitle_ocr, "_dml_available", lambda: True)
+    engine = _BlockingSpyEngine()
+    monkeypatch.setattr(subtitle_ocr, "_build_engine", lambda _use_dml: engine)
+    ocr = subtitle_ocr._rapidocr("cpu", None)
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(ocr, [f"f{i}.jpg" for i in range(12)]))
+
+    assert engine.calls == 12
+    assert engine.max_active >= 2

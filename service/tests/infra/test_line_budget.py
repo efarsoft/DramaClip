@@ -55,6 +55,9 @@ _FILE_RATCHET: dict[str, int] = {
     # 随各自模块拆分偿还，不在功能批次内强行拆分。
     # ASR audio.cpp 进程托管、模型发现与转写结果解析同文件，随运行时会话层拆分。
     "dramaclip/engines/analysis/asr/audiocpp.py": 821,
+    # OCR 识别通道：抽帧调度、字幕带定位、逐行擦除框与跨帧结果合并同属一条管线，
+    # 拆开会让字幕带几何与文本相似度阈值多处取数；随 OCR 按阶段拆分偿还。
+    "dramaclip/engines/analysis/subtitle_ocr.py": 960,
     # 模式编排总入口：故事线选窗与多形态共用选景仍在同一编排轴，随选窗逻辑拆分。
     "dramaclip/engines/narration/modes/__init__.py": 1046,
     # 剧本写稿链：提示词装配、格式重试与落库同函数族，随写稿链拆分。

@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import shutil
 import threading
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
@@ -14,6 +15,10 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.analysis.models import OcrSegment
+from dramaclip.engines.analysis.ocr_profile import (
+    OcrStageTimings,
+    build_frame_profile,
+)
 from dramaclip.engines.analysis.transcriber import simplify
 from dramaclip.infra import compute, compute_budget
 from dramaclip.infra.ffmpeg import runner
@@ -113,6 +118,7 @@ def extract_subtitles(
     max_chars: int = _MAX_OCR_CHARS,
     device: str | None = None,
     compute_sink: Callable[[dict[str, Any]], None] | None = None,
+    workers: int | None = None,
 ) -> tuple[list[OcrSegment], tuple[float, float] | None, list[tuple[float, float]] | None]:
     """抽取全集硬字幕条，并回传 (segments, band, 行框列表)。
 
@@ -147,6 +153,7 @@ def extract_subtitles(
             max_frames=max_frames,
             max_chars=max_chars,
             cancel=cancel,
+            workers=workers,
         )
         line_rects = (
             [(float(b.top), float(b.bottom)) for b in lines] if lines is not None else None
@@ -177,11 +184,13 @@ def _recognize_frames(
     max_frames: int,
     max_chars: int,
     cancel: threading.Event | None,
+    workers: int | None = None,
 ) -> tuple[dict[int, FrameResult], int, bool]:
     """分块抽帧并有界在途识别；返回逐帧结果、已用字符与是否触顶。"""
     results_by_index: dict[int, FrameResult] = {}
     chars_used = 0
     budget_hit = False
+    timings = OcrStageTimings()
 
     def _recognize(indexed: tuple[int, Path]) -> tuple[int, FrameResult]:
         index, frame = indexed
@@ -191,7 +200,9 @@ def _recognize_frames(
         return index, boxes
 
     processed = 0
-    workers = compute_budget.ocr_workers()
+    if workers is None:
+        workers = compute_budget.ocr_workers()
+    wall_start = time.perf_counter()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         for chunk in _iter_sample_frame_chunks(
             video_path,
@@ -200,6 +211,7 @@ def _recognize_frames(
             duration_s=duration_s,
             max_frames=max_frames,
             cancel=cancel,
+            timings=timings,
         ):
             remaining = max_frames - processed
             items = iter(chunk[:remaining])
@@ -256,6 +268,18 @@ def _recognize_frames(
             max_frames,
             chars_used,
             max_chars,
+        )
+    if processed:
+        infer_seconds = float(getattr(ocr, "infer_seconds", 0.0))
+        _LOGGER.info(
+            "OCR 耗时：帧=%d workers=%d 总墙钟=%.1fs 推理累计=%.1fs "
+            "抽帧=%.1fs 平均推理=%.0fms/帧",
+            processed,
+            workers,
+            time.perf_counter() - wall_start,
+            infer_seconds,
+            timings.extract_seconds,
+            1000.0 * infer_seconds / processed,
         )
     return results_by_index, chars_used, budget_hit
 
@@ -477,6 +501,7 @@ def _iter_sample_frame_chunks(
     duration_s: float,
     max_frames: int,
     cancel: threading.Event | None = None,
+    timings: OcrStageTimings | None = None,
 ) -> Iterator[list[tuple[int, Path]]]:
     """按 5 分钟一块抽帧并裁剪字幕带；每块识别后由调用方删帧。"""
     out_dir = work_dir / "ocr_frames"
@@ -496,6 +521,7 @@ def _iter_sample_frame_chunks(
             start_s = chunk_index * _OCR_CHUNK_S
             chunk_s = min(_OCR_CHUNK_S, duration_s - start_s)
             cap = min(_OCR_CHUNK_FRAMES, max_frames - produced)
+            extract_started = time.perf_counter()
             runner.run(
                 [
                     "-hide_banner", "-loglevel", "error", "-y",
@@ -508,6 +534,8 @@ def _iter_sample_frame_chunks(
                 timeout_s=600,
                 cancel=cancel,
             )
+            if timings is not None:
+                timings.add_extract(time.perf_counter() - extract_started)
             frames = sorted(
                 out_dir.glob("f*.jpg"),
                 key=lambda p: int(p.stem[1:]) if p.stem[1:].isdigit() else 0,
@@ -566,7 +594,22 @@ def _merge_runs(results: list[tuple[float, FrameResult]]) -> list[OcrSegment]:
     下刀点判给两条）。改法不是把常量调小（那是拍阈值，空白间隔的兜底会一起削掉），
     而是按邻条位置划分间隔：各让一半，重叠在构造上不可能，隔了空白帧的照旧补满。
     """
-    runs = _collect_runs(_frame_texts(results))
+    frame_texts = _frame_texts(results)
+    runs = _collect_runs(frame_texts)
+    profile = build_frame_profile(frame_texts, similar=_similar)
+    if profile.frames:
+        _LOGGER.info(
+            "OCR 帧画像：采样 %d，空白 %d，有字 %d，事后同文稳定帧 %d"
+            "（占有字 %.1f%% / 全部 %.1f%%，仅统计未跳过），字词 %d，字幕条 %d",
+            profile.frames,
+            profile.empty_frames,
+            profile.text_frames,
+            profile.stable_frames,
+            100.0 * profile.stable_ratio_text,
+            100.0 * profile.stable_ratio_all,
+            profile.chars,
+            len(runs),
+        )
     segments: list[OcrSegment] = []
     for index, run in enumerate(runs):
         head = _HEAD_PAD_S
@@ -637,7 +680,7 @@ def _similar(a: str, b: str) -> bool:
     return a == b or SequenceMatcher(None, a, b).ratio() >= _MERGE_RATIO
 
 
-# ---- OCR 算力档（2026-12-25 裁决：auto 优先 DirectML，失败回 CPU）----
+# ---- OCR 算力档：auto 优先 DirectML，初始化或推理失败回 CPU ----
 # 2026-12-08 曾按 M4000 + CUDA EP 实测无收益（1191ms vs 1136ms/帧）固定 CPU；
 # DirectML 是覆盖 N/A/I 与核显的跨厂商通用后端，同机 PP-OCRv6 字幕样例实测
 # DML 显著快于 CPU 且文本一致（合成样例，真实帧/并发基准待补），故改为 auto
@@ -733,6 +776,9 @@ class _RapidOcrCall:
         self._intent = _device_intent(device)
         self._sink = sink
         self._lock = threading.Lock()
+        self._infer_lock = threading.Lock()
+        self._clock_lock = threading.Lock()
+        self._infer_seconds = 0.0
         self._engine: Any = None
         self._backend = ""
         self._absent_reason = ""
@@ -783,10 +829,33 @@ class _RapidOcrCall:
                 self._backend = "cpu"
             return self._engine, self._backend
 
+    @property
+    def infer_seconds(self) -> float:
+        return self._infer_seconds
+
+    def _run_engine(self, engine: Any, image_path: str) -> Any:
+        started = time.perf_counter()
+        try:
+            return engine(image_path)
+        finally:
+            elapsed = time.perf_counter() - started
+            with self._clock_lock:
+                self._infer_seconds += elapsed
+
     def __call__(self, image_path: str) -> FrameResult:
         engine, backend = self._ensure()
+        if backend == _GPU_BACKEND:
+            # 同一 DML 会话被帧线程池并发调用时，部分驱动会在原生层直接崩溃，
+            # 语言层异常回退接不住；DML 推理连同失败后的重建重试整体串行。
+            with self._infer_lock:
+                return self._invoke(engine, backend, image_path)
+        return self._invoke(engine, backend, image_path)
+
+    def _invoke(
+        self, engine: Any, backend: str, image_path: str
+    ) -> FrameResult:
         try:
-            result = engine(image_path)
+            result = self._run_engine(engine, image_path)
         except Exception as exc:
             if backend != _GPU_BACKEND:
                 raise
@@ -803,7 +872,7 @@ class _RapidOcrCall:
                     self._backend = "cpu"
                 cpu_engine = self._engine
             # CPU 也失败则原样抛出，由外层既有边界按「OCR 失败不阻塞」处理。
-            result = cpu_engine(image_path)
+            result = self._run_engine(cpu_engine, image_path)
             self._send_report("cpu")
             return _normalize_result(result, image_path)
 
