@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-17",
+  "updated": "2026-12-25",
   "root_project_license": "MIT",
   "models": {
     "audiocpp-indextts2": {
@@ -377,6 +377,59 @@
         "分发/使用时向 Ultimate Vocal Remover 及其开发者署名"
       ],
       "notes": "UVR 官方 README 明确模型按 MIT 使用并要求署名；model_repo 发布页无独立 LICENSE，结论以官方 README 为准。"
+    },
+    "audiocpp-whisper-large-v3-turbo": {
+      "asset_type": "model",
+      "license": "MIT",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-25",
+      "evidence": [
+        "https://huggingface.co/amx-community/whisper-large-v3-turbo-GGUF",
+        "https://modelscope.cn/models/efarsoft/whisper-large-v3-turbo-audiocpp-gguf",
+        "https://huggingface.co/openai/whisper-large-v3-turbo"
+      ],
+      "notes": "普通 Whisper large-v3-turbo 的 q8_0 GGUF，MIT；仅作为 audio.cpp crisperwhisper 家族的轻量/多语候选。ModelScope 仓 efarsoft/whisper-large-v3-turbo-audiocpp-gguf 是上游原样转存（字节一致）。不是同家族的 CrisperWhisper 2.0 研究许可权重，本项不下载或分发该研究权重。"
+    },
+    "audiocpp-dots-tts": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-25",
+      "evidence": [
+        "https://huggingface.co/audio-cpp/audio.cpp-gguf",
+        "https://modelscope.cn/models/audio-cpp/audio.cpp-gguf"
+      ],
+      "notes": "DotTTS-MF-GGUF/dots-tts-mf-q8_0.gguf 随 audio.cpp-gguf 分发；许可 Apache-2.0，支持零样本克隆、风格控制与长文。"
+    },
+    "gemma-4-e4b": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-25",
+      "evidence": [
+        "https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF",
+        "https://ai.google.dev/gemma/docs/core/model_card_4"
+      ],
+      "notes": "主模型 gemma-4-E4B-it-Q4_0.gguf + mmproj-gemma-4-E4B-it-Q8_0.gguf；Apache-2.0；本地 llama-server 运行时驱动。"
+    },
+    "gemma-4-e2b": {
+      "asset_type": "model",
+      "license": "Apache-2.0",
+      "status": "approved",
+      "commercial": "allowed",
+      "release_allowed": true,
+      "checked_on": "2026-12-25",
+      "evidence": [
+        "https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF",
+        "https://ai.google.dev/gemma/docs/core/model_card_4"
+      ],
+      "notes": "主模型 gemma-4-E2B-it-Q4_0.gguf + mmproj-gemma-4-E2B-it-Q8_0.gguf；Apache-2.0；本地 llama-server 运行时驱动。"
     }
   }
 }

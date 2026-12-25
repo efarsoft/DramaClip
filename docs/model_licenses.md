@@ -25,6 +25,9 @@
 | audio.cpp GGUF：IndexTTS-2.5 F16 | bilibili-model-license | restricted | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) 转换件，随上游权重许可，与 IndexTTS-2.5 同裁决 |
 | audio.cpp GGUF：Qwen3-TTS 1.7B Base / Kokoro 82M / CosyVoice3 | Apache-2.0 | approved | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf) README 逐族标注原模型许可 |
 | Qwen3-VL 2B / 4B / 8B GGUF | Apache-2.0 | approved | [2B ModelScope](https://modelscope.cn/models/Qwen/Qwen3-VL-2B-Instruct-GGUF)、[4B HF](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF)、[8B HF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) |
+| Whisper large-v3-turbo Q8 GGUF | MIT | approved | [GGUF 仓库](https://huggingface.co/amx-community/whisper-large-v3-turbo-GGUF)；[ModelScope 原样转存](https://modelscope.cn/models/efarsoft/whisper-large-v3-turbo-audiocpp-gguf)；普通 Whisper 权重，非 CrisperWhisper 2.0 研究权重 |
+| audio.cpp GGUF：DotTTS-MF Q8 | Apache-2.0 | approved | [audio.cpp-gguf](https://huggingface.co/audio-cpp/audio.cpp-gguf)；支持零样本克隆、风格控制与长文 |
+| Gemma 4 E4B / E2B GGUF | Apache-2.0 | approved | [E4B](https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF)、[E2B](https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF)、[模型卡](https://ai.google.dev/gemma/docs/core/model_card_4) |
 | ACE-Step v1.5 DiT / VAE / LM | MIT | approved | [ModelScope](https://modelscope.cn/models/ACE-Step/acestep-v15-sft) |
 | ACE-Step 文本编码器（Qwen3-Embedding-0.6B） | Apache-2.0 | approved | [ModelScope](https://modelscope.cn/models/qwen/Qwen3-Embedding-0.6B) |
 | demucs / HTDemucs | 代码 MIT；权重研究条款 | restricted | [demucs 仓库](https://github.com/facebookresearch/demucs)、[MUSDB18](https://sigsep.github.io/datasets/musdb.html) |
@@ -58,3 +61,4 @@
 - 2026-12-16：补登记 audio.cpp 运行时（Apache-2.0）与四款 GGUF 模型包（IndexTTS-2.5 受限、Qwen3-TTS / Kokoro / CosyVoice3 为 Apache-2.0）。
 - 2026-12-16：旧 PyTorch 配音模型 Kokoro-82M / IndexTTS-2.5 / Fun-CosyVoice3-0.5B / CosyVoice-300M 从清单与台账退役；受限裁决延续到 audiocpp-indextts2 与 indextts-src。
 - 2026-12-17：旧本地 ASR（faster-whisper / SenseVoice / Paraformer / Fun-ASR-Nano / FSMN-VAD / CAM++）与旧 Python 运行环境退役，台账移除对应条目；本地识别统一为 audio.cpp + MOSS-Transcribe-Diarize。
+- 2026-12-25：第一批可选模型补登记：Whisper large-v3-turbo（MIT，HF 独有源）、DotTTS-MF（Apache-2.0）、Gemma 4 E4B/E2B（Apache-2.0）。

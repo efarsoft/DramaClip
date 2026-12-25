@@ -30,6 +30,7 @@ FAMILIES: tuple[str, ...] = (
     "voxcpm2",
     "moss_tts_local",
     "fireredtts3",
+    "dots_tts",
 )
 #: 人声分离候选家族，目录同样按家族名组织
 SEP_FAMILIES: tuple[str, ...] = (
@@ -51,6 +52,7 @@ ASR_DIRS: dict[str, tuple[str, str]] = {
     "qwen3_asr_0.6b": ("qwen3_asr", "asr"),
     "nemotron_3_diar": ("nemotron_3_diar", "diar"),
     "fun_asr_nano": ("fun_asr_nano", "asr"),
+    "whisper_large_v3_turbo": ("crisperwhisper", "asr"),
 }
 TASK_FAMILIES: dict[str, tuple[str, ...]] = {
     "tts": FAMILIES,

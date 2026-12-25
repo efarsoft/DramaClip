@@ -9,11 +9,14 @@ from __future__ import annotations
 
 from typing import Any
 
-# llama.cpp 视觉三档的显存门槛（GB，估算模型 + KV 上下文）。
+# llama.cpp 视觉档位的显存门槛（GB，估算模型 + KV 上下文）；键与 ModelSpec.model_id
+# 末段一致，前端 visualCapKey 直接拼成 local_visual_<suffix>。
 _VISUAL_MIN_VRAM_GB = {
-    2: 4.0,
-    4: 6.0,
-    8: 8.0,
+    "2b": 4.0,
+    "4b": 6.0,
+    "8b": 8.0,
+    "e4b": 6.0,
+    "e2b": 4.0,
 }
 
 
@@ -34,9 +37,9 @@ def profile(
         or ("cuda" if is_nvidia else "cpu")
     ).strip().lower()
     caps: list[str] = []
-    for size, min_gb in _VISUAL_MIN_VRAM_GB.items():
+    for suffix, min_gb in _VISUAL_MIN_VRAM_GB.items():
         if backend != "cuda" or not is_nvidia or gpu_vram_gb >= min_gb:
-            caps.append(f"local_visual_{size}b")
+            caps.append(f"local_visual_{suffix}")
 
     summary = _summary(
         gpu_name=gpu_name,

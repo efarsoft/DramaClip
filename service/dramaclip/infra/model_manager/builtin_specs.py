@@ -12,6 +12,14 @@ from dramaclip.infra.model_manager.registry import ModelSpec
 _VL2B_FILES = ("Qwen3VL-2B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf")
 _VL4B_FILES = ("Qwen3VL-4B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf")
 _VL8B_FILES = ("Qwen3VL-8B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf")
+_GEMMA_E4B_FILES = (
+    "gemma-4-E4B-it-Q4_0.gguf",
+    "mmproj-gemma-4-E4B-it-Q8_0.gguf",
+)
+_GEMMA_E2B_FILES = (
+    "gemma-4-E2B-it-Q4_0.gguf",
+    "mmproj-gemma-4-E2B-it-Q8_0.gguf",
+)
 
 _SPECS: tuple[ModelSpec, ...] = (
     # audio.cpp 引擎（GGUF 单文件，运行时另由 audio_assets 管）：按家族各登记一款，目录名
@@ -158,6 +166,26 @@ _SPECS: tuple[ModelSpec, ...] = (
         desc="本地离线版 FireRedTTS3 Instruct：指令条件音色设计、语意/声学编辑；未评测",
         required_files=("FireRedTTS3-Instruct-GGUF/fireredtts3-instruct-q8_0.gguf",),
         download_files=("FireRedTTS3-Instruct-GGUF/fireredtts3-instruct-q8_0.gguf",),
+    ),
+    ModelSpec(
+        model_id="audiocpp-dots-tts",
+        kind="tts",
+        engine="audiocpp",
+        repo_id="audio-cpp/audio.cpp-gguf",
+        ms_repo="audio-cpp/audio.cpp-gguf",
+        placement="tts/audiocpp/dots_tts",
+        name="DotTTS-MF GGUF（克隆+风格）",
+        notes="约 3.0GB；q8 单文件 GGUF（另有 bf16 4.8GB 未登记）；Apache-2.0；"
+        "MeanFlow 10 步零样本克隆，支持参考文本预填、风格控制、长文与编辑；"
+        "需先安装本地语音运行时（与模型分开下载）",
+        size_label="~3.0GB",
+        tier="accurate",
+        speed=3,
+        quality=5,
+        desc="本地离线版 DotTTS-MF：零样本克隆、风格控制、长文；"
+        "公开 Seed-TTS 中文 CER 0.94% / SIM 0.805，本机未评测",
+        required_files=("DotTTS-MF-GGUF/dots-tts-mf-q8_0.gguf",),
+        download_files=("DotTTS-MF-GGUF/dots-tts-mf-q8_0.gguf",),
     ),
     # ---- 语音识别（audio.cpp，组合模式）：候选 = 转写模型 ＋ 伴随模型。转写自己不出说话人的
     # 配说话人分离，不出逐字时间的配对齐。伴随模型放在各自的目录里，所有候选共用一份，随
@@ -317,8 +345,32 @@ _SPECS: tuple[ModelSpec, ...] = (
         download_files=("sensevoice-small-q8-audiocpp-v1.gguf",),
         ms_files=("sensevoice-small-q8.gguf",),
     ),
-    # ---- 视觉轨（vision）：Qwen3-VL 三档，GGUF+mmproj 双文件（运行时 = engines/vision 的
-    # llama-server 会话；耗时数字是 2026-11-12 真机实测，只写量过的档）----
+    ModelSpec(
+        model_id="audiocpp-whisper-large-v3-turbo",
+        kind="asr",
+        engine="audiocpp",
+        # ModelScope 没有 audio.cpp 官方包；用原样转存的 audio.cpp 专用 GGUF（字节与 HF 一致），
+        # 下载源因此优先 ModelScope，再降级 hf_mirror / huggingface。
+        repo_id="amx-community/whisper-large-v3-turbo-GGUF",
+        ms_repo="efarsoft/whisper-large-v3-turbo-audiocpp-gguf",
+        placement="asr/audiocpp/whisper_large_v3_turbo",
+        name="Whisper large-v3-turbo GGUF（本地转写）",
+        requires=("audiocpp-nemotron-diarization",),
+        notes="约 1.03GB（转写 0.93GB + 分离 0.1GB）；q8 单文件 GGUF；MIT；"
+        "普通 Whisper 权重，不是 CrisperWhisper 2.0 研究权重；原生逐字时间、文本带标点；"
+        "中文准确度低于默认 MOSS，定位轻量/多语/对照候选；需语音运行时（另一个下载入口）",
+        size_label="~1.03GB",
+        tier="fast",
+        speed=5,
+        quality=3,
+        desc="轻量多语对照档：原生逐字时间、文本带标点；说话人由随附的分离模型补",
+        required_files=("whisper-large-v3-turbo-q8_0.gguf",),
+        download_files=("whisper-large-v3-turbo-q8_0.gguf",),
+        ms_files=("whisper-large-v3-turbo-q8_0.gguf",),
+    ),
+    # ---- 视觉轨（vision）：Qwen3-VL 三档 + Gemma 4 两档，GGUF+mmproj 双文件
+    # （运行时 = engines/vision 的 llama-server 会话；耗时数字是 2026-11-12 真机实测，
+    # 只写量过的档）----
     ModelSpec(
         model_id="qwen3-vl-2b",
         kind="vision",
@@ -374,6 +426,42 @@ _SPECS: tuple[ModelSpec, ...] = (
         download_files=_VL8B_FILES,
     ),
     ModelSpec(
+        model_id="gemma-4-e4b",
+        kind="vision",
+        engine="gemma4_vl",
+        repo_id="ggml-org/gemma-4-E4B-it-GGUF",
+        ms_repo="ggml-org/gemma-4-E4B-it-GGUF",
+        placement="vl/gemma-4-e4b",
+        name="Gemma 4 E4B（视觉·均衡档）",
+        notes="约 5.15GB（主模型 Q4_0 + mmproj Q8_0）；Apache-2.0；"
+        "由本地视觉推理运行时驱动，支持图文/音视频输入；N 卡可整模型卸载；本机未评测",
+        size_label="~5.15GB",
+        tier="balanced",
+        speed=3,
+        quality=3,
+        desc="逐集画面理解·均衡档候选：Apache-2.0 多模态；本机未评测",
+        required_files=_GEMMA_E4B_FILES,
+        download_files=_GEMMA_E4B_FILES,
+    ),
+    ModelSpec(
+        model_id="gemma-4-e2b",
+        kind="vision",
+        engine="gemma4_vl",
+        repo_id="ggml-org/gemma-4-E2B-it-GGUF",
+        ms_repo="ggml-org/gemma-4-E2B-it-GGUF",
+        placement="vl/gemma-4-e2b",
+        name="Gemma 4 E2B（视觉·轻量档）",
+        notes="约 3.4GB（主模型 Q4_0 + mmproj Q8_0）；Apache-2.0；"
+        "由本地视觉推理运行时驱动，低显存档；N 卡可整模型卸载；本机未评测",
+        size_label="~3.4GB",
+        tier="fast",
+        speed=4,
+        quality=2,
+        desc="逐集画面理解·轻量档候选：Apache-2.0 多模态；本机未评测",
+        required_files=_GEMMA_E2B_FILES,
+        download_files=_GEMMA_E2B_FILES,
+    ),
+    ModelSpec(
         model_id="audiocpp-ace-step",
         kind="music",
         engine="audiocpp",
@@ -418,8 +506,9 @@ _SPECS: tuple[ModelSpec, ...] = (
         ms_repo="",
         placement="asr/dashscope-cloud-asr",
         name="百炼语音识别（云端）",
-        notes="需 API Key（asr.api_key）；按音频时长计费；说话人分离跟随 asr.diarization；"
-        "本地音频切片同步转写（单次≤5分钟，自动上传）；模型可换 fun-asr（无分离）；需联网",
+        notes="需 API Key（asr.api_key），可填百炼业务空间地址（asr.base_url，…/api/v1）；"
+        "按音频时长计费；说话人分离跟随 asr.diarization；本地切片按 Base64 Data URI "
+        "同步转写（单次≤5分钟）；模型可换 fun-asr（无分离）；需联网",
         size_label="—（云端）",
         tier="accurate",
         speed=5,
@@ -452,7 +541,8 @@ _SPECS: tuple[ModelSpec, ...] = (
         ms_repo="",
         placement="tts/cosyvoice-cloud",
         name="百炼语音合成（云端）",
-        notes="需 API Key（tts.api_key）；按字符计费；音色传云端音色/克隆 id（按模型代际，"
+        notes="需 API Key（tts.api_key），可填百炼业务空间地址（tts.base_url，…/api/v1）；"
+        "按字符计费；音色传云端音色/克隆 id（按模型代际，"
         "CosyVoice v2/v3 与 Qwen-Audio-TTS 三族音色互不相通）；需联网",
         size_label="—（云端）",
         tier="balanced",

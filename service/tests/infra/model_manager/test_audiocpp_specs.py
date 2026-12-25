@@ -27,6 +27,10 @@ _EXPECTED = {
         "fireredtts3",
         "FireRedTTS3-Instruct-GGUF/fireredtts3-instruct-q8_0.gguf",
     ),
+    "audiocpp-dots-tts": (
+        "dots_tts",
+        "DotTTS-MF-GGUF/dots-tts-mf-q8_0.gguf",
+    ),
 }
 
 
@@ -168,17 +172,58 @@ def test_download_parts_adds_only_the_missing_companions(tmp_path: Path) -> None
 
 
 def test_every_asr_candidate_lists_modelscope_first() -> None:
-    """识别候选与伴随模型的自动下载源一律 ModelScope 优先（选了 auto 就先走它）。"""
+    """有 ModelScope 镜像的识别候选与伴随模型一律 ModelScope 优先；HF 独有项自动从 hf_mirror 起。"""
     checked = 0
+    hf_only: set[str] = set()
     for spec in builtin_specs():
         if spec.kind != "asr" or spec.engine != "audiocpp" or not spec.repo_id:
             continue
         checked += 1
-        assert spec.ms_repo, spec.model_id
+        if not spec.ms_repo:
+            hf_only.add(spec.model_id)
+            assert downloader.source_chain("auto", spec)[0][0] == "hf_mirror", spec.model_id
+            continue
         assert spec.sources()[0] == ("modelscope", spec.ms_repo), spec.model_id
         assert downloader.source_chain("auto", spec)[0][0] == "modelscope", spec.model_id
         assert downloader.source_chain("hf_mirror", spec)[0][0] == "hf_mirror", spec.model_id
+    assert hf_only == set()
     assert checked >= 8
+
+
+def test_whisper_candidate_uses_modelscope_mirror_and_reuses_diarization_companion(
+    tmp_path: Path,
+) -> None:
+    spec = _spec("audiocpp-whisper-large-v3-turbo")
+    assert spec.placement == "asr/audiocpp/whisper_large_v3_turbo"
+    assert spec.requires == ("audiocpp-nemotron-diarization",)
+    assert spec.ms_files == ("whisper-large-v3-turbo-q8_0.gguf",)
+    assert spec.sources() == [
+        ("modelscope", "efarsoft/whisper-large-v3-turbo-audiocpp-gguf"),
+        ("hf_mirror", "amx-community/whisper-large-v3-turbo-GGUF"),
+        ("huggingface", "amx-community/whisper-large-v3-turbo-GGUF"),
+    ]
+    assert audiocpp_runtime.ASR_DIRS["whisper_large_v3_turbo"] == ("crisperwhisper", "asr")
+    models_dir = tmp_path / "models"
+    assert [part.model_id for part in downloader.download_parts(spec, models_dir)] == [
+        "audiocpp-whisper-large-v3-turbo",
+        "audiocpp-nemotron-diarization",
+    ]
+    dest = downloader._dest(models_dir, spec, spec.download_files[0])
+    assert dest == models_dir / spec.placement / "whisper-large-v3-turbo-q8_0.gguf"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"GGUF")
+    assert registry.detect_status(models_dir, spec)["status"] == "not_installed", (
+        "缺分离伴随不算装齐"
+    )
+    companion = downloader._dest(
+        models_dir,
+        _spec("audiocpp-nemotron-diarization"),
+        "nemotron-3-diarization-q8_0.gguf",
+    )
+    companion.parent.mkdir(parents=True, exist_ok=True)
+    companion.write_bytes(b"GGUF")
+    assert registry.detect_status(models_dir, spec)["status"] == "installed"
+    assert registry.verify(models_dir, spec)["ok"] is True
 
 
 def test_modelscope_mirror_may_use_a_different_file_name(tmp_path: Path) -> None:

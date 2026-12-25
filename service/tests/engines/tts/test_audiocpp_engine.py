@@ -260,6 +260,32 @@ def test_engine_clone_payload_carries_emotion_and_duration(
     assert fake_server.instances[-1].closed is True
 
 
+def test_dots_tts_candidate_clones_with_reference_audio(tmp_path: Path, fake_server: Any) -> None:
+    data_dir = tmp_path / "data"
+    _install_runtime(data_dir, "cpu")
+    models_dir = data_dir / "models"
+    _write_model(models_dir, "dots_tts")
+    ref = tmp_path / "seed.wav"
+    ref.write_bytes(b"RIFF")
+
+    engine = AudiocppEngine(
+        factory.model_dir(models_dir, "audiocpp"),
+        device="auto",
+        data_dir=data_dir,
+        model="audiocpp-dots-tts",
+    )
+    caps = engine.capabilities()
+    assert caps.available is True and caps.supports_cloning is True
+    assert caps.supports_emotion is False
+
+    out = tmp_path / "out.wav"
+    engine.synthesize("你好，世界。", str(ref), out)
+    assert out.read_bytes() == _FakeAudiocppServer.reply
+    payload = fake_server.instances[-1].payloads[-1]
+    assert payload["model"] == "dots_tts" and payload["voice_ref"] == str(ref.resolve())
+    engine.release_worker()
+
+
 def test_engine_kokoro_voice_payload_and_factory_wiring(tmp_path: Path, fake_server: Any) -> None:
     data_dir = tmp_path / "data"
     models_dir = data_dir / "models"

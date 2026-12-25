@@ -45,7 +45,7 @@ _FILE_RATCHET: dict[str, int] = {
     # 同读一份运行时标记，拆开会让「装了哪档 / 跑在哪档」两处各说各话；
     # 随运行时收进会话层时一起拆。+9：TTS 家族表加四个候选家族（每族一行）。
     # 语音家族与安装/下载态继续扩展，现值上调；随运行时收进会话层时降。
-    "dramaclip/engines/tts/audiocpp_runtime.py": 891,
+    "dramaclip/engines/tts/audiocpp_runtime.py": 893,
     # 证据接地三档策略（EvidencePolicy / 档位覆盖归一 / 证据校验与警告）与角度校验
     # 同属一份选题契约，拆开会让档位阈值与校验两处各说各话；随 angles 按校验/提示词
     # 分模块时一起降。故事线逐句接地与跨批去重并入后继续膨胀，随接地校验/
