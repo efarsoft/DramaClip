@@ -211,6 +211,25 @@ def _render(
     return calls
 
 
+def test_segment_parallel_setting_reaches_export_plan(
+    monkeypatch: pytest.MonkeyPatch, memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """export.segment_parallel 经 render_export 解析后作为 parallel 传给 export_plan。"""
+    context, export_id, plan_row, plan_data, _episode_id = _seed_original(memory_db, tmp_path)
+    context.settings["export.segment_parallel"] = "3"
+
+    captured: dict[str, Any] = {}
+    real_export_plan = encoder.export_plan
+
+    def _spy(*args: Any, **kwargs: Any) -> Any:
+        captured["parallel"] = kwargs.get("parallel")
+        return real_export_plan(*args, **kwargs)
+
+    monkeypatch.setattr(encoder, "export_plan", _spy)
+    _render(monkeypatch, context, export_id, plan_row, plan_data)
+    assert captured["parallel"] == 3
+
+
 def _ass_file(context: SimpleNamespace, export_id: str, index: int = 0) -> Path:
     return Path(context.work_dir) / "export" / export_id / f"seg_{index:03d}.ass"
 
@@ -320,7 +339,7 @@ def test_dialogue_subtitle_without_band_is_byte_identical(
     again = _ass_file(context2, export_id2).read_text(encoding="utf-8")
     assert no_band == again
     style = next(ln for ln in no_band.splitlines() if ln.startswith("Style: DC,"))
-    assert style.split(",")[-2].strip() == "90"
+    assert style.split(",")[-2].strip() == "384"
 
 
 def test_dialogue_subtitle_survives_garbage_band(
@@ -334,7 +353,7 @@ def test_dialogue_subtitle_survives_garbage_band(
         assert calls, f"垃圾 band {garbage!r} 让渲染没出段命令"
         ass = _ass_file(context, export_id).read_text(encoding="utf-8")
         style = next(ln for ln in ass.splitlines() if ln.startswith("Style: DC,"))
-        assert style.split(",")[-2].strip() == "90", f"垃圾 band {garbage!r} 改了 MarginV"
+        assert style.split(",")[-2].strip() == "384", f"垃圾 band {garbage!r} 改了 MarginV"
 
 
 def test_stale_out_of_shape_line_rect_never_reaches_delogo(
@@ -450,13 +469,13 @@ def test_burn_subtitle_covers_source_band(
     assert style.split(",")[-2].strip() == str(expected)
 
 
-def test_burn_subtitle_non_overlapping_band_keeps_preset(
+def test_burn_subtitle_bottom_band_follows_band_within_floor(
     monkeypatch: pytest.MonkeyPatch, memory_db: sqlite3.Connection, tmp_path: Path
 ) -> None:
-    """band 顶低于我们字幕底边（不重叠）→ 不无谓抬字幕，保持 90。"""
+    """band 贴底（0.98–1.0）→ 跟随带位、被带内下限钳在 80（不再回退 20% 预设边距）。"""
     context, export_id, plan_row, plan_data, episode_id = _seed_narrated(memory_db, tmp_path)
     analysis_repo.update_subtitle_band(memory_db, episode_id, json.dumps([0.98, 1.0]))
     _render(monkeypatch, context, export_id, plan_row, plan_data)
     ass = _ass_file(context, export_id).read_text(encoding="utf-8")
     style = next(ln for ln in ass.splitlines() if ln.startswith("Style: DC,"))
-    assert style.split(",")[-2].strip() == "90"
+    assert style.split(",")[-2].strip() == "80"

@@ -65,7 +65,8 @@ _FILE_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/scriptwriter.py": 830,
     # ASS 字幕渲染：样式头、布局压位、逐行花字与逐字节奏同属一份渲染器；词级放大
     # 的行内字号状态并入花字 span，随字幕样式拆模块时降回文件帽内。
-    "dramaclip/engines/subtitle/ass_generator.py": 862,
+    # +31：预设 fallback 对齐调研字高与安全区，带内压位下限与 fallback 边距解耦（同一渲染器职责）。
+    "dramaclip/engines/subtitle/ass_generator.py": 893,
     # 规划 flow：运行设置注入、评分/复述反馈与故事线兜底同链，随规划阶段拆分。
     "dramaclip/flows/narration.py": 1003,
     # 方案批量执行器：选题、证据、故事线去重与单方案落库同链，随批量编排拆分。

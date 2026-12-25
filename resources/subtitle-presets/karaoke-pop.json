@@ -38,10 +38,10 @@
     }
   },
   "font": {
-    "size": 80,
+    "size": 88,
     "bold": true,
     "outline_width": 3,
     "shadow": 1,
-    "margin_v": 10
+    "margin_v": 384
   }
 }

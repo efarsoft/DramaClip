@@ -31,7 +31,10 @@ _DEFAULT_EMPHASIS_EMOTIONS = ("anger", "triumph")
 _PLAY_RES_X = 1080
 _PLAY_RES_Y = 1920
 _SIDE_MARGIN_PX = 40
-_DEFAULT_FONT_SIZE = 64
+# 预设缺字段时的兜底：字号/边距对齐调研 §11.6 的竖屏量化（字高 4.5%–6% ≈ 86–115px；
+# 下安全区 20% ≈ 384px）。内置预设都显式给了值，这里是异常形状的最后一道保险。
+_DEFAULT_FONT_SIZE = 88
+_DEFAULT_MARGIN_V = 384
 # 一个全角字的步进宽度对 ASS 字号的百分比。随包字面（resources/fonts 那份 Noto Sans SC
 # Regular）在 bundled ffmpeg 8.1.1 上逐字量得 0.6906 em——它等于 unitsPerEm 1000 ÷
 # (ascender 1160 + descender 288)，即 libass 经 DirectWrite 把 ASS 字号换算成字身的那
@@ -88,13 +91,25 @@ def _placement(
     preset_margin_v = _margin_v(preset, canvas)
     if alignment == 2:
         font = canvas.font_px(preset) if canvas is not None else _font_size(preset)
-        return (alignment, cover_band_margin_v(source_band, preset_margin_v, canvas, font))
+        # 带内压位的下限与 fallback 边距解耦：margin_v 现在是
+        # 「无源带时的安全区边距」（≈20%），若再兼作带内下限会把底部的源带一起
+        # 抬高、覆盖承诺落空——带内下限单独走 _BAND_MARGIN_FLOOR_PX。
+        return (
+            alignment,
+            cover_band_margin_v(
+                source_band,
+                preset_margin_v,
+                canvas,
+                font,
+                floor_margin_v=_band_floor_margin(canvas),
+            ),
+        )
     return (alignment, preset_margin_v)
 
 
 def _margin_v(preset: dict[str, Any], canvas: Canvas | None = None) -> int:
     """预设 MarginV（基准 1080×1920 坐标）→ 实际画布坐标，纵向线性缩放。"""
-    preset_value = int(preset.get("font", {}).get("margin_v", 80))
+    preset_value = int(preset.get("font", {}).get("margin_v", _DEFAULT_MARGIN_V))
     # 只做坐标缩放；源带避让归 _placement 的贴底分支（它知道布局适不适用）
     return round(preset_value * (canvas.y / _PLAY_RES_Y)) if canvas is not None else preset_value
 
@@ -111,9 +126,21 @@ def _margin_v(preset: dict[str, Any], canvas: Canvas | None = None) -> int:
 # - \an2（bottom_bar）下 MarginV = 字幕**盒底**距画面**底边**的像素数。
 # - 目标 top 是距画面**顶**的比例，故目标中心距画面底 = (1 - center) × PlayResY。
 # - 覆盖 ⇔ 我们的**墨迹中心**落在目标中心 ⇔ MarginV = (1 - center)×PlayResY - 墨迹锚距。
-# - 下限 preset_margin_v：目标比预设字幕线还贴底时不往下挪（预设 80/90 只占画面底 ~4%）。
+# - 下限 floor_margin_v（缺省=preset_margin_v）：目标比该线还贴底时不往下挪。
+#   默认 preset_margin_v 现在是 20% 安全区边距（384），不能再兼作带内下限——
+#   带内压位单独用 _BAND_MARGIN_FLOOR_PX（约 4% 画面高）当下限，否则源字幕带会被
+#   一起抬高、覆盖承诺落空。
 # - 封顶 PlayResY×2/3：目标探到画面中部属异常形状，不把字幕抬出演示区。
 _MARGIN_CAP_RATIO = 2 / 3
+#: 带内压位下限（基准 1920 坐标，约 4.2% 画面高）：源台词带贴底时也不把字压到画面底缘。
+_BAND_MARGIN_FLOOR_PX = 80
+
+
+def _band_floor_margin(canvas: Canvas | None = None) -> int:
+    """带内压位下限（基准 1920 坐标，按画布高线性缩放）。"""
+    if canvas is None:
+        return _BAND_MARGIN_FLOOR_PX
+    return round(_BAND_MARGIN_FLOOR_PX * (canvas.y / _PLAY_RES_Y))
 
 # 超高「带」（>35% 画布高）是满幅文字背景误检——压位跟随它会悬空画面中部
 # （2026-10-09 真机 16:9 片头字幕墙反馈），回退预设边距。覆盖闸取同一条线：
@@ -134,6 +161,8 @@ def cover_band_margin_v(
     preset_margin_v: int,
     canvas: Canvas | None = None,
     font_px: int | None = None,
+    *,
+    floor_margin_v: int | None = None,
 ) -> int:
     """归一化目标矩形 → bottom_bar 布局的 MarginV（墨迹中心对齐矩形中心）。
 
@@ -151,17 +180,18 @@ def cover_band_margin_v(
       调用端优先给**采信行框的并集**（比整带紧，中心即台词墨迹中心），
       行框缺失才回退整带包络；
     - margin = 该中心 - _INK_CENTER_TO_ANCHOR × 字号（盒底锚点换算，见常量注释）；
-    - 下限 preset_margin_v：源字比预设位置还贴底时不往下挪；
+    - 下限 floor_margin_v（缺省=preset_margin_v）：源字比该线还贴底时不往下挪；
     - 封顶 PlayResY×2/3：目标探到画面中部属异常形状，不把字幕抬出演示区。
     """
     if band is None:
         return preset_margin_v
+    floor = preset_margin_v if floor_margin_v is None else floor_margin_v
     res_y = canvas.y if canvas is not None else _PLAY_RES_Y
     top_px, bottom_px = float(band[0]), float(band[1])
     if top_px > 1 or bottom_px > 1:  # 画布像素带：直接用
         margin = res_y - bottom_px
         cap = int(res_y * _MARGIN_CAP_RATIO)
-        return max(preset_margin_v, min(round(margin), cap))
+        return max(floor, min(round(margin), cap))
     top = min(max(top_px, 0.0), 1.0)
     bottom = min(max(bottom_px, 0.0), 1.0)
     if bottom - top > _BAND_GARBAGE_MAX_H:
@@ -171,7 +201,7 @@ def cover_band_margin_v(
     font = font_px if font_px else _DEFAULT_FONT_SIZE
     margin = round((1.0 - center) * res_y - _INK_CENTER_TO_ANCHOR * font)
     cap = int(res_y * _MARGIN_CAP_RATIO)
-    return max(preset_margin_v, min(margin, cap))
+    return max(floor, min(margin, cap))
 
 
 # ── 出片前覆盖性静态闸（业主裁决④：字幕盖在源台词带上，漂了就不出片）──
@@ -313,10 +343,10 @@ def line_char_cap(preset: dict[str, Any], canvas: Canvas | None = None) -> int:
 
     放得下 = 演示区宽度 ÷ 每字步进，步进按随包字面量出来（见 `_GLYPH_ADVANCE_PERCENT`
     的来历）。超出后 libass **不会换行**：整行照样居中铺出去，两端被画框切掉——实测
-    17 字时墨迹占到 x=[25,1053]，越出 40/1040 演示区。三套内置预设的字号（64/72/80）
-    几何档各是 22/20/17 字，都不比「读得完」更紧；字号 96 起才轮到几何档接管（实测
-    上限收到 15 字，16 字就越界）。`max(1, ...)` 只是硬切循环的终止保证，不是承诺。
-    画布非基准时宽/字号/边距同尺缩放，可容纳字数不变——视觉占比恒定。
+    17 字时墨迹占到 x=[25,1053]，越出 40/1040 演示区。内置预设字号 80–88（调研 §11.6
+    的 4.5%–6% 字高带）几何档 16–17 字，都不比「读得完」的 16 更紧；字号 96 起才轮到
+    几何档接管（实测上限收到 15 字，16 字就越界）。`max(1, ...)` 只是硬切循环的终止
+    保证，不是承诺。画布非基准时宽/字号/边距同尺缩放，可容纳字数不变——视觉占比恒定。
     """
     res_x = canvas.x if canvas is not None else _PLAY_RES_X
     margin = canvas.side_margin if canvas is not None else _SIDE_MARGIN_PX
@@ -856,7 +886,8 @@ def build_ass(
         if (event := _event_line(line, preset, source_band, canvas)) is not None
     ]
     ass_text = "\n".join([_header(preset, source_band, canvas), *events]) + "\n"
-    violations = placement_violations(ass_text, source_band, _margin_v(preset, canvas))
+    # 闸的「带心在钳位以下」判据与生成端用同一个下限（带内下限，不是 fallback 边距）
+    violations = placement_violations(ass_text, source_band, _band_floor_margin(canvas))
     if violations:
         raise ValueError("字幕覆盖闸：\n" + "\n".join(violations))
     return ass_text

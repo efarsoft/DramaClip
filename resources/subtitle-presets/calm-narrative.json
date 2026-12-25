@@ -27,10 +27,10 @@
     }
   },
   "font": {
-    "size": 64,
+    "size": 86,
     "bold": false,
     "outline_width": 2,
     "shadow": 1,
-    "margin_v": 80
+    "margin_v": 384
   }
 }

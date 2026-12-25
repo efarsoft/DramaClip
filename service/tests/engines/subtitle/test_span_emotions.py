@@ -102,7 +102,7 @@ def test_karaoke_rhythm_ignores_spans() -> None:
 
 # ---- T3-1 关键词放大：\fs 绝对号 + 区间末回插行级字号 ----
 
-_BASE_FS = 72  # conflict-impact font.size（测试不传 canvas，按预设原字号）
+_BASE_FS = 88  # conflict-impact font.size（测试不传 canvas，按预设原字号）
 
 
 def _emphasis_preset(**cfg: object) -> dict:

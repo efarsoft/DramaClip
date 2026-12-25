@@ -230,8 +230,8 @@ def test_user_block_points_at_the_band_instead_of_canceling_it() -> None:
 
 def test_generation_prompt_prioritizes_scene_emotion_and_diversity() -> None:
     system = _system_sent()
-    assert "冲突正在发生的现场瞬间" in system
-    assert "用环境、肢体体感、刺痛细节表现情绪" in system
+    assert "每 3–5 秒或每场戏至少给一种可见变化" in system
+    assert "不设固定段落配额" in system
     assert "不得只调换原句顺序" in system
     assert "人物要有当下欲望、顾虑或一丝矛盾" in system
     assert "cta 是可选项" in system, "CTA 非必填：提示词里要写清可选，不能写'必须'"

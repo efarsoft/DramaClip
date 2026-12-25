@@ -105,7 +105,7 @@ def test_bottom_bar_keeps_clear_of_frame_edge() -> None:
     """贴底布局的 MarginV 必须是预设留白；10 那档只在居中/置顶时才会出现。"""
     preset = presets.get_preset("conflict-impact")
     ass = build_ass([{"start": 0, "end": 2, "text": "普通台词"}], preset)
-    assert _event_fields(ass)[7] == "90", "bottom_bar 用预设 margin_v=90，不是硬编码 10"
+    assert _event_fields(ass)[7] == "384", "bottom_bar 用预设 margin_v=384（20% 安全区）"
     assert "\\an2" in ass
 
 

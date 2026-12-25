@@ -54,21 +54,36 @@ def test_one_red_blocks_and_names_measured_vs_threshold() -> None:
 
 def test_untested_is_not_a_failure_but_not_a_pass_either() -> None:
     """量不到（缺目标/缺 OCR）：不算越界，但结论必须是「判不了」，不许写通过。"""
-    result = verify_gate.verdict(receipt(loudness=None, safe_zone=None))
+    result = verify_gate.verdict(receipt(loudness=None))
     assert result["ok"] is False, "有未测项就不能回「能交」——判不了≠通过"
     assert result["failed"] == []
-    assert {item["item"] for item in result["untested"]} == {"loudness", "safe_zone"}
+    assert {item["item"] for item in result["untested"]} == {"loudness"}
     lines = verify_gate.describe(result)
     assert any(text.startswith("未测：响度") for text in lines)
     assert any("未测不算通过" in text for text in lines)
     assert not any(text.startswith("结论：可以交") for text in lines)
 
 
+def test_safe_zone_advisory_does_not_block_or_count_as_untested() -> None:
+    """安全区是劝告项：pass=None 只进 advisories，不影响 ok、不进 untested。"""
+    result = verify_gate.verdict(
+        receipt(safe_zone={"pass": None, "reason": "字幕带底 0.93 进入平台底部互动区"})
+    )
+    assert result["ok"] is True, "其余五项全绿时安全区劝告不能让结论变不能交"
+    assert result["untested"] == []
+    assert [item["item"] for item in result["advisories"]] == ["safe_zone"]
+    lines = verify_gate.describe(result)
+    assert any(text.startswith("劝告：字幕安全区") for text in lines)
+    assert any("不影响交付结论" in text for text in lines)
+    assert not any(text.startswith("未测：") for text in lines)
+
+
 def test_missing_receipt_counts_as_untested() -> None:
-    """从未自检：六项全列未测、ok=False（不能拿「没测」当交付）。"""
+    """从未自检：五项硬判全列未测、ok=False（不能拿「没测」当交付）。"""
     result = verify_gate.verdict(None)
     assert result["ok"] is False
     assert len(result["untested"]) == len(verify_gate.WATCHED)
+    assert result["advisories"] == []
 
 
 def test_early_receipt_without_thresholds_still_renders() -> None:
@@ -128,5 +143,11 @@ def test_cli_exit_codes(tmp_path: Path) -> None:
     )
     assert module.main(["--receipt", str(bad)]) == 1
     partial = tmp_path / "partial.json"
-    partial.write_text(json.dumps(receipt(safe_zone=None)), encoding="utf-8")
+    partial.write_text(json.dumps(receipt(loudness=None)), encoding="utf-8")
     assert module.main(["--receipt", str(partial)]) == 2
+    advisory = tmp_path / "advisory.json"
+    advisory.write_text(
+        json.dumps(receipt(safe_zone={"pass": None, "reason": "字幕带底进入平台底部互动区"})),
+        encoding="utf-8",
+    )
+    assert module.main(["--receipt", str(advisory)]) == 0, "安全区劝告不影响退出码"

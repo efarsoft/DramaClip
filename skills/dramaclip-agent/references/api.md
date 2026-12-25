@@ -189,4 +189,5 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
 
 查某条出片记录终态与自检。请求体 `{"export_id": "e_..."}`，响应即 `export.get` 的
 单条导出记录（`selfcheck` 贴图等 JSON 列已还原为对象）。完成渲染不等于可交：按
-`dramaclip-produce` 的自检判据读取 `selfcheck` 六项，不得跳过。
+`dramaclip-produce` 的自检判据读取 `selfcheck` 五项硬判（duration / narration /
+silence / freeze / loudness）加安全区劝告（safe_zone，只提示、不影响交付结论），不得跳过。

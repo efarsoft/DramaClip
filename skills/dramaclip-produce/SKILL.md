@@ -69,8 +69,10 @@ metadata:
 ```text
 工具：export.get（或 export.list）
 入参：export_id
-看：selfcheck 里的 duration / narration / silence / freeze / loudness / safe_zone 六个键
-判：六项都 pass=true → 可交；任一项 pass=false → 不能交；有 pass=null → 未测，先补测再判
+看：selfcheck 里的五项硬判 duration / narration / silence / freeze / loudness，
+    外加安全区劝告 safe_zone（推断遮罩，只提示、不影响交付结论）
+判：五项硬判都 pass=true 且无 pass=null → 可交；任一项 pass=false → 不能交；
+    有 pass=null → 未测，先补测再判；safe_zone 只进「劝告」，不参与判定
 ```
 
 要看完整判据（含「未测不算通过」与实测 vs 阈值原文），跑脚本：
@@ -78,7 +80,7 @@ metadata:
 ```text
 python scripts/verify_export.py --db <data.db> --export-id <id>
 python scripts/verify_export.py --receipt <成绩单.json>   # 无库时直接喂整条记录或 selfcheck 本体
-退出码：0=全绿无未测 / 1=有越界或从未自检 / 2=无越界但有未测（判不了）
+退出码：0=五项硬判全绿无未测（安全区劝告不影响） / 1=有越界或从未自检 / 2=无越界但有未测（判不了）
 ```
 
 - 有 `selfcheck.contact_sheet` 时打开它（16 格拼图）：画面整体错没错，一眼能看出来，别拖时间轴逐段找

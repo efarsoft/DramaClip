@@ -732,9 +732,9 @@ def build_intro(
     timeline = extend_openings_over_connectives(timeline, material)
     timeline[0] = timeline[0].model_copy(update={"narration_id": _INTRO_SLOT_ID})
     last = timeline[-1]
-    # CTA 非重叠接在末场景之后（2026-10-27 审计 C8）：旧占位「重叠末场景尾部 2s」
-    # 会被渲染期游标修补顶到场景后（floor=末段 end），「压尾帧」语义必然落空——
-    # 不如编排期就按非重叠写，渲染期旁白消化链（头部扩展/尾部收口/弃段留痕）全适配。
+    # 收尾槽（cta-1）非重叠接在末场景之后（2026-10-27 审计 C8）：旧占位「重叠末场景尾部 2s」
+    # 会被渲染期游标修补顶到场景后（floor=末段 end），「压尾帧」语义必然落空——按非重叠写。
+    # CTA 可选：该槽承接收尾句（留缺口 + 可选导看），缺槽只作软提醒（MODE_INTRO_NO_CTA）。
     timeline.append(
         TimelineSegment(
             episode_id=last.episode_id,

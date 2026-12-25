@@ -48,6 +48,11 @@ _IDENTITY_DEATH_RE = re.compile(r"死|亡|杀|真实身份|竟是|身份竟|公�
 _CONCRETE_OBJECT_RE = re.compile(
     r"婚书|玉佩|信物|刀|剑|银子|银两|金|毒|血|诏|旨|印|契|账|银票|地契|书信|遗嘱|密函"
 )
+# 五类具体冲突锚点（调研 §10.2）：与 prompt_rules.hook_concrete_contrast 同口径；软检宁漏勿冤。
+_HOOK_CONFLICT_RE = re.compile(
+    r"争吵|耳光|掌掴|撕|摔|砸|掀|对峙|追|杀|逼|跪|押|抢|夺|拦|堵|绑|翻脸|身份|总裁|董事长|千金|少爷|保姆|保洁|保安|赘婿|落魄|豪门|首富|乞丐|继承人|"
+    r"秘密|误会|错认|冒充|偷听|真相|证据|录音|短信|消息|照片|病历|遗嘱|合同|协议|倒计时|期限|只剩|最后一天|来不及|婚礼|开庭|航班|到期|伪装|揭穿|真面目|竟是|原来是|其实是|摊牌"
+)
 # 编造外实体粗筛：仅盯「姓氏+称谓」式专名（百家姓首字 + 常见称谓尾字），大幅降噪；
 # 仍标 soft+需人工，因为中文无大小写，纯靠字形无法 100% 判定。
 _SURNAME = (
@@ -151,8 +156,8 @@ def _narrative_texture_findings(segs: list[dict[str, Any]]) -> list[Finding]:
         "NARR_EMOTION_BEAT", "fund_full", "soft",
         not beatless,
         "情绪落点分布健康" if not beatless
-        else f"连续 {window} 段无体感/心理落点的窗口：{beatless[:3]}"
-        "——事件复述连排，情绪共鸣偏薄",
+        else f"连续 {window} 段无情绪/体感落点的窗口：{beatless[:3]}"
+        "——事件复述连排，情绪共鸣偏薄；在关键情绪转折处补一处动作或体感即可（不设固定配额）",
         location=";".join(f"segments[{i}]" for i in beatless[:3]) if beatless else "",
         prompt_quote=_RULES["body_sensation_sparse"],
         needs_human=True,
@@ -412,14 +417,14 @@ def _episode_pack_findings(
 
 
 def _hook_findings(hook: str) -> list[Finding]:
-    """结构组三：空泛悬念与无具体锚点都属风格，soft + 需人工，不硬拒。"""
+    """结构组三：空泛悬念/无具体锚点属风格，soft+需人工，不硬拒（五类冲突锚点，不用长度兜底）。"""
     hook_empty = bool(_SUSPECT_EMPTY_RE.search(hook))
     hook_has_anchor = bool(
         _has_chinese_num(hook)
         or _ARABIC_NUM_RE.search(hook)
         or _IDENTITY_DEATH_RE.search(hook)
         or _CONCRETE_OBJECT_RE.search(hook)
-        or len(hook) >= 12  # 够长的 hook 通常已带具体内容，不再误杀
+        or _HOOK_CONFLICT_RE.search(hook)
     )
     return [
         Finding(
@@ -432,8 +437,8 @@ def _hook_findings(hook: str) -> list[Finding]:
         Finding(
             "STRUCT_HOOK_ANCHOR", "structure", "soft",
             hook_has_anchor,
-            "hook 含具体反差锚点（数字/身份/生死/物件）" if hook_has_anchor
-            else "hook 未检出具体反差锚点（可能偏虚，需人工复核）",
+            "hook 含具体冲突锚点（冲突/身份/生死/数字/秘密/期限/揭示/物件）" if hook_has_anchor
+            else "hook 未检出具体冲突锚点（可能偏虚，需人工复核）",
             location="hook" if not hook_has_anchor else "",
             prompt_quote=_RULES["hook_concrete_contrast"],
             needs_human=True,
@@ -514,8 +519,8 @@ def _speaker_and_meta_findings(
     findings.append(Finding(
         "FUND_SPEAKER_RESOLVE", "fund_base", "soft",
         not unresolved,
-        "声纹标签 [角色X] 已全部换成推断真名" if not unresolved
-        else f"仍存在未解析声纹标签的片段下标：{unresolved}（应换真名或保留原标签并说明）",
+        "声纹标签 [角色X] 已全部解析为剧里称呼/代称" if not unresolved
+        else f"仍存在未解析声纹标签的片段下标：{unresolved}（应换剧里称呼/代称或保留原标签并说明）",
         location="segments" if unresolved else "",
         prompt_quote=_RULES["speaker_tag_realname"],
         needs_human=True,
@@ -774,9 +779,7 @@ def _person_intro_findings(
 def review_script(
     script: dict[str, Any],
     transcript: list[dict[str, Any]] | None = None,
-    *,
-    prior_texts: list[str] | None = None,
-    episode_durations: dict[int, float] | None = None,
+    *, prior_texts: list[str] | None = None, episode_durations: dict[int, float] | None = None,
 ) -> ReviewReport:
     """审查 _STRUCTURE_PROMPT + 基本功层（full）约束。
 
@@ -828,11 +831,8 @@ def review_script(
 
 
 def audit_script(
-    script: Any,
-    transcript: list[dict[str, Any]] | None = None,
-    *,
-    prior_texts: list[str] | None = None,
-    episode_durations: dict[int, float] | None = None,
+    script: Any, transcript: list[dict[str, Any]] | None = None,
+    *, prior_texts: list[str] | None = None, episode_durations: dict[int, float] | None = None,
 ) -> ReviewReport:
     """编剧链内联审查封装：`Script` 模型（或同形 dict）→ 规则审查报告。
 

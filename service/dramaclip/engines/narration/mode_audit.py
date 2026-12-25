@@ -169,12 +169,14 @@ def _audit_intro(
             )
         )
     if not any(segment.narration_id == _CTA_SLOT for segment in plan.timeline):
+        # CTA 可选：不写导看、收尾停在悬念上也成立；只有写了
+        # 导看才需要 cta-1 承接。缺槽只作软提醒，不拦交付。
         found.append(
             _fail(
                 "MODE_INTRO_NO_CTA",
-                "hard",
-                "结尾没有 CTA 槽位",
-                fix_hint="编排器应补 cta-1 段",
+                "soft",
+                "结尾没有 CTA 槽位（CTA 可选：不写导看也成立，写了才需 cta-1 承接）",
+                fix_hint="如需导看可在编排器补 cta-1 段；不写导看不影响交付",
             )
         )
     return found

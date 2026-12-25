@@ -106,11 +106,11 @@ def test_climax_layout_bottoms_with_and_without_band() -> None:
 
     baseline = build_ass(lines, preset)
     assert "\\an2" in baseline, "无源带 → 贴预设边距，不居中"
-    assert _event_fields(baseline)[7] == "90", "无带时用预设边距"
+    assert _event_fields(baseline)[7] == "384", "无带时用预设边距（20% 安全区）"
 
     with_band = build_ass(lines, preset, source_band=(0.5, 0.9))
     assert "\\an2" in with_band
-    expected = cover_band_margin_v((0.5, 0.9), 90, None, font_px)
+    expected = cover_band_margin_v((0.5, 0.9), 384, None, font_px)
     assert _event_fields(with_band)[7] == str(expected), "MarginV 按带内压位公式"
     assert "\\fscx112" in with_band, "climax 大字冲击力保留"
 
@@ -142,7 +142,7 @@ def test_garbage_band_falls_back_to_preset_margin() -> None:
     字幕不悬空画面中部（2026-10-09 真机 16:9 片头字幕墙反馈）。"""
     garbage_band = (0.135, 0.816)  # 高 68%：真机误检形状
     ass = build_ass(_LINES, presets.get_preset("conflict-impact"), source_band=garbage_band)
-    assert _event_fields(ass)[7] == "90", "conflict-impact 预设边距 90，不跟随垃圾带"
+    assert _event_fields(ass)[7] == "384", "conflict-impact 预设边距 384，不跟随垃圾带"
 
 
 # ---- 出片前覆盖性静态闸（业主裁决④：字幕要盖在源台词带上，不许漂）--------------

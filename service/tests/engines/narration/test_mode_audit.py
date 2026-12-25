@@ -85,13 +85,17 @@ def test_raw_clip_without_material_does_not_guess() -> None:
     assert _rules(plan) == set()
 
 
-def test_intro_requires_intro_slot_and_cta() -> None:
+def test_intro_requires_intro_slot_and_soft_cta() -> None:
+    """CTA 可选：缺 cta-1 只作软提醒，不再挂 hard。"""
     plan = PlanData(
         mode="intro_narration",
         timeline=[_seg(audio="narration", narration_id="n-1")],
     )
-    found = _rules(plan)
-    assert {"MODE_INTRO_SLOT_MISSING", "MODE_INTRO_NO_CTA"} <= found
+    report = mode_audit.audit_mode(plan)
+    by_id = {f.rule_id: f for f in report.findings if not f.passed}
+    assert {"MODE_INTRO_SLOT_MISSING", "MODE_INTRO_NO_CTA"} <= set(by_id)
+    assert by_id["MODE_INTRO_SLOT_MISSING"].severity == "hard"
+    assert by_id["MODE_INTRO_NO_CTA"].severity == "soft"
 
 
 def test_intro_with_slots_passes() -> None:

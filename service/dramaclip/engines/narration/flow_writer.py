@@ -63,7 +63,7 @@ _MAX_HIGHLIGHTS = 4  # 强拍标注确定性上限：全标 true 就退化成「
 _SOFT_FEEDBACK_RULES = frozenset(
     {
         "STRUCT_EPISODE_JUMP",  # 跳集：表里有相邻集可补，改一句就能修
-        "NARR_EMOTION_BEAT",  # 连续 6 段无体感落点：补一处体感/心理瞬间
+        "NARR_EMOTION_BEAT",  # 连续 6 段无情绪落点：关键转折补一处动作/体感
         "STRUCT_CTA_THREE_PART",  # CTA 导看不全：补行动或悬念
     }
 )

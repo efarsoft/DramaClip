@@ -48,12 +48,12 @@ _DEFAULTS: tuple[dict[str, str], ...] = (
     {
         "mode": "dialogue_narration",
         "label": "剧情解说",
-        "desc": "一条片讲完一个完整故事，完播最高",
+        "desc": "讲清一段完整冲突，结局留钩，完播高",
     },
     {
         "mode": "full_narration",
         "label": "全片解说",
-        "desc": "一部剧一条片，适合盘点号",
+        "desc": "一部剧一条高密解说，关键结局留原剧",
     },
     {
         "mode": "long_story",
