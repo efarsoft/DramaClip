@@ -65,6 +65,16 @@ def update_ocr_segments(conn: sqlite3.Connection, episode_id: str, segments_json
     return cursor.rowcount > 0
 
 
+def update_visual_track(conn: sqlite3.Connection, episode_id: str, track_json: str | None) -> bool:
+    """仅覆盖 visual_track（VL 画面轨 JSON，传 None 即清空），其余列保留。"""
+    cursor = conn.execute(
+        "UPDATE episode_analysis SET visual_track = ?, analyzed_at = ? WHERE episode_id = ?",
+        (track_json, int(time.time() * 1000), episode_id),
+    )
+    conn.commit()
+    return cursor.rowcount > 0
+
+
 def update_subtitle_band(conn: sqlite3.Connection, episode_id: str, band_json: str) -> bool:
     """仅覆盖 subtitle_band（A2 源硬字幕带，JSON [top, bottom]），其余列保留。"""
     cursor = conn.execute(

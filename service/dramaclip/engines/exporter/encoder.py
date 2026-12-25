@@ -212,6 +212,7 @@ def export_plan(
     jitter_enabled: bool = False,
     voice_chain: bool = True,
     sfx_enabled: bool = False,
+    x264_preset: str = "medium",
 ) -> Path:
     """执行两阶段导出；硬编段级回退时整片统一 libx264 重跑一次。"""
     state: dict[str, Any] = {"fallback": False, "reason": "", "fallback_count": 0}
@@ -224,6 +225,7 @@ def export_plan(
         "subtitle_burner": subtitle_burner,
         "original_subtitle_provider": original_subtitle_provider,
         "parallel": parallel,
+        "x264_preset": x264_preset,
         "jitter_enabled": jitter_enabled,
         "dialogue_zones": dialogue_zones,
         "out_size": out_size,
@@ -317,6 +319,7 @@ def _export_plan_once(
     jitter_enabled: bool = False,
     voice_chain: bool = True,
     sfx_enabled: bool = False,
+    x264_preset: str = "medium",
     _allow_uniform_retry: bool = True,
     _report_state: dict[str, Any] | None = None,
 ) -> Path:
@@ -354,6 +357,7 @@ def _export_plan_once(
             drama_spec=drama_spec,
             voice_chain=voice_chain,
             parallel=parallel,
+            x264_preset=x264_preset,
         )
     )
     execute_segments(

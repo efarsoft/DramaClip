@@ -59,13 +59,30 @@ def _llm_stamp(settings: dict[str, str]) -> str:
     return hashlib.md5(basis.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
 
 
+def _vision_stamp(settings: dict[str, str]) -> str:
+    """画面理解配置签名段（采样档位）：改档后旧 frames 不再可信，按新档位补跑。
+
+    档位到 (帧数×帧宽) 的映射单源在 engines.vision.runtime，这里只取现成签名串。
+    """
+    from dramaclip.engines.vision import runtime as vision_engine
+
+    return vision_engine.quality_stamp(settings)
+
+
+def _stored_stamp_part(episode: dict[str, Any], index: int, fallback: str) -> str:
+    """库内签名的第 index 段 stamp（越界/旧库缺段时回 fallback）。"""
+    parts = str(episode.get("source_signature") or "").split("|")
+    return parts[index] if len(parts) > index else fallback
+
+
 def _current_signature(context: AppContext, episode: dict[str, Any]) -> str | None:
     base = _raw_signature(context, episode)
     if base is None:
         return None
-    # 语义 stamp 拼尾：源签名相同时 LLM 配置变化也会让签名失配——语义列
-    # （冲突分/高光/题材）按新配置重跑，转写/OCR/场景保留（不依赖 LLM）。
-    return f"{base}|{_llm_stamp(context.settings)}"
+    # 语义 stamp 与画面 stamp 拼尾：源签名相同时，LLM 配置变化让语义列（冲突分/
+    # 高光/题材）按新配置重跑，画面理解档位变化让 frames 按新档位补跑——
+    # 转写/OCR/场景两样都不陪跑（它们只跟源走）。
+    return f"{base}|{_llm_stamp(context.settings)}|{_vision_stamp(context.settings)}"
 
 
 def _raw_signature(context: AppContext, episode: dict[str, Any]) -> str | None:
@@ -103,8 +120,27 @@ def _semantic_stale(context: AppContext, episode: dict[str, Any]) -> bool:
     """换 LLM 模型/语义提示词而源未变 → 语义列需按新配置重跑（第一层保留）。
 
     旧库无 stamp 段（stamp 上线前的存量）也判 stale：语义层按当前配置补跑一次。
+    只比 LLM 段：画面档位变化是 `_vision_stale` 的事，不该让语义层陪跑。
     """
     base = _raw_signature(context, episode)
     if base is None or _stored_raw_part(episode) != base:
         return False
-    return episode.get("source_signature") != _current_signature(context, episode)
+    stored = str(episode.get("source_signature") or "")
+    return "|" not in stored or _stored_stamp_part(episode, 1, "") != _llm_stamp(
+        context.settings
+    )
+
+
+def _vision_stale(context: AppContext, episode: dict[str, Any]) -> bool:
+    """画面理解档位变更而源未变 → 旧 frames 按新档位补跑（转写/OCR/场景不陪跑）。
+
+    旧库无画面段（两段式签名的存量）不判 stale：那些 frames 产自默认完整档，
+    只有显式存过画面段且与当前档位不符才补跑——升级不触发全库画面理解重算。
+    """
+    base = _raw_signature(context, episode)
+    if base is None or _stored_raw_part(episode) != base:
+        return False
+    stored = str(episode.get("source_signature") or "")
+    if len(stored.split("|")) < 3:
+        return False
+    return _stored_stamp_part(episode, 2, "") != _vision_stamp(context.settings)

@@ -52,6 +52,11 @@ DEFAULTS: dict[str, str] = {
     # 起不来回退 CPU 并记账；gpu=承诺，失败即报错（llama.cpp 只有 CUDA 构建，gpu 在
     # 视觉轨语义上即 CUDA）；cpu=逃生口（卸载出问题时强制 CPU）
     "vision.device": "auto",
+    # 画面理解采样档位：full=16 帧/640px（默认，封面与开场选帧最准）；fast=8 帧/448px
+    # （分析明显提速，选帧精度略降，以真机对拍为准）；off=分析不跑画面理解（frames
+    # 为空，watch_score/封面最优帧/开场画面分不可用，分析页有降级提示）。改档参与
+    # 源签名的画面 stamp：下一轮分析按新档位补跑画面理解，转写/OCR/场景不陪跑。
+    "vision.quality": "full",
     # 停顿切分（P1 本地 ASR 基础设施）：能量检测找句间停顿，按停顿切片段逐段转写；"0"=整条直喂
     "asr.pause_split": "1",
     # 人工热词兜底已改**剧级**（2026-11-12 业主裁决）：键同名挂在 projects.settings
@@ -157,6 +162,10 @@ DEFAULTS: dict[str, str] = {
     "export.loudness_target_lufs": "-14",
     "export.loudness_true_peak_dbtp": "-1.5",
     "export.encoder": "auto",
+    # libx264 编码档（仅软编路径；NVENC/AMF/QSV 硬编不吃此键）：medium=画质优先
+    # （默认，同 CRF 观感优于 veryfast，编码时间约两倍）；fast/veryfast 换渲染速度，
+    # CRF 随档 20/19/18 补偿。fast 渲染约快四成，交付观感以对比样片为准。
+    "export.x264_preset": "medium",
     "export.width": str(EXPORT_WIDTH),
     "export.height": str(EXPORT_HEIGHT),
     # AI 生成标注（业主裁决 2026-10-15）：默认关闭；开启后成片右上角烧「AI 生成」

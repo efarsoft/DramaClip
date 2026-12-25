@@ -110,6 +110,17 @@ const ANALYSIS_SECTION: SectionSpec = {
       help: '识别画面内嵌硬字幕并融入台词时间轴；关闭后仅使用语音转写。默认开启。',
     },
     {
+      key: 'vision.quality',
+      label: '画面理解档位',
+      type: 'select',
+      help: '逐集抽帧给视觉模型打画面分（封面最优帧、开场画面分的数据来源）。完整=16 帧/640px，最准，单集约 8 分钟；快速采样=8 帧/448px，约 3 分钟，选帧精度略降（实验档，以真机对拍为准）；关闭=跳过画面理解，约 2 分钟，封面与开场画面分不可用。改档后下一轮分析自动按新档位补跑画面理解，转写不重跑。',
+      options: () => [
+        { label: '完整：16 帧 / 640px（默认）', value: 'full' },
+        { label: '快速采样：8 帧 / 448px（实验）', value: 'fast' },
+        { label: '关闭（最快，无画面分）', value: 'off' },
+      ],
+    },
+    {
       key: 'analysis.ocr_device',
       label: 'OCR 加速设备',
       type: 'select',
@@ -331,6 +342,17 @@ const EXPORT_SECTION: SectionSpec = {
         { label: 'AMD GPU（AMF）', value: 'h264_amf' },
         { label: 'Intel 核显（QSV）', value: 'h264_qsv' },
         { label: '纯 CPU（libx264）', value: 'libx264' },
+      ],
+    },
+    {
+      key: 'export.x264_preset',
+      label: '软编速度档',
+      type: 'select',
+      help: '仅纯 CPU（libx264）路径生效，硬编不吃此键。medium=画质优先（默认，同 CRF 观感最好，编码时间约为 veryfast 的两倍）；fast 约快三成；veryfast 最快、观感需对比样片确认。CRF 随档 20/19/18 补偿。改档后下一段渲染生效，已渲段按新档重渲一次。',
+      options: () => [
+        { label: 'medium：画质优先（默认）', value: 'medium' },
+        { label: 'fast：约快三成', value: 'fast' },
+        { label: 'veryfast：最快', value: 'veryfast' },
       ],
     },
     // 画布跟随源画幅（ADR-010）：这两个键只是**上限**，不是成片尺寸——横屏源出 16:9、

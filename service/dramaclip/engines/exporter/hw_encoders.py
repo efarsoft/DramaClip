@@ -39,6 +39,14 @@ _COLOR_ARGS = [
 
 _HW_CANDIDATES_LINUX: tuple[str, ...] = ("h264_nvenc", "h264_qsv")
 
+# libx264 档位表（export.x264_preset）：越快越省编码时间，CRF 随档下调补偿观感。
+# 未知值落 medium：拼错的档位不该静默改变交付画质方向。
+_X264_PRESET_TABLE: dict[str, tuple[str, str]] = {
+    "medium": ("medium", "20"),
+    "fast": ("fast", "19"),
+    "veryfast": ("veryfast", "18"),
+}
+
 # 驱动挂起兜底：探测真编不许拖住导出超过 15s（正式段编码仍走 _run_cut 默认 600s）。
 _HW_PROBE_TIMEOUT_S = 15.0
 
@@ -51,7 +59,7 @@ def _hw_candidates(platform: str | None = None) -> list[str]:
     return list(_HW_CANDIDATES_LINUX)
 
 
-def _video_codec_params(video_codec: str) -> list[str]:
+def _video_codec_params(video_codec: str, x264_preset: str = "medium") -> list[str]:
     """各编码器的质量参数——正式合成与探测真试编读**同一处**构造（不许各写一份）。"""
     if video_codec == "h264_nvenc":
         return ["-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "22"]
@@ -69,9 +77,13 @@ def _video_codec_params(video_codec: str) -> list[str]:
         return ["-preset", "medium", "-global_quality", "22"]
     if video_codec == "h264_videotoolbox":
         return ["-q:v", "55"]
-    # medium：交付场景同 CRF 画质明显优于 veryfast（编码时间约两倍，段级
-    # 并行下可接受）；探针真试编与正式段读同一处，签名天然一致。
-    return ["-preset", "medium", "-crf", "20"]
+    # x264 档位可配（export.x264_preset）：medium=画质优先（默认，同 CRF 观感优于
+    # veryfast，编码时间约两倍，段级并行下可接受）；fast/veryfast 换渲染速度、
+    # CRF 随档补偿。探针真试编与正式段读同一处，签名天然一致。
+    preset, crf = _X264_PRESET_TABLE.get(
+        x264_preset.strip().lower(), _X264_PRESET_TABLE["medium"]
+    )
+    return ["-preset", preset, "-crf", crf]
 
 
 def _codec_thread_args(video_codec: str, parallel: int = 1) -> list[str]:

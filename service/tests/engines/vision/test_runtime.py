@@ -594,3 +594,30 @@ def test_open_session_returns_fresh_session_after_pool_released(
     again = runtime.open_session(tmp_path, models, settings)
     assert again is not first
     again.close()
+
+
+def test_quality_spec_maps_known_values_and_defaults() -> None:
+    """三态档位：full/fast 给采样规格，off 关；未知值落 full 不静默关画面理解。"""
+    assert runtime.quality_spec({"vision.quality": "full"}) == (16, 640)
+    assert runtime.quality_spec({"vision.quality": "fast"}) == (8, 448)
+    assert runtime.quality_spec({"vision.quality": "off"}) is None
+    assert runtime.quality_spec({}) == (16, 640)
+    assert runtime.quality_spec({"vision.quality": "拼错"}) == (16, 640)
+
+
+def test_quality_stamp_reflects_spec() -> None:
+    """画面 stamp 串给源签名用：规格变了 stamp 必变，off 单独成段。"""
+    assert runtime.quality_stamp({"vision.quality": "full"}) == "16x640"
+    assert runtime.quality_stamp({"vision.quality": "fast"}) == "8x448"
+    assert runtime.quality_stamp({"vision.quality": "off"}) == "off"
+
+
+def test_sample_frames_args_uses_quality_width() -> None:
+    """帧宽随档位走：fast 档 448px；默认仍是 640。"""
+    fast = runtime.sample_frames_args(
+        "src.mp4", "f-%02d.png", duration_s=120.0, count=8, width=448
+    )
+    assert any("scale=448:-2" in part for part in fast)
+    assert any("fps=0.066667" in part for part in fast)
+    default = runtime.sample_frames_args("src.mp4", "f-%02d.png", duration_s=120.0)
+    assert any("scale=640:-2" in part for part in default)

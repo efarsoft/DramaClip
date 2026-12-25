@@ -55,6 +55,8 @@ class BuildSegmentsInput:
     voice_chain: bool = True
     # 段级并发数：软编 -threads 按它均分核数（只影响编码线程，不进签名）
     parallel: int = 2
+    # libx264 编码档（export.x264_preset）：改的是每一段的画面编码，非默认必须进签名
+    x264_preset: str = "medium"
 
 
 def _subtitle_source(
@@ -107,6 +109,11 @@ def _declared_inputs(
         # 这边新增的默认链会改变每一段的声音，旧段必须重渲一次。
         "voice_chain": config.voice_chain,
     }
+    # x264 档位只有非默认才进签名：medium 是档位上线前的唯一档，存量段的画面本来
+    # 就是 medium 产物，记默认键会让一次升级把全库段缓存清空、整片重渲。
+    preset = config.x264_preset.strip().lower()
+    if preset and preset != "medium":
+        inputs["x264_preset"] = preset
     if config.label_spec is not None:
         inputs["ai_label"] = config.label_spec.fingerprint
     if config.drama_spec is not None:
@@ -257,6 +264,7 @@ def _fresh_job(
         drama_name_vf=None if config.drama_spec is None else config.drama_spec.vf,
         tail=tail_window,
         parallel=config.parallel,
+        x264_preset=config.x264_preset,
         tail_erase_windows=(
             None
             if tail_window is None

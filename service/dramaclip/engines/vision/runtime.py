@@ -49,6 +49,14 @@ _COMPONENT = "vision.llama"
 _SERVER_REL = llama_device.SERVER_REL
 _FRAMES_PER_REQUEST = 4
 _FRAME_WIDTH = 640
+# 画面理解采样档位（vision.quality）：帧数 × 帧宽。fast 是速度换精度的档——分析
+# 明显提速、封面/开场选帧精度略降；档位值参与源签名的画面 stamp（转写不陪跑）。
+_QUALITY_SPECS: dict[str, tuple[int, int]] = {
+    "full": (16, _FRAME_WIDTH),
+    "fast": (8, 448),
+}
+_QUALITY_DEFAULT = "full"
+_QUALITY_OFF = "off"
 _LOAD_TIMEOUT_S = 600.0
 _REQUEST_TIMEOUT_S = 900.0
 _MMPROJ_PREFIX = "mmproj"
@@ -64,6 +72,23 @@ def enabled(settings: dict[str, str]) -> bool:
     if settings.get("vision.cloud", "").strip() == "1":
         return True
     return settings.get(MODEL_KEY, "").strip() != ""
+
+
+def quality_spec(settings: dict[str, str]) -> tuple[int, int] | None:
+    """画面理解采样规格 (帧数, 帧宽)；档位=off 返回 None（本轮跳过画面理解）。
+
+    非法值按默认 full 处理：拼错的档位不该静默把画面理解关掉。
+    """
+    value = settings.get("vision.quality", "").strip().lower()
+    if value == _QUALITY_OFF:
+        return None
+    return _QUALITY_SPECS.get(value, _QUALITY_SPECS[_QUALITY_DEFAULT])
+
+
+def quality_stamp(settings: dict[str, str]) -> str:
+    """画面理解配置签名段：采样规格变了，旧 frames 按新档位补跑。"""
+    spec = quality_spec(settings)
+    return _QUALITY_OFF if spec is None else f"{spec[0]}x{spec[1]}"
 
 
 def _local_pieces(
@@ -190,9 +215,9 @@ def _requested(settings: dict[str, str]) -> str:
 
 
 def sample_frames_args(
-    video: str, pattern: str, *, duration_s: float, count: int = 16
+    video: str, pattern: str, *, duration_s: float, count: int = 16, width: int = _FRAME_WIDTH
 ) -> list[str]:
-    """帧采样 ffmpeg 参数（纯函数）：fps=count/时长 → 640px 宽 → 按序号落盘。"""
+    """帧采样 ffmpeg 参数（纯函数）：fps=count/时长 → 缩到目标帧宽 → 按序号落盘。"""
     if duration_s <= 0:
         raise ValueError(f"集时长非法: {duration_s}")
     return [
@@ -203,7 +228,7 @@ def sample_frames_args(
         "-i",
         video,
         "-vf",
-        f"fps={count / duration_s:.6f},scale={_FRAME_WIDTH}:-2",
+        f"fps={count / duration_s:.6f},scale={width}:-2",
         "-frames:v",
         str(count),
         pattern,
@@ -290,6 +315,7 @@ def _describe_with(
     work_dir: Path,
     *,
     count: int,
+    width: int,
     on_progress: Callable[[float, str], None] | None,
     ask_group: Callable[[list[Path], int], str],
     cancel: threading.Event | None = None,
@@ -300,7 +326,9 @@ def _describe_with(
     work_dir.mkdir(parents=True, exist_ok=True)
     pattern = str(work_dir / "frame-%02d.png")
     runner.run(
-        sample_frames_args(str(video), pattern, duration_s=episode_s, count=count),
+        sample_frames_args(
+            str(video), pattern, duration_s=episode_s, count=count, width=width
+        ),
         total_duration_s=episode_s,
         cancel=cancel,
     )
@@ -365,12 +393,13 @@ class CloudVisionSession:
         work_dir: Path,
         *,
         count: int = 16,
+        frame_width: int = _FRAME_WIDTH,
         on_progress: Callable[[float, str], None] | None = None,
         cancel: threading.Event | None = None,
     ) -> list[dict[str, Any]]:
         return _describe_with(
-            video, episode_s, work_dir, count=count, on_progress=on_progress,
-            ask_group=self._ask_group, cancel=cancel,
+            video, episode_s, work_dir, count=count, width=frame_width,
+            on_progress=on_progress, ask_group=self._ask_group, cancel=cancel,
         )
 
     def _ask_group(self, frames: list[Path], total: int) -> str:
@@ -531,6 +560,7 @@ class VisionSession:
         work_dir: Path,
         *,
         count: int = 16,
+        frame_width: int = _FRAME_WIDTH,
         on_progress: Callable[[float, str], None] | None = None,
         cancel: threading.Event | None = None,
     ) -> list[dict[str, Any]]:
@@ -540,8 +570,8 @@ class VisionSession:
         self._ensure()
         return _describe_with(
             video, episode_s, work_dir,
-            count=count, on_progress=on_progress, ask_group=self._ask_group,
-            cancel=cancel,
+            count=count, width=frame_width, on_progress=on_progress,
+            ask_group=self._ask_group, cancel=cancel,
         )
 
     def _ask_group(self, frames: list[Path], total: int) -> str:

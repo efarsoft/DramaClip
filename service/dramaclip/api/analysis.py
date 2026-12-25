@@ -35,6 +35,7 @@ from dramaclip.flows.analysis_episode import (
 from dramaclip.flows.analysis_signatures import (
     _semantic_stale,
     _source_stale,
+    _vision_stale,
 )
 from dramaclip.flows.narration import SPEAKER_MAPPING_SETTINGS_KEY
 from dramaclip.infra import config
@@ -186,7 +187,12 @@ def prescreen(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         for episode in episodes_repo.list_by_project(context.conn, project_id)
         if episode["status"] in ("pending", "prescreened")
         # done 集源被换 → 预筛产物同样由源派生，纳入重筛（B8）
-        or (episode["status"] == "done" and _source_stale(context, episode))
+        or (
+                episode["status"] == "done"
+                and (
+                    _source_stale(context, episode) or _vision_stale(context, episode)
+                )
+            )
     ]
     only = params.get("episode_ids")
     if only is not None:
@@ -243,14 +249,18 @@ def start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if episode_ids is None:
         # analyzing 一并纳入：能开新任务即说明无并发分析，该状态必为崩溃/中断残留
         # done 但源签名失配（B8）：源被换过，旧 ASR/场景结果不可信，强制重分析；
-        # done 但语义 stamp 失配（换 LLM 模型/语义提示词）：第一层保留，只重跑语义层
+        # done 但语义 stamp 失配：只重跑语义层；画面档位失配：只补画面理解
         targets = [
             ep
             for ep in episodes_repo.list_by_project(context.conn, project_id)
             if ep["status"] in ("pending", "prescreened", "failed", "analyzing")
             or (
                 ep["status"] == "done"
-                and (_source_stale(context, ep) or _semantic_stale(context, ep))
+                and (
+                    _source_stale(context, ep)
+                    or _semantic_stale(context, ep)
+                    or _vision_stale(context, ep)
+                )
             )
         ]
     else:
@@ -267,7 +277,11 @@ def start(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
                 ep
                 for ep in targets
                 if ep["status"] != "done"
-                or (_source_stale(context, ep) or _semantic_stale(context, ep))
+                or (
+                    _source_stale(context, ep)
+                    or _semantic_stale(context, ep)
+                    or _vision_stale(context, ep)
+                )
             ]
             if not targets:
                 raise RpcDomainError(

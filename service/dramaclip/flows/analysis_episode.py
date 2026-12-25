@@ -35,8 +35,9 @@ from dramaclip.engines.vision import runtime as vision_engine
 from dramaclip.flows.analysis_signatures import (
     _current_signature,
     _raw_matches,
+    _vision_stale,
 )
-from dramaclip.infra import config, metrics
+from dramaclip.infra import compute_budget, config, metrics
 from dramaclip.infra.stage_clock import StageClock
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -100,19 +101,25 @@ def _describe_frames(
     report: Callable[[float, str], None],
     cancel: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
-    """视觉轨逐图描述（P2b）：采样 16 帧 → 4 张一组多图请求 → 编号回填解析。
+    """视觉轨逐图描述（P2b）：按画面理解档位采样 → 4 张一组多图请求 → 编号回填解析。
 
     会话由任务级持有（模型跨集复用）；会话建不起来时这里静默返回 []——原因在
     任务级 ``analysis_job`` 开任务时已 warn 一次（含缺哪件文件），不在此逐集重复。
+    档位=off（``vision.quality``）同样静默返回 []，任务级开话前已 info 一次。
     单集内的失败才在这里 warn。
     """
     if vision is None:
+        return []
+    spec = vision_engine.quality_spec(context.settings)
+    if spec is None:
         return []
     try:
         return vision.describe_episode(
             Path(str(episode["source_path"])),
             float(episode["duration"] or 0.0),
             context.work_dir / episode_id / "vl",
+            count=spec[0],
+            frame_width=spec[1],
             on_progress=lambda frac, text: report(round(frac, 3), text),
             cancel=cancel,
         )
@@ -122,6 +129,43 @@ def _describe_frames(
             f"第{episode['episode_number']}集 画面理解失败（不影响分析）: {exc}",
         )
         return []
+
+
+def _rerun_visual_track(
+    context: AppContext,
+    vision: vision_engine.VisionSession | vision_engine.CloudVisionSession | None,
+    episode: dict[str, Any],
+    episode_id: str,
+    report: Callable[[float, str], None],
+    cancel: threading.Event | None,
+    clock: StageClock,
+) -> None:
+    """画面理解档位变更的续跑补跑：转写不陪跑，按新档位重采 frames 换掉旧画面轨。
+
+    源没变，contact_sheet 拼图仍可信——从旧轨里保留，只换 frames 与 engine 标记。
+    """
+    label = f"第{episode['episode_number']}集"
+    context.notifier.log(
+        "info", f"{label} 画面理解档位变更：按新档位补跑画面理解"
+    )
+    with clock.stage("画面理解"):
+        frames = _describe_frames(context, vision, episode, episode_id, report, cancel)
+    old_track: dict[str, Any] = {}
+    stored_track = analysis_repo.get_visual_track(context.conn, episode_id)
+    if stored_track:
+        try:
+            parsed = json.loads(stored_track)
+            if isinstance(parsed, dict):
+                old_track = parsed
+        except json.JSONDecodeError:
+            pass
+    track: dict[str, Any] = dict(old_track)
+    if frames:
+        track["frames"] = frames
+        track["engine"] = vision.model_id if vision is not None else ""
+    analysis_repo.update_visual_track(
+        context.conn, episode_id, _dumps(track) if track else None
+    )
 
 
 def _resumable_raw(
@@ -189,6 +233,9 @@ def _extract_bars(
             max_frames=config.get_int(context.settings, "analysis.ocr_max_frames"),
             max_chars=config.get_int(context.settings, "analysis.ocr_max_chars"),
             device=str(context.settings.get("analysis.ocr_device", "auto")),
+            workers=compute_budget.ocr_workers(
+                context.settings.get("analysis.ocr_workers")
+            ),
         )
     except ImportError:
         return None, None, None  # rapidocr 未安装：ml extras 约定的纯 ASR 路径
@@ -356,6 +403,10 @@ def _analyze_one(
                 msg = f"{label} 上轮语义层未完成：沿用转写结果，直接补语义"
                 context.notifier.log("info", msg, job_id=job_id)
             raw = stored
+            if _vision_stale(context, episode):
+                _rerun_visual_track(
+                    context, vision, episode, episode_id, report, cancel_event, clock
+                )
         else:
             transcriber = context.analysis_runtime.transcriber()
             with clock.stage("转写/场景/音频"):

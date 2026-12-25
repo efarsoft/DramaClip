@@ -325,6 +325,7 @@ def cut_segment_args(
     tail: tuple[str, float, float] | None = None,
     tail_erase_windows: list[tuple[float, float]] | None = None,
     parallel: int = 2,
+    x264_preset: str = "medium",
 ) -> list[str]:
     """构建单段切割命令（Phase A）。
 
@@ -523,7 +524,7 @@ def cut_segment_args(
     args += [
         "-c:v",
         video_codec,
-        *_video_codec_params(video_codec),
+        *_video_codec_params(video_codec, x264_preset),
         *_codec_thread_args(video_codec, parallel),
         *_COLOR_ARGS,
         "-c:a",

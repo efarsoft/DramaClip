@@ -345,6 +345,9 @@ def render_export(
             out_path,
             context.work_dir / "export" / export_id,
             video_codec=video_codec,
+            x264_preset=(
+                context.settings.get("export.x264_preset", "").strip().lower() or "medium"
+            ),
             jitter_enabled=config.get_bool(context.settings, "export.dedup_jitter"),
             voice_chain=chain_on,
             tts_audio_by_segment=tts_segments or None,

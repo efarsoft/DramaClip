@@ -41,6 +41,8 @@ const KNOWN_KEYS = new Set([
   'export.bgm',
   'export.auto_resume',
   'export.tts_verify',
+  'export.x264_preset',
+  'vision.quality',
   'analysis.ocr_enabled',
   'analysis.ocr_device',
   'analysis.ocr_max_frames',

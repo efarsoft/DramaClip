@@ -775,8 +775,11 @@ def _expected_signature(harness: Harness, source: Path) -> str | None:
     )
     if base is None:
         return None
-    # 语义层 stamp 拼尾（第二梯队③）：换 LLM 模型/提示词时签名失配重跑语义
-    return f"{base}|{analysis_signatures._llm_stamp(harness.context.settings)}"
+    # 语义 stamp 与画面 stamp 拼尾：LLM 模型/提示词失配重跑语义；画面档位失配补跑画面理解
+    return (
+        f"{base}|{analysis_signatures._llm_stamp(harness.context.settings)}"
+        f"|{analysis_signatures._vision_stamp(harness.context.settings)}"
+    )
 
 
 def test_changed_source_forces_reanalysis_of_done_episode(
@@ -863,7 +866,8 @@ def test_ocr_capability_change_invalidates_done_episode(
     source = Path(str(episode["source_path"]))
     _base = pipeline.source_signature(source, ocr_channel=False)
     _stamp = analysis_signatures._llm_stamp(harness.context.settings)
-    assert episode["source_signature"] == f"{_base}|{_stamp}"
+    _vision = analysis_signatures._vision_stamp(harness.context.settings)
+    assert episode["source_signature"] == f"{_base}|{_stamp}|{_vision}"
     logs = [m["params"]["message"] for m in harness.sent if m["method"] == "log.append"]
     assert any("降级" in message for message in logs), "降级产物必须打标留痕"
     calls_before = harness.transcriber.calls
@@ -874,7 +878,7 @@ def test_ocr_capability_change_invalidates_done_episode(
     assert harness.transcriber.calls > calls_before, "OCR 就绪后纯 ASR 降级产物必须重算"
     refreshed = episodes_repo.list_by_project(memory_db, project_id)[0]
     _base2 = pipeline.source_signature(source, ocr_channel=True)
-    assert refreshed["source_signature"] == f"{_base2}|{_stamp}"
+    assert refreshed["source_signature"] == f"{_base2}|{_stamp}|{_vision}"
 
 
 def test_prescreen_repcreens_done_episode_with_changed_source(

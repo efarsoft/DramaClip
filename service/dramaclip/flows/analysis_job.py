@@ -191,6 +191,15 @@ def _open_job(
     是当时的根因）。诊断与 open_session 共用同一个 `_local_pieces()`，保证说得出
     到底缺哪件文件，不让人误以为要去重下模型。
     """
+    if vision_engine.quality_spec(context.settings) is None:
+        # 档位=off 是用户选择不是故障：不建会话、不进诊断分档，info 一次说清代价。
+        context.notifier.log(
+            "info",
+            "画面理解档位为关闭：本轮分析跳过画面理解（frames 为空，"
+            "封面最优帧与开场画面分不可用）",
+            job_id=job_id,
+        )
+        return None
     vision = vision_engine.open_session(
         context.data_dir, context.data_dir / "models", context.settings
     )
