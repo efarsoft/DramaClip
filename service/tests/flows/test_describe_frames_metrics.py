@@ -105,12 +105,15 @@ def test_describe_frames_marks_cloud_kind(tmp_path: Path) -> None:
 
 
 class _FailingVision:
+    def __init__(self, error: Exception | None = None) -> None:
+        self._error = error or RuntimeError("视觉端点 500")
+
     def describe_episode(self, *args: object, **kwargs: object):
         # 真实 runtime 只在全部组成功后 publish；失败时桶为空且异常上抛。
-        raise RuntimeError("视觉端点 500")
+        raise self._error
 
 
-def test_describe_frames_failure_records_no_batch(tmp_path: Path) -> None:
+def test_describe_frames_failure_records_failed_event(tmp_path: Path) -> None:
     frames = analysis_episode._describe_frames(
         _context(tmp_path),
         _FailingVision(),
@@ -120,6 +123,57 @@ def test_describe_frames_failure_records_no_batch(tmp_path: Path) -> None:
     )
 
     assert frames == []
+    rows = _read_events(tmp_path)
+    assert not [row for row in rows if row["event"] == "vision_batch"]
+    failed = [row for row in rows if row["event"] == "vision_batch_failed"]
+    assert len(failed) == 1
+    assert failed[0]["engine_kind"] == "local"
+    assert failed[0]["error_kind"] == "RuntimeError"
+    assert failed[0]["wall_s"] >= 0.0
+
+
+def test_describe_frames_failure_classifies_http_status(tmp_path: Path) -> None:
+    import urllib.error
+
+    http_err = urllib.error.HTTPError(
+        "https://example.invalid/v1", 429, "Too Many Requests", {}, None
+    )
+    wrapped = RuntimeError("云端视觉请求失败 HTTP 429")
+    wrapped.__cause__ = http_err
+
+    analysis_episode._describe_frames(
+        _context(tmp_path),
+        _FailingVision(wrapped),
+        dict(_EPISODE, source_path=str(tmp_path / "ep.mp4")),
+        "ep-1",
+        lambda *args: None,
+    )
+
+    failed = [
+        row
+        for row in _read_events(tmp_path)
+        if row["event"] == "vision_batch_failed"
+    ]
+    assert len(failed) == 1
+    assert failed[0]["error_kind"] == "rate_limited"
+    assert failed[0]["http_status"] == 429
+
+
+def test_describe_frames_cancellation_records_no_failure(tmp_path: Path) -> None:
+    cancelled = RuntimeError("已取消")
+    cancelled.cancelled = True  # type: ignore[attr-defined]
+
+    frames = analysis_episode._describe_frames(
+        _context(tmp_path),
+        _FailingVision(cancelled),
+        dict(_EPISODE, source_path=str(tmp_path / "ep.mp4")),
+        "ep-1",
+        lambda *args: None,
+    )
+
+    assert frames == []
     assert not [
-        row for row in _read_events(tmp_path) if row["event"] == "vision_batch"
+        row
+        for row in _read_events(tmp_path)
+        if row["event"] in {"vision_batch", "vision_batch_failed"}
     ]

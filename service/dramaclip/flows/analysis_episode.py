@@ -40,6 +40,7 @@ from dramaclip.flows.analysis_signatures import (
     _vision_stale,
 )
 from dramaclip.infra import compute_budget, config, metrics
+from dramaclip.infra.cloud_errors import classify_cloud_error
 from dramaclip.infra.stage_clock import StageClock
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -115,6 +116,10 @@ def _describe_frames(
     spec = vision_engine.quality_spec(context.settings)
     if spec is None:
         return []
+    engine_kind = (
+        "cloud" if isinstance(vision, vision_engine.CloudVisionSession) else "local"
+    )
+    started = time.perf_counter()
     try:
         # 批次桶由 runtime 公共流程在全部组成功后发布；失败/取消不产出半成品指标。
         with vision_batch() as vision_stats:
@@ -131,15 +136,23 @@ def _describe_frames(
             metrics.record(
                 context.data_dir,
                 "vision_batch",
-                engine_kind=(
-                    "cloud"
-                    if isinstance(vision, vision_engine.CloudVisionSession)
-                    else "local"
-                ),
+                engine_kind=engine_kind,
                 **vision_stats,
             )
         return frames
     except Exception as exc:
+        # 取消不是云端失败；其余异常在既有“降级为空画面轨”之外补一条结构化画像，
+        # 错误只记类别/状态码，warn 文案与返回 [] 的行为保持不变。
+        if not getattr(exc, "cancelled", False):
+            error_kind, http_status = classify_cloud_error(exc)
+            failure: dict[str, object] = {
+                "engine_kind": engine_kind,
+                "wall_s": round(max(0.0, time.perf_counter() - started), 3),
+                "error_kind": error_kind,
+            }
+            if http_status is not None:
+                failure["http_status"] = http_status
+            metrics.record(context.data_dir, "vision_batch_failed", **failure)
         context.notifier.log(
             "warn",
             f"第{episode['episode_number']}集 画面理解失败（不影响分析）: {exc}",
