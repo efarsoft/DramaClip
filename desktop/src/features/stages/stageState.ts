@@ -61,7 +61,7 @@ export interface StageFacts {
   readonly staleHint: boolean | null;
   /** 喂料是否晚于最近一次分析（转写/方案落后于片库）：null = 对账戳缺，无从判断。 */
   readonly intakeStale: boolean | null;
-  /** 任务账里是否有过完成的 analysis/prescreen——卡点兜底句区分「没跑过」与「跑过但账缺」。 */
+  /** 任务账里是否有过完成的 analysis——卡点兜底句区分「没跑过」与「跑过但账缺」。 */
   readonly analysisEverCompleted: boolean;
   /** 任务账是否在场：false = jobs.list 还没取到或取失败，② 亮灰、卡点句不装知道。 */
   readonly jobsPresent: boolean;
@@ -86,7 +86,7 @@ function deriveIntake(facts: StageFacts): StageState {
 function deriveAnalysis(facts: StageFacts): StageState {
   // 任务账缺席：在跑与完成都看不见，亮灰——不拿成品倒推，也不假装「没在跑」。
   if (!facts.jobsPresent) return 'unknown';
-  if (facts.activeTypes.has('analysis') || facts.activeTypes.has('prescreen')) return 'active';
+  if (facts.activeTypes.has('analysis')) return 'active';
   // 宁灰勿假绿：没有聚合计数时，即便有成品也不点绿——分析可能已被追加的剧集作废。
   if (facts.analyzedCount === null) return 'unknown';
   if (facts.episodeCount > 0 && facts.analyzedCount >= facts.episodeCount) return 'done';
@@ -154,7 +154,7 @@ function failedStage(type: string): StageKey {
 export function activeStageOf(activeTypes: ReadonlySet<string>): StageKey | null {
   if (activeTypes.has('narration')) return 'planning';
   if (activeTypes.has('export')) return 'export';
-  if (activeTypes.has('analysis') || activeTypes.has('prescreen')) return 'analysis';
+  if (activeTypes.has('analysis')) return 'analysis';
   return null;
 }
 
@@ -283,8 +283,8 @@ export function continueRoute(dramaId: string, stages: StageMap): { readonly rou
 // ── 从 jobs.list 行提取剧维度事实（一次扫描，零额外 RPC）──────────────
 
 /** ref_id=project_id 的任务类型；export→export_id、semantic→episode_id，挂不到剧。 */
-const PROJECT_JOB_TYPES: ReadonlySet<string> = new Set(['analysis', 'prescreen', 'narration']);
-const ANALYSIS_TYPES: ReadonlySet<string> = new Set(['analysis', 'prescreen']);
+const PROJECT_JOB_TYPES: ReadonlySet<string> = new Set(['analysis', 'narration']);
+const ANALYSIS_TYPES: ReadonlySet<string> = new Set(['analysis']);
 
 export type JobFacts = Pick<
   StageFacts,
@@ -335,7 +335,7 @@ const SETTLED_JOB_STATUSES: ReadonlySet<JobInfo['status']> = new Set([
   'cancelled',
 ]);
 
-/** 本项目分析/预筛作业的终态签名：只收终态行的「id:状态:更新时间」。
+/** 本项目分析作业的终态签名：只收终态行的「id:状态:更新时间」。
  *
  *  高频进度抖动不进签名；只有作业真正完成/失败/取消（status 与 updated_at 落定）才变。
  *  剧壳计数与保活的规划页据此在一批集状态落库后重拉 `project.get`——素材分析页自己

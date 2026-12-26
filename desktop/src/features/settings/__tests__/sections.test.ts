@@ -9,7 +9,6 @@ import { buildSections, type DynamicOptions } from '../sections';
 
 /** service/dramaclip/infra/config.py DEFAULTS 的现有键（镜像，随服务端演进对账）。 */
 const KNOWN_KEYS = new Set([
-  'analysis.prescreen_threshold',
   'analysis.full_threshold',
   'narration.variants_per_mode',
   'narration.style_id',

@@ -20,12 +20,10 @@ _LOGGER = logging.getLogger(__name__)
 # settings 键 export.width/height 可改，设置页「出片」分区有输入框。
 EXPORT_WIDTH = 1080
 EXPORT_HEIGHT = 1920
-# 预筛高分线：只供界面标「高分」，不决定放行（放行按集序取前 full_threshold 集）
-PRESCREEN_THRESHOLD = 70
-
 DEFAULTS: dict[str, str] = {
+    # 首扫集数 ≤ 此值自动全量精转；超过则只自动精转按集序连续的前 N 集，
+    # 其余保持待分析，由用户手动「全部精转 / 选集分析」。
     "analysis.full_threshold": "15",
-    "analysis.prescreen_threshold": str(PRESCREEN_THRESHOLD),
     "analysis.ocr_enabled": "1",
     # OCR 算力档：auto=优先 DirectML 通用 GPU 后端，初始化/推理
     # 失败自动回 CPU（OCR 是可降级增强通道，不做显式 gpu 硬承诺）；cpu=强制 CPU。

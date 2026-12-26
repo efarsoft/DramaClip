@@ -159,20 +159,6 @@ def _traces(tmp_path: Path) -> dict[str, dict[str, Any]]:
 # ── 作业归因：五处投池站点，日志必须说得出属于哪条任务 ──────────────────────
 
 
-def test_prescreen_logs_carry_the_job_id(
-    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    harness = _harness(memory_db, tmp_path, analysis_api)
-    monkeypatch.setattr(analysis_api, "_run_prescreen", _probe)
-    project_id, _episode_id = _seed(memory_db, tmp_path)
-
-    job_id = str(_rpc(harness, "analysis.prescreen", {"project_id": project_id})["job_id"])
-    assert [item["job_id"] for item in _logs(harness.sent)] == [job_id]
-    # 出了作业作用域就不该再挂着上一个任务号：线程池复用工作线程
-    harness.context.notifier.log("info", "作用域外")
-    assert "job_id" not in _logs(harness.sent)[-1]
-
-
 def test_start_logs_carry_the_job_id(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

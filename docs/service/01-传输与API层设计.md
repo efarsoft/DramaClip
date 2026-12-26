@@ -83,8 +83,6 @@ api/jobs.py         list / get / cancel                                   （3�
 api/prompts.py      list / save / reset                                   （3）
 api/tts.py          preview                                               （1）
 api/engines.py      selftest / selftest_results                           （2）
-                    （analysis.prescreen 单独成文 protocol/schemas/prescreen.json，
-                      与 api/analysis.py 同属 analysis 命名空间）
 ```
 
 **合计 69 个方法**（2026-09-24 以 `protocol/schemas/*.json` 的 `x-methods` 数出；
@@ -101,9 +99,7 @@ api/engines.py      selftest / selftest_results                           （2�
 新增/删除方法漏登记 schema 即 CI 红——上面的 46 因此不是手工统计。
 
 **尚无 api 文件的既定命名空间**：`tts.*`（原案 list_voices / preview）从未实现，且**没有任何音色枚举
-RPC**——音色只有 `tts.voice` 这一设置键可用；`prescreen` 也不是独立命名空间：方法名是
-`analysis.prescreen`，但其 schema 条目单独放在 `protocol/schemas/prescreen.json`（按阶段分文件，
-命名空间仍属 analysis，故 analysis 的 7 个方法分布在 analysis.json 6 条 + prescreen.json 1 条）。
+RPC**——音色只有 `tts.voice` 这一设置键可用。
 
 **handler 签名约定**：`(params: dict[str, Any]) -> JSON 可序列化对象`；参数校验用 Pydantic 模型（每命名空间一个 `models.py` 或就近定义）。
 

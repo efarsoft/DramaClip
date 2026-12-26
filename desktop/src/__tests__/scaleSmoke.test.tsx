@@ -207,10 +207,7 @@ function smokeEpisodeList(): void {
       activeEpisodeId={null}
       selectedIds={[]}
       running={false}
-      jobType={undefined}
       defaultLimit={15}
-      prescreenScores={{}}
-      prescreenHighline={70}
       onActivate={vi.fn()}
       onToggle={vi.fn()}
       dragIndex={dragIndex}

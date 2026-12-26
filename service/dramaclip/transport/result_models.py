@@ -161,8 +161,6 @@ class EpisodeAnalysisSummary(_WireModel):
     highlight_count: int
     genre: str | None = None
     error: str | None = None
-    prescreen_score: float | int | None = None
-    recommended: bool | None = None
     clipping: bool | None = None
     peak_dbfs: float | int | None = None
 
@@ -173,7 +171,6 @@ class AnalysisResultsResult(_WireModel):
     highlights: dict[str, list[HighlightWire]] | None = None
     conflict_scores: dict[str, list[ConflictScoreWire]] | None = None
     visual_tracks: dict[str, dict[str, Any]] | None = None
-    prescreen: dict[str, dict[str, Any]] | None = None
 
 
 class AnalysisEpisodesResult(_WireModel):
@@ -185,7 +182,6 @@ class AnalysisEpisodeDetailResult(_WireModel):
     asr_segments: list[AsrSegmentWire]
     highlights: list[HighlightWire]
     conflict_scores: list[ConflictScoreWire]
-    prescreen: dict[str, Any] | None = None
     visual_track: dict[str, Any] | None = None
     characters: list[EpisodeCastMemberWire] = []
 

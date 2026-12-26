@@ -31,7 +31,6 @@ _SCHEMAS = Path(__file__).resolve().parents[3] / "protocol" / "schemas"
 # 新增方法必须登记模型；若确属「低风险读」而暂不登记，在此显式加键并写理由。
 _UNMODELLED_FROZEN: frozenset[str] = frozenset(
     {
-        "analysis.prescreen",
         "analysis.update_asr",
         "bgm.generate",
         "engine_configs.delete",
@@ -164,7 +163,6 @@ _INPUT_OBJECT_FROZEN: frozenset[str] = frozenset({
     "analysis.episode_detail",
     "analysis.episodes",
     "analysis.export_transcripts",
-    "analysis.prescreen",
     "analysis.rebuild_speakers",
     "analysis.rebuild_story_bible",
     "analysis.results",

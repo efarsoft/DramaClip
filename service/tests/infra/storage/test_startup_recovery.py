@@ -7,7 +7,6 @@ import sqlite3
 from dramaclip.infra import jobs as jobs_mod
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import exports as exports_repo
-from dramaclip.infra.storage.repos import prescreen as prescreen_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 
 
@@ -25,21 +24,11 @@ def test_startup_recovery_returns_interrupted_pipeline_to_retryable_states(
         ],
     )
     episodes = episodes_repo.list_by_project(memory_db, project_id)
-    with_prescreen = str(episodes[0]["id"])
-    without_prescreen = str(episodes[1]["id"])
-    prescreen_repo.upsert(
-        memory_db,
-        with_prescreen,
-        audio_peak_density=0.1,
-        scene_cut_density=0.2,
-        voice_activity_ratio=0.3,
-        motion_intensity=0.4,
-        prescreen_score=0.5,
-        recommended=True,
-    )
+    first_episode = str(episodes[0]["id"])
+    second_episode = str(episodes[1]["id"])
     memory_db.execute(
         "UPDATE episodes SET status = 'analyzing' WHERE id IN (?, ?)",
-        (with_prescreen, without_prescreen),
+        (first_episode, second_episode),
     )
     projects_repo.set_status(memory_db, project_id, "analyzing")
 
@@ -74,7 +63,7 @@ def test_startup_recovery_returns_interrupted_pipeline_to_retryable_states(
         row["id"]: row["status"]
         for row in episodes_repo.list_by_project(memory_db, project_id)
     }
-    assert restored == {with_prescreen: "prescreened", without_prescreen: "pending"}
+    assert restored == {first_episode: "pending", second_episode: "pending"}
     assert projects_repo.get(memory_db, project_id)["status"] == "ready"
     export = exports_repo.get(memory_db, export_id)
     assert export is not None

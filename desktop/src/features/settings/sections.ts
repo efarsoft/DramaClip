@@ -84,24 +84,16 @@ export interface DynamicOptions {
 const ANALYSIS_SECTION: SectionSpec = {
   id: 'analysis',
   title: '素材分析',
-  subtitle: '导入后的预筛、自动全量门槛与画面文字识别',
+  subtitle: '导入后的自动分析门槛与画面文字识别',
   advancedTitle: '高级：OCR 处理上限',
   fields: [
-    {
-      key: 'analysis.prescreen_threshold',
-      label: '预筛高分线（仅标注）',
-      type: 'number',
-      min: 0,
-      max: 100,
-      help: '预筛综合分 ≥ 此值的集在列表里标「高分」。它不决定放行：进精转的集按集序连续取前「自动全量分析集数上限」集，避免跳集断剧情。',
-    },
     {
       key: 'analysis.full_threshold',
       label: '自动全量分析集数上限',
       type: 'number',
       min: 1,
       max: 80,
-      help: '导入扫集后：集数 ≤ 此值则自动全量分析；超过则先预筛，再按集序连续取前 N 集精转（N = 此值）。改完对下一次导入生效。',
+      help: '导入扫集后：集数 ≤ 此值则自动全量分析；超过则只按集序连续自动精转前 N 集（N = 此值），其余集保持待分析，可在分析页手动发起。改完对下一次导入生效。',
     },
     {
       key: 'analysis.ocr_enabled',

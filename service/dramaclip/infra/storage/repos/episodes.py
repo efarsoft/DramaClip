@@ -102,7 +102,7 @@ def set_cover(conn: sqlite3.Connection, episode_id: str, cover_path: str) -> Non
 
 
 def set_source_signature(conn: sqlite3.Connection, episode_id: str, signature: str) -> None:
-    """记录「当前分析/预筛产物对应哪份源」（B8 失效判据）。逐集 WHERE id 写，
+    """记录「当前分析产物对应哪份源」（B8 失效判据）。逐集 WHERE id 写，
     共享连接上与 set_status 同形，多集作业互不覆盖。"""
     conn.execute(
         "UPDATE episodes SET source_signature = ? WHERE id = ?", (signature, episode_id)
@@ -139,11 +139,9 @@ def reorder(
 
 
 def reset_stale_analyzing(conn: sqlite3.Connection) -> int:
-    """启动清扫：按已有预筛事实恢复崩溃残留的 analyzing 集。"""
+    """启动清扫：崩溃残留的 analyzing 集统一退回 pending。"""
     cursor = conn.execute(
-        "UPDATE episodes SET status = CASE WHEN EXISTS ("
-        "SELECT 1 FROM episode_prescreen WHERE episode_id = episodes.id"
-        ") THEN 'prescreened' ELSE 'pending' END WHERE status = 'analyzing'"
+        "UPDATE episodes SET status = 'pending' WHERE status = 'analyzing'"
     )
     conn.commit()
     return cursor.rowcount or 0

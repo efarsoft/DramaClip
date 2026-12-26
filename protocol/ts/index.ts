@@ -198,26 +198,9 @@ export interface EpisodeAnalysisResult {
   readonly highlight_count: number;
   readonly genre?: string;
   readonly error?: string;
-  /** 预筛综合分（0-100）；null = 该集没预筛过。 */
-  readonly prescreen_score?: number | null;
-  /** 预筛推荐判定（金色覆盖度告警的数据源）；null = 没预筛过。 */
-  readonly recommended?: boolean | null;
   /** 源音频进仓已削顶：成片限幅只能压电平，不能把平顶长回来。 */
   readonly clipping?: boolean;
   readonly peak_dbfs?: number | null;
-}
-
-/** episode_prescreen 原始行（analysis.results 的 prescreen 映射值）。
- * 注意 recommended 在此是库内 0/1 整数；界面判定请用 EpisodeAnalysisResult.recommended（已转布尔）。 */
-export interface PrescreenRow {
-  readonly episode_id?: string;
-  readonly audio_peak_density?: number;
-  readonly scene_cut_density?: number;
-  readonly voice_activity_ratio?: number;
-  readonly motion_intensity?: number;
-  readonly prescreen_score: number;
-  readonly recommended: number;
-  readonly created_at?: number;
 }
 
 export interface HighlightSegment {
@@ -237,7 +220,7 @@ export interface ConflictScorePoint {
 
 export interface AnalysisJobStatus {
   readonly job_id: string;
-  /** 作业类型（analysis / prescreen）：界面上「预筛中」与「精转中」必须可辨。 */
+  /** 作业类型（如 analysis）：界面据此展示对应的进度文案。 */
   readonly job_type?: string;
   readonly status: string;
   readonly progress: number;
@@ -376,7 +359,6 @@ export interface AnalysisResults {
   readonly visual_tracks?: Readonly<Record<string, VisualTrack>>;
   readonly highlights?: Readonly<Record<string, HighlightSegment[]>>;
   readonly conflict_scores?: Readonly<Record<string, ConflictScorePoint[]>>;
-  readonly prescreen?: Readonly<Record<string, PrescreenRow>>;
 }
 
 /** 页面聚合状态：线上返回 + 按集补拉回来的字段（归位后按集号索引）。 */
@@ -402,8 +384,6 @@ export interface EpisodeDetailResult {
   readonly asr_segments: AsrSegment[];
   readonly highlights: HighlightSegment[];
   readonly conflict_scores: ConflictScorePoint[];
-  /** 该集没预筛过为 null。 */
-  readonly prescreen?: PrescreenRow | null;
   /** 该集没跑视觉轨（或没有帧）为 null。 */
   readonly visual_track?: VisualTrack | null;
   /** 本集自动识别的人物表；没分析过/坏列为空数组。 */
@@ -1727,7 +1707,6 @@ export const METHOD_NAMES = [
   'project.overview_narrative',
   'project.overview_storylines',
   'project.set_voice',
-  'analysis.prescreen',
   'analysis.update_asr',
   'analysis.speaker_mapping',
   'analysis.rebuild_speakers',

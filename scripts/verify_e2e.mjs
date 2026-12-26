@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 持久化 e2e 冒烟脚本（回归工具）：起独立服务实例，验证
- * 心跳握手 → 模型清单 → 预筛 → 编排 → 导出 全链路。
+ * 心跳握手 → 模型清单 → 分析 → 编排 → 导出 全链路。
  * 用法：node scripts/verify_e2e.mjs [--modes a,b,c]
  *
  * ⚠️ 读写真实 <repo>/data/（增量回归依赖已分析项目缓存），不是隔离快照——
@@ -156,17 +156,7 @@ async function main() {
   }
   console.log(`[e2e] 项目: ${project.name}`);
 
-  // 预筛 + 全量分析（跳过已完成集）
-  const episodes = (await rpc('project.get', { project_id: project.id })).episodes;
-  // 预筛只在长剧时跑（选集才有意义）；阈值关联设置页「全量分析推荐阈值」
-  const settingsAll = await rpc('settings.get', {}).catch(() => ({}));
-  const fullThreshold = Number(settingsAll['analysis.full_threshold']) || 15;
-  console.log(`[e2e] 全量分析推荐阈值: ${fullThreshold} 集`);
-  if (episodes.length > fullThreshold) {
-    const prescreen = await rpc('analysis.prescreen', { project_id: project.id }).catch(() => null);
-    if (prescreen !== null) await waitJob(prescreen.job_id, 2400000);
-  }
-
+  // 全量分析（跳过已完成集；长剧自动链只连续精转前 N 集，其余在此手动补齐）
   let analysis = null;
   try {
     const { job_id } = await rpc('analysis.start', { project_id: project.id });

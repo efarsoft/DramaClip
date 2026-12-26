@@ -18,18 +18,11 @@ function episode(status: Episode['status']): Episode {
   };
 }
 
-function renderRow(
-  target: Episode,
-  error = '',
-  prescreenScore: number | null = null,
-  prescreenHighline = 70,
-): ReturnType<typeof render> {
+function renderRow(target: Episode, error = ''): ReturnType<typeof render> {
   return render(
     <EpisodeListRow
       episode={target}
       highlightCount={0}
-      prescreenScore={prescreenScore}
-      prescreenHighline={prescreenHighline}
       active={false}
       checked={false}
       dropTarget={false}
@@ -59,40 +52,6 @@ describe('EpisodeListRow 状态可辨性', () => {
   it('pending 显示待分析', () => {
     const { getByText } = renderRow(episode('pending'));
     expect(getByText(/待分析/)).toBeTruthy();
-  });
-
-  // 业主实测立案：43 集预筛跑十几分钟，整列全是「待分析」→ 被判成「上限没生效、
-  // 所有集都进了精转」。预筛过的集必须与没碰过的集分开显示。
-  it('prescreened 显示已预筛，不得混进待分析', () => {
-    const { getByText, queryByText } = renderRow(episode('prescreened'));
-    expect(getByText(/已预筛/)).toBeTruthy();
-    expect(queryByText(/待分析/)).toBeNull();
-  });
-});
-
-describe('预筛分与高分标注（放行按集序，分数只做标注）', () => {
-  it('预筛过的集显示预筛分（四舍五入取整）', () => {
-    const { getByText } = renderRow(episode('prescreened'), '', 52.4);
-    // 标签与数字分属两个文本节点（mono 字体栈没有汉字字形，只包数字），
-    // 从数字往回一级就是用户看到的那一行。
-    expect(getByText('52').parentElement?.textContent).toBe('预筛 52');
-  });
-
-  it('分数达到高分线：标「高分」', () => {
-    const { getByText } = renderRow(episode('prescreened'), '', 88, 70);
-    expect(getByText('高分')).toBeTruthy();
-  });
-
-  it('分数低于高分线：只显示分数，不标高分', () => {
-    const { getByText, queryByText } = renderRow(episode('prescreened'), '', 54.2, 70);
-    expect(getByText('54').parentElement?.textContent).toBe('预筛 54');
-    expect(queryByText('高分')).toBeNull();
-  });
-
-  it('没预筛过的集：既无分数也不标高分', () => {
-    const { queryByText } = renderRow(episode('pending'));
-    expect(queryByText('预筛')).toBeNull();
-    expect(queryByText('高分')).toBeNull();
   });
 });
 

@@ -11,7 +11,7 @@ import { buildDramas, buildTodos, type FailedJob } from './todos';
 import { useWorkbench } from './useWorkbench';
 import './homeWorkspace.css';
 
-const PROJECT_JOB_TYPES = new Set(['prescreen', 'analysis', 'narration']);
+const PROJECT_JOB_TYPES = new Set(['analysis', 'narration']);
 
 export function HomePage(): ReactElement {
   const { data, ready } = useWorkbench();

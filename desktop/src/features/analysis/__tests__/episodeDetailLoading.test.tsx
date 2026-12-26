@@ -53,7 +53,6 @@ function detailOf(episodeId: string, text: string): EpisodeDetailResult {
     asr_segments: [{ start: 0, end: 1, text }],
     highlights: [{ start: 0, end: 1, score: 0.9 }],
     conflict_scores: [{ scene_index: 0, start: 0, end: 1, score: 7 }],
-    prescreen: null,
     visual_track: null,
     characters: [{ label: '角色A', name: null, segments: 2, sample: text }],
   };

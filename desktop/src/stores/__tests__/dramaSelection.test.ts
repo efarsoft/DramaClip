@@ -43,7 +43,7 @@ describe('syncSelectionOnEpisodes（重载对账）', () => {
   it('首进本剧：勾选数不超过 analysis.full_threshold（43 集只勾前 2 个未完成集）', () => {
     syncSelectionOnEpisodes(
       'p1',
-      [ep('a', 'pending'), ep('b', 'prescreened'), ep('c', 'pending'), ep('d', 'pending')],
+      [ep('a', 'pending'), ep('b', 'pending'), ep('c', 'pending'), ep('d', 'pending')],
       2,
     );
     expect(useDramaSelectionStore.getState().episodeIds).toEqual(['a', 'b']);

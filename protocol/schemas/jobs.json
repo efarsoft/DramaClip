@@ -79,7 +79,7 @@
       "required": ["id", "type", "status", "progress", "created_at", "updated_at"],
       "properties": {
         "id": { "type": "string" },
-        "type": { "type": "string", "description": "prescreen|analysis|narration|export|produce|model_download" },
+        "type": { "type": "string", "description": "analysis|narration|export|produce|model_download" },
         "ref_id": { "type": ["string", "null"] },
         "status": { "type": "string", "enum": ["pending", "running", "completed", "failed", "cancelled"] },
         "progress": { "type": "number" },

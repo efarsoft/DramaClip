@@ -38,7 +38,6 @@ WRITE_OR_HEAVY = frozenset(
         "project.overview_narrative",
         # 故事线候选生成：可能重建剧集档案并跑云端选题 LLM，与梗概同留工作池。
         "project.overview_storylines",
-        "analysis.prescreen",
         "analysis.update_asr",
         "analysis.speaker_mapping",
         "analysis.rebuild_speakers",

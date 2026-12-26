@@ -9,7 +9,6 @@ export { isActiveJob, summarizeJobs } from '../../stores/jobs';
 
 /** 线上实际会出现的全部类型（service 各 api create 调用的口径）；未知类型原样透出，不硬造中文。 */
 export const JOB_TYPE_LABELS: Readonly<Record<string, string>> = {
-  prescreen: '预筛',
   analysis: '分析',
   narration: '编剧',
   narration_presynth: '预合成配音',
@@ -30,7 +29,6 @@ export const JOB_TYPE_LABELS: Readonly<Record<string, string>> = {
 /** ref_id=project_id 的类型才可路由进项目；export 走成品详情路由；其余给聚合页或不可路由。 */
 const PROJECT_REF_ROUTES: Readonly<Record<string, string>> = {
   analysis: 'analysis',
-  prescreen: 'analysis',
   narration: 'planning',
   narration_presynth: 'planning',
   speakers: 'analysis',

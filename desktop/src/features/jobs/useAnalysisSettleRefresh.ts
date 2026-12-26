@@ -2,7 +2,7 @@
  *
  *  剧壳（顶部 analyzed_count）与保活的规划页（取材 episodes）都只在挂载时拉一次
  *  `project.get`；素材页跑完一批分析后它们不会自己更新。这里订阅全局 jobs 快照，
- *  只在本项目 analysis/prescreen 作业**进入终态**的签名变化时触发调用方 reload。
+ *  只在本项目 analysis 作业**进入终态**的签名变化时触发调用方 reload。
  *
  *  首次拿到任务账只建立基线，不与挂载首拉重复；进度抖动（running 百分比）不触发。
  */

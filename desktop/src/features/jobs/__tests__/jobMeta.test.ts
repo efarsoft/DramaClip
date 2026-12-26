@@ -37,7 +37,6 @@ describe('类型词与路由', () => {
   /** 后端 `context.job_store.create(...)` 的全部实参（grep 全仓 api/*.py 得）：
    * 这张表漏一项，队列抽屉就把英文类型名透给用户。 */
   const ONLINE_JOB_TYPES = [
-    'prescreen',
     'analysis',
     'semantic',
     'speakers',
@@ -56,7 +55,7 @@ describe('类型词与路由', () => {
   ];
 
   it('线上类型都有中文词；未知类型原样透出', () => {
-    expect(jobTypeLabel('prescreen')).toBe('预筛');
+    expect(jobTypeLabel('analysis')).toBe('分析');
     expect(jobTypeLabel('audiocpp_runtime')).toBe('语音运行时安装');
     expect(jobTypeLabel('something_new')).toBe('something_new');
   });

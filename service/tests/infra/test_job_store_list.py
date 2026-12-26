@@ -20,7 +20,7 @@ def test_list_recent_spans_types_and_is_newest_first(memory_db: sqlite3.Connecti
     store = jobs_mod.JobStore(memory_db)
     first = store.create("analysis", ref_id="p1")
     time.sleep(0.005)  # updated_at 是毫秒精度；不留间隔则同毫秒内顺序不确定
-    second = store.create("prescreen", ref_id="p1")
+    second = store.create("import", ref_id="p1")
     store.mark_running(first)
     time.sleep(0.005)
     store.set_progress(first, 10.0, label="第1集 转写中")
@@ -30,7 +30,7 @@ def test_list_recent_spans_types_and_is_newest_first(memory_db: sqlite3.Connecti
     ids = [row["id"] for row in rows]
     assert ids[0] == second                      # 最新变更在前
     assert set(ids) == {first, second}
-    assert rows[0]["type"] == "prescreen"
+    assert rows[0]["type"] == "import"
     assert any(row["label"] == "第1集 转写中" for row in rows)
 
 

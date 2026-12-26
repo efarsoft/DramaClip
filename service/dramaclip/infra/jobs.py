@@ -147,7 +147,7 @@ class JobStore:
         self._transition(job_id, "cancelled")
 
     def set_progress(self, job_id: str, percent: float, label: str | None = None) -> None:
-        """更新进度；label 为队列页要显示的人读阶段（如「第3集 预筛中」）。
+        """更新进度；label 为队列页要显示的人读阶段（如「第3集 分析中」）。
 
         >=100 的写入钳到 _PROGRESS_CAP（99）：100 是终态语义，只由 mark_completed
         迁移写入；运行中的任务自报 100 会造出「进度满了但没完成」的假状态。

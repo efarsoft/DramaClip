@@ -29,7 +29,7 @@ def _call(router: Router, method: str, params: dict) -> dict:
 
 def test_list_returns_jobs_newest_first(memory_db: sqlite3.Connection) -> None:
     store = jobs_mod.JobStore(memory_db)
-    first = store.create("prescreen", ref_id="p1")
+    first = store.create("import", ref_id="p1")
     time.sleep(0.01)  # 毫秒精度时间戳：不留间隔则同毫秒，末位兜底是随机 id 而非插入序
     second = store.create("export", ref_id="e1")
     # 进度写入会把 updated_at 推到最新（list_recent 按 updated_at DESC 排序），

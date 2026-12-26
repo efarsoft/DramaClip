@@ -26,7 +26,7 @@ vi.mock('../../../services/client', () => ({
     episodeDetail: (episodeId: string) =>
       Promise.resolve({
         episode_id: episodeId, asr_segments: [], highlights: [], conflict_scores: [],
-        prescreen: null, visual_track: null,
+        visual_track: null,
       }),
     status: vi.fn(),
   },

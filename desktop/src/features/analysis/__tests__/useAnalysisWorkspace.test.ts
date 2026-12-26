@@ -54,7 +54,6 @@ describe('mergeEpisodeDetail', () => {
     asr_segments: [{ start: 0, end: 1, text: '第一句' }, { start: 1, end: 2, text: '第二句' }],
     highlights: [{ start: 0, end: 2, score: 0.8 }],
     conflict_scores: [{ scene_index: 0, start: 0, end: 2, score: 6 }],
-    prescreen: { prescreen_score: 77, recommended: 1 },
     visual_track: { engine: 'qwen3-vl-4b', frames: [] },
   };
 
@@ -64,7 +63,6 @@ describe('mergeEpisodeDetail', () => {
     expect(merged.asr_segments?.e2?.map((seg) => seg.text)).toEqual(['第一句', '第二句']);
     expect(merged.highlights?.e2).toHaveLength(1);
     expect(merged.conflict_scores?.e2).toHaveLength(1);
-    expect(merged.prescreen?.e2?.prescreen_score).toBe(77);
     expect(merged.visual_tracks?.e2?.engine).toBe('qwen3-vl-4b');
   });
 
@@ -86,22 +84,20 @@ describe('mergeEpisodeDetail', () => {
   it('空列表照样落键（拉过 ≠ 没拉），没有的项不落键、重拉变空则摘键', () => {
     const empty: EpisodeDetailResult = {
       episode_id: 'e2', asr_segments: [], highlights: [], conflict_scores: [],
-      prescreen: null, visual_track: null,
+      visual_track: null,
     };
     const first = mergeEpisodeDetail(null, empty);
     expect(first.asr_segments?.e2).toEqual([]);
-    expect(first.prescreen).toEqual({});
     expect(first.visual_tracks).toEqual({});
     // 先有画面轨，重析后没有了：旧键必须摘掉，不能残留上一轮的画面
     const stale = mergeEpisodeDetail(mergeEpisodeDetail(null, detail), empty);
     expect(stale.visual_tracks).toEqual({});
-    expect(stale.prescreen).toEqual({});
   });
 
   it('dropEmptyAsr：摘要说有台词、缓存为空 → 摘键让选中集重拉', () => {
     const withEmpty = mergeEpisodeDetail({ episodes: [] }, {
       episode_id: 'e2', asr_segments: [], highlights: [], conflict_scores: [],
-      prescreen: null, visual_track: null,
+      visual_track: null,
     });
     const fixed = dropEmptyAsr(withEmpty, ['e2']);
     expect(fixed?.asr_segments?.e2).toBeUndefined();

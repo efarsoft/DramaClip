@@ -114,8 +114,7 @@ Python 收到 hello-ack 后必须校验 app_version 非空、protocol_version �
 ## 6. 方法命名空间
 
 方法名 = `<namespace>.<method>`。全部方法登记于 `protocol/schemas/<ns>.json` 的 `x-methods`；TS 侧 `METHOD_NAMES` 常量与 Python 侧 `Router.method_names` 必须与之一致（两侧测试做集合相等校验，CI 强制）。
-文件与命名空间**不是一一对应**：`analysis.prescreen` 单独登记在 `prescreen.json`（按阶段分文件，命名空间仍是 analysis），
-`common.json` 只有共享信封定义与错误码/通知表、不含 `x-methods`。校验按「所有 `*.json` 的 x-methods 并集」做，故分文件不影响契约。
+`common.json` 只放共享信封定义与错误码/通知表、不含 `x-methods`；其余按命名空间分文件。校验按「所有 `*.json` 的 x-methods 并集」做，故分文件不影响契约。
 
 ### W1 落地
 
@@ -130,7 +129,7 @@ Python 收到 hello-ack 后必须校验 app_version 非空、protocol_version �
 以 `Router.method_names` 与 `protocol/schemas/*.json` 的 `x-methods` 双向集合相等为准（两侧契约测试强制）。
 
 - `project.*`（11）：create / list / get / delete / rename / duplicate / scan_episodes（导入=扫描目录，返回逐文件时长/大小）/ dashboard_summary（工作台统计4卡）/ ensure_covers / reorder_episodes / **update_settings**（P-1 新增：项目级参数覆盖，键级合并，`null` 值=恢复该项默认）
-- `analysis.*`（7）：prescreen（阶段一预筛）/ start（阶段二全量）/ status / cancel / results / resync_semantic（语义增量刷新）/ update_asr（手工改写）
+- `analysis.*`（6）：start（按勾选集分析）/ status / cancel / results / resync_semantic（语义增量刷新）/ update_asr（手工改写）
 - `narration.*`（6）：plan_variants（阶段③：为选中模式各产出 K 条方案，只规划不渲染）/ list_plans / get_plan（单条方案详情+成本账）/ list_styles / generate_titles（LLM 生成候选标题）/ update_titles（整表保存候选标题）
 - `export.*`（6）：submit（把已规划好的方案排队渲染，一条方案一个 job）/ **retry**（P-1 新增：复用原 export_id 覆盖写，仅 failed 可重试）/ list / list_works（跨项目作品库）/ get（单条导出记录）/ ensure_covers（补拍历史成片封面，幂等）
 - `jobs.*`（3，**P-1 新建命名空间**）：list（跨类型任务列表，`limit`/`active_only`，队列页数据源）/ get（单任务详情，含 error）/ cancel（统一取消入口，不可中断时如实回 `cancelling:false + reason`）

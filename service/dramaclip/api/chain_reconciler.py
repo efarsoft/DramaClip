@@ -32,7 +32,7 @@ from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import production_chains as chains
 from dramaclip.infra.storage.repos import projects as projects_repo
 
-INGEST_JOB_TYPES = ("analysis", "prescreen")
+INGEST_JOB_TYPES = ("analysis",)
 PLAN_JOB_TYPES = ("narration",)
 
 #: 执行器内部表示「该字段本次不更新」，区别于显式写成 NULL/空列表。

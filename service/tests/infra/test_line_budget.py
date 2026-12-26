@@ -40,11 +40,6 @@ _FILE_RATCHET: dict[str, int] = {
     # 缓存来源与失败分类指标只在既有出口接线，不改变缓存、回退与音频处理，随 TTS
     # 执行链拆分偿还。
     "dramaclip/engines/narration/synthesis.py": 833,
-    # +3：episode_detail 暴露 characters（人物表随详情按集补拉，坏列降级空表守卫，
-    # 294ddc15）。api 层拆分启动时随 episode_detail 一并下沉，此账随拆清
-    # +69（2026-12-09 并行主题，未提交在工作树）：转写精修/分析预检相关入参校验与
-    # 守卫。该批落地并拆分 api/analysis 时随拆清，本行暂锁定当前实测值防继续膨胀。
-    "dramaclip/api/analysis.py": 876,
     # 语音运行时托管（进程生命周期、后端选择、硬件故障归因、全部 audio.cpp 模型族的发现）
     # 同读一份运行时标记，拆开会让「装了哪档 / 跑在哪档」两处各说各话；
     # 随运行时收进会话层时一起拆。+9：TTS 家族表加四个候选家族（每族一行）。

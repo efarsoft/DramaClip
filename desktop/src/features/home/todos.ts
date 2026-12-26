@@ -51,7 +51,6 @@ const MAX_STALLED = 5;
 /** 仅收 ref_id=project_id 的任务类型；export→export_id、semantic→episode_id 无法路由。值是剧空间区块锚点。 */
 const JOB_ROUTES: Readonly<Record<string, string>> = {
   analysis: 'analysis',
-  prescreen: 'analysis',
   narration: 'planning',
 };
 

@@ -20,7 +20,6 @@ def test_migrate_creates_all_tables(memory_db: sqlite3.Connection) -> None:
         "schema_migrations",
         "projects",
         "episodes",
-        "episode_prescreen",
         "episode_analysis",
         "narration_plans",
         "export_jobs",
@@ -30,6 +29,7 @@ def test_migrate_creates_all_tables(memory_db: sqlite3.Connection) -> None:
         "settings",
     }
     assert expected <= tables
+    assert "episode_prescreen" not in tables, "038 应彻底删除预筛表"
 
 
 def test_migrate_idempotent() -> None:
@@ -71,6 +71,7 @@ def test_migrate_idempotent() -> None:
             "035_voice_profiles.sql",
             "036_speaker_name_suggestions.sql",
             "037_production_chains.sql",
+            "038_remove_prescreen.sql",
         ]
         assert db.migrate(conn) == expected_migrations
         assert db.migrate(conn) == []  # 第二次全量跳过
@@ -182,6 +183,47 @@ def test_migration_033_drops_subtitle_flow_plans_only(
         )
     ]
     assert left == ["raw_clip", "long_story"], "只删字幕金句流，别的模式一行不动"
+
+
+def test_migration_038_rehomes_prescreened_and_drops_settings(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """预筛功能下线：prescreened 集退回待分析、
+    两个预筛设置键删除，其他状态与设置不受牵连。
+
+    评分表的 DROP 由全量迁移用例（001 建表 → 038 删除）覆盖；这里直接执行 038
+    原文验证 UPDATE/DELETE 的幂等与边界（migrate 已记名，走机制测不到重复执行）。
+    """
+    memory_db.execute(
+        "INSERT INTO projects (id, name, source_path, created_at, updated_at)"
+        " VALUES ('p1', '剧', 'D:/x', 0, 0)"
+    )
+    for number, (episode_id, status) in enumerate(
+        (("e1", "prescreened"), ("e2", "done"), ("e3", "pending")), start=1
+    ):
+        memory_db.execute(
+            "INSERT INTO episodes (id, project_id, episode_number, source_path, duration,"
+            " status, created_at) VALUES (?, 'p1', ?, '/x.mp4', 1.0, ?, 0)",
+            (episode_id, number, status),
+        )
+    memory_db.execute(
+        "INSERT INTO settings (key, value, updated_at) VALUES"
+        " ('analysis.prescreen_threshold', '70', 0),"
+        " ('analysis.prescreen_enabled', '1', 0),"
+        " ('analysis.ocr_enabled', '1', 0)"
+    )
+
+    sql = (db.MIGRATIONS_DIR / "038_remove_prescreen.sql").read_text("utf-8")
+    memory_db.executescript(sql)
+
+    statuses = dict(memory_db.execute("SELECT id, status FROM episodes ORDER BY id"))
+    assert statuses == {"e1": "pending", "e2": "done", "e3": "pending"}
+    keys = {row[0] for row in memory_db.execute("SELECT key FROM settings")}
+    assert keys == {"analysis.ocr_enabled"}, "只删预筛两个键，别的设置一行不动"
+
+    # 幂等：旧状态已清空、表已删除，再跑一次不报错也不改其他行。
+    memory_db.executescript(sql)
+    assert dict(memory_db.execute("SELECT id, status FROM episodes ORDER BY id")) == statuses
 
 
 # ---- 迁移原子性：一份脚本一个事务 ----

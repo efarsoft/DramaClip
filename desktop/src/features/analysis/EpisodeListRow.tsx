@@ -9,8 +9,6 @@ import { layout, tokens } from '../../styles/theme';
 export function EpisodeListRow({
   episode,
   highlightCount,
-  prescreenScore,
-  prescreenHighline,
   error,
   active,
   checked,
@@ -24,10 +22,6 @@ export function EpisodeListRow({
 }: {
   episode: Episode;
   highlightCount: number;
-  /** 预筛综合分；null = 没预筛过（与「筛了 0 分」不同，别并成一档）。 */
-  prescreenScore: number | null;
-  /** 高分线：分数 ≥ 它才标「高分」。放行与否不听这个数（按集序连续取前 N）。 */
-  prescreenHighline: number;
   /** 服务端 `EpisodeAnalysisResult.error` 原文；空串 = 库里没记原因。 */
   error: string;
   active: boolean;
@@ -58,8 +52,6 @@ export function EpisodeListRow({
           duration={episode.duration ?? 0}
           status={episode.status}
           highlightCount={highlightCount}
-          prescreenScore={prescreenScore}
-          prescreenHighline={prescreenHighline}
           hasAudio={episode.has_audio}
         />
         {episode.status === 'failed' && (
@@ -254,23 +246,17 @@ function RowMeta({
   duration,
   status,
   highlightCount,
-  prescreenScore,
-  prescreenHighline,
   hasAudio,
 }: {
   duration: number;
   status: Episode['status'];
   highlightCount: number;
-  prescreenScore: number | null;
-  prescreenHighline: number;
   /** null/缺省 = 未重扫的旧集（未知不告警）；false = 探测过、确实没有音频轨。 */
   hasAudio: boolean | null | undefined;
 }): React.ReactElement {
-  // 三态各自可辨；失败用 status/error（#F87171）——#FF4D4F 只留给钩子语义，
+  // 失败用 status/error（#F87171）——#FF4D4F 只留给钩子语义，
   // colorWarning 已被同行的「高光」计数占用，挪用会让失败与提示撞色。
-  // 五态（规格 §1.4）：running 曾被并进「待分析」——单集在跑界面毫无反应。
-  // prescreened 同样曾被并进「待分析」：预筛过的集看起来跟没碰过一样，
-  // 43 集预筛跑十几分钟里整列全是「待分析」，业主据此判定「上限没生效」。
+  // running 不并进「待分析」——单集在跑界面必须有反应（规格 §1.4）。
   const state =
     status === 'done'
       ? { label: '已转写', color: tokens.colorSuccess }
@@ -278,9 +264,7 @@ function RowMeta({
         ? { label: '分析失败', color: tokens.colorError }
         : status === 'running'
           ? { label: '分析中', color: tokens.colorPrimary }
-          : status === 'prescreened'
-            ? { label: '已预筛', color: tokens.colorInfo }
-            : { label: '待分析', color: tokens.textTertiary };
+          : { label: '待分析', color: tokens.textTertiary };
   return (
     <span
       style={{
@@ -312,28 +296,6 @@ function RowMeta({
           <span style={{ fontFamily: tokens.fontFamilyMono }}>
             {String(highlightCount)}
           </span>
-        </span>
-      )}
-      {/* 预筛分是预筛唯一的产出物：不显示它，预筛跑完墙就是一片「已预筛」，
-          业主看不到「哪几集值得补转」。高分只是标注——放行按集序连续取前 N。 */}
-      {prescreenScore !== null && (
-        <span>
-          预筛{' '}
-          <span style={{ fontFamily: tokens.fontFamilyMono }}>
-            {String(Math.round(prescreenScore))}
-          </span>
-        </span>
-      )}
-      {prescreenScore !== null && prescreenScore >= prescreenHighline && (
-        <span
-          style={{
-            background: tokens.accentSoft,
-            color: tokens.colorPrimary,
-            borderRadius: tokens.radiusChip,
-            padding: `${String(layout.badgeChip.paddingBlock)}px ${String(layout.badgeChip.paddingInline)}px`,
-          }}
-        >
-          高分
         </span>
       )}
     </span>

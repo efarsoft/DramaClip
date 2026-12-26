@@ -426,14 +426,6 @@ export const analysisApi = {
   /** 全部已分析集一次性导出：逐集 SRT + 合并全剧台词 TXT，产物在 data/exports/transcripts/。 */
   exportTranscripts: (projectId: string): Promise<ExportTranscriptsResult> =>
     rpc<ExportTranscriptsResult>('analysis.export_transcripts', { project_id: projectId }),
-  /** 轻量预筛（转写档位「仅推荐集精转」的执行体）；thenAnalyze=预筛完自动精转推荐集。 */
-  prescreen: (projectId: string, thenAnalyze?: boolean): Promise<{ job_id: string }> =>
-    rpc<{ job_id: string }>(
-      'analysis.prescreen',
-      thenAnalyze === true
-        ? { project_id: projectId, then_analyze: true }
-        : { project_id: projectId },
-    ),
 } as const;
 
 /** 作品库筛选（09-10 #30「筛选·自检通过」）；'all' 只在界面层存在，不发服务端。 */

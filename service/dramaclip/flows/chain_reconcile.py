@@ -57,7 +57,7 @@ class ChainSnapshot:
     status: str
     stage: str
     plan_batch_id: str | None
-    #: 同项目是否有活动 analysis/prescreen 作业（含多段预筛→精转链）。
+    #: 同项目是否有活动 analysis 作业。
     active_ingest: bool
     #: 缺 ASR 资产/运行时时的可操作说明；None 表示预检通过或无法判定。
     asr_blocker: str | None
@@ -84,7 +84,7 @@ class Decision:
 
 
 def _analyzing_decision(snap: ChainSnapshot) -> Decision:
-    # 多段链（预筛→精转→剩余预筛）在作业层串行续跑，只要还有活动 ingest 就等待，
+    # 多集分析在作业层串行续跑，只要还有活动 ingest 就等待，
     # 不能只等第一个 job；活动优先于资产提示，避免对正在跑的分析误报缺模型。
     if snap.active_ingest:
         return Decision(STAY, stage=chain_repo.STAGE_ANALYZING)

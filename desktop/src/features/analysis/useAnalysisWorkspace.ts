@@ -13,23 +13,13 @@ import { analysisApi, jobsApi, projectApi, settingsApi } from '../../services/cl
 import { syncSelectionOnEpisodes, useDramaSelectionStore } from '../../stores/dramaSelection';
 import { useJobsStore } from '../../stores/jobs';
 import { useUiStore } from '../../stores/ui';
-import {
-  DEFAULT_FULL_THRESHOLD,
-  DEFAULT_PRESCREEN_HIGHLINE,
-  FULL_THRESHOLD_KEY,
-  PRESCREEN_HIGHLINE_KEY,
-  parseFullThreshold,
-  parsePrescreenHighline,
-} from './analysisView';
+import { DEFAULT_FULL_THRESHOLD, FULL_THRESHOLD_KEY, parseFullThreshold } from './analysisView';
 
 /** status 轮询间隔：progress 通知仅驱动进度条，轮询是可靠性兜底。 */
 const JOB_POLL_MS = 3000;
 
 /** 终态作业：到达即触发整页重载，轮询随之停。 */
 const SETTLED_STATUSES: readonly AnalysisJobStatus['status'][] = ['completed', 'failed', 'cancelled'];
-
-/** 两枚设置数的兜底：读不到设置时与设置页默认同数（不是新立的默认，是同一枚数字的镜像）。 */
-const DEFAULT_THRESHOLDS = { limit: DEFAULT_FULL_THRESHOLD, highline: DEFAULT_PRESCREEN_HIGHLINE };
 
 /** 勾选集住在壳级 store（跨页保勾选）；本剧还没进过 store 时的空视图。 */
 const EMPTY_SELECTION: readonly string[] = [];
@@ -104,7 +94,6 @@ export function mergeEpisodeDetail(
     asr_segments: placed(prev?.asr_segments, id, detail.asr_segments),
     highlights: placed(prev?.highlights, id, detail.highlights),
     conflict_scores: placed(prev?.conflict_scores, id, detail.conflict_scores),
-    prescreen: placed(prev?.prescreen, id, detail.prescreen),
     visual_tracks: placed(prev?.visual_tracks, id, detail.visual_track),
     characters: placed(prev?.characters, id, detail.characters ?? []),
   };
@@ -129,14 +118,11 @@ export function mergeEpisodeStatuses(
   return next.every((item, index) => item === episodes[index]) ? episodes : next;
 }
 
-/** 找本项目在跑的分析/预筛作业并取其状态；没有或取不到都是 null（不阻塞页面）。 */
+/** 找本项目在跑的分析作业并取其状态；没有或取不到都是 null（不阻塞页面）。 */
 async function fetchActiveJob(projectId: string): Promise<AnalysisJobStatus | null> {
   try {
     const { jobs } = await jobsApi.list(50, true);
-    const active = jobs.find(
-      (item) =>
-        item.ref_id === projectId && (item.type === 'analysis' || item.type === 'prescreen'),
-    );
+    const active = jobs.find((item) => item.ref_id === projectId && item.type === 'analysis');
     return active === undefined ? null : await analysisApi.status(active.id);
   } catch {
     // 分析页仍可手点开始；任务列表取不到不能把整页卡死
@@ -159,8 +145,8 @@ function useJobPolling(job: AnalysisJobStatus | null, refreshJob: (jobId: string
   }, [activeJobId, enterFast, refreshJob]);
 }
 
-/** 两条真启动路径：全部精转 = analysis.start（勾选集）；仅推荐集精转 = prescreen(then_analyze)。 */
-function useStartActions(
+/** 启动分析：analysis.start 跑当前勾选集。 */
+function useStartAction(
   projectId: string,
   refreshJob: (jobId: string) => Promise<void>,
   selectedIds: readonly string[],
@@ -176,13 +162,7 @@ function useStartActions(
     [projectId, refreshJob, selectedIds],
   );
 
-  /** 档位「仅推荐集精转」的执行体：预筛全项目待分析集，推荐集自动接精转。 */
-  const startPrescreen = useCallback(async (): Promise<void> => {
-    const { job_id } = await analysisApi.prescreen(projectId, true);
-    await refreshJob(job_id);
-  }, [projectId, refreshJob]);
-
-  return { start, startPrescreen };
+  return { start };
 }
 
 export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
@@ -191,8 +171,8 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
   const [activeEpisodeId, setActiveEpisodeId] = useState<string | null>(null);
   const [results, setResults] = useState<AnalysisPageState | null>(null);
   const [job, setJob] = useState<AnalysisJobStatus | null>(null);
-  /** 设置里的两枚数：默认勾选集数（full_threshold）+ 高分线（prescreen_threshold，仅标注）。 */
-  const [thresholds, setThresholds] = useState(DEFAULT_THRESHOLDS);
+  /** 首进默认勾选集数（analysis.full_threshold）。 */
+  const [selectionLimit, setSelectionLimit] = useState(DEFAULT_FULL_THRESHOLD);
   const serviceState = useUiStore((state) => state.serviceState);
   const analysisProgress = useUiStore((state) => state.analysisProgress);
   const selectedIds = useDramaSelectionStore((state) =>
@@ -229,7 +209,7 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
     // 一张小 map（设置页同一个调用），比在壳里再养一份设置缓存的漂移风险小。
     const settings = await settingsApi.get().catch((): Record<string, string> => ({}));
     const limit = parseFullThreshold(settings[FULL_THRESHOLD_KEY]);
-    setThresholds({ limit, highline: parsePrescreenHighline(settings[PRESCREEN_HIGHLINE_KEY]) });
+    setSelectionLimit(limit);
     applyDetail(await projectApi.get(projectId), limit);
     // 按集分拆（analysis 分批）：首屏只拉集列表摘要（纯数字），不拖全剧
     // 台词——50 集的全量 results 一口气几 MB JSON，首屏等它就是「卡死」。
@@ -313,7 +293,7 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
 
   useJobPolling(job, refreshJob);
 
-  const { start, startPrescreen } = useStartActions(projectId, refreshJob, selectedIds);
+  const { start } = useStartAction(projectId, refreshJob, selectedIds);
 
   const cancel = useCallback(async (): Promise<void> => {
     if (job === null) return;
@@ -333,10 +313,8 @@ export function useAnalysisWorkspace(projectId: string): AnalysisWorkspace {
     setActiveEpisodeId,
     results,
     job,
-    defaultSelectionLimit: thresholds.limit,
-    prescreenHighline: thresholds.highline,
+    defaultSelectionLimit: selectionLimit,
     start,
-    startPrescreen,
     cancel,
     reload: loadAll,
     canStart: selectedIds.length > 0 && !(job?.status === 'running' || job?.status === 'pending'),
@@ -354,10 +332,7 @@ export interface AnalysisWorkspace {
   job: AnalysisJobStatus | null;
   /** 首进默认勾选的集数上限（`analysis.full_threshold` 现值）：列表头据此写「默认前 N 集」。 */
   defaultSelectionLimit: number;
-  /** 预筛高分线（`analysis.prescreen_threshold` 现值）：行内「高分」标注，不决定放行。 */
-  prescreenHighline: number;
   start: (forceRetranscribe?: boolean) => Promise<void>;
-  startPrescreen: () => Promise<void>;
   cancel: () => Promise<void>;
   reload: () => Promise<void>;
   canStart: boolean;

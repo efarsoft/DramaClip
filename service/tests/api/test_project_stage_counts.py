@@ -2,7 +2,7 @@
 
 analyzed_count = 分析落库（status='done'）的集数；plan_count = narration_plans 行数。
 前端 deriveStages 靠它把 ②分析 / ③规划 灯从降级两极升级为真值——卷三意见 03：
-聚合落地前宁灰勿假绿，落地后绿灯才允许点亮。语义红线：prescreened/analyzing/failed
+聚合落地前宁灰勿假绿，落地后绿灯才允许点亮。语义红线：analyzing/failed/pending
 都不算「分析完成」，只有 done 算。
 
 对账三戳（09-10 §3.1 过期金灯）：analyzed_at=最近一次分析落库、last_episode_at=
@@ -80,7 +80,7 @@ def test_list_and_get_count_only_done(
     source = tmp_path / "src"
     source.mkdir()
     project_id = _seed(
-        router, memory_db, ["done", "done", "prescreened", "failed", "pending"], source
+        router, memory_db, ["done", "done", "pending", "failed", "pending"], source
     )
     plans_repo.create(memory_db, project_id, "full_narration", ["e1"], {"scenes": []})
     plans_repo.create(memory_db, project_id, "raw_clip", ["e2"], {"scenes": []})
@@ -88,7 +88,7 @@ def test_list_and_get_count_only_done(
     rows = router.dispatch(_request(2, "project.list", {})).result
     row = next(item for item in rows if str(item["id"]) == project_id)
     assert row["episode_count"] == 5
-    assert row["analyzed_count"] == 2, "prescreened/failed/pending 都不算分析完成"
+    assert row["analyzed_count"] == 2, "pending/failed 都不算分析完成"
     assert row["plan_count"] == 2
 
     detail = router.dispatch(_request(3, "project.get", {"project_id": project_id})).result

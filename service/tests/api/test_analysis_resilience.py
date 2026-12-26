@@ -24,7 +24,6 @@ from dramaclip.flows import analysis_job as analysis_job
 from dramaclip.infra import jobs as jobs_mod
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
-from dramaclip.infra.storage.repos import prescreen as prescreen_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import RpcDomainError
@@ -153,13 +152,12 @@ def test_episode_failure_reason_lands_in_job_row(
 def test_cancel_restores_episode_status_not_failed(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """取消发生在一集内部 → 该集恢复原状态（prescreened），不是「分析失败：已取消」。"""
+    """取消发生在一集内部 → 该集恢复待分析，不是「分析失败：已取消」。"""
     project_id, episodes = _project_with_episodes(memory_db, tmp_path, count=1)
     context = _context(memory_db, tmp_path)
     episode_id = str(episodes[0]["id"])
-    # 快照时序与真实链路一致：先落 prescreened 再取快照（start() 也是先标状态后……
-    # 不——start() 先查列表后标 analyzing，快照=标记前状态；这里同构）。
-    episodes_repo.set_status(memory_db, episode_id, "prescreened")
+    # 快照时序与真实链路一致：start() 先查列表后标 analyzing，取消回滚到标记前的
+    # pending；这里直接用初始 pending 集取快照，与生产同构。
     episodes = episodes_repo.list_by_project(memory_db, project_id)
     episode = episodes[0]
 
@@ -174,7 +172,7 @@ def test_cancel_restores_episode_status_not_failed(
         context, "job-1", episode, 0, 1, "zh", cancel_event
     )
     assert ok is False
-    assert episodes_repo.get(memory_db, episode_id)["status"] == "prescreened"
+    assert episodes_repo.get(memory_db, episode_id)["status"] == "pending"
 
 
 def test_start_rejects_concurrent_ingest(
@@ -241,17 +239,6 @@ def test_start_submit_failure_releases_gate_and_terminates_job(
     任何一步漏了都会留僵尸：少一槽=后续全 -32206，活 job=后续全 -32205。
     """
     project_id, episodes = _project_with_episodes(memory_db, tmp_path)
-    episodes_repo.set_status(memory_db, str(episodes[0]["id"]), "prescreened")
-    prescreen_repo.upsert(
-        memory_db,
-        str(episodes[0]["id"]),
-        audio_peak_density=0.1,
-        scene_cut_density=0.2,
-        voice_activity_ratio=0.3,
-        motion_intensity=0.4,
-        prescreen_score=50.0,
-        recommended=False,
-    )
     context = _context(memory_db, tmp_path)
     context.executor = _ExplodingExecutor()
     with pytest.raises(RuntimeError, match="pool unavailable"):
@@ -266,7 +253,7 @@ def test_start_submit_failure_releases_gate_and_terminates_job(
     # job 已终态化：不再被单飞守卫当成活任务，同项目可重新 start
     jobs = context.job_store.list_recent(limit=10)
     assert [str(job["status"]) for job in jobs] == ["failed"]
-    assert _statuses(memory_db, project_id) == ["prescreened", "pending"]
+    assert _statuses(memory_db, project_id) == ["pending", "pending"]
     assert context.cancel_events == {}
 
 
@@ -277,52 +264,14 @@ def test_start_submit_failure_recovers_stale_analyzing_episode(
     project_id, episodes = _project_with_episodes(memory_db, tmp_path, count=1)
     episode_id = str(episodes[0]["id"])
     episodes_repo.set_status(memory_db, episode_id, "analyzing")
-    prescreen_repo.upsert(
-        memory_db,
-        episode_id,
-        audio_peak_density=0.1,
-        scene_cut_density=0.2,
-        voice_activity_ratio=0.3,
-        motion_intensity=0.4,
-        prescreen_score=50.0,
-        recommended=False,
-    )
     context = _context(memory_db, tmp_path)
     context.executor = _ExplodingExecutor()
 
     with pytest.raises(RuntimeError, match="pool unavailable"):
         analysis_api.start(context, {"project_id": project_id})
 
-    assert episodes_repo.get(memory_db, episode_id)["status"] == "prescreened"
-
-
-def test_prescreen_submit_failure_terminates_job_and_keeps_episode_state(
-    memory_db: sqlite3.Connection, tmp_path: Path
-) -> None:
-    """预筛投递失败不留下 pending job，也不抹掉既有 prescreened 状态。"""
-    project_id, episodes = _project_with_episodes(memory_db, tmp_path, count=1)
-    episode_id = str(episodes[0]["id"])
-    episodes_repo.set_status(memory_db, episode_id, "prescreened")
-    prescreen_repo.upsert(
-        memory_db,
-        episode_id,
-        audio_peak_density=0.1,
-        scene_cut_density=0.2,
-        voice_activity_ratio=0.3,
-        motion_intensity=0.4,
-        prescreen_score=50.0,
-        recommended=False,
-    )
-    context = _context(memory_db, tmp_path)
-    context.executor = _ExplodingExecutor()
-
-    with pytest.raises(RuntimeError, match="pool unavailable"):
-        analysis_api.prescreen(context, {"project_id": project_id})
-
-    jobs = context.job_store.list_recent(limit=10)
-    assert [str(job["status"]) for job in jobs] == ["failed"]
-    assert episodes_repo.get(memory_db, episode_id)["status"] == "prescreened"
-    assert context.cancel_events == {}
+    # 崩溃残留的 analyzing 不再有预筛态可回退，统一回到 pending 等待重转。
+    assert episodes_repo.get(memory_db, episode_id)["status"] == "pending"
 
 
 def test_resync_submit_failure_terminates_job_and_clears_cancel_event(
@@ -445,31 +394,3 @@ def test_results_tolerates_corrupt_json_columns(
     entry = result["episodes"][0]
     assert entry["asr_segment_count"] == 0
     assert entry["scene_count"] == 0
-
-
-def test_prescreen_handoff_failure_keeps_job_completed(
-    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """预筛完成后的 then_analyze 移交失败 → 预筛任务保持 completed，不回写 failed。"""
-    project_id, episodes = _project_with_episodes(memory_db, tmp_path, count=1)
-    context = _context(memory_db, tmp_path)
-
-    def fake_prescreen(_path: Path, _wav: Path) -> dict[str, Any]:
-        return {
-            "audio_peak_density": 0.0, "scene_cut_density": 0.0,
-            "voice_activity_ratio": 0.0, "motion_intensity": 0.0,
-            "prescreen_score": 99.0,
-        }
-
-    monkeypatch.setattr(analysis_api.prescreen_engine, "prescreen_episode", fake_prescreen)
-
-    def boom(*_a: object, **_k: object) -> dict[str, str]:
-        raise RuntimeError("start 移交失败")
-
-    monkeypatch.setattr(analysis_api, "start", boom)
-    job_id = context.job_store.create("prescreen", ref_id=project_id)
-    context.job_store.mark_running(job_id)
-    analysis_api._run_prescreen(
-        context, job_id, project_id, episodes, threading.Event(), then_analyze=True
-    )
-    assert context.job_store.get(job_id)["status"] == "completed"

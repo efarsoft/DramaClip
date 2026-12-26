@@ -1,22 +1,16 @@
 /** 项目详情工作台：步骤导航 + 转写档位 + 左素材列表 + 右复合面板（分割线可拖拽）。 */
 import { useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Alert, App as AntdApp } from 'antd';
-import type { AnalysisResults, Project } from '@dramaclip/protocol';
+import { App as AntdApp } from 'antd';
+import type { Project } from '@dramaclip/protocol';
 import { dramaProducePath } from '../../app/routes';
 import { analysisApi, revealInFolder } from '../../services/client';
 import { layout, tokens } from '../../styles/theme';
-import {
-  analysisErrorsOf,
-  highlightCountsOf,
-  prescreenCoverage,
-  prescreenScoresOf,
-} from './analysisView';
+import { analysisErrorsOf, highlightCountsOf } from './analysisView';
 import { useAnalysisWorkspace } from './useAnalysisWorkspace';
 import { useEpisodeOrder } from './useEpisodeOrder';
 import { useProjectDetail, useEpisodeReorder } from './useProjectDetail';
 import { useSplitDrag } from './useSplit';
-import { useTranscribeTier } from './useTranscribeTier';
 import { HOTWORDS_KEY, HotwordsBar } from './HotwordsBar';
 import './analysisWorkspace.css';
 
@@ -37,10 +31,6 @@ export function WorkbenchPage() {
   const workspace = useAnalysisWorkspace(projectId);
   const { project, reloadProject } = useProjectDetail(projectId);
   const onReorder = useEpisodeReorder(projectId, reloadProject);
-  const onTierError = (text: string): void => {
-    message.error(`转写档位没存上：${text}`);
-  };
-  const tierState = useTranscribeTier(projectId, project, onTierError);
 
   const running = workspace.job?.status === 'running' || workspace.job?.status === 'pending';
   const doneCount = workspace.episodes.filter((episode) => episode.status === 'done').length;
@@ -53,15 +43,11 @@ export function WorkbenchPage() {
             doneCount={doneCount}
             running={running}
             progressPercent={running && workspace.job !== null ? workspace.job.progress : 0}
-            jobType={workspace.job?.job_type}
             jobMessage={workspace.job?.message}
             selectedCount={workspace.selectedIds.length}
             canStart={workspace.canStart}
-            tier={tierState.tier}
-            onTierChange={tierState.setTier}
             onBatchAnalyze={() => {
-              const action = tierState.tier === 'recommended' ? workspace.startPrescreen : () => workspace.start(false);
-              startAnalysis(action, message);
+              startAnalysis(() => workspace.start(false), message);
             }}
             onRetranscribe={() => {
               startAnalysis(() => workspace.start(true), message);
@@ -83,7 +69,6 @@ export function WorkbenchPage() {
             }}
           />
         </div>
-        <CoverageAlert results={workspace.results} />
       </div>
       <div id="drama-section-analysis" className="dc-an-main">
         <TwoColumns
@@ -93,9 +78,7 @@ export function WorkbenchPage() {
           activeEpisodeId={workspace.activeEpisodeId}
           selectedIds={workspace.selectedIds}
           running={running}
-          jobType={workspace.job?.job_type}
           defaultLimit={workspace.defaultSelectionLimit}
-          prescreenHighline={workspace.prescreenHighline}
           onActivate={workspace.setActiveEpisodeId}
           onToggle={workspace.toggleSelected}
           onReorder={onReorder}
@@ -108,20 +91,6 @@ export function WorkbenchPage() {
         </div>
       </div>
     </div>
-  );
-}
-
-/** 金色覆盖度告警（静默清单第 1 条·输入覆盖度）：预筛只放行一部分集时必须说出口，
- * 不说不等于没发生——其余集的台词根本没进模型视野。导出供单测直钉。 */
-export function CoverageAlert({ results }: { results: AnalysisResults | null }): React.ReactElement | null {
-  const coverage = prescreenCoverage(results);
-  if (coverage === null || coverage.notRecommended === 0) return null;
-  return (
-    <Alert
-      type="warning"
-      showIcon
-      title={`预筛只放行 ${String(coverage.recommended)}/${String(coverage.prescreened)} 集进入精转——放行按集序连续取前 N 集；其余 ${String(coverage.notRecommended)} 集的台词没有进入模型视野，改选「全部精转」重跑可补齐`}
-    />
   );
 }
 
@@ -181,12 +150,8 @@ interface TwoColumnsProps {
   activeEpisodeId: string | null;
   selectedIds: readonly string[];
   running: boolean;
-  /** 在跑作业类型（analysis/prescreen）：左栏运行中角标据此写「预筛中」而不是「分析中」。 */
-  jobType: string | undefined;
   /** 首进默认勾选集数（`analysis.full_threshold`），列表头明写，别让「为什么只勾了 15 集」靠猜。 */
   defaultLimit: number;
-  /** 预筛高分线（`analysis.prescreen_threshold`）：行内「高分」标注用，不决定放行。 */
-  prescreenHighline: number;
   onActivate: (id: string) => void;
   onToggle: (id: string, checked: boolean) => void;
   onReorder: (orderedIds: string[]) => void;
@@ -200,7 +165,6 @@ function TwoColumns(props: TwoColumnsProps): React.ReactElement {
   // 两个 memo 化 pane 的跳渲染击穿（宽度动画只该动 wrapper，不动集行与详情）。
   const highlightCounts = useMemo(() => highlightCountsOf(props.results), [props.results]);
   const errors = useMemo(() => analysisErrorsOf(props.results), [props.results]);
-  const prescreenScores = useMemo(() => prescreenScoresOf(props.results), [props.results]);
   return (
     <div
       ref={containerRef}
@@ -219,10 +183,7 @@ function TwoColumns(props: TwoColumnsProps): React.ReactElement {
           activeEpisodeId={props.activeEpisodeId}
           selectedIds={props.selectedIds}
           running={props.running}
-          jobType={props.jobType}
           defaultLimit={props.defaultLimit}
-          prescreenScores={prescreenScores}
-          prescreenHighline={props.prescreenHighline}
           onActivate={props.onActivate}
           onToggle={props.onToggle}
           dragIndex={order.dragIndex}

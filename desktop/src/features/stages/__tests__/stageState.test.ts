@@ -53,7 +53,7 @@ function job(partial: Partial<JobInfo> = {}): JobInfo {
 }
 
 describe('analysisSettleSignature 分析终态签名', () => {
-  it('只收本项目 analysis/prescreen 的终态行；在跑进度、别的项目与 narration 不进签名', () => {
+  it('只收本项目 analysis 的终态行；在跑进度、别的项目与 narration 不进签名', () => {
     const empty = analysisSettleSignature('p1', [
       job({ id: 'running', status: 'running', progress: 41 }),
       job({ id: 'other-project', ref_id: 'p2', status: 'completed' }),
@@ -98,7 +98,7 @@ describe('deriveStages 四阶段灯', () => {
   });
 
   it('② 分析：有在跑任务时 active 优先于一切计数', () => {
-    expect(deriveStages(facts({ activeTypes: new Set(['prescreen']), analyzedCount: 6 })).analysis).toBe('active');
+    expect(deriveStages(facts({ activeTypes: new Set(['analysis']), analyzedCount: 6 })).analysis).toBe('active');
   });
 
   it('② 分析：聚合计数在场时按 全集=done / 部分=active / 零=idle', () => {
@@ -306,11 +306,11 @@ describe('jobFactsFor 从任务账提取', () => {
 
   it('在跑类型入集合，label 取最近一条（jobs.list 倒序前提）', () => {
     const f = jobFactsFor('p1', [
-      job({ id: 'a', type: 'prescreen', status: 'running', label: '预筛 2/6' }),
+      job({ id: 'a', type: 'analysis', status: 'running', label: '分析 2/6' }),
       job({ id: 'b', type: 'analysis', status: 'pending', label: null }),
     ]);
-    expect(f.activeTypes).toEqual(new Set(['prescreen', 'analysis']));
-    expect(f.activeLabel).toBe('预筛 2/6');
+    expect(f.activeTypes).toEqual(new Set(['analysis']));
+    expect(f.activeLabel).toBe('分析 2/6');
   });
 
   it('失败取最近一条，error 原文保留；完成过的分析记账', () => {

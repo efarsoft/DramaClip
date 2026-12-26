@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://dramaclip.dev/protocol/analysis.json",
-  "title": "analysis 命名空间（W2：阶段二精准分析；prescreen 见 W10）",
+  "title": "analysis 命名空间（W2：阶段二精准分析）",
   "namespace": "analysis",
   "x-models": {
     "EpisodeCastMember": {
@@ -92,20 +92,6 @@
         "error": {
           "type": "string"
         },
-        "prescreen_score": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "description": "预筛综合分（0-100）；null = 该集没预筛过"
-        },
-        "recommended": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "预筛推荐判定（金色覆盖度告警的数据源）；null = 没预筛过"
-        },
         "clipping": {
           "type": "boolean",
           "description": "源音频进仓已削顶：成片限幅只能压电平，不能把平顶长回来"
@@ -131,7 +117,7 @@
         },
         "job_type": {
           "type": "string",
-          "description": "作业类型（analysis / prescreen）：界面据此区分「预筛中」与「精转中」，两者耗时量级差一个数量级"
+          "description": "作业类型（如 analysis）：界面据此展示对应的进度文案"
         },
         "status": {
           "type": "string"
@@ -640,43 +626,6 @@
                 }
               }
             }
-          },
-          "prescreen": {
-            "type": "object",
-            "description": "预筛原始行（每集一条）。注意 recommended 在此是库内 0/1 整数；界面判定请用 episodes[].recommended（已转布尔）",
-            "additionalProperties": {
-              "type": "object",
-              "required": [
-                "prescreen_score",
-                "recommended"
-              ],
-              "properties": {
-                "episode_id": {
-                  "type": "string"
-                },
-                "audio_peak_density": {
-                  "type": "number"
-                },
-                "scene_cut_density": {
-                  "type": "number"
-                },
-                "voice_activity_ratio": {
-                  "type": "number"
-                },
-                "motion_intensity": {
-                  "type": "number"
-                },
-                "prescreen_score": {
-                  "type": "number"
-                },
-                "recommended": {
-                  "type": "integer"
-                },
-                "created_at": {
-                  "type": "integer"
-                }
-              }
-            }
           }
         }
       }
@@ -844,12 +793,6 @@
                 }
               }
             }
-          },
-          "prescreen": {
-            "type": [
-              "object",
-              "null"
-            ]
           },
           "visual_track": {
             "type": [

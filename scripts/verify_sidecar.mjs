@@ -2,7 +2,7 @@
 /**
  * Sidecar 打包冒烟（W14 回归工具）：验证 PyInstaller 产物可独立运行——
  * 握手 → ping → 预设（DRAMACLIP_RESOURCES_DIR 注入）→ 模型清单 →
- * 合成视频预筛（ffmpeg + 分析引擎导入链）→ 精转作业里的 OCR 字幕通道 →
+ * 合成视频导入分析链（ffmpeg + 引擎导入）→ 精转作业里的 OCR 字幕通道 →
  * 曲库测 BPM（librosa 懒加载链）→ 优雅退出。
  * 用法：node scripts/verify_sidecar.mjs
  */
@@ -98,23 +98,8 @@ function makeBeatTrack(dir) {
   return out;
 }
 
-/** 等 scan 内部 autostart 起的预筛作业到终态（全自动流水线时代：扫完即开工）。 */
-async function waitPrescreenJob(projectId, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const { jobs } = await rpc('jobs.list', { limit: 20 });
-    const hit = jobs.find(
-      (j) => j.ref_id === projectId && j.type === 'prescreen'
-        && ['completed', 'failed', 'cancelled'].includes(j.status),
-    );
-    if (hit) return hit;
-    if (Date.now() > deadline) throw new Error('autostart 预筛作业超时');
-    await new Promise((r) => setTimeout(r, 500));
-  }
-}
-
-/** 预筛放行后 autostart 起的精转作业到终态。无模型环境它必然失败（「未找到本地
- *  Whisper 模型」），但失败之前必经全剧挖掘——OCR 字幕通道正是在那一步真跑的。 */
+/** 等 scan 内部 autostart 起的分析作业到终态。无模型/无云端 Key 时它会失败，
+ * 但失败之前必经全剧挖掘——OCR 字幕通道正是在那一步真跑的。 */
 async function waitAnalysisJob(projectId, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -207,27 +192,21 @@ async function main() {
     !existsSync(path.join(repoRoot, 'resources', 'runtime-base')),
     'resources/runtime-base 不应再存在');
 
-  // 全自动流水线（扫完即开工）时代：阈值钉 1 + 两段样例 → 集数 2 > 1，scan 内部的
-  // autostart 必走预筛分支（预筛只吃 ffmpeg 与引擎导入链，无模型也能完成，正是
-  // 冒烟要验的链路）。单集时阈值最小也是 1，1≤1 恒走全量分析——无模型环境必失败。
-  // 旧「自己再调一次 analysis.prescreen」在 autostart 把集挪出 pending 后必撞
-  // 「没有待预筛的集」（CI 首次真跑实证）。
+  // 全自动流水线（扫完即开工）：阈值钉 1 + 两段样例 → 集数 2 > 1，autostart 只连续
+  // 精转前 1 集（长尾保持待分析）；无云端 Key 时该集按分档失败，但 OCR/挖掘链跑在
+  // ASR 之前，正是冒烟要验的链路。
   //
-  // 2026-12-09 起「首扫预检」把缺识别模型挡在投递之前（分析路径 -32209、自动路径
-  // 只留一条「先去引擎中心下载」的 warn 且不投作业）：冒烟用的是全新 data 目录、必然
-  // 没有权重，不显式绕开就一个作业都不会起，扫集后只能超时。这里把 ASR 指到云端
-  // ——预检对云端引擎放行，精转照常开跑，无 Key 时按分档失败，正好还是旧口径那句
-  // 「无模型环境它必然失败」；而 OCR/挖掘链跑在 ASR 之前，覆盖不受影响。
+  // 「首扫预检」会把缺识别模型挡在投递之前（自动路径只留一条「先去引擎中心下载」的
+  // warn 且不投作业）：全新 data 目录没有权重，这里把 ASR 指到云端——预检对云端引擎
+  // 放行，分析照常开跑，无 Key 时失败，而 OCR/挖掘覆盖不受影响。
   await rpc('settings.update', { values: { 'asr.engine': 'dashscope_cloud' } });
   await rpc('settings.update', { values: { 'analysis.full_threshold': 1 } });
   makeSampleVideo(work, 'sample-01.mp4');
   makeSampleVideo(work, 'sample-02.mp4');
   const project = await rpc('project.create', { name: 'sidecar-smoke', source_path: work });
   await rpc('project.scan_episodes', { project_id: project.id });
-  const job = await waitPrescreenJob(project.id, 180000);
-  check('analysis 预筛链（ffmpeg+引擎导入，autostart）', job.status === 'completed', `status=${job.status}`);
 
-  const analysis = await waitAnalysisJob(project.id, 120000);
+  const analysis = await waitAnalysisJob(project.id, 240000);
   await new Promise((r) => setTimeout(r, 1500)); // 管道里的日志行可能比 RPC 回包晚到
   check(
     'OCR 字幕通道在冻结包里可用（精转作业真跑到了字幕抽取）',

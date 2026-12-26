@@ -20,20 +20,14 @@
   "desktop/src/features/about/AboutPage.tsx": 2,
   "desktop/src/features/analysis/CharacterSuggestionsBlock.tsx": 1,
   "desktop/src/features/analysis/EpisodeDetail.tsx": 1,
-  "desktop/src/features/analysis/EpisodeListRow.test.tsx": 1,
-  "desktop/src/features/analysis/EpisodeListRow.tsx": 2,
   "desktop/src/features/analysis/HotwordsBar.tsx": 1,
   "desktop/src/features/analysis/SpeakerMappingCard.tsx": 1,
   "desktop/src/features/analysis/SpeakerRenameModal.tsx": 1,
-  "desktop/src/features/analysis/WorkbenchHeader.tsx": 1,
   "desktop/src/features/analysis/__tests__/analysisTypes.test.ts": 1,
   "desktop/src/features/analysis/__tests__/renameView.test.ts": 1,
   "desktop/src/features/analysis/__tests__/speakerMappingCard.test.tsx": 1,
   "desktop/src/features/analysis/__tests__/speakerRenameModal.test.tsx": 1,
-  "desktop/src/features/analysis/__tests__/tierAndCoverage.test.tsx": 1,
   "desktop/src/features/analysis/__tests__/transcriptSpeaker.test.tsx": 1,
-  "desktop/src/features/analysis/__tests__/workbenchHeaderJobType.test.tsx": 1,
-  "desktop/src/features/analysis/analysisView.ts": 2,
   "desktop/src/features/analysis/renameView.ts": 1,
   "desktop/src/features/analysis/speakerKeys.ts": 1,
   "desktop/src/features/analysis/useAnalysisWorkspace.ts": 1,
@@ -98,6 +92,6 @@
   "desktop/src/styles/theme.ts": 2,
   "protocol/ts/index.ts": 21,
   "scripts/verify_core_regression.mjs": 1,
-  "scripts/verify_sidecar.mjs": 5
+  "scripts/verify_sidecar.mjs": 4
  }
 }
