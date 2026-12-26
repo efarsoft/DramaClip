@@ -223,10 +223,14 @@ def test_start_completes_and_persists(
         "conflicts",
         "highlights",
         "genre_present",
+        "conflict_error",
+        "genre_error",
     }
     for row in semantic_rows:
         assert semantic_keys <= set(row)
         assert row["wall_s"] >= 0
+        assert isinstance(row["conflict_error"], str)
+        assert isinstance(row["genre_error"], str)
 
     assert "测试台词" not in metrics_file.read_text(encoding="utf-8")
 

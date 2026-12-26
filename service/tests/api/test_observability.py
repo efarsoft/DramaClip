@@ -515,7 +515,22 @@ def test_semantic_stats_maps_result_and_usage() -> None:
         "conflicts": 1,
         "highlights": 1,
         "genre_present": True,
+        "conflict_error": "",
+        "genre_error": "",
     }
+
+
+def test_semantic_stats_maps_degrade_failures() -> None:
+    from dramaclip.engines.semantic.models import SemanticResult
+
+    stats = analysis_episode._semantic_stats(
+        SemanticResult(),
+        wall_s=0.1,
+        usage={},
+        failures={"conflict": "LlmQuotaExceeded", "genre": "rate_limited"},
+    )
+    assert stats["conflict_error"] == "LlmQuotaExceeded"
+    assert stats["genre_error"] == "rate_limited"
 
 
 def test_semantic_stats_empty_usage_defaults_to_zero() -> None:
@@ -567,3 +582,16 @@ def test_llm_trace_usage_snapshot_is_scoped_to_context() -> None:
         snapshot["calls"] = 99  # 副本不应污染累计态
         assert llm_trace.current_usage()["calls"] == 1
     assert llm_trace.current_usage() == {}
+
+
+def test_llm_trace_failures_are_scoped_to_context() -> None:
+    from dramaclip.engines import llm_trace
+
+    assert llm_trace.current_failures() == {}
+    with llm_trace.trace_context(stage="test"):
+        llm_trace.record_failure("conflict", "rate_limited")
+        assert llm_trace.current_failures() == {"conflict": "rate_limited"}
+        # 同阶段以最终分类覆盖，不堆积异常正文。
+        llm_trace.record_failure("conflict", "LlmQuotaExceeded")
+        assert llm_trace.current_failures() == {"conflict": "LlmQuotaExceeded"}
+    assert llm_trace.current_failures() == {}

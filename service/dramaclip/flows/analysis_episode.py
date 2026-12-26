@@ -343,13 +343,19 @@ def _stale_notice(
 
 
 def _semantic_stats(
-    result: SemanticResult, *, wall_s: float, usage: dict[str, Any]
+    result: SemanticResult,
+    *,
+    wall_s: float,
+    usage: dict[str, Any],
+    failures: dict[str, str] | None = None,
 ) -> dict[str, object]:
-    """语义批次可聚合标量：墙钟、成功 LLM 往返/token、产出规模；不含文本与题材字串。
+    """语义批次可聚合标量：墙钟、成功 LLM 往返/token、产出规模、降级分类。
 
-    失败重试的 HTTP 往返不在 llm_trace 用量内（只累计成功响应），其计数留待
-    统一云端客户端指标；这里的 llm_calls 是成功返回的调用轮数。
+    不含文本与题材自由字串；``conflict_error``/``genre_error`` 只放稳定错误类
+    （成功或未配置为空串）。失败重试的 HTTP 往返不在 llm_trace 用量内（只累计
+    成功响应）；这里的 llm_calls 是成功返回的调用轮数。
     """
+    failures = failures or {}
     return {
         "wall_s": round(max(0.0, float(wall_s)), 3),
         "llm_calls": int(usage.get("calls") or 0),
@@ -360,6 +366,8 @@ def _semantic_stats(
         "conflicts": len(result.conflict_scores),
         "highlights": len(result.highlights),
         "genre_present": bool(result.genre),
+        "conflict_error": str(failures.get("conflict", "")),
+        "genre_error": str(failures.get("genre", "")),
     }
 
 
@@ -377,13 +385,16 @@ def _run_semantic(
             trace_dir=llm_trace_dir(context),
             trace_tag=episode_id,
         )
-        # 用量在 trace_context 退出时重置，必须在块内取副本。
+        # 用量与失败分类在 trace_context 退出时重置，必须在块内取副本。
         usage = llm_trace.current_usage()
+        failures = llm_trace.current_failures()
     wall_s = time.perf_counter() - started
     metrics.record(
         context.data_dir,
         "semantic_batch",
-        **_semantic_stats(result, wall_s=wall_s, usage=usage),
+        **_semantic_stats(
+            result, wall_s=wall_s, usage=usage, failures=failures
+        ),
     )
     return result
 

@@ -25,6 +25,11 @@ from dramaclip.infra.redaction import redact_value
 
 _HEADER: ContextVar[dict[str, Any] | None] = ContextVar("llm_trace_header", default=None)
 _USAGE: ContextVar[dict[str, Any] | None] = ContextVar("llm_trace_usage", default=None)
+#: 本次业务动作内各 LLM 阶段「最终降级原因」分类（stage -> 稳定错误类）；
+#: 与 usage 一样只在 trace_context 内累计，退出即重置。
+_FAILURES: ContextVar[dict[str, str] | None] = ContextVar(
+    "llm_trace_failures", default=None
+)
 _PROMPT_KEY: ContextVar[str] = ContextVar("llm_trace_prompt_key", default="")
 _PROMPT: ContextVar[dict[str, Any] | None] = ContextVar("llm_trace_prompt", default=None)
 _TRACE_LOCK = threading.Lock()
@@ -51,11 +56,13 @@ def trace_context(**fields: Any) -> Iterator[None]:
     header.setdefault("trace_id", uuid.uuid4().hex[:12])
     header_token = _HEADER.set(header)
     usage_token = _USAGE.set(None)
+    failures_token = _FAILURES.set(None)
     prompt_token = _PROMPT.set(None)
     try:
         yield
     finally:
         _PROMPT.reset(prompt_token)
+        _FAILURES.reset(failures_token)
         _USAGE.reset(usage_token)
         _HEADER.reset(header_token)
 
@@ -135,6 +142,24 @@ def current_usage() -> dict[str, Any]:
     供批次指标在退出上下文前回收 calls/token；返回副本，调用方修改不影响累计态。
     """
     return dict(_USAGE.get() or {})
+
+
+def record_failure(stage: str, kind: str) -> None:
+    """记录某 LLM 阶段最终降级/失败的稳定分类（如 rate_limited/LlmQuotaExceeded）。
+
+    一个阶段在一次业务动作内只保留最终原因（客户端内部重试已自行消化）；不记
+    异常正文。未圈 trace_context 时绑定到当前上下文，仅不被批次回收，不影响调用。
+    """
+    if not stage or not kind:
+        return
+    bucket = dict(_FAILURES.get() or {})
+    bucket[str(stage)] = str(kind)
+    _FAILURES.set(bucket)
+
+
+def current_failures() -> dict[str, str]:
+    """当前 `trace_context` 内各阶段最终失败分类的副本；无失败时为空 dict。"""
+    return dict(_FAILURES.get() or {})
 
 
 def _reserve_trace_path(path: Path) -> Path:

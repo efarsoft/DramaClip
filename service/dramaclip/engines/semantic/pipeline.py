@@ -9,6 +9,7 @@ from dramaclip.engines.analysis.models import EpisodeRawAnalysis
 from dramaclip.engines.semantic import conflict, genre, ranker
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_or_none
 from dramaclip.engines.semantic.models import SemanticResult
+from dramaclip.infra.cloud_errors import classify_cloud_error
 
 
 def enhance(
@@ -34,7 +35,9 @@ def enhance(
             system_prompt=llm_prompts.system_override(settings, "prompt.conflict_system"),
             trace_path=conflict_trace,
         )
-    except LlmUnavailable:  # 双保险：降级路自身不应抛，防御未预期异常
+    except LlmUnavailable as exc:  # 双保险：降级路自身不应抛，防御未预期异常
+        # 只记稳定分类（额度/审核/截断/限流/超时…），降级行为与本地兜底完全不变。
+        llm_trace.record_failure("conflict", classify_cloud_error(exc)[0])
         scores = conflict.score_scenes(raw.asr_segments, raw.scenes, None)
     full_text = "".join(seg.text for seg in raw.asr_segments)
     try:
@@ -44,7 +47,8 @@ def enhance(
             system_prompt=llm_prompts.system_override(settings, "prompt.genre_system"),
             trace_path=genre_trace,
         )
-    except LlmUnavailable:
+    except LlmUnavailable as exc:
+        llm_trace.record_failure("genre", classify_cloud_error(exc)[0])
         detected = genre.classify(full_text, None)
     highlights = ranker.rank_highlights(scores, raw.audio, raw.asr_segments, top_ratio=top_ratio)
     return SemanticResult(conflict_scores=scores, highlights=highlights, genre=detected)
