@@ -607,18 +607,36 @@ def test_prescreen_releases_contiguous_prefix_not_top_scores(
     analysis_job = _wait_for("analysis")
     assert harness.wait_done(str(analysis_job["id"]))["status"] == "completed"
 
-    rest = _wait_for("prescreen", skip=1)
-    assert harness.wait_done(str(rest["id"]))["status"] == "completed"
+    # 补筛在分析完成后的移交里入队，可能按集拆成多个作业并受同项目预筛闸排队；
+    # 只等“第二个 prescreen 作业”完成时，后几集可能尚未 upsert（高负载偶发 None）。
+    # 轮询等待最终业务状态收敛再精确断言；若真有集始终没补筛，超时后下面照样失败。
+    final: dict[int, str] = {}
+    deadline = time.time() + 30.0
+    while time.time() < deadline:
+        ready = all(
+            prescreen_repo.get(memory_db, episode_id) is not None
+            for episode_id in rows.values()
+        )
+        final = {
+            int(ep["episode_number"]): ep["status"]
+            for ep in episodes_repo.list_by_project(memory_db, project_id)
+        }
+        if ready and final == {
+            1: "done",
+            2: "done",
+            3: "prescreened",
+            4: "prescreened",
+            5: "prescreened",
+        }:
+            break
+        time.sleep(0.1)
+
     flags = {
         number: prescreen_repo.get(memory_db, episode_id)["recommended"]
         for number, episode_id in rows.items()
     }
     assert flags == {1: 1, 2: 1, 3: 0, 4: 0, 5: 0}, "补筛不能让后几集变成「推荐精转」"
 
-    final = {
-        int(ep["episode_number"]): ep["status"]
-        for ep in episodes_repo.list_by_project(memory_db, project_id)
-    }
     assert final == {
         1: "done",
         2: "done",
