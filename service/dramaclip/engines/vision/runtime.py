@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from dramaclip.engines import vision_telemetry
 from dramaclip.infra import compute_budget, llama_device, process_guard
 from dramaclip.infra.compute import (
     ComputeReport,
@@ -336,6 +337,7 @@ def _describe_with(
         raise ValueError(f"集时长非法: {episode_s}")
     work_dir.mkdir(parents=True, exist_ok=True)
     pattern = str(work_dir / "frame-%02d.png")
+    sample_started = time.perf_counter()
     runner.run(
         sample_frames_args(
             str(video), pattern, duration_s=episode_s, count=count, width=width
@@ -343,6 +345,7 @@ def _describe_with(
         total_duration_s=episode_s,
         cancel=cancel,
     )
+    sample_wall_s = time.perf_counter() - sample_started
     frames = sorted(work_dir.glob("frame-*.png"))
     if not frames:
         raise RuntimeError("帧采样未产出")
@@ -351,18 +354,22 @@ def _describe_with(
     ]
     total_groups = len(groups)
 
-    def _request(group_index: int, group: list[Path]) -> tuple[int, str]:
+    def _request(group_index: int, group: list[Path]) -> tuple[int, str, float]:
         # 取消检查放在真正发请求前：并发池里已排队但未开始的组，在取消后不再产生
         # 云端调用（已在飞的 HTTP 无法强撤，与串行路径需等当前请求返回一致）。
         if cancel is not None and cancel.is_set():
             raise runner.FfmpegError("已取消", cancelled=True)
-        return group_index, ask_group(group, len(group))
+        started = time.perf_counter()
+        text = ask_group(group, len(group))
+        return group_index, text, time.perf_counter() - started
 
-    answered: list[tuple[int, str]] = []
+    answered: list[tuple[int, str, float]] = []
+    request_started = time.perf_counter()
+    workers_used = 1
     if group_workers > 1 and total_groups > 1:
-        workers = min(group_workers, total_groups)
+        workers_used = min(group_workers, total_groups)
         with ThreadPoolExecutor(
-            max_workers=workers, thread_name_prefix="vision-group"
+            max_workers=workers_used, thread_name_prefix="vision-group"
         ) as pool:
             futures = [
                 pool.submit(_request, group_index, group)
@@ -384,15 +391,31 @@ def _describe_with(
                     f"画面理解 {group_index + 1}/{total_groups} 组",
                 )
             answered.append(_request(group_index, group))
+    request_wall_s = time.perf_counter() - request_started
 
     frames_out: list[dict[str, Any]] = []
-    for group_index, text in answered:
+    for group_index, text, _call_s in answered:
         # 模型每组各自从 1 计数——解析按组序补全局偏移，时间戳才落在真实采样窗。
         frames_out.extend(
             parse_descriptions(
                 text, len(frames), episode_s, offset=group_index * _FRAMES_PER_REQUEST
             )
         )
+    # 组耗时之和是各请求工作量（并发时大于请求墙钟）；max 反映最慢组长尾。仅在
+    # 全部组成功并解析后发布，失败/取消走异常路径，不产出半成品批次指标。
+    call_seconds = [item[2] for item in answered]
+    vision_telemetry.publish(
+        {
+            "frames_sampled": len(frames),
+            "groups": total_groups,
+            "group_workers": workers_used,
+            "descriptions": len(frames_out),
+            "sample_wall_s": round(max(0.0, sample_wall_s), 3),
+            "request_wall_s": round(max(0.0, request_wall_s), 3),
+            "group_call_wall_s": round(sum(call_seconds), 3),
+            "group_call_max_s": round(max(call_seconds, default=0.0), 3),
+        }
+    )
     return frames_out
 
 

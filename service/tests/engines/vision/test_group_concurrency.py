@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 
 import pytest
 
+from dramaclip.engines import vision_telemetry
 from dramaclip.engines.vision import runtime
 
 
@@ -198,3 +200,64 @@ def test_cloud_session_passes_concurrent_workers(
 
     assert captured["group_workers"] == runtime._CLOUD_GROUP_WORKERS
     assert runtime._CLOUD_GROUP_WORKERS > 1
+
+
+def test_successful_run_publishes_batch_timings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    count, episode_s = 16, 64.0
+    _write_frames(monkeypatch, count)
+
+    def ask(frames: list[Path], total: int) -> str:
+        group_index = (_first_frame_index(frames) - 1) // runtime._FRAMES_PER_REQUEST
+        time.sleep(0.01)
+        return _group_text(group_index, len(frames))
+
+    with vision_telemetry.vision_batch() as stats:
+        frames_out = runtime._describe_with(
+            tmp_path / "ep.mp4",
+            episode_s,
+            tmp_path / "work",
+            count=count,
+            width=640,
+            on_progress=None,
+            ask_group=ask,
+            group_workers=3,
+        )
+
+    assert len(frames_out) == count
+    assert stats["frames_sampled"] == 16
+    assert stats["groups"] == 4
+    assert stats["group_workers"] == 3
+    assert stats["descriptions"] == 16
+    assert stats["sample_wall_s"] >= 0.0
+    assert stats["request_wall_s"] >= 0.0
+    # 组耗时之和是各请求工作量，必不小于最慢单组；并发下通常大于请求墙钟。
+    assert stats["group_call_max_s"] >= 0.01
+    assert stats["group_call_wall_s"] >= stats["group_call_max_s"]
+
+
+def test_failed_run_does_not_publish_partial_batch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_frames(monkeypatch, 16)
+
+    def ask(frames: list[Path], total: int) -> str:
+        group_index = (_first_frame_index(frames) - 1) // runtime._FRAMES_PER_REQUEST
+        if group_index == 1:
+            raise RuntimeError("boom")
+        return _group_text(group_index, len(frames))
+
+    with pytest.raises(RuntimeError, match="boom"), vision_telemetry.vision_batch() as stats:
+        runtime._describe_with(
+            tmp_path / "ep.mp4",
+            64.0,
+            tmp_path / "work",
+            count=16,
+            width=640,
+            on_progress=None,
+            ask_group=ask,
+            group_workers=3,
+        )
+
+    assert stats == {}, "失败/取消路径不应留下半成品批次指标"

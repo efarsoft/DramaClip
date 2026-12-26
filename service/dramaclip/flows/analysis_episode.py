@@ -33,6 +33,7 @@ from dramaclip.engines.analysis.models import (
 from dramaclip.engines.semantic import pipeline as semantic_pipeline
 from dramaclip.engines.semantic.models import SemanticResult
 from dramaclip.engines.vision import runtime as vision_engine
+from dramaclip.engines.vision_telemetry import vision_batch
 from dramaclip.flows.analysis_signatures import (
     _current_signature,
     _raw_matches,
@@ -115,15 +116,29 @@ def _describe_frames(
     if spec is None:
         return []
     try:
-        return vision.describe_episode(
-            Path(str(episode["source_path"])),
-            float(episode["duration"] or 0.0),
-            context.work_dir / episode_id / "vl",
-            count=spec[0],
-            frame_width=spec[1],
-            on_progress=lambda frac, text: report(round(frac, 3), text),
-            cancel=cancel,
-        )
+        # 批次桶由 runtime 公共流程在全部组成功后发布；失败/取消不产出半成品指标。
+        with vision_batch() as vision_stats:
+            frames = vision.describe_episode(
+                Path(str(episode["source_path"])),
+                float(episode["duration"] or 0.0),
+                context.work_dir / episode_id / "vl",
+                count=spec[0],
+                frame_width=spec[1],
+                on_progress=lambda frac, text: report(round(frac, 3), text),
+                cancel=cancel,
+            )
+        if vision_stats:
+            metrics.record(
+                context.data_dir,
+                "vision_batch",
+                engine_kind=(
+                    "cloud"
+                    if isinstance(vision, vision_engine.CloudVisionSession)
+                    else "local"
+                ),
+                **vision_stats,
+            )
+        return frames
     except Exception as exc:
         context.notifier.log(
             "warn",
