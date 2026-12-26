@@ -105,6 +105,33 @@ def test_legacy_sections_keep_shape() -> None:
     assert report["export"]["failures"] == {"tts": 1}
 
 
+def test_mining_wall_time_aggregates_extract_ratio() -> None:
+    report = summarize([
+        _row("analysis_mining", 1, episodes=4, cache_hits=1,
+             wall_s=100.0, extract_wall_s=80.0),
+        _row("analysis_mining", 2, episodes=2, cache_hits=2,
+             wall_s=50.0, extract_wall_s=10.0),
+    ])
+    mining = report["mining"]
+    assert mining["wall_s_sum"] == 150.0
+    assert mining["extract_wall_s_sum"] == 90.0
+    # 跨批次加权，而不是各批比率的平均。
+    assert mining["extract_wall_ratio"] == 0.6
+
+
+def test_mining_wall_time_missing_and_dirty_values_do_not_raise() -> None:
+    mining = summarize([
+        # 旧版本行没有计时字段。
+        _row("analysis_mining", 1, episodes=1, cache_hits=0),
+        # 脏值/负值不计入求和。
+        _row("analysis_mining", 2, episodes=1, cache_hits=0,
+             wall_s=-5, extract_wall_s="x"),
+    ])["mining"]
+    assert mining["wall_s_sum"] == 0.0
+    assert mining["extract_wall_s_sum"] == 0.0
+    assert mining["extract_wall_ratio"] is None
+
+
 def test_tts_cache_and_failure_buckets() -> None:
     tts = summarize(_mixed_rows())["tts"]
     seg = tts["segments"]

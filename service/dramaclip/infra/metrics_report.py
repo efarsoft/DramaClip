@@ -127,6 +127,8 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
     episodes = 0
     mining_episodes = 0
     mining_hits = 0
+    mining_wall_s = 0.0
+    mining_extract_s = 0.0
     export_failures: Counter[str] = Counter()
     export_tts: Counter[str] = Counter()
 
@@ -152,6 +154,12 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
         elif event == "analysis_mining":
             mining_episodes += int(_number(row.get("episodes")) or 0)
             mining_hits += int(_number(row.get("cache_hits")) or 0)
+            wall = _number(row.get("wall_s"))
+            if wall is not None and wall >= 0:
+                mining_wall_s += wall
+            extract = _number(row.get("extract_wall_s"))
+            if extract is not None and extract >= 0:
+                mining_extract_s += extract
         elif event == "export_finished":
             export_tts["tts" if row.get("tts_needed") else "no_tts"] += 1
             if row.get("status") == "failed":
@@ -185,6 +193,10 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "mining": {
             "episodes": mining_episodes,
             "cache_hit_rate": _rate(mining_hits, mining_episodes),
+            "wall_s_sum": round(mining_wall_s, 3),
+            "extract_wall_s_sum": round(mining_extract_s, 3),
+            # 跨批次加权的真实 OCR 抽取占比；无计时行（旧版本/关闭 OCR）时为 None。
+            "extract_wall_ratio": _rate(mining_extract_s, mining_wall_s),
         },
         "export": {
             "runs": dict(export_tts),

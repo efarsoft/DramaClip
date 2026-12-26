@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 from dramaclip.flows import analysis_job
 from dramaclip.infra.storage.repos import episodes as episodes_repo
@@ -140,3 +142,61 @@ def test_hotword_notice_survives_an_engine_that_fails_to_build(
     analysis_job._note_hotword_support(context, "骆养性", "job-1")
 
     assert lines == []
+
+
+def _timing_context(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> SimpleNamespace:
+    context = _context(memory_db, tmp_path)
+    context.settings["analysis.ocr_enabled"] = "1"
+    context.notifier = SimpleNamespace(
+        log=lambda *_a, **_k: None, progress=lambda *_a, **_k: None
+    )
+    return context
+
+
+def test_mining_times_real_extract_but_not_cache_hits(
+    monkeypatch, memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    drama, episodes = _project(memory_db, tmp_path, "计时剧")
+    context = _timing_context(memory_db, tmp_path)
+    recorded: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        analysis_job.metrics,
+        "record",
+        lambda _data_dir, event, **fields: recorded.append((event, fields)),
+    )
+    extract = Mock()
+    monkeypatch.setattr(analysis_job, "_extract_bars", extract)
+
+    def _slow_extract(*_a, **_k):
+        time.sleep(0.05)
+        return [], None, None
+
+    # 第一次：缓存未命中，真实抽取墙钟为正且不超过 mining 总墙钟。
+    monkeypatch.setattr(analysis_job, "_cached_mining", lambda *_a, **_k: None)
+    extract.side_effect = _slow_extract
+    analysis_job._mine_hotwords(
+        context, episodes, threading.Event(), project_id=drama
+    )
+    miss = next(fields for event, fields in recorded if event == "analysis_mining")
+    assert extract.call_count == 1
+    assert miss["extract_wall_s"] >= 0.03
+    assert miss["wall_s"] >= miss["extract_wall_s"]
+
+    # 第二次：跨轮缓存命中，不调用抽取，extract_wall_s 归零（读库不计抽取）。
+    recorded.clear()
+    extract.reset_mock()
+    monkeypatch.setattr(
+        analysis_job,
+        "_cached_mining",
+        lambda *_a, **_k: ([], (0.7, 0.9), None),
+    )
+    analysis_job._mine_hotwords(
+        context, episodes, threading.Event(), project_id=drama
+    )
+    hit = next(fields for event, fields in recorded if event == "analysis_mining")
+    extract.assert_not_called()
+    assert hit["extract_wall_s"] == 0.0
+    assert hit["cache_hits"] == 1
+    assert "wall_s" in hit

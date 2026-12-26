@@ -88,13 +88,14 @@ def _mine_hotwords(
     extra = str(
         projects_repo.get_settings(context.conn, project_id).get("asr.hotwords_extra") or ""
     )
+    wall_started = time.monotonic()
     bars_by_episode: dict[str, list[OcrSegment]] = {}
     bands_by_episode: dict[str, tuple[float, float]] = {}
     lines_by_episode: dict[str, list[tuple[float, float]]] = {}
     if context.settings.get("analysis.ocr_enabled", "1") != "1":
         metrics.record(
             context.data_dir, "analysis_mining", episodes=len(targets), cache_hits=0,
-            ocr_enabled=False,
+            ocr_enabled=False, wall_s=0.0, extract_wall_s=0.0,
         )
         return (
             bars_by_episode,
@@ -103,6 +104,9 @@ def _mine_hotwords(
             hotwords_engine.merge_extra("", extra),
         )
     cache_hits = 0
+    # 仅累计 cache miss 的真实 OCR 抽取墙钟：命中跨轮产物（读库/校验）不计，
+    # 这样 extract_wall_s / wall_s 才能区分「OCR 推理」与「缓存读取+热词挖掘」。
+    extract_wall_s = 0.0
     for index, episode in enumerate(targets):
         if cancel_event.is_set():
             break
@@ -110,7 +114,11 @@ def _mine_hotwords(
         cached = _cached_mining(context, episode, ocr_enabled=ocr_enabled)
         if cached is not None:
             cache_hits += 1
-        bars, band, lines = cached if cached is not None else _extract_bars(context, episode)
+            bars, band, lines = cached
+        else:
+            extract_started = time.monotonic()
+            bars, band, lines = _extract_bars(context, episode)
+            extract_wall_s += time.monotonic() - extract_started
         if on_episode is not None:
             on_episode(index + 1, len(targets))
         if band is not None:
@@ -138,6 +146,8 @@ def _mine_hotwords(
         episodes=len(targets),
         cache_hits=cache_hits,
         ocr_enabled=True,
+        wall_s=round(time.monotonic() - wall_started, 3),
+        extract_wall_s=round(extract_wall_s, 3),
     )
     return bars_by_episode, bands_by_episode, lines_by_episode, hotwords
 
