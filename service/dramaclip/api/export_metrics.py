@@ -69,6 +69,11 @@ _RENDER_STAT_FIELDS = (
     "loudness_mode",
     "loudness_gain_rejected",
     "loudness_tp_retries",
+    "phase_prepare_s",
+    "phase_build_s",
+    "phase_encode_s",
+    "phase_concat_s",
+    "phase_finalize_s",
 )
 
 

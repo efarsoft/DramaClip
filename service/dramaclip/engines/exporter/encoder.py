@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import subprocess  # noqa: F401, S404 - 测试经 encoder.subprocess 打桩 run
 import threading
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -184,6 +185,25 @@ def _compute_requested(value: str) -> str:
     return "cuda"
 
 
+#: 单次导出内部的墙钟阶段（跨编码轮累计）；只用于定位耗时落在准备/段编码/拼接/收口。
+_PHASE_KEYS = ("prepare", "build", "encode", "concat", "finalize")
+
+
+def _mark_phase(
+    state: dict[str, Any] | None, key: str, started: float
+) -> float:
+    """把从 ``started`` 到现在的秒数累加进 ``state["phase_s"][key]``，返回新游标。
+
+    ``state`` 为 None（测试直调且不关心统计）时只返回当前时间，调用点无需判空。
+    仅计时，不参与任何编码/回退/混音决策；异常中断的阶段不计入（失败轮不发成功事件）。
+    """
+    now = time.perf_counter()
+    if state is not None:
+        bucket = state.setdefault("phase_s", {})
+        bucket[key] = round(float(bucket.get(key, 0.0)) + (now - started), 3)
+    return now
+
+
 def _emit_render_stats(
     stats_sink: Callable[[dict[str, Any]], None] | None,
     state: dict[str, Any],
@@ -199,20 +219,22 @@ def _emit_render_stats(
     """
     if stats_sink is None:
         return
-    stats_sink(
-        {
-            "passes": 2 if state.get("fallback") else 1,
-            "segments": int(state.get("last_segments") or 0),
-            "reused": int(state.get("last_reused") or 0),
-            "segment_fallback": int(state.get("fallback_count") or 0),
-            "uniform_retry": bool(state.get("fallback")),
-            "codec": str(actual_codec or ""),
-            "requested": str(requested_codec or ""),
-            "loudness_mode": str(state.get("loudness_mode") or ""),
-            "loudness_gain_rejected": bool(state.get("loudness_gain_rejected")),
-            "loudness_tp_retries": int(state.get("loudness_tp_retries") or 0),
-        }
-    )
+    phases = state.get("phase_s") if isinstance(state.get("phase_s"), dict) else {}
+    payload: dict[str, Any] = {
+        "passes": 2 if state.get("fallback") else 1,
+        "segments": int(state.get("last_segments") or 0),
+        "reused": int(state.get("last_reused") or 0),
+        "segment_fallback": int(state.get("fallback_count") or 0),
+        "uniform_retry": bool(state.get("fallback")),
+        "codec": str(actual_codec or ""),
+        "requested": str(requested_codec or ""),
+        "loudness_mode": str(state.get("loudness_mode") or ""),
+        "loudness_gain_rejected": bool(state.get("loudness_gain_rejected")),
+        "loudness_tp_retries": int(state.get("loudness_tp_retries") or 0),
+    }
+    for key in _PHASE_KEYS:
+        payload[f"phase_{key}_s"] = round(float(phases.get(key, 0.0)), 3)
+    stats_sink(payload)
 
 
 def _reporting_normalize_fn(
@@ -391,6 +413,7 @@ def _export_plan_once(
     segments = plan.timeline
     if not segments:
         raise ValueError("编排时间轴为空")
+    _phase_t = time.perf_counter()
     work_dir.mkdir(parents=True, exist_ok=True)
     out_size = resolve_canvas(episode_paths, out_size)
     output_fps = resolve_output_fps(episode_paths)
@@ -400,6 +423,7 @@ def _export_plan_once(
         if burn_drama_name
         else None
     )
+    _phase_t = _mark_phase(_report_state, "prepare", _phase_t)
 
     jobs, _reused_count = build_segment_jobs(
         BuildSegmentsInput(
@@ -427,6 +451,7 @@ def _export_plan_once(
     if _report_state is not None:
         _report_state["last_segments"] = len(jobs)
         _report_state["last_reused"] = _reused_count
+    _phase_t = _mark_phase(_report_state, "build", _phase_t)
     execute_segments(
         jobs,
         total=len(segments),
@@ -437,9 +462,11 @@ def _export_plan_once(
         allow_uniform_retry=_allow_uniform_retry,
         run_cut_fn=_run_cut,
     )
+    _phase_t = _mark_phase(_report_state, "encode", _phase_t)
 
     manifest = _concat_manifest(jobs)
     _concat([item.path for item in manifest], out_path, cancel=cancel)
+    _phase_t = _mark_phase(_report_state, "concat", _phase_t)
     finalize_export(
         manifest,
         out_path,
@@ -459,4 +486,5 @@ def _export_plan_once(
         stamp_fn=aigc_metadata.stamp,
         segment_offsets_fn=_segment_offsets,
     )
+    _mark_phase(_report_state, "finalize", _phase_t)
     return out_path

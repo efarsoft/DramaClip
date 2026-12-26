@@ -48,6 +48,11 @@ def test_single_pass_reports_segment_counts(monkeypatch, tmp_path) -> None:
             "loudness_mode": "",
             "loudness_gain_rejected": False,
             "loudness_tp_retries": 0,
+            "phase_prepare_s": 0.0,
+            "phase_build_s": 0.0,
+            "phase_encode_s": 0.0,
+            "phase_concat_s": 0.0,
+            "phase_finalize_s": 0.0,
         }
     ]
 
@@ -104,6 +109,11 @@ def test_uniform_retry_reports_two_passes_and_cumulative_fallback(
         "loudness_mode": "",
         "loudness_gain_rejected": False,
         "loudness_tp_retries": 0,
+        "phase_prepare_s": 0.0,
+        "phase_build_s": 0.0,
+        "phase_encode_s": 0.0,
+        "phase_concat_s": 0.0,
+        "phase_finalize_s": 0.0,
     }
 
 
@@ -210,3 +220,42 @@ def test_reporting_normalize_fn_without_state_passes_none_sink(monkeypatch) -> N
     )
     encoder._reporting_normalize_fn(None)("film.mp4")
     assert seen["sink"] is None
+
+
+def test_phase_timings_are_emitted_per_stage(monkeypatch, tmp_path) -> None:
+    import time
+
+    monkeypatch.setattr(encoder, "resolve_canvas", lambda *a, **k: (1080, 1920))
+    monkeypatch.setattr(encoder, "resolve_output_fps", lambda *a, **k: 30.0)
+    monkeypatch.setattr(encoder, "build_segment_jobs", lambda *a, **k: ([], 0))
+
+    def slow_execute(*_a, **_k):
+        time.sleep(0.02)
+
+    monkeypatch.setattr(encoder, "execute_segments", slow_execute)
+    monkeypatch.setattr(encoder, "_concat_manifest", lambda jobs: [])
+    monkeypatch.setattr(encoder, "_concat", lambda *a, **k: None)
+    monkeypatch.setattr(encoder, "finalize_export", lambda *a, **k: None)
+
+    stats: list[dict] = []
+    encoder.export_plan(
+        _plan(),
+        {},
+        tmp_path / "out.mp4",
+        tmp_path,
+        stats_sink=stats.append,
+    )
+
+    assert len(stats) == 1
+    row = stats[0]
+    for key in (
+        "phase_prepare_s",
+        "phase_build_s",
+        "phase_encode_s",
+        "phase_concat_s",
+        "phase_finalize_s",
+    ):
+        assert isinstance(row[key], float)
+        assert row[key] >= 0.0
+    # 段编码阶段确实被墙钟包裹（sleep 只会更长，单调时钟下限稳定）。
+    assert row["phase_encode_s"] >= 0.01
