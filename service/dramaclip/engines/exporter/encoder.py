@@ -184,6 +184,34 @@ def _compute_requested(value: str) -> str:
     return "cuda"
 
 
+def _emit_render_stats(
+    stats_sink: Callable[[dict[str, Any]], None] | None,
+    state: dict[str, Any],
+    *,
+    actual_codec: str,
+    requested_codec: str,
+) -> None:
+    """把本次导出的编码段统计作为可聚合标量发出；纯观测，不参与回退决策。
+
+    ``segments``/``reused`` 取最后一个编码轮（整片统一重跑会覆盖首轮计数）；
+    ``segment_fallback`` 是跨轮累计的段级软编回退次数；``uniform_retry`` 标记
+    是否触发过整片统一 libx264 重跑。不带 ffmpeg 输出、路径或失败正文。
+    """
+    if stats_sink is None:
+        return
+    stats_sink(
+        {
+            "passes": 2 if state.get("fallback") else 1,
+            "segments": int(state.get("last_segments") or 0),
+            "reused": int(state.get("last_reused") or 0),
+            "segment_fallback": int(state.get("fallback_count") or 0),
+            "uniform_retry": bool(state.get("fallback")),
+            "codec": str(actual_codec or ""),
+            "requested": str(requested_codec or ""),
+        }
+    )
+
+
 def export_plan(
     plan: PlanData,
     episode_paths: dict[str, str],
@@ -205,6 +233,7 @@ def export_plan(
     subtitle_erase_windows: dict[str, list[tuple[float, float]]] | None = None,
     burn_ai_label: bool = False,
     compute_sink: Callable[[compute.ComputeReport], None] | None = None,
+    stats_sink: Callable[[dict[str, Any]], None] | None = None,
     encoder_requested: str = "",
     segment_offsets_sink: Callable[[Sequence[dict[str, float | int | str]]], None] | None = None,
     bgm_track: Path | None = None,
@@ -290,6 +319,12 @@ def export_plan(
                 reason=str(state["reason"]),
             )
         )
+    _emit_render_stats(
+        stats_sink,
+        state,
+        actual_codec=actual,
+        requested_codec=_compute_requested(encoder_requested or video_codec),
+    )
     return path
 
 
@@ -363,6 +398,9 @@ def _export_plan_once(
             x264_preset=x264_preset,
         )
     )
+    if _report_state is not None:
+        _report_state["last_segments"] = len(jobs)
+        _report_state["last_reused"] = _reused_count
     execute_segments(
         jobs,
         total=len(segments),

@@ -28,6 +28,7 @@ from dramaclip.api.export_audit import (
     _probe_silence_quality,
 )
 from dramaclip.api.export_covers import _cover_title
+from dramaclip.api.export_metrics import render_stats_sink
 from dramaclip.api.render_inputs import (
     ExportRun,
     _output_size,
@@ -377,6 +378,7 @@ def render_export(
                 project_name if drama_name_layer.enabled(context.settings) else None
             ),
             compute_sink=reports.append,
+            stats_sink=render_stats_sink(context.data_dir),
             encoder_requested=codec_setting,
             segment_offsets_sink=offsets_emitted.append,
             # BGM 床（C 项接线）：设置/模式/曲库三层门禁在 _pick_bgm 内，任一层不过

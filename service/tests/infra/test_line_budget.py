@@ -85,7 +85,7 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/flows/plan_runner.py::_run_plan_variants": 260,
     "dramaclip/flows/plan_runner.py::_plan_one": 153,
     "dramaclip/flows/analysis_episode.py::_analyze_one": 204,
-    "dramaclip/api/export_render.py::render_export": 297,
+    "dramaclip/api/export_render.py::render_export": 298,
     # +6（2026-12-09 并行主题）：侧链路 apad=whole_dur 补齐到段长再进
     # sidechaincompress——旁白比画面短时该路提前收尾，会把压底后的原声一起截断，
     # 成片音轨短于画面（真机：160.3s 片子音轨只到 157.76s）。出片链拆分/收口时随拆清。

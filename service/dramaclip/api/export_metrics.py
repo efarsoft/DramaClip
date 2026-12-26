@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
+
 from dramaclip.api.context import AppContext
 from dramaclip.infra import metrics
 from dramaclip.infra.stage_clock import StageClock
@@ -51,3 +54,30 @@ def record_result(
         fields["error_class"] = type(exc).__name__
         fields["error_category"] = failure_category(exc)
     metrics.record(context.data_dir, "export_finished", **fields)
+
+
+# render_encode 只收这几个可聚合标量；encoder 侧已固定类型，这里再按白名单取一次，
+# 避免上游以后误塞 ffmpeg 文本、路径或失败正文进指标文件。
+_RENDER_STAT_FIELDS = (
+    "passes",
+    "segments",
+    "reused",
+    "segment_fallback",
+    "uniform_retry",
+    "codec",
+    "requested",
+)
+
+
+def render_stats_sink(data_dir: Path) -> Callable[[dict[str, object]], None]:
+    """构造 encoder 渲染统计回调：落一条 ``render_encode`` 事件。
+
+    指标写盘失败由 :func:`dramaclip.infra.metrics.record` 自行吞掉并告警，
+    不反咬导出主流程。
+    """
+
+    def _sink(stats: dict[str, object]) -> None:
+        fields = {key: stats[key] for key in _RENDER_STAT_FIELDS if key in stats}
+        metrics.record(data_dir, "render_encode", **fields)
+
+    return _sink
