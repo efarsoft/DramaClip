@@ -122,7 +122,6 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/layout.py::_layout_ultra_short": 138,
     "dramaclip/engines/narration/modes/__init__.py::_build_line_raw_clip": 233,
     "dramaclip/engines/narration/params.py::current_params": 138,
-    "dramaclip/flows/analysis_job.py::_run_job": 128,
     # 自动批量导出主循环：闸序（幂等/名额/软跳过/致命分类）一条轴，拆开即失真；
     # 随费用预算与速率熔断补齐时一并降回帽内。
     "dramaclip/flows/auto_export.py::run_auto_export": 121,

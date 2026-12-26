@@ -28,6 +28,7 @@ from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.infra.storage.repos import speaker_clusters as clusters_repo
+from dramaclip.infra.storage.repos import speaker_suggestions as suggestions_repo
 
 SPEAKER_MAPPING_SETTINGS_KEY = config.SPEAKER_MAPPING_KEY
 _WAV_DIR = "speakers"
@@ -246,22 +247,39 @@ def _write_mapping(context: Any, project_id: str) -> dict[str, str]:
     # 没证据的行不写键：本集标签原样显示「角色A」，比硬塞一个「角色7」干净；
     # 旧版本写过的自动键会被这次重写清掉（merged 只留手动裸键）。
     auto = mapping_of(rows)
+    # 已采纳的命名建议（人工采纳与高置信自动采纳同表同状态）是显式集级裁决：
+    # mapping_of 每轮只从自报证据重算，若不把它们并回来，adopt 写入的集号键会在
+    # 下一次 rebuild 被当成「无证据自动键」清掉。
+    adopted = {
+        str(row["speaker_key"]): str(row["name"]).strip()
+        for row in suggestions_repo.list_by_project(
+            context.conn, project_id, status=suggestions_repo.ADOPTED
+        )
+        if str(row.get("name") or "").strip()
+    }
     settings = projects_repo.get_settings(context.conn, project_id)
     current = _parse_mapping(settings.get(SPEAKER_MAPPING_SETTINGS_KEY))
-    # 人工建的裸标签键是人工覆盖：原样保留，且该标签**不写**自动键——
+    # 人工建的裸标签键是人工覆盖：原样保留，且该标签**不写**集号键——
     # 消费端「集号|标签 → 裸标签」，两键并存时带集号的会盖掉人工改的名字。
     manual = {key: value for key, value in current.items() if "|" not in key}
-    auto = {
-        key: value for key, value in auto.items() if key.partition("|")[2] not in manual
-    }
+
+    def _unshadowed(items: dict[str, str]) -> dict[str, str]:
+        return {
+            key: value
+            for key, value in items.items()
+            if key.partition("|")[2] not in manual
+        }
+
     merged = dict(manual)
-    merged.update(auto)
+    merged.update(_unshadowed(auto))
+    # 采纳裁决压过本轮自报猜测；裸标签人工键仍在更上层（已在过滤时排除同标签集号键）。
+    merged.update(_unshadowed(adopted))
     projects_repo.update_settings(
         context.conn,
         project_id,
         {SPEAKER_MAPPING_SETTINGS_KEY: json.dumps(merged, ensure_ascii=False)},
     )
-    return auto
+    return merged
 
 
 def _write_characters(context: Any, project_id: str) -> int:

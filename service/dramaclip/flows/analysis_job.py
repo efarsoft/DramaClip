@@ -221,6 +221,56 @@ def _open_job(
     return vision
 
 
+def _finalize_identity_and_storyline(
+    context: AppContext,
+    job_id: str,
+    project_id: str,
+    cancel_event: threading.Event,
+) -> None:
+    """分析成功收尾：声纹人物 → 命名自动沉淀 → 故事线候选。
+
+    三步都是增强项，各自失败只留 warn，不把已成功的分析判红。命名采纳会重建
+    故事档案，必须排在故事线生成之前，新名字才进得了这一轮候选。
+    """
+    context.job_store.set_progress(job_id, 99.0, "识别人物（跨集对齐与命名）")
+    context.notifier.progress(job_id, 99.0, "识别人物（跨集对齐与命名）")
+    try:
+        speaker_identity_flow.rebuild(
+            context, project_id, job_id=job_id, cancel=cancel_event, only_missing=True
+        )
+    except Exception as exc:  # noqa: BLE001 - 增强项失败不影响分析结论
+        context.notifier.log("warn", f"人物识别未完成：{exc}", job_id=job_id)
+
+    if context.settings.get("analysis.auto_naming", "1") == "1":
+        context.job_store.set_progress(job_id, 99.2, "命名角色并沉淀档案")
+        try:
+            from dramaclip.flows import character_resolve_flow
+
+            settle = character_resolve_flow.auto_settle(
+                context,
+                project_id,
+                run_ai=context.settings.get("analysis.auto_character_ai", "1") == "1",
+            )
+            if settle.get("auto_adopted"):
+                context.notifier.log(
+                    "info",
+                    f"自动命名 {settle['auto_adopted']} 个角色标签"
+                    f"（{settle.get('pending', 0)} 项待确认）",
+                    job_id=job_id,
+                )
+        except Exception as exc:  # noqa: BLE001 - 命名是增强项，不影响分析完成
+            context.notifier.log("warn", f"角色自动命名未完成：{exc}", job_id=job_id)
+
+    context.job_store.set_progress(job_id, 99.5, "沉淀故事线候选")
+    context.notifier.progress(job_id, 99.5, "沉淀故事线候选")
+    try:
+        from dramaclip.flows import storyline_flow
+
+        storyline_flow.generate(context, project_id)
+    except Exception as exc:  # noqa: BLE001 - 增强项失败不影响分析结论
+        context.notifier.log("warn", f"故事线候选未生成：{exc}", job_id=job_id)
+
+
 def _run_job(
     context: AppContext,
     job_id: str,
@@ -316,27 +366,7 @@ def _run_job(
                 f"全部 {total} 集分析失败" + (f"：{detail}" if detail else ""),
             )
         else:
-            # 收尾接一次人物识别（业主裁定 2026-12-05：不让人工确认）：只给还没有
-            # 声纹质心的集补算，已算过的直接复用——分析一集加几秒，换来跨集同一个人
-            # 同一个名字。失败只留一条 warn：人物表是增强，不该把整批分析判红。
-            context.job_store.set_progress(job_id, 99.0, "识别人物（跨集对齐与命名）")
-            context.notifier.progress(job_id, 99.0, "识别人物（跨集对齐与命名）")
-            try:
-                speaker_identity_flow.rebuild(
-                    context, project_id, job_id=job_id, cancel=cancel_event, only_missing=True
-                )
-            except Exception as exc:  # noqa: BLE001 - 增强项失败不影响分析结论
-                context.notifier.log("warn", f"人物识别未完成：{exc}", job_id=job_id)
-            # 整批跑完才沉淀故事线候选（不逐集更新）：跨集因果链要全部目标集就位才看得准，
-            # 每批只生成一次；失败只留一条 warn，不把分析结论判红（规划仍可现选线）。
-            context.job_store.set_progress(job_id, 99.5, "沉淀故事线候选")
-            context.notifier.progress(job_id, 99.5, "沉淀故事线候选")
-            try:
-                from dramaclip.flows import storyline_flow
-
-                storyline_flow.generate(context, project_id)
-            except Exception as exc:  # noqa: BLE001 - 增强项失败不影响分析结论
-                context.notifier.log("warn", f"故事线候选未生成：{exc}", job_id=job_id)
+            _finalize_identity_and_storyline(context, job_id, project_id, cancel_event)
             context.job_store.mark_completed(job_id)
     except Exception as exc:  # 引擎级致命错误（如模型加载失败）
         context.job_store.mark_failed(job_id, f"分析任务失败: {exc}")

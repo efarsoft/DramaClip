@@ -18,6 +18,7 @@ from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.infra.storage.repos import speaker_clusters as clusters_repo
+from dramaclip.infra.storage.repos import speaker_suggestions as suggestions_repo
 from dramaclip.transport.notify import Notifier
 from dramaclip.transport.rpc import RpcDomainError
 
@@ -313,3 +314,62 @@ def test_rebuild_rpc_submits_job(
     assert submitted, "作业必须投进执行池"
     job = context.job_store.get(res["job_id"])
     assert job is not None and job["type"] == "speakers"
+
+
+def _adopt_suggestion(memory_db: sqlite3.Connection, project_id: str, label: str, name: str) -> str:
+    episode_id = str(episodes_repo.list_by_project(memory_db, project_id)[0]["id"])
+    key = f"1|{label}"
+    suggestions_repo.replace_pending(
+        memory_db,
+        project_id,
+        [
+            {
+                "episode_id": episode_id,
+                "episode_number": 1,
+                "speaker_key": key,
+                "label": label,
+                "name": name,
+                "confidence": "high",
+                "score": 3,
+                "self_reports": 0,
+                "vocative_replies": 3,
+                "evidence": [],
+                "source": "rule",
+            }
+        ],
+    )
+    suggestions_repo.set_status(memory_db, project_id, [key], suggestions_repo.ADOPTED)
+    return key
+
+
+def test_rebuild_keeps_adopted_suggestion_keys(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """采纳建议写入的集号名不能在下一次声纹 rebuild 时被自报重算清掉。"""
+    context = _context(memory_db, tmp_path, SimpleNamespace())
+    project_id = _project(memory_db, tmp_path, {1: [("角色B", "你倒是说话啊。")]})
+    key = _adopt_suggestion(memory_db, project_id, "角色B", "周大强")
+
+    flow.rebuild(context, project_id)
+
+    mapping = json.loads(projects_repo.get_settings(memory_db, project_id)["speaker.mapping"])
+    assert mapping[key] == "周大强"
+
+
+def test_rebuild_manual_bare_key_shadows_adopted_scoped_key(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """人工裸标签键仍是最高覆盖：同标签的已采纳集号键不写回，避免盖掉人工命名。"""
+    context = _context(memory_db, tmp_path, SimpleNamespace())
+    project_id = _project(memory_db, tmp_path, {1: [("角色B", "你倒是说话啊。")]})
+    _adopt_suggestion(memory_db, project_id, "角色B", "周大强")
+    projects_repo.update_settings(
+        memory_db,
+        project_id,
+        {"speaker.mapping": json.dumps({"角色B": "人工定的名"}, ensure_ascii=False)},
+    )
+
+    flow.rebuild(context, project_id)
+
+    mapping = json.loads(projects_repo.get_settings(memory_db, project_id)["speaker.mapping"])
+    assert mapping == {"角色B": "人工定的名"}

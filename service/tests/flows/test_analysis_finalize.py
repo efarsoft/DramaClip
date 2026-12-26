@@ -1,0 +1,90 @@
+"""分析成功收尾编排：人物 → 自动命名 → 故事线的顺序、开关与故障隔离。"""
+
+from __future__ import annotations
+
+import threading
+from types import SimpleNamespace
+
+from dramaclip.flows import analysis_job
+
+
+class _Progress:
+    def set_progress(self, *args, **kwargs) -> None:
+        pass
+
+
+class _Notify:
+    def progress(self, *args, **kwargs) -> None:
+        pass
+
+    def log(self, *args, **kwargs) -> None:
+        pass
+
+
+def _context(settings: dict | None = None) -> SimpleNamespace:
+    return SimpleNamespace(
+        job_store=_Progress(), notifier=_Notify(), settings=settings or {}
+    )
+
+
+def _patch_steps(monkeypatch, calls: list[str], *, settle_raises: bool = False) -> None:
+    def _rebuild(context, project_id, **kwargs):
+        calls.append("speaker")
+
+    def _settle(context, project_id, *, run_ai):
+        calls.append(f"naming:ai={run_ai}")
+        if settle_raises:
+            raise RuntimeError("命名炸了")
+        return {"auto_adopted": 0, "pending": 0}
+
+    def _generate(context, project_id, **kwargs):
+        calls.append("storyline")
+
+    monkeypatch.setattr(
+        "dramaclip.flows.speaker_identity_flow.rebuild", _rebuild
+    )
+    monkeypatch.setattr(
+        "dramaclip.flows.character_resolve_flow.auto_settle", _settle
+    )
+    monkeypatch.setattr("dramaclip.flows.storyline_flow.generate", _generate)
+
+
+def test_finalize_runs_naming_before_storyline(monkeypatch) -> None:
+    calls: list[str] = []
+    _patch_steps(monkeypatch, calls)
+
+    analysis_job._finalize_identity_and_storyline(
+        _context(), "job", "proj", threading.Event()
+    )
+
+    assert calls == ["speaker", "naming:ai=True", "storyline"]
+
+
+def test_finalize_respects_naming_switches(monkeypatch) -> None:
+    calls: list[str] = []
+    _patch_steps(monkeypatch, calls)
+
+    analysis_job._finalize_identity_and_storyline(
+        _context({"analysis.auto_naming": "0"}), "job", "proj", threading.Event()
+    )
+    assert calls == ["speaker", "storyline"], "关闭自动命名后不应调用 settle"
+
+    calls.clear()
+    analysis_job._finalize_identity_and_storyline(
+        _context({"analysis.auto_character_ai": "0"}),
+        "job",
+        "proj",
+        threading.Event(),
+    )
+    assert "naming:ai=False" in calls
+
+
+def test_finalize_storyline_still_runs_when_naming_fails(monkeypatch) -> None:
+    calls: list[str] = []
+    _patch_steps(monkeypatch, calls, settle_raises=True)
+
+    analysis_job._finalize_identity_and_storyline(
+        _context(), "job", "proj", threading.Event()
+    )
+
+    assert calls == ["speaker", "naming:ai=True", "storyline"], "命名失败只告警，不阻断故事线"

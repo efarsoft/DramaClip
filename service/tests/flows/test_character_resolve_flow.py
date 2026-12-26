@@ -114,3 +114,88 @@ def test_episode_without_asr_produces_nothing(memory_db) -> None:
 def test_resolve_unknown_project_raises(memory_db) -> None:
     with pytest.raises(ValueError):
         character_resolve_flow.resolve(_ctx(memory_db), "missing")
+
+
+def _pending_row(
+    key: str = "1|S02",
+    *,
+    name: str = "子瑶",
+    confidence: str = "high",
+    source: str = "rule",
+    episode_number: int = 1,
+    label: str = "S02",
+) -> dict:
+    return {
+        "speaker_key": key,
+        "episode_number": episode_number,
+        "label": label,
+        "name": name,
+        "confidence": confidence,
+        "source": source,
+        "status": suggestions_repo.PENDING,
+    }
+
+
+def test_auto_adoptable_only_hard_rule_evidence() -> None:
+    chosen, _ = character_resolve_flow._auto_adoptable_keys([_pending_row()], {})
+    assert chosen == ["1|S02"]
+
+    for row in (
+        _pending_row(confidence="medium"),
+        _pending_row(source="llm"),
+        _pending_row(name=""),
+    ):
+        keys, _ = character_resolve_flow._auto_adoptable_keys([row], {})
+        assert keys == [], "中置信、纯 AI 推断或空名都不能自动落映射"
+
+
+def test_auto_adoptable_skips_existing_different_name() -> None:
+    mapping = {"1|S02": "另一个名字"}
+    chosen, _ = character_resolve_flow._auto_adoptable_keys([_pending_row()], mapping)
+    assert chosen == [], "已有集号名（自报或人工）与建议不同时不覆盖，留人工裁决"
+
+
+def test_auto_adoptable_blocks_same_name_for_two_labels() -> None:
+    rows = [
+        _pending_row("1|S01", label="S01", name="子瑶"),
+        _pending_row("1|S02", label="S02", name="子瑶"),
+    ]
+    chosen, blocked = character_resolve_flow._auto_adoptable_keys(rows, {})
+    assert chosen == []
+    assert set(blocked) == {"1|S01", "1|S02"}, "同集两个标签同名可能误并角色，整组留人工"
+
+
+def test_auto_settle_adopts_high_rule_and_skips_unconfigured_ai(memory_db) -> None:
+    _project(memory_db)
+    _episode(memory_db, "e1", 1, _caller_replier_lines())
+    ctx = _ctx(memory_db)
+
+    result = character_resolve_flow.auto_settle(ctx, "p1", run_ai=True)
+
+    assert result["ai"] == "unconfigured", "未配置大模型时静默跳过 AI，不抛错"
+    assert result["auto_adopted"] == 1
+    assert result["adopted_keys"] == ["1|S02"]
+
+    mapping = json.loads(
+        memory_db.execute(
+            "SELECT settings FROM projects WHERE id='p1'"
+        ).fetchone()[0]
+    )
+    assert mapping["speaker.mapping"]
+    assert json.loads(mapping["speaker.mapping"])["1|S02"] == "子瑶"
+    rows = suggestions_repo.list_by_project(memory_db, "p1")
+    assert rows[0]["status"] == suggestions_repo.ADOPTED
+
+
+def test_auto_settle_respects_ai_switch(memory_db, monkeypatch) -> None:
+    _project(memory_db)
+    _episode(memory_db, "e1", 1, _caller_replier_lines())
+    ctx = _ctx(memory_db)
+
+    def _boom(*_a, **_k):  # pragma: no cover - 开关关闭时绝不能调用
+        raise AssertionError("AI 消解被关闭时不应调用 resolve_ai")
+
+    monkeypatch.setattr(character_resolve_flow, "resolve_ai", _boom)
+    result = character_resolve_flow.auto_settle(ctx, "p1", run_ai=False)
+    assert result["ai"] == "off"
+    assert result["auto_adopted"] == 1

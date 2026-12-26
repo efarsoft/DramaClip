@@ -48,6 +48,8 @@ const KNOWN_KEYS = new Set([
   'analysis.ocr_max_frames',
   'analysis.ocr_max_chars',
   'analysis.ocr_workers',
+  'analysis.auto_naming',
+  'analysis.auto_character_ai',
   'narration.retell_check',
   'narration.rewrite_loop',
   'narration.script_audit',
@@ -302,6 +304,25 @@ describe('分析/OCR/导出三个并发档位（2026-12-25 开放）', () => {
       section('hardware').fields.find((f) => f.key === 'export.segment_parallel')?.help ?? '';
     expect(help).toContain('均分');
     expect(help).toContain('缓存');
+  });
+});
+
+describe('分析后人物与 AI 命名自动化（2026-12-26）', () => {
+  it('两个开关都在素材分析分区且为 switch（默认值由服务端 DEFAULTS 给）', () => {
+    for (const key of ['analysis.auto_naming', 'analysis.auto_character_ai']) {
+      const field = section('analysis').fields.find((candidate) => candidate.key === key);
+      expect(field?.type, key).toBe('switch');
+    }
+  });
+
+  it('文案说清自动采纳边界与 AI 失败回退，不暗示 AI 结果直接进配音', () => {
+    const naming =
+      section('analysis').fields.find((f) => f.key === 'analysis.auto_naming')?.help ?? '';
+    expect(naming).toContain('高置信');
+    expect(naming).toContain('待确认');
+    const ai =
+      section('analysis').fields.find((f) => f.key === 'analysis.auto_character_ai')?.help ?? '';
+    expect(ai).toContain('回退');
   });
 });
 

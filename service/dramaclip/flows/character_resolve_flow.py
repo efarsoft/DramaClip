@@ -402,3 +402,123 @@ def dismiss(context: Any, project_id: str, keys: list[str]) -> dict[str, Any]:
             context.conn, project_id, status=suggestions_repo.PENDING
         ),
     }
+
+
+def _auto_adoptable_keys(
+    rows: list[dict[str, Any]], mapping: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """从待确认建议里挑可自动采纳的键，返回 ``(采纳键, 被风险闸挡住的键)``。
+
+    自动命名直接进配音/规划映射，误绑代价高于多点一次确认，因此只放行最硬的一类：
+
+    - **规则来源 + high 置信**：自报/呼语应答有原句证据；AI 推断即使 high 也留人工，
+      因为它没有可回溯的说话轮次，模型一错就把反派台词安到主角身上。
+    - **不覆盖已有异名**：该集号键已有名字（自报或人工）且与建议不同，留待裁决。
+    - **同集一名对一标签**：同一集里某个名字若对应两个不同标签（可能是声纹把一个人
+      拆成两簇，也可能是把两个人并成一名），不自动合并，整组留人工。
+    """
+    scoped_name: dict[tuple[int, str], str] = {}
+    owners: dict[tuple[int, str], set[str]] = {}
+    for key, value in mapping.items():
+        if "|" not in key or not str(value).strip():
+            continue
+        episode_text, label = key.split("|", 1)
+        if not episode_text.isdigit():
+            continue
+        episode_number = int(episode_text)
+        name = str(value).strip()
+        scoped_name[(episode_number, label)] = name
+        owners.setdefault((episode_number, name), set()).add(label)
+
+    eligible: list[dict[str, Any]] = []
+    for row in rows:
+        if str(row.get("status") or suggestions_repo.PENDING) != suggestions_repo.PENDING:
+            continue
+        if str(row.get("source") or "rule") != "rule":
+            continue
+        if str(row.get("confidence") or "") != "high":
+            continue
+        episode_number = int(row["episode_number"])
+        label = str(row["label"])
+        name = str(row["name"]).strip()
+        if not name:
+            continue
+        current = scoped_name.get((episode_number, label))
+        if current and current != name:
+            continue
+        eligible.append(row)
+        owners.setdefault((episode_number, name), set()).add(label)
+
+    chosen: list[str] = []
+    blocked: list[str] = []
+    for row in eligible:
+        episode_number = int(row["episode_number"])
+        name = str(row["name"]).strip()
+        if len(owners.get((episode_number, name), set())) == 1:
+            chosen.append(str(row["speaker_key"]))
+        else:
+            blocked.append(str(row["speaker_key"]))
+    return chosen, blocked
+
+
+def auto_settle(
+    context: Any,
+    project_id: str,
+    *,
+    run_ai: bool = True,
+) -> dict[str, Any]:
+    """分析批次收尾的自动命名：规则扫描 → 可选 AI 消解 → 高置信规则行自动采纳。
+
+    任何一步都不把异常抛给分析主流程（调用方另有兜底 try）；AI 未配置/失败只改变
+    ``ai`` 状态，规则建议与自动采纳照常完成。采纳复用 :func:`adopt`，因此写映射、
+    置采纳态、重建故事档案与手动采纳完全同一条路径。
+    """
+    if projects_repo.get(context.conn, project_id) is None:
+        raise ValueError(f"项目不存在：{project_id}")
+
+    rule_result = resolve(context, project_id)
+    scanned = int(rule_result.get("episodes_scanned") or 0)
+
+    ai_status = "off"
+    ai_error = ""
+    if run_ai:
+        if scanned == 0:
+            ai_status = "no_dialogue"
+        else:
+            settings = _settings_of(context, project_id)
+            if not llm_client.is_configured(settings):
+                ai_status = "unconfigured"
+            else:
+                try:
+                    resolve_ai(context, project_id)
+                    ai_status = "ok"
+                except Exception as exc:  # noqa: BLE001 - 云端增强失败不拖垮本地命名
+                    ai_status = "failed"
+                    ai_error = " ".join(str(exc).split())[:160]
+
+    pending = suggestions_repo.list_by_project(
+        context.conn, project_id, status=suggestions_repo.PENDING
+    )
+    mapping = _mapping_of(projects_repo.get_settings(context.conn, project_id))
+    keys, blocked = _auto_adoptable_keys(pending, mapping)
+
+    adopted = 0
+    warnings: list[str] = []
+    bible_rebuilt = False
+    if keys:
+        outcome = adopt(context, project_id, keys=keys, rebuild_bible=True)
+        adopted = int(outcome.get("count") or 0)
+        warnings = list(outcome.get("warnings") or [])
+        bible_rebuilt = bool((outcome.get("bible") or {}).get("rebuilt"))
+
+    return {
+        "episodes_scanned": scanned,
+        "pending": len(pending),
+        "auto_adopted": adopted,
+        "blocked": len(blocked),
+        "adopted_keys": keys,
+        "ai": ai_status,
+        "ai_error": ai_error,
+        "warnings": warnings,
+        "bible_rebuilt": bible_rebuilt,
+    }

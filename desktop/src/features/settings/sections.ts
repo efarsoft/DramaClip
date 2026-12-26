@@ -102,6 +102,18 @@ const ANALYSIS_SECTION: SectionSpec = {
       help: '识别画面内嵌硬字幕并融入台词时间轴；关闭后仅使用语音转写。默认开启。',
     },
     {
+      key: 'analysis.auto_naming',
+      label: '分析后自动命名角色',
+      type: 'switch',
+      help: '每批分析完成后自动扫描自报与呼语证据：高置信、无同集同名冲突且不覆盖已有名字的标签直接采用并沉淀人物表；中低置信、AI 推断和歧义项仍保留为待确认。关闭后只在概览页手动解析与采纳。默认开启。',
+    },
+    {
+      key: 'analysis.auto_character_ai',
+      label: '自动进行 AI 全篇角色解析',
+      type: 'switch',
+      help: '已配置大模型时，每个分析批次收尾最多自动调用一次云端全篇角色消解；未配置、调用失败或关闭时回退到本地命名规则，不影响分析完成。关闭后 AI 解析仅由概览页按钮手动触发。默认开启。',
+    },
+    {
       key: 'vision.quality',
       label: '画面理解档位',
       type: 'select',
