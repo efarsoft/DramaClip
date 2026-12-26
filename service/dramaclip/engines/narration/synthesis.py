@@ -19,6 +19,7 @@ from typing import Any, Protocol, cast
 
 from dramaclip.engines.narration import modes
 from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration.tts_telemetry import record_segment as record_tts_segment
 from dramaclip.engines.tts import base as tts_base
 from dramaclip.engines.tts import level_fix, voice_chain
 from dramaclip.engines.tts.cache_identity import (
@@ -347,6 +348,11 @@ def _engine_synthesize(
             return cast("_EmotiveSynthesize", engine).synthesize(text, voice, out_path, emo=emo)
     return engine.synthesize(text, voice, out_path)
 
+def _note_source(on_source: Callable[[str], None] | None, source: str) -> None:
+    if on_source is not None:
+        on_source(source)
+
+
 def _synthesize_into(
     engine: tts_base.TtsEngine,
     engine_name: str,
@@ -358,6 +364,7 @@ def _synthesize_into(
     identity: str = "",
     emo: str = "",
     profile: str = "",
+    on_source: Callable[[str], None] | None = None,
 ) -> bool:
     """缓存优先 + 暂存落位：命中即复用，未命中先写临时名、成功后原子搬进最终路径。
 
@@ -374,9 +381,11 @@ def _synthesize_into(
     """
     if _usable(final_path):
         # 已有的配音缺词界（那之前合成还没要词界）：补一次，音频原件不动
-        return _needs_cues(engine_name, final_path) and _refresh_cues(
+        refreshed = _needs_cues(engine_name, final_path) and _refresh_cues(
             engine, engine_name, text, voice, speed, final_path, cache_dir, identity, emo, profile
         )
+        _note_source(on_source, "workdir")
+        return refreshed
     cache_entry = _cache_entry_for(
         cache_dir, text, engine_name, voice, speed, identity, emo, profile
     )
@@ -392,9 +401,11 @@ def _synthesize_into(
                 atomic_file.atomic_copy(cache_cues, _cues_sidecar(final_path))
         finally:
             tmp.unlink(missing_ok=True)
-        return _needs_cues(engine_name, final_path) and _refresh_cues(
+        refreshed = _needs_cues(engine_name, final_path) and _refresh_cues(
             engine, engine_name, text, voice, speed, final_path, cache_dir, identity, emo, profile
         )
+        _note_source(on_source, "cache")
+        return refreshed
     # uuid 插进主干、保留最终扩展名：soundfile/edge 都靠扩展名推断音频格式，
     # 以 .part 结尾会让 sf.write 直接抛 TypeError。
     staging = final_path.with_name(f"{final_path.stem}.{uuid.uuid4().hex}{final_path.suffix}")
@@ -418,6 +429,7 @@ def _synthesize_into(
         _cues_sidecar(staging).unlink(missing_ok=True)
         if produced != staging:
             _cues_sidecar(produced).unlink(missing_ok=True)
+    _note_source(on_source, "new")
     return True
 
 
@@ -721,6 +733,12 @@ class _EnginePool:
         _warn_stage_directions(item_id, text, self._log)
         speech_text = flatten_speech_text(text)
         reasons: list[str] = []
+        started = time.perf_counter()
+        source: dict[str, str] = {}
+
+        def _remember_source(value: str) -> None:
+            source["name"] = value
+
         for name in self._names:
             engine = self._instances.get(name)
             if engine is None:
@@ -762,6 +780,7 @@ class _EnginePool:
                     self._identity,
                     emo,
                     self._profile_tag,
+                    on_source=_remember_source,
                 )
             except Exception as exc:
                 if self._explicit:
@@ -785,13 +804,17 @@ class _EnginePool:
             )
             # 干音电平契约收在唯一的落位出口：`_synthesize_into` 三条路里只有真合成经过
             # 引擎，缓存命中与工作目录复用那两条的带外干音也得进带。失败只上屏，不判死。
-            if not normalize_level:
-                return target
-            report = level_fix.normalize_dry_level(target)
-            _emit(
-                self._log,
-                f"旁白 {item_id} {report.log_line()}",
-                "warn" if (not report.measured or report.note) else "info",
+            if normalize_level:
+                report = level_fix.normalize_dry_level(target)
+                _emit(
+                    self._log,
+                    f"旁白 {item_id} {report.log_line()}",
+                    "warn" if (not report.measured or report.note) else "info",
+                )
+            record_tts_segment(
+                self._data_dir, engine=name, chars=len(speech_text),
+                wall_s=time.perf_counter() - started, source=source.get("name", "unknown"),
+                inferred=synthesized, normalized=normalize_level,
             )
             return target
         raise RuntimeError(f"auto 回退链全员失败: {'; '.join(reasons)}")

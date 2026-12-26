@@ -49,3 +49,36 @@ def record_tts_batch(
         fields[f"fit_{key}"] = int(fit_stats.get(key, 0))
     fields["engines"] = _engine_fields(reports)
     metrics.record(Path(data_dir), "tts_batch", **fields)
+
+
+#: 单段音频来源：工作目录已有落位 / 内容缓存拷贝 / 本次真合成（可能含补词界）。
+SEGMENT_SOURCES = ("workdir", "cache", "new")
+
+
+def record_segment(
+    data_dir: Path | None,
+    *,
+    engine: str,
+    chars: int,
+    wall_s: float,
+    source: str,
+    inferred: bool,
+    normalized: bool,
+) -> None:
+    """落一条逐句配音事件，用于缓存命中率与单段墙钟分布（#233）。
+
+    ``inferred`` 沿用 ``_synthesize_into`` 的口径：本次是否真的调用过引擎（缓存命中后
+    补词界也算）；``source`` 只回答音频文件从哪条路来。不含文案、音色与作业路径。
+    """
+    if data_dir is None:
+        return
+    metrics.record(
+        Path(data_dir),
+        "tts_segment",
+        engine=str(engine),
+        chars=int(chars),
+        wall_s=round(float(wall_s), 3),
+        source=source if source in SEGMENT_SOURCES else "unknown",
+        inferred=bool(inferred),
+        normalized=bool(normalized),
+    )
