@@ -36,9 +36,10 @@ _FILE_RATCHET: dict[str, int] = {
     # 下一步随尾接/音色两块各自成模块时一起降。
     # +1（2026-12-10）：estimate_duration 改从 pace.py 单一真相源引入。
     "dramaclip/engines/narration/pipeline.py": 925,
-    # 配音执行族（两层内容缓存/落位/引擎回退/干音电平归一）同一模块；逐句耗时与
-    # 缓存来源指标只在既有唯一出口接线，不改变缓存与音频处理，随 TTS 执行链拆分偿还。
-    "dramaclip/engines/narration/synthesis.py": 820,
+    # 配音执行族（两层内容缓存/落位/引擎回退/干音电平归一）同一模块；逐句耗时、
+    # 缓存来源与失败分类指标只在既有出口接线，不改变缓存、回退与音频处理，随 TTS
+    # 执行链拆分偿还。
+    "dramaclip/engines/narration/synthesis.py": 833,
     # +3：episode_detail 暴露 characters（人物表随详情按集补拉，坏列降级空表守卫，
     # 294ddc15）。api 层拆分启动时随 episode_detail 一并下沉，此账随拆清
     # +69（2026-12-09 并行主题，未提交在工作树）：转写精修/分析预检相关入参校验与

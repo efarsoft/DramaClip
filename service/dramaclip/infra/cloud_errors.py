@@ -13,6 +13,17 @@ import urllib.error
 #: 因果链最大深度：防御自定义异常互相引用形成环，正常包装只有一两层。
 _MAX_CHAIN_DEPTH = 8
 
+#: 跨引擎失败计数的稳定桶；细分类（含异常类名）用于单条终态，逐次尝试计数归这些桶，
+#: 避免指标键随异常类名无限膨胀。
+FAILURE_BUCKETS = (
+    "rate_limited",
+    "http_5xx",
+    "http_4xx",
+    "timeout",
+    "network",
+    "other",
+)
+
 
 def _iter_chain(exc: BaseException):
     seen: set[int] = set()
@@ -70,3 +81,12 @@ def classify_cloud_error(exc: BaseException) -> tuple[str, int | None]:
     if network_like:
         return "network", http_status
     return type(exc).__name__, http_status
+
+
+def bucket_for_kind(kind: str) -> str:
+    """把 :func:`classify_cloud_error` 的细分类归并到稳定计数桶。
+
+    未知异常类名与罕见 ``http_error`` 统一进 ``other``；单条事件的终态字段仍可保留
+    细分类，这里只用于可跨版本聚合的逐次尝试计数。
+    """
+    return kind if kind in FAILURE_BUCKETS else "other"

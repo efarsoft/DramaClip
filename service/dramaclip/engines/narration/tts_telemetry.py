@@ -8,10 +8,16 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
 from dramaclip.infra import metrics
+from dramaclip.infra.cloud_errors import (
+    FAILURE_BUCKETS,
+    bucket_for_kind,
+    classify_cloud_error,
+)
 
 #: fit_stats 里允许进指标的计数键（顺序即落盘字段顺序）。
 _FIT_KEYS = ("rounds", "rewritten", "accepted", "rejected_same", "rejected_long", "resynth_fail")
@@ -82,3 +88,105 @@ def record_segment(
         inferred=bool(inferred),
         normalized=bool(normalized),
     )
+
+
+def new_failure_counts() -> dict[str, int]:
+    """一条文案在引擎回退链上各失败桶的尝试次数（初始全 0，字段顺序稳定）。"""
+    return {bucket: 0 for bucket in FAILURE_BUCKETS}
+
+
+def note_failure(counts: dict[str, int], exc: BaseException) -> tuple[str, int | None]:
+    """累计一次引擎尝试失败，返回终态可用的细分类与可选 HTTP 状态码。
+
+    只做分类与计数，不读异常正文；调用方仍按原有语义决定换引擎还是上抛。
+    """
+    kind, http_status = classify_cloud_error(exc)
+    bucket = bucket_for_kind(kind)
+    counts[bucket] = int(counts.get(bucket, 0)) + 1
+    return kind, http_status
+
+
+def record_segment_failed(
+    data_dir: Path | None,
+    *,
+    requested: str,
+    engine: str,
+    chars: int,
+    wall_s: float,
+    error_kind: str,
+    attempts: int,
+    counts: dict[str, int],
+    http_status: int | None = None,
+) -> None:
+    """落一条逐句配音最终失败事件（显式引擎上抛或 auto 链全员失败）。
+
+    与成功的 ``tts_segment`` 分开，避免失败句在 source/inferred 分布里被静默吞掉；
+    回退链上的逐次原因只以稳定桶计数呈现，不记异常文本、音色或文案。
+    """
+    if data_dir is None:
+        return
+    fields: dict[str, Any] = {
+        "requested": str(requested),
+        "engine": str(engine),
+        "chars": int(chars),
+        "wall_s": round(float(wall_s), 3),
+        "error_kind": str(error_kind),
+        "attempts": max(1, int(attempts)),
+    }
+    if http_status is not None:
+        fields["http_status"] = int(http_status)
+    for bucket in FAILURE_BUCKETS:
+        fields[f"fail_{bucket}"] = int(counts.get(bucket, 0))
+    metrics.record(Path(data_dir), "tts_segment_failed", **fields)
+
+
+class SegmentFailureTracer:
+    """一条文案在引擎回退链上的失败计数与终态上报。
+
+    绑定单句的 requested/chars/起始时间，调用方在每个引擎构造或合成失败处
+    :meth:`note`，在最终上抛前 :meth:`emit`；``data_dir=None`` 时整体静默。
+    不改变引擎选择、回退与 raise 语义，只做观测旁路。
+    """
+
+    def __init__(
+        self,
+        data_dir: Path | None,
+        *,
+        requested: str,
+        chars: int,
+        started: float,
+    ) -> None:
+        self._data_dir = data_dir
+        self._requested = requested
+        self._chars = chars
+        self._started = started
+        self._counts = new_failure_counts()
+        self.attempts = 0
+        self.last_kind = ""
+        self.last_http_status: int | None = None
+
+    def note(self, exc: BaseException) -> tuple[str, int | None]:
+        """记录一次引擎尝试失败，返回细分类与可选状态码。"""
+        self.attempts += 1
+        self.last_kind, self.last_http_status = note_failure(self._counts, exc)
+        return self.last_kind, self.last_http_status
+
+    def emit(
+        self,
+        *,
+        engine: str,
+        error_kind: str | None = None,
+        attempts: int | None = None,
+    ) -> None:
+        """落最终失败事件；默认采用最后一次失败的分类、状态码与尝试次数。"""
+        record_segment_failed(
+            self._data_dir,
+            requested=self._requested,
+            engine=engine,
+            chars=self._chars,
+            wall_s=time.perf_counter() - self._started,
+            error_kind=error_kind or self.last_kind or "failed",
+            http_status=self.last_http_status,
+            attempts=self.attempts if attempts is None else attempts,
+            counts=self._counts,
+        )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import urllib.error
 
-from dramaclip.infra.cloud_errors import classify_cloud_error
+from dramaclip.infra.cloud_errors import bucket_for_kind, classify_cloud_error
 
 
 def _http_error(code: int) -> urllib.error.HTTPError:
@@ -55,3 +55,12 @@ def test_cause_cycle_terminates() -> None:
     second.__cause__ = first
     # 不应死循环，退回最外层类名。
     assert classify_cloud_error(first) == ("RuntimeError", None)
+
+
+def test_bucket_maps_known_kinds_and_merges_class_names() -> None:
+    assert bucket_for_kind("rate_limited") == "rate_limited"
+    assert bucket_for_kind("http_5xx") == "http_5xx"
+    assert bucket_for_kind("timeout") == "timeout"
+    # 罕见 3xx HTTP 分类与任意异常类名都归 other，避免指标键随类名膨胀。
+    assert bucket_for_kind("http_error") == "other"
+    assert bucket_for_kind("ValueError") == "other"

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -116,5 +117,107 @@ def test_none_data_dir_is_silent(tmp_path: Path) -> None:
         source="new",
         inferred=True,
         normalized=True,
+    )
+    assert not (tmp_path / "logs").exists()
+
+
+class _FailingEngine:
+    name = "audiocpp"
+
+    def __init__(self, exc: BaseException) -> None:
+        self._exc = exc
+
+    def synthesize(self, _text: str, _voice: str, _out: Path) -> Path:
+        raise self._exc
+
+
+def _failed_rows(data_dir: Path) -> list[dict]:
+    path = data_dir / "logs" / "metrics.jsonl"
+    assert path.is_file()
+    rows = [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+    return [row for row in rows if row["event"] == "tts_segment_failed"]
+
+
+def _failure_pool(tmp_path: Path, data_dir: Path, setting: str) -> synthesis._EnginePool:
+    return synthesis._EnginePool(
+        setting, tmp_path / "models", lambda *_a: None, device="cpu", data_dir=data_dir
+    )
+
+
+def test_explicit_engine_failure_emits_segment_failed(
+    tmp_path: Path,
+) -> None:
+    data_dir = tmp_path / "data"
+    pool = _failure_pool(tmp_path, data_dir, "audiocpp")
+    http_err = urllib.error.HTTPError("https://example.invalid/x", 429, "rate", {}, None)
+    exc = RuntimeError("云端合成失败")
+    exc.__cause__ = http_err
+    pool._instances = {"audiocpp": _FailingEngine(exc)}  # noqa: SLF001
+
+    with pytest.raises(RuntimeError, match="云端合成失败"):
+        pool.synthesize_item(
+            "s1", "你好", "", "", tmp_path / "w", tmp_path / "cache"
+        )
+
+    rows = _failed_rows(data_dir)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["requested"] == "audiocpp"
+    assert row["engine"] == "audiocpp"
+    assert row["chars"] == 2
+    assert row["error_kind"] == "rate_limited"
+    assert row["http_status"] == 429
+    assert row["attempts"] == 1
+    assert row["fail_rate_limited"] == 1
+    # 异常正文、文案、端点都不许进指标文件。
+    raw = (data_dir / "logs" / "metrics.jsonl").read_text("utf-8")
+    assert "云端合成失败" not in raw
+    assert "你好" not in raw
+    assert "example.invalid" not in raw
+
+
+def test_auto_chain_all_failures_aggregates_buckets(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    data_dir = tmp_path / "data"
+    pool = _failure_pool(tmp_path, data_dir, "auto")
+
+    def fake_create(name: str, *_a: object, **_k: object) -> _FailingEngine:
+        if name == "edge":
+            return _FailingEngine(
+                urllib.error.URLError(ConnectionRefusedError(10061, "refused"))
+            )
+        return _FailingEngine(TimeoutError("timed out"))
+
+    monkeypatch.setattr(synthesis, "create_tts", fake_create)
+
+    with pytest.raises(RuntimeError, match="全员失败"):
+        pool.synthesize_item(
+            "s1", "你好", "", "", tmp_path / "w", tmp_path / "cache"
+        )
+
+    rows = _failed_rows(data_dir)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["requested"] == "auto"
+    assert row["engine"] == "auto"
+    assert row["error_kind"] == "all_engines_failed"
+    assert row["attempts"] == 2
+    assert row["fail_network"] == 1
+    assert row["fail_timeout"] == 1
+    assert "http_status" not in row
+
+
+def test_failed_event_none_data_dir_silent(tmp_path: Path) -> None:
+    counts = tts_telemetry.new_failure_counts()
+    tts_telemetry.record_segment_failed(
+        None,
+        requested="auto",
+        engine="auto",
+        chars=1,
+        wall_s=0.1,
+        error_kind="all_engines_failed",
+        attempts=1,
+        counts=counts,
     )
     assert not (tmp_path / "logs").exists()

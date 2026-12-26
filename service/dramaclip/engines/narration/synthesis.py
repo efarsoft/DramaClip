@@ -19,7 +19,12 @@ from typing import Any, Protocol, cast
 
 from dramaclip.engines.narration import modes
 from dramaclip.engines.narration.models import PlanData
-from dramaclip.engines.narration.tts_telemetry import record_segment as record_tts_segment
+from dramaclip.engines.narration.tts_telemetry import (
+    SegmentFailureTracer,
+)
+from dramaclip.engines.narration.tts_telemetry import (
+    record_segment as record_tts_segment,
+)
 from dramaclip.engines.tts import base as tts_base
 from dramaclip.engines.tts import level_fix, voice_chain
 from dramaclip.engines.tts.cache_identity import (
@@ -735,6 +740,10 @@ class _EnginePool:
         reasons: list[str] = []
         started = time.perf_counter()
         source: dict[str, str] = {}
+        failures = SegmentFailureTracer(
+            self._data_dir, requested=self._requested,
+            chars=len(speech_text), started=started,
+        )
 
         def _remember_source(value: str) -> None:
             source["name"] = value
@@ -753,6 +762,7 @@ class _EnginePool:
                         data_dir=self._data_dir,
                     )
                 except Exception as exc:  # noqa: BLE001 - auto 链跳过构造不了的引擎
+                    failures.note(exc)
                     reasons.append(f"{name}: 构造失败 {type(exc).__name__}: {exc}")
                     continue
                 engine = self._bind_slot(engine)
@@ -783,11 +793,13 @@ class _EnginePool:
                     on_source=_remember_source,
                 )
             except Exception as exc:
+                failures.note(exc)
                 if self._explicit:
                     # 跑挂了也要记账：否则界面上「就绪」会一直挂着上次成功的时间
                     run_ledger.record(
                         self._data_dir, name, ok=False, note=f"{type(exc).__name__}: {exc}"
                     )
+                    failures.emit(engine=name)
                     raise  # 显式引擎：原因原样上抛，由调用方带 item_id 包装，绝不换引擎
                 reasons.append(f"{name}: {type(exc).__name__}: {exc}")
                 continue
@@ -817,4 +829,5 @@ class _EnginePool:
                 inferred=synthesized, normalized=normalize_level,
             )
             return target
+        failures.emit(engine=self._requested, error_kind="all_engines_failed")
         raise RuntimeError(f"auto 回退链全员失败: {'; '.join(reasons)}")
