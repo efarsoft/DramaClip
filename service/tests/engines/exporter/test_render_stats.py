@@ -45,6 +45,9 @@ def test_single_pass_reports_segment_counts(monkeypatch, tmp_path) -> None:
             "uniform_retry": False,
             "codec": "h264_nvenc",
             "requested": "auto",
+            "loudness_mode": "",
+            "loudness_gain_rejected": False,
+            "loudness_tp_retries": 0,
         }
     ]
 
@@ -98,6 +101,9 @@ def test_uniform_retry_reports_two_passes_and_cumulative_fallback(
         "uniform_retry": True,
         "codec": encoder._FALLBACK_CODEC,
         "requested": "auto",
+        "loudness_mode": "",
+        "loudness_gain_rejected": False,
+        "loudness_tp_retries": 0,
     }
 
 
@@ -136,3 +142,71 @@ def test_once_records_build_counts_before_execute(monkeypatch, tmp_path) -> None
 
     assert state["last_segments"] == 0
     assert state["last_reused"] == 2
+
+
+def test_loudness_decisions_are_emitted(monkeypatch, tmp_path) -> None:
+    stats: list[dict] = []
+
+    def fake_once(_plan, _paths, out, _work, *, _report_state=None, **_kw):
+        if _report_state is not None:
+            _report_state.update(
+                {
+                    "last_segments": 1,
+                    "last_reused": 0,
+                    "loudness_mode": "loudnorm",
+                    "loudness_gain_rejected": True,
+                    "loudness_tp_retries": 1,
+                }
+            )
+        out.write_bytes(b"film")
+        return out
+
+    monkeypatch.setattr(encoder, "_export_plan_once", fake_once)
+    encoder.export_plan(
+        _plan(),
+        {},
+        tmp_path / "out.mp4",
+        tmp_path,
+        stats_sink=stats.append,
+    )
+
+    assert stats[0]["loudness_mode"] == "loudnorm"
+    assert stats[0]["loudness_gain_rejected"] is True
+    assert stats[0]["loudness_tp_retries"] == 1
+
+
+def test_reporting_normalize_fn_prefixes_decision_into_state(monkeypatch) -> None:
+    def fake_normalize(_path, *, decision_sink=None, **_kwargs):
+        decision_sink(
+            {"mode": "loudnorm", "gain_rejected": True, "tp_retries": 1}
+        )
+        return "measurement"
+
+    monkeypatch.setattr(
+        encoder.loudness, "normalize_in_place", fake_normalize
+    )
+    state: dict = {}
+    result = encoder._reporting_normalize_fn(state)(
+        "film.mp4", target="t", work_dir="wn"
+    )
+
+    assert result == "measurement"
+    assert state == {
+        "loudness_mode": "loudnorm",
+        "loudness_gain_rejected": True,
+        "loudness_tp_retries": 1,
+    }
+
+
+def test_reporting_normalize_fn_without_state_passes_none_sink(monkeypatch) -> None:
+    seen: dict = {}
+
+    def fake_normalize(_path, *, decision_sink=None, **_kwargs):
+        seen["sink"] = decision_sink
+        return None
+
+    monkeypatch.setattr(
+        encoder.loudness, "normalize_in_place", fake_normalize
+    )
+    encoder._reporting_normalize_fn(None)("film.mp4")
+    assert seen["sink"] is None

@@ -532,8 +532,17 @@ def test_true_peak_recheck_retries_once_with_more_headroom(
         ],
         loudnorms=[_measure_stderr(-23.7, -3.1)],
     )
+    decisions: list[dict] = []
     with caplog.at_level("INFO", logger="dramaclip.engines.exporter.loudness"):
-        checked = loudness.normalize_in_place(film, target=_TARGET, work_dir=tmp_path / "wn")
+        checked = loudness.normalize_in_place(
+            film,
+            target=_TARGET,
+            work_dir=tmp_path / "wn",
+            decision_sink=decisions.append,
+        )
+    assert decisions == [
+        {"mode": "loudnorm", "gain_rejected": False, "tp_retries": 1}
+    ]
     assert checked.true_peak_dbtp == -1.4, "返回的必须是重试那一版的复核"
     assert film.read_bytes() == b"normalized"
     encodes = _encodes(seen)
@@ -768,8 +777,17 @@ def test_gain_branch_chosen_when_pure_gain_fits(
         monkeypatch,
         gates=[_gate_stderr(-20.0, -12.0), _gate_stderr(-14.0, -6.0)],
     )
+    decisions: list[dict] = []
     with caplog.at_level("INFO", logger="dramaclip.engines.exporter.loudness"):
-        checked = loudness.normalize_in_place(film, target=_TARGET, work_dir=tmp_path / "wn")
+        checked = loudness.normalize_in_place(
+            film,
+            target=_TARGET,
+            work_dir=tmp_path / "wn",
+            decision_sink=decisions.append,
+        )
+    assert decisions == [
+        {"mode": "gain", "gain_rejected": False, "tp_retries": 0}
+    ]
     assert checked.integrated_lufs == -14.0
     assert film.read_bytes() == b"normalized"
     encodes = _encodes(seen)
@@ -888,8 +906,17 @@ def test_gain_branch_falls_back_to_loudnorm_when_recheck_fails(
         ],
         loudnorms=[_measure_stderr(-20.0, -12.0)],
     )
+    decisions: list[dict] = []
     with caplog.at_level("INFO", logger="dramaclip.engines.exporter.loudness"):
-        checked = loudness.normalize_in_place(film, target=_TARGET, work_dir=tmp_path / "wn")
+        checked = loudness.normalize_in_place(
+            film,
+            target=_TARGET,
+            work_dir=tmp_path / "wn",
+            decision_sink=decisions.append,
+        )
+    assert decisions == [
+        {"mode": "loudnorm", "gain_rejected": True, "tp_retries": 0}
+    ]
     encodes = _encodes(seen)
     assert len(encodes) == 2, "增益一遍 + loudnorm 一遍；第三次编码出现即说明退路没界"
     assert "volume=" in " ".join(encodes[0]) and "loudnorm" in " ".join(encodes[1])

@@ -96,7 +96,7 @@ _FUNC_RATCHET: dict[str, int] = {
     # 因为这条函数是渲染热路径，改动要配一次真渲复验，不塞进本批。
     "dramaclip/engines/exporter/segment_command.py::cut_segment_args": 286,
     # +3：P1-11 取消贯穿（cancel 参数与两处透传行，2026-11-30）
-    "dramaclip/engines/exporter/loudness.py::normalize_in_place": 123,
+    "dramaclip/engines/exporter/loudness.py::normalize_in_place": 132,
     # +3（2026-12-09）：每句可带语气档（emo 字段透传进 FlowLine），与角色兜底同源。
     # +11（2026-12-10 门禁精简批）：accepted 改为全链通过后写、soft 白名单回喂、
     # 落位三笔账抽成 _record_layout_notes——净增 11 行，仍在 120 帽内（现 151）。

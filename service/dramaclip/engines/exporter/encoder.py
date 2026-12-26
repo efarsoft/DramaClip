@@ -208,8 +208,34 @@ def _emit_render_stats(
             "uniform_retry": bool(state.get("fallback")),
             "codec": str(actual_codec or ""),
             "requested": str(requested_codec or ""),
+            "loudness_mode": str(state.get("loudness_mode") or ""),
+            "loudness_gain_rejected": bool(state.get("loudness_gain_rejected")),
+            "loudness_tp_retries": int(state.get("loudness_tp_retries") or 0),
         }
     )
+
+
+def _reporting_normalize_fn(
+    report_state: dict[str, Any] | None,
+) -> Callable[..., Any]:
+    """包一层响度归一：把实际路径/退回/真峰重试决策并入编码统计 state。
+
+    响度算法、参数与返回的测量值完全不变；``decision_sink`` 只是旁路回调。
+    """
+
+    def _normalize(file_path: Path, **kwargs: Any) -> Any:
+        decision_sink = None
+        if report_state is not None:
+
+            def decision_sink(decision: dict[str, object]) -> None:
+                for key, value in decision.items():
+                    report_state[f"loudness_{key}"] = value
+
+        return loudness.normalize_in_place(
+            file_path, decision_sink=decision_sink, **kwargs
+        )
+
+    return _normalize
 
 
 def export_plan(
@@ -429,7 +455,7 @@ def _export_plan_once(
         on_progress=on_progress,
         mix_bgm_fn=_mix_bgm_bed,
         bed_build_fn=_build_bed_cached,
-        normalize_fn=loudness.normalize_in_place,
+        normalize_fn=_reporting_normalize_fn(_report_state),
         stamp_fn=aigc_metadata.stamp,
         segment_offsets_fn=_segment_offsets,
     )

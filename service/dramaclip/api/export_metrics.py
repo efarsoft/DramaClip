@@ -66,6 +66,9 @@ _RENDER_STAT_FIELDS = (
     "uniform_retry",
     "codec",
     "requested",
+    "loudness_mode",
+    "loudness_gain_rejected",
+    "loudness_tp_retries",
 )
 
 

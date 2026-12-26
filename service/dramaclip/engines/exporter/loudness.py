@@ -9,6 +9,7 @@ import os
 import re
 import subprocess  # noqa: S404 - 参数为受控列表
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -386,9 +387,29 @@ def measure_integrated_lufs(
     return parse_gate_reading(_run(measure_gate_args(str(path)), cancel=cancel))
 
 
+def _emit_decision(
+    sink: Callable[[dict[str, object]], None] | None,
+    *,
+    mode: str,
+    gain_rejected: bool = False,
+    tp_retried: bool = False,
+) -> None:
+    """把本次归一实际走的路作为可聚合标量发出；纯观测，不影响音频处理。"""
+    if sink is None:
+        return
+    sink(
+        {
+            "mode": mode,
+            "gain_rejected": gain_rejected,
+            "tp_retries": 1 if tp_retried else 0,
+        }
+    )
+
+
 def normalize_in_place(
     file_path: Path, *, target: LoudnessTarget, work_dir: Path,
     cancel: threading.Event | None = None,
+    decision_sink: Callable[[dict[str, object]], None] | None = None,
 ) -> LoudnessMeasurement:
     """归一整片响度，原地替换 `file_path`，返回归一后的复核实测（门禁量法）。
     """
@@ -443,6 +464,7 @@ def normalize_in_place(
         drift = abs(checked.integrated_lufs - target.integrated_lufs)
         if drift <= _TOLERANCE_LU and checked.true_peak_dbtp <= gate:
             os.replace(staged, file_path)
+            _emit_decision(decision_sink, mode="gain")
             return checked
         # 退路为什么必须有：分段读数（见 `parse_gate_reading`）预测不了整片——真机实测
         # （ultra_short_hook 两案，逐次读数 git 可考）按片段算 gain 后产物真峰偏差 1.8~2.6 dB、
@@ -508,4 +530,11 @@ def normalize_in_place(
                 checked.true_peak_dbtp,
             )
         os.replace(staged, file_path)
+        # 能走到 loudnorm 出口且初始判的是 gain，只可能是 gain 复核没过被退回。
+        _emit_decision(
+            decision_sink,
+            mode="loudnorm",
+            gain_rejected=mode == "gain",
+            tp_retried=retried,
+        )
         return checked
