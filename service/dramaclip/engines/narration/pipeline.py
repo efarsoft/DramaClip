@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -21,9 +22,8 @@ from dramaclip.engines.narration import (
     style_seed,
 )
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
-from dramaclip.engines.narration.conversion import structural_defects
 from dramaclip.engines.narration.eta import EtaTracker, with_eta
-from dramaclip.engines.narration.layout import _assert_within_source, fit_tail_windows
+from dramaclip.engines.narration.layout import fit_tail_windows
 from dramaclip.engines.narration.models import (
     PAUSE_BREATH_MIN_GAP_S,
     PAUSE_BREATH_S,
@@ -54,7 +54,9 @@ from dramaclip.engines.narration.synthesis import (
 )
 from dramaclip.engines.narration.text_repair import repair_narration
 from dramaclip.engines.narration.transitions import apply as apply_transitions
+from dramaclip.engines.narration.tts_assembly import assemble_laid_plan
 from dramaclip.engines.narration.tts_scheduler import SlotRunner
+from dramaclip.engines.narration.tts_telemetry import record_tts_batch
 from dramaclip.engines.semantic.models import HighlightSegment
 from dramaclip.engines.tts import base as tts_base
 from dramaclip.engines.tts import emotion
@@ -766,6 +768,7 @@ def synthesize_narration_texts(
     _assert_voiceable(plan)
     if not plan.narration_texts:
         return plan
+    batch_started = time.perf_counter()
     engine_setting = settings.get("tts.engine", "")
     pool = _EnginePool(
         engine_setting,
@@ -883,42 +886,17 @@ def synthesize_narration_texts(
             "原文打回 {rejected_same}，超目标打回 {rejected_long}，合成失败 "
             "{resynth_fail}），最终弃段 {dropped}".format(dropped=len(unplaced), **fit_stats),
         )
-    _assert_within_source(timeline, source_durations)
-    updated = [
-        item.model_copy(
-            update={
-                "audio_path": voiced[item.id][0],
-                "duration": voiced[item.id][2],
-                # 定向重写后文案已换血（voiced 里存的是实际配音文本），方案里的
-                # narration_texts 必须同步，否则详情页展示的还是收短前的旧稿。
-                "text": voiced[item.id][1],
-            }
-        )
-        for item in plan.narration_texts
-    ]
-    # 段级重写也会真推理（重写循环在下面用 pool），所以算力回执已在
-    # `_voice_all_items` 里按槽位汇总好，这里直接用。
-    # timeline 是裸 dict，必须过 model_validate 才是模型实例，导出层按属性读段
-    laid = PlanData.model_validate(
-        {
-            **plan.model_dump(),
-            "narration_texts": updated,
-            "timeline": timeline,
-            "compute": [report.to_dict() for report in compute_reports.values()],
-        }
+    laid = assemble_laid_plan(
+        plan, voiced, timeline, source_durations, compute_reports
     )
-    # 转场判定按最终窗口重算：此前只有超短/交叉重铺后重算，走游标修补的模式
-    # 段界被挪后 fade/cut 判定失真（该 cut 处叠 fade，2026-10-27 审计）。
-    laid = apply_transitions(laid)
-    # 结构最终防线：重铺产物不回写 plan_data，export 门的 defects 查的还是
-    # 占位时间轴——负起点/非正窗若不在这一步拦下就直接进 ffmpeg（静默截断或
-    # 坏片）。与「素材不 fit 重新选取而非失败」不冲突：那是间隙预算问题（上面
-    # 已由重写循环+弃段留痕消化），这里是布局代码必须保证的硬不变量。
-    structural = structural_defects(laid)
-    if structural:
-        raise RuntimeError(
-            "配音后重铺产出结构缺陷（布局 bug，请反馈日志）："
-            + "；".join(structural)
-        )
+    record_tts_batch(
+        data_dir,
+        segments=len(plan.narration_texts),
+        wall_s=time.perf_counter() - batch_started,
+        fit_stats=fit_stats,
+        dropped=len(unplaced),
+        reports=compute_reports,
+    )
     return laid
+
 
