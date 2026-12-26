@@ -221,8 +221,12 @@ export function CharacterSuggestionsBlock({
   onApplied,
 }: {
   projectId: string;
-  /** 采纳落映射并重建档案后：父层刷新映射、集详情/概览等外部数据。 */
-  onApplied?: () => void;
+  /**
+   * 采纳落映射并重建档案后通知父层；携带本次采纳数与剩余待确认数，
+   * 供父层判断「整批已处理完」（pendingCount=0）后再刷新故事线，
+   * 避免连续采纳中途反复触发模型生成。
+   */
+  onApplied?: (result: { count: number; pendingCount: number }) => void;
 }): ReactElement {
   const { message } = AntdApp.useApp();
   const [items, setItems] = useState<CharacterSuggestion[]>([]);
@@ -297,7 +301,7 @@ export function CharacterSuggestionsBlock({
       } else {
         message.warning(`名字已保存，但故事档案未自动刷新：${res.bible.error ?? '可稍后手动重建'}`);
       }
-      onApplied?.();
+      onApplied?.({ count: res.count, pendingCount: res.pending.length });
     } catch (error) {
       message.error(`采纳失败：${errorText(error)}`);
     } finally {

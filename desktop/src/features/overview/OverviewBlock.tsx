@@ -157,7 +157,15 @@ export function OverviewBlock({ projectId }: { projectId?: string }): ReactEleme
           </div>
           <div className="dc-card-b dc-story-stack">
             <CastRow cast={topCast(data.bible?.payload?.characters)} />
-            <NamingEntry projectId={id} unnamedCount={unnamedCount} />
+            <NamingEntry
+              projectId={id}
+              unnamedCount={unnamedCount}
+              onSuggestionsSettled={() => {
+                // 命名建议整批处理完：走与手动「生成故事线」同一入口和成败提示，
+                // digest 未过期时后端直接返回缓存，不会重复调用模型。
+                genStorylines(false);
+              }}
+            />
             <StorylineRow
               data={data}
               plans={metrics.plans}

@@ -85,6 +85,7 @@ it('列出建议名、集号与证据，采纳后用返回的 pending 刷新并�
   await waitFor(() => {
     expect(onApplied).toHaveBeenCalledTimes(1);
   });
+  expect(onApplied).toHaveBeenCalledWith({ count: 1, pendingCount: 0 });
   // pending 清空后收敛为 AI/规则两个扫描入口。
   expect(await screen.findByRole('button', { name: /AI\s*全篇解析角色/ })).toBeTruthy();
 });

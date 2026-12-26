@@ -21,10 +21,16 @@ const META = {
 export function NamingEntry({
   projectId,
   unnamedCount,
+  onSuggestionsSettled,
 }: {
   projectId: string;
   /** 全量人物中未命名数量；>0 时主按钮强提示，=0 时仍是手动扫描/档案入口。 */
   unnamedCount: number;
+  /**
+   * 命名建议整批处理完（采纳后无剩余待确认）时回调：概览据此自动重生成故事线，
+   * 不必再手动点「重新生成」。仍有未决建议时不触发，避免中途反复调用模型。
+   */
+  onSuggestionsSettled?: () => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const hasUnnamed = unnamedCount > 0;
@@ -65,8 +71,11 @@ export function NamingEntry({
       >
         <CharacterSuggestionsBlock
           projectId={projectId}
-          onApplied={() => {
+          onApplied={(result) => {
             emitSpeakerMappingChanged(projectId);
+            if (result.pendingCount === 0) {
+              onSuggestionsSettled?.();
+            }
           }}
         />
         <div

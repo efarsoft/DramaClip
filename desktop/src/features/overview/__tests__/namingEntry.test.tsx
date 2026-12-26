@@ -16,11 +16,20 @@ vi.mock('../../analysis/CharacterSuggestionsBlock', () => ({
     onApplied,
   }: {
     projectId: string;
-    onApplied?: () => void;
+    onApplied?: (result: { count: number; pendingCount: number }) => void;
   }) => (
     <div data-testid="suggestions" data-pid={projectId}>
-      <button type="button" onClick={() => onApplied?.()}>
+      <button
+        type="button"
+        onClick={() => onApplied?.({ count: 1, pendingCount: 0 })}
+      >
         apply-suggestion
+      </button>
+      <button
+        type="button"
+        onClick={() => onApplied?.({ count: 1, pendingCount: 3 })}
+      >
+        apply-more-pending
       </button>
     </div>
   ),
@@ -77,4 +86,36 @@ it('采纳建议后广播本项目改名事件', async () => {
   expect(event.detail).toMatchObject({ projectId: 'p1' });
 
   window.removeEventListener(SPEAKER_MAPPING_CHANGED_EVENT, handler);
+});
+
+it('采纳后没有剩余待确认建议时，通知父层可以刷新故事线', async () => {
+  const settled = vi.fn();
+  render(
+    <AntdApp>
+      <NamingEntry projectId="p1" unnamedCount={1} onSuggestionsSettled={settled} />
+    </AntdApp>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /跨集命名/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'apply-suggestion' }));
+
+  await waitFor(() => {
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('仍有未处理建议时不提前触发故事线刷新，避免中途反复调用模型', async () => {
+  const settled = vi.fn();
+  render(
+    <AntdApp>
+      <NamingEntry projectId="p1" unnamedCount={1} onSuggestionsSettled={settled} />
+    </AntdApp>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /跨集命名/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'apply-more-pending' }));
+
+  // 给回调一个执行窗口，确认没有触发。
+  await Promise.resolve();
+  expect(settled).not.toHaveBeenCalled();
 });
