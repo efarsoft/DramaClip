@@ -563,41 +563,6 @@ def _iter_sample_frame_chunks(
         shutil.rmtree(out_dir, ignore_errors=True)
 
 
-def _sample_frames(
-    video_path: Path,
-    work_dir: Path,
-    band: _Band,
-    *,
-    duration_s: float = _MAX_SAMPLE_FRAMES / _SAMPLE_FPS,
-    max_frames: int = _MAX_SAMPLE_FRAMES,
-    cancel: threading.Event | None = None,
-) -> list[Path]:
-    """兼容入口：一次性抽帧；生产路径使用流式 `_iter_sample_frame_chunks`。"""
-    out_dir = work_dir / "ocr_frames"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("f*.jpg"):
-        old.unlink(missing_ok=True)
-    crop = (
-        f"crop=iw:ih*{(band.bottom - band.top) * 100:.0f}/100:0:ih*{band.top * 100:.0f}/100,"
-        f"scale={_ROI_WIDTH}:-1"
-    )
-    runner.run(
-        [
-            "-hide_banner", "-loglevel", "error", "-y",
-            "-i", str(video_path),
-            "-vf", f"fps={_SAMPLE_FPS},{crop}",
-            "-frames:v", str(max_frames),
-            str(out_dir / "f%04d.jpg"),
-        ],
-        timeout_s=600,
-        cancel=cancel,
-    )
-    return sorted(
-        out_dir.glob("f*.jpg"),
-        key=lambda p: int(p.stem[1:]) if p.stem[1:].isdigit() else 0,
-    )
-
-
 def _merge_runs(results: list[tuple[float, FrameResult]]) -> list[OcrSegment]:
     """相邻帧同文本合并为字幕条，再把驻留窗按「邻条中点」收口。
 

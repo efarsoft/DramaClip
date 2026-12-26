@@ -149,7 +149,7 @@ def test_merge_runs_keeps_padding_across_blank_frames() -> None:
 
 # ── A2：extract_subtitles 回传探测到的字幕带（用完即弃 → 落库避让）────────────
 #
-# ffmpeg 探针/裁帧不打真帧：monkeypatch 掉 _probe_frames/_sample_frames，
+# ffmpeg 探针/裁帧不打真帧：monkeypatch 掉 _probe_frames/_iter_sample_frame_chunks，
 # 只验「探到的 band 必须跟着 segments 一起回来」这条数据链。
 
 def test_extract_subtitles_cleans_frames_on_ocr_failure(
