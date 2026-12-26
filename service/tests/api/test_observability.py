@@ -384,3 +384,72 @@ def test_asr_stats_sink_writes_an_asr_transcribe_event(tmp_path: Path) -> None:
     assert record["vocals_outcome"] == "error"
     assert record["vocals_wall_s"] == 3.25
     assert record["vocals_error"] == "RuntimeError"
+
+
+def test_refine_stats_maps_applied_outcome() -> None:
+    from dramaclip.engines.analysis.llm_refine import RefineOutcome
+
+    outcome = RefineOutcome(
+        segments=[],
+        applied=True,
+        detail="护栏自动修复 2 处",
+        reason="applied",
+        attempts=1,
+        guard_repairs=2,
+    )
+    stats = analysis_episode._refine_stats(outcome, wall_s=4.2567, segments_in=9)
+    assert stats == {
+        "outcome": "applied",
+        "wall_s": 4.257,
+        "segments": 9,
+        "attempts": 1,
+        "guard_repairs": 2,
+        "error_class": "",
+    }
+
+
+def test_refine_stats_maps_failed_and_circuit_open() -> None:
+    from dramaclip.engines.analysis.llm_refine import RefineOutcome
+
+    failed = RefineOutcome(
+        segments=[],
+        applied=False,
+        detail="ValueError: boom（attempt 2）",
+        reason="failed",
+        attempts=2,
+        error_class="ValueError",
+    )
+    stats = analysis_episode._refine_stats(failed, wall_s=8.0, segments_in=3)
+    assert stats["outcome"] == "failed"
+    assert stats["attempts"] == 2
+    assert stats["error_class"] == "ValueError"
+    assert stats["guard_repairs"] == 0
+
+    skipped = analysis_episode._refine_stats(
+        None, wall_s=0.0, segments_in=3, circuit_open=True
+    )
+    assert skipped["outcome"] == "circuit_open"
+    assert skipped["attempts"] == 0
+    assert skipped["segments"] == 3
+
+
+def test_refine_stats_are_json_serializable_when_recorded(tmp_path: Path) -> None:
+    from dramaclip.engines.analysis.llm_refine import RefineOutcome
+    from dramaclip.infra import metrics
+
+    outcome = RefineOutcome(
+        segments=[], applied=False, detail="LLM 未配置", reason="disabled"
+    )
+    metrics.record(
+        tmp_path,
+        "llm_refine",
+        **analysis_episode._refine_stats(outcome, wall_s=0.1, segments_in=1),
+    )
+    row = json.loads(
+        (tmp_path / "logs" / "metrics.jsonl")
+        .read_text(encoding="utf-8")
+        .strip()
+        .splitlines()[0]
+    )
+    assert row["event"] == "llm_refine"
+    assert row["outcome"] == "disabled"

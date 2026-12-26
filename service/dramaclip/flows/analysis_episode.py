@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -361,6 +362,79 @@ def _asr_stats_sink(data_dir: Path) -> Callable[[dict[str, object]], None]:
     return _record
 
 
+def _refine_stats(
+    outcome: llm_refine.RefineOutcome | None,
+    *,
+    wall_s: float,
+    segments_in: int,
+    circuit_open: bool = False,
+) -> dict[str, object]:
+    """把转写精炼结果抽成可聚合标量；不含台词文本与异常正文。
+
+    熔断跳过（circuit_open，未发起调用）与引擎自身的未配置/坏数据/失败分开，
+    便于区分“端点不行”和“连续失败后本任务主动止损”。
+    """
+    if circuit_open or outcome is None:
+        return {
+            "outcome": "circuit_open",
+            "wall_s": round(max(0.0, float(wall_s)), 3),
+            "segments": int(segments_in),
+            "attempts": 0,
+            "guard_repairs": 0,
+            "error_class": "",
+        }
+    reason = outcome.reason or ("applied" if outcome.applied else "failed")
+    return {
+        "outcome": reason,
+        "wall_s": round(max(0.0, float(wall_s)), 3),
+        "segments": int(segments_in),
+        "attempts": int(getattr(outcome, "attempts", 0) or 0),
+        "guard_repairs": int(getattr(outcome, "guard_repairs", 0) or 0),
+        "error_class": str(getattr(outcome, "error_class", "") or ""),
+    }
+
+
+def _run_refine_stage(
+    context: AppContext,
+    clock: StageClock,
+    *,
+    asr_segments: list[AsrSegment],
+    ocr_segments: list[OcrSegment] | None,
+    project_name: str,
+    hotwords: str,
+    tripped: bool,
+) -> llm_refine.RefineOutcome | None:
+    """跑“转写精炼”阶段并落一条 ``llm_refine``；熔断时不调 LLM，只记跳过。
+
+    精炼引擎内部已把所有 LLM/护栏失败转成 applied=False 回退，不抛异常；
+    指标写盘失败由 metrics 自行吞掉，均不影响分析主流程。
+    """
+    started = time.perf_counter()
+    if tripped:
+        outcome: llm_refine.RefineOutcome | None = None
+    else:
+        with clock.stage("转写精炼"):
+            outcome = llm_refine.refine_segments(
+                asr_segments,
+                ocr_segments=ocr_segments,
+                project_name=project_name,
+                hotwords=hotwords,
+                settings=context.settings,
+            )
+    wall_s = time.perf_counter() - started
+    metrics.record(
+        context.data_dir,
+        "llm_refine",
+        **_refine_stats(
+            outcome,
+            wall_s=wall_s,
+            segments_in=len(asr_segments),
+            circuit_open=tripped,
+        ),
+    )
+    return outcome
+
+
 
 
 # 两段写入的取舍：第一层（转写/场景/音频/OCR）跑完立即落库、语义列显式清空，
@@ -492,17 +566,15 @@ def _analyze_one(
             # 连乘下 30 集批可拖数小时且占着分析闸）——连续 2 集「调用失败」后，
             # 本任务后续集跳过精炼直接用融合分段，留痕一次。
             tripped = bool(refine_state.get("tripped")) if refine_state else False
-            if tripped:
-                refine_outcome = None
-            else:
-                with clock.stage("转写精炼"):
-                    refine_outcome = llm_refine.refine_segments(
-                        asr_segments,
-                        ocr_segments=ocr_segments,
-                        project_name=_project_name_of(context, episode),
-                        hotwords=hotwords,
-                        settings=context.settings,
-                    )
+            refine_outcome = _run_refine_stage(
+                context,
+                clock,
+                asr_segments=asr_segments,
+                ocr_segments=ocr_segments,
+                project_name=_project_name_of(context, episode),
+                hotwords=hotwords,
+                tripped=tripped,
+            )
             if refine_outcome is not None and refine_state is not None:
                 failed = not refine_outcome.applied and "attempt" in refine_outcome.detail
                 refine_state["failures"] = (

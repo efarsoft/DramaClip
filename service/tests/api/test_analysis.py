@@ -200,6 +200,17 @@ def test_start_completes_and_persists(
         "转写精炼",
         "语义层",
     }
+    refine_rows = [row for row in rows if row["event"] == "llm_refine"]
+    assert len(refine_rows) == 2, "每集精炼阶段（含未配置回退）都应落一条指标"
+    refine_keys = {
+        "outcome", "wall_s", "segments", "attempts", "guard_repairs", "error_class"
+    }
+    for row in refine_rows:
+        assert refine_keys <= set(row)
+        assert row["outcome"] in {
+            "applied", "failed", "disabled", "empty", "bad_alignment", "circuit_open"
+        }
+
     assert "测试台词" not in metrics_file.read_text(encoding="utf-8")
 
 

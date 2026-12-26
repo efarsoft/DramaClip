@@ -42,6 +42,15 @@ class RefineOutcome:
     segments: list[AsrSegment]
     applied: bool
     detail: str
+    #: 机器可读结果分类：applied/empty/bad_alignment/disabled/failed。
+    #: 不含熔断跳过（那是 flow 层在调用前的决策，由指标层单独记 circuit_open）。
+    reason: str = ""
+    #: 实际发出的 LLM 请求次数（格式/异常重试计入；未配置或坏数据为 0）。
+    attempts: int = 0
+    #: 最终失败时的低基数错误分类：异常类名，或输出形状不符的 bad_shape。
+    error_class: str = ""
+    #: 成功路径上对齐护栏自动修复的处数。
+    guard_repairs: int = 0
 
 
 @dataclass
@@ -223,16 +232,28 @@ def refine_segments(
     """
     windows = _windows(ocr_segments or [])
     if not segments:
-        return RefineOutcome(segments=segments, applied=False, detail="无输入段")
+        return RefineOutcome(
+            segments=segments, applied=False, detail="无输入段", reason="empty"
+        )
     stream = stream_of(segments)
     if stream is None:
         _LOGGER.warning(
             "转写精炼跳过：%d 段的字级戳与文本对不上（坏数据），产物为原生分段",
             len(segments),
         )
-        return RefineOutcome(segments=segments, applied=False, detail="字流校验失败")
+        return RefineOutcome(
+            segments=segments,
+            applied=False,
+            detail="字流校验失败",
+            reason="bad_alignment",
+        )
     if not is_configured(settings):
-        return RefineOutcome(segments=segments, applied=False, detail="LLM 未配置")
+        return RefineOutcome(
+            segments=segments,
+            applied=False,
+            detail="LLM 未配置",
+            reason="disabled",
+        )
     client = client_for(settings)
 
     raw_text = "".join(c.char for c in stream)
@@ -241,7 +262,10 @@ def refine_segments(
 
     sentences: list[str] | None = None
     detail = ""
+    calls = 0
+    error_class = ""
     for attempt in range(_MAX_RETRIES + 1):
+        calls += 1
         try:
             set_prompt_key("analysis.transcript_refine")
             data = client.chat_json(system, prompt_user, temperature=0.3)
@@ -249,13 +273,22 @@ def refine_segments(
             if isinstance(parsed, list) and all(isinstance(x, str) for x in parsed) and parsed:
                 sentences = parsed
                 break
+            error_class = "bad_shape"
             detail = f"输出形状不符（attempt {attempt + 1}）"
         except Exception as exc:  # noqa: BLE001 - LLM 失败分档回退，原样记原因
+            error_class = type(exc).__name__
             detail = f"{type(exc).__name__}: {exc}（attempt {attempt + 1}）"
         prompt_user += "\n\n上一次输出不符合 JSON 格式要求，请严格只输出 {\"sentences\": [...]}。"
     if sentences is None:
         _LOGGER.warning("转写精炼跳过：%s；产物为原生分段", detail)
-        return RefineOutcome(segments=segments, applied=False, detail=detail)
+        return RefineOutcome(
+            segments=segments,
+            applied=False,
+            detail=detail,
+            reason="failed",
+            attempts=calls,
+            error_class=error_class,
+        )
 
     ocr_reference = "".join(text for _s, _e, text in windows).replace(" ", "")
     repaired, issues = _repair(stream, sentences, ocr_reference)
@@ -266,6 +299,9 @@ def refine_segments(
         segments=refined,
         applied=True,
         detail="ok" if issues == 0 else f"护栏自动修复 {issues} 处",
+        reason="applied",
+        attempts=calls,
+        guard_repairs=issues,
     )
 
 

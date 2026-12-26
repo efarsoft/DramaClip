@@ -180,6 +180,9 @@ def test_refine_llm_unconfigured_falls_back(monkeypatch: pytest.MonkeyPatch) -> 
     )
     assert not outcome.applied
     assert outcome.detail == "LLM 未配置"
+    assert outcome.reason == "disabled"
+    assert outcome.attempts == 0
+    assert outcome.error_class == ""
 
 
 def test_refine_llm_failure_falls_back_with_detail(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -198,6 +201,9 @@ def test_refine_llm_failure_falls_back_with_detail(monkeypatch: pytest.MonkeyPat
     )
     assert not outcome.applied
     assert "boom" in outcome.detail
+    assert outcome.reason == "failed"
+    assert outcome.attempts == 2, "异常也按最多两次尝试计数"
+    assert outcome.error_class == "ValueError"
     assert outcome.segments[0].text == "甲乙丙丁", "回退=原生分段"
 
 
@@ -228,6 +234,44 @@ def test_refine_retries_once_on_bad_shape(monkeypatch: pytest.MonkeyPatch) -> No
     )
     assert outcome.applied and len(calls) == 2
     assert "JSON 格式" in calls[1], "重试带格式强化"
+    assert outcome.reason == "applied"
+    assert outcome.attempts == 2
+    assert outcome.guard_repairs >= 0
+
+
+def test_refine_bad_shape_exhausted_reports_error_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _BadShapeClient:
+        config = LlmConfig(base_url="http://llm.test", api_key="k", model="m")
+
+        def chat_json(self, *_a: object, **_k: object) -> dict[str, Any]:
+            return {"sentences": "不是数组"}
+
+    monkeypatch.setattr(
+        "dramaclip.engines.analysis.llm_refine.client_for",
+        lambda _s: _BadShapeClient(),
+    )
+    outcome = refine_segments(
+        [_seg("甲乙丙丁", start=0.0)],
+        ocr_segments=[],
+        project_name="剧",
+        hotwords="",
+        settings=_SETTINGS,
+    )
+    assert not outcome.applied
+    assert outcome.reason == "failed"
+    assert outcome.attempts == 2
+    assert outcome.error_class == "bad_shape"
+
+
+def test_refine_empty_input_skips_without_llm() -> None:
+    outcome = refine_segments(
+        [], ocr_segments=[], project_name="剧", hotwords="", settings=_SETTINGS
+    )
+    assert not outcome.applied
+    assert outcome.reason == "empty"
+    assert outcome.attempts == 0
 
 
 def test_stream_mismatch_still_refines_with_placeholder_stamps(
