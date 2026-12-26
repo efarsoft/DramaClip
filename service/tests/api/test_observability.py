@@ -453,3 +453,92 @@ def test_refine_stats_are_json_serializable_when_recorded(tmp_path: Path) -> Non
     )
     assert row["event"] == "llm_refine"
     assert row["outcome"] == "disabled"
+
+
+def test_semantic_stats_maps_result_and_usage() -> None:
+    from dramaclip.engines.semantic.models import (
+        ConflictScore,
+        HighlightSegment,
+        SemanticResult,
+    )
+
+    result = SemanticResult(
+        conflict_scores=[
+            ConflictScore(scene_index=0, start=0.0, end=1.0, score=10)
+        ],
+        highlights=[HighlightSegment(start=0.0, end=1.0, score=0.5)],
+        genre="悬疑",
+    )
+    stats = analysis_episode._semantic_stats(
+        result,
+        wall_s=2.3456,
+        usage={
+            "calls": 2,
+            "prompt_tokens": 100,
+            "completion_tokens": 50,
+            "total_tokens": 150,
+            "estimated": True,
+        },
+    )
+    assert stats == {
+        "wall_s": 2.346,
+        "llm_calls": 2,
+        "prompt_tokens": 100,
+        "completion_tokens": 50,
+        "total_tokens": 150,
+        "usage_estimated": True,
+        "conflicts": 1,
+        "highlights": 1,
+        "genre_present": True,
+    }
+
+
+def test_semantic_stats_empty_usage_defaults_to_zero() -> None:
+    from dramaclip.engines.semantic.models import SemanticResult
+
+    stats = analysis_episode._semantic_stats(
+        SemanticResult(), wall_s=0.0, usage={}
+    )
+    assert stats["llm_calls"] == 0
+    assert stats["total_tokens"] == 0
+    assert stats["usage_estimated"] is False
+    assert stats["conflicts"] == 0
+    assert stats["highlights"] == 0
+    assert stats["genre_present"] is False
+
+
+def test_semantic_batch_is_recorded(tmp_path: Path) -> None:
+    from dramaclip.engines.semantic.models import SemanticResult
+    from dramaclip.infra import metrics
+
+    metrics.record(
+        tmp_path,
+        "semantic_batch",
+        **analysis_episode._semantic_stats(
+            SemanticResult(), wall_s=0.2, usage={"calls": 1}
+        ),
+    )
+    row = json.loads(
+        (tmp_path / "logs" / "metrics.jsonl")
+        .read_text(encoding="utf-8")
+        .strip()
+        .splitlines()[0]
+    )
+    assert row["event"] == "semantic_batch"
+    assert row["llm_calls"] == 1
+
+
+def test_llm_trace_usage_snapshot_is_scoped_to_context() -> None:
+    from dramaclip.engines import llm_trace
+
+    assert llm_trace.current_usage() == {}
+    with llm_trace.trace_context(stage="test"):
+        llm_trace.record_usage(
+            {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+        )
+        snapshot = llm_trace.current_usage()
+        assert snapshot["calls"] == 1
+        assert snapshot["total_tokens"] == 3
+        snapshot["calls"] = 99  # 副本不应污染累计态
+        assert llm_trace.current_usage()["calls"] == 1
+    assert llm_trace.current_usage() == {}

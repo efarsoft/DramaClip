@@ -129,6 +129,14 @@ def record_usage(usage: dict[str, Any] | None) -> None:
     _USAGE.set(merged)
 
 
+def current_usage() -> dict[str, Any]:
+    """当前 `trace_context` 内累计用量的只读快照；未圈上下文或无成功往返时为空。
+
+    供批次指标在退出上下文前回收 calls/token；返回副本，调用方修改不影响累计态。
+    """
+    return dict(_USAGE.get() or {})
+
+
 def _reserve_trace_path(path: Path) -> Path:
     """同一进程内预留唯一落点；首次保持调用方名字，碰撞才加随机后缀。"""
     with _TRACE_LOCK:

@@ -314,19 +314,50 @@ def _stale_notice(
     return None
 
 
+def _semantic_stats(
+    result: SemanticResult, *, wall_s: float, usage: dict[str, Any]
+) -> dict[str, object]:
+    """语义批次可聚合标量：墙钟、成功 LLM 往返/token、产出规模；不含文本与题材字串。
+
+    失败重试的 HTTP 往返不在 llm_trace 用量内（只累计成功响应），其计数留待
+    统一云端客户端指标；这里的 llm_calls 是成功返回的调用轮数。
+    """
+    return {
+        "wall_s": round(max(0.0, float(wall_s)), 3),
+        "llm_calls": int(usage.get("calls") or 0),
+        "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+        "completion_tokens": int(usage.get("completion_tokens") or 0),
+        "total_tokens": int(usage.get("total_tokens") or 0),
+        "usage_estimated": bool(usage.get("estimated")),
+        "conflicts": len(result.conflict_scores),
+        "highlights": len(result.highlights),
+        "genre_present": bool(result.genre),
+    }
+
+
 def _run_semantic(
     raw: EpisodeRawAnalysis, context: AppContext, job_id: str, episode_id: str
 ) -> SemanticResult:
     """语义层带业务头留痕：集号/任务归属进 trace，用量才追得到具体一集。"""
+    started = time.perf_counter()
     with llm_trace.trace_context(
         stage="analysis", job_id=job_id, episode_id=episode_id
     ):
-        return semantic_pipeline.enhance(
+        result = semantic_pipeline.enhance(
             raw,
             context.settings,
             trace_dir=llm_trace_dir(context),
             trace_tag=episode_id,
         )
+        # 用量在 trace_context 退出时重置，必须在块内取副本。
+        usage = llm_trace.current_usage()
+    wall_s = time.perf_counter() - started
+    metrics.record(
+        context.data_dir,
+        "semantic_batch",
+        **_semantic_stats(result, wall_s=wall_s, usage=usage),
+    )
+    return result
 
 
 def _record_episode_metrics(

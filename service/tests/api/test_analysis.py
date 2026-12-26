@@ -211,6 +211,23 @@ def test_start_completes_and_persists(
             "applied", "failed", "disabled", "empty", "bad_alignment", "circuit_open"
         }
 
+    semantic_rows = [row for row in rows if row["event"] == "semantic_batch"]
+    assert len(semantic_rows) == 2, "每集语义层都应落一条批次指标"
+    semantic_keys = {
+        "wall_s",
+        "llm_calls",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "usage_estimated",
+        "conflicts",
+        "highlights",
+        "genre_present",
+    }
+    for row in semantic_rows:
+        assert semantic_keys <= set(row)
+        assert row["wall_s"] >= 0
+
     assert "测试台词" not in metrics_file.read_text(encoding="utf-8")
 
 
