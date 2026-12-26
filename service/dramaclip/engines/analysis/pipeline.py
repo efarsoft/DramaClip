@@ -17,6 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from dramaclip.engines.analysis import audio_analyzer, scene_detector, sep
+from dramaclip.engines.analysis.asr import cloud_telemetry
 from dramaclip.engines.analysis.models import AsrSegment, EpisodeRawAnalysis
 from dramaclip.engines.analysis.transcriber import AsrEngine
 from dramaclip.infra.ffmpeg import runner
@@ -111,6 +112,7 @@ def _emit_asr_stats(
     vocals_outcome: str = "disabled",
     vocals_wall_s: float = 0.0,
     vocals_error: str = "",
+    cloud: dict[str, object] | None = None,
 ) -> None:
     """把一次 ASR 转写的规模与耗时作为可聚合标量发出；纯观测，不影响转写结果。
 
@@ -119,6 +121,9 @@ def _emit_asr_stats(
 
     vocals_* 描述转写前的人声分离：请求与否、结果分类（新跑/复用/异常回退/
     时长不符弃用）、墙钟与异常类名；异常文本可能含路径，不进指标。
+
+    cloud 为云端 ASR 调用级计数（切片数/空片/网络重试/单片耗时），仅云端引擎
+    且本次确有切片时由批次作用域提供；本地引擎传 None，不产生 cloud_* 零值字段。
     """
     if stats_sink is None:
         return
@@ -130,20 +135,22 @@ def _emit_asr_stats(
     if report is not None:
         component = str(getattr(report, "component", "") or "unknown")
     chars = sum(len(str(getattr(seg, "text", "") or "")) for seg in segments)
-    stats_sink(
-        {
-            "component": component,
-            "wall_s": round(float(wall_s), 3),
-            "audio_s": round(float(audio_s or 0.0), 3),
-            "segments": len(segments),
-            "chars": chars,
-            "vocals_separated": bool(vocals_separated),
-            "vocals_requested": bool(vocals_requested),
-            "vocals_outcome": str(vocals_outcome),
-            "vocals_wall_s": round(float(vocals_wall_s or 0.0), 3),
-            "vocals_error": str(vocals_error or ""),
-        }
-    )
+    payload: dict[str, object] = {
+        "component": component,
+        "wall_s": round(float(wall_s), 3),
+        "audio_s": round(float(audio_s or 0.0), 3),
+        "segments": len(segments),
+        "chars": chars,
+        "vocals_separated": bool(vocals_separated),
+        "vocals_requested": bool(vocals_requested),
+        "vocals_outcome": str(vocals_outcome),
+        "vocals_wall_s": round(float(vocals_wall_s or 0.0), 3),
+        "vocals_error": str(vocals_error or ""),
+    }
+    if cloud:
+        # 键已由云端计数器统一加 cloud_ 前缀，且全是数值标量。
+        payload.update(cloud)
+    stats_sink(payload)
 
 
 def _emit_stage(
@@ -156,6 +163,34 @@ def _emit_stage(
         stage_sink(name, round(max(0.0, float(seconds)), 3))
     except Exception:  # noqa: BLE001 - 记账失败只留调试痕迹
         _LOGGER.debug("分析阶段耗时回调失败：%s", name, exc_info=True)
+
+
+def _transcribe_tracked(
+    transcriber: AsrEngine,
+    wav_path: Path,
+    language: str,
+    hotwords: str,
+) -> tuple[list[AsrSegment], float, dict[str, object] | None]:
+    """调用 ASR，返回分段、墙钟与云端调用计数；本地引擎 cloud 为 None。
+
+    没有热词槽的引擎（如 SenseVoice）收到热词会直接拒绝，按能力位清空；热词仍
+    供后续转写精炼使用，不受这里影响。云端切片/网络重试在 cloud_asr_batch 作用域
+    内由引擎自行累计，作用域退出前取快照；调用返回后墙钟即确定，与后续坍缩告警
+    等后处理无关。
+    """
+    engine_hotwords = hotwords
+    if hotwords.strip() and not getattr(transcriber, "supports_hotwords", True):
+        _LOGGER.warning("%s 不支持热词，热词表未用于本次转写", transcriber.name)
+        engine_hotwords = ""
+    started = time.perf_counter()
+    with cloud_telemetry.cloud_asr_batch() as counters:
+        segments = transcriber.transcribe(
+            wav_path, language=language, hotwords=engine_hotwords
+        )
+        snapshot = counters.snapshot()
+    wall_s = time.perf_counter() - started
+    cloud = snapshot if int(snapshot.get("cloud_chunks", 0)) > 0 else None
+    return segments, wall_s, cloud
 
 
 def analyze_episode(
@@ -219,19 +254,9 @@ def analyze_episode(
             vocals_outcome = "shift_rejected"
     _emit_stage(stage_sink, "人声分离", vocals_wall_s)
     _emit(0.2, f"ASR 转写（{transcriber.name}）")
-    # 引擎吃不下热词就不传：热词是剧级输入（字幕挖掘 + 人工点名），正常每轮都有
-    # 产出，而 SenseVoice 这类没有热词槽的引擎收到即拒绝——照传等于选了它就没法
-    # 分析。不传这件事由作业层在任务日志里说一次（analysis_job._note_hotword_support），
-    # 这里只留服务端痕迹；热词照旧供后面的转写精炼使用。
-    engine_hotwords = hotwords
-    if hotwords.strip() and not getattr(transcriber, "supports_hotwords", True):
-        _LOGGER.warning("%s 不支持热词，热词表未用于本次转写", transcriber.name)
-        engine_hotwords = ""
-    asr_started = time.perf_counter()
-    asr_segments = transcriber.transcribe(
-        asr_wav, language=language, hotwords=engine_hotwords
+    asr_segments, asr_wall_s, cloud_stats = _transcribe_tracked(
+        transcriber, asr_wav, language, hotwords
     )
-    asr_wall_s = time.perf_counter() - asr_started
     _emit_stage(stage_sink, "ASR转写", asr_wall_s)
     audio_s = _wav_duration_s(wav_path)
     # 转写成功即记账：随后的取消/坍缩告警/场景阶段失败都不该让这次 ASR 耗时丢失。
@@ -246,6 +271,7 @@ def analyze_episode(
         vocals_outcome=vocals_outcome,
         vocals_wall_s=vocals_wall_s,
         vocals_error=vocals_error,
+        cloud=cloud_stats,
     )
     if _cancelled():
         raise runner.FfmpegError("已取消", cancelled=True)

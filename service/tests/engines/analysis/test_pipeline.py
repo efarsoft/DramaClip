@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from dramaclip.engines.analysis import pipeline
+from dramaclip.engines.analysis.asr import cloud_telemetry
 from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures, SceneInfo
 
 
@@ -90,6 +91,9 @@ def test_asr_stats_sink_reports_timing_and_scale(
     assert event["vocals_error"] == ""
     assert event["audio_s"] >= 0.0
     assert event["wall_s"] >= 0.0
+    assert not any(key.startswith("cloud_") for key in event), (
+        "本地引擎不应产生 cloud_* 字段"
+    )
 
 
 def test_asr_stats_component_unknown_without_compute(
@@ -119,6 +123,38 @@ def test_asr_stats_compute_failure_does_not_break_analysis(
     )
     assert [seg.text for seg in result.asr_segments] == ["你好世界"]
     assert stats[0]["component"] == "unknown"
+
+
+class _CloudChunkTranscriber(_MeteredTranscriber):
+    """模拟云端引擎在转写过程中向当前批次作用域上报切片计数。"""
+
+    def transcribe(
+        self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
+    ) -> list[AsrSegment]:
+        cloud_telemetry.record_chunk(wall_s=0.12, empty=False)
+        cloud_telemetry.record_chunk(wall_s=0.34, empty=True)
+        cloud_telemetry.record_net_retry()
+        return super().transcribe(wav_path, language, hotwords=hotwords)
+
+
+def test_asr_stats_merges_cloud_call_counters(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    stats: list[dict] = []
+    pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=_CloudChunkTranscriber(),
+        language="zh",
+        stats_sink=stats.append,
+    )
+    event = stats[0]
+    assert event["component"] == "asr.cloud"
+    assert event["cloud_chunks"] == 2
+    assert event["cloud_empty_chunks"] == 1
+    assert event["cloud_net_retries"] == 1
+    assert event["cloud_chunk_wall_s"] == pytest.approx(0.46, abs=1e-3)
+    assert event["cloud_chunk_max_s"] == pytest.approx(0.34, abs=1e-3)
 
 
 def _fake_cleaned(wav: Path, *, reused: bool = False) -> pipeline.sep.SepResult:

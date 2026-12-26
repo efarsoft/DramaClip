@@ -23,10 +23,12 @@ import urllib.error
 import urllib.request
 import wave
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.analysis import pause_split
+from dramaclip.engines.analysis.asr import cloud_telemetry
 from dramaclip.engines.analysis.asr.common import _LOGGER
 from dramaclip.engines.analysis.diarize import _speaker_label
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
@@ -149,10 +151,15 @@ class DashscopeCloudAsrEngine:
             item: tuple[pause_split.Clip, Path],
         ) -> tuple[pause_split.Clip, list[dict[str, Any]]]:
             clip, clip_path = item
+            started = time.perf_counter()
             sentences = self._call(
                 clip_path,
                 sample_rate=sample_rate,
                 clip_seconds=clip.end - clip.start,
+            )
+            # 计数写入当前批次作用域；并发线程靠提交前复制的 ContextVar 命中同一收集器。
+            cloud_telemetry.record_chunk(
+                wall_s=time.perf_counter() - started, empty=not sentences
             )
             return clip, sentences
 
@@ -164,7 +171,10 @@ class DashscopeCloudAsrEngine:
             max_workers=min(_CHUNK_WORKERS, len(clips)),
             thread_name_prefix="asr-cloud-chunk",
         ) as pool:
-            futures = [pool.submit(_one, item) for item in clips]
+            # 每个任务独立复制提交线程上下文：同一个 Context 不能被并发 run 重入。
+            futures = [
+                pool.submit(copy_context().run, _one, item) for item in clips
+            ]
             for future in as_completed(futures):
                 results.append(future.result())
         results.sort(key=lambda item: item[0].start)
@@ -282,6 +292,7 @@ class DashscopeCloudAsrEngine:
                     attempt + 1,
                     len(self._NET_BACKOFF),
                 )
+                cloud_telemetry.record_net_retry()
                 time.sleep(pause)
         raise RuntimeError(
             f"云端转写失败（{self._model}，已重试 {len(self._NET_BACKOFF)} 次）: "
