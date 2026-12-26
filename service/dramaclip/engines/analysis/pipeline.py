@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import logging
 import threading
+import time
 import wave
 from collections.abc import Callable
 from pathlib import Path
@@ -98,6 +99,42 @@ def extract_audio(
     )
 
 
+def _emit_asr_stats(
+    stats_sink: Callable[[dict[str, object]], None] | None,
+    transcriber: AsrEngine,
+    *,
+    segments: list[AsrSegment],
+    wall_s: float,
+    audio_s: float,
+    vocals_separated: bool,
+) -> None:
+    """把一次 ASR 转写的规模与耗时作为可聚合标量发出；纯观测，不影响转写结果。
+
+    引擎分类取最近一次算力回执的 component（云端/本地），取不到记 unknown；
+    不直接拼引擎名，避免把自定义端点或模型标识带进指标文件。
+    """
+    if stats_sink is None:
+        return
+    component = "unknown"
+    try:
+        report = transcriber.compute()
+    except Exception:  # noqa: BLE001 - 指标旁路不得反咬分析主流程
+        report = None
+    if report is not None:
+        component = str(getattr(report, "component", "") or "unknown")
+    chars = sum(len(str(getattr(seg, "text", "") or "")) for seg in segments)
+    stats_sink(
+        {
+            "component": component,
+            "wall_s": round(float(wall_s), 3),
+            "audio_s": round(float(audio_s or 0.0), 3),
+            "segments": len(segments),
+            "chars": chars,
+            "vocals_separated": bool(vocals_separated),
+        }
+    )
+
+
 def analyze_episode(
     video_path: Path,
     work_dir: Path,
@@ -108,6 +145,7 @@ def analyze_episode(
     report: ProgressReporter | None = None,
     hotwords: str = "",
     separate_vocals: bool = False,
+    stats_sink: Callable[[dict[str, object]], None] | None = None,
 ) -> EpisodeRawAnalysis:
     """执行单集第一层分析。cancel 置位在步骤间隙生效。
 
@@ -148,12 +186,24 @@ def analyze_episode(
     if hotwords.strip() and not getattr(transcriber, "supports_hotwords", True):
         _LOGGER.warning("%s 不支持热词，热词表未用于本次转写", transcriber.name)
         engine_hotwords = ""
+    asr_started = time.perf_counter()
     asr_segments = transcriber.transcribe(
         asr_wav, language=language, hotwords=engine_hotwords
     )
+    asr_wall_s = time.perf_counter() - asr_started
+    audio_s = _wav_duration_s(wav_path)
+    # 转写成功即记账：随后的取消/坍缩告警/场景阶段失败都不该让这次 ASR 耗时丢失。
+    _emit_asr_stats(
+        stats_sink,
+        transcriber,
+        segments=asr_segments,
+        wall_s=asr_wall_s,
+        audio_s=audio_s,
+        vocals_separated=asr_wav != wav_path,
+    )
     if _cancelled():
         raise runner.FfmpegError("已取消", cancelled=True)
-    collapse = collapse_warning(asr_segments, _wav_duration_s(wav_path))
+    collapse = collapse_warning(asr_segments, audio_s)
     if collapse is not None:
         warnings.append(collapse)
         # 塌缩=时间轴失去真实锚：说话人归属按时间重叠算（《颠勺》EP1 形态下归属

@@ -49,6 +49,74 @@ def test_analyze_episode_runs_full_chain(sample_video: Path, tmp_path: Path) -> 
     assert percents[-1] == 1.0
 
 
+class _ComputeReportStub:
+    def __init__(self, component: str) -> None:
+        self.component = component
+
+
+class _MeteredTranscriber(FakeTranscriber):
+    def __init__(self, component: str = "asr.cloud") -> None:
+        self._component = component
+
+    def compute(self):
+        return _ComputeReportStub(self._component)
+
+
+class _BrokenComputeTranscriber(FakeTranscriber):
+    def compute(self):
+        raise RuntimeError("compute unavailable")
+
+
+def test_asr_stats_sink_reports_timing_and_scale(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    stats: list[dict] = []
+    pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=_MeteredTranscriber(),
+        language="zh",
+        stats_sink=stats.append,
+    )
+    assert len(stats) == 1
+    event = stats[0]
+    assert event["component"] == "asr.cloud"
+    assert event["segments"] == 1
+    assert event["chars"] == len("你好世界")
+    assert event["vocals_separated"] is False
+    assert event["audio_s"] >= 0.0
+    assert event["wall_s"] >= 0.0
+
+
+def test_asr_stats_component_unknown_without_compute(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    stats: list[dict] = []
+    pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=FakeTranscriber(),
+        language="zh",
+        stats_sink=stats.append,
+    )
+    assert stats[0]["component"] == "unknown"
+
+
+def test_asr_stats_compute_failure_does_not_break_analysis(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    stats: list[dict] = []
+    result = pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=_BrokenComputeTranscriber(),
+        language="zh",
+        stats_sink=stats.append,
+    )
+    assert [seg.text for seg in result.asr_segments] == ["你好世界"]
+    assert stats[0]["component"] == "unknown"
+
+
 class _PickyTranscriber(FakeTranscriber):
     """记下管线实际传下来的热词的桩引擎（默认声明吃不下热词，同 SenseVoice）。"""
 

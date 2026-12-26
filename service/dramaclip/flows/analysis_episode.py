@@ -352,6 +352,15 @@ def _record_episode_metrics(
     metrics.record(context.data_dir, event, **fields)
 
 
+def _asr_stats_sink(data_dir: Path) -> Callable[[dict[str, object]], None]:
+    """ASR 批次指标回调：落一条 ``asr_transcribe``；写盘失败由 metrics 自行吞掉。"""
+
+    def _record(stats: dict[str, object]) -> None:
+        metrics.record(data_dir, "asr_transcribe", **stats)
+
+    return _record
+
+
 
 
 # 两段写入的取舍：第一层（转写/场景/音频/OCR）跑完立即落库、语义列显式清空，
@@ -418,6 +427,7 @@ def _analyze_one(
                     report=report,
                     hotwords=hotwords,
                     separate_vocals=separate_vocals,
+                    stats_sink=_asr_stats_sink(context.data_dir),
                 )
             # 算力账落任务行：通知流会滚走，任务详情才是可复核的真相源。
             compute_report = getattr(transcriber, "compute", lambda: None)()

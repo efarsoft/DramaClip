@@ -349,3 +349,30 @@ def test_every_api_llm_call_site_passes_a_trace_target() -> None:
             if not any(keyword.arg == wanted for keyword in node.keywords):
                 missing.append(f"{py.name}:{node.lineno} {node.func.attr}()")
     assert missing == [], f"以下 LLM 调用点未接留痕落点: {missing}"
+
+
+def test_asr_stats_sink_writes_an_asr_transcribe_event(tmp_path: Path) -> None:
+    sink = analysis_episode._asr_stats_sink(tmp_path)
+    sink(
+        {
+            "component": "asr.cloud",
+            "wall_s": 12.5,
+            "audio_s": 40.0,
+            "segments": 8,
+            "chars": 120,
+            "vocals_separated": False,
+        }
+    )
+
+    record = json.loads(
+        (tmp_path / "logs" / "metrics.jsonl")
+        .read_text(encoding="utf-8")
+        .strip()
+        .splitlines()[0]
+    )
+    assert record["event"] == "asr_transcribe"
+    assert record["component"] == "asr.cloud"
+    assert record["wall_s"] == 12.5
+    assert record["segments"] == 8
+    assert record["chars"] == 120
+    assert record["vocals_separated"] is False
