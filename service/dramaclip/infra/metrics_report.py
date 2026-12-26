@@ -15,6 +15,7 @@ import json
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -125,6 +126,7 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
     stages: dict[str, list[float]] = defaultdict(list)
     resumed = 0
     episodes = 0
+    episode_durations: list[float] = []
     mining_episodes = 0
     mining_hits = 0
     mining_wall_s = 0.0
@@ -147,6 +149,12 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
         elif event in ("analysis_episode", "analysis_episode_failed"):
             episodes += 1
             resumed += 1 if row.get("resumed") else 0
+            # 整集墙钟只收成功事件：失败事件的 duration 是“到失败为止”的时长，
+            # 混入会把单集真实耗时分布拉低。
+            if event == "analysis_episode":
+                duration = _number(row.get("duration_s"))
+                if duration is not None and duration >= 0:
+                    episode_durations.append(duration)
             for name, seconds in (row.get("stages") or {}).items():
                 value = _number(seconds)
                 if value is not None:
@@ -186,6 +194,8 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "analysis": {
             "episodes": episodes,
             "resume_rate": _rate(resumed, episodes),
+            # 成功单集整集墙钟（含各阶段与阶段间隙），样本少时 P95 即最大值。
+            "episode_wall_s": _dist(episode_durations),
             "stage_p50_s": {
                 name: _percentile(values, 0.5) for name, values in stages.items()
             },
@@ -479,6 +489,56 @@ def candidate_files(path: Path) -> list[Path]:
     if logs.is_dir():
         return sorted(logs.glob("metrics*.jsonl"))
     return []
+
+
+def filter_window(
+    rows: Iterable[dict[str, Any]],
+    *,
+    since_ms: float | None = None,
+    until_ms: float | None = None,
+) -> list[dict[str, Any]]:
+    """按毫秒时间戳闭区间过滤；两个边界都为空时原样返回（不复制）。
+
+    一旦指定了边界，缺 ``ts``/坏时间戳的行无法证明落在窗内，一律剔除——离线趋势
+    回收宁可少一条无时间记录，也不把旧版本脏行混进“本轮”基线。
+    """
+    if since_ms is None and until_ms is None:
+        return list(rows)
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        ts = _number(row.get("ts"))
+        if ts is None:
+            continue
+        if since_ms is not None and ts < since_ms:
+            continue
+        if until_ms is not None and ts > until_ms:
+            continue
+        out.append(row)
+    return out
+
+
+def parse_time_arg(text: str) -> int:
+    """解析 CLI 时间参数为本地时区毫秒时间戳。
+
+    接受 ``YYYY-MM-DD``（当天 00:00）、``YYYY-MM-DD HH:MM[:SS]`` 与 ISO ``T`` 形式；
+    无法解析时抛 ValueError，由 CLI 转成用法错误，而不是静默当成“不限时间”。
+    """
+    value = text.strip()
+    formats = (
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d",
+    )
+    for fmt in formats:
+        try:
+            return int(datetime.strptime(value, fmt).timestamp() * 1000)
+        except ValueError:
+            continue
+    raise ValueError(
+        f"无法解析时间 {text!r}，支持 YYYY-MM-DD 或 'YYYY-MM-DD HH:MM[:SS]'"
+    )
 
 
 def _format_scalar(value: Any) -> str:

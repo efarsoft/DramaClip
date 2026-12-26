@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import datetime
 import json
+
+import pytest
 
 from dramaclip.infra.metrics_report import (
     candidate_files,
+    filter_window,
     format_text,
     load_rows,
+    parse_time_arg,
     summarize,
 )
 
@@ -258,3 +263,50 @@ def test_candidate_files_accepts_logs_and_data_root(tmp_path) -> None:
     assert candidate_files(tmp_path / "missing") == []
     single = logs / "metrics.jsonl"
     assert candidate_files(single) == [single]
+
+
+def test_filter_window_inclusive_and_drops_untimestamped() -> None:
+    rows = [
+        _row("a", 1),
+        _row("b", 2),
+        _row("c", 3),
+        {"event": "no_ts"},
+    ]
+    assert [r["event"] for r in filter_window(rows, since_ms=2, until_ms=3)] == [
+        "b",
+        "c",
+    ]
+    # 只给下界：上不封顶；无时间戳行仍剔除。
+    assert [r["event"] for r in filter_window(rows, since_ms=2)] == ["b", "c"]
+    # 不给边界时不做过滤（返回拷贝），保留无时间戳的旧行。
+    assert len(filter_window(rows)) == 4
+
+
+def test_episode_wall_duration_only_counts_success() -> None:
+    analysis = summarize([
+        _row("analysis_episode", 1, duration_s=100.0, stages={}),
+        _row("analysis_episode", 2, duration_s=200.0, stages={}),
+        # 失败事件的 duration 是“到失败为止”，不得计入成功单集耗时分布。
+        _row("analysis_episode_failed", 3, duration_s=5.0, stages={}),
+        # 缺 duration 的旧版本行不影响分布。
+        _row("analysis_episode", 4, stages={}),
+    ])["analysis"]
+    dist = analysis["episode_wall_s"]
+    assert dist is not None
+    assert dist["n"] == 2
+    assert dist["avg"] == 150.0
+    assert dist["max"] == 200.0
+
+
+def test_parse_time_arg_accepts_common_forms() -> None:
+    assert parse_time_arg("2026-12-26") == int(
+        datetime.datetime(2026, 12, 26).timestamp() * 1000
+    )
+    assert parse_time_arg("2026-12-26 17:30") == int(
+        datetime.datetime(2026, 12, 26, 17, 30).timestamp() * 1000
+    )
+    assert parse_time_arg("2026-12-26T17:30:05") == int(
+        datetime.datetime(2026, 12, 26, 17, 30, 5).timestamp() * 1000
+    )
+    with pytest.raises(ValueError, match="无法解析"):
+        parse_time_arg("上周")
