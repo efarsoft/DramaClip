@@ -95,6 +95,7 @@ function SuggestionList({
   warnings,
   onResolve,
   onResolveAi,
+  onAdoptHigh,
   onAdoptAll,
   onAdopt,
   onDismiss,
@@ -106,10 +107,13 @@ function SuggestionList({
   warnings: string[];
   onResolve: () => void;
   onResolveAi: () => void;
+  onAdoptHigh: () => void;
   onAdoptAll: () => void;
   onAdopt: (item: CharacterSuggestion) => void;
   onDismiss: (item: CharacterSuggestion) => void;
 }): ReactElement {
+  const highCount = items.filter((item) => item.confidence === 'high').length;
+  const bulkBusy = busyKey === '__all__';
   return (
     <div
       style={{
@@ -142,11 +146,21 @@ function SuggestionList({
           >
             规则扫描
           </Button>
+          <Tooltip title="只采纳高置信建议，中置信保留；若同集多个标签同名，采纳后会提示是否需要拆分">
+            <Button
+              size="small"
+              type="primary"
+              disabled={highCount === 0 || aiResolving || resolving}
+              loading={bulkBusy}
+              onClick={onAdoptHigh}
+            >
+              {`采纳高置信（${String(highCount)}）`}
+            </Button>
+          </Tooltip>
           <Button
             size="small"
-            type="primary"
             disabled={items.length === 0 || aiResolving || resolving}
-            loading={busyKey === '__all__'}
+            loading={bulkBusy}
             onClick={onAdoptAll}
           >
             全部采纳
@@ -309,6 +323,9 @@ export function CharacterSuggestionsBlock({
     }
   };
 
+  const handleAdoptHigh = (): Promise<void> =>
+    handleAdopt(items.filter((item) => item.confidence === 'high'));
+
   const handleDismiss = async (item: CharacterSuggestion): Promise<void> => {
     setBusyKey(item.speaker_key);
     try {
@@ -341,6 +358,7 @@ export function CharacterSuggestionsBlock({
       warnings={warnings}
       onResolve={() => void runResolve()}
       onResolveAi={() => void runResolveAi()}
+      onAdoptHigh={() => void handleAdoptHigh()}
       onAdoptAll={() => void handleAdopt(items)}
       onAdopt={(item) => void handleAdopt([item])}
       onDismiss={(item) => void handleDismiss(item)}

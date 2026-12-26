@@ -185,3 +185,35 @@ it('全部采纳把当前 pending 的键一次性提交', async () => {
     expect(adopt).toHaveBeenCalledWith('p1', { keys: ['1|S02', '2|S01'] });
   });
 });
+
+it('采纳高置信只提交 high 行，中置信保留', async () => {
+  list.mockResolvedValue({
+    suggestions: [
+      suggestion(),
+      suggestion({
+        speaker_key: '2|S01',
+        episode_id: 'e2',
+        episode_number: 2,
+        name: '晏辰',
+        confidence: 'medium',
+      }),
+    ],
+  });
+  adopt.mockResolvedValue({
+    ok: true,
+    adopted: [],
+    count: 1,
+    overridden: 0,
+    warnings: [],
+    bible: { rebuilt: true },
+    pending: [],
+  });
+  renderBlock();
+
+  await screen.findByText('子瑶');
+  fireEvent.click(screen.getByRole('button', { name: /采纳高置信（1）/ }));
+
+  await waitFor(() => {
+    expect(adopt).toHaveBeenCalledWith('p1', { keys: ['1|S02'] });
+  });
+});

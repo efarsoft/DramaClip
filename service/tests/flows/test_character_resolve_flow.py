@@ -124,6 +124,7 @@ def _pending_row(
     source: str = "rule",
     episode_number: int = 1,
     label: str = "S02",
+    **extra,
 ) -> dict:
     return {
         "speaker_key": key,
@@ -133,6 +134,7 @@ def _pending_row(
         "confidence": confidence,
         "source": source,
         "status": suggestions_repo.PENDING,
+        **extra,
     }
 
 
@@ -164,6 +166,123 @@ def test_auto_adoptable_blocks_same_name_for_two_labels() -> None:
     assert chosen == []
     assert set(blocked) == {"1|S01", "1|S02"}, "同集两个标签同名可能误并角色，整组留人工"
 
+
+def test_auto_adoptable_llm_high_needs_recurrence_or_anchor_or_evidence() -> None:
+    # 单集、无硬证据的 AI 猜测不自动采纳，也不算“歧义拦截”。
+    single = _pending_row("3|S02", episode_number=3, source="llm", name="陈岩")
+    chosen, blocked = character_resolve_flow._auto_adoptable_keys([single], {})
+    assert chosen == []
+    assert blocked == []
+
+    # 同一规范名在两集都是高置信：跨集一致性足够支撑自动采纳。
+    recurring = [
+        _pending_row("2|S01", episode_number=2, label="S01", source="llm", name="陈岩"),
+        _pending_row("3|S02", episode_number=3, label="S02", source="llm", name="陈岩"),
+    ]
+    chosen, _ = character_resolve_flow._auto_adoptable_keys(recurring, {})
+    assert set(chosen) == {"2|S01", "3|S02"}
+
+    # 已有其他集人工/自动采纳的同名映射作为锚点时，新集高置信行可采纳。
+    anchored = _pending_row("4|S02", episode_number=4, label="S02", source="llm", name="陈岩")
+    chosen, _ = character_resolve_flow._auto_adoptable_keys(
+        [anchored], {"2|S01": "陈岩"}
+    )
+    assert chosen == ["4|S02"]
+
+    # 即使只出现一次，带自报/呼语计数的融合行仍有可回溯证据。
+    evidenced = _pending_row(
+        "1|S02", source="llm", name="陈岩", vocative_replies=2
+    )
+    chosen, _ = character_resolve_flow._auto_adoptable_keys([evidenced], {})
+    assert chosen == ["1|S02"]
+
+
+def test_auto_adoptable_blocks_llm_high_when_medium_duplicate_label_same_name() -> None:
+    rows = [
+        _pending_row(
+            "1|S03",
+            label="S03",
+            source="llm",
+            name="周大强",
+            vocative_replies=1,
+        ),
+        _pending_row(
+            "1|S04",
+            label="S04",
+            source="llm",
+            confidence="medium",
+            score=2,
+            name="周大强",
+        ),
+    ]
+    chosen, blocked = character_resolve_flow._auto_adoptable_keys(rows, {})
+    assert chosen == []
+    assert blocked == ["1|S03"], "中置信同名碎片也提示声纹拆分/误并风险，高置信行不自动落映射"
+
+
+def test_auto_settle_adopts_recurring_llm_high(memory_db, monkeypatch) -> None:
+    _project(memory_db)
+    for episode_id, number in (("e1", 1), ("e2", 2)):
+        _episode(
+            memory_db,
+            episode_id,
+            number,
+            [{"speaker": "S09", "text": "环境声台词", "start": 0.0, "end": 1.0}],
+        )
+
+    ctx = _ctx(memory_db)
+    monkeypatch.setattr(
+        character_resolve_flow.llm_client, "is_configured", lambda _settings: True
+    )
+
+    def _fake_ai_resolve(context, project_id):
+        suggestions_repo.replace_pending(
+            memory_db,
+            project_id,
+            [
+                {
+                    "episode_id": "e1",
+                    "episode_number": 1,
+                    "speaker_key": "1|S01",
+                    "label": "S01",
+                    "name": "陈岩",
+                    "confidence": "high",
+                    "score": 3,
+                    "source": "llm",
+                },
+                {
+                    "episode_id": "e2",
+                    "episode_number": 2,
+                    "speaker_key": "2|S02",
+                    "label": "S02",
+                    "name": "陈岩",
+                    "confidence": "high",
+                    "score": 3,
+                    "source": "llm",
+                },
+            ],
+        )
+        return {"generated": 2}
+
+    monkeypatch.setattr(character_resolve_flow, "resolve_ai", _fake_ai_resolve)
+
+    result = character_resolve_flow.auto_settle(ctx, "p1", run_ai=True)
+
+    assert result["ai"] == "ok"
+    assert result["auto_adopted"] == 2
+    mapping = json.loads(
+        json.loads(
+            memory_db.execute(
+                "SELECT settings FROM projects WHERE id='p1'"
+            ).fetchone()[0]
+        )["speaker.mapping"]
+    )
+    assert mapping == {"1|S01": "陈岩", "2|S02": "陈岩"}
+    statuses = {
+        row["speaker_key"]: row["status"]
+        for row in suggestions_repo.list_by_project(memory_db, "p1")
+    }
+    assert statuses == {"1|S01": "adopted", "2|S02": "adopted"}
 
 def test_auto_settle_adopts_high_rule_and_skips_unconfigured_ai(memory_db) -> None:
     _project(memory_db)
