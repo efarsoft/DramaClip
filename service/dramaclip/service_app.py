@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import faulthandler
 import logging
+import os
 import shutil
 import signal
 import sqlite3
@@ -173,10 +174,35 @@ def _bootstrap_voices(context: AppContext) -> None:
         )
 
 
+#: 看门狗栈每分钟一份全线程转储，真机满线程时单文件可涨到数十 MB；按大小滚动。
+_WATCHDOG_MAX_BYTES = 8 * 1024 * 1024
+_WATCHDOG_BACKUP_COUNT = 2
+
+
+def _rotate_watchdog_if_oversized(path: Path) -> None:
+    """超阈值时把 watchdog.log 滚动为 .1/.2，只保留最近 ``_WATCHDOG_BACKUP_COUNT`` 份。
+
+    只在看门狗单线程内、追加前调用，无需加锁；滚动本身失败（占用/权限）不能阻断
+    后续栈转储，故吞掉 OSError——大不了继续往原文件追加。
+    """
+    try:
+        if not path.exists() or path.stat().st_size < _WATCHDOG_MAX_BYTES:
+            return
+        for index in range(_WATCHDOG_BACKUP_COUNT - 1, 0, -1):
+            older = path.with_name(f"{path.name}.{index}")
+            rolled = path.with_name(f"{path.name}.{index + 1}")
+            if older.exists():
+                os.replace(older, rolled)
+        os.replace(path, path.with_name(f"{path.name}.1"))
+    except OSError:
+        pass
+
+
 def _dump_thread_stacks(path: Path) -> None:
     """把全线程调用栈追加写进看门狗日志（独立函数便于测试直调）。"""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        _rotate_watchdog_if_oversized(path)
         with path.open("a", encoding="utf-8") as handle:
             faulthandler.dump_traceback(file=handle, all_threads=True)
             handle.write("[watchdog] --- thread dump above ---\n")

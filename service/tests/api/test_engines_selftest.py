@@ -452,3 +452,54 @@ def test_watchdog_dump_lands_in_watchdog_log(tmp_path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     assert "Current thread" in text or "Thread" in text
     assert "[watchdog]" in text
+
+
+def test_watchdog_rotates_oversized_dump(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """超过大小上限的旧 watchdog.log 滚为 .1，新转储写回新的 watchdog.log。"""
+    from dramaclip import service_app
+
+    monkeypatch.setattr(service_app, "_WATCHDOG_MAX_BYTES", 64)
+    path = tmp_path / "watchdog.log"
+    path.write_text("旧栈" * 100, encoding="utf-8")
+
+    service_app._dump_thread_stacks(path)
+
+    rolled = tmp_path / "watchdog.log.1"
+    assert rolled.exists(), "超阈值文件应滚动为 .1"
+    assert "旧栈" in rolled.read_text(encoding="utf-8")
+    fresh = path.read_text(encoding="utf-8")
+    assert "[watchdog]" in fresh and "旧栈" not in fresh
+
+
+def test_watchdog_rotation_keeps_only_configured_backups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """滚动时 .1→.2 顺延，超出备份份数的最旧一份被丢弃，不无限生成 .N。"""
+    from dramaclip import service_app
+
+    monkeypatch.setattr(service_app, "_WATCHDOG_MAX_BYTES", 64)
+    monkeypatch.setattr(service_app, "_WATCHDOG_BACKUP_COUNT", 2)
+    path = tmp_path / "watchdog.log"
+    path.write_text("当前" * 100, encoding="utf-8")
+    tmp_path.joinpath("watchdog.log.1").write_text("一份" * 100, encoding="utf-8")
+    tmp_path.joinpath("watchdog.log.2").write_text("二份" * 100, encoding="utf-8")
+
+    service_app._rotate_watchdog_if_oversized(path)
+
+    assert (tmp_path / "watchdog.log.1").read_text(encoding="utf-8").startswith("当前")
+    assert (tmp_path / "watchdog.log.2").read_text(encoding="utf-8").startswith("一份")
+    assert not (tmp_path / "watchdog.log.3").exists()
+
+
+def test_watchdog_small_file_not_rotated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """未超阈值时不产生备份文件，避免每分钟无意义改名。"""
+    from dramaclip import service_app
+
+    monkeypatch.setattr(service_app, "_WATCHDOG_MAX_BYTES", 8 * 1024 * 1024)
+    path = tmp_path / "watchdog.log"
+    path.write_text("small", encoding="utf-8")
+
+    service_app._rotate_watchdog_if_oversized(path)
+
+    assert path.read_text(encoding="utf-8") == "small"
+    assert not (tmp_path / "watchdog.log.1").exists()
