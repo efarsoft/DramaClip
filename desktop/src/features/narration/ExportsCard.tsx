@@ -66,9 +66,12 @@ function autoBucket(counts: Record<Bucket, number>): Bucket {
 export function ExportsCard({
   exports,
   onRefresh,
+  projectId,
 }: {
   exports: ExportJob[] | null;
   onRefresh: () => void | Promise<void>;
+  /** 剧 id：空态「去审查选方案」深链用；缺省时只给文字，不造假入口。 */
+  projectId?: string;
 }): ReactElement {
   // null = 尚未加载；加载后用户选择优先，未选择时按数据自动落桶。
   const [picked, setPicked] = useState<Filter | null>(null);
@@ -85,16 +88,7 @@ export function ExportsCard({
   }
 
   if (exports.length === 0) {
-    return (
-      <div className="dc-ex">
-        <PageSection title="本剧成片" dense>
-          <Empty
-            description="还没有成片记录——到审查方案页选择方案并生成成片"
-            styles={{ image: { height: 60 } }}
-          />
-        </PageSection>
-      </div>
-    );
+    return <EmptyExports projectId={projectId} />;
   }
 
   const counts = countByBucket(exports);
@@ -184,6 +178,33 @@ export function ExportsCard({
             />
           )}
         </section>
+      </PageSection>
+    </div>
+  );
+}
+
+/** 无任何成片任务的首屏：给唯一主出口回审查选方案；拿不到剧 id 时只保留说明。 */
+function EmptyExports({ projectId }: { projectId?: string }): ReactElement {
+  const navigate = useNavigate();
+  const canLocate = projectId !== undefined && projectId !== '';
+  return (
+    <div className="dc-ex">
+      <PageSection title="本剧成片" dense>
+        <Empty
+          description="还没有成片记录——到审查方案页选择方案并生成成片"
+          styles={{ image: { height: 60 } }}
+        >
+          {canLocate && (
+            <Button
+              type="primary"
+              onClick={() => {
+                void navigate(dramaReviewPath(projectId));
+              }}
+            >
+              去审查选方案
+            </Button>
+          )}
+        </Empty>
       </PageSection>
     </div>
   );

@@ -379,3 +379,74 @@ describe('审查台：全选 / 分组 / 快捷选择', () => {
     expect(screen.getByText('已选 1 / 2 条方案')).toBeTruthy();
   });
 });
+
+describe('空态与整批不可生成的主出口', () => {
+  it('还没有方案时给「去规划生成」按钮并回传导航回调', () => {
+    const onGoPlanning = vi.fn();
+    render(
+      <PlanPickList
+        batch={{ ...idleBatch, plans: [] }}
+        queue={idleQueue}
+        projectId="proj"
+        episodeCount={2}
+        avgBytes={null}
+        onGoPlanning={onGoPlanning}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '去规划生成' }));
+    expect(onGoPlanning).toHaveBeenCalledTimes(1);
+  });
+
+  it('方案正在产出时，空态按钮改为查看生成进度', () => {
+    render(
+      <PlanPickList
+        batch={{ ...idleBatch, planning: true, plans: [] }}
+        queue={idleQueue}
+        projectId="proj"
+        episodeCount={2}
+        avgBytes={null}
+        onGoPlanning={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '查看生成进度' })).toBeTruthy();
+  });
+
+  it('整批都过不了门禁时，不再误提示「先勾选」，给原因说明与回规划出口', () => {
+    const onGoPlanning = vi.fn();
+    const blocked: NarrationPlan = {
+      ...plan('blocked'),
+      status: 'draft',
+      block_reason: '收尾没有指向看全集',
+    };
+    render(
+      <PlanPickList
+        batch={{ ...idleBatch, plans: [blocked] }}
+        queue={idleQueue}
+        projectId="proj"
+        episodeCount={2}
+        avgBytes={null}
+        onGoPlanning={onGoPlanning}
+      />,
+    );
+
+    expect(screen.getByText(/都还不能生成/)).toBeTruthy();
+    expect(screen.queryByText('先勾选至少一条方案')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '回规划生成' }));
+    expect(onGoPlanning).toHaveBeenCalledTimes(1);
+  });
+
+  it('仍有可生成方案、只是用户清空勾选时，保留「先勾选」提示而非门禁文案', () => {
+    render(
+      <PlanPickList
+        batch={{ ...idleBatch, plans: [plan('a')] }}
+        queue={idleQueue}
+        projectId="proj"
+        episodeCount={2}
+        avgBytes={null}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '清空' }));
+    expect(screen.getByText('先勾选至少一条方案')).toBeTruthy();
+    expect(screen.queryByText(/都还不能生成/)).toBeNull();
+  });
+});

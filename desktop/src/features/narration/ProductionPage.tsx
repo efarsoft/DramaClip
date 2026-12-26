@@ -227,6 +227,7 @@ export function ProductionPage() {
       />
       <ExportsPanel
         active={view === 'exports'}
+        projectId={projectId}
         exports={exports}
         exportRef={exportRef}
         onRefresh={reloadExports}
@@ -443,6 +444,9 @@ function ReviewPanel({
         onLocatePlan={(planId) => {
           void navigate(dramaReviewPath(projectId, planId));
         }}
+        onGoPlanning={() => {
+          void navigate(dramaFocusPath(projectId, 'planning'));
+        }}
       />
     </div>
   );
@@ -450,18 +454,24 @@ function ReviewPanel({
 
 function ExportsPanel({
   active,
+  projectId,
   exports,
   exportRef,
   onRefresh,
 }: {
   active: boolean;
+  projectId: string;
   exports: ExportJob[] | null;
   exportRef: RefObject<HTMLDivElement | null>;
   onRefresh: () => Promise<void>;
 }): ReactElement {
   return (
     <div ref={exportRef} id="drama-section-export" hidden={!active} style={sectionStyle(active)}>
-      <ExportsCard exports={exports} onRefresh={() => void onRefresh()} />
+      <ExportsCard
+        projectId={projectId}
+        exports={exports}
+        onRefresh={() => void onRefresh()}
+      />
     </div>
   );
 }

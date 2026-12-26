@@ -288,3 +288,24 @@ describe('成片台：同因失败聚合与人话', () => {
     expect(screen.queryByRole('button', { name: '去运行环境修复' })).toBeNull();
   });
 });
+
+describe('成片空态主 CTA', () => {
+  it('没有成片记录且带剧 id 时，给「去审查选方案」深链', () => {
+    render(
+      <AntdApp>
+        <ExportsCard exports={[]} onRefresh={vi.fn()} projectId="p1" />
+      </AntdApp>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '去审查选方案' }));
+    expect(navigated).toHaveBeenCalledWith('/drama/p1?focus=review');
+  });
+
+  it('拿不到剧 id 时不渲染跳转按钮，不造假入口', () => {
+    render(
+      <AntdApp>
+        <ExportsCard exports={[]} onRefresh={vi.fn()} />
+      </AntdApp>,
+    );
+    expect(screen.queryByRole('button', { name: '去审查选方案' })).toBeNull();
+  });
+});

@@ -48,6 +48,7 @@ export function PlanPickList({
   onExportSubmitted,
   focusPlanId = null,
   onLocatePlan,
+  onGoPlanning,
 }: {
   batch: PlanBatch;
   queue: ExportQueue;
@@ -65,6 +66,8 @@ export function PlanPickList({
   focusPlanId?: string | null;
   /** 提交被拒项点「查看方案」时回审查定位；由路由层带 plan 深链实现。 */
   onLocatePlan?: (planId: string) => void;
+  /** 无方案或整批不可生成时，回规划面板的主出口；由路由层切 tab，缺省不显示按钮。 */
+  onGoPlanning?: () => void;
 }) {
   const plans = batch.plans;
   const {
@@ -76,7 +79,7 @@ export function PlanPickList({
   const { submitPicked } = useProduceActions(projectId, plans, picked, queue, onExportSubmitted);
 
   if (plans.length === 0) {
-    return <NoPlansSection planning={batch.planning} />;
+    return <NoPlansSection planning={batch.planning} onGoPlanning={onGoPlanning} />;
   }
 
   const coverage = coverageOf(plans, episodeCount);
@@ -134,6 +137,7 @@ export function PlanPickList({
         <ProduceSideColumn
           pickedCount={picked.length}
           total={plans.length}
+          selectableCount={selectableIds.length}
           dirtyCount={dirtyPlans.length}
           pickedModes={pickedPlans.map((plan) => plan.narration_mode)}
           planning={batch.planning}
@@ -144,6 +148,7 @@ export function PlanPickList({
           rejections={rejectionViews}
           error={queue.error}
           onLocatePlan={onLocatePlan}
+          onGoPlanning={onGoPlanning}
           onProduce={() => { void submitPicked(); }}
         />
       </div>
@@ -480,6 +485,7 @@ interface RejectionView {
 function ProduceSideColumn({
   pickedCount,
   total,
+  selectableCount,
   dirtyCount,
   pickedModes,
   planning,
@@ -490,10 +496,12 @@ function ProduceSideColumn({
   rejections,
   error,
   onLocatePlan,
+  onGoPlanning,
   onProduce,
 }: {
   pickedCount: number;
   total: number;
+  selectableCount: number;
   dirtyCount: number;
   pickedModes: NarrationPlan['narration_mode'][];
   planning: boolean;
@@ -504,6 +512,7 @@ function ProduceSideColumn({
   rejections: RejectionView[];
   error: string;
   onLocatePlan?: (planId: string) => void;
+  onGoPlanning?: () => void;
   onProduce: () => void;
 }): React.ReactElement {
   return (
@@ -517,6 +526,7 @@ function ProduceSideColumn({
         <ProduceBar
           count={pickedCount}
           total={total}
+          selectableCount={selectableCount}
           dirtyCount={dirtyCount}
           planning={planning}
           onRerollDirty={onRerollDirty}
@@ -526,6 +536,7 @@ function ProduceSideColumn({
           rejections={rejections}
           error={error}
           onLocatePlan={onLocatePlan}
+          onGoPlanning={onGoPlanning}
           onProduce={onProduce}
         />
       </div>
@@ -533,14 +544,26 @@ function ProduceSideColumn({
   );
 }
 
-/** 还没有方案：区分「正在产出」与「还没点生成」两种空，不混成一句话。 */
-function NoPlansSection({ planning }: { planning: boolean }): React.ReactElement {
+/** 还没有方案：区分「正在产出」与「还没点生成」两种空，不混成一句话；并给唯一切走出口。 */
+function NoPlansSection({
+  planning,
+  onGoPlanning,
+}: {
+  planning: boolean;
+  onGoPlanning?: () => void;
+}): React.ReactElement {
   return (
     <PageSection title="审查方案并生成成片" dense>
       <Empty
-        description={planning ? '方案正在一条条产出' : '还没有可审查的方案；回到规划生成选择预设并生成'}
+        description={planning ? '方案正在一条条产出，可先回规划页查看进度' : '还没有可审查的方案；回规划生成选择预设、取材范围和数量'}
         styles={{ image: { height: 60 } }}
-      />
+      >
+        {onGoPlanning && (
+          <Button type="primary" onClick={onGoPlanning}>
+            {planning ? '查看生成进度' : '去规划生成'}
+          </Button>
+        )}
+      </Empty>
     </PageSection>
   );
 }
@@ -565,6 +588,7 @@ function CoverageChip({ coverage }: { coverage: Coverage }): React.ReactElement 
 function ProduceBar({
   count,
   total,
+  selectableCount,
   dirtyCount,
   planning,
   onRerollDirty,
@@ -574,10 +598,12 @@ function ProduceBar({
   rejections,
   error,
   onLocatePlan,
+  onGoPlanning,
   onProduce,
 }: {
   count: number;
   total: number;
+  selectableCount: number;
   /** 选中的方案里文案体检不过的条数（聚合行 + 只重掷入口）。 */
   dirtyCount: number;
   planning: boolean;
@@ -588,6 +614,7 @@ function ProduceBar({
   rejections: RejectionView[];
   error: string;
   onLocatePlan?: (planId: string) => void;
+  onGoPlanning?: () => void;
   onProduce: () => void;
 }) {
   const clean = count - dirtyCount;
@@ -597,7 +624,25 @@ function ProduceBar({
         <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary }}>
           已选 {String(count)} / {String(total)} 条方案
         </span>
-        {count === 0 && (
+        {count === 0 && selectableCount === 0 && (
+          <>
+            <span
+              style={{
+                fontSize: tokens.text.meta.size,
+                lineHeight: tokens.text.meta.leading,
+                color: tokens.colorWarning,
+              }}
+            >
+              本批方案都还不能生成：具体原因见各方案卡，可单条重掷，或回规划重新生成。
+            </span>
+            {onGoPlanning && (
+              <Button size="small" onClick={onGoPlanning}>
+                回规划生成
+              </Button>
+            )}
+          </>
+        )}
+        {count === 0 && selectableCount > 0 && (
           <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.colorWarning }}>
             先勾选至少一条方案
           </span>
