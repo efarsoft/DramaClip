@@ -228,10 +228,54 @@ def test_terminal_transition_flushes_cached_progress_tail(memory_db: sqlite3.Con
     store = JobStore(memory_db)
     job_id = store.create("analysis")
     store.mark_running(job_id)
-    store.set_progress(job_id, 10.0)  # 立即落盘的第一拍
-    store.set_progress(job_id, 77.0, "语义分析中")  # 节流窗口内：只进缓存
+    store.set_progress(job_id, 10.0, "语义分析中")  # 立即落盘的第一拍
+    store.set_progress(job_id, 77.0, "语义分析中")  # 同标签节流窗内：只进缓存
     store.mark_failed(job_id, "炸了")
     row = store.get(job_id)
     assert row is not None
     assert row["progress"] == 77.0, "失败终态必须带上缓存里的真实尾值，不得倒退回 10"
     assert row["label"] == "语义分析中"
+
+
+def test_stage_label_change_flushes_immediately_inside_throttle_window(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """阶段切换不受百分比节流影响，必须立刻落库。
+
+    真机 EP2：ASR 前的「提取音频→ASR 转写」两拍间隔不足 2s，旧实现把新标签只放进
+    内存缓存，随后 ASR 阻塞数分钟无回调；list_recent 不合并缓存，队列页/重启回放
+    一直显示「提取音频」，像任务卡死。
+    """
+    store = JobStore(memory_db)
+    job_id = store.create("analysis")
+    store.mark_running(job_id)
+    store.set_progress(job_id, 10.0, "提取音频")
+    # 同一节流窗内立刻切阶段：标签变化必须绕过时间窗直接写库。
+    store.set_progress(job_id, 12.0, "ASR 转写（audiocpp）")
+
+    raw = memory_db.execute(
+        "SELECT progress, label FROM jobs WHERE id = ?", (job_id,)
+    ).fetchone()
+    assert raw == (12.0, "ASR 转写（audiocpp）")
+    # 队列页走 list_recent（不合并内存缓存），必须直接读到新阶段。
+    listed = store.list_recent()[0]
+    assert listed["label"] == "ASR 转写（audiocpp）"
+    assert listed["progress"] == 12.0
+
+
+def test_same_label_progress_still_throttled(memory_db: sqlite3.Connection) -> None:
+    """标签未变时高频百分比仍走 2s 节流，避免回到每拍写库的查询卡顿。"""
+    store = JobStore(memory_db)
+    job_id = store.create("analysis")
+    store.mark_running(job_id)
+    store.set_progress(job_id, 10.0, "ASR 转写")
+    store.set_progress(job_id, 11.0, "ASR 转写")  # 同标签且在节流窗内：只进缓存
+
+    raw_progress = memory_db.execute(
+        "SELECT progress FROM jobs WHERE id = ?", (job_id,)
+    ).fetchone()[0]
+    assert raw_progress == 10.0, "节流窗内同标签百分比不应写库"
+    # 单任务读取合并缓存，调用方仍能看到最新值。
+    assert store.get(job_id)["progress"] == 11.0  # type: ignore[index]
+    store.mark_completed(job_id)
+    assert store.get(job_id)["progress"] == 100.0  # type: ignore[index]

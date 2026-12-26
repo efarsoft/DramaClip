@@ -77,6 +77,9 @@ class JobStore:
         self._metrics_path = metrics_path
         # 进度写节流缓存：job_id → (monotonic 时刻, percent, label)
         self._progress_cache: dict[str, tuple[float, float, str | None]] = {}
+        # 最近一次已落盘的阶段标签：标签切换要绕过百分比节流立即写库（见 set_progress）。
+        # label=None 的纯进度拍不覆盖它；终态迁移时随缓存一起清理。
+        self._flushed_label: dict[str, str] = {}
         # 任务状态推送：装配期由 service_app 注入 Notifier.job_changed；测试/启动
         # 清扫阶段没有订阅者，保持 None 即不发包。
         self._on_change: Callable[[dict[str, Any]], None] | None = None
@@ -163,12 +166,25 @@ class JobStore:
             percent = _PROGRESS_CAP
         now = time.monotonic()
         cached = self._progress_cache.get(job_id)
-        if cached is not None and now - cached[0] < _PROGRESS_WRITE_INTERVAL_S:
+        # 阶段标签切换必须立即落盘，不能被同阶段百分比节流拖住。ASR/渲染等阶段会
+        # 阻塞数分钟且期间没有后续进度回调，若「提取音频→ASR 转写」这一拍恰好落在
+        # 2s 节流窗内只进内存缓存，不合并缓存的 list_recent（队列页轮询数据源）与
+        # 重启回放就会一直停在上一阶段，看起来像任务卡死（真机 EP2 实锤：标签停在
+        # 「提取音频」约 8 分钟，子进程其实在正常转写）。节流因此只合并「标签未变的
+        # 高频百分比」；label=None 是纯进度拍，不参与标签切换判定。
+        label_changed = label is not None and label != self._flushed_label.get(job_id)
+        if (
+            not label_changed
+            and cached is not None
+            and now - cached[0] < _PROGRESS_WRITE_INTERVAL_S
+        ):
             # 节流窗口内：只更新内存缓存，不拿锁写库
             self._progress_cache[job_id] = (now, percent, label)
             return
         self._progress_cache[job_id] = (now, percent, label)
         self._flush_progress(job_id, percent, label)
+        if label is not None:
+            self._flushed_label[job_id] = label
 
     def _flush_progress(self, job_id: str, percent: float, label: str | None) -> None:
         """实际写库（set_progress 的非节流路径 + flush_stale 的调用点）。"""
@@ -317,6 +333,7 @@ class JobStore:
         # 失败/取消（无显式 progress）的终态行带着几秒前的旧读数，回放任务
         # 详情看到的进度比实际更早（P1-6 实锤：缓存 77 → 终态行 10）。
         cached = self._progress_cache.pop(job_id, None)
+        self._flushed_label.pop(job_id, None)
         if cached is not None:
             self._flush_progress(job_id, cached[1], cached[2])
         current = self.get(job_id)
