@@ -20,6 +20,7 @@ from dramaclip.engines.analysis import audio_analyzer, scene_detector, sep
 from dramaclip.engines.analysis.asr import cloud_telemetry
 from dramaclip.engines.analysis.models import AsrSegment, EpisodeRawAnalysis
 from dramaclip.engines.analysis.transcriber import AsrEngine
+from dramaclip.infra.cloud_errors import classify_cloud_error
 from dramaclip.infra.ffmpeg import runner
 
 _LOGGER = logging.getLogger(__name__)
@@ -153,6 +154,44 @@ def _emit_asr_stats(
     stats_sink(payload)
 
 
+def _emit_asr_failure(
+    failure_sink: Callable[[dict[str, object]], None] | None,
+    transcriber: AsrEngine,
+    *,
+    wall_s: float,
+    error: BaseException,
+    cloud: dict[str, object] | None,
+) -> None:
+    """转写抛错时发一条失败画像；指标旁路自身异常不得掩盖原始转写错误。
+
+    用户取消（cancelled）不算云端失败，直接不发。错误只记类别/HTTP 状态与云端
+    切片计数，不记异常正文（可能含端点或密钥）。
+    """
+    if failure_sink is None or getattr(error, "cancelled", False):
+        return
+    component = "unknown"
+    try:
+        report = transcriber.compute()
+    except Exception:  # noqa: BLE001 - 回执失败不影响错误上报
+        report = None
+    if report is not None:
+        component = str(getattr(report, "component", "") or "unknown")
+    error_kind, http_status = classify_cloud_error(error)
+    payload: dict[str, object] = {
+        "component": component,
+        "wall_s": round(max(0.0, float(wall_s)), 3),
+        "error_kind": error_kind,
+    }
+    if http_status is not None:
+        payload["http_status"] = http_status
+    if cloud:
+        payload.update(cloud)
+    try:
+        failure_sink(payload)
+    except Exception:  # noqa: BLE001 - 记账失败只留调试痕迹，原异常继续上抛
+        _LOGGER.debug("ASR 失败指标回调异常", exc_info=True)
+
+
 def _emit_stage(
     stage_sink: Callable[[str, float], None] | None, name: str, seconds: float
 ) -> None:
@@ -170,13 +209,14 @@ def _transcribe_tracked(
     wav_path: Path,
     language: str,
     hotwords: str,
+    failure_sink: Callable[[dict[str, object]], None] | None = None,
 ) -> tuple[list[AsrSegment], float, dict[str, object] | None]:
     """调用 ASR，返回分段、墙钟与云端调用计数；本地引擎 cloud 为 None。
 
     没有热词槽的引擎（如 SenseVoice）收到热词会直接拒绝，按能力位清空；热词仍
     供后续转写精炼使用，不受这里影响。云端切片/网络重试在 cloud_asr_batch 作用域
     内由引擎自行累计，作用域退出前取快照；调用返回后墙钟即确定，与后续坍缩告警
-    等后处理无关。
+    等后处理无关。转写抛错时先发失败画像再原样上抛（取消除外）。
     """
     engine_hotwords = hotwords
     if hotwords.strip() and not getattr(transcriber, "supports_hotwords", True):
@@ -184,9 +224,24 @@ def _transcribe_tracked(
         engine_hotwords = ""
     started = time.perf_counter()
     with cloud_telemetry.cloud_asr_batch() as counters:
-        segments = transcriber.transcribe(
-            wav_path, language=language, hotwords=engine_hotwords
-        )
+        try:
+            segments = transcriber.transcribe(
+                wav_path, language=language, hotwords=engine_hotwords
+            )
+        except Exception as exc:
+            failed_snapshot = counters.snapshot()
+            _emit_asr_failure(
+                failure_sink,
+                transcriber,
+                wall_s=time.perf_counter() - started,
+                error=exc,
+                cloud=(
+                    failed_snapshot
+                    if int(failed_snapshot.get("cloud_chunks", 0)) > 0
+                    else None
+                ),
+            )
+            raise
         snapshot = counters.snapshot()
     wall_s = time.perf_counter() - started
     cloud = snapshot if int(snapshot.get("cloud_chunks", 0)) > 0 else None
@@ -205,6 +260,7 @@ def analyze_episode(
     separate_vocals: bool = False,
     stats_sink: Callable[[dict[str, object]], None] | None = None,
     stage_sink: Callable[[str, float], None] | None = None,
+    failure_sink: Callable[[dict[str, object]], None] | None = None,
 ) -> EpisodeRawAnalysis:
     """执行单集第一层分析。cancel 置位在步骤间隙生效。
 
@@ -255,7 +311,7 @@ def analyze_episode(
     _emit_stage(stage_sink, "人声分离", vocals_wall_s)
     _emit(0.2, f"ASR 转写（{transcriber.name}）")
     asr_segments, asr_wall_s, cloud_stats = _transcribe_tracked(
-        transcriber, asr_wav, language, hotwords
+        transcriber, asr_wav, language, hotwords, failure_sink=failure_sink
     )
     _emit_stage(stage_sink, "ASR转写", asr_wall_s)
     audio_s = _wav_duration_s(wav_path)

@@ -386,6 +386,31 @@ def test_asr_stats_sink_writes_an_asr_transcribe_event(tmp_path: Path) -> None:
     assert record["vocals_error"] == "RuntimeError"
 
 
+def test_asr_failure_sink_writes_separate_event(tmp_path: Path) -> None:
+    sink = analysis_episode._asr_failure_sink(tmp_path)
+    sink(
+        {
+            "component": "asr.cloud",
+            "wall_s": 4.2,
+            "error_kind": "rate_limited",
+            "http_status": 429,
+            "cloud_chunks": 2,
+            "cloud_net_retries": 1,
+        }
+    )
+
+    record = json.loads(
+        (tmp_path / "logs" / "metrics.jsonl")
+        .read_text(encoding="utf-8")
+        .strip()
+        .splitlines()[0]
+    )
+    assert record["event"] == "asr_transcribe_failed"
+    assert record["error_kind"] == "rate_limited"
+    assert record["http_status"] == 429
+    assert record["cloud_chunks"] == 2
+
+
 def test_refine_stats_maps_applied_outcome() -> None:
     from dramaclip.engines.analysis.llm_refine import RefineOutcome
 

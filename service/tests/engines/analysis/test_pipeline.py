@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -155,6 +156,62 @@ def test_asr_stats_merges_cloud_call_counters(
     assert event["cloud_net_retries"] == 1
     assert event["cloud_chunk_wall_s"] == pytest.approx(0.46, abs=1e-3)
     assert event["cloud_chunk_max_s"] == pytest.approx(0.34, abs=1e-3)
+
+
+class _RateLimitedTranscriber(_MeteredTranscriber):
+    def transcribe(
+        self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
+    ) -> list[AsrSegment]:
+        http_err = urllib.error.HTTPError(
+            "https://example.invalid/asr", 429, "Too Many Requests", {}, None
+        )
+        raise RuntimeError("云端转写失败（qwen）") from http_err
+
+
+def test_asr_failure_sink_classifies_and_reraises(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    stats: list[dict] = []
+    failures: list[dict] = []
+    with pytest.raises(RuntimeError, match="云端转写失败"):
+        pipeline.analyze_episode(
+            video_path=sample_video,
+            work_dir=tmp_path / "work",
+            transcriber=_RateLimitedTranscriber(),
+            language="zh",
+            stats_sink=stats.append,
+            failure_sink=failures.append,
+        )
+
+    assert stats == [], "失败时不应发成功批次事件"
+    assert len(failures) == 1
+    event = failures[0]
+    assert event["component"] == "asr.cloud"
+    assert event["error_kind"] == "rate_limited"
+    assert event["http_status"] == 429
+    assert event["wall_s"] >= 0.0
+
+
+class _CancelledTranscriber(FakeTranscriber):
+    def transcribe(
+        self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
+    ) -> list[AsrSegment]:
+        raise pipeline.runner.FfmpegError("已取消", cancelled=True)
+
+
+def test_asr_failure_sink_skips_cancellation(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    failures: list[dict] = []
+    with pytest.raises(pipeline.runner.FfmpegError):
+        pipeline.analyze_episode(
+            video_path=sample_video,
+            work_dir=tmp_path / "work",
+            transcriber=_CancelledTranscriber(),
+            language="zh",
+            failure_sink=failures.append,
+        )
+    assert failures == [], "用户取消不是云端失败，不应落失败指标"
 
 
 def _fake_cleaned(wav: Path, *, reused: bool = False) -> pipeline.sep.SepResult:

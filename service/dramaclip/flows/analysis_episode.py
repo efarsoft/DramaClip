@@ -408,6 +408,15 @@ def _asr_stats_sink(data_dir: Path) -> Callable[[dict[str, object]], None]:
     return _record
 
 
+def _asr_failure_sink(data_dir: Path) -> Callable[[dict[str, object]], None]:
+    """ASR 失败画像回调：落独立的 ``asr_transcribe_failed``，不混进成功事件。"""
+
+    def _record(stats: dict[str, object]) -> None:
+        metrics.record(data_dir, "asr_transcribe_failed", **stats)
+
+    return _record
+
+
 def _refine_stats(
     outcome: llm_refine.RefineOutcome | None,
     *,
@@ -549,6 +558,7 @@ def _analyze_one(
                     separate_vocals=separate_vocals,
                     stats_sink=_asr_stats_sink(context.data_dir),
                     stage_sink=clock.record,
+                    failure_sink=_asr_failure_sink(context.data_dir),
                 )
             # 算力账落任务行：通知流会滚走，任务详情才是可复核的真相源。
             compute_report = getattr(transcriber, "compute", lambda: None)()
