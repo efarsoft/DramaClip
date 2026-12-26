@@ -211,6 +211,49 @@ def test_asr_stats_records_shift_rejected_separation(
     assert event["vocals_error"] == ""
 
 
+def test_stage_sink_reports_media_substages(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    stages: dict[str, float] = {}
+
+    def _record(name: str, seconds: float) -> None:
+        stages[name] = seconds
+
+    pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=FakeTranscriber(),
+        language="zh",
+        stage_sink=_record,
+    )
+    assert set(stages) == {
+        "抽音频",
+        "人声分离",
+        "ASR转写",
+        "场景检测",
+        "音频特征",
+    }
+    assert all(seconds >= 0.0 for seconds in stages.values())
+    # 分离默认关闭：不跑模型，但仍报 0，保证阶段键跨配置稳定可聚合。
+    assert stages["人声分离"] == 0.0
+
+
+def test_stage_sink_failure_does_not_break_analysis(
+    sample_video: Path, tmp_path: Path
+) -> None:
+    def _boom(_name: str, _seconds: float) -> None:
+        raise RuntimeError("记账失败")
+
+    result = pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=FakeTranscriber(),
+        language="zh",
+        stage_sink=_boom,
+    )
+    assert [seg.text for seg in result.asr_segments] == ["你好世界"]
+
+
 class _PickyTranscriber(FakeTranscriber):
     """记下管线实际传下来的热词的桩引擎（默认声明吃不下热词，同 SenseVoice）。"""
 

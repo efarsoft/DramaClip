@@ -146,6 +146,18 @@ def _emit_asr_stats(
     )
 
 
+def _emit_stage(
+    stage_sink: Callable[[str, float], None] | None, name: str, seconds: float
+) -> None:
+    """把一个内部子阶段墙钟发给调用方记账；指标旁路异常不得反咬分析主流程。"""
+    if stage_sink is None:
+        return
+    try:
+        stage_sink(name, round(max(0.0, float(seconds)), 3))
+    except Exception:  # noqa: BLE001 - 记账失败只留调试痕迹
+        _LOGGER.debug("分析阶段耗时回调失败：%s", name, exc_info=True)
+
+
 def analyze_episode(
     video_path: Path,
     work_dir: Path,
@@ -157,6 +169,7 @@ def analyze_episode(
     hotwords: str = "",
     separate_vocals: bool = False,
     stats_sink: Callable[[dict[str, object]], None] | None = None,
+    stage_sink: Callable[[str, float], None] | None = None,
 ) -> EpisodeRawAnalysis:
     """执行单集第一层分析。cancel 置位在步骤间隙生效。
 
@@ -174,7 +187,9 @@ def analyze_episode(
             report(percent, message)
 
     _emit(0.02, "提取音频")
+    extract_started = time.perf_counter()
     extract_audio(video_path, wav_path, cancel)
+    _emit_stage(stage_sink, "抽音频", time.perf_counter() - extract_started)
     if _cancelled():
         raise runner.FfmpegError("已取消", cancelled=True)
     warnings: list[str] = []
@@ -202,6 +217,7 @@ def analyze_episode(
         else:
             # 分离本身成功，但干声与原轨时长对不上：为保字幕时间轴仍喂原音轨。
             vocals_outcome = "shift_rejected"
+    _emit_stage(stage_sink, "人声分离", vocals_wall_s)
     _emit(0.2, f"ASR 转写（{transcriber.name}）")
     # 引擎吃不下热词就不传：热词是剧级输入（字幕挖掘 + 人工点名），正常每轮都有
     # 产出，而 SenseVoice 这类没有热词槽的引擎收到即拒绝——照传等于选了它就没法
@@ -216,6 +232,7 @@ def analyze_episode(
         asr_wav, language=language, hotwords=engine_hotwords
     )
     asr_wall_s = time.perf_counter() - asr_started
+    _emit_stage(stage_sink, "ASR转写", asr_wall_s)
     audio_s = _wav_duration_s(wav_path)
     # 转写成功即记账：随后的取消/坍缩告警/场景阶段失败都不该让这次 ASR 耗时丢失。
     _emit_asr_stats(
@@ -241,9 +258,13 @@ def analyze_episode(
         for seg in asr_segments:
             seg.speaker = None
     _emit(0.55, "场景切割")
+    scene_started = time.perf_counter()
     scenes = scene_detector.merge_scenes(scene_detector.detect_scenes(video_path))
+    _emit_stage(stage_sink, "场景检测", time.perf_counter() - scene_started)
     _emit(0.75, "音频特征")
+    audio_started = time.perf_counter()
     audio = audio_analyzer.analyze_audio(wav_path)
+    _emit_stage(stage_sink, "音频特征", time.perf_counter() - audio_started)
     _emit(1.0, "分析完成")
     # 分析 wav 用完即删（稳定收尾批）：整集 16k wav 每集几十 MB，剧集越多
     # 积得越快——磁盘单调涨满后 sqlite 全线炸。下游（转写/特征/坍缩检测）

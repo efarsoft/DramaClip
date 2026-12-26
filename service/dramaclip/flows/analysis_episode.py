@@ -428,6 +428,7 @@ def _analyze_one(
                     hotwords=hotwords,
                     separate_vocals=separate_vocals,
                     stats_sink=_asr_stats_sink(context.data_dir),
+                    stage_sink=clock.record,
                 )
             # 算力账落任务行：通知流会滚走，任务详情才是可复核的真相源。
             compute_report = getattr(transcriber, "compute", lambda: None)()

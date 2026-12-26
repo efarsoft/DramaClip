@@ -188,7 +188,17 @@ def test_start_completes_and_persists(
     episodes = [row for row in rows if row["event"] == "analysis_episode"]
     assert len(episodes) == 2
     assert set(episodes[0]["stages"]) == {
-        "转写/场景/音频", "字幕OCR融合", "拼图", "画面理解", "转写精炼", "语义层"
+        "转写/场景/音频",
+        "抽音频",
+        "人声分离",
+        "ASR转写",
+        "场景检测",
+        "音频特征",
+        "字幕OCR融合",
+        "拼图",
+        "画面理解",
+        "转写精炼",
+        "语义层",
     }
     assert "测试台词" not in metrics_file.read_text(encoding="utf-8")
 

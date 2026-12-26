@@ -44,3 +44,11 @@ def test_exception_still_records_elapsed() -> None:
 
 def test_empty_clock_summarizes_to_empty_string() -> None:
     assert StageClock(_Clock()).summary() == ""
+
+
+def test_record_appends_a_known_span_and_clamps_negative() -> None:
+    stages = StageClock(_Clock())
+    stages.record("ASR转写", 12.5)
+    stages.record("异常值", -3.0)
+    assert stages.spans == [("ASR转写", 12.5), ("异常值", 0.0)]
+    assert stages.summary() == "ASR转写 12s / 异常值 0s"

@@ -34,6 +34,14 @@ class StageClock:
         finally:
             self.spans.append((name, self._clock() - started))
 
+    def record(self, name: str, seconds: float) -> None:
+        """直接补记一笔已知耗时（用于被调方内部已自行计时的子阶段）。
+
+        与 ``stage`` 退出时记账等价：同名多笔合法，汇总时由
+        ``metrics.span_totals`` 合并。只记账，不做计时。
+        """
+        self.spans.append((name, max(0.0, float(seconds))))
+
     def summary(self) -> str:
         """「转写 3.2m / OCR 41s / 语义 58s」——分钟起进位，秒级不凑零头。"""
         parts = []
