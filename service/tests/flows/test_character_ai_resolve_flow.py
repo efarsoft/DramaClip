@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import types
+import urllib.error
 
 import pytest
 
@@ -214,3 +215,95 @@ def test_resolve_ai_merges_rule_and_llm_by_key(memory_db, monkeypatch) -> None:
     assert by_key["1|S01"]["source"] == "llm"
     assert by_key["1|S02"]["name"] == "子瑶"
     assert by_key["1|S02"]["source"] == "rule"
+
+
+def _ai_events(data_dir) -> list[dict]:
+    path = data_dir / "logs" / "metrics.jsonl"
+    assert path.is_file()
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+
+
+def test_resolve_ai_success_records_metric(
+    memory_db, monkeypatch, tmp_path
+) -> None:
+    _project(memory_db)
+    _episode(memory_db, "e1", 1, _family_lines())
+    _install_llm(
+        monkeypatch,
+        raw={"characters": [
+            {"speaker_key": "1|S02", "name": "母亲", "confidence": "high"}
+        ]},
+    )
+    ctx = _ctx(memory_db)
+    ctx.data_dir = tmp_path
+
+    character_resolve_flow.resolve_ai(ctx, "p1")
+
+    rows = [r for r in _ai_events(tmp_path) if r["event"] == "character_resolve_ai"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["status"] == "ok"
+    assert row["episodes_scanned"] == 1
+    assert row["llm_candidates"] == 1
+    assert row["wall_s"] >= 0
+    # 人名/对白不得进指标。
+    assert "母亲" not in (tmp_path / "logs" / "metrics.jsonl").read_text("utf-8")
+
+
+def test_resolve_ai_http_failure_records_classified_metric(
+    memory_db, monkeypatch, tmp_path
+) -> None:
+    _project(memory_db)
+    _episode(memory_db, "e1", 1, _family_lines())
+    http_err = urllib.error.HTTPError(
+        "https://example.invalid/x", 429, "rate", {}, None
+    )
+    failure = llm_client.LlmUnavailable("重试耗尽")
+    failure.__cause__ = http_err
+    _install_llm(monkeypatch, raw=failure)
+    ctx = _ctx(memory_db)
+    ctx.data_dir = tmp_path
+
+    with pytest.raises(ValueError, match="暂不可用|请求失败"):
+        character_resolve_flow.resolve_ai(ctx, "p1")
+
+    rows = [r for r in _ai_events(tmp_path) if r["event"] == "character_resolve_ai"]
+    assert len(rows) == 1
+    assert rows[0]["status"] == "failed"
+    assert rows[0]["error_kind"] == "rate_limited"
+    assert rows[0]["http_status"] == 429
+
+
+def test_resolve_ai_empty_candidates_records_empty_metric(
+    memory_db, monkeypatch, tmp_path
+) -> None:
+    _project(memory_db)
+    _episode(memory_db, "e1", 1, _family_lines())
+    _install_llm(
+        monkeypatch,
+        raw={"characters": [{"speaker_key": "9|S99", "name": "幻觉"}]},
+    )
+    ctx = _ctx(memory_db)
+    ctx.data_dir = tmp_path
+
+    with pytest.raises(ValueError, match="没有给出可采纳"):
+        character_resolve_flow.resolve_ai(ctx, "p1")
+
+    rows = [r for r in _ai_events(tmp_path) if r["event"] == "character_resolve_ai"]
+    assert len(rows) == 1
+    assert rows[0]["status"] == "empty"
+    assert rows[0]["error_kind"] == "no_valid_candidates"
+
+
+def test_resolve_ai_without_data_dir_still_works(memory_db, monkeypatch) -> None:
+    # 既有调用方/测试 context 无 data_dir：埋点静默，不影响解析与报错。
+    _project(memory_db)
+    _episode(memory_db, "e1", 1, _family_lines())
+    _install_llm(monkeypatch, raw=llm_client.LlmUnavailable("down"))
+
+    with pytest.raises(ValueError):
+        character_resolve_flow.resolve_ai(_ctx(memory_db), "p1")

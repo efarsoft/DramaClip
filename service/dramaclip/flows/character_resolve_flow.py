@@ -11,13 +11,15 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from dramaclip.engines.analysis import character_llm, character_naming
 from dramaclip.engines.analysis.speaker_identity import speaker_key
 from dramaclip.engines.semantic import llm_client
 from dramaclip.flows import story_bible_flow
-from dramaclip.infra import config
+from dramaclip.infra import config, metrics
+from dramaclip.infra.cloud_errors import classify_cloud_error
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
@@ -118,6 +120,30 @@ def resolve(context: Any, project_id: str) -> dict[str, Any]:
     }
 
 
+def _record_ai_event(context: Any, **fields: Any) -> None:
+    """落一条手动 AI 角色解析指标；未装配 data_dir（纯函数测试）时静默。
+
+    只记状态、墙钟、候选计数与稳定错误分类，不记对白、人名、异常正文或端点。
+    观测失败不反咬交互主流程（metrics 自身吞写盘错误）。
+    """
+    data_dir = getattr(context, "data_dir", None)
+    if data_dir is None:
+        return
+    metrics.record(data_dir, "character_resolve_ai", **fields)
+
+
+def _record_ai_failure(context: Any, started: float, exc: BaseException) -> None:
+    kind, http_status = classify_cloud_error(exc)
+    fields: dict[str, Any] = {
+        "status": "failed",
+        "wall_s": round(max(0.0, time.perf_counter() - started), 3),
+        "error_kind": kind,
+    }
+    if http_status is not None:
+        fields["http_status"] = http_status
+    _record_ai_event(context, **fields)
+
+
 def resolve_ai(context: Any, project_id: str) -> dict[str, Any]:
     """云端 LLM 全篇角色消解：跨集对白 + 规则线索 → 融合建议。
 
@@ -141,18 +167,28 @@ def resolve_ai(context: Any, project_id: str) -> dict[str, Any]:
     hints = {str(row["speaker_key"]): str(row["name"]) for row in rule_rows}
     user_prompt = character_llm.build_user_prompt(per_episode, rule_hints=hints)
 
+    started = time.perf_counter()
     try:
         client = llm_client.client_for(settings, site="角色全篇解析")
         raw = client.chat_json(character_llm.SYSTEM_PROMPT, user_prompt)
     except llm_client.LlmUnavailable as exc:
+        _record_ai_failure(context, started, exc)
         raise ValueError(f"大模型暂不可用，请检查模型中心配置或网络：{exc}") from exc
     except Exception as exc:  # noqa: BLE001 —— 超时/限流/网关错误统一转可行动提示
+        _record_ai_failure(context, started, exc)
         detail = " ".join(str(exc).split())[:160]
         raise ValueError(f"AI 角色解析请求失败：{detail}") from exc
 
     valid_keys = character_llm.valid_speaker_keys(per_episode)
     llm_rows = character_llm.parse_suggestions(raw, valid_keys)
     if not llm_rows and not rule_rows:
+        _record_ai_event(
+            context,
+            status="empty",
+            wall_s=round(max(0.0, time.perf_counter() - started), 3),
+            episodes_scanned=scanned,
+            error_kind="no_valid_candidates",
+        )
         raise ValueError(
             "模型本次没有给出可采纳的角色名（依据不足或返回格式异常），"
             "已有待确认建议未改动，可稍后重试。"
@@ -170,6 +206,15 @@ def resolve_ai(context: Any, project_id: str) -> dict[str, Any]:
     suggestions_repo.replace_pending(context.conn, project_id, rows)
     pending = suggestions_repo.list_by_project(
         context.conn, project_id, status=suggestions_repo.PENDING
+    )
+    _record_ai_event(
+        context,
+        status="ok",
+        wall_s=round(max(0.0, time.perf_counter() - started), 3),
+        episodes_scanned=scanned,
+        llm_candidates=len(llm_rows),
+        rule_candidates=len(rule_rows),
+        merged_rows=len(rows),
     )
     return {
         "suggestions": pending,
