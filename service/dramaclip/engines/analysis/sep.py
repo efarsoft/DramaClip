@@ -36,6 +36,8 @@ class SepResult:
     note: str | None = None
     #: 是否复用了上次的干声产物
     reused: bool = False
+    #: 回退时的异常类名（低基数聚合维度，不含可能带路径的异常文本）；无异常为空
+    error_kind: str | None = None
 
 
 def asr_input(
@@ -66,7 +68,9 @@ def asr_input(
     except Exception as exc:  # noqa: BLE001 - 增强项失败不许挡住转写
         reason = _short(f"{type(exc).__name__}: {exc}")
         _LOGGER.warning("人声分离回退原音轨：%s", reason)
-        return SepResult(path=wav_path, note=reason)
+        return SepResult(
+            path=wav_path, note=reason, error_kind=type(exc).__name__
+        )
     return SepResult(path=result.path)
 
 

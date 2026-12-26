@@ -361,6 +361,10 @@ def test_asr_stats_sink_writes_an_asr_transcribe_event(tmp_path: Path) -> None:
             "segments": 8,
             "chars": 120,
             "vocals_separated": False,
+            "vocals_requested": True,
+            "vocals_outcome": "error",
+            "vocals_wall_s": 3.25,
+            "vocals_error": "RuntimeError",
         }
     )
 
@@ -376,3 +380,7 @@ def test_asr_stats_sink_writes_an_asr_transcribe_event(tmp_path: Path) -> None:
     assert record["segments"] == 8
     assert record["chars"] == 120
     assert record["vocals_separated"] is False
+    assert record["vocals_requested"] is True
+    assert record["vocals_outcome"] == "error"
+    assert record["vocals_wall_s"] == 3.25
+    assert record["vocals_error"] == "RuntimeError"

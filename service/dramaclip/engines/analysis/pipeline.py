@@ -107,11 +107,18 @@ def _emit_asr_stats(
     wall_s: float,
     audio_s: float,
     vocals_separated: bool,
+    vocals_requested: bool = False,
+    vocals_outcome: str = "disabled",
+    vocals_wall_s: float = 0.0,
+    vocals_error: str = "",
 ) -> None:
     """把一次 ASR 转写的规模与耗时作为可聚合标量发出；纯观测，不影响转写结果。
 
     引擎分类取最近一次算力回执的 component（云端/本地），取不到记 unknown；
     不直接拼引擎名，避免把自定义端点或模型标识带进指标文件。
+
+    vocals_* 描述转写前的人声分离：请求与否、结果分类（新跑/复用/异常回退/
+    时长不符弃用）、墙钟与异常类名；异常文本可能含路径，不进指标。
     """
     if stats_sink is None:
         return
@@ -131,6 +138,10 @@ def _emit_asr_stats(
             "segments": len(segments),
             "chars": chars,
             "vocals_separated": bool(vocals_separated),
+            "vocals_requested": bool(vocals_requested),
+            "vocals_outcome": str(vocals_outcome),
+            "vocals_wall_s": round(float(vocals_wall_s or 0.0), 3),
+            "vocals_error": str(vocals_error or ""),
         }
     )
 
@@ -170,13 +181,27 @@ def analyze_episode(
     # 转写输入：开关关着就是原音轨（零成本）；开着但失败/时长对不上也回退原音轨。
     # 场景切割与音频特征永远吃原音轨——它们要的是整条声轨，不是干声。
     asr_wav = wav_path
+    # 人声分离阶段画像：默认 disabled；开启后区分新跑/缓存复用/异常回退/时长不符弃用，
+    # 让“分离值不值得默认开、回退率与缓存命中率”能从真机指标回收，而不是凭感觉调。
+    vocals_requested = bool(separate_vocals)
+    vocals_outcome = "disabled"
+    vocals_wall_s = 0.0
+    vocals_error = ""
     if separate_vocals:
         _emit(0.08, "人声分离")
+        sep_started = time.perf_counter()
         picked = sep.asr_input(wav_path, enabled=True)
+        vocals_wall_s = time.perf_counter() - sep_started
         if picked.note is not None:
+            vocals_outcome = "error"
+            vocals_error = picked.error_kind or "error"
             warnings.append(f"人声分离已回退：{picked.note}")
         elif _duration_shift_ok(picked.path, wav_path):
+            vocals_outcome = "reused" if picked.reused else "separated"
             asr_wav = picked.path
+        else:
+            # 分离本身成功，但干声与原轨时长对不上：为保字幕时间轴仍喂原音轨。
+            vocals_outcome = "shift_rejected"
     _emit(0.2, f"ASR 转写（{transcriber.name}）")
     # 引擎吃不下热词就不传：热词是剧级输入（字幕挖掘 + 人工点名），正常每轮都有
     # 产出，而 SenseVoice 这类没有热词槽的引擎收到即拒绝——照传等于选了它就没法
@@ -200,6 +225,10 @@ def analyze_episode(
         wall_s=asr_wall_s,
         audio_s=audio_s,
         vocals_separated=asr_wav != wav_path,
+        vocals_requested=vocals_requested,
+        vocals_outcome=vocals_outcome,
+        vocals_wall_s=vocals_wall_s,
+        vocals_error=vocals_error,
     )
     if _cancelled():
         raise runner.FfmpegError("已取消", cancelled=True)

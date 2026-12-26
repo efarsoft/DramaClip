@@ -84,6 +84,10 @@ def test_asr_stats_sink_reports_timing_and_scale(
     assert event["segments"] == 1
     assert event["chars"] == len("你好世界")
     assert event["vocals_separated"] is False
+    assert event["vocals_requested"] is False
+    assert event["vocals_outcome"] == "disabled"
+    assert event["vocals_wall_s"] == 0.0
+    assert event["vocals_error"] == ""
     assert event["audio_s"] >= 0.0
     assert event["wall_s"] >= 0.0
 
@@ -115,6 +119,96 @@ def test_asr_stats_compute_failure_does_not_break_analysis(
     )
     assert [seg.text for seg in result.asr_segments] == ["你好世界"]
     assert stats[0]["component"] == "unknown"
+
+
+def _fake_cleaned(wav: Path, *, reused: bool = False) -> pipeline.sep.SepResult:
+    cleaned = wav.with_name(wav.stem + ".cleaned.wav")
+    cleaned.write_bytes(wav.read_bytes())
+    return pipeline.sep.SepResult(path=cleaned, reused=reused)
+
+
+@pytest.mark.parametrize(
+    ("reused", "outcome"),
+    [(False, "separated"), (True, "reused")],
+)
+def test_asr_stats_records_successful_separation(
+    sample_video: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reused: bool,
+    outcome: str,
+) -> None:
+    stats: list[dict] = []
+    monkeypatch.setattr(
+        pipeline.sep,
+        "asr_input",
+        lambda wav, **_kwargs: _fake_cleaned(wav, reused=reused),
+    )
+    pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=FakeTranscriber(),
+        language="zh",
+        separate_vocals=True,
+        stats_sink=stats.append,
+    )
+    event = stats[0]
+    assert event["vocals_requested"] is True
+    assert event["vocals_outcome"] == outcome
+    assert event["vocals_separated"] is True
+    assert event["vocals_wall_s"] >= 0.0
+    assert event["vocals_error"] == ""
+
+
+def test_asr_stats_records_separation_error_kind(
+    sample_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stats: list[dict] = []
+    monkeypatch.setattr(
+        pipeline.sep,
+        "asr_input",
+        lambda wav, **_kwargs: pipeline.sep.SepResult(
+            path=wav, note="RuntimeError: 分离模型缺失", error_kind="RuntimeError"
+        ),
+    )
+    result = pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=FakeTranscriber(),
+        language="zh",
+        separate_vocals=True,
+        stats_sink=stats.append,
+    )
+    assert [seg.text for seg in result.asr_segments] == ["你好世界"]
+    event = stats[0]
+    assert event["vocals_outcome"] == "error"
+    assert event["vocals_error"] == "RuntimeError"
+    assert event["vocals_separated"] is False
+
+
+def test_asr_stats_records_shift_rejected_separation(
+    sample_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stats: list[dict] = []
+    monkeypatch.setattr(
+        pipeline.sep,
+        "asr_input",
+        lambda wav, **_kwargs: _fake_cleaned(wav),
+    )
+    # 干声时长对不上：分离本身成功，但为保时间轴弃用，回退原音轨送 ASR。
+    monkeypatch.setattr(pipeline, "_duration_shift_ok", lambda _a, _b: False)
+    pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "work",
+        transcriber=FakeTranscriber(),
+        language="zh",
+        separate_vocals=True,
+        stats_sink=stats.append,
+    )
+    event = stats[0]
+    assert event["vocals_outcome"] == "shift_rejected"
+    assert event["vocals_separated"] is False
+    assert event["vocals_error"] == ""
 
 
 class _PickyTranscriber(FakeTranscriber):
