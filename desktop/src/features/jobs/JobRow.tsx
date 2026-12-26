@@ -11,6 +11,7 @@ import { tokens } from '../../styles/theme';
 import { useJobsStore } from '../../stores/jobs';
 import { computeSummary } from '../engines/assetState';
 import { failureRoute } from './jobFailure';
+import { JobDiagnosticActions } from './JobDiagnosticActions';
 import {
   durationLabel,
   isActiveJob,
@@ -185,7 +186,12 @@ export const JobRow = memo(function JobRow({
           {job.error}
         </span>
       )}
-      {job.status === 'failed' && <FailureNextStep error={job.error ?? ''} />}
+      {job.status === 'failed' && (
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <FailureNextStep error={job.error ?? ''} />
+          <JobDiagnosticActions job={job} names={names} />
+        </div>
+      )}
       {job.status === 'failed' && onRetry !== undefined && (
         <div>
           <Button
