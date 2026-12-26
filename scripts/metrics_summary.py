@@ -1,136 +1,61 @@
-"""汇总 data/logs/metrics.jsonl（P5-2）：队列等待、任务耗时、阶段分布、缓存与失败分类。
+"""汇总 metrics.jsonl：队列、分析阶段、配音/渲染/转写/画面/LLM 性能与失败画像。
 
-用法：
+用法（仓库根目录）：
   service/.venv/Scripts/python.exe scripts/metrics_summary.py
-  ... --path D:/tmp/metrics.jsonl --json
+  service/.venv/Scripts/python.exe scripts/metrics_summary.py --path D:/tmp/metrics.jsonl
+  service/.venv/Scripts/python.exe scripts/metrics_summary.py --path D:/.../data --json
+  npm run metrics:summary
 
-只读、只打印：指标文件是趋势材料，汇总脚本不改任何运行数据。分位数用最近秩
-（ceil(p·n)），样本少时 P95 就是最大值——不插值，不把 3 个样本编成一条平滑曲线。
+``--path`` 可给单个 jsonl、``logs`` 目录或数据根目录（自动找 logs/metrics*.jsonl，
+含轮转文件）。默认输出人类可读文本；``--json`` 输出结构化结果。
+
+只读、只打印：指标文件是趋势材料，汇总脚本不改任何运行数据。聚合逻辑与分位数
+口径在 ``dramaclip.infra.metrics_report``，由后端测试覆盖。
 """
 
 from __future__ import annotations
 
 import argparse
-import json
-import math
-from collections import Counter, defaultdict
+import sys
 from pathlib import Path
-from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "service"))
 
-
-def _percentile(values: list[float], p: float) -> float | None:
-    if not values:
-        return None
-    ordered = sorted(values)
-    index = max(0, min(len(ordered) - 1, math.ceil(p * len(ordered)) - 1))
-    return round(ordered[index], 1)
-
-
-def _ms(value: Any) -> float | None:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    started: dict[str, list[float]] = defaultdict(list)
-    finished: dict[str, list[float]] = defaultdict(list)
-    finished_status: Counter[str] = Counter()
-    stages: dict[str, list[float]] = defaultdict(list)
-    resumed = 0
-    episodes = 0
-    mining_episodes = 0
-    mining_hits = 0
-    export_failures: Counter[str] = Counter()
-    export_tts: Counter[str] = Counter()
-
-    for row in rows:
-        event = str(row.get("event", ""))
-        if event == "job_started":
-            queue = _ms(row.get("queue_ms"))
-            if queue is not None:
-                started[str(row.get("job_type", "?"))].append(queue)
-        elif event == "job_finished":
-            job_type = str(row.get("job_type", "?"))
-            total = _ms(row.get("total_ms"))
-            if total is not None:
-                finished[job_type].append(total)
-            finished_status[f"{job_type}/{row.get('status', '?')}"] += 1
-        elif event in ("analysis_episode", "analysis_episode_failed"):
-            episodes += 1
-            resumed += 1 if row.get("resumed") else 0
-            for name, seconds in (row.get("stages") or {}).items():
-                value = _ms(seconds)
-                if value is not None:
-                    stages[str(name)].append(value)
-        elif event == "analysis_mining":
-            mining_episodes += int(row.get("episodes") or 0)
-            mining_hits += int(row.get("cache_hits") or 0)
-        elif event == "export_finished":
-            export_tts["tts" if row.get("tts_needed") else "no_tts"] += 1
-            if row.get("status") == "failed":
-                export_failures[str(row.get("error_category", "unknown"))] += 1
-
-    return {
-        "events": len(rows),
-        "jobs": {
-            job_type: {
-                "count": len(values),
-                "queue_p50_ms": _percentile(values, 0.5),
-                "queue_p95_ms": _percentile(values, 0.95),
-            }
-            for job_type, values in started.items()
-        },
-        "durations": {
-            job_type: {
-                "count": len(values),
-                "p50_ms": _percentile(values, 0.5),
-                "p95_ms": _percentile(values, 0.95),
-            }
-            for job_type, values in finished.items()
-        },
-        "statuses": dict(finished_status),
-        "analysis": {
-            "episodes": episodes,
-            "resume_rate": round(resumed / episodes, 3) if episodes else None,
-            "stage_p50_s": {
-                name: _percentile(values, 0.5) for name, values in stages.items()
-            },
-        },
-        "mining": {
-            "episodes": mining_episodes,
-            "cache_hit_rate": (
-                round(mining_hits / mining_episodes, 3) if mining_episodes else None
-            ),
-        },
-        "export": {
-            "runs": dict(export_tts),
-            "failures": dict(export_failures),
-        },
-    }
+from dramaclip.infra.metrics_report import (  # noqa: E402
+    candidate_files,
+    format_text,
+    load_rows,
+    summarize,
+)
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--path", default=str(REPO / "data" / "logs" / "metrics.jsonl"))
+    ap = argparse.ArgumentParser(description="DramaClip 本地指标回收汇总")
+    ap.add_argument(
+        "--path",
+        default=str(REPO / "data" / "logs" / "metrics.jsonl"),
+        help="metrics.jsonl 文件，或 logs/数据目录（默认 data/logs/metrics.jsonl）",
+    )
+    ap.add_argument("--json", action="store_true", help="输出 JSON 而非可读文本")
     args = ap.parse_args()
-    path = Path(args.path)
-    if not path.is_file():
-        print(f"没有指标文件：{path}（跑过分析/导出后才会生成）")
+
+    target = Path(args.path)
+    files = candidate_files(target)
+    if not files:
+        print(f"没有找到指标文件：{target}（跑过分析/导出后才会生成）")
         return 0
-    rows: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-    summary = summarize(rows)
-    print(json.dumps(summary, ensure_ascii=False, indent=1))
+
+    rows = load_rows(files)
+    report = summarize(rows)
+    if args.json:
+        import json
+
+        print(json.dumps(report, ensure_ascii=False, indent=1))
+    else:
+        sources = ", ".join(path.name for path in files)
+        print(f"指标来源：{sources}")
+        print(format_text(report))
     return 0
 
 
