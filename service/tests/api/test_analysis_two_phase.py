@@ -17,7 +17,7 @@ import pytest
 
 from dramaclip.api import analysis as analysis_api
 from dramaclip.engines.analysis import pipeline
-from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures
+from dramaclip.engines.analysis.models import AsrSegment, AudioFeatures, SceneInfo
 from dramaclip.engines.analysis.pipeline import EpisodeRawAnalysis
 from dramaclip.engines.semantic.models import SemanticResult
 from dramaclip.flows import analysis_episode as analysis_episode
@@ -62,8 +62,8 @@ def _has_text(record: dict, text: str) -> bool:
 def _raw() -> EpisodeRawAnalysis:
     return EpisodeRawAnalysis(
         asr_segments=[AsrSegment(start=0.0, end=1.0, text="台词", words=[])],
-        scenes=[],
-        audio=AudioFeatures(),
+        scenes=[SceneInfo(start=0.0, end=1.0)],
+        audio=AudioFeatures(energy_curve=[[0.0, 0.1]]),
     )
 
 
@@ -282,7 +282,7 @@ def test_strict_asr_rerun_reuses_unchanged_vision_and_media_features(
 
     assert calls["pipeline"] == 2
     assert calls["vision"] == 1
-    assert captured["cached_scenes"] == []
+    assert len(captured["cached_scenes"]) == 1
     assert isinstance(captured["cached_audio"], AudioFeatures)
     track = json.loads(analysis_repo.get_visual_track(memory_db, str(episode["id"])))
     assert track["frames"] == [{"t": 1.0, "scene": "旧画面"}]
@@ -294,6 +294,35 @@ def test_strict_asr_rerun_reuses_unchanged_vision_and_media_features(
     assert "画面理解" in final["reused_stages"]
     assert "场景检测" in final["reused_stages"]
     assert "音频特征" in final["reused_stages"]
+
+
+def test_incomplete_media_features_are_not_cache_hits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OCR 预写行的 NULL/默认媒体列不能被误判成已完成的场景/音频缓存。"""
+    context = SimpleNamespace(conn=object())
+    episode = {"id": "ep1", "source_signature": "src|llm|vision"}
+
+    invalid_records = [
+        None,
+        {"scene_data": None, "audio_features": None},
+        {"scene_data": "[]", "audio_features": "{}"},
+        {"scene_data": "[]", "audio_features": '{"energy_curve": []}'},
+    ]
+    for record in invalid_records:
+        monkeypatch.setattr(
+            analysis_episode.analysis_repo,
+            "get",
+            lambda *_a, value=record: value,
+        )
+        assert analysis_episode._cached_media_features(context, episode, "src") is None
+
+    valid = {
+        "scene_data": '[{"start": 0.0, "end": 1.0}]',
+        "audio_features": '{"energy_curve": [[0.0, 0.1]]}',
+    }
+    monkeypatch.setattr(analysis_episode.analysis_repo, "get", lambda *_a: valid)
+    cached = analysis_episode._cached_media_features(context, episode, "src")
+    assert cached is not None
+    assert cached[1].energy_curve == [[0.0, 0.1]]
 
 
 def test_strict_reanalyze_reruns_first_layer(

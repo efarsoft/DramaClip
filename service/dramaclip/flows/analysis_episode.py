@@ -311,8 +311,9 @@ def _parse_first_layer(
     record: dict[str, Any], *, require_asr: bool = True
 ) -> EpisodeRawAnalysis | None:
     try:
+        asr_raw = record["asr_segments"] if require_asr else record.get("asr_segments")
         asr_segments = [
-            AsrSegment.model_validate(item) for item in json.loads(record["asr_segments"])
+            AsrSegment.model_validate(item) for item in json.loads(asr_raw or "[]")
         ]
         # OCR 挖掘阶段会用字符串 "[]" 预占 NOT NULL 的 ASR 列；必须按解析后的句段
         # 判空，不能把非空 JSON 文本误当成“已有转写”，否则会跳过 ASR 并把空语义标完成。
@@ -341,8 +342,12 @@ def _cached_media_features(
     record = analysis_repo.get(context.conn, str(episode["id"]))
     if record is None:
         return None
+    # OCR-first 预写行的场景/音频列是 NULL；不能让 Pydantic 默认值把“没跑过”
+    # 伪装成“跑过且为空”。真实音频分析必有能量曲线点。
+    if not record.get("scene_data") or not record.get("audio_features"):
+        return None
     parsed = _parse_first_layer(record, require_asr=False)
-    if parsed is None:
+    if parsed is None or not parsed.audio.energy_curve:
         return None
     return parsed.scenes, parsed.audio
 
