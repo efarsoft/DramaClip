@@ -170,6 +170,21 @@ function problemOf(
       };
 }
 
+/** 有效增量自检档位：只建议 / 严格 / 关闭；对应 narration.increment_level。 */
+function incrementField(): FieldSpec {
+  return {
+    key: 'narration.increment_level',
+    label: '有效增量自检',
+    type: 'select',
+    help: '文案生成后逐句判断有没有原剧之外的分析/观点/背景/对比/现实延伸。仅建议（默认）只落报告和改法、不拦出片；严格档未达门槛会进入质量未达标；关闭档不调用判官、不增加耗时。',
+    options: () => [
+      { label: '仅建议（默认，只提示不拦片）', value: 'advisory' },
+      { label: '严格（未达门槛进质量门）', value: 'strict' },
+      { label: '关闭（不调用判官）', value: 'off' },
+    ],
+  };
+}
+
 function productionSection(dynamic: DynamicOptions): SectionSpec {
   return {
     id: 'production',
@@ -278,6 +293,7 @@ function productionSection(dynamic: DynamicOptions): SectionSpec {
         type: 'switch',
         help: '复述 / 结构检查未过时按反馈自动改写；默认开启。关闭后问题方案直接进入待审查，由你处理。',
       },
+      incrementField(),
       {
         key: 'narration.script_audit',
         label: '文案合规审计',
