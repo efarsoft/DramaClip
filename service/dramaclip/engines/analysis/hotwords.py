@@ -150,6 +150,11 @@ def cast_hints(bars: list[OcrSegment], *, top_n: int = 8) -> list[str]:
     return hints
 
 
+def appellation_terms() -> tuple[str, ...]:
+    """已知亲属/身份称谓表（只读）。"""
+    return _APPELLATIONS
+
+
 def is_appellation(name: str) -> bool:
     """整词就是「剧里对人的叫法」（岳母、婆婆、老板…），不是被编出来的名字。
 
@@ -205,6 +210,19 @@ _CAST_TOP_N = 6
 _CAST_TERM_MIN = 2
 
 
+def speaker_prefix(text: str) -> str | None:
+    """台词开头的「称谓/人名：」标签；代词、口头语和非汉字前缀返回 None。
+
+    这只是字幕写明的行首标签，不等于声纹 speaker 归属：同一标签仍可能因 OCR
+    误读或剪辑字幕格式而指错，调用方只能作为弱证据，不能直接写 speaker 映射。
+    """
+    match = _LEAD.match(str(text or "").strip())
+    if match is None:
+        return None
+    head = match.group(1)
+    return None if head in _TEXT_STOP else head
+
+
 def cast_terms(texts: list[str], *, top_n: int = _CAST_TOP_N) -> list[str]:
     """一集台词里「剧里怎么喊人」：冒号前缀优先，其次台词里反复出现的称呼词。
 
@@ -217,11 +235,9 @@ def cast_terms(texts: list[str], *, top_n: int = _CAST_TOP_N) -> list[str]:
         line = str(text or "").strip()
         if not line:
             continue
-        match = _LEAD.match(line)
-        if match is not None:
-            head = match.group(1)
-            if head not in _TEXT_STOP:
-                prefix_counts[head] += 1
+        prefix = speaker_prefix(line)
+        if prefix is not None:
+            prefix_counts[prefix] += 1
         for term in _APPELLATIONS:
             if term in line:
                 term_counts[term] += 1

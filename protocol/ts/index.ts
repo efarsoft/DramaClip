@@ -1170,7 +1170,28 @@ export interface StoryBible {
   readonly analyzed_episodes: number;
   readonly total_episodes: number;
   readonly characters: readonly StoryCharacter[];
+  /** OCR 字幕中的称谓/行首标签线索；未绑定声纹说话人，不能当作命名映射。 */
+  readonly character_clues?: readonly StoryCharacterClue[];
   readonly episodes: readonly StoryEpisode[];
+}
+
+export interface StoryCharacterClue {
+  readonly name: string;
+  readonly basis: 'subtitle_prefix' | 'appellation_frequency';
+  readonly confidence: 'weak' | 'medium';
+  readonly speaker_binding: false;
+  readonly count: number;
+  readonly episodes: readonly number[];
+  readonly first_seen: string;
+  readonly evidence: readonly StoryCharacterClueEvidence[];
+}
+
+export interface StoryCharacterClueEvidence {
+  readonly episode: number;
+  readonly start: number;
+  readonly end: number;
+  readonly kind: 'subtitle_prefix' | 'appellation_frequency';
+  readonly text: string;
 }
 
 export interface StoryCharacter {

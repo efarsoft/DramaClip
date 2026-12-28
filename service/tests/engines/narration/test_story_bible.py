@@ -143,7 +143,7 @@ def test_broken_json_degrades_to_empty_not_crash() -> None:
 def test_ocr_only_episode_contributes_quotes_without_fake_speakers() -> None:
     ocr = json.dumps(
         [
-            {"start": 0.0, "end": 1.8, "text": "爸救我", "conf": 0.92},
+            {"start": 0.0, "end": 1.8, "text": "嫂子：爸救我", "conf": 0.92},
             {"start": 2.2, "end": 4.0, "text": "今天工地上只有小念来过", "conf": 0.9},
         ],
         ensure_ascii=False,
@@ -163,14 +163,54 @@ def test_ocr_only_episode_contributes_quotes_without_fake_speakers() -> None:
     assert "2 条字幕（OCR 草稿，尚无说话人分离）" in entry["summary"]
     assert "爸救我" in entry["summary"]
     assert payload["characters"] == [], "OCR 没有 speaker，不能造一个“字幕”角色桶"
-    assert engine.opening_quotes({"ocr_segments": ocr}, limit=1) == ["爸救我"]
+    assert payload["character_clues"] == [
+        {
+            "name": "嫂子",
+            "basis": "subtitle_prefix",
+            "confidence": "medium",
+            "speaker_binding": False,
+            "count": 1,
+            "episodes": [1],
+            "first_seen": "第1集 0.0s",
+            "evidence": [
+                {
+                    "episode": 1,
+                    "start": 0.0,
+                    "end": 1.8,
+                    "kind": "subtitle_prefix",
+                    "text": "嫂子：爸救我",
+                }
+            ],
+        }
+    ]
+    assert engine.opening_quotes({"ocr_segments": ocr}, limit=1) == ["嫂子：爸救我"]
     assert engine.has_dialogue({"asr_segments": "[]", "ocr_segments": ocr}) is True
+
+    corrected_ocr = json.dumps(
+        [
+            {"start": 0.0, "end": 1.8, "text": "嫂子：爸救我！", "conf": 0.95},
+            {"start": 2.2, "end": 4.0, "text": "今天工地上只有小念来过", "conf": 0.9},
+        ],
+        ensure_ascii=False,
+    )
+    episodes = [{"id": "ep1", "episode_number": 1}]
+    before = engine.fingerprint(
+        title="工地回旋镖",
+        episodes=episodes,
+        analyses={"ep1": {"asr_segments": "[]", "ocr_segments": ocr}},
+    )
+    after = engine.fingerprint(
+        title="工地回旋镖",
+        episodes=episodes,
+        analyses={"ep1": {"asr_segments": "[]", "ocr_segments": corrected_ocr}},
+    )
+    assert before != after, "OCR 文本修正后，人物线索和摘录可能变化，档案应判过期"
 
 
 def test_asr_takes_precedence_over_ocr_when_both_present() -> None:
     record = {
         "asr_segments": _asr((0.0, 2.0, "语音转写", "角色A")),
-        "ocr_segments": json.dumps([{"start": 0.0, "end": 2.0, "text": "字幕读数"}]),
+        "ocr_segments": json.dumps([{"start": 0.0, "end": 2.0, "text": "嫂子：语音转写"}]),
     }
     payload = engine.build(
         title="t",
@@ -184,6 +224,8 @@ def test_asr_takes_precedence_over_ocr_when_both_present() -> None:
     assert entry["line_count"] == 1
     assert "语音转写" in entry["summary"]
     assert len(payload["characters"]) == 1
+    assert [clue["name"] for clue in payload["character_clues"]] == ["嫂子"]
+    assert payload["character_clues"][0]["speaker_binding"] is False
 
 
 def test_fingerprint_distinguishes_ocr_and_asr_same_timing() -> None:

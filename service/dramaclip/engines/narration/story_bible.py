@@ -21,6 +21,7 @@ import hashlib
 import json
 from typing import Any
 
+from dramaclip.engines.analysis import character_clues as character_clues_engine
 from dramaclip.engines.analysis.speaker_identity import speaker_name_of
 
 #: 档案版本：骨架层（非 LLM）。换生成方式必须换这个串，缓存与「已过期」判断都认它。
@@ -256,12 +257,15 @@ def build(
     """组装档案。`episodes` 要带 id 与 episode_number；`analyses` 以 episode id 为键。"""
     pairs = mapping or {}
     per_episode: list[tuple[int, list[dict[str, Any]]]] = []
+    ocr_per_episode: list[tuple[int, list[dict[str, Any]]]] = []
     entries: list[dict[str, Any]] = []
     for episode in sorted(episodes, key=lambda ep: int(ep.get("episode_number") or 0)):
         number = int(episode.get("episode_number") or 0)
         record = analyses.get(str(episode.get("id")))
         lines = _lines_of(record)
+        ocr_lines = _ocr_lines(record)
         per_episode.append((number, lines))
+        ocr_per_episode.append((number, ocr_lines))
         if lines or record:
             entries.append(_episode_entry(number, lines, record))
     characters = _characters(per_episode, pairs)
@@ -278,10 +282,12 @@ def build(
         dialogue_basis = "mixed"
     else:
         dialogue_basis = None
+    character_clues = character_clues_engine.extract_project_clues(ocr_per_episode)
     return {
         "title": title,
         "logline": None,
         "characters": characters,
+        "character_clues": character_clues,
         "episodes": entries,
         "throughline": None,
         "model": STORY_BIBLE_MODEL,
@@ -303,10 +309,12 @@ def fingerprint(
     只取「会让档案不一样」的量（分析时间、台词条数与末句时间、爆点与冲突的场景数），
     不取整份 JSON——否则字幕样式之类的无关字段一动，全项目档案集体过期。
     """
-    parts = ["v2", title, json.dumps(sorted((mapping or {}).items()), ensure_ascii=False)]
+    parts = ["v3", title, json.dumps(sorted((mapping or {}).items()), ensure_ascii=False)]
     for episode in sorted(episodes, key=lambda ep: int(ep.get("episode_number") or 0)):
         record = analyses.get(str(episode.get("id"))) or {}
         lines = _lines_of(record)
+        ocr_text = "\n".join(str(line.get("text") or "") for line in _ocr_lines(record))
+        ocr_digest = hashlib.sha1(ocr_text.encode("utf-8")).hexdigest()[:12]
         parts.append(
             "|".join(
                 [
@@ -316,6 +324,7 @@ def fingerprint(
                     str(_dialogue_source(record, lines) or ""),
                     str(len(lines)),
                     f"{lines[-1]['end']:.2f}" if lines else "",
+                    ocr_digest,
                     str(len(_parse(record.get("highlights")))),
                     str(len(_parse(record.get("conflict_scores")))),
                 ]
