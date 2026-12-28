@@ -43,13 +43,19 @@ _MAX_OCR_CHARS = 200_000   # 单集 OCR 字符预算：到帽即停，ASR 仍全
 _OCR_CHUNK_S = 300.0       # 每 5 分钟一块抽帧，块内识别后立即删帧
 _OCR_CHUNK_FRAMES = 300    # 1fps 下与 _OCR_CHUNK_S 对齐
 _MIN_BAR_CHARS = 2        # 字幕条最短字数：单字残条=切镜半帧噪声
-# 引擎代际标记：跨轮缓存按它判新旧（换代即失效）；-r2=带包络行距吸收（v0.2.5 6.1）
-ENGINE_TAG = "rapidocr3-ppocrv6-r2"
+# 引擎代际标记：跨轮缓存按它判新旧；-r3=按坐标恢复阅读顺序并去除重叠框重复字
+ENGINE_TAG = "rapidocr3-ppocrv6-r3"
 # 回执只在首个引擎跑出终态后记一条（detect_band / extract 各会构造一次）。
 _OCR_REPORT_LOGGED = False
 
-# OCR 单帧结果：文本 + 归一化纵向位置（top, bottom）
-FrameResult = list[tuple[str, float, float, float]]
+# OCR 单帧结果：文本 + 归一化位置（top, bottom, score, left, right）。
+# x 坐标为后加字段；测试手工构造的短元组按零宽度保持兼容。
+FrameBox = (
+    tuple[str, float, float, float]
+    | tuple[str, float, float, float, float]
+    | tuple[str, float, float, float, float, float]
+)
+FrameResult = list[FrameBox]
 OcrCallable = Callable[[str], FrameResult]
 
 
@@ -201,7 +207,7 @@ def _recognize_frames(
         if cancel is not None and cancel.is_set():
             raise runner.FfmpegError("已取消", cancelled=True)
         ink_score = read_ink_score(frame)
-        boxes = [(t, top, bottom, c) for t, top, bottom, c in ocr(str(frame))]
+        boxes = list(ocr(str(frame)))
         return index, boxes, ink_score
 
     processed = 0
@@ -249,7 +255,7 @@ def _recognize_frames(
                     if cancel is not None and cancel.is_set():
                         raise runner.FfmpegError("已取消", cancelled=True)
                     frame_chars = sum(
-                        len(_strip_punctuation(t)) for t, _t, _b, _c in boxes
+                        len(_strip_punctuation(str(box[0]))) for box in boxes
                     )
                     blank_shadow.add(ink_score, has_text=frame_chars > 0)
                     if chars_used + frame_chars > max_chars:
@@ -315,7 +321,7 @@ def _probe_frames(
         if frame is None:
             continue
         try:
-            boxes = [(t, top, bottom, c) for t, top, bottom, c in ocr(str(frame))]
+            boxes = list(ocr(str(frame)))
         finally:
             frame.unlink(missing_ok=True)
         out.append((second, boxes))
@@ -333,10 +339,10 @@ def _dialogue_candidates(probes: list[FrameResult]) -> list[tuple[float, float]]
     """
     persistent = _persistent_spots(probes)
     spots = sorted(
-        (top, bottom, frame_index)
+        (float(box[1]), float(box[2]), frame_index)
         for frame_index, boxes in enumerate(probes)
-        for _text, top, bottom, _c in boxes
-        if (round(top, 2), round(bottom, 2)) not in persistent
+        for box in boxes
+        if (round(float(box[1]), 2), round(float(box[2]), 2)) not in persistent
     )
     clusters: list[_Cluster] = []
     for top, bottom, frame_index in spots:
@@ -359,7 +365,8 @@ def _persistent_spots(probes: list[FrameResult]) -> set[tuple[float, float]]:
     """几乎每帧都在同一位置的常驻横幅（同文本同位置，不是台词）。"""
     by_text: dict[str, list[tuple[float, float]]] = {}
     for boxes in probes:
-        for text, top, bottom, _c in boxes:
+        for box in boxes:
+            text, top, bottom = str(box[0]), float(box[1]), float(box[2])
             by_text.setdefault(text, []).append((round(top, 2), round(bottom, 2)))
     return {
         spot
@@ -608,16 +615,75 @@ def _merge_runs(results: list[tuple[float, FrameResult]]) -> list[OcrSegment]:
     return segments
 
 
+def _box_left(box: FrameBox) -> float:
+    return float(box[4]) if len(box) > 4 else 0.0
+
+
+def _box_right(box: FrameBox) -> float:
+    return float(box[5]) if len(box) > 5 else _box_left(box)
+
+
+def _group_lines(boxes: FrameResult) -> list[FrameResult]:
+    """按视觉行聚类；同一行框纵向重叠通常超过较短框高度的一半。"""
+    lines: list[dict[str, Any]] = []
+    for box in sorted(boxes, key=lambda item: (item[1] + item[2]) / 2):
+        top, bottom = float(box[1]), float(box[2])
+        height = max(bottom - top, 1e-6)
+        for line in lines:
+            overlap = min(bottom, line["bottom"]) - max(top, line["top"])
+            min_height = min(height, line["bottom"] - line["top"])
+            if overlap >= 0.5 * min_height:
+                line["top"] = min(line["top"], top)
+                line["bottom"] = max(line["bottom"], bottom)
+                line["boxes"].append(box)
+                break
+        else:
+            lines.append({"top": top, "bottom": bottom, "boxes": [box]})
+    return [
+        sorted(line["boxes"], key=_box_left)
+        for line in sorted(lines, key=lambda item: item["top"])
+    ]
+
+
+def _remove_overlap_prefix(merged: str, part: str) -> str:
+    """相邻检测框在 x 上重叠时，去掉 part 与已拼接文本后缀重复的前缀字。"""
+    max_overlap = min(len(merged), len(part))
+    for size in range(max_overlap, 0, -1):
+        if merged.endswith(part[:size]):
+            return part[size:]
+    return part
+
+
+def _join_line_boxes(boxes: FrameResult) -> str:
+    merged = ""
+    previous: FrameBox | None = None
+    for box in boxes:
+        part = str(box[0])
+        if previous is not None and len(box) > 5 and len(previous) > 5:
+            overlap_x = min(_box_right(previous), _box_right(box)) - max(
+                _box_left(previous), _box_left(box)
+            )
+            min_width = min(
+                _box_right(previous) - _box_left(previous),
+                _box_right(box) - _box_left(box),
+            )
+            if overlap_x > 0.08 * max(min_width, 1e-6):
+                part = _remove_overlap_prefix(merged, part)
+        merged += part
+        previous = box
+    return merged
+
+
 def _frame_texts(results: list[tuple[float, FrameResult]]) -> list[tuple[float, str, float]]:
-    """逐帧文本：带内多行按纵向顺序拼接 → 繁简归一 → 剥标点噪声。"""
+    """逐帧文本：多行按纵向、同行按横向与重叠边界去重后拼接。"""
     out: list[tuple[float, str, float]] = []
     for t0, boxes in results:
         if not boxes:
             out.append((t0, "", 0.0))
             continue
-        ordered = sorted(boxes, key=lambda box: box[1])
-        text = _strip_punctuation(simplify("".join(box[0] for box in ordered)))
-        conf = sum(box[3] for box in ordered) / len(ordered)
+        text = "".join(_join_line_boxes(line) for line in _group_lines(boxes))
+        text = _strip_punctuation(simplify(text))
+        conf = sum(box[3] for box in boxes) / len(boxes)
         out.append((t0, text, float(conf)))
     return out
 
@@ -730,10 +796,16 @@ def _normalize_result(result: Any, image_path: str) -> FrameResult:
     scores = getattr(result, "scores", None)
     if txts is None or boxes is None or scores is None or len(txts) == 0:
         return []
-    height = _image_height(image_path)
+    width, height = _image_size(image_path)
     return [
-        (str(text), min(point[1] for point in box) / height,
-         max(point[1] for point in box) / height, float(score))
+        (
+            str(text),
+            min(point[1] for point in box) / height,
+            max(point[1] for point in box) / height,
+            float(score),
+            min(point[0] for point in box) / width,
+            max(point[0] for point in box) / width,
+        )
         for text, box, score in zip(txts, boxes, scores, strict=False)
     ]
 
@@ -931,8 +1003,8 @@ def _rapidocr(
     return _RapidOcrCall(device, sink)
 
 
-def _image_height(image_path: str) -> float:
+def _image_size(image_path: str) -> tuple[float, float]:
     from PIL import Image  # rapidocr 已依赖 pillow
 
     with Image.open(image_path) as image:
-        return float(image.height)
+        return float(image.width), float(image.height)

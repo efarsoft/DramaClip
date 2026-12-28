@@ -8,7 +8,12 @@ from pathlib import Path
 import pytest
 
 from dramaclip.engines.analysis import subtitle_ocr
-from dramaclip.engines.analysis.subtitle_ocr import _Band, _merge_runs, _pick_band
+from dramaclip.engines.analysis.subtitle_ocr import (
+    _Band,
+    _frame_texts,
+    _merge_runs,
+    _pick_band,
+)
 from dramaclip.infra import compute_budget
 
 _B = _Band(top=0.6, bottom=0.72)
@@ -85,6 +90,46 @@ def test_merge_runs_fuzzy_text_joins() -> None:
     segments = _merge_runs(results)
     assert len(segments) == 1
     assert segments[0].text == "这是苍南市的冠军了"
+
+
+def test_frame_texts_orders_same_line_boxes_left_to_right() -> None:
+    boxes = [
+        ("浙北大学", 0.71, 0.79, 0.95, 0.52),
+        ("爸我考上了", 0.70, 0.79, 0.96, 0.18),
+    ]
+    [(t0, text, conf)] = _frame_texts([(28.0, boxes)])
+    assert t0 == 28.0
+    assert text == "爸我考上了浙北大学"
+    assert conf == pytest.approx(0.955)
+
+
+def test_frame_texts_removes_duplicate_char_in_overlapping_boxes() -> None:
+    boxes = [
+        ("肥了", 0.34, 0.76, 1.0, 0.19, 0.32),
+        ("他自", 0.33, 0.76, 1.0, 0.33, 0.46),
+        ("自己的腰包", 0.32, 0.78, 0.9, 0.43, 0.72),
+    ]
+    [(_, text, _conf)] = _frame_texts([(62.75, boxes)])
+    assert text == "肥了他自己的腰包"
+
+
+def test_frame_texts_keeps_repeated_chars_in_adjacent_boxes() -> None:
+    boxes = [
+        ("自己", 0.34, 0.76, 1.0, 0.20, 0.36),
+        ("自己爬上去", 0.33, 0.76, 0.95, 0.37, 0.72),
+    ]
+    [(_, text, _conf)] = _frame_texts([(80.0, boxes)])
+    assert text == "自己自己爬上去"
+
+
+def test_frame_texts_orders_two_lines_before_inline_x() -> None:
+    boxes = [
+        ("第二行", 0.78, 0.84, 0.9, 0.2),
+        ("上行右块", 0.68, 0.74, 0.9, 0.55),
+        ("上行左块", 0.68, 0.74, 0.9, 0.15),
+    ]
+    [(_, text, _conf)] = _frame_texts([(1.0, boxes)])
+    assert text == "上行左块上行右块第二行"
 
 
 def test_merge_runs_empty_frame_splits_runs() -> None:
