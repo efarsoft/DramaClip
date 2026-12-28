@@ -116,6 +116,7 @@ def test_top_level_stage_p50_keeps_parent_and_children_separately() -> None:
             "analysis_episode",
             1,
             duration_s=17.0,
+            reused_stages=["画面理解", "场景检测"],
             stages={
                 "转写/场景/音频": 12.0,
                 "ASR转写": 9.0,
@@ -134,6 +135,7 @@ def test_top_level_stage_p50_keeps_parent_and_children_separately() -> None:
         "转写/场景/音频": 12.0,
         "语义层": 5.0,
     }
+    assert analysis["reused_stages"] == {"画面理解": 1, "场景检测": 1}
 
 
 def test_legacy_top_level_stages_exclude_known_aggregate_parent() -> None:

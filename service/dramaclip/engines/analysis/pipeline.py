@@ -18,7 +18,12 @@ from pathlib import Path
 
 from dramaclip.engines.analysis import audio_analyzer, scene_detector, sep
 from dramaclip.engines.analysis.asr import cloud_telemetry
-from dramaclip.engines.analysis.models import AsrSegment, EpisodeRawAnalysis
+from dramaclip.engines.analysis.models import (
+    AsrSegment,
+    AudioFeatures,
+    EpisodeRawAnalysis,
+    SceneInfo,
+)
 from dramaclip.engines.analysis.transcriber import AsrEngine
 from dramaclip.infra.cloud_errors import classify_cloud_error
 from dramaclip.infra.ffmpeg import runner
@@ -251,6 +256,34 @@ def _transcribe_tracked(
     return segments, wall_s, cloud
 
 
+def _scene_and_audio_features(
+    video_path: Path,
+    wav_path: Path,
+    *,
+    cached_scenes: list[SceneInfo] | None,
+    cached_audio: AudioFeatures | None,
+    stage_sink: Callable[[str, float], None] | None,
+    emit: ProgressReporter,
+) -> tuple[list[SceneInfo], AudioFeatures]:
+    """检测或复用场景/音频特征；二者都只依赖原始视频与音轨。"""
+    if cached_scenes is not None:
+        scenes = cached_scenes
+    else:
+        emit(0.55, "场景切割")
+        scene_started = time.perf_counter()
+        scenes = scene_detector.merge_scenes(scene_detector.detect_scenes(video_path))
+        _emit_stage(stage_sink, "场景检测", time.perf_counter() - scene_started)
+
+    if cached_audio is not None:
+        audio = cached_audio
+    else:
+        emit(0.75, "音频特征")
+        audio_started = time.perf_counter()
+        audio = audio_analyzer.analyze_audio(wav_path)
+        _emit_stage(stage_sink, "音频特征", time.perf_counter() - audio_started)
+    return scenes, audio
+
+
 def analyze_episode(
     video_path: Path,
     work_dir: Path,
@@ -264,6 +297,8 @@ def analyze_episode(
     stats_sink: Callable[[dict[str, object]], None] | None = None,
     stage_sink: Callable[[str, float], None] | None = None,
     failure_sink: Callable[[dict[str, object]], None] | None = None,
+    cached_scenes: list[SceneInfo] | None = None,
+    cached_audio: AudioFeatures | None = None,
 ) -> EpisodeRawAnalysis:
     """执行单集第一层分析。cancel 置位在步骤间隙生效。
 
@@ -342,14 +377,14 @@ def analyze_episode(
         # 丢标签回退纯文本（无标签只是少信息，错标签是假信息）。
         for seg in asr_segments:
             seg.speaker = None
-    _emit(0.55, "场景切割")
-    scene_started = time.perf_counter()
-    scenes = scene_detector.merge_scenes(scene_detector.detect_scenes(video_path))
-    _emit_stage(stage_sink, "场景检测", time.perf_counter() - scene_started)
-    _emit(0.75, "音频特征")
-    audio_started = time.perf_counter()
-    audio = audio_analyzer.analyze_audio(wav_path)
-    _emit_stage(stage_sink, "音频特征", time.perf_counter() - audio_started)
+    scenes, audio = _scene_and_audio_features(
+        video_path,
+        wav_path,
+        cached_scenes=cached_scenes,
+        cached_audio=cached_audio,
+        stage_sink=stage_sink,
+        emit=_emit,
+    )
     _emit(1.0, "分析完成")
     # 分析 wav 用完即删（稳定收尾批）：整集 16k wav 每集几十 MB，剧集越多
     # 积得越快——磁盘单调涨满后 sqlite 全线炸。下游（转写/特征/坍缩检测）

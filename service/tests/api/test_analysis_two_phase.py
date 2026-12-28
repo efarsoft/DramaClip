@@ -238,6 +238,64 @@ def test_llm_stamp_change_resumes_first_layer(
     assert refreshed["status"] == "done"
 
 
+def test_strict_asr_rerun_reuses_unchanged_vision_and_media_features(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """点名重转写只强制 ASR：源与画面配置未变时，VL/场景/音频不陪跑。"""
+    context = _context(memory_db, tmp_path)
+    episode = _episode(memory_db, tmp_path)
+    sheet_path = tmp_path / "sheet.png"
+    sheet_path.write_bytes(b"sheet")
+    calls = {"pipeline": 0, "vision": 0}
+    captured: dict[str, object] = {}
+
+    def fake_pipeline(**kwargs: object) -> EpisodeRawAnalysis:
+        calls["pipeline"] += 1
+        captured.update(kwargs)
+        return _raw()
+
+    def fake_describe(*_args: object, **_kwargs: object):
+        calls["vision"] += 1
+        return [{"t": 1.0, "scene": "旧画面"}]
+
+    def fake_enhance(_raw: EpisodeRawAnalysis, _settings: object, **_kw: object) -> SemanticResult:
+        return SemanticResult()
+
+    monkeypatch.setattr(pipeline, "analyze_episode", fake_pipeline)
+    monkeypatch.setattr(analysis_api.semantic_pipeline, "enhance", fake_enhance)
+    monkeypatch.setattr(analysis_episode, "_current_signature", lambda _ctx, _ep: "src|llm|vision")
+    monkeypatch.setattr(analysis_episode, "_vision_stamp", lambda _settings: "vision")
+    monkeypatch.setattr(analysis_episode, "_contact_sheet", lambda *_a, **_k: str(sheet_path))
+    monkeypatch.setattr(analysis_episode, "_describe_frames", fake_describe)
+
+    assert analysis_api._analyze_one(context, "job1", episode, 0, 1, "zh", threading.Event())
+    done = episodes_repo.get(memory_db, str(episode["id"]))
+    assert calls["pipeline"] == 1 and calls["vision"] == 1
+
+    def forbidden_vision(*_args: object, **_kwargs: object):
+        raise AssertionError("画面配置未变，strict ASR 重跑不应重新请求 VL")
+
+    monkeypatch.setattr(analysis_episode, "_describe_frames", forbidden_vision)
+    assert analysis_api._analyze_one(
+        context, "job1", done, 0, 1, "zh", threading.Event(), resume_strict=True
+    )
+
+    assert calls["pipeline"] == 2
+    assert calls["vision"] == 1
+    assert captured["cached_scenes"] == []
+    assert isinstance(captured["cached_audio"], AudioFeatures)
+    track = json.loads(analysis_repo.get_visual_track(memory_db, str(episode["id"])))
+    assert track["frames"] == [{"t": 1.0, "scene": "旧画面"}]
+    assert track["contact_sheet"] == str(sheet_path)
+
+    metrics_file = tmp_path / "logs" / "metrics.jsonl"
+    rows = [json.loads(line) for line in metrics_file.read_text(encoding="utf-8").splitlines()]
+    final = [row for row in rows if row["event"] == "analysis_episode"][-1]
+    assert "画面理解" in final["reused_stages"]
+    assert "场景检测" in final["reused_stages"]
+    assert "音频特征" in final["reused_stages"]
+
+
 def test_strict_reanalyze_reruns_first_layer(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

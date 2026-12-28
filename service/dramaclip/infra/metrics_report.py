@@ -146,6 +146,7 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
     finished_status: Counter[str] = Counter()
     stages: dict[str, list[float]] = defaultdict(list)
     top_level_stages: dict[str, list[float]] = defaultdict(list)
+    reused_stages: Counter[str] = Counter()
     resumed = 0
     episodes = 0
     episode_durations: list[float] = []
@@ -192,6 +193,9 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 )
             for name, value in top_items:
                 top_level_stages[name].append(value)
+            for name in row.get("reused_stages") or []:
+                if isinstance(name, str) and name:
+                    reused_stages[name] += 1
         elif event == "analysis_mining":
             mining_episodes += int(_number(row.get("episodes")) or 0)
             mining_hits += int(_number(row.get("cache_hits")) or 0)
@@ -236,6 +240,7 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 name: _percentile(values, 0.5)
                 for name, values in top_level_stages.items()
             },
+            "reused_stages": dict(reused_stages.most_common()),
         },
         "mining": {
             "episodes": mining_episodes,

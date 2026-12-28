@@ -59,14 +59,30 @@ def _llm_stamp(settings: dict[str, str]) -> str:
     return hashlib.md5(basis.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
 
 
-def _vision_stamp(settings: dict[str, str]) -> str:
-    """画面理解配置签名段（采样档位）：改档后旧 frames 不再可信，按新档位补跑。
+def _vision_model_identity(settings: dict[str, str]) -> str:
+    """画面模型身份；不把 API Key 写进签名，只区分云端端点/模型与本地模型。"""
+    if str(settings.get("vision.cloud", "")).strip() == "1":
+        base_url = str(settings.get("vision.cloud_base_url", "")).strip().rstrip("/")
+        model = str(settings.get("vision.cloud_model", "")).strip()
+        return f"cloud:{base_url}|{model}"
+    model = str(settings.get("vision.model", "")).strip()
+    return f"local:{model}"
 
-    档位到 (帧数×帧宽) 的映射单源在 engines.vision.runtime，这里只取现成签名串。
+
+def _vision_stamp(settings: dict[str, str]) -> str:
+    """画面理解配置签名段：采样档位或实际模型变化后，旧 frames 按新配置补跑。
+
+    档位到 (帧数×帧宽) 的映射单源在 engines.vision.runtime；模型身份额外哈希，
+    避免把端点密钥/完整 URL 明文写进剧集签名。
     """
     from dramaclip.engines.vision import runtime as vision_engine
 
-    return vision_engine.quality_stamp(settings)
+    quality = vision_engine.quality_stamp(settings)
+    if quality == "off":
+        return quality
+    identity = _vision_model_identity(settings)
+    digest = hashlib.md5(identity.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
+    return f"{quality}-{digest}"
 
 
 def _stored_stamp_part(episode: dict[str, Any], index: int, fallback: str) -> str:

@@ -12,10 +12,10 @@ class _FakeCtx:
 
 
 def test_vision_stamp_follows_quality(monkeypatch) -> None:
-    assert sig._vision_stamp({"vision.quality": "full"}) == "16x640"
-    assert sig._vision_stamp({"vision.quality": "fast"}) == "8x448"
+    assert sig._vision_stamp({"vision.quality": "full"}).startswith("16x640-")
+    assert sig._vision_stamp({"vision.quality": "fast"}).startswith("8x448-")
     assert sig._vision_stamp({"vision.quality": "off"}) == "off"
-    assert sig._vision_stamp({}) == "16x640"
+    assert sig._vision_stamp({}).startswith("16x640-")
 
 
 def test_quality_change_does_not_disturb_semantic(monkeypatch) -> None:
@@ -46,6 +46,29 @@ def test_pre_stamp_rows_rerun_semantic_once(monkeypatch) -> None:
     ctx = _FakeCtx()
     assert sig._semantic_stale(ctx, {"source_signature": "RAW"})
     assert not sig._semantic_stale(ctx, {"source_signature": "RAW|abc"})
+
+
+def test_vision_stamp_includes_engine_identity() -> None:
+    local = sig._vision_stamp({
+        "vision.quality": "full",
+        "vision.model": "qwen3-vl-4b",
+    })
+    other_model = sig._vision_stamp({
+        "vision.quality": "full",
+        "vision.model": "qwen3-vl-8b",
+    })
+    cloud = sig._vision_stamp({
+        "vision.quality": "full",
+        "vision.cloud": "1",
+        "vision.cloud_base_url": "https://example.invalid/v1",
+        "vision.cloud_model": "qwen3-vl-plus",
+    })
+
+    assert local.startswith("16x640-")
+    assert local != other_model
+    assert cloud.startswith("16x640-")
+    assert cloud != local
+    assert sig._vision_stamp({"vision.quality": "off"}) == "off"
 
 
 def test_source_change_masks_both_stamps(monkeypatch) -> None:

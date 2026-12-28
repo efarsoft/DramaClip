@@ -38,6 +38,7 @@ from dramaclip.flows.analysis_signatures import (
     _current_signature,
     _raw_matches,
     _vision_stale,
+    _vision_stamp,
 )
 from dramaclip.infra import compute_budget, config, metrics
 from dramaclip.infra.cloud_errors import classify_cloud_error
@@ -197,6 +198,155 @@ def _rerun_visual_track(
     )
 
 
+def _stored_vision_stamp(episode: dict[str, Any]) -> str:
+    parts = str(episode.get("source_signature") or "").split("|")
+    return parts[2] if len(parts) >= 3 else ""
+
+
+def _vision_cache_matches(
+    context: AppContext, episode: dict[str, Any], raw_signature: str | None
+) -> bool:
+    """已有画面轨是否可在 ASR/文本重跑时复用。
+
+    必须同时证明：源段未变、库存签名含画面 stamp、该 stamp 与当前采样规格和模型
+    身份完全一致。旧两段式签名无法证明模型身份，保守返回 False，只多跑一次 VL。
+    """
+    if not _raw_matches(episode, raw_signature):
+        return False
+    current = _vision_stamp(context.settings)
+    if current == "off":
+        return False
+    return _stored_vision_stamp(episode) == current
+
+
+def _reusable_visual_track(
+    context: AppContext,
+    episode: dict[str, Any],
+    episode_id: str,
+    raw_signature: str | None,
+    clock: StageClock,
+) -> dict[str, Any] | None:
+    """读取可复用视觉轨；frames 缺失/损坏/配置失配时返回 None 走重算。"""
+    if not _vision_cache_matches(context, episode, raw_signature):
+        return None
+    stored_track = analysis_repo.get_visual_track(context.conn, episode_id)
+    if not stored_track:
+        return None
+    try:
+        track = json.loads(stored_track)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(track, dict):
+        return None
+    frames = track.get("frames")
+    if not isinstance(frames, list) or not frames:
+        return None
+
+    sheet = track.get("contact_sheet")
+    if sheet and not Path(str(sheet)).is_file():
+        # 拼图只是便宜的预览/抽帧资产；文件被清理时单独补图，不连带请求 VL。
+        with clock.stage("拼图"):
+            regenerated = _contact_sheet(context, episode)
+        if regenerated:
+            track["contact_sheet"] = regenerated
+        else:
+            track.pop("contact_sheet", None)
+    return track
+
+
+def _cached_media_arguments(
+    context: AppContext, episode: dict[str, Any], raw_signature: str | None
+) -> tuple[dict[str, Any], list[str]]:
+    """构造 pipeline 的场景/音频缓存入参，并返回命中的阶段名。"""
+    cached = _cached_media_features(context, episode, raw_signature)
+    if cached is None:
+        return {}, []
+    scenes, audio = cached
+    return (
+        {"cached_scenes": scenes, "cached_audio": audio},
+        ["场景检测", "音频特征"],
+    )
+
+
+def _resolve_visual_track(
+    context: AppContext,
+    vision: vision_engine.VisionSession | vision_engine.CloudVisionSession | None,
+    episode: dict[str, Any],
+    episode_id: str,
+    raw_signature: str | None,
+    job_id: str,
+    report: Callable[[float, str], None],
+    cancel_event: threading.Event,
+    clock: StageClock,
+) -> tuple[dict[str, Any], bool]:
+    """命中视觉缓存则直接返回；否则抽拼图并请求视觉模型生成新轨。"""
+    reusable = _reusable_visual_track(
+        context, episode, episode_id, raw_signature, clock
+    )
+    if reusable is not None:
+        context.notifier.log(
+            "info",
+            f"第{episode['episode_number']}集 画面配置未变："
+            "复用已有画面理解结果，不重复请求视觉模型",
+            job_id=job_id,
+        )
+        return reusable, True
+
+    track: dict[str, Any] = {}
+    with clock.stage("拼图"):
+        sheet = _contact_sheet(context, episode)
+    with clock.stage("画面理解"):
+        frames = _describe_frames(
+            context, vision, episode, episode_id, report, cancel_event
+        )
+    if sheet is not None:
+        track["contact_sheet"] = sheet
+    if frames:
+        track["frames"] = frames
+        track["engine"] = vision.model_id if vision is not None else ""
+    return track, False
+
+
+def _parse_first_layer(
+    record: dict[str, Any], *, require_asr: bool = True
+) -> EpisodeRawAnalysis | None:
+    try:
+        asr_segments = [
+            AsrSegment.model_validate(item) for item in json.loads(record["asr_segments"])
+        ]
+        # OCR 挖掘阶段会用字符串 "[]" 预占 NOT NULL 的 ASR 列；必须按解析后的句段
+        # 判空，不能把非空 JSON 文本误当成“已有转写”，否则会跳过 ASR 并把空语义标完成。
+        if require_asr and not asr_segments:
+            return None
+        return EpisodeRawAnalysis(
+            asr_segments=asr_segments,
+            scenes=[
+                SceneInfo.model_validate(item)
+                for item in json.loads(record["scene_data"] or "[]")
+            ],
+            audio=AudioFeatures.model_validate(
+                json.loads(record["audio_features"] or "{}")
+            ),
+        )
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
+def _cached_media_features(
+    context: AppContext, episode: dict[str, Any], raw_signature: str | None
+) -> tuple[list[SceneInfo], AudioFeatures] | None:
+    """源未变时复用场景/音频特征；它们与 ASR 模型、热词和说话人重算无关。"""
+    if not _raw_matches(episode, raw_signature):
+        return None
+    record = analysis_repo.get(context.conn, str(episode["id"]))
+    if record is None:
+        return None
+    parsed = _parse_first_layer(record, require_asr=False)
+    if parsed is None:
+        return None
+    return parsed.scenes, parsed.audio
+
+
 def _resumable_raw(
     context: AppContext,
     episode: dict[str, Any],
@@ -222,23 +372,7 @@ def _resumable_raw(
     record = analysis_repo.get(context.conn, str(episode["id"]))
     if record is None:
         return None
-    try:
-        asr_segments = [
-            AsrSegment.model_validate(item) for item in json.loads(record["asr_segments"])
-        ]
-        # OCR 挖掘阶段会用字符串 "[]" 预占 NOT NULL 的 ASR 列；必须按解析后的句段
-        # 判空，不能把非空 JSON 文本误当成“已有转写”，否则会跳过 ASR 并把空语义标完成。
-        if not asr_segments:
-            return None
-        return EpisodeRawAnalysis(
-            asr_segments=asr_segments,
-            scenes=[
-                SceneInfo.model_validate(item) for item in json.loads(record["scene_data"] or "[]")
-            ],
-            audio=AudioFeatures.model_validate(json.loads(record["audio_features"] or "{}")),
-        )
-    except (json.JSONDecodeError, TypeError, ValueError):
-        return None
+    return _parse_first_layer(record, require_asr=True)
 
 
 def _extract_bars(
@@ -412,6 +546,7 @@ def _record_episode_metrics(
     clock: StageClock,
     *,
     error: Exception | None = None,
+    reused_stages: list[str] | None = None,
 ) -> None:
     """落一条单集指标：成功/失败共用字段，失败只多异常类名，不带异常正文。"""
     event = "analysis_episode_failed" if error is not None else "analysis_episode"
@@ -423,6 +558,7 @@ def _record_episode_metrics(
         "duration_s": round(clock.top_level_seconds, 3),
         "stages": metrics.span_totals(clock.spans),
         "top_level_stages": metrics.span_totals(clock.top_level_spans),
+        "reused_stages": sorted(set(reused_stages or [])),
     }
     if error is not None:
         fields["error_class"] = type(error).__name__
@@ -524,6 +660,65 @@ def _run_refine_stage(
 
 # 两段写入的取舍：第一层（转写/场景/音频/OCR）跑完立即落库、语义列显式清空，
 # 语义层完成**才**标 done——最贵的转写不被最易挂的 LLM 连坐。重入判据见
+def _refine_and_persist_asr(
+    context: AppContext,
+    clock: StageClock,
+    *,
+    asr_segments: list[AsrSegment],
+    ocr_segments: list[OcrSegment],
+    episode: dict[str, Any],
+    label: str,
+    job_id: str,
+    hotwords: str,
+    refine_state: dict[str, int | bool] | None,
+) -> list[AsrSegment]:
+    """运行转写精炼、更新熔断状态，并把采纳结果回写 ASR 列。"""
+    tripped = bool(refine_state.get("tripped")) if refine_state else False
+    refine_outcome = _run_refine_stage(
+        context,
+        clock,
+        asr_segments=asr_segments,
+        ocr_segments=ocr_segments,
+        project_name=_project_name_of(context, episode),
+        hotwords=hotwords,
+        tripped=tripped,
+    )
+    if refine_outcome is not None and refine_state is not None:
+        failed = not refine_outcome.applied and "attempt" in refine_outcome.detail
+        refine_state["failures"] = (
+            int(refine_state.get("failures", 0)) + 1 if failed else 0
+        )
+        if refine_state["failures"] >= 2 and not refine_state.get("tripped"):
+            refine_state["tripped"] = True
+            context.notifier.log(
+                "warning",
+                "转写精炼连续失败，本任务后续集跳过精炼（产物为融合分段）；"
+                "端点恢复后重跑分析即可补上",
+                job_id=job_id,
+            )
+    if refine_outcome is not None and refine_outcome.applied:
+        asr_segments = refine_outcome.segments
+        # 上面的 upsert 存的是融合分段；只改内存会让 narration/auto_voice 读到旧文本。
+        # 崩在两次写之间不丢数据：重入判据看语义列，补跑吃库里这份融合段。
+        analysis_repo.update_asr_segments(
+            context.conn,
+            str(episode["id"]),
+            _dumps([seg.model_dump() for seg in asr_segments]),
+        )
+        context.notifier.log(
+            "info",
+            f"{label} 转写精炼：{len(asr_segments)} 句（{refine_outcome.detail}）",
+            job_id=job_id,
+        )
+    elif refine_outcome is not None and refine_outcome.detail not in ("LLM 未配置",):
+        context.notifier.log(
+            "warn",
+            f"{label} 转写精炼未生效（{refine_outcome.detail}）；产物为融合分段",
+            job_id=job_id,
+        )
+    return asr_segments
+
+
 # `_resumable_raw`：隐式全量路径源没变就沿用第一层；点名重析一律重转写。
 def _analyze_one(
     context: AppContext,
@@ -546,6 +741,7 @@ def _analyze_one(
     episode_id = str(episode["id"])
     label = f"第{episode['episode_number']}集"
     clock = StageClock()
+    reused_stages: list[str] = []
     # 单调钳制：转写管线报完「分析完成 100%」后视觉轨还会续报——不钳会 100%→48% 回跳
     peak = [float("-inf")]
 
@@ -575,6 +771,10 @@ def _analyze_one(
                     context, vision, episode, episode_id, report, cancel_event, clock
                 )
         else:
+            media_kwargs, media_reused = _cached_media_arguments(
+                context, episode, raw_part
+            )
+            reused_stages.extend(media_reused)
             transcriber = context.analysis_runtime.transcriber()
             with clock.stage("转写/场景/音频"):
                 raw = pipeline.analyze_episode(
@@ -589,6 +789,7 @@ def _analyze_one(
                     stats_sink=_asr_stats_sink(context.data_dir),
                     stage_sink=clock.record,
                     failure_sink=_asr_failure_sink(context.data_dir),
+                    **media_kwargs,
                 )
             # 算力账落任务行：通知流会滚走，任务详情才是可复核的真相源。
             compute_report = getattr(transcriber, "compute", lambda: None)()
@@ -604,24 +805,25 @@ def _analyze_one(
                     cancel=cancel_event,
                 )  # noqa: F841 - band_lines 落库见下方 subtitle_band
             ocr_json = _dumps([o.model_dump() for o in ocr_segments]) if ocr_segments else None
-            with clock.stage("拼图"):
-                sheet = _contact_sheet(context, episode)
-            with clock.stage("画面理解"):
-                frames = _describe_frames(
-                    context, vision, episode, episode_id, report, cancel_event
-                )
+            track, visual_reused = _resolve_visual_track(
+                context,
+                vision,
+                episode,
+                episode_id,
+                raw_part,
+                job_id,
+                report,
+                cancel_event,
+                clock,
+            )
+            if visual_reused:
+                reused_stages.append("画面理解")
             # 视觉轨回执并入算力账：会话拉起后才有证据，转写与画面理解各记一条
             vision_report = vision.compute() if vision is not None else None
             if vision_report is not None:
                 context.job_store.set_compute(
                     job_id, [r.to_dict() for r in (compute_report, vision_report) if r is not None]
                 )
-            track: dict[str, Any] = {}
-            if sheet is not None:
-                track["contact_sheet"] = sheet
-            if frames:
-                track["frames"] = frames
-                track["engine"] = vision.model_id if vision is not None else ""
             analysis_repo.upsert(
                 context.conn,
                 episode_id,
@@ -646,54 +848,17 @@ def _analyze_one(
             )
             if signature is not None:
                 episodes_repo.set_source_signature(context.conn, episode_id, signature)
-            # 转写精炼（LLM 断句+语境校对）：本地 ASR 完成后、语义前——下游全线吃到干净文本。
-            # 分档：LLM 未配置/护栏拒绝/调用失败都回退融合产物，不挡分析。
-            # 连续失败熔断（稳定收尾批）：端点挂死时每集要吃满重试+超时（240s 档
-            # 连乘下 30 集批可拖数小时且占着分析闸）——连续 2 集「调用失败」后，
-            # 本任务后续集跳过精炼直接用融合分段，留痕一次。
-            tripped = bool(refine_state.get("tripped")) if refine_state else False
-            refine_outcome = _run_refine_stage(
+            asr_segments = _refine_and_persist_asr(
                 context,
                 clock,
                 asr_segments=asr_segments,
                 ocr_segments=ocr_segments,
-                project_name=_project_name_of(context, episode),
+                episode=episode,
+                label=label,
+                job_id=job_id,
                 hotwords=hotwords,
-                tripped=tripped,
+                refine_state=refine_state,
             )
-            if refine_outcome is not None and refine_state is not None:
-                failed = not refine_outcome.applied and "attempt" in refine_outcome.detail
-                refine_state["failures"] = (
-                    int(refine_state.get("failures", 0)) + 1 if failed else 0
-                )
-                if refine_state["failures"] >= 2 and not refine_state.get("tripped"):
-                    refine_state["tripped"] = True
-                    context.notifier.log(
-                        "warning",
-                        "转写精炼连续失败，本任务后续集跳过精炼（产物为融合分段）；"
-                        "端点恢复后重跑分析即可补上",
-                        job_id=job_id,
-                    )
-            if refine_outcome is not None and refine_outcome.applied:
-                asr_segments = refine_outcome.segments
-                # 回写这一列：上面的 upsert 存的是融合分段，只改内存变量的话
-                # narration/auto_voice 读到的仍是精炼前文本，本层等于白跑。
-                # 崩在两次写之间不丢数据：重入判据看的是语义列，补跑吃库里这份融合段。
-                analysis_repo.update_asr_segments(
-                    context.conn,
-                    episode_id,
-                    _dumps([seg.model_dump() for seg in asr_segments]),
-                )
-                context.notifier.log(
-                    "info", f"{label} 转写精炼：{len(asr_segments)} 句（{refine_outcome.detail}）",
-                    job_id=job_id,
-                )
-            elif refine_outcome is not None and refine_outcome.detail not in ("LLM 未配置",):
-                context.notifier.log(
-                    "warn",
-                    f"{label} 转写精炼未生效（{refine_outcome.detail}）；产物为融合分段",
-                    job_id=job_id,
-                )
             # 语义层必须吃库里那一份：`raw` 携带的是融合前的原生分段，而重入路径
             # `_resumable_raw` 从库里重建——两份并存时，同一集会因「上轮有没有死在
             # 语义层」跑出不同的高光/冲突打分。
@@ -713,10 +878,20 @@ def _analyze_one(
         if clock.spans:
             context.notifier.log("info", f"{label} 阶段耗时：{clock.summary()}", job_id=job_id)
         episodes_repo.mark_done(context.conn, episode_id)
-        _record_episode_metrics(context, index, total, stored, clock)
+        _record_episode_metrics(
+            context, index, total, stored, clock, reused_stages=reused_stages
+        )
         return True
     except Exception as exc:
-        _record_episode_metrics(context, index, total, stored, clock, error=exc)
+        _record_episode_metrics(
+            context,
+            index,
+            total,
+            stored,
+            clock,
+            error=exc,
+            reused_stages=reused_stages,
+        )
         if cancel_event.is_set():
             # 用户取消（ffmpeg/管线抛出的取消异常也走这里）：集恢复进任务前的
             # 状态，job 由循环头的 mark_cancelled 收口——把取消记成「分析失败」

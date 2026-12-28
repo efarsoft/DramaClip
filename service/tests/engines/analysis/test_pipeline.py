@@ -34,6 +34,43 @@ def _stub_heavy_engines(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def test_analyze_episode_reuses_cached_scenes_and_audio(
+    sample_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ASR 重跑可注入已落库的场景/音频特征，且不再触发对应检测阶段。"""
+    calls = {"scenes": 0, "audio": 0}
+
+    def detect(_video: Path):
+        calls["scenes"] += 1
+        return [SceneInfo(start=0, end=9)]
+
+    def analyze(_wav: Path):
+        calls["audio"] += 1
+        return AudioFeatures(silence_ratio=0.9)
+
+    monkeypatch.setattr(pipeline.scene_detector, "detect_scenes", detect)
+    monkeypatch.setattr(pipeline.audio_analyzer, "analyze_audio", analyze)
+    cached_scenes = [SceneInfo(start=1.0, end=2.0)]
+    cached_audio = AudioFeatures(silence_ratio=0.12)
+    stages: list[str] = []
+
+    result = pipeline.analyze_episode(
+        video_path=sample_video,
+        work_dir=tmp_path / "cached-work",
+        transcriber=FakeTranscriber(),
+        language="zh",
+        cached_scenes=cached_scenes,
+        cached_audio=cached_audio,
+        stage_sink=lambda name, _seconds: stages.append(name),
+    )
+
+    assert calls == {"scenes": 0, "audio": 0}
+    assert result.scenes == cached_scenes
+    assert result.audio == cached_audio
+    assert "场景检测" not in stages
+    assert "音频特征" not in stages
+
+
 def test_analyze_episode_runs_full_chain(sample_video: Path, tmp_path: Path) -> None:
     reports: list[tuple[float, str]] = []
     result = pipeline.analyze_episode(
