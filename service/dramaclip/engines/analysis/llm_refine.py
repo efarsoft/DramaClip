@@ -29,6 +29,10 @@ from dramaclip.engines.semantic.llm_client import client_for, is_configured
 _WINDOW_AFFINITY_MIN = 0.25
 _VOCATIVE_COLON_RE = re.compile(r"^([\u4e00-\u9fa5]{1,4})[：:](?=[\u4e00-\u9fa5])")
 _VOCATIVE_LOOKBACK_S = 2.0
+_LEXICAL_ADDRESS_RE = re.compile(
+    r"^(?:爸爸|妈妈|爷爷|奶奶|外公|外婆|哥哥|姐姐|弟弟|妹妹|叔叔|阿姨|舅舅|舅妈|姑姑|姑父|"
+    r"姨父|爸|妈|哥|姐|弟|妹|姓[\u4e00-\u9fa5]的)$"
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -336,8 +340,11 @@ def _vocative_colon_supported(
     """句首冒号前的短中文是否有同条/相邻人名字幕佐证为呼语。
 
     短剧硬字幕常把呼语放在同一条开头（“经理我能保证”），也可能单独驻留一帧
-    （“陈岩”后接台词窗）。没有 OCR 佐证时不做归一，避免把真正的引语结构改坏。
+    （“陈岩”后接台词窗）。亲属称谓和“姓X的”有固定呼语形态，可直接确认；
+    其余前缀没有佐证时不做归一，避免把真正的引语结构改坏。
     """
+    if _LEXICAL_ADDRESS_RE.fullmatch(prefix):
+        return True
     if (
         window_index is not None
         and 0 <= window_index < len(windows)

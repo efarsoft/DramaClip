@@ -122,6 +122,25 @@ def test_leading_vocative_colon_uses_preceding_name_caption(
     assert outcome.segments[0].text == "陈岩，今天工地上只有小念来过。"
 
 
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("爸爸：救我！", "爸爸，救我！"),
+        ("姓陈的：要是老子破产，老子非弄死你不可。", "姓陈的，要是老子破产，老子非弄死你不可。"),
+    ],
+)
+def test_lexical_address_colon_uses_comma_without_ocr_name_window(
+    monkeypatch: pytest.MonkeyPatch, reply: str, expected: str
+) -> None:
+    """亲属称谓和“姓X的”不参与命名，但句首呼语冒号仍应归一为逗号。"""
+    raw_text = reply.replace("：", "").replace("，", "").replace("。", "").replace("！", "")
+    raw = [_seg(raw_text, start=88.5)]
+    outcome = _run(monkeypatch, [reply], raw, windows=[])
+
+    assert outcome.applied
+    assert outcome.segments[0].text == expected
+
+
 def test_refine_band_anchor_rejects_document_window_hijack(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
