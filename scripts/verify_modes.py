@@ -56,6 +56,7 @@ from dramaclip.engines.analysis.runtime import AnalysisRuntime
 from dramaclip.engines.exporter import encoder, loudness, segment_cache, segment_command
 from dramaclip.engines.exporter.signatures import _SIG_VERSION, _sig_path_for
 from dramaclip.engines.narration import layout as narration_layout
+from dramaclip.engines.narration import mode_templates
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.semantic.llm_client import LlmClient, LlmConfig
 from dramaclip.engines.tts.factory import create as create_tts
@@ -1052,6 +1053,10 @@ def main() -> int:
         "写死一个路径换台机器就成假「环境未就绪」（nightly 由仓库变量注入）",
     )
     ap.add_argument("--modes", default="full_narration", help="逗号分隔，或 all")
+    ap.add_argument(
+        "--include-templates", action="store_true",
+        help="--modes all 时把内置模板卡与未归档用户模板也纳入真机门禁（模板 id 经 API 受理）",
+    )
     ap.add_argument("--out", default="")
     ap.add_argument("--job-timeout", type=float, default=1800.0)
     ap.add_argument(
@@ -1117,7 +1122,12 @@ def main() -> int:
             return 1
 
     modes = ALL_MODES if args.modes == "all" else [m.strip() for m in args.modes.split(",")]
-    unknown = [mode for mode in modes if mode not in EXPECT_NARRATION]
+    unknown = [
+        mode
+        for mode in modes
+        if mode not in EXPECT_NARRATION
+        and not (args.include_templates and mode.startswith("t_"))
+    ]
     if unknown:
         # 陌生模式名以前会走 `.get(mode, "many")` 的默认预期，报表上就是一条从没被任何判据看过的"绿"。
         print(
@@ -1233,6 +1243,16 @@ def main() -> int:
               file=sys.stderr)
         return 2
     print(f"预检通过：LLM={llm_config.model} 往返 {took:.2f}s")
+    if args.include_templates:
+        cards = mode_templates.card_ids(ctx.settings)
+        if args.modes == "all":
+            for card_id in cards:
+                if card_id not in modes:
+                    modes.append(card_id)
+        bad_templates = [m for m in modes if m not in EXPECT_NARRATION and m not in cards]
+        if bad_templates:
+            print(f"未知模板：{', '.join(bad_templates)}", file=sys.stderr)
+            return 2
     # 挂上 Phase C 的告警计数（只报数不断言，理由见 LOUDNESS_WARNS 的定义处）。
     # 渲染跑在本进程的 executor 线程里，模块 logger 是同一个，挂一次即可覆盖全部模式。
     logging.getLogger(_LOUDNESS_LOGGER).addHandler(LOUDNESS_WARNS)
@@ -1257,6 +1277,7 @@ def main() -> int:
     rows: list[dict[str, Any]] = []
     failures: list[str] = []
     for mode in modes:
+        base_mode = mode_templates.base_of(mode, ctx.settings)
         CAPTURED.clear()
         warns_before = LOUDNESS_WARNS.count
         router = Router()
@@ -1375,7 +1396,7 @@ def main() -> int:
         # 或编剧链根本没接上（copywriter 无兜底，接上了就不会退回 rule）。
         # 判据从 expected_copy_source 取——highlight_cut 在此由构造获得 "rule"，
         # 不再靠 .get 默认值兜（手抄表漏登记它的漂移实证）。
-        expected_planner = narration_api.expected_copy_source(mode)
+        expected_planner = narration_api.expected_copy_source(base_mode)
         if rec["planner"] != expected_planner:
             failures.append(f"{mode}: 文案来源 planner={rec['planner']}，预期 {expected_planner}"
                             "（说明该模式仍在走模板或剧本链没接上）")
@@ -1421,7 +1442,7 @@ def main() -> int:
         if rec["max_freeze_s"] >= MAX_FREEZE_S:
             failures.append(f"{mode}: 存在 {rec['max_freeze_s']}s 冻结画面")
         wants_tts = sum(1 for c in CAPTURED if c["audio"] in ("narration", "ducked"))
-        expected = EXPECT_NARRATION[mode]
+        expected = EXPECT_NARRATION[base_mode]
         if expected == "none":
             if wants_tts or rec["segments_mixed"]:
                 failures.append(f"{mode}: 该模式设计上无旁白，却混入 {wants_tts} 段")
@@ -1448,7 +1469,7 @@ def main() -> int:
                 f"{mode}: 只用了 {rec['episodes_used']} 集素材，--require-cross-episode "
                 "要求成片真的跨集（默认不加这个开关，见上方注释）"
             )
-        duck_failures, duck_rec = _check_ducking(mode, CAPTURED, clip)
+        duck_failures, duck_rec = _check_ducking(base_mode, CAPTURED, clip)
         failures.extend(duck_failures)
         rec.update(duck_rec)
         fit_failures, fit_rec = _check_source_fit(mode, CAPTURED)

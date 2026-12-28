@@ -35,7 +35,7 @@ from dramaclip.engines.narration import (
 )
 from dramaclip.engines.narration import styles as styles_lib
 from dramaclip.engines.narration.conversion import grade
-from dramaclip.engines.narration.mode_vocab import _ZERO_COPY_MODES, task_scoped
+from dramaclip.engines.narration.mode_vocab import policy_of, task_scoped
 from dramaclip.engines.narration.models import PlanData, RawClipOptions
 from dramaclip.flows.job_errors import is_fatal_job_error
 from dramaclip.flows.job_runner import launch_threaded_job
@@ -227,6 +227,19 @@ class _LineHistory:
         return variant.name in self.soft_names or (bool(sig) and sig in self.soft_sigs)
 
 
+def _is_zero_copy_card(card: str, context: AppContext) -> bool:
+    """方案行/卡片 id 是否零文案模板：先归一基础模式，再读 ModePolicy.tts。"""
+    settings = getattr(context, "settings", None) or {}
+    try:
+        base = mode_templates.resolve(card, settings).base
+    except Exception:  # noqa: BLE001 - 坏行/未知卡只当不是零文案
+        base = card
+    try:
+        return not policy_of(base).tts
+    except KeyError:
+        return False
+
+
 def _line_history(context: AppContext, project_id: str) -> _LineHistory:
     """汇总项目既往纯原片方案的故事线账。
 
@@ -238,7 +251,7 @@ def _line_history(context: AppContext, project_id: str) -> _LineHistory:
     rows = [
         row
         for row in plans_repo.list_by_project(context.conn, project_id)
-        if row.get("narration_mode") == "raw_clip"
+        if _is_zero_copy_card(str(row.get("narration_mode") or ""), context)
     ]
     if not rows:
         return _LineHistory()
@@ -307,7 +320,7 @@ def _unit_promo_and_raw(
     """模板卡的默认交付形态与纯原片形态标记（M1b）：卡片 promo_tasks 作默认形态。"""
     promo = resolved.promo_tasks[0] if resolved.promo_tasks else ""
     flavor = raw_variants.flavor_of(resolved.params, resolved.promo_tasks)
-    if resolved.base == "raw_clip" and flavor:
+    if not policy_of(resolved.base).tts and flavor:
         raw = raw.model_copy(update={"variant_flavor": flavor})
     return promo, raw
 
@@ -331,16 +344,17 @@ def _traced_angle_variants(
     选题只认引擎身份（``resolved.base``，C 批变体归一到基础模式）；归账用卡片 id。
     """
     mode = resolved.base
+    policy = policy_of(mode)
     with llm_trace.trace_context(
         stage="plan", job_id=job_id, project_id=project_id, mode=resolved.mode,
         angle="", variant_index=0,
     ):
-        if mode == "long_story":
+        if policy.variant_axis == "windows":
             # 确定性编排，变体轴只有「换一段集」：不跑选题模型，也就不会烧 token
             return _binge_variants(
                 context, label, episode_inputs, k, excluded_angles, settings, candidate_storylines
             )
-        if mode in _ZERO_COPY_MODES:
+        if policy.variant_axis == "storyline":
             try:
                 return _angle_variants(
                     context, mode, label, episode_inputs, settings, k, excluded_angles,
@@ -357,7 +371,7 @@ def _traced_angle_variants(
         return _angle_variants(
             context, mode, label, episode_inputs, settings, k, excluded_angles,
             promo_task=promo_task,
-            recent_angles=recent_angles if mode in _ZERO_COPY_MODES else None,
+            recent_angles=recent_angles if policy.variant_axis == "storyline" else None,
         )
 
 
@@ -420,7 +434,9 @@ def _run_plan_variants(
         # 项目故事线候选（分析批次收尾沉淀）：纯原片选线、长剧情先定弧都优先用候选池，
         # 候选被历史硬避排除或不够用时提示词允许新开线；读不到只当没有。
         candidate_storylines: list[dict[str, Any]] = []
-        if {"raw_clip", "long_story"} & set(bases):
+        if any(
+            policy_of(base).variant_axis in {"storyline", "windows"} for base in bases
+        ):
             try:
                 from dramaclip.flows import storyline_flow
 
@@ -430,7 +446,7 @@ def _run_plan_variants(
 
         raw_generation = RawClipOptions.model_validate(raw_options or {})
         history_spans = None
-        if "raw_clip" in bases and raw_generation.avoid_history:
+        if any(not policy_of(base).tts for base in bases) and raw_generation.avoid_history:
             try:
                 history_spans = _adopted_raw_spans(context, project_id)
             except Exception as exc:  # noqa: BLE001 - 历史读取失败只退化为不避重
@@ -461,6 +477,7 @@ def _run_plan_variants(
         for pos, (mode, task, index_base) in enumerate(units):
             if cancel_event.is_set():
                 break
+            zero_copy = not policy_of(engine[mode].base).tts
             label = mode_meta.merged_labels(settings).get(mode, mode)
             # 多目标批的标签带目标后缀，用户才分得清这条是拉新还是留存
             unit_promo, unit_raw = _unit_promo_and_raw(engine[mode], raw_generation)
@@ -483,7 +500,7 @@ def _run_plan_variants(
                     effective_excluded, job_id, project_id, promo_task=promo,
                     recent_angles=recent_angles, candidate_storylines=candidate_storylines,
                 )
-                if mode in _ZERO_COPY_MODES and (history.soft_names or history.soft_sigs):
+                if zero_copy and (history.soft_names or history.soft_sigs):
                     # 软避：撞了最近批次的线不判死，只把没撞的排到前面（st 稳定排序）。
                     variants = sorted(variants, key=lambda item: 1 if history.is_soft(item) else 0)
             except Exception as exc:  # noqa: BLE001 - 取意图失败 = 这个模式的 K 条全没了
@@ -504,7 +521,7 @@ def _run_plan_variants(
             # （卡面 overlap_max 标注 + 几乎同片的高重叠提示；同形态内按 60% 提示线）。
             # 含文案的解说模式仍按 (模式, 形态) 各自计池：它们的形态差在文案与结构。
             accepted: list[tuple[_Variant, PlanData]] = (
-                accepted_by_mode.setdefault(mode, []) if mode in _ZERO_COPY_MODES else []
+                accepted_by_mode.setdefault(mode, []) if zero_copy else []
             )
             for index, variant in enumerate(variants, start=index_base + 1):
                 if cancel_event.is_set():
@@ -518,7 +535,7 @@ def _run_plan_variants(
                         f"{tag} 证据待核：{'；'.join(variant.evidence_warnings)[:200]}",
                     )
                 try:
-                    if mode in _ZERO_COPY_MODES and history.is_hard(variant):
+                    if zero_copy and history.is_hard(variant):
                         raise ValueError(
                             f"故事线「{variant.name}」与已导出成片重复——跨批硬避，"
                             "这条角度不出；重新规划换一条线"
@@ -668,7 +685,9 @@ def _adopted_raw_spans(context: AppContext, project_id: str) -> overlap.Spans:
     """
     merged: overlap.Spans = {}
     for row in plans_repo.list_by_project(context.conn, project_id):
-        if row.get("status") != "ready" or row.get("narration_mode") != "raw_clip":
+        if row.get("status") != "ready" or not _is_zero_copy_card(
+            str(row.get("narration_mode") or ""), context
+        ):
             continue
         data = row.get("plan_data")
         if not isinstance(data, dict):
@@ -701,13 +720,14 @@ def _plan_one(
     ``resolved``：编排/自检认基础模式、文案自称用卡片名；变体的 brief 覆盖只在编排时叠上。
     """
     mode = resolved.base
+    policy = policy_of(mode)
     trace_dir = llm_trace_dir(context)
     # 叙事任务只锁任务/素材范围/结尾类型，不携带秒数；空串=零文案/试跑未指定。
     angle_block = (
         variant.angle_block + promo_task_rules.block(promo_task)
         + increment.writing_context(settings, query=f"{variant.name} {variant.reason}")
     )
-    if mode == "dialogue_narration":
+    if policy.script_driven:
         wanted = set(variant.episode_numbers)
         scoped = [
             episode for episode in episode_inputs if int(episode["number"]) in wanted
@@ -771,7 +791,7 @@ def _plan_one(
             f"取材集 {sorted(set(variant.episode_numbers))} 没有可用素材，这条角度出不了片"
         )
     plan = plan.model_copy(update={"promo_task": promo_task})
-    if mode == "raw_clip" and variant.storyline is not None and plan.storyline is None:
+    if not policy.tts and variant.storyline is not None and plan.storyline is None:
         # 故事线拍点在素材里定位不到（引文对不上台词）时编排器退回老路径；
         # 选题期接地的故事线仍随方案落库，卡片能看出这条线为什么没按线剪。
         plan = plan.model_copy(update={"storyline": variant.storyline})

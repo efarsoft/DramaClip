@@ -47,6 +47,13 @@ class ModePolicy:
     episode_intros: bool = False
     order_exempt_promo: tuple[str, ...] = ()
     task_scoped: bool = True
+    brief_keys: tuple[str, ...] = ()
+    variant_axis: str = "angles"
+    slot_layout: str = ""
+    bgm_default: bool = True
+    sidechain_ratio: int = 6
+    key_dialogue: bool = False
+    dual_person_rule: bool = False
 
 
 _COMMON_L0 = ("MODE_EMPTY_TIMELINE", "MODE_NONPOSITIVE_DURATION")
@@ -71,6 +78,8 @@ _MODE_SPECS: tuple[ModePolicy, ...] = (
         l1=("Q1", "Q4", "Q5"),
         l2=(*_COMMON_L2, "MODE_RAW_DIALOGUE_GAP"),
         order_exempt_promo=("pull_new", "retain"),
+        variant_axis="storyline",
+        bgm_default=False,
     ),
     # 高光混剪（highlight_cut）并入纯原片剪辑（raw_clip 单入口，5 秒均切取消）；
     # 现以 raw_clip 的出片模板卡「跨集高光混剪」回归（见最终方案 §3.9.1），不占独立模式。
@@ -84,6 +93,7 @@ _MODE_SPECS: tuple[ModePolicy, ...] = (
         l0=(*_COMMON_L0, "MODE_INTRO_SLOT_MISSING"),
         l1=_ALL_QUALITY_DIMS,
         l2=(*_COMMON_L2, "MODE_INTRO_NO_CTA"),
+        brief_keys=("brief.intro_hook", "brief.cta_intro"),
     ),
     ModePolicy(
         "cross_narration",
@@ -95,6 +105,16 @@ _MODE_SPECS: tuple[ModePolicy, ...] = (
         l0=_COMMON_L0,
         l1=_ALL_QUALITY_DIMS,
         l2=(*_COMMON_L2, "MODE_CROSS_NOT_ALTERNATING"),
+        brief_keys=(
+            "brief.cross_bridge",
+            "brief.cta_cross",
+            "brief.role_identity",
+            "brief.role_pressure",
+            "brief.role_twist",
+            "brief.role_consequence",
+            "brief.role_cliffhanger",
+        ),
+        slot_layout="cross",
     ),
     # 超短悬念版（ultra_short_hook）合并进剧情解说（dialogue_narration）：三拍几何与
     # 30s/15s 预算删除，形态由 dialogue_narration 的出片模板卡「单冲突高密版」承接；
@@ -107,6 +127,8 @@ _MODE_SPECS: tuple[ModePolicy, ...] = (
         l0=(*_COMMON_L0, "MODE_DIALOGUE_EPISODE_SHIFT"),
         l1=_ALL_QUALITY_DIMS,
         l2=_COMMON_L2,
+        brief_keys=("brief.dialogue_focus",),
+        bgm_default=False,
     ),
     ModePolicy(
         "full_narration",
@@ -118,6 +140,19 @@ _MODE_SPECS: tuple[ModePolicy, ...] = (
         l1=_ALL_QUALITY_DIMS,
         l2=(*_COMMON_L2, "MODE_FULL_ORIGINAL_ISLAND"),
         costs={"narration.cost.full_max_scenes": "8"},
+        brief_keys=(
+            "brief.role_identity",
+            "brief.role_pressure",
+            "brief.role_deal",
+            "brief.role_twist",
+            "brief.role_consequence",
+            "brief.role_advance",
+            "brief.role_cliffhanger",
+            "brief.cta_full",
+        ),
+        slot_layout="full",
+        sidechain_ratio=4,
+        key_dialogue=True,
     ),
     # 字幕金句流（subtitle_flow）下线，现以 raw_clip 的出片模板卡「金句大字」
     # 回归（见最终方案 §3.9.2）：不占独立模式，靠字幕预设与分序拼贴出片。
@@ -132,6 +167,13 @@ _MODE_SPECS: tuple[ModePolicy, ...] = (
         l1_rules=("MODE_DUAL_NO_EVIDENCE", "MODE_DUAL_NOT_DUCKED"),
         l2=(*_COMMON_L2, "MODE_DUAL_NOT_ALTERNATING"),
         costs=_PAIR_COSTS,
+        brief_keys=(
+            "brief.dual_open",
+            "brief.dual_respond",
+            "brief.dual_probe",
+            "brief.cta_dual",
+        ),
+        dual_person_rule=True,
     ),
     ModePolicy(
         "inner_monologue",
@@ -143,6 +185,12 @@ _MODE_SPECS: tuple[ModePolicy, ...] = (
         l1=_ALL_QUALITY_DIMS,
         l2=_COMMON_L2,
         costs=_PAIR_COSTS,
+        brief_keys=(
+            "brief.mono_open",
+            "brief.mono_climax",
+            "brief.mono_push",
+            "brief.cta_mono",
+        ),
     ),
     # 2026-12-07 补位：九模式里唯一缺的转化型素材（涨粉/停留都有，转化没有）。
     # 确定性编排（连续集窗口），不跑选题模型——K 条由 _binge_variants 按窗口切。
@@ -171,8 +219,11 @@ _MODE_SPECS: tuple[ModePolicy, ...] = (
             "narration.cost.long_peak_max_s": "8.0",
             "narration.cost.long_intro_s": "5.0",
         },
+        brief_keys=("brief.long_intro_first", "brief.long_intro_next"),
         episode_intros=True,
         task_scoped=False,
+        variant_axis="windows",
+        bgm_default=False,
     ),
 )
 

@@ -260,12 +260,14 @@ def test_legacy_ultra_short_dense_copy_passes() -> None:
 # 只有时间轴硬伤（blockers）才把方案打回 draft。defects() 仍返回并集兼容旧消费者。
 
 
-def test_short_opening_is_advisory_not_a_blocker() -> None:
+def test_short_opening_is_not_scored_by_old_shape_rule() -> None:
     plan = _plan(last="后面更狠——点进去看全集", first_end=0.4)
     assert blockers(plan) == []
-    assert any("开场不足" in item for item in advisories(plan))
+    assert not any("开场不足" in item for item in advisories(plan)), (
+        "开场质量由 Q1 前 3 秒钩子判定，旧的 0.5 秒形状判据已删除"
+    )
     assert grade(plan) == "ready"
-    assert any("开场不足" in item for item in defects(plan)), "defects() 并集仍应保留提醒"
+    assert not any("开场不足" in item for item in defects(plan))
 
 
 def test_banned_cta_is_advisory_not_a_blocker() -> None:

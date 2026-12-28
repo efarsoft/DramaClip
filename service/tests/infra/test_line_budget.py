@@ -77,7 +77,8 @@ _FILE_RATCHET: dict[str, int] = {
     # 不再因连续条数 raise 停批；待失败归因词表外迁后随降随收。
     # 增量上下文注入与报告落库串（同一条单方案落库链，随批量编排拆分时一起收）。
     # +6：模板身份与策略快照写入（template_id/template_version/template_policy）。
-    "dramaclip/flows/plan_runner.py": 844,
+    # +20：模式分叉收口到 ModePolicy（零文案/变体轴/模板卡历史避重判定助手）。
+    "dramaclip/flows/plan_runner.py": 864,
 }
 
 _FUNC_RATCHET: dict[str, int] = {

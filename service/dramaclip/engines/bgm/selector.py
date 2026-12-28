@@ -18,6 +18,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 
 from dramaclip.engines.bgm.library import BgmTrack
+from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.subtitle.emotion_matcher import match_emotion
 from dramaclip.infra import config
@@ -48,7 +49,10 @@ _BGM_OFF_MODES = frozenset({"raw_clip", "dialogue_narration", "long_story"})
 
 def should_add_bgm(mode: str) -> bool:
     """该模式的成片要不要铺 BGM 床（v1 产品口径，settings 全局开关是接线层的事）。"""
-    return mode not in _BGM_OFF_MODES
+    try:
+        return mode_vocab.policy_of(mode).bgm_default
+    except KeyError:
+        return mode not in _BGM_OFF_MODES
 
 
 def bed_mode(settings: dict[str, str]) -> str:

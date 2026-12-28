@@ -96,3 +96,20 @@ def test_pipeline_and_audit_dispatch_follow_policy_registry() -> None:
             assert callable(getattr(pipeline, policy.builder))
         assert mode_audit._CHECKERS[policy.name] is getattr(mode_audit, policy.audit)
     assert set(mode_audit._CHECKERS) == set(SUPPORTED_MODES)
+
+
+def test_policy_carries_prompt_cards_and_strategy_flags() -> None:
+    assert policy_of("intro_narration").brief_keys == (
+        "brief.intro_hook", "brief.cta_intro",
+    )
+    assert policy_of("dialogue_narration").brief_keys == ("brief.dialogue_focus",)
+    assert policy_of("raw_clip").variant_axis == "storyline"
+    assert policy_of("long_story").variant_axis == "windows"
+    assert policy_of("full_narration").slot_layout == "full"
+    assert policy_of("cross_narration").slot_layout == "cross"
+    assert policy_of("full_narration").sidechain_ratio == 4
+    assert policy_of("full_narration").key_dialogue is True
+    assert policy_of("raw_clip").bgm_default is False
+    assert policy_of("intro_narration").bgm_default is True
+    assert policy_of("dual_host_chat").dual_person_rule is True
+    assert policy_of("inner_monologue").dual_person_rule is False

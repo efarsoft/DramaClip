@@ -14,6 +14,7 @@ from dramaclip.engines import llm_prompts
 from dramaclip.engines.genre_taxonomy import genre_emphasis_block
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key
 from dramaclip.engines.narration import audit as A
+from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
 from dramaclip.engines.narration.prompt_rules import assemble as _assemble_rules
 from dramaclip.engines.narration.text_repair import repair_narration
@@ -217,7 +218,13 @@ def fundamentals_layer(
         return override
     base = FUNDAMENTALS if scope == "full" else FUNDAMENTALS_SLOT
     variant = _MODE_VARIANTS.get(mode, "")
-    if mode == "dual_host_chat" and _PERSON_RULE in base:
+    dual_person = False
+    if mode:
+        try:
+            dual_person = mode_vocab.policy_of(mode).dual_person_rule
+        except KeyError:
+            dual_person = False
+    if dual_person and _PERSON_RULE in base:
         base = base.replace(
             _PERSON_RULE,
             "人称按对话角色自然交替（模式卡豁免「二选一」），叙述立场不中途切换。",

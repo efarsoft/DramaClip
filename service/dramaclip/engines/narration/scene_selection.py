@@ -9,6 +9,7 @@ from __future__ import annotations
 from functools import cache
 from typing import Any
 
+from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.casting import free_windows as casting_free_windows
 from dramaclip.engines.narration.layout import (
     _SOURCE_FIT_TOL_S,
@@ -34,9 +35,16 @@ def _candidates_by_slot(plan: PlanData) -> dict[str, list[SceneCandidate]]:
     return grouped
 
 
+def _slot_layout(mode: str) -> str:
+    try:
+        return mode_vocab.policy_of(mode).slot_layout
+    except KeyError:
+        return ""
+
+
 def has_slot_pool(plan: PlanData) -> bool:
     """存在槽位候选窗就启用新选景；缺失候选的槽位如实进入 unplaced。"""
-    if plan.mode not in {"full_narration", "cross_narration"}:
+    if not _slot_layout(plan.mode):
         return False
     return bool(_candidates_by_slot(plan))
 
@@ -656,12 +664,13 @@ def layout_after_tts(
     dialogue_spans: dict[str, list[tuple[float, float]]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """TTS 后统一布局入口：新选景优先，旧方案保留原兜底。"""
-    if has_slot_pool(plan):
-        if plan.mode == "full_narration":
+    layout = _slot_layout(plan.mode)
+    if layout and has_slot_pool(plan):
+        if layout == "full":
             return select_full(
                 plan, voiced, source_durations, log, scene_cuts, dialogue_spans
             )
         return select_cross(plan, voiced, source_durations, log, scene_cuts, dialogue_spans)
-    if plan.mode == "cross_narration":
+    if layout == "cross":
         return _layout_cross(plan, voiced, source_durations, log, scene_cuts, dialogue_spans)
     return _patch_timeline(plan, voiced, source_durations, scene_cuts, dialogue_spans)

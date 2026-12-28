@@ -18,7 +18,6 @@ from dramaclip.engines.exporter.bed_level import (
 )
 from dramaclip.engines.exporter.segment_command import (
     _DEFAULT_SIDECHAIN_RATIO,
-    _FULL_NARRATION_SIDECHAIN_RATIO,
     _usable_erase_rects,
     cut_segment_args,
     seam_fades,
@@ -32,6 +31,7 @@ from dramaclip.engines.exporter.signatures import (
     _sha256_file,
     _zones_fingerprint,
 )
+from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.models import PlanData, TimelineSegment
 
 
@@ -62,11 +62,14 @@ class BuildSegmentsInput:
 
 
 def _sidechain_ratio(config: BuildSegmentsInput) -> int:
-    """该方案段级侧链压缩比：只全片解说降到 4，其它模式保持 6（对拍不变）。"""
+    """该方案段级侧链压缩比，读 ModePolicy 的 sidechain_ratio（全片 4、其它 6）。"""
     plan = getattr(config, "plan", None)
-    mode = getattr(plan, "mode", "") if plan is not None else ""
-    if mode == "full_narration":
-        return _FULL_NARRATION_SIDECHAIN_RATIO
+    mode = str(getattr(plan, "mode", "") or "") if plan is not None else ""
+    if mode:
+        try:
+            return mode_vocab.policy_of(mode).sidechain_ratio
+        except KeyError:
+            pass
     return _DEFAULT_SIDECHAIN_RATIO
 
 
@@ -76,7 +79,13 @@ def _key_dialogue(config: BuildSegmentsInput, segment: TimelineSegment) -> bool:
     旧库行无 `key_dialogue_windows` → 全部 False（普通档 30%）。
     """
     plan = getattr(config, "plan", None)
-    if getattr(plan, "mode", "") != "full_narration":
+    mode = str(getattr(plan, "mode", "") or "") if plan is not None else ""
+    if not mode:
+        return False
+    try:
+        if not mode_vocab.policy_of(mode).key_dialogue:
+            return False
+    except KeyError:
         return False
     slot = str(segment.narration_id or "")
     if not slot:

@@ -64,40 +64,9 @@ MAX_PARAM_VALUE_CHARS = 64
 #: test_mode_templates 用覆盖差分实测钉住：改其中一个键，必须让该模式至少一条
 #: 槽位变；不在表里的键对那个模式是死覆盖（改了不生效的假控件）。
 BASE_BRIEF_KEYS: dict[str, tuple[str, ...]] = {
-    "intro_narration": ("brief.intro_hook", "brief.cta_intro"),
-    "cross_narration": (
-        "brief.cross_bridge",
-        "brief.cta_cross",
-        "brief.role_identity",
-        "brief.role_pressure",
-        "brief.role_twist",
-        "brief.role_consequence",
-        "brief.role_cliffhanger",
-    ),
-    "dialogue_narration": ("brief.dialogue_focus",),
-    "full_narration": (
-        "brief.role_identity",
-        "brief.role_pressure",
-        "brief.role_deal",
-        "brief.role_twist",
-        "brief.role_consequence",
-        "brief.role_advance",
-        "brief.role_cliffhanger",
-        "brief.cta_full",
-    ),
-    "dual_host_chat": (
-        "brief.dual_open",
-        "brief.dual_respond",
-        "brief.dual_probe",
-        "brief.cta_dual",
-    ),
-    "inner_monologue": (
-        "brief.mono_open",
-        "brief.mono_climax",
-        "brief.mono_push",
-        "brief.cta_mono",
-    ),
-    "long_story": ("brief.long_intro_first", "brief.long_intro_next"),
+    policy.name: policy.brief_keys
+    for policy in mode_vocab.MODE_POLICIES
+    if policy.brief_keys
 }
 
 #: 能带 brief 覆盖的基础模式 = 「真的会读某张 brief 卡」的模式（六个逐槽填词 + 剧本驱动的

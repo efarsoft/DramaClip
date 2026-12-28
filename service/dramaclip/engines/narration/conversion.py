@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.models import PlanData
 
 # 与 audit._FORBIDDEN_CTA_RE 同表收敛（「收藏」曾漏：审查挂了门禁却放行）；
@@ -13,22 +14,19 @@ CTA_TOKENS = ("全集", "点进去", "后面更狠")
 _CTA_OK = CTA_TOKENS
 
 
-def _opening_issue(plan: PlanData) -> str | None:
-    first = plan.timeline[0]
-    if first.end - first.start < 0.5:
-        return "开场不足半秒，钩子站不住"
-    return None
-
-
 def _copy_advisories(plan: PlanData) -> list[str]:
     """文案层软提醒（不影响可渲染性）。分支与历史 defects 逐字一致。
 
     raw_clip 零旁白零 CTA；long_story 缺导语时只报导语这一条（不再落到 CTA 检查）；
     其余模式仅在写了违禁导看时提醒——收尾 CTA 本身非必填（2026-12-08 裁决）。
     """
-    if plan.mode == "raw_clip":
+    try:
+        policy = mode_vocab.policy_of(plan.mode)
+    except KeyError:
+        policy = None
+    if policy is not None and not policy.tts:
         return []
-    if plan.mode == "long_story" and not plan.narration_texts:
+    if policy is not None and policy.episode_intros and not plan.narration_texts:
         # 长剧情收尾是原声（连放的最后一集），它该提醒的是导语有没有出。
         return ["长剧情没有导语文案"]
     last = _cta_text(plan)
@@ -56,12 +54,7 @@ def advisories(plan: PlanData) -> list[str]:
     """
     if not plan.timeline:
         return []
-    issues: list[str] = []
-    opening = _opening_issue(plan)
-    if opening:
-        issues.append(opening)
-    issues.extend(_copy_advisories(plan))
-    return issues
+    return _copy_advisories(plan)
 
 
 def defects(plan: PlanData) -> list[str]:
@@ -71,13 +64,7 @@ def defects(plan: PlanData) -> list[str]:
     """
     if not plan.timeline:
         return ["空时间轴"]
-    issues: list[str] = []
-    opening = _opening_issue(plan)
-    if opening:
-        issues.append(opening)
-    issues.extend(_timeline_defects(plan))
-    issues.extend(_copy_advisories(plan))
-    return issues
+    return [*_timeline_defects(plan), *_copy_advisories(plan)]
 
 
 def cta_missing(text: str) -> bool:
@@ -134,7 +121,11 @@ def _timeline_defects(plan: PlanData) -> list[str]:
     by_episode: dict[str, list[tuple[float, float]]] = {}
     for segment in plan.timeline:
         by_episode.setdefault(segment.episode_id, []).append((segment.start, segment.end))
-    if plan.mode != "dialogue_narration":
+    try:
+        scripted = mode_vocab.policy_of(plan.mode).script_driven
+    except KeyError:
+        scripted = False
+    if not scripted:
         return issues  # 规则编排的重叠是设计（CTA 卡复用画面/旁白桥），见 docstring
     for episode_id, spans in by_episode.items():
         ordered = sorted(spans)

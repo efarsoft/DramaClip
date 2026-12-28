@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.audit import _METANARRATIVE_RE, _SPEAKER_LABEL_RE
 from dramaclip.engines.narration.conversion import cta_missing
 from dramaclip.engines.narration.findings import Finding, ReviewReport
@@ -236,8 +237,14 @@ def _closing_sentence_findings(
     未带导看动作的收尾不在这里报——那是门禁 conversion.cta_missing 的活。
     """
     closing = _closing_id(slots)
-    if closing is None or mode == "raw_clip":
+    if closing is None:
         return []
+    if mode:
+        try:
+            if not mode_vocab.policy_of(mode).tts:
+                return []
+        except KeyError:
+            pass
     text = next(
         (line.get("text", "") or "" for line in lines if str(line.get("id")) == closing), ""
     )
