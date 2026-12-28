@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -40,6 +42,28 @@ def test_extract_subtitles_forwards_workers_to_frame_pool(monkeypatch, tmp_path)
     assert band == (0.8, 0.9)
     assert segments == []
     assert lines is None
+
+
+def test_build_engine_does_not_upscale_narrow_caption_crops(monkeypatch) -> None:
+    """字幕条输入已统一为 800 宽；检测预处理不应再按短边放大到 736。"""
+    calls: list[dict[str, object]] = []
+
+    class FakeRapidOCR:
+        def __init__(self, params: dict[str, object] | None = None) -> None:
+            calls.append(params or {})
+
+    module = ModuleType("rapidocr")
+    module.RapidOCR = FakeRapidOCR
+    monkeypatch.setitem(sys.modules, "rapidocr", module)
+
+    subtitle_ocr._build_engine(False)
+    subtitle_ocr._build_engine(True)
+
+    assert calls[0]["Det.limit_type"] == "max"
+    assert calls[0]["Det.limit_side_len"] == subtitle_ocr._ROI_WIDTH
+    assert "EngineConfig.onnxruntime.use_dml" not in calls[0]
+    assert calls[1]["EngineConfig.onnxruntime.use_dml"] is True
+    assert calls[1]["Det.limit_type"] == "max"
 
 
 def _probes_with_banner() -> list[list[tuple[str, float, float, float]]]:

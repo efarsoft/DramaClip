@@ -30,6 +30,7 @@ _PROBE_COUNT = 10         # 字幕带定位探针帧数：台词有行间空隙�
 _MIN_FRAME_SUPPORT = 2    # 台词位置簇的最少贡献帧数：单帧密集文字是道具字据/幕墙，不是字幕通道
 _SAMPLE_FPS = 1.0         # 抽帧率：短剧镜头 1.5~3s，字幕驻留普遍 ≥1s
 _ROI_WIDTH = 800          # 裁剪后缩放宽（识别耗时与像素量成正比）
+_DET_SIDE_LEN = _ROI_WIDTH  # 检测最长边上限：输入已限宽，禁止按短边做无信息放大
 _BAND_EXPAND = 0.04       # 字幕带上下各扩 4% 画面高，容納描边/阴影
 _LINE_PITCH_MAX = 0.16    # 两行字幕行距上限（行高 0.094–0.108 + 行间）：带包络吸收相邻台词簇的判据
 _LINE_STROKE_MARGIN = 0.008  # 逐行擦除框的描边余量（≈15px@1920）：贴字不贴带
@@ -43,8 +44,8 @@ _MAX_OCR_CHARS = 200_000   # 单集 OCR 字符预算：到帽即停，ASR 仍全
 _OCR_CHUNK_S = 300.0       # 每 5 分钟一块抽帧，块内识别后立即删帧
 _OCR_CHUNK_FRAMES = 300    # 1fps 下与 _OCR_CHUNK_S 对齐
 _MIN_BAR_CHARS = 2        # 字幕条最短字数：单字残条=切镜半帧噪声
-# 引擎代际标记：跨轮缓存按它判新旧；-r3=按坐标恢复阅读顺序并去除重叠框重复字
-ENGINE_TAG = "rapidocr3-ppocrv6-r3"
+# 引擎代际标记：跨轮缓存按它判新旧；-r4=检测不再放大窄字幕条，并按坐标恢复阅读顺序
+ENGINE_TAG = "rapidocr3-ppocrv6-r4"
 # 回执只在首个引擎跑出终态后记一条（detect_band / extract 各会构造一次）。
 _OCR_REPORT_LOGGED = False
 
@@ -782,11 +783,17 @@ def _gpu_session_attached(engine: Any) -> bool | None:
 def _build_engine(use_dml: bool) -> Any:
     from rapidocr import RapidOCR
 
-    if not use_dml:
-        return RapidOCR()
-    # 点路径配置（RapidOCR 3.x ParseParams）；use_dml 仅 directml 轮可兑现，
-    # provider_config 在 EP 缺失时会告警，_gpu_session_attached 再复核一次。
-    return RapidOCR(params={"EngineConfig.onnxruntime.use_dml": True})
+    # 探针帧和字幕带都已缩放到 _ROI_WIDTH。RapidOCR 默认 limit_type=min/736 会把
+    # 800×约120 的窄字幕条放大到约 4928×736，放大插值不恢复细节却显著增加检测耗时。
+    params: dict[str, Any] = {
+        "Det.limit_type": "max",
+        "Det.limit_side_len": _DET_SIDE_LEN,
+    }
+    if use_dml:
+        # 点路径配置（RapidOCR 3.x ParseParams）；use_dml 仅 directml 轮可兑现，
+        # provider_config 在 EP 缺失时会告警，_gpu_session_attached 再复核一次。
+        params["EngineConfig.onnxruntime.use_dml"] = True
+    return RapidOCR(params=params)
 
 
 def _normalize_result(result: Any, image_path: str) -> FrameResult:
