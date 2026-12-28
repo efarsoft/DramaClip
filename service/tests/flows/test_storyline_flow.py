@@ -119,6 +119,41 @@ def test_generate_once_then_cached_and_shown_in_overview(
     assert storyline_flow.ready_candidates(ctx, project_id)[0]["name"] == "身世反转"
 
 
+def test_ocr_only_episode_can_generate_draft_without_speakers(
+    ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_id = _project(ctx.conn, count=1)
+    episode = episodes_repo.list_by_project(ctx.conn, project_id)[0]
+    analysis_repo.save_ocr_snapshot(
+        ctx.conn,
+        str(episode["id"]),
+        json.dumps(
+            [
+                {"start": 0.0, "end": 1.5, "text": "爸救我"},
+                {"start": 2.0, "end": 4.0, "text": "今天工地上只有小念来过"},
+            ],
+            ensure_ascii=False,
+        ),
+    )
+    seen: dict[str, Any] = {}
+
+    def fake_select(mode: str, **kwargs: Any) -> list[angles.AngleBrief]:
+        seen.update(kwargs)
+        return [_brief("工地疑云", [1])]
+
+    monkeypatch.setattr(angles, "select_angles", fake_select)
+
+    result = storyline_flow.generate(ctx, project_id)
+
+    assert result["state"] == "ready"
+    assert result["basis_episodes"] == [1]
+    assert result["dialogue_basis"] == "ocr_draft"
+    episode_input = seen["episode_inputs"][0]
+    assert episode_input["dialogue_source"] == "ocr"
+    assert [seg["speaker"] for seg in episode_input["segments"]] == ["", ""]
+    assert episode_input["segments"][0]["text"] == "爸救我"
+
+
 def test_new_analysis_batch_marks_candidates_stale(
     ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:

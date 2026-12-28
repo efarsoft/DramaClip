@@ -129,7 +129,7 @@ def _mine_hotwords(
         if not bars:
             continue
         bars_by_episode[episode_id] = bars
-        analysis_repo.update_ocr_segments(
+        analysis_repo.save_ocr_snapshot(
             context.conn, episode_id, _dumps([b.model_dump() for b in bars])
         )
     # 人工热词在最前：挖掘表是 OCR 派生的，会漏生僻人名也会把 OCR 错字当热词——
@@ -229,6 +229,37 @@ def _open_job(
             job_id=job_id,
         )
     return vision
+
+
+def _generate_ocr_story_draft(
+    context: AppContext,
+    job_id: str,
+    project_id: str,
+    cancel_event: threading.Event,
+    bars_by_episode: dict[str, list[OcrSegment]],
+) -> None:
+    """全剧硬字幕先到位时，先出一版无说话人归属的剧情草稿。
+
+    这是增强项：草稿失败不能挡住后面的逐集 ASR；ASR 收尾会用完整台词与命名再生成。
+    """
+    if cancel_event.is_set() or not bars_by_episode:
+        return
+    context.job_store.set_progress(job_id, 30.0, "字幕剧情草稿")
+    context.notifier.progress(job_id, 30.0, "字幕剧情草稿")
+    try:
+        from dramaclip.flows import storyline_flow
+
+        draft = storyline_flow.generate(context, project_id)
+        if draft.get("state") == "ready":
+            context.notifier.log(
+                "info",
+                "字幕剧情草稿已生成"
+                f"（依据 {len(draft.get('basis_episodes') or [])} 集，"
+                "声纹转写与命名完成后自动升级）",
+                job_id=job_id,
+            )
+    except Exception as exc:  # noqa: BLE001 - OCR 草稿不影响逐集分析主链路
+        context.notifier.log("warn", f"字幕剧情草稿未生成：{exc}", job_id=job_id)
 
 
 def _finalize_identity_and_storyline(
@@ -338,6 +369,9 @@ def _run_job(
             job_id=job_id,
         )
         _note_hotword_support(context, hotwords, job_id)
+        _generate_ocr_story_draft(
+            context, job_id, project_id, cancel_event, bars_by_episode
+        )
         # 精炼熔断计数（稳定收尾批）：连续 2 集调用失败后跳过 LLM 精炼
         refine_state = {"failures": 0, "tripped": False}
         for index, episode in enumerate(targets):

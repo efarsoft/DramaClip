@@ -140,7 +140,53 @@ def test_broken_json_degrades_to_empty_not_crash() -> None:
     assert payload["episodes"][0]["climax_at"] is None
 
 
-def test_fingerprint_moves_with_analysis_and_mapping() -> None:
+def test_ocr_only_episode_contributes_quotes_without_fake_speakers() -> None:
+    ocr = json.dumps(
+        [
+            {"start": 0.0, "end": 1.8, "text": "爸救我", "conf": 0.92},
+            {"start": 2.2, "end": 4.0, "text": "今天工地上只有小念来过", "conf": 0.9},
+        ],
+        ensure_ascii=False,
+    )
+    payload = engine.build(
+        title="工地回旋镖",
+        episodes=[{"id": "ep1", "episode_number": 1}],
+        analyses={"ep1": {"asr_segments": "[]", "ocr_segments": ocr}},
+        mapping={},
+    )
+    entry = payload["episodes"][0]
+
+    assert payload["dialogue_basis"] == "ocr_draft"
+    assert entry["dialogue_source"] == "ocr"
+    assert entry["line_count"] == 2
+    assert entry["cast"] == []
+    assert "2 条字幕（OCR 草稿，尚无说话人分离）" in entry["summary"]
+    assert "爸救我" in entry["summary"]
+    assert payload["characters"] == [], "OCR 没有 speaker，不能造一个“字幕”角色桶"
+    assert engine.opening_quotes({"ocr_segments": ocr}, limit=1) == ["爸救我"]
+    assert engine.has_dialogue({"asr_segments": "[]", "ocr_segments": ocr}) is True
+
+
+def test_asr_takes_precedence_over_ocr_when_both_present() -> None:
+    record = {
+        "asr_segments": _asr((0.0, 2.0, "语音转写", "角色A")),
+        "ocr_segments": json.dumps([{"start": 0.0, "end": 2.0, "text": "字幕读数"}]),
+    }
+    payload = engine.build(
+        title="t",
+        episodes=[{"id": "ep1", "episode_number": 1}],
+        analyses={"ep1": record},
+        mapping={},
+    )
+    entry = payload["episodes"][0]
+    assert payload["dialogue_basis"] == "asr"
+    assert entry["dialogue_source"] == "asr"
+    assert entry["line_count"] == 1
+    assert "语音转写" in entry["summary"]
+    assert len(payload["characters"]) == 1
+
+
+def test_fingerprint_distinguishes_ocr_and_asr_same_timing() -> None:
     base = engine.fingerprint(
         title="t", episodes=EPISODES, analyses=_analyses(), mapping={"1|角色B": "石头"}
     )

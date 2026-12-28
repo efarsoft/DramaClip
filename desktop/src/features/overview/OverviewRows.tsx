@@ -5,7 +5,12 @@
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import type { ReactElement, ReactNode } from 'react';
-import type { NarrationPlan, ProjectOverview, StoryCharacter } from '@dramaclip/protocol';
+import type {
+  NarrationPlan,
+  OverviewStorylines,
+  ProjectOverview,
+  StoryCharacter,
+} from '@dramaclip/protocol';
 import { SkeletonLines } from '../../components/SkeletonLines';
 import { StatusChip } from '../../components/StatusChip';
 import { tokens } from '../../styles/theme';
@@ -232,6 +237,20 @@ export function ProgressRow({ data }: { data: ProjectOverview }): ReactElement {
   );
 }
 
+function StoryBasisHint({ archive }: { archive: OverviewStorylines | undefined }): ReactElement | null {
+  if (archive?.state !== 'ready' || archive.items.length === 0) return null;
+  const hint =
+    archive.dialogue_basis === 'ocr_draft'
+      ? 'OCR 字幕草稿：尚未完成声纹转写与角色归属，ASR 和命名完成后会自动升级。'
+      : archive.dialogue_basis === 'mixed'
+        ? '部分剧集仍只有 OCR 字幕草稿，完整转写完成后会自动刷新。'
+        : null;
+  if (hint === null) return null;
+  return (
+    <span style={{ ...META, color: tokens.colorWarning }}>{hint}</span>
+  );
+}
+
 /** 故事线：优先展示项目级候选档案（分析批次收尾自动沉淀），旧后端/空档回落方案只读聚合。 */
 export function StorylineRow({
   data,
@@ -255,9 +274,7 @@ export function StorylineRow({
         size="small"
         type="link"
         loading={generating}
-        onClick={() => {
-          onGenerate(hasAny || archive?.state === 'failed');
-        }}
+        onClick={() => { onGenerate(hasAny || archive?.state === 'failed'); }}
       >
         {hasAny || archive?.state === 'failed' ? '重新生成' : '生成故事线'}
       </Button>
@@ -286,6 +303,7 @@ export function StorylineRow({
             分析批次有更新，候选可能对不上新集——可点「重新生成」追平
           </span>
         ) : null}
+        <StoryBasisHint archive={archive} />
         {candidates.length > 0 ? (
           candidates.map((item) => {
             const climax = item.climax?.quote ?? '';

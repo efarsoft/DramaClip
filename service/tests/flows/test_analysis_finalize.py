@@ -88,3 +88,56 @@ def test_finalize_storyline_still_runs_when_naming_fails(monkeypatch) -> None:
     )
 
     assert calls == ["speaker", "naming:ai=True", "storyline"], "命名失败只告警，不阻断故事线"
+
+
+class _RecordingProgress:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def set_progress(self, *args, **kwargs) -> None:
+        self.calls.append(args)
+
+
+class _RecordingNotify:
+    def __init__(self) -> None:
+        self.logs: list[tuple] = []
+
+    def progress(self, *args, **kwargs) -> None:
+        pass
+
+    def log(self, level: str, message: str, **kwargs) -> None:
+        self.logs.append((level, message))
+
+
+def test_ocr_draft_skipped_without_bars_or_when_cancelled(monkeypatch) -> None:
+    def fail_generate(*_args, **_kwargs):
+        raise AssertionError("不应生成草稿")
+
+    monkeypatch.setattr("dramaclip.flows.storyline_flow.generate", fail_generate)
+
+    analysis_job._generate_ocr_story_draft(
+        _context(), "job", "proj", threading.Event(), {}
+    )
+    cancelled = threading.Event()
+    cancelled.set()
+    analysis_job._generate_ocr_story_draft(
+        _context(), "job", "proj", cancelled, {"ep": [object()]}
+    )
+
+
+def test_ocr_draft_failure_is_warned_not_raised(monkeypatch) -> None:
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("LLM 不可用")
+
+    monkeypatch.setattr("dramaclip.flows.storyline_flow.generate", boom)
+    notify = _RecordingNotify()
+    context = SimpleNamespace(
+        job_store=_RecordingProgress(), notifier=notify, settings={}
+    )
+
+    analysis_job._generate_ocr_story_draft(
+        context, "job", "proj", threading.Event(), {"ep": [object()]}
+    )
+
+    assert notify.logs[0][0] == "warn"
+    assert "字幕剧情草稿未生成" in notify.logs[0][1]

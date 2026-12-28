@@ -17,6 +17,7 @@ from typing import Any
 
 from dramaclip.context import AppContext, llm_trace_dir
 from dramaclip.engines.narration import angles, bible_narrative
+from dramaclip.engines.narration import story_bible as bible_engine
 from dramaclip.engines.semantic import llm_client
 from dramaclip.flows import story_bible_flow
 from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -49,6 +50,7 @@ def view(
     base: dict[str, Any] = {
         "items": [],
         "basis_episodes": [],
+        "dialogue_basis": None,
         "stale": None,
         "failure": None,
         "at": None,
@@ -69,6 +71,7 @@ def view(
         "state": "ready",
         "items": list(archive.get("items") or []),
         "basis_episodes": list(archive.get("basis_episodes") or []),
+        "dialogue_basis": archive.get("dialogue_basis"),
         "stale": stale,
         "at": archive.get("at"),
     }
@@ -93,11 +96,11 @@ def serialize(brief: angles.AngleBrief) -> dict[str, Any]:
 
 
 def _analyzed_episodes(context: AppContext, project_id: str) -> list[dict[str, Any]]:
-    """只取真正有转写的已分析集（与概览 analyzed_numbers 同一口径）。"""
+    """取已有 ASR 或 OCR 台词的集；OCR-only 集只参与草稿，不代表整集分析完成。"""
     out: list[dict[str, Any]] = []
     for episode in episodes_repo.list_by_project(context.conn, project_id):
         record = analysis_repo.get(context.conn, str(episode["id"]))
-        if record is not None and record.get("asr_segments"):
+        if record is not None and bible_engine.has_dialogue(record):
             out.append(episode)
     return out
 
@@ -160,7 +163,7 @@ def generate(context: AppContext, project_id: str, *, force: bool = False) -> di
     try:
         episodes = _analyzed_episodes(context, project_id)
         if not episodes:
-            raise ValueError("还没有完成分析的剧集，无从提炼故事线")
+            raise ValueError("还没有可用于提炼的字幕或转写，无从提炼故事线")
         episode_inputs = narration_flow._inject_run_settings(  # noqa: SLF001 - 与规划同一套装配
             context, settings, episodes, ["raw_clip"]
         )
@@ -189,6 +192,7 @@ def generate(context: AppContext, project_id: str, *, force: bool = False) -> di
         "state": "ready",
         "items": [serialize(brief) for brief in briefs],
         "basis_episodes": analyzed,
+        "dialogue_basis": payload.get("dialogue_basis"),
         "model": model,
         "at": int(time.time() * 1000),
         "digest": digest_value,

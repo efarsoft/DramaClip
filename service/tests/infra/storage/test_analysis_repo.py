@@ -93,6 +93,50 @@ def test_update_subtitle_band_roundtrip(memory_db: sqlite3.Connection) -> None:
     assert row["ocr_segments"] == "[]", "其余列保留"
     assert repo.update_subtitle_band(memory_db, "nope", "[]") is False, "不存在的集返回 False"
 
+
+def test_save_ocr_snapshot_inserts_before_asr(memory_db: sqlite3.Connection) -> None:
+    episode_id = _seed_episode(memory_db)
+    ocr = json.dumps([{"start": 1.0, "end": 2.0, "text": "爸救我", "conf": 0.9}])
+
+    repo.save_ocr_snapshot(memory_db, episode_id, ocr)
+
+    row = repo.get(memory_db, episode_id)
+    assert row is not None
+    assert json.loads(str(row["ocr_segments"]))[0]["text"] == "爸救我"
+    assert json.loads(str(row["asr_segments"])) == []
+
+
+def test_save_ocr_snapshot_preserves_completed_asr_and_semantics(
+    memory_db: sqlite3.Connection,
+) -> None:
+    episode_id = _seed_episode(memory_db)
+    repo.upsert(
+        memory_db,
+        episode_id,
+        asr_segments=json.dumps(
+            [{"start": 0, "end": 1, "text": "完整转写", "speaker": "S1"}]
+        ),
+        scene_data=json.dumps([{"start": 0, "end": 1}]),
+        audio_features=None,
+        highlights=json.dumps([{"start": 0.0, "score": 80}]),
+    )
+    before = repo.get(memory_db, episode_id)
+    assert before is not None
+
+    repo.save_ocr_snapshot(
+        memory_db,
+        episode_id,
+        json.dumps([{"start": 0.2, "end": 0.9, "text": "字幕校正"}]),
+    )
+
+    after = repo.get(memory_db, episode_id)
+    assert after is not None
+    assert json.loads(str(after["ocr_segments"]))[0]["text"] == "字幕校正"
+    assert json.loads(str(after["asr_segments"]))[0]["text"] == "完整转写"
+    assert json.loads(str(after["highlights"]))[0]["score"] == 80
+    assert after["analyzed_at"] == before["analyzed_at"]
+
+
 def test_visual_track_roundtrip(memory_db: sqlite3.Connection) -> None:
     episode_id = _seed_episode(memory_db)
     _upsert(memory_db, episode_id, visual_track=json.dumps({"contact_sheet": "/d/e1.png"}))

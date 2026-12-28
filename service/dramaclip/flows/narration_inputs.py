@@ -54,24 +54,65 @@ def apply_speaker_mapping(
     return out
 
 
+def _ocr_input_segments(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """ASR 未完成时把硬字幕作为无说话人原料；speaker 留空，不伪造角色 ID。"""
+    raw = record.get("ocr_segments")
+    if not raw:
+        return []
+    try:
+        items = json.loads(str(raw))
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(items, list):
+        return []
+    segments: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            start = float(item["start"])
+            end = float(item["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        text = str(item.get("text") or "").strip()
+        if text and end > start:
+            segments.append({"start": start, "end": end, "text": text, "speaker": ""})
+    segments.sort(key=lambda seg: seg["start"])
+    return segments
+
+
 def collect_episode_inputs(
     context: AppContext,
     episodes: list[dict[str, Any]],
     speaker_mapping: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """收集全部完成集的转写输入（跨集剧本原料），按集号升序。"""
+    """收集可用于剧情理解的台词输入，按集号升序；ASR 优先，OCR 草稿兜底。"""
     inputs: list[dict[str, Any]] = []
     for episode in sorted(episodes, key=lambda ep: int(ep["episode_number"])):
         record = analysis_repo.get(context.conn, str(episode["id"]))
         if record is None:
             continue
-        segments = apply_speaker_mapping(
+        asr_segments = apply_speaker_mapping(
             narration_pipeline.parse_asr_segments(record["asr_segments"]),
             speaker_mapping,
             # 带集号键（自动映射全是这种）不带集号就永远查不到：剧本链路曾因此
             # 只有人工建的裸标签生效，人物识别结果进不了剧本。
             episode_number=int(episode["episode_number"]),
         )
+        if asr_segments:
+            dialogue_source = "asr"
+            segments = [
+                {
+                    "start": seg.start,
+                    "end": seg.end,
+                    "text": seg.text,
+                    "speaker": seg.speaker,
+                }
+                for seg in asr_segments
+            ]
+        else:
+            dialogue_source = "ocr"
+            segments = _ocr_input_segments(record)
         if not segments:
             continue
         inputs.append(
@@ -79,16 +120,9 @@ def collect_episode_inputs(
                 "number": int(episode["episode_number"]),
                 "episode_id": str(episode["id"]),
                 "duration": float(episode.get("duration") or 0.0),
-                "cast": hotwords_engine.cast_terms([seg.text for seg in segments]),
-                "segments": [
-                    {
-                        "start": seg.start,
-                        "end": seg.end,
-                        "text": seg.text,
-                        "speaker": seg.speaker,
-                    }
-                    for seg in segments
-                ],
+                "dialogue_source": dialogue_source,
+                "cast": hotwords_engine.cast_terms([seg["text"] for seg in segments]),
+                "segments": segments,
                 "scene_cuts": scene_cuts_of(record.get("scene_data")),
                 "visual_track": visual_frames_of(record.get("visual_track")),
                 "conflict_scores": scored_windows_of(record.get("conflict_scores")),

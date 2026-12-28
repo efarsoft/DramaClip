@@ -230,3 +230,32 @@ describe('概览块', () => {
     expect(await screen.findByText('梗概写好了')).toBeTruthy();
   });
 });
+
+it('OCR-only 故事线明确标注为草稿，不冒充完整转写结论', async () => {
+  overviewApi.mockResolvedValue(
+    overview({
+      storylines: {
+        state: 'ready',
+        items: [
+          {
+            name: '工地疑云',
+            reason: '字幕中反复出现地基与阻拦',
+            episodes: [1],
+            beats: [],
+            climax: null,
+            ending: null,
+          },
+        ],
+        basis_episodes: [1],
+        dialogue_basis: 'ocr_draft',
+        stale: false,
+        failure: null,
+        at: 1,
+      },
+    }),
+  );
+  mount();
+
+  expect(await screen.findByText('工地疑云')).toBeTruthy();
+  expect(screen.getByText(/OCR 字幕草稿/)).toBeTruthy();
+});

@@ -49,29 +49,92 @@ def _parse(value: Any) -> list[dict[str, Any]]:
     return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
 
 
-def _lines_of(record: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """一集的分析 → 带说话人、时间、原句的台词行（丢掉缺字段的）。"""
+def _timed_text(item: dict[str, Any]) -> tuple[float, float, str] | None:
+    try:
+        start = float(item["start"])
+        end = float(item["end"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    text = str(item.get("text") or "").strip()
+    if not text or end <= start:
+        return None
+    return start, end, text
+
+
+def _asr_lines(record: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """ASR 台词行：有声纹/说话人标签，可进入人物桶。"""
     if not record:
         return []
     out: list[dict[str, Any]] = []
     for item in _parse(record.get("asr_segments")):
-        try:
-            start = float(item["start"])
-            end = float(item["end"])
-        except (KeyError, TypeError, ValueError):
+        parsed = _timed_text(item)
+        if parsed is None:
             continue
-        text = str(item.get("text") or "").strip()
-        if not text or end <= start:
-            continue
+        start, end, text = parsed
         speaker = str(item.get("speaker") or "").strip() or "未标注"
-        out.append({"start": start, "end": end, "text": text, "speaker": speaker})
+        out.append(
+            {
+                "start": start,
+                "end": end,
+                "text": text,
+                "speaker": speaker,
+                "source": "asr",
+                "attributed": True,
+            }
+        )
     out.sort(key=lambda line: line["start"])
     return out
+
+
+def _ocr_lines(record: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """硬字幕 OCR 行：只有时间与文本，不能伪造说话人。"""
+    if not record:
+        return []
+    out: list[dict[str, Any]] = []
+    for item in _parse(record.get("ocr_segments")):
+        parsed = _timed_text(item)
+        if parsed is None:
+            continue
+        start, end, text = parsed
+        out.append(
+            {
+                "start": start,
+                "end": end,
+                "text": text,
+                "speaker": "",
+                "source": "ocr",
+                "attributed": False,
+            }
+        )
+    out.sort(key=lambda line: line["start"])
+    return out
+
+
+def _lines_of(record: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """ASR 优先；转写尚未完成时回退到跨集挖掘阶段已落库的 OCR 字幕。"""
+    return _asr_lines(record) or _ocr_lines(record)
+
+
+def _dialogue_source(record: dict[str, Any] | None, lines: list[dict[str, Any]]) -> str | None:
+    if any(line.get("source") == "asr" for line in lines):
+        return "asr"
+    if any(line.get("source") == "ocr" for line in lines):
+        return "ocr"
+    if record and _parse(record.get("ocr_segments")):
+        return "ocr"
+    if record and _parse(record.get("asr_segments")):
+        return "asr"
+    return None
 
 
 def opening_quotes(record: dict[str, Any] | None, limit: int = 3) -> list[str]:
     """一集的开头几句**真台词**：梗概层要原句，`summary` 只是「N 句台词…』」的摘录标签。"""
     return [str(line["text"]) for line in _lines_of(record)[:limit]]
+
+
+def has_dialogue(record: dict[str, Any] | None) -> bool:
+    """是否有可用于剧情归纳的 ASR 或 OCR 文本。"""
+    return bool(_lines_of(record))
 
 
 def _named(speaker: str, episode_number: int, mapping: dict[str, str]) -> str | None:
@@ -108,9 +171,10 @@ def _cast(lines: list[dict[str, Any]]) -> list[str]:
     """本集说话人，按开口秒数降序（说话多的人通常是这一集的主角）。"""
     seconds: dict[str, float] = {}
     for line in lines:
-        seconds[line["speaker"]] = seconds.get(line["speaker"], 0.0) + (
-            line["end"] - line["start"]
-        )
+        speaker = str(line.get("speaker") or "").strip()
+        if not speaker or line.get("attributed") is False:
+            continue
+        seconds[speaker] = seconds.get(speaker, 0.0) + (line["end"] - line["start"])
     ranked = sorted(seconds.items(), key=lambda kv: -kv[1])
     return [name for name, value in ranked if value >= _MIN_SPEAK_SECONDS]
 
@@ -120,12 +184,18 @@ def _episode_entry(
 ) -> dict[str, Any]:
     climax, alts = _climax(record)
     quote = "" if not lines else lines[0]["text"][:_QUOTE_LIMIT]
-    head = f"{len(lines)} 句台词，{len(_cast(lines))} 个说话人"
+    source = _dialogue_source(record, lines)
+    cast = _cast(lines)
+    if source == "ocr":
+        head = f"{len(lines)} 条字幕（OCR 草稿，尚无说话人分离）"
+    else:
+        head = f"{len(lines)} 句台词，{len(cast)} 个说话人"
     return {
         "no": number,
         "summary": head + (f"；开头：「{quote}」" if quote else ""),
         "summary_kind": "quotes",
-        "cast": _cast(lines),
+        "dialogue_source": source,
+        "cast": cast,
         "climax_at": climax,
         "climax_alts": alts,
         "line_count": len(lines),
@@ -139,6 +209,8 @@ def _characters(
     bucket: dict[str, dict[str, Any]] = {}
     for number, lines in per_episode:
         for line in lines:
+            if line.get("attributed") is False or not str(line.get("speaker") or "").strip():
+                continue
             name = _named(line["speaker"], number, mapping)
             key = f"name:{name}" if name else f"label:{number}:{line['speaker']}"
             entry = bucket.setdefault(
@@ -193,6 +265,19 @@ def build(
         if lines or record:
             entries.append(_episode_entry(number, lines, record))
     characters = _characters(per_episode, pairs)
+    sources = {
+        str(entry["dialogue_source"])
+        for entry in entries
+        if entry.get("dialogue_source")
+    }
+    if sources == {"ocr"}:
+        dialogue_basis = "ocr_draft"
+    elif sources == {"asr"}:
+        dialogue_basis = "asr"
+    elif sources:
+        dialogue_basis = "mixed"
+    else:
+        dialogue_basis = None
     return {
         "title": title,
         "logline": None,
@@ -200,6 +285,7 @@ def build(
         "episodes": entries,
         "throughline": None,
         "model": STORY_BIBLE_MODEL,
+        "dialogue_basis": dialogue_basis,
         "analyzed_episodes": len(entries),
         "total_episodes": len(episodes),
     }
@@ -217,7 +303,7 @@ def fingerprint(
     只取「会让档案不一样」的量（分析时间、台词条数与末句时间、爆点与冲突的场景数），
     不取整份 JSON——否则字幕样式之类的无关字段一动，全项目档案集体过期。
     """
-    parts = ["v1", title, json.dumps(sorted((mapping or {}).items()), ensure_ascii=False)]
+    parts = ["v2", title, json.dumps(sorted((mapping or {}).items()), ensure_ascii=False)]
     for episode in sorted(episodes, key=lambda ep: int(ep.get("episode_number") or 0)):
         record = analyses.get(str(episode.get("id"))) or {}
         lines = _lines_of(record)
@@ -227,6 +313,7 @@ def fingerprint(
                     str(episode.get("id")),
                     str(episode.get("episode_number")),
                     str(record.get("analyzed_at") or ""),
+                    str(_dialogue_source(record, lines) or ""),
                     str(len(lines)),
                     f"{lines[-1]['end']:.2f}" if lines else "",
                     str(len(_parse(record.get("highlights")))),

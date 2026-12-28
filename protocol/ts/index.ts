@@ -1243,6 +1243,8 @@ export interface OverviewStorylines {
   readonly state: NarrativeState;
   readonly items: readonly OverviewStoryline[];
   readonly basis_episodes: readonly number[];
+  /** asr=完整转写；ocr_draft=仅硬字幕草稿；mixed=部分集已转写。旧后端缺省为 null。 */
+  readonly dialogue_basis?: 'asr' | 'ocr_draft' | 'mixed' | null;
   readonly stale: boolean | null;
   readonly failure: string | null;
   readonly at: number | null;

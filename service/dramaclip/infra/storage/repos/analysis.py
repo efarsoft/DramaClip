@@ -65,6 +65,25 @@ def update_ocr_segments(conn: sqlite3.Connection, episode_id: str, segments_json
     return cursor.rowcount > 0
 
 
+def save_ocr_snapshot(conn: sqlite3.Connection, episode_id: str, segments_json: str) -> None:
+    """挖掘阶段提前落 OCR 文本；此时可能还没有 ASR/语义行。
+
+    ``asr_segments`` 列历史上为 NOT NULL，OCR-only 行用空数组占位，并由
+    ``ocr_segments`` 非空 + 空 ASR 表达“字幕已就绪、转写未完成”。冲突更新只动
+    OCR 列：已完成集的 ASR、语义结果与首次 analyzed_at 都不能被挖掘阶段覆盖。
+    """
+    now = int(time.time() * 1000)
+    conn.execute(
+        "INSERT INTO episode_analysis"
+        " (id, episode_id, asr_segments, ocr_segments, analyzed_at)"
+        " VALUES (?, ?, '[]', ?, ?)"
+        " ON CONFLICT(episode_id) DO UPDATE SET"
+        " ocr_segments = excluded.ocr_segments",
+        (uuid4().hex, episode_id, segments_json, now),
+    )
+    conn.commit()
+
+
 def update_visual_track(conn: sqlite3.Connection, episode_id: str, track_json: str | None) -> bool:
     """仅覆盖 visual_track（VL 画面轨 JSON，传 None 即清空），其余列保留。"""
     cursor = conn.execute(
