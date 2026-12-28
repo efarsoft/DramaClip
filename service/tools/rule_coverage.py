@@ -21,6 +21,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from dramaclip.engines.narration.mode_vocab import MODE_POLICIES
 from dramaclip.engines.narration.prompt_rules import DETERMINISTIC_RULES, RULE_TEXTS
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +29,7 @@ _AUDIT_FILES = (
     _ROOT / "dramaclip" / "engines" / "narration" / "audit.py",
     _ROOT / "dramaclip" / "engines" / "narration" / "copy_audit.py",
 )
+_MODE_AUDIT_FILE = _ROOT / "dramaclip" / "engines" / "narration" / "mode_audit.py"
 _CHECK_ID = "Finding"
 
 
@@ -53,6 +55,14 @@ class Coverage:
     unplaced_rules: list[str] = field(default_factory=list)
     #: 明确交给确定性后处理、不进提示词的规则
     deterministic_rules: list[str] = field(default_factory=list)
+    #: mode_audit 实际发出的规则 id → Finding severity
+    mode_rules: dict[str, str] = field(default_factory=dict)
+    #: mode_audit 发出但未在 ModePolicy 注册的规则 id
+    unregistered_mode_rules: list[str] = field(default_factory=list)
+    #: ModePolicy 已注册但 mode_audit 未发出的规则 id
+    unused_policy_rules: list[str] = field(default_factory=list)
+    #: ModePolicy 的 L0/L2 分级与 mode_audit severity 不一致
+    policy_severity_mismatch: list[str] = field(default_factory=list)
 
     @property
     def severity_counts(self) -> dict[str, int]:
@@ -106,6 +116,20 @@ def _scan_file(path: Path) -> list[Check]:
     return checks
 
 
+def _scan_mode_rules() -> dict[str, str]:
+    module = ast.parse(_MODE_AUDIT_FILE.read_text(encoding="utf-8"))
+    rules: dict[str, str] = {}
+    for node in ast.walk(module):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        if node.func.id != "_fail" or len(node.args) < 2:
+            continue
+        rule_id = _const(node.args[0])
+        if rule_id.startswith("MODE_"):
+            rules[rule_id] = _const(node.args[1])
+    return rules
+
+
 def _prompt_sources() -> str:
     """生成侧源文件原文：规则占位 `{key}` 在 assemble 之前就在这些字符串里。"""
     names = ("scriptwriter.py", "copywriter.py", "flow_writer.py")
@@ -130,6 +154,23 @@ def scan() -> Coverage:
         for key in RULE_TEXTS
         if "{" + key + "}" not in sources and key not in DETERMINISTIC_RULES
     )
+    emitted = _scan_mode_rules()
+    declared_l0 = {rule for policy in MODE_POLICIES for rule in policy.l0}
+    declared_l1 = {rule for policy in MODE_POLICIES for rule in policy.l1_rules}
+    declared_l2 = {rule for policy in MODE_POLICIES for rule in policy.l2}
+    declared = declared_l0 | declared_l1 | declared_l2
+    coverage.mode_rules = emitted
+    coverage.unregistered_mode_rules = sorted(set(emitted) - declared)
+    coverage.unused_policy_rules = sorted(declared - set(emitted))
+    mismatches: list[str] = []
+    for rule, severity in sorted(emitted.items()):
+        if rule in declared_l0 and severity != "hard":
+            mismatches.append(f"{rule}: L0 但 Finding severity={severity}")
+        if rule in declared_l2 and severity != "soft":
+            mismatches.append(f"{rule}: L2 但 Finding severity={severity}")
+        if rule in declared_l1 and severity != "soft":
+            mismatches.append(f"{rule}: L1 规则由质量门升级但 Finding severity={severity}")
+    coverage.policy_severity_mismatch = mismatches
     return coverage
 
 
@@ -151,8 +192,18 @@ def _print_human(coverage: Coverage) -> None:
     section("无原文锚点", [f"{c.rule_id}（{c.source}）" for c in coverage.unquoted_checks])
     section("注册但未进入任何提示词模板", coverage.unplaced_rules)
     section("确定性后处理（不进提示词）", coverage.deterministic_rules)
+    section("模式审计规则未在 ModePolicy 注册", coverage.unregistered_mode_rules)
+    section("ModePolicy 登记但 mode_audit 未发出", coverage.unused_policy_rules)
+    section("ModePolicy 分级与 mode_audit severity 不一致", coverage.policy_severity_mismatch)
     print()
-    if coverage.unchecked_rules or coverage.unregistered_quotes or coverage.unquoted_checks:
+    if (
+        coverage.unchecked_rules
+        or coverage.unregistered_quotes
+        or coverage.unquoted_checks
+        or coverage.unregistered_mode_rules
+        or coverage.unused_policy_rules
+        or coverage.policy_severity_mismatch
+    ):
         print("结论：有缺口，先补映射再谈加规则。")
     else:
         print("结论：规则级覆盖闭合；语义盲区（如指代/人物关系）不在这张表里。")
@@ -169,7 +220,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _print_human(coverage)
     if args.strict and (
-        coverage.unchecked_rules or coverage.unregistered_quotes or coverage.unquoted_checks
+        coverage.unchecked_rules
+        or coverage.unregistered_quotes
+        or coverage.unquoted_checks
+        or coverage.unregistered_mode_rules
+        or coverage.unused_policy_rules
+        or coverage.policy_severity_mismatch
     ):
         return 1
     return 0

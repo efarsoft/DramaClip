@@ -14,6 +14,7 @@ from typing import Any
 from dramaclip.engines.analysis.models import AsrSegment
 from dramaclip.engines.narration import (
     mode_meta,
+    mode_vocab,
     modes,
     modes_p2,
     modes_p3,
@@ -81,6 +82,62 @@ MODE_LABELS = mode_meta.DEFAULT_LABELS
 RETIRED_MODES: frozenset[str] = frozenset({"subtitle_flow", "ultra_short_hook"})
 
 
+def _build_raw_clip(**inputs: Any) -> PlanData:
+    return modes.build_raw_clip(
+        inputs["scenes"],
+        inputs["highlights"],
+        inputs["strategy"],
+        inputs["material"],
+        history_spans=inputs["history_spans"],
+        storyline=inputs["storyline"],
+        promo_task=inputs["promo_task"],
+    )
+
+
+def _build_intro(**inputs: Any) -> PlanData:
+    return modes.build_intro(
+        inputs["scenes"], inputs["strategy"], inputs["material"],
+        settings=inputs["settings"], source_durations=inputs["source_durations"],
+    )
+
+
+def _build_cross(**inputs: Any) -> PlanData:
+    return modes_w5.build_cross(
+        inputs["scenes"], inputs["strategy"], inputs["material"],
+        inputs["source_durations"], inputs["settings"],
+    )
+
+
+def _build_full(**inputs: Any) -> PlanData:
+    return modes_w8.build_full(
+        inputs["scenes"], inputs["strategy"], inputs["spine"],
+        inputs["source_durations"], inputs["settings"], material=inputs["material"],
+    )
+
+
+def _build_dual_host(**inputs: Any) -> PlanData:
+    return modes_p2.build_dual_host(
+        inputs["scenes"], inputs["strategy"], inputs["material"], inputs["settings"]
+    )
+
+
+def _build_monologue(**inputs: Any) -> PlanData:
+    return modes_p2.build_monologue(
+        inputs["scenes"], inputs["strategy"], inputs["material"], inputs["settings"]
+    )
+
+
+def _build_long_story(**inputs: Any) -> PlanData:
+    return modes_p3.build_long_story(
+        inputs["scenes"], inputs["strategy"], inputs["material"],
+        settings=inputs["settings"], storyline=inputs["storyline"],
+    )
+
+
+def _refresh_cross(plan: PlanData, **inputs: Any) -> PlanData:
+    return modes_w5.refresh_cross_candidates(plan, inputs["source_durations"])
+
+
 def build_plan(
     mode: str,
     scenes: list[EpisodeScene],
@@ -99,6 +156,12 @@ def build_plan(
     `source_durations`（{集 id: 源片秒数}）可选，供模式编排器做集尾避让/窗口选景
     等纯计算（如交叉解说候选刷新）。
     """
+    try:
+        policy = mode_vocab.policy_of(mode)
+    except KeyError as exc:
+        raise ValueError(
+            f"模式暂未支持: {mode}（{MODE_LABELS.get(mode, mode)} 将随后续阶段启用）"
+        ) from exc
     strategy = StrategySpec(platform="douyin")
     if raw_options is not None:
         strategy = strategy.model_copy(update={"raw": raw_options})
@@ -129,55 +192,38 @@ def build_plan(
                 "style_seed": style_seed.label_of(settings),
             }
         )
-        if plan.mode == "cross_narration":
-            plan = modes_w5.refresh_cross_candidates(plan, source_durations)
+        if policy.post_build:
+            post = globals().get(policy.post_build)
+            if callable(post):
+                plan = post(plan, **inputs)
         return bind_contract(apply_transitions(plan))
 
-    if mode == "raw_clip":
-        return _finish(
-            modes.build_raw_clip(
-                scenes,
-                highlights,
-                strategy,
-                material,
-                history_spans=history_spans,
-                storyline=storyline,
-                promo_task=promo_task,
+    inputs: dict[str, Any] = {
+        "scenes": scenes,
+        "highlights": highlights,
+        "strategy": strategy,
+        "material": material,
+        "settings": settings,
+        "source_durations": source_durations,
+        "spine": spine,
+        "storyline": storyline,
+        "promo_task": promo_task,
+        "history_spans": history_spans,
+    }
+    if not policy.builder:
+        if policy.script_driven:
+            raise ValueError(
+                "剧情解说为剧本驱动，不经规则编排（走 script_driver.script_dialogue_plan）"
             )
-        )
-    if mode == "intro_narration":
-        return _finish(
-            modes.build_intro(
-                scenes, strategy, material, settings=settings,
-                source_durations=source_durations,
-            )
-        )
-    if mode == "cross_narration":
-        return _finish(
-            modes_w5.build_cross(scenes, strategy, material, source_durations, settings)
-        )
-    if mode == "dialogue_narration":
         raise ValueError(
-            "剧情解说为剧本驱动，不经规则编排（走 script_driver.script_dialogue_plan）"
+            f"模式暂未支持: {mode}（{MODE_LABELS.get(mode, mode)} 将随后续阶段启用）"
         )
-    if mode == "full_narration":
-        return _finish(
-            modes_w8.build_full(
-                scenes, strategy, spine, source_durations, settings, material=material
-            )
+    builder = globals().get(policy.builder)
+    if not callable(builder):
+        raise ValueError(
+            f"模式暂未支持: {mode}（{MODE_LABELS.get(mode, mode)} 将随后续阶段启用）"
         )
-    if mode == "dual_host_chat":
-        return _finish(modes_p2.build_dual_host(scenes, strategy, material, settings))
-    if mode == "inner_monologue":
-        return _finish(modes_p2.build_monologue(scenes, strategy, material, settings))
-    if mode == "long_story":
-        return _finish(
-            modes_p3.build_long_story(
-                scenes, strategy, material, settings=settings, storyline=storyline
-            )
-        )
-    raise ValueError(f"模式暂未支持: {mode}（{MODE_LABELS.get(mode, mode)} 将随后续阶段启用）")
-
+    return _finish(builder(**inputs))
 
 _NEAR_GAP_S = 1.0  # 近邻衔接阈值：段间隔小于此值视为同镜头连续推进
 # 强拍呼吸窗（v0.2.6 W8·highlight 留白）：强拍句窗尾追加一段原声直通——旁白停、

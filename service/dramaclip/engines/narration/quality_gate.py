@@ -15,6 +15,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.conversion import CTA_TOKENS, _cta_text
 from dramaclip.engines.narration.models import PlanData
 
@@ -53,7 +54,9 @@ _DIMENSION: dict[str, str] = {
 }
 
 #: mode_audit 规则 → 质量门升级（L1）与镜像（L2）。
-_MODE_L1 = frozenset({"MODE_DUAL_NO_EVIDENCE", "MODE_DUAL_NOT_DUCKED"})
+_MODE_L1 = frozenset(
+    rule for policy in mode_vocab.MODE_POLICIES for rule in policy.l1_rules
+)
 _MODE_L2: dict[str, str] = {
     "MODE_ORDER_INVERTED": "Q5",
     "MODE_RAW_DIALOGUE_GAP": "Q4",
@@ -233,10 +236,18 @@ def _hook_power(score_dims: Any) -> float | None:
     return float(raw)
 
 
+def _policy_of(mode: str) -> mode_vocab.ModePolicy | None:
+    try:
+        return mode_vocab.policy_of(mode)
+    except KeyError:
+        return None
+
+
 def _hook_rows(
     plan: PlanData, material: Any, score_dims: Any
 ) -> list[dict[str, Any]]:
-    if plan.mode == "raw_clip":
+    policy = _policy_of(plan.mode)
+    if policy is not None and not policy.tts:
         opening = _raw_opening_text(plan, material)
         if not opening:
             return []
@@ -353,7 +364,8 @@ def _original_rows(
 
 
 def _long_intro_rows(plan: PlanData, material: Any) -> list[dict[str, Any]]:
-    if plan.mode != "long_story":
+    policy = _policy_of(plan.mode)
+    if policy is None or not policy.episode_intros:
         return []
     used_ids = list(dict.fromkeys(seg.episode_id for seg in plan.timeline))
     if not used_ids:
@@ -520,7 +532,8 @@ def _merge(
 
 
 def _hook_replace_rules(plan: PlanData, material: Any) -> set[str]:
-    if plan.mode == "raw_clip" and material is None:
+    policy = _policy_of(plan.mode)
+    if policy is not None and not policy.tts and material is None:
         return set()
     return {REASON_HOOK_FAILED, REASON_HOOK_UNTESTED}
 
@@ -585,7 +598,8 @@ def apply(
 
 def apply_hook(plan: PlanData, score_dims: Any) -> PlanData:
     """评分回写后只重评开场钩子（Q1），其余质量行原样保留。"""
-    if plan.mode == "raw_clip":
+    policy = _policy_of(plan.mode)
+    if policy is not None and not policy.tts:
         return plan
     replace = {REASON_HOOK_FAILED, REASON_HOOK_UNTESTED}
     return _merge(plan, replace, _hook_rows(plan, None, score_dims))

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from dramaclip.engines.narration.mode_vocab import (
@@ -10,8 +12,10 @@ from dramaclip.engines.narration.mode_vocab import (
     _NO_TTS_MODES,
     _SCRIPT_DRIVEN_MODES,
     _ZERO_COPY_MODES,
+    MODE_POLICIES,
     SUPPORTED_MODES,
     expected_copy_source,
+    policy_of,
     spec_of,
 )
 
@@ -50,3 +54,45 @@ def test_spec_of_round_trips_and_rejects_unknown() -> None:
         assert spec_of(mode).name == mode
     with pytest.raises(KeyError):
         spec_of("highlight_cut")  # 下线模式不在注册表（migrations/027 已清）
+
+
+def test_policy_rows_declare_dispatch_and_rule_tiers() -> None:
+    dims = {"Q1", "Q2", "Q3", "Q4", "Q5"}
+    for policy in MODE_POLICIES:
+        assert policy.audit, f"{policy.name} 缺结构审查入口"
+        assert policy.builder or policy.script_driven, f"{policy.name} 缺规则编排入口"
+        assert {"MODE_EMPTY_TIMELINE", "MODE_NONPOSITIVE_DURATION"} <= set(policy.l0)
+        assert set(policy.l1) <= dims
+        assert set(policy.l0).isdisjoint(policy.l2)
+        assert set(policy.l0).isdisjoint(policy.l1_rules)
+        assert set(policy.l2).isdisjoint(policy.l1_rules)
+
+
+def test_policy_carries_cost_and_structure_flags() -> None:
+    assert policy_of("raw_clip").order_exempt_promo == ("pull_new", "retain")
+    assert policy_of("raw_clip").task_scoped is True
+    assert policy_of("long_story").task_scoped is False
+    assert policy_of("long_story").episode_intros is True
+    assert policy_of("full_narration").costs["narration.cost.full_max_scenes"] == "8"
+    assert policy_of("dual_host_chat").costs["narration.cost.dual_max_scenes"] == "5"
+    assert policy_of("long_story").costs["narration.cost.long_max_episodes"] == "3"
+    dialogue = policy_of("dialogue_narration")
+    assert dialogue.script_driven and dialogue.builder == ""
+
+
+def test_pipeline_and_audit_dispatch_follow_policy_registry() -> None:
+    import inspect
+
+    from dramaclip.engines.narration import mode_audit, pipeline
+
+    source = Path(inspect.getsourcefile(pipeline) or "").read_text(encoding="utf-8")
+    start = source.index("def build_plan(")
+    end = source.index("_NEAR_GAP_S", start)
+    block = source[start:end]
+    assert "if mode ==" not in block
+    assert "if plan.mode ==" not in block
+    for policy in MODE_POLICIES:
+        if policy.builder:
+            assert callable(getattr(pipeline, policy.builder))
+        assert mode_audit._CHECKERS[policy.name] is getattr(mode_audit, policy.audit)
+    assert set(mode_audit._CHECKERS) == set(SUPPORTED_MODES)

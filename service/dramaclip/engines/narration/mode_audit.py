@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.casting import MaterialByEpisode
 from dramaclip.engines.narration.findings import Finding, ReviewReport
 from dramaclip.engines.narration.models import PlanData
@@ -95,7 +96,11 @@ def _common(plan: PlanData) -> list[Finding]:
     # 纯原片剪辑的两种形态按设计重排时间轴：投流切片 climax 前置开场、二创回顾按
     # 冲突分降序跳时间序——同集内「回到更早位置」是形态承诺，不是走样（结尾钩子片
     # 仍是时间序，照查）。
-    reorder_by_design = plan.mode == "raw_clip" and plan.promo_task in ("pull_new", "retain")
+    try:
+        exempt = mode_vocab.policy_of(plan.mode).order_exempt_promo
+    except KeyError:
+        exempt = ()
+    reorder_by_design = plan.promo_task in exempt
     for index, segment in enumerate(plan.timeline if not reorder_by_design else []):
         last = same_episode.get(segment.episode_id)
         if last is not None and segment.start < last:
@@ -449,15 +454,10 @@ def _audit_long_story(
     return found
 
 
-_CHECKERS = {
-    "raw_clip": _audit_raw_clip,
-    "intro_narration": _audit_intro,
-    "cross_narration": _audit_cross,
-    "full_narration": _audit_full,
-    "dialogue_narration": _audit_dialogue,
-    "dual_host_chat": _audit_dual_host,
-    "inner_monologue": _audit_monologue,
-    "long_story": _audit_long_story,
+_CHECKERS: dict[str, Callable[..., list[Finding]]] = {
+    policy.name: checker
+    for policy in mode_vocab.MODE_POLICIES
+    if (checker := globals().get(policy.audit)) is not None
 }
 
 

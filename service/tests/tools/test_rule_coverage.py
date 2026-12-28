@@ -59,3 +59,10 @@ def test_check_counts_only_go_down() -> None:
         if check.severity == "hard"
     }
     assert len(hard_rules) <= _MAX_HARD_RULES
+
+
+def test_mode_audit_rules_match_policy_registry() -> None:
+    coverage = rule_coverage.scan()
+    assert coverage.unregistered_mode_rules == []
+    assert coverage.unused_policy_rules == []
+    assert coverage.policy_severity_mismatch == []
