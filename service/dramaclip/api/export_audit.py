@@ -274,7 +274,11 @@ def _covered_ratio(
 
 
 def _probe_silence_quality(
-    context: AppContext, output_path: str, narration_mode: str
+    context: AppContext,
+    output_path: str,
+    narration_mode: str,
+    *,
+    plan_data: PlanData | None = None,
 ) -> None:
     """导出后静默体检三判定：开场 3 秒 / 结尾 3 秒 / 中段死气段。
 
@@ -291,7 +295,12 @@ def _probe_silence_quality(
 
     # 入参是方案行的卡片 id（变体=v_ 号）：归到基础模式再比，不靠「变体恰好不在集合里」
     settings = getattr(context, "settings", None) or {}
-    if mode_templates.base_of(narration_mode, settings) in _NO_TTS_MODES:
+    resolved = (
+        mode_templates.resolve_plan(plan_data, settings, fallback_id=narration_mode)
+        if plan_data is not None
+        else mode_templates.resolve(narration_mode, settings)
+    )
+    if resolved.base in _NO_TTS_MODES:
         return
     try:
         duration_s = 0.0

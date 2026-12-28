@@ -91,10 +91,12 @@ def _safe_filename(name: str) -> str:
     return cleaned.replace(" ", "_")[:40] or "project"
 
 
-def _engine_mode(card_id: str, context: AppContext) -> str:
-    """卡片 id → 引擎身份。方案行/导出行存的是卡片 id（变体是 ``v_`` 号）：凡是查
-    模式表（自检的旁白段期望）或往文件名里拼的场合都要先归到基础模式——变体 id
-    查表会落进默认档，拼进文件名则是一串用户认不出的号。"""
+def _engine_mode(card_id: str, context: AppContext, plan_data: PlanData | None = None) -> str:
+    """模板 id → 引擎身份：优先读方案冻结快照，旧方案回退按卡片 id 解析。"""
+    if plan_data is not None:
+        return mode_templates.resolve_plan(
+            plan_data, context.settings, fallback_id=card_id
+        ).base
     return mode_templates.base_of(card_id, context.settings)
 
 
@@ -314,7 +316,7 @@ def render_export(
     safe_name = _safe_filename(project_name)
     # 文件名里的模式段写引擎身份（变体 id 是一串无意义的号，用户在输出目录里认不出）
     card_id = str(plan_row["narration_mode"] or "")
-    resolved = mode_templates.resolve(card_id, context.settings)
+    resolved = mode_templates.resolve_plan(plan_data, context.settings, fallback_id=card_id)
     mode_tag = resolved.base
     raw_subtitles = raw_variants.allows_subtitle(resolved.params)
     raw_bgm = raw_variants.allows_bgm(resolved.params)
@@ -451,7 +453,7 @@ def render_export(
     # 成片静默体检（W6）：零文案模式跳过；解说模式无声开场/结尾、中段死气段留痕
     # （_probe_silence_quality 自带 try-except，不会抛出）
     _probe_silence_quality(
-        context, str(out_path), str(plan_row["narration_mode"] or ""),
+        context, str(out_path), str(plan_row["narration_mode"] or ""), plan_data=plan_data,
     )
     # 四项自检（09-10 #29：导出期产出字段）：增强项绝不挡导出，留 NULL 也要留痕
     try:

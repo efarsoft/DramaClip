@@ -496,7 +496,7 @@ def _selfcheck_one(context: AppContext, export_id: str) -> bool:
         has_audio=media.has_audio,
         # 自检表按引擎身份查（片头解说只要求 1 段旁白）：卡片 id 里的变体号查不到，
         # 会落进默认档「多段」，把一条正确的片头解说变体判成旁白段不足。
-        mode=_engine_mode(str(row["narration_mode"] or ""), context),
+        mode=_engine_mode(str(row["narration_mode"] or ""), context, plan_data),
         budget_s=None if plan_data is None else _declared_duration_s(plan_data),
         planned_segments=None if plan_data is None else _planned_narration_segments(plan_data),
         segment_count=0 if plan_data is None else len(plan_data.timeline),

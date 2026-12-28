@@ -280,3 +280,7 @@ class PlanData(BaseModel):
     increment: dict[str, Any] | None = Field(default=None, exclude=True)
     # 复述质检结论（生成链内部传递，供有效增量判官引用；不落 plan_data）
     retell_passed: bool | None = Field(default=None, exclude=True)
+    # 模板身份与冻结快照：规划时写入；旧方案缺省按 mode/行内 narration_mode 回退解析
+    template_id: str = ""
+    template_version: int = 0
+    template_policy: dict[str, Any] | None = None

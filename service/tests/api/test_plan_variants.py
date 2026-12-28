@@ -912,6 +912,11 @@ def test_plan_variants_writes_k_plans_without_rendering(
     for row in plans:
         plan = PlanData.model_validate(row["plan_data"])
         assert plan.planner == "llm_script"
+        assert plan.template_id == "full_narration"
+        assert plan.template_version == 1
+        assert plan.template_policy is not None
+        assert plan.template_policy["base"] == "full_narration"
+        assert plan.template_policy["policy"]["name"] == "full_narration"
         assert all(not text.audio_path for text in plan.narration_texts), (
             "规划不得配音，勾选导出时再合成"
         )
@@ -967,6 +972,10 @@ def test_variant_plans_run_on_the_base_engine_with_overridden_briefs(
     assert plan.mode == base_plan.mode == "full_narration", (
         "引擎身份是基础模式：自检/渲染/导出都按它分流"
     )
+    assert plan.template_id == variant_id and base_plan.template_id == "full_narration"
+    assert plan.template_policy is not None
+    assert plan.template_policy["template_id"] == variant_id
+    assert plan.template_policy["prompts"]["brief.role_identity"] == override
     assert any(text.brief == override for text in plan.narration_texts), "变体的覆盖没到槽位"
     assert all(text.brief != override for text in base_plan.narration_texts), "覆盖漏进了基础卡"
 

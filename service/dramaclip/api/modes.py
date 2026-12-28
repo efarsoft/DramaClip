@@ -256,13 +256,13 @@ def _known_template(context: AppContext, params: dict[str, Any]) -> str:
 def _preset_params(context: AppContext, mode: str) -> dict[str, str] | None:
     """取一张预设（内置模式卡 / 内置出片模板卡 / 自定义模板）当前绑定的出片参数；
     未知卡 id 返回 None。三者对称：都能挂可编辑、可重置的出片参数包。"""
-    template = mode_templates.all_templates(context.settings).get(mode)
-    if template is not None:
-        return dict(template.params)
     if mode in SUPPORTED_MODES:
         fields = mode_meta.parse_overrides(context.settings).get(mode, {})
         params = fields.get("params")
         return dict(params) if isinstance(params, dict) else {}
+    template = mode_templates.all_templates(context.settings).get(mode)
+    if template is not None:
+        return dict(template.params)
     return None
 
 

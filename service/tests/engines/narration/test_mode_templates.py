@@ -21,6 +21,7 @@ import pytest
 
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration import mode_meta, mode_templates, mode_vocab
+from dramaclip.engines.narration.models import PlanData
 from tests.engines.narration import test_slot_briefs
 
 _HOOK = "brief.intro_hook"
@@ -340,3 +341,62 @@ def test_brief_defaults_follow_the_registry() -> None:
     assert set(defaults) == set(mode_templates.BASE_BRIEF_KEYS["long_story"])
     expected = llm_prompts.SPEC_BY_KEY["brief.long_intro_first"].default
     assert defaults["brief.long_intro_first"] == expected
+
+
+def test_builtin_modes_are_builtin_templates_with_policy() -> None:
+    templates = mode_templates.all_templates({})
+    for mode in mode_vocab.SUPPORTED_MODES:
+        spec = templates[mode]
+        assert (spec.id, spec.base, spec.source) == (mode, mode, "builtin")
+        resolved = mode_templates.resolve(mode, {})
+        assert resolved.template_id == mode
+        assert resolved.source == "builtin"
+        assert resolved.policy is mode_vocab.policy_of(mode)
+        assert resolved.policy is not None and resolved.policy.name == mode
+    card = mode_templates.resolve("t_a0000001", {})
+    assert card.source == "builtin"
+    assert card.policy is mode_vocab.policy_of("dialogue_narration")
+
+
+def test_resolved_template_snapshot_and_resolve_plan() -> None:
+    table, variant = mode_templates.create(
+        {}, base="intro_narration", label="悬疑加强版", briefs={"brief.intro_hook": "x"}
+    )
+    settings = _stored(table)
+    resolved = mode_templates.resolve(variant.id, settings)
+    snapshot = resolved.snapshot()
+    assert snapshot["template_id"] == variant.id
+    assert snapshot["base"] == "intro_narration"
+    assert snapshot["version"] == variant.version
+    assert snapshot["prompts"] == {"brief.intro_hook": "x"}
+    assert snapshot["policy"]["name"] == "intro_narration"
+    restored = mode_templates.ResolvedTemplate.from_snapshot(snapshot)
+    assert restored is not None
+    assert restored.template_id == variant.id
+    assert restored.base == "intro_narration"
+    assert dict(restored.briefs) == {"brief.intro_hook": "x"}
+
+    plan = PlanData(
+        mode="intro_narration",
+        template_id=variant.id,
+        template_version=resolved.version,
+        template_policy=snapshot,
+    )
+    reloaded = PlanData.model_validate(plan.model_dump())
+    assert reloaded.template_id == variant.id and reloaded.template_policy == snapshot
+    # 快照优先：即使 settings 里模板已删除，历史方案仍按冻结的 briefs 解析
+    from_snapshot = mode_templates.resolve_plan(plan, {})
+    assert from_snapshot.mode == variant.id
+    assert dict(from_snapshot.briefs) == {"brief.intro_hook": "x"}
+    # 旧方案缺省：用行内 narration_mode 回退，再退回 plan.mode
+    old = PlanData(mode="intro_narration")
+    assert mode_templates.resolve_plan(old, settings, fallback_id=variant.id).mode == variant.id
+    assert mode_templates.resolve_plan(old, {}).base == "intro_narration"
+
+
+def test_template_version_bumps_on_update() -> None:
+    table = _intro_variant(**{_HOOK: "x"})
+    variant = next(iter(table.values()))
+    renamed = mode_templates.update(table, variant.id, label="新名")
+    assert renamed[variant.id].version == variant.version + 1
+    assert mode_templates.parse_templates(_stored(renamed))[variant.id].version == 2

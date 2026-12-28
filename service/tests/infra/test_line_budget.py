@@ -76,7 +76,8 @@ _FILE_RATCHET: dict[str, int] = {
     # 失败批处理策略：致命错误判定抽为模块函数，非致命连续失败改为警告并继续，
     # 不再因连续条数 raise 停批；待失败归因词表外迁后随降随收。
     # 增量上下文注入与报告落库串（同一条单方案落库链，随批量编排拆分时一起收）。
-    "dramaclip/flows/plan_runner.py": 838,
+    # +6：模板身份与策略快照写入（template_id/template_version/template_policy）。
+    "dramaclip/flows/plan_runner.py": 844,
 }
 
 _FUNC_RATCHET: dict[str, int] = {
@@ -84,7 +85,8 @@ _FUNC_RATCHET: dict[str, int] = {
     # 选集链路（episode_ids/纯原片历史去重）批次恢复落地后升到 205，随降随收。
     # +13（证据三档）：本次证据口径覆盖并入作业设置 + warn 档作业日志留痕。
     "dramaclip/flows/plan_runner.py::_run_plan_variants": 260,
-    "dramaclip/flows/plan_runner.py::_plan_one": 155,
+    # +6：模板身份与策略快照三字段写入（与文件行帽同笔）。
+    "dramaclip/flows/plan_runner.py::_plan_one": 161,
     "dramaclip/flows/analysis_episode.py::_analyze_one": 206,
     "dramaclip/api/export_render.py::render_export": 298,
     # +6（2026-12-09 并行主题）：侧链路 apad=whole_dur 补齐到段长再进

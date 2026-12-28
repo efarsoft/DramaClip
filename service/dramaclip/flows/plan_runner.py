@@ -732,6 +732,9 @@ def _plan_one(
             "style_seed": style_seed.label_of(settings),
             "promo_task": promo_task,
             "evidence_warnings": list(variant.evidence_warnings),
+            "template_id": resolved.template_id,
+            "template_version": resolved.version,
+            "template_policy": resolved.snapshot(),
         }
         plan = plan.model_copy(update=meta)
         _warn_high_overlap(context.notifier, plan, accepted_plans or [])
@@ -832,6 +835,9 @@ def _plan_one(
             "arc": variant.arc,
             "promo_task": promo_task,
             "evidence_warnings": list(variant.evidence_warnings),
+            "template_id": resolved.template_id,
+            "template_version": resolved.version,
+            "template_policy": resolved.snapshot(),
         }
     )
     # 模式结构审查 + 质量门收口放在最后：文案已定稿、时间轴已回填。

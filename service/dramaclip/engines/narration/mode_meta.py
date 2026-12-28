@@ -183,8 +183,10 @@ def merged_cards(settings: dict[str, str]) -> list[ModeCard]:
         _builtin_cards(overrides), key=lambda card: (card.order, default_order_of(card.mode))
     )
     # 出片模板卡：内置卡在前、用户卡在后（all_templates 已按此序），都挂到各自基础卡后。
-    by_base: dict[str, list[mode_templates.ModeTemplate]] = {}
+    by_base: dict[str, list[mode_templates.TemplateSpec]] = {}
     for template in mode_templates.all_templates(settings).values():
+        if template.id == template.base:
+            continue
         by_base.setdefault(template.base, []).append(template)
     cards: list[ModeCard] = []
     for card in builtin:

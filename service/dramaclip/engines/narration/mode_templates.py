@@ -3,7 +3,7 @@
 
 引擎身份仍走内置模式：出片链路按 `base_of()` 取基础模式分流（`PlanData.mode`、自检
 表、渲染、导出审计全不认卡片 id），卡片只决定「叫什么、每个槽写什么、按什么配方出片」。
-规划期 brief 覆盖叠在 settings 上（`ResolvedMode.layer`）；params 覆盖不经 layer，
+规划期 brief 覆盖叠在 settings 上（`ResolvedTemplate.layer`）；params 覆盖不经 layer，
 由显式的「套用」动作写进 `projects.settings`（规划链 `_effective_settings` 已支持项目
 覆盖）与（Path①）全局——切全局的项靠工厂基线快照支持「随时重置」。
 
@@ -26,6 +26,7 @@ import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration import mode_vocab
@@ -131,10 +132,11 @@ VALID_PROMO_TASKS: frozenset[str] = frozenset({"pull_new", "follow_next", "retai
 
 
 @dataclass(frozen=True)
-class ModeTemplate:
-    """一条出片预设（已清洗）：``briefs`` 只含白名单内的非空覆盖，
+class TemplateSpec:
+    """一条出片模板（已清洗）：``briefs`` 只含白名单内的非空覆盖，
     ``params`` 只含 ``TEMPLATE_PARAM_KEYS`` 内的非空出片参数，
-    ``promo_tasks`` 是套用到项目时推荐的交付形态默认（非 settings 键）。"""
+    ``promo_tasks`` 是套用到项目时推荐的交付形态默认（非 settings 键）。
+    ``source`` 区分出厂内置与用户模板；``version`` 随每次改写递增，供方案快照锚定。"""
 
     id: str
     base: str
@@ -144,33 +146,43 @@ class ModeTemplate:
     params: dict[str, str] = field(default_factory=dict)
     promo_tasks: tuple[str, ...] = ()
     archived: bool = False
+    version: int = 1
+    source: str = "user"
+
+
+#: 旧名兼容：现有 API/测试仍可按 ModeTemplate 引用模板规格。
+ModeTemplate = TemplateSpec
 
 
 #: 内置出片模板卡：随代码发布、不可编辑/归档；id 用 ``t_`` 前缀避开用户条目空间，
 #: 且 settings 里的同名条目会被 _clean 拒绝（防用户配置覆盖内置卡）。
-BUILTIN_TEMPLATES: dict[str, ModeTemplate] = {
-    "t_a0000001": ModeTemplate(
+BUILTIN_TEMPLATES: dict[str, TemplateSpec] = {
+    "t_a0000001": TemplateSpec(
+        source="builtin",
         id="t_a0000001",
         base="dialogue_narration",
         label="单冲突高密版",
         desc="3–8 秒强钩子 + 一条主因果线 + 结尾硬悬念",
         briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_DENSE_BRIEF},
     ),
-    "t_a0000004": ModeTemplate(
+    "t_a0000004": TemplateSpec(
+        source="builtin",
         id="t_a0000004",
         base="dialogue_narration",
         label="观点角度",
         desc="先立一句主观点，用原剧证据与可选背景资料撑住它",
         briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_OPINION_BRIEF},
     ),
-    "t_a0000005": ModeTemplate(
+    "t_a0000005": TemplateSpec(
+        source="builtin",
         id="t_a0000005",
         base="dialogue_narration",
         label="盘点角度",
         desc="只盘点本剧的角色、名场面或反转，逐项给证据",
         briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_LIST_BRIEF},
     ),
-    "t_a0000002": ModeTemplate(
+    "t_a0000002": TemplateSpec(
+        source="builtin",
         id="t_a0000002",
         base="raw_clip",
         label="跨集高光混剪",
@@ -182,7 +194,8 @@ BUILTIN_TEMPLATES: dict[str, ModeTemplate] = {
         },
         promo_tasks=("retain",),
     ),
-    "t_a0000003": ModeTemplate(
+    "t_a0000003": TemplateSpec(
+        source="builtin",
         id="t_a0000003",
         base="raw_clip",
         label="金句大字",
@@ -193,22 +206,135 @@ BUILTIN_TEMPLATES: dict[str, ModeTemplate] = {
 }
 
 @dataclass(frozen=True)
-class ResolvedMode:
-    """一张卡归到引擎身份后的结果：``mode`` 是卡片 id，``base`` 是编排器认的身份。"""
+class ResolvedTemplate:
+    """模板 id 解析后的运行态：模板身份、基础模式、策略与覆盖全部收在一处。
+
+    ``mode`` 保留旧字段名（=模板 id），``template_id`` 属性同值；``base`` 是编排器
+    与渲染认的基础模式；``policy`` 是该基础模式的 ModePolicy；``briefs``/``params``/
+    ``promo_tasks`` 是模板覆盖。内置模式模板与内置/用户模板卡都走这一形状。
+    """
 
     mode: str
     base: str
     briefs: Mapping[str, str] = field(default_factory=dict)
     params: Mapping[str, str] = field(default_factory=dict)
     promo_tasks: tuple[str, ...] = ()
+    policy: mode_vocab.ModePolicy | None = None
+    version: int = 1
+    source: str = "user"
+    label: str = ""
+    desc: str = ""
+
+    @property
+    def template_id(self) -> str:
+        return self.mode
 
     def layer(self, settings: dict[str, str]) -> dict[str, str]:
         """规划期用的 settings：变体把 brief 覆盖叠上去；内置原样返回同一个对象
         （内置路径连对象身份都不变，出厂行为逐字节不动的把握在这）。"""
         return {**settings, **self.briefs} if self.briefs else settings
 
+    def snapshot(self) -> dict[str, Any]:
+        """冻结快照：随方案落库，历史方案渲染/审计读它而非当前模板设置。"""
+        policy = self.policy
+        policy_data: dict[str, Any] | None = None
+        if policy is not None:
+            policy_data = {
+                "name": policy.name,
+                "tts": policy.tts,
+                "script_driven": policy.script_driven,
+                "builder": policy.builder,
+                "audit": policy.audit,
+                "post_build": policy.post_build,
+                "l0": list(policy.l0),
+                "l1": list(policy.l1),
+                "l1_rules": list(policy.l1_rules),
+                "l2": list(policy.l2),
+                "costs": dict(policy.costs),
+                "episode_intros": policy.episode_intros,
+                "order_exempt_promo": list(policy.order_exempt_promo),
+                "task_scoped": policy.task_scoped,
+            }
+        return {
+            "template_id": self.mode,
+            "base": self.base,
+            "version": self.version,
+            "source": self.source,
+            "label": self.label,
+            "desc": self.desc,
+            "prompts": dict(self.briefs),
+            "params": dict(self.params),
+            "promo_tasks": list(self.promo_tasks),
+            "policy": policy_data,
+        }
 
-def parse_templates(settings: dict[str, str]) -> dict[str, ModeTemplate]:
+    @classmethod
+    def from_snapshot(
+        cls, data: Mapping[str, Any], *, fallback_id: str = ""
+    ) -> ResolvedTemplate | None:
+        """从方案里的冻结快照还原运行态；坏快照返回 None 让调用方回退现解析。"""
+        base = data.get("base")
+        template_id = data.get("template_id") or fallback_id or base
+        if not isinstance(base, str) or not base or not isinstance(template_id, str):
+            return None
+        raw_prompts = data.get("prompts")
+        raw_params = data.get("params")
+        raw_tasks = data.get("promo_tasks")
+        prompts = (
+            {str(k): str(v) for k, v in raw_prompts.items()}
+            if isinstance(raw_prompts, Mapping)
+            else {}
+        )
+        params = (
+            {str(k): str(v) for k, v in raw_params.items()}
+            if isinstance(raw_params, Mapping)
+            else {}
+        )
+        tasks = tuple(str(x) for x in raw_tasks) if isinstance(raw_tasks, list) else ()
+        try:
+            policy = mode_vocab.policy_of(base)
+        except KeyError:
+            policy = None
+        version_raw = data.get("version")
+        version = version_raw if isinstance(version_raw, int) else 1
+        return cls(
+            mode=template_id,
+            base=base,
+            briefs=prompts,
+            params=params,
+            promo_tasks=tasks,
+            policy=policy,
+            version=max(version, 1),
+            source=str(data.get("source") or "user"),
+            label=str(data.get("label") or ""),
+            desc=str(data.get("desc") or ""),
+        )
+
+
+#: 旧名兼容：ResolvedMode 仍可用。
+ResolvedMode = ResolvedTemplate
+
+
+def builtin_base_templates() -> dict[str, TemplateSpec]:
+    """内置 8 个模式的身份模板（id 沿用模式名，顺序跟 mode_vocab 注册序一致）。"""
+    from dramaclip.engines.narration import mode_meta
+
+    cards = {card.mode: card for card in mode_meta.default_cards()}
+    return {
+        mode: TemplateSpec(
+            id=mode,
+            base=mode,
+            label=cards[mode].label,
+            desc=cards[mode].desc,
+            version=1,
+            source="builtin",
+        )
+        for mode in mode_vocab.SUPPORTED_MODES
+        if mode in cards
+    }
+
+
+def parse_templates(settings: dict[str, str]) -> dict[str, TemplateSpec]:
     """读 settings 里的变体表：逐条白名单清洗，坏条目整条丢、不掀整表。
 
     JSON 坏了回空表；id 不合形状、基础模式不能带变体、名为空、brief 键不在该
@@ -223,7 +349,7 @@ def parse_templates(settings: dict[str, str]) -> dict[str, ModeTemplate]:
         return {}
     if not isinstance(data, dict):
         return {}
-    out: dict[str, ModeTemplate] = {}
+    out: dict[str, TemplateSpec] = {}
     for key, fields in data.items():
         template = _clean(str(key), fields)
         if template is not None:
@@ -231,12 +357,16 @@ def parse_templates(settings: dict[str, str]) -> dict[str, ModeTemplate]:
     return out
 
 
-def all_templates(settings: dict[str, str]) -> dict[str, ModeTemplate]:
-    """全部出片模板卡：内置在前（固定序）、用户在前者之后（JSON 序）。"""
-    return {**BUILTIN_TEMPLATES, **parse_templates(settings)}
+def all_templates(settings: dict[str, str]) -> dict[str, TemplateSpec]:
+    """全部出片模板：内置 8 张身份模板 → 内置模板卡 → 用户模板（JSON 序）。"""
+    return {
+        **builtin_base_templates(),
+        **BUILTIN_TEMPLATES,
+        **parse_templates(settings),
+    }
 
 
-def _clean(key: str, fields: object) -> ModeTemplate | None:
+def _clean(key: str, fields: object) -> TemplateSpec | None:
     if not _ID_RE.match(key) or not isinstance(fields, dict) or key in BUILTIN_TEMPLATES:
         return None
     base = fields.get("base")
@@ -266,7 +396,13 @@ def _clean(key: str, fields: object) -> ModeTemplate | None:
     if not briefs and not params and not promo_tasks:
         return None  # 与基础模式毫无差异的条目不是卡，是噪声
     desc = fields.get("desc")
-    return ModeTemplate(
+    raw_version = fields.get("version")
+    version = (
+        raw_version
+        if isinstance(raw_version, int) and not isinstance(raw_version, bool) and raw_version > 0
+        else 1
+    )
+    return TemplateSpec(
         id=key,
         base=str(base),
         label=label.strip(),
@@ -275,23 +411,57 @@ def _clean(key: str, fields: object) -> ModeTemplate | None:
         params=params,
         promo_tasks=tuple(promo_tasks),
         archived=fields.get("archived") is True,
+        version=version,
+        source="user",
     )
 
 
-def resolve(mode: str, settings: dict[str, str]) -> ResolvedMode:
-    """卡片 id → 引擎身份。先认内置出片模板卡、再认用户模板；内置模式与未知 id 原样返回
+def resolve(mode: str, settings: dict[str, str]) -> ResolvedTemplate:
+    """模板 id → 运行态。内置 8 模板、内置模板卡、用户模板统一解析；未知 id 原样返回
     （受理校验在 api 层先行拦未知；旧 ultra_short_hook 方案行由此原样过下去）。
     """
     template = all_templates(settings).get(mode)
     if template is None:
-        return ResolvedMode(mode=mode, base=mode)
-    return ResolvedMode(
+        try:
+            policy = mode_vocab.policy_of(mode)
+        except KeyError:
+            policy = None
+        return ResolvedTemplate(mode=mode, base=mode, policy=policy)
+    try:
+        policy = mode_vocab.policy_of(template.base)
+    except KeyError:
+        policy = None
+    return ResolvedTemplate(
         mode=mode,
         base=template.base,
         briefs=template.briefs,
         params=template.params,
         promo_tasks=template.promo_tasks,
+        policy=policy,
+        version=template.version,
+        source=template.source,
+        label=template.label,
+        desc=template.desc,
     )
+
+
+def resolve_plan(
+    plan: Any, settings: dict[str, str], *, fallback_id: str = ""
+) -> ResolvedTemplate:
+    """方案 → 模板运行态：优先读方案冻结快照，旧方案回退按 id 现解析。
+
+    ``fallback_id`` 通常是方案行的 ``narration_mode``（卡片 id）；旧方案没有
+    ``template_id`` 时用它，再退回 ``plan.mode``，保证老库行照常渲染/审计。
+    """
+    template_id = str(
+        getattr(plan, "template_id", "") or fallback_id or getattr(plan, "mode", "")
+    )
+    snapshot = getattr(plan, "template_policy", None)
+    if isinstance(snapshot, Mapping):
+        restored = ResolvedTemplate.from_snapshot(snapshot, fallback_id=template_id)
+        if restored is not None:
+            return restored
+    return resolve(template_id, settings)
 
 
 def base_of(mode: str, settings: dict[str, str]) -> str:
@@ -299,9 +469,8 @@ def base_of(mode: str, settings: dict[str, str]) -> str:
 
 
 def card_ids(settings: dict[str, str]) -> tuple[str, ...]:
-    """当前可选的全部卡片 id：内置模式 + 内置出片模板卡 + 未归档的用户模板（受理校验判据）。"""
-    active = tuple(v.id for v in parse_templates(settings).values() if not v.archived)
-    return (*mode_vocab.SUPPORTED_MODES, *BUILTIN_TEMPLATES, *active)
+    """当前可选的全部模板 id：内置身份模板 + 内置模板卡 + 未归档用户模板（受理校验判据）。"""
+    return tuple(v.id for v in all_templates(settings).values() if not v.archived)
 
 
 def new_id(existing: Iterable[str]) -> str:
@@ -394,7 +563,7 @@ def _require_differs(
 
 
 def create(
-    templates: Mapping[str, ModeTemplate],
+    templates: Mapping[str, TemplateSpec],
     *,
     base: str,
     label: str,
@@ -402,7 +571,7 @@ def create(
     briefs: object = None,
     params: object = None,
     promo_tasks: object = None,
-) -> tuple[dict[str, ModeTemplate], ModeTemplate]:
+) -> tuple[dict[str, TemplateSpec], TemplateSpec]:
     """造一张出片预设，返回 (新表, 新条目)（入参不动）。"""
     if base not in TEMPLATE_BASES:
         raise ValueError(f"这个模式不能带预设：{base}")
@@ -413,7 +582,7 @@ def create(
     clean_params = validate_params(params)
     clean_tasks = validate_promo_tasks(promo_tasks)
     _require_differs(clean_briefs, clean_params, clean_tasks)
-    template = ModeTemplate(
+    template = TemplateSpec(
         id=new_id(templates),
         base=base,
         label=label,
@@ -426,7 +595,7 @@ def create(
 
 
 def update(
-    templates: Mapping[str, ModeTemplate],
+    templates: Mapping[str, TemplateSpec],
     mode: str,
     *,
     label: str | None = None,
@@ -434,7 +603,7 @@ def update(
     briefs: object = None,
     params: object = None,
     promo_tasks: object = None,
-) -> dict[str, ModeTemplate]:
+) -> dict[str, TemplateSpec]:
     """改名/副标题/提示词覆盖/出片参数覆盖/交付形态默认；缺省字段不动。返回新表（入参不动）。"""
     current = _require(templates, mode)
     clean_briefs = validate_briefs(current.base, briefs) if briefs is not None else current.briefs
@@ -452,13 +621,14 @@ def update(
             briefs=clean_briefs,
             params=clean_params,
             promo_tasks=clean_tasks,
+            version=current.version + 1,
         ),
     }
 
 
 def set_archived(
-    templates: Mapping[str, ModeTemplate], mode: str, archived: object
-) -> dict[str, ModeTemplate]:
+    templates: Mapping[str, TemplateSpec], mode: str, archived: object
+) -> dict[str, TemplateSpec]:
     """归档/恢复：软下架，条目与历史方案都不删。恢复受在用上限约束。"""
     current = _require(templates, mode)
     flag = archived is True
@@ -469,14 +639,14 @@ def set_archived(
     return {**templates, mode: replace(current, archived=flag)}
 
 
-def _require(templates: Mapping[str, ModeTemplate], mode: str) -> ModeTemplate:
+def _require(templates: Mapping[str, TemplateSpec], mode: str) -> TemplateSpec:
     template = templates.get(mode)
     if template is None:
         raise ValueError(f"未知预设：{mode}")
     return template
 
 
-def dump(templates: Mapping[str, ModeTemplate]) -> str:
+def dump(templates: Mapping[str, TemplateSpec]) -> str:
     """模板表 → settings 里的 JSON 串（形状与 ``_clean`` 读的那面是同一份，改要两边改）。
 
     params 为空时不写这个键——旧数据（无 params）读作空覆盖，往返稳定，无需迁移。"""
@@ -490,6 +660,7 @@ def dump(templates: Mapping[str, ModeTemplate]) -> str:
                 **({"params": v.params} if v.params else {}),
                 **({"promo_tasks": list(v.promo_tasks)} if v.promo_tasks else {}),
                 "archived": v.archived,
+                "version": v.version,
             }
             for v in templates.values()
         },

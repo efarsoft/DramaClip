@@ -57,10 +57,10 @@ class SubtitlePreparer:
         self.variant_flavor = variant_flavor
         preset_id = context.settings.get("subtitle.default_preset")
         if card_id:
-            # 出片模板卡自带字幕预设：卡片参数优先于全局默认（金句大字= climax）
-            override = mode_templates.resolve(card_id, context.settings).params.get(
-                "subtitle.default_preset"
-            )
+            # 出片模板卡自带字幕预设：冻结快照的参数优先于全局默认（金句大字= climax）
+            override = mode_templates.resolve_plan(
+                self.plan_data, context.settings, fallback_id=card_id
+            ).params.get("subtitle.default_preset")
             if override:
                 preset_id = override
         self.preset = subtitle_presets.get_preset(preset_id)
