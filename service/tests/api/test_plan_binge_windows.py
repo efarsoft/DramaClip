@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from dramaclip.flows.long_story_inputs import storyline_for_span
 from dramaclip.flows.narration import _binge_windows
 
 
@@ -82,3 +83,44 @@ def test_window_width_setting_reads_and_clamps() -> None:
     assert window_width({"narration.cost.long_max_episodes": "9"}) == 5
     assert window_width({"narration.cost.long_max_episodes": "1"}) == 2
     assert window_width({"narration.cost.long_max_episodes": "abc"}) == 3
+
+
+def _candidate() -> dict:
+    return {
+        "name": "药方调包",
+        "episodes": [1, 2, 3],
+        "beats": [
+            {"episode": 1, "quote": "第一拍"},
+            {"episode": 2, "quote": "第二拍"},
+        ],
+        "climax": {"episode": 2, "quote": "第二拍"},
+        "ending": {"episode": 3, "quote": "第三拍"},
+    }
+
+
+def test_storyline_for_span_needs_full_window_coverage() -> None:
+    candidate = _candidate()
+    got = storyline_for_span([candidate], [1, 2, 3])
+    assert got is not None
+    assert [beat.episode for beat in got.beats] == [1, 2]
+    assert got.ending is not None and got.ending.episode == 3
+    assert storyline_for_span([candidate], [1, 2, 4]) is None, "窗口集号必须全部有线内拍点"
+    assert storyline_for_span([candidate], [1, 2, 3], {"药方调包"}) is None
+
+
+def test_binge_variants_attach_matching_candidate_storyline(monkeypatch) -> None:
+    from dramaclip.flows import narration
+
+    monkeypatch.setattr(
+        narration, "_episode_profile", lambda c, e: {1: (50, True), 2: (50, True), 3: (50, True)}
+    )
+    monkeypatch.setattr(narration, "_episode_suspense", lambda c, e: {})
+    monkeypatch.setattr(narration, "_binge_window_hook", lambda c, e, s: "")
+    inputs = [{"number": 1}, {"number": 2}, {"number": 3}]
+    variants = narration._binge_variants(
+        None, "长剧情", inputs, 1, [], None, [_candidate()]
+    )
+    assert len(variants) == 1
+    assert variants[0].storyline is not None
+    assert variants[0].storyline.ending is not None
+    assert variants[0].storyline.ending.quote == "第三拍"

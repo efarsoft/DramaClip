@@ -79,6 +79,93 @@ def _cost_int(settings: dict[str, str] | None, key: str, default: int) -> int:
     return value if value > 0 else default
 
 
+def _plain(text: str) -> str:
+    """只留字母数字与汉字：引文与台词做粗匹配用。"""
+    return "".join(ch for ch in str(text or "") if ch.isalnum())
+
+
+def _scene_for_quote(
+    episode_scenes: list[EpisodeScene],
+    quote: str,
+    material: MaterialByEpisode | None,
+) -> EpisodeScene | None:
+    """把故事弧引文落回该集场景：命中引文所在 ASR 句的场景。"""
+    needle = _plain(quote)
+    if not needle or not episode_scenes or material is None:
+        return None
+    entry = material.get(episode_scenes[0].episode_id)
+    if entry is None:
+        return None
+    for seg in entry.asr:
+        line = _plain(str(seg.text or ""))
+        if not line or (needle not in line and line not in needle):
+            continue
+        for scene in episode_scenes:
+            if scene.start - 0.05 <= float(seg.start) < scene.end + 0.05:
+                return scene
+    return None
+
+
+def _episode_anchors(
+    groups: list[tuple[int, list[EpisodeScene]]],
+    storyline: Storyline | None,
+    material: MaterialByEpisode | None,
+) -> dict[int, EpisodeScene]:
+    """先定弧后选场：每集锚定故事弧对应场景；无弧/对不上时回退该集最强场景。"""
+    beats_by_episode: dict[int, list[StoryBeat]] = {}
+    if storyline is not None:
+        for beat in [*storyline.beats, storyline.climax, storyline.ending]:
+            if beat is not None:
+                beats_by_episode.setdefault(int(beat.episode), []).append(beat)
+    anchors: dict[int, EpisodeScene] = {}
+    for number, episode_scenes in groups:
+        if not episode_scenes:
+            continue
+        anchor: EpisodeScene | None = None
+        for beat in beats_by_episode.get(number, []):
+            anchor = _scene_for_quote(episode_scenes, beat.quote, material)
+            if anchor is not None:
+                break
+        anchors[number] = anchor or min(episode_scenes, key=casting.score_order)
+    return anchors
+
+
+def _arc_from_anchors(
+    groups: list[tuple[int, list[EpisodeScene]]],
+    anchors: dict[int, EpisodeScene],
+    material: MaterialByEpisode | None,
+) -> Storyline:
+    """由每集锚点场景构建跨集故事弧（先定弧再选场的确定性兜底）。"""
+    beats: list[StoryBeat] = []
+    best: tuple[int, int] | None = None
+    climax: StoryBeat | None = None
+    for number, episode_scenes in groups:
+        anchor = anchors.get(number)
+        if anchor is None or not episode_scenes:
+            continue
+        beat = StoryBeat(episode=number, quote=_strongest_quote(anchor, material))
+        beats.append(beat)
+        rank = (anchor.score, number)
+        if best is None or rank > best:
+            best = rank
+            climax = beat
+    return Storyline(beats=beats, climax=climax, ending=beats[-1] if beats else None)
+
+
+def _arc_covers_groups(
+    storyline: Storyline | None, groups: list[tuple[int, list[EpisodeScene]]]
+) -> bool:
+    if storyline is None:
+        return False
+    episodes = {
+        int(beat.episode)
+        for beat in [*storyline.beats, storyline.climax, storyline.ending]
+        if beat is not None
+    }
+    wanted = {number for number, scenes in groups if scenes}
+    return len(wanted) >= 2 and wanted <= episodes
+
+
 def _episode_groups(
     scenes: list[EpisodeScene], episode_numbers: list[int] | None
 ) -> list[tuple[int, list[EpisodeScene]]]:
@@ -149,6 +236,7 @@ def _select_episode_scenes(
     *,
     peaks_per_episode: int,
     material: MaterialByEpisode | None,
+    anchor: EpisodeScene | None = None,
 ) -> list[EpisodeScene]:
     """单集因果链：冲突峰 topN + 集尾悬念 + 集首钩子 + 必要因果桥段（按时间序）。
 
@@ -162,6 +250,9 @@ def _select_episode_scenes(
     chosen: dict[tuple[float, int], EpisodeScene] = {
         _scene_key(scene): scene for scene in ranked[:peaks_per_episode]
     }
+    if anchor is not None:
+        chosen[_scene_key(anchor)] = anchor
+        best = max(best, anchor.score)
     closing = _closing_scene(episode_scenes, material, best)
     if closing is not None:
         chosen[_scene_key(closing)] = closing
@@ -194,21 +285,9 @@ def _build_arc(
     groups: list[tuple[int, list[EpisodeScene]]],
     material: MaterialByEpisode | None,
 ) -> Storyline:
-    """跨集故事弧：每集最强一场为拍点，冲突最高且偏后的一拍为爆点，末集为收尾。"""
-    beats: list[StoryBeat] = []
-    best: tuple[int, int] | None = None
-    climax: StoryBeat | None = None
-    for number, episode_scenes in groups:
-        if not episode_scenes:
-            continue
-        strongest = min(episode_scenes, key=casting.score_order)
-        beat = StoryBeat(episode=number, quote=_strongest_quote(strongest, material))
-        beats.append(beat)
-        rank = (strongest.score, number)
-        if best is None or rank > best:
-            best = rank
-            climax = beat
-    return Storyline(beats=beats, climax=climax, ending=beats[-1] if beats else None)
+    """无外部故事弧时的兜底：每集最强场景为锚构建跨集弧。"""
+    anchors = _episode_anchors(groups, None, material)
+    return _arc_from_anchors(groups, anchors, material)
 
 
 def _append_episode_block(
@@ -285,8 +364,9 @@ def build_long_story(
     material: MaterialByEpisode | None = None,
     episode_numbers: list[int] | None = None,
     settings: dict[str, str] | None = None,
+    storyline: Storyline | None = None,
 ) -> PlanData:
-    """连续多集窗口：跨集戏弧 + 每集一句导语 + 该集因果链原声段。"""
+    """连续多集窗口：先定跨集戏弧，再在弧上排每集因果链原声段。"""
     max_episodes = long_story.window_width(settings)
     peaks_per_episode = max(
         PEAKS_MIN,
@@ -298,11 +378,18 @@ def build_long_story(
     if not groups:
         return PlanData(mode="long_story", strategy=strategy)
 
+    anchors = _episode_anchors(groups, storyline, material)
+    arc = (
+        storyline
+        if _arc_covers_groups(storyline, groups)
+        else _arc_from_anchors(groups, anchors, material)
+    )
     timeline: list[TimelineSegment] = []
     texts: list[NarrationText] = []
     for position, (number, episode_scenes) in enumerate(groups):
         peaks = _select_episode_scenes(
-            episode_scenes, peaks_per_episode=peaks_per_episode, material=material
+            episode_scenes, peaks_per_episode=peaks_per_episode, material=material,
+            anchor=anchors.get(number),
         )
         if not peaks:
             continue
@@ -322,5 +409,5 @@ def build_long_story(
         timeline=timeline,
         narration_texts=texts,
         strategy=strategy,
-        storyline=_build_arc(groups, material),
+        storyline=arc,
     )

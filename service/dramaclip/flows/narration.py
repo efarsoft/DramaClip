@@ -74,6 +74,9 @@ from dramaclip.flows.long_story_inputs import (
     episode_suspense as _episode_suspense,
 )
 from dramaclip.flows.long_story_inputs import (
+    storyline_for_span as _storyline_for_span,
+)
+from dramaclip.flows.long_story_inputs import (
     window_hook as _binge_window_hook,
 )
 from dramaclip.flows.narration_inputs import (
@@ -857,6 +860,7 @@ def _binge_variants(
     k: int,
     excluded_angles: list[str],
     settings: dict[str, str] | None = None,
+    candidate_storylines: list[dict[str, Any]] | None = None,
 ) -> list[_Variant]:
     """长剧情：K 条 = K 个互不重叠的连续集窗口。
 
@@ -895,12 +899,15 @@ def _binge_variants(
                 f"第 {span[0]}–{span[-1]} 集连着放：这 {len(span)} 集冲突最密，"
                 "看到一半就想追全集"
             )
+        blocked = set(excluded_angles) | {name, base}
+        storyline = _storyline_for_span(candidate_storylines, span, blocked)
         variants.append(
             _Variant(
                 name=name,
                 reason=reason,
                 episode_numbers=list(span),
                 angle_block="",
+                storyline=storyline,
             )
         )
     return variants

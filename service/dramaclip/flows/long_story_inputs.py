@@ -11,6 +11,7 @@ from typing import Any
 
 from dramaclip.context import AppContext
 from dramaclip.engines.analysis.models import AsrSegment
+from dramaclip.engines.narration.models import StoryBeat, Storyline
 from dramaclip.engines.narration.plan_inputs import parse_conflicts
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 
@@ -100,3 +101,66 @@ def window_hook(
             if reason and scene.score > best[0]:
                 best = (scene.score, reason)
     return re.sub(r"[\s，。！？、：；…“”‘’（）()·,.:;!?\"']+", "", best[1])[:12]
+
+
+def _candidate_beat(raw: Any) -> StoryBeat | None:
+    if not isinstance(raw, dict):
+        return None
+    episode_raw = raw.get("episode")
+    if episode_raw is None:
+        return None
+    try:
+        episode = int(episode_raw)
+    except (TypeError, ValueError):
+        return None
+    return StoryBeat(episode=episode, quote=str(raw.get("quote") or ""))
+
+
+def _candidate_storyline(item: dict[str, Any]) -> Storyline | None:
+    beats = [
+        beat
+        for beat in (_candidate_beat(raw) for raw in item.get("beats") or [])
+        if beat is not None
+    ]
+    climax = _candidate_beat(item.get("climax"))
+    ending = _candidate_beat(item.get("ending"))
+    if not beats and climax is None and ending is None:
+        return None
+    return Storyline(beats=beats, climax=climax, ending=ending)
+
+
+def storyline_for_span(
+    candidates: list[dict[str, Any]] | None,
+    span: list[int],
+    blocked: set[str] | None = None,
+) -> Storyline | None:
+    """从项目故事线候选里挑一条覆盖窗口全部集号的线，供长剧情先定弧后选场。"""
+    wanted = {int(number) for number in span}
+    blocked_names = set(blocked or ())
+    for item in candidates or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("name") or "") in blocked_names:
+            continue
+        storyline = _candidate_storyline(item)
+        if storyline is None:
+            continue
+        covered = {
+            int(beat.episode)
+            for beat in [*storyline.beats, storyline.climax, storyline.ending]
+            if beat is not None
+        }
+        if wanted <= covered:
+            beats = [beat for beat in storyline.beats if int(beat.episode) in wanted]
+            climax = (
+                storyline.climax
+                if storyline.climax is not None and int(storyline.climax.episode) in wanted
+                else None
+            )
+            ending = (
+                storyline.ending
+                if storyline.ending is not None and int(storyline.ending.episode) in wanted
+                else (beats[-1] if beats else None)
+            )
+            return Storyline(beats=beats, climax=climax, ending=ending)
+    return None

@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from dramaclip.engines.analysis.models import AsrSegment
 from dramaclip.engines.narration.casting import EpisodeMaterial, stamp
-from dramaclip.engines.narration.models import PlanData, StrategySpec
+from dramaclip.engines.narration.models import (
+    PlanData,
+    StoryBeat,
+    Storyline,
+    StrategySpec,
+)
 from dramaclip.engines.narration.modes_p3 import MAX_EPISODES_PER_PLAN, build_long_story
+from dramaclip.engines.narration.pipeline import build_plan
 from dramaclip.engines.semantic.models import ConflictScore
 
 _STRATEGY = StrategySpec()
@@ -190,3 +196,71 @@ def test_long_story_selects_only_requested_consecutive_episodes() -> None:
     assert _blocks(plan) == ["ep2", "ep3"], "只排给定的连续集，且按播出序"
     assert plan.storyline is not None
     assert [beat.episode for beat in plan.storyline.beats] == [2, 3]
+
+
+def _anchor_fixture() -> tuple[list, dict, Storyline]:
+    scenes = stamp(
+        [
+            (
+                1,
+                "ep1",
+                [
+                    ConflictScore(scene_index=0, start=0.0, end=8.0, score=90),
+                    ConflictScore(scene_index=1, start=20.0, end=28.0, score=80),
+                    ConflictScore(scene_index=2, start=40.0, end=48.0, score=70),
+                    ConflictScore(scene_index=3, start=60.0, end=68.0, score=40),
+                ],
+            ),
+            (
+                2,
+                "ep2",
+                [
+                    ConflictScore(scene_index=0, start=0.0, end=8.0, score=90),
+                    ConflictScore(scene_index=1, start=20.0, end=28.0, score=80),
+                    ConflictScore(scene_index=2, start=40.0, end=48.0, score=70),
+                    ConflictScore(scene_index=3, start=60.0, end=68.0, score=40),
+                ],
+            ),
+        ]
+    )
+    material = {
+        "ep1": EpisodeMaterial(
+            number=1,
+            asr=[AsrSegment(start=62.0, end=66.0, text="第一集真正的锚点台词")],
+        ),
+        "ep2": EpisodeMaterial(
+            number=2,
+            asr=[AsrSegment(start=62.0, end=66.0, text="第二集真正的锚点台词")],
+        ),
+    }
+    storyline = Storyline(
+        beats=[
+            StoryBeat(episode=1, quote="第一集真正的锚点台词"),
+            StoryBeat(episode=2, quote="第二集真正的锚点台词"),
+        ],
+        climax=StoryBeat(episode=2, quote="第二集真正的锚点台词"),
+        ending=StoryBeat(episode=2, quote="第二集真正的锚点台词"),
+    )
+    return scenes, material, storyline
+
+
+def test_long_story_arc_first_anchors_scene_selection() -> None:
+    scenes, material, storyline = _anchor_fixture()
+    plan = build_long_story(scenes, _STRATEGY, material, storyline=storyline)
+    ep1_original = [
+        seg for seg in plan.timeline if seg.episode_id == "ep1" and seg.audio == "original"
+    ]
+    assert any(seg.start >= 60.0 and seg.end <= 68.0 for seg in ep1_original), (
+        "故事弧拍点所在场景必须被选进来，即使它不是冲突前三名"
+    )
+    assert plan.storyline == storyline, "外部故事弧覆盖整窗时应原样作为方案戏弧"
+
+
+def test_pipeline_passes_storyline_to_long_story() -> None:
+    scenes, material, storyline = _anchor_fixture()
+    plan = build_plan("long_story", scenes, [], material, {}, storyline=storyline)
+    assert plan.storyline == storyline
+    assert any(
+        seg.episode_id == "ep1" and seg.audio == "original" and seg.start >= 60.0
+        for seg in plan.timeline
+    )

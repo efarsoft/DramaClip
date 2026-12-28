@@ -338,7 +338,7 @@ def _traced_angle_variants(
         if mode == "long_story":
             # 确定性编排，变体轴只有「换一段集」：不跑选题模型，也就不会烧 token
             return _binge_variants(
-                context, label, episode_inputs, k, excluded_angles, settings
+                context, label, episode_inputs, k, excluded_angles, settings, candidate_storylines
             )
         if mode in _ZERO_COPY_MODES:
             try:
@@ -417,10 +417,10 @@ def _run_plan_variants(
             if name not in effective_excluded:
                 effective_excluded.append(name)
         recent_angles = list(history.soft_names)
-        # 项目故事线候选（分析批次收尾沉淀）：纯原片规划优先从候选池选线，
+        # 项目故事线候选（分析批次收尾沉淀）：纯原片选线、长剧情先定弧都优先用候选池，
         # 候选被历史硬避排除或不够用时提示词允许新开线；读不到只当没有。
         candidate_storylines: list[dict[str, Any]] = []
-        if "raw_clip" in bases:
+        if {"raw_clip", "long_story"} & set(bases):
             try:
                 from dramaclip.flows import storyline_flow
 

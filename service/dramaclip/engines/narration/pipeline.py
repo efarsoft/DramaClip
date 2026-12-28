@@ -171,7 +171,11 @@ def build_plan(
     if mode == "inner_monologue":
         return _finish(modes_p2.build_monologue(scenes, strategy, material, settings))
     if mode == "long_story":
-        return _finish(modes_p3.build_long_story(scenes, strategy, material, settings=settings))
+        return _finish(
+            modes_p3.build_long_story(
+                scenes, strategy, material, settings=settings, storyline=storyline
+            )
+        )
     raise ValueError(f"模式暂未支持: {mode}（{MODE_LABELS.get(mode, mode)} 将随后续阶段启用）")
 
 
