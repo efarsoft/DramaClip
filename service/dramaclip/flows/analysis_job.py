@@ -231,6 +231,37 @@ def _open_job(
     return vision
 
 
+def _generate_narrative_draft(
+    context: AppContext,
+    job_id: str,
+    project_id: str,
+    *,
+    stage: str,
+) -> None:
+    """生成梗概草稿；未配置模型/缓存新鲜/生成失败都不影响分析主链路。"""
+    try:
+        from dramaclip.flows import overview_flow
+
+        draft = overview_flow.generate_narrative(context, project_id)
+    except Exception as exc:  # noqa: BLE001 - 梗概是增强项，不能判分析失败
+        context.notifier.log("warn", f"{stage}梗概草稿未生成：{exc}", job_id=job_id)
+        return
+
+    state = draft.get("state")
+    if state == "ready":
+        context.notifier.log(
+            "info",
+            f"{stage}梗概草稿已生成（声纹转写与命名完成后自动升级）",
+            job_id=job_id,
+        )
+    elif state == "failed":
+        context.notifier.log(
+            "warn",
+            f"{stage}梗概草稿未生成：{draft.get('failure') or '模型返回不可用'}",
+            job_id=job_id,
+        )
+
+
 def _generate_ocr_story_draft(
     context: AppContext,
     job_id: str,
@@ -238,7 +269,7 @@ def _generate_ocr_story_draft(
     cancel_event: threading.Event,
     bars_by_episode: dict[str, list[OcrSegment]],
 ) -> None:
-    """全剧硬字幕先到位时，先出一版无说话人归属的剧情草稿。
+    """全剧硬字幕先到位时，先出一版无说话人归属的故事线与梗概草稿。
 
     这是增强项：草稿失败不能挡住后面的逐集 ASR；ASR 收尾会用完整台词与命名再生成。
     """
@@ -253,13 +284,16 @@ def _generate_ocr_story_draft(
         if draft.get("state") == "ready":
             context.notifier.log(
                 "info",
-                "字幕剧情草稿已生成"
+                "字幕故事线草稿已生成"
                 f"（依据 {len(draft.get('basis_episodes') or [])} 集，"
                 "声纹转写与命名完成后自动升级）",
                 job_id=job_id,
             )
     except Exception as exc:  # noqa: BLE001 - OCR 草稿不影响逐集分析主链路
-        context.notifier.log("warn", f"字幕剧情草稿未生成：{exc}", job_id=job_id)
+        context.notifier.log("warn", f"字幕故事线草稿未生成：{exc}", job_id=job_id)
+
+    if not cancel_event.is_set():
+        _generate_narrative_draft(context, job_id, project_id, stage="字幕")
 
 
 def _finalize_identity_and_storyline(
@@ -310,6 +344,10 @@ def _finalize_identity_and_storyline(
         storyline_flow.generate(context, project_id)
     except Exception as exc:  # noqa: BLE001 - 增强项失败不影响分析结论
         context.notifier.log("warn", f"故事线候选未生成：{exc}", job_id=job_id)
+
+    context.job_store.set_progress(job_id, 99.7, "生成剧情梗概")
+    context.notifier.progress(job_id, 99.7, "生成剧情梗概")
+    _generate_narrative_draft(context, job_id, project_id, stage="转写后")
 
 
 def _run_job(

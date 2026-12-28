@@ -86,6 +86,7 @@ def status(context: AppContext, project_id: str) -> dict[str, Any]:
         # 项目没了但档案还在：说"过期"比说"新鲜"安全。
         return {**record, "present": True, "stale": True}
     stale = current != record["source_hash"]
+    record["current_hash"] = current
     if stale:
         context.notifier.log(
             "info",

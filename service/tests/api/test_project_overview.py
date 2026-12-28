@@ -174,6 +174,37 @@ def test_narrative_follows_only_analyzed_episodes(
     assert seen and "第七集的秘密" not in seen[0]
 
 
+def test_ocr_only_narrative_uses_bible_numbers_but_keeps_asr_progress(
+    ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OCR 草稿可生成梗概且不被误判过期；但集进度仍不算 ASR 分析完成。"""
+    project_id = _project(ctx.conn, episodes=1)
+    episode = episodes_repo.list_by_project(ctx.conn, project_id)[0]
+    ocr = json.dumps(
+        [
+            {"start": 0.0, "end": 1.5, "text": "嫂子：爸救我"},
+            {"start": 2.0, "end": 3.5, "text": "今天工地上只有小念来过"},
+        ],
+        ensure_ascii=False,
+    )
+    analysis_repo.save_ocr_snapshot(ctx.conn, str(episode["id"]), ocr)
+
+    _fake_llm(
+        monkeypatch,
+        {"logline": "工地事故背后另有隐情", "throughline": "女儿寻找证据", "basis_episodes": [1]},
+    )
+    result = overview_flow.generate_narrative(ctx, project_id)
+    assert result["state"] == "ready"
+    assert result["basis_episodes"] == [1]
+    assert result["stale"] is False
+
+    data = overview_flow.build(ctx, project_id)
+    assert data["analyzed_numbers"] == []
+    assert data["pending_episodes"] == [1]
+    assert data["narrative"]["stale"] is False
+    assert data["narrative"]["basis_episodes"] == [1]
+
+
 def test_unnamed_characters_stay_out_of_prompt() -> None:
     """③ 代称不进 prompt：model 会把「角色A」当人名用（方案 §13.5 硬约束 1）。"""
     payload = {

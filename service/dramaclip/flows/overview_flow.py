@@ -29,8 +29,6 @@ from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.infra.storage.repos import story_bible as story_bible_repo
 
 _PROMPT_KEY = "prompt.overview_narrative"
-_FAILED_RETRY_S = 24 * 3600
-"""失败 24 小时内不自动重试：端点刚挂时连点五次只是把同一句报错刷五遍。"""
 
 
 def _settings_of(context: AppContext, project_id: str) -> dict[str, str]:
@@ -42,15 +40,39 @@ def _settings_of(context: AppContext, project_id: str) -> dict[str, str]:
     return merged
 
 
-def _analyses(context: AppContext, episodes: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    """集号 → 分析行（只收真分析过的：行在、台词非空）。"""
-    out: dict[int, dict[str, Any]] = {}
+def _episode_records(
+    context: AppContext, episodes: list[dict[str, Any]]
+) -> list[tuple[int, dict[str, Any] | None]]:
+    """按集号返回分析行；没有分析行的集保留 None，便于进度与取材分别判断。"""
+    out: list[tuple[int, dict[str, Any] | None]] = []
     for episode in episodes:
-        record = analysis_repo.get(context.conn, str(episode["id"]))
-        if record is None or not record.get("asr_segments"):
-            continue
-        out[int(episode.get("episode_number") or 0)] = record
+        number = int(episode.get("episode_number") or 0)
+        out.append((number, analysis_repo.get(context.conn, str(episode["id"]))))
     return out
+
+
+def _asr_analyses(
+    records: list[tuple[int, dict[str, Any] | None]],
+) -> dict[int, dict[str, Any]]:
+    """ASR 已完成的集。
+
+    OCR 挖掘阶段会提前写入 OCR-only 快照（ASR 列为空 JSON 数组）；这些集可参与
+    剧情草稿，但不能计入概览的“已转写集数”和“继续分析”进度。
+    """
+    return {
+        number: record
+        for number, record in records
+        if record is not None and bible_engine.has_asr_dialogue(record)
+    }
+
+
+def _dialogue_numbers(records: list[tuple[int, dict[str, Any] | None]]) -> list[int]:
+    """当前快照中确有 OCR 或 ASR 台词、可进入剧情产物 digest 的集号。"""
+    return sorted(
+        number
+        for number, record in records
+        if record is not None and bible_engine.has_dialogue(record)
+    )
 
 
 def _narrative_view(
@@ -106,8 +128,10 @@ def build(context: AppContext, project_id: str) -> dict[str, Any]:
     if project is None:
         raise ValueError(f"项目不存在：{project_id}")
     episodes = episodes_repo.list_by_project(context.conn, project_id)
-    analyses = _analyses(context, episodes)
+    records = _episode_records(context, episodes)
+    analyses = _asr_analyses(records)
     analyzed = sorted(analyses)
+    dialogue_numbers = _dialogue_numbers(records)
     pending = sorted(
         int(episode.get("episode_number") or 0)
         for episode in episodes
@@ -120,15 +144,19 @@ def build(context: AppContext, project_id: str) -> dict[str, Any]:
     payload = state.get("payload") or None
     settings = _settings_of(context, project_id)
     configured = llm_client.is_configured(settings)
+    # 进度口径的 `analyzed` 只认 ASR 完成集；梗概/故事线 digest 则按当前快照里
+    # 实际有 OCR/ASR 台词的集计算。哈希用实时算出的 current_hash，而不是旧档案行
+    # 里的 source_hash，这样新一集落库但档案尚未重建时也能正确标过期。
+    current_hash = str(state.get("current_hash") or state.get("source_hash") or "")
     digest = None
-    if payload is not None and state.get("source_hash"):
+    if payload is not None and current_hash:
         digest = bible_narrative.digest(
-            str(state["source_hash"]), analyzed, str(settings.get("llm.model") or "")
+            current_hash, dialogue_numbers, str(settings.get("llm.model") or "")
         )
     storyline_digest = None
-    if payload is not None and state.get("source_hash"):
+    if payload is not None and current_hash:
         storyline_digest = storyline_flow.digest(
-            str(state["source_hash"]), analyzed, str(settings.get("llm.model") or "")
+            current_hash, dialogue_numbers, str(settings.get("llm.model") or "")
         )
     archive = payload.get("storylines") if payload else None
     storylines = storyline_flow.view(

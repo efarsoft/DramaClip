@@ -138,6 +138,15 @@ def has_dialogue(record: dict[str, Any] | None) -> bool:
     return bool(_lines_of(record))
 
 
+def has_asr_dialogue(record: dict[str, Any] | None) -> bool:
+    """是否确有 ASR 台词段。
+
+    OCR 提前落库时会按数据库非空约束写入 ``asr_segments='[]'``，因此不能只判断
+    原始字符串是否非空，必须解析后看是否存在有效段。
+    """
+    return bool(_asr_lines(record))
+
+
 def _named(speaker: str, episode_number: int, mapping: dict[str, str]) -> str | None:
     """人工映射：先查带集号键，再回落裸标签（与其他消费点同一口径）。"""
     return speaker_name_of(mapping, episode_number, speaker)
