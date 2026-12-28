@@ -46,9 +46,9 @@ class EpisodeMaterial:
     # 聚簇，同一标签能混进几个人的台词，按前缀指认说话人必错。默认空元组：
     # 旧库/装配层拿不到台词时行为与之前一致。
     cast: tuple[str, ...] = ()
-    # 声学静音区间（秒，升序，互不重叠）：由分析层 speech_zones 的补集导出，
-    # 供台词句边界吸附做「句界落在真实停顿上」的声学精修。默认空：旧库记录
-    # 无 speech_zones 或装配层拿不到 audio_features 时行为与之前一致。
+    # 对白停顿区间（秒，升序，互不重叠）：优先由 ASR 句段与 OCR 字幕条的间隙导出，
+    # 无文本时间轴时才回退能量 speech_zones 补集，供台词句边界吸附精修。默认空：
+    # 旧库记录缺少可用时间轴时行为与之前一致。
     silences: tuple[tuple[float, float], ...] = ()
 
     def frames_in(self, start: float, end: float) -> list[dict[str, str]]:

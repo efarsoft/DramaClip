@@ -56,10 +56,13 @@ class SpeechZone(BaseModel):
 
 
 class AudioFeatures(BaseModel):
-    """音频特征：能量曲线（0.5s/点）、静音比、语音区（供 W8 消重降级）、BPM（可选）。"""
+    """音频特征：能量曲线（0.5s/点）、相对高能占比、能量语音区、BPM（可选）。"""
 
     energy_curve: list[list[float]] = Field(default_factory=list)  # [[t, rms], ...]
+    # 注意：这是旧能量阈值下“非高能帧”的占比，不是声学静音占比；满混音/BGM 短剧会偏高。
+    # 规划句界停顿优先使用 ASR 句段间隙，见 plan_inputs.silences_of。
     silence_ratio: float = 0.0
+    # 能量法高能区间；无 ASR 时间轴时作为停顿补集的回退信号，不声称是权威人声窗。
     speech_zones: list[SpeechZone] = Field(default_factory=list)
     bpm: float | None = None
     peak_dbfs: float | None = None

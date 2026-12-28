@@ -50,6 +50,7 @@ from dramaclip.engines.narration.plan_inputs import (
     parse_conflicts,
     parse_highlights,
     silences_of,
+    timed_spans_from_json,
     visual_frames_of,
 )
 from dramaclip.engines.semantic.llm_client import is_configured
@@ -935,6 +936,9 @@ def _casting_for(
         highlights.extend(parse_highlights(record["highlights"]))
         audio = audio_of(record.get("audio_features"))
         raw_asr = narration_pipeline.parse_asr_segments(record["asr_segments"])
+        ocr_spans = timed_spans_from_json(record.get("ocr_segments"))
+        # ASR/OCR 句间停顿优先于满混音下失真的能量 speech_zones；两者皆空才回退能量法。
+        silences = silences_of(audio, raw_asr, ocr_spans)
         material[episode_id] = casting.EpisodeMaterial(
             number=number,
             asr=_apply_speaker_mapping(raw_asr, speaker_mapping, episode_number=number),
@@ -944,8 +948,8 @@ def _casting_for(
             # 语义层声画对位：画面轨帧进逐段填词（_slot_block 按取材区间切片消费）；
             # 未跑视觉轨的集空元组，槽位块落到「无画面轨」分档，行为不变。
             frames=tuple(visual_frames_of(record.get("visual_track"))),
-            # 声学静音图（T1 质批）：语音区间补集，句界吸附的精修依据
-            silences=silences_of(audio),
+            # 停顿图（T1 质批）：优先 ASR 句间间隙，句界吸附的精修依据
+            silences=silences,
         )
     return casting.stamp(scenes_by_episode), highlights, material
 
