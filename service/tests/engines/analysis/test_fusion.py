@@ -48,6 +48,35 @@ def test_row_time_follows_the_subtitle_window() -> None:
     assert result[0].source is None
 
 
+def test_row_speaker_follows_majority_when_caption_crosses_turns() -> None:
+    """一条字幕跨过 ASR 换人点时，说话人按本行多数内容字归属，而不是永远取首字标签。"""
+    first = AsrSegment(
+        start=0.0,
+        end=0.4,
+        text="你",
+        speaker="S01",
+        words=[WordSpan(start=0.0, end=0.4, word="你")],
+    )
+    rest_text = "好世界"
+    rest = AsrSegment(
+        start=0.4,
+        end=1.6,
+        text=rest_text,
+        speaker="S02",
+        words=[
+            WordSpan(start=0.4 + i * 0.4, end=0.8 + i * 0.4, word=ch)
+            for i, ch in enumerate(rest_text)
+        ],
+    )
+    ocr = _bars("你好世界", 0.0, 1.6)
+
+    result = fuse([first, rest], ocr)
+
+    assert len(result) == 1
+    assert result[0].text == "你好世界"
+    assert result[0].speaker == "S02"
+
+
 def test_ocr_fills_asr_gaps() -> None:
     """整句只有一条字幕且 ASR 漏字（BGM/气声）：OCR 补字并标 ocr_fixed。"""
     seg = _seg("你是谁")

@@ -349,7 +349,9 @@ def parse_segments(
         end = max(_number(item, "end", rate), start)
         speaker = None
         if diarize:
-            speaker = _speaker_name(item.get("speker_id") or item.get("speaker"))
+            speaker = _speaker_name(
+                item.get("speaker_id") or item.get("speker_id") or item.get("speaker")
+            )
             if speaker is None and turns:
                 speaker = _who_at(start, end, turns)
         item_words = _dicts(item.get("words"))

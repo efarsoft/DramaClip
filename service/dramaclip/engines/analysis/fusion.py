@@ -74,17 +74,27 @@ class _Align:
         run = self.runs[index]
         picked = self.lines[index].units
         line = self.lines[index]
-        first = self.segments[self.units[picked[0]].seg]
+        owner = self.segments[self._owner_segment(picked)]
         filled = self._covers_one_segment(picked) and line.extras > 0
         return AsrSegment(
             start=round(min(bar.start for bar in run), 3),
             end=round(max(bar.end for bar in run), 3),
             text=self._text(index, picked, fill=filled),
-            speaker=first.speaker,
-            emotion=first.emotion,
+            speaker=owner.speaker,
+            emotion=owner.emotion,
             words=self._words(picked),
             source=self._source(line, filled=filled),
         )
+
+    def _owner_segment(self, picked: list[int]) -> int:
+        """字幕行跨 ASR 换人点时，按内容字多数选归属段；平票保留最先出现的说话人。"""
+        counts: dict[int, int] = {}
+        first_pos: dict[int, int] = {}
+        for position, unit_index in enumerate(picked):
+            segment_index = self.units[unit_index].seg
+            counts[segment_index] = counts.get(segment_index, 0) + 1
+            first_pos.setdefault(segment_index, position)
+        return min(counts, key=lambda idx: (-counts[idx], first_pos[idx]))
 
     def _covers_one_segment(self, picked: list[int]) -> bool:
         """补字闸：只有「整段语音落在同一条字幕上」才允许把 OCR 多出的字放进面板。

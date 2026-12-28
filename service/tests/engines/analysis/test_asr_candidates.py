@@ -36,6 +36,20 @@ def test_diarization_attaches_speaker_by_overlap() -> None:
     assert [item.speaker for item in assigned] == ["S1", "S2"]
 
 
+def test_native_segment_speaker_id_is_not_hidden_by_turn_overlap() -> None:
+    """分段自带 speaker_id 时必须直接读取；旧代码误读成 speker_id 后会被相邻轮次覆盖。"""
+    result = {
+        "segments": [
+            {"start": 0.0, "end": 1.0, "speaker_id": "S02", "text": "你好"}
+        ],
+        "speaker_turns": [
+            {"start": 0.0, "end": 1.0, "speaker_id": "S01", "text": "你好"}
+        ],
+    }
+    segments = candidates.parse_segments(result)
+    assert segments[0].speaker == "S02"
+
+
 def test_punctuation_split_keeps_word_spans() -> None:
     segment = AsrSegment(
         start=0.0,

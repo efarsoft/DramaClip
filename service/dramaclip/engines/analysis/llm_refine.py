@@ -27,6 +27,8 @@ from dramaclip.engines.semantic.llm_client import client_for, is_configured
 # 句子 bigram 与窗文本的亲和下限：低于即「这窗不是这句台词的画面」——
 # 字据特写/花字/道具字的 OCR 条目不得锚走台词（真机 2026-10-20 EP6 实锤）
 _WINDOW_AFFINITY_MIN = 0.25
+_VOCATIVE_COLON_RE = re.compile(r"^([\u4e00-\u9fa5]{1,4})[：:](?=[\u4e00-\u9fa5])")
+_VOCATIVE_LOOKBACK_S = 2.0
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -312,13 +314,63 @@ def _windows(ocr_segments: list[OcrSegment]) -> list[tuple[float, float, str]]:
         text = bar.text.strip()
         if not text:
             continue
-        compact = text.replace(" ", "")
-        if windows and windows[-1][2].replace(" ", "") == compact:
+        compact = _compact_caption(text)
+        if windows and _compact_caption(windows[-1][2]) == compact:
             s0, e0, _ = windows[-1]
             windows[-1] = (min(s0, bar.start), max(e0, bar.end), text)
         else:
             windows.append((bar.start, bar.end, text))
     return windows
+
+
+def _compact_caption(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _vocative_colon_supported(
+    prefix: str,
+    windows: list[tuple[float, float, str]],
+    window_index: int | None,
+    start: float,
+) -> bool:
+    """句首冒号前的短中文是否有同条/相邻人名字幕佐证为呼语。
+
+    短剧硬字幕常把呼语放在同一条开头（“经理我能保证”），也可能单独驻留一帧
+    （“陈岩”后接台词窗）。没有 OCR 佐证时不做归一，避免把真正的引语结构改坏。
+    """
+    if (
+        window_index is not None
+        and 0 <= window_index < len(windows)
+        and _compact_caption(windows[window_index][2]).startswith(prefix)
+    ):
+        return True
+    for win_start, win_end, text in windows:
+        compact = _compact_caption(text)
+        if compact.startswith(prefix) and win_start <= start + 0.8 and win_end >= start - 0.2:
+            return True
+        if (
+            compact == prefix
+            and start - _VOCATIVE_LOOKBACK_S <= win_end <= start + 0.2
+            and win_start <= win_end
+        ):
+            return True
+    return False
+
+
+def _normalize_vocative_colon(
+    text: str,
+    windows: list[tuple[float, float, str]],
+    window_index: int | None,
+    start: float,
+) -> str:
+    """把有字幕佐证的句首呼语冒号改成逗号；呼语本身是台词证据，不能当人名条删除。"""
+    match = _VOCATIVE_COLON_RE.match(text)
+    if match is None:
+        return text
+    prefix = match.group(1)
+    if not _vocative_colon_supported(prefix, windows, window_index, start):
+        return text
+    return f"{prefix}，{text[match.end():]}"
 
 
 def _to_segments(
@@ -406,6 +458,7 @@ def _to_segments(
                 window_index = None  # 越带：退字流实测，宁可漂不可劫持
         if window_index is not None:
             start_f, end_f = windows[window_index][0], windows[window_index][1]
+        text = _normalize_vocative_colon(text, windows, window_index, start_f)
         # 说话人归属：句内全部内容字同源才认领；跨说话人的句子留 None（不编造归属）
         distinct_speakers = {e.speaker for e in contents if e.speaker is not None}
         speaker = distinct_speakers.pop() if len(distinct_speakers) == 1 else None
@@ -542,8 +595,8 @@ _SYSTEM_PROMPT = (
     "- 所有句子拼接后必须与输入字流逐字一致，唯一例外是「按字幕参考补齐漏字」——"
     "除此之外禁止增删语句内容、禁止改写句式、禁止总结概括；"
     "拿不准是不是漏字的，宁可不补\n"
-    "- 每一句都必须带完整标点：句末用句号/问号/叹号，句内停顿用逗号、顿号，"
-    "称呼后用冒号——按口语语气标，这不是可选项\n"
+    "- 每一句都必须带完整标点：句末用句号/问号/叹号，句内停顿用逗号、顿号；"
+    "句首称呼（呼语）后用逗号，只有直接引语前才用冒号，不要输出“姓名：台词”式说话人前缀\n"
     "- 字幕参考是画面叠加的硬字幕，仅供纠错与补漏字参考；它常无标点且分行碎，"
     "标点与断句以口语语义为准，不要模仿字幕的无标点风格；"
     "其中转写字流里没有的内容（补漏字以外）不得搬入\n"

@@ -37,10 +37,12 @@ class _FakeClient:
     config = LlmConfig(base_url="http://llm.test", api_key="sk-test", model="test-model")
     reply: list[str] = []
     last_user = ""
+    last_system = ""
 
     def chat_json(
-        self, _system: str, user: str, temperature: float | None = None
+        self, system: str, user: str, temperature: float | None = None
     ) -> dict[str, Any]:
+        _FakeClient.last_system = system
         _FakeClient.last_user = user
         return {"sentences": list(_FakeClient.reply)}
 
@@ -87,7 +89,42 @@ def test_refine_splits_and_fixes_homophones(monkeypatch: pytest.MonkeyPatch) -> 
     assert "字幕窗" in _FakeClient.last_user, "字幕窗列表进提示词"
 
 
-def test_refine_band_anchor_rejects_document_window_hijack(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_leading_vocative_colon_uses_comma_with_same_caption(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """句首“陈岩：”是字幕可佐证的呼语，不是说话人元标签：保留名字，只把冒号改成停顿逗号。"""
+    raw = [_seg("陈岩今天工地上只有小念来过", start=1.5)]
+    outcome = _run(
+        monkeypatch,
+        ["陈岩：今天工地上只有小念来过。"],
+        raw,
+        windows=[_win(1.5, 4.0, "陈岩今天工地上只有小念来过")],
+    )
+
+    assert outcome.applied
+    assert outcome.segments[0].text == "陈岩，今天工地上只有小念来过。"
+    assert "称呼（呼语）后用逗号" in _FakeClient.last_system
+
+
+def test_leading_vocative_colon_uses_preceding_name_caption(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """人名单独占一条字幕、下一条才是台词时，相邻时间窗也能证明冒号前是呼语。"""
+    raw = [_seg("陈岩今天工地上只有小念来过", start=1.5)]
+    outcome = _run(
+        monkeypatch,
+        ["陈岩：今天工地上只有小念来过。"],
+        raw,
+        windows=[_win(0.0, 1.0, "陈岩"), _win(1.5, 4.0, "今天工地上只有小念来过")],
+    )
+
+    assert outcome.applied
+    assert outcome.segments[0].text == "陈岩，今天工地上只有小念来过。"
+
+
+def test_refine_band_anchor_rejects_document_window_hijack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """带内锚定（EP6 真机 2026-10-20）：字据特写的 OCR 条目不得劫持画外音台词。
 
     场景：开头是字据特写+画外音——OCR 产出「二A10」垃圾窗与字据翻页窗；
