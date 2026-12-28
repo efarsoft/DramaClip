@@ -8,7 +8,9 @@ import type {
   NarrationDraftResult, NarrationPlan, OrphanCopy, PingResult, PlanDetail, PlanTraceResult, PlanVariantsResult, PendingReviewResult, PlatformPack, Project,
   ProjectGetResult, PromptsListResult, PromoTask, RevealResult, SafeZoneMask, ScannedEpisode, SelftestResult,
   ModesMetaListResult, ModesMetaUpdateParams,
-  ModesTemplateArchiveParams, ModesTemplateCreateParams, ModesTemplateCreatedResult, ModesTemplateUpdateParams,
+  ModesTemplateArchiveParams, ModesTemplateCreateParams, ModesTemplateCreatedResult,
+  ModesTemplateDuplicateParams, ModesTemplateExportResult, ModesTemplateFromPlanParams,
+  ModesTemplateUpdateParams,
   RecheckResult,
   SelftestResults, ServiceEvent, StyleInfo, SubtitlePresetInfo, TitleCandidate, TtsAutoVoiceResult,
   ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
@@ -835,6 +837,18 @@ export const modesTemplateApi = {
   /** 恢复出厂：按工厂基线回填/删除被模板改过的全局配置。 */
   resetGlobal: (): Promise<{ ok: boolean; restored: string[] }> =>
     rpc<{ ok: boolean; restored: string[] }>('modes.template.reset_global', {}),
+  /** 复制一张模板（内置模板卡或用户模板）为新用户模板。 */
+  duplicate: (params: ModesTemplateDuplicateParams): Promise<ModesTemplateCreatedResult> =>
+    rpc<ModesTemplateCreatedResult>('modes.template.duplicate', { ...params }),
+  /** 导出一张模板为版本化 JSON 载荷（与导入共用字段形状）。 */
+  exportTemplate: (mode: string): Promise<ModesTemplateExportResult> =>
+    rpc<ModesTemplateExportResult>('modes.template.export', { mode }),
+  /** 导入一张模板 JSON：服务端走同一 schema 清洗与校验。 */
+  importTemplate: (template: Readonly<Record<string, unknown>>): Promise<ModesTemplateCreatedResult> =>
+    rpc<ModesTemplateCreatedResult>('modes.template.import', { template }),
+  /** 把一条已有方案的模板快照另存为新的用户模板。 */
+  fromPlan: (params: ModesTemplateFromPlanParams): Promise<ModesTemplateCreatedResult> =>
+    rpc<ModesTemplateCreatedResult>('modes.template.from_plan', { ...params }),
 } as const;
 
 /** 引擎配置（云端/服务端点多实例，单启用）。 */

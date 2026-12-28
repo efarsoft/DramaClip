@@ -1,8 +1,8 @@
-/** 文案中心：提示词模板、出片预设在同一页治理。
+/** 文案中心：提示词模板、出片模板在同一页治理。
  *
  * 文案模型（端点/密钥/启用）已移至「引擎 → 文案模型」：它和 ASR/TTS 一样是
  * 可云端可本地的引擎配置，不该埋在文案治理页。本页只决定「默认怎么写」：
- * 出片预设决定「这张预设额外怎么写」。生效优先级固定为：
+ * 出片模板决定「这张预设额外怎么写」。生效优先级固定为：
  * 模式槽位提示词 > 全局提示词覆盖 > 代码默认。
  */
 import { Alert, Button, Tabs } from 'antd';
@@ -32,7 +32,7 @@ export function CopyTab(): ReactElement {
       <Alert
         type="info"
         showIcon
-        title="生效优先级：出片预设槽位 > 提示词模板 > 代码默认"
+        title="生效优先级：出片模板槽位 > 提示词模板 > 代码默认"
         description="修改只影响新生成或重掷的方案；已生成方案是快照，不会自动改稿。"
       />
       <Tabs
@@ -45,7 +45,7 @@ export function CopyTab(): ReactElement {
         )}
         items={[
           { key: 'prompts', label: '提示词模板', children: <PromptsTab /> },
-          { key: 'templates', label: '出片预设', children: <TemplateManagerPanel showHint={false} /> },
+          { key: 'templates', label: '出片模板', children: <TemplateManagerPanel showHint={false} /> },
         ]}
       />
     </div>

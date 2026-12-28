@@ -12,7 +12,10 @@ from typing import Any
 
 from dramaclip.api import modes as modes_api
 from dramaclip.engines.narration import mode_meta, mode_templates, mode_vocab
+from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.narration.pipeline import MODE_LABELS
+from dramaclip.infra.storage.repos import plans as plans_repo
+from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.infra.storage.repos import settings as settings_repo
 from dramaclip.transport.rpc import Router, RpcRequest
 
@@ -560,3 +563,51 @@ def test_builtin_bad_promo_task_rejected(memory_db) -> None:
     )
     assert response.error is not None and response.error.code == -33002
     assert "raw_clip" not in mode_meta.parse_overrides(harness.context.settings)
+
+
+def test_template_duplicate_export_import_and_from_plan(memory_db, tmp_path) -> None:
+    harness = Harness(memory_db)
+    # 复制内置模板卡 → 新用户模板
+    copied = harness.rpc(
+        "modes.template.duplicate",
+        {"mode": "t_a0000001", "label": "单冲突高密·副本"},
+    )["mode"]
+    view = next(v for v in harness.rpc("modes.meta.list")["templates"] if v["mode"] == copied)
+    assert view["source"] == "user" and view["version"] == 1
+    assert view["briefs"]["brief.dialogue_focus"]
+
+    # 导出 → 导入（保留 id 与内容往返）
+    exported = harness.rpc("modes.template.export", {"mode": copied})
+    assert exported["schema_version"] == mode_templates.EXPORT_SCHEMA_VERSION
+    payload = dict(exported["template"])
+    payload["id"] = "t_abcdef01"
+    payload["label"] = "导入回来的高密版"
+    imported = harness.rpc("modes.template.import", {"template": payload})["mode"]
+    assert imported == "t_abcdef01"
+    view2 = next(v for v in harness.rpc("modes.meta.list")["templates"] if v["mode"] == imported)
+    assert view2["briefs"] == view["briefs"] and view2["label"] == "导入回来的高密版"
+    # 内置模板 id 不可被导入覆盖
+    bad = {**payload, "id": "t_a0000001", "label": "覆盖内置"}
+    response = harness.router.dispatch(
+        RpcRequest(id=1, method="modes.template.import", params={"template": bad})
+    )
+    assert response.error is not None and response.error.code == -33002
+
+    # 从方案快照另存为模板
+    project_id = str(projects_repo.create(memory_db, "模板剧", str(tmp_path))["id"])
+    resolved = mode_templates.resolve("t_a0000001", {})
+    plan = PlanData(
+        mode="dialogue_narration",
+        template_id="t_a0000001",
+        template_version=resolved.version,
+        template_policy=resolved.snapshot(),
+    )
+    plans_repo.create(memory_db, project_id, "t_a0000001", ["ep1"], plan.model_dump())
+    plan_id = str(plans_repo.list_by_project(memory_db, project_id)[0]["id"])
+    from_plan = harness.rpc(
+        "modes.template.from_plan",
+        {"plan_id": plan_id, "label": "从方案另存"},
+    )["mode"]
+    saved = next(v for v in harness.rpc("modes.meta.list")["templates"] if v["mode"] == from_plan)
+    assert saved["base"] == "dialogue_narration"
+    assert saved["briefs"] == resolved.briefs

@@ -442,14 +442,17 @@ function ModeGrid({
   llmConfigured: boolean | null;
 }): React.ReactElement {
   const selectable = useModeCards().filter((card) => !card.hidden);
-  return (
+  const builtin = selectable.filter((card) => card.template_of === null || card.source === 'builtin');
+  const mine = selectable.filter((card) => card.template_of !== null && card.source !== 'builtin');
+  const renderGrid = (cards: typeof selectable): React.ReactElement => (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: tokens.spaceMd }}>
-      {selectable.map((item) => (
+      {cards.map((item) => (
         <ModeTile
           key={item.mode}
           label={item.label}
           desc={item.desc}
           templateOf={item.template_of}
+          source={item.source}
           needs={item.needs}
           llmConfigured={llmConfigured}
           checked={modes.includes(item.mode)}
@@ -460,12 +463,25 @@ function ModeGrid({
       ))}
     </div>
   );
+  return (
+    <div style={{ display: 'grid', gap: tokens.spaceSm }}>
+      <span style={{ ...META_STYLE, fontWeight: 600 }}>内置模板</span>
+      {renderGrid(builtin)}
+      {mine.length > 0 && (
+        <>
+          <span style={{ ...META_STYLE, fontWeight: 600, marginTop: tokens.spaceSm }}>我的模板</span>
+          {renderGrid(mine)}
+        </>
+      )}
+    </div>
+  );
 }
 
 function ModeTile({
   label,
   desc,
   templateOf,
+  source,
   needs,
   llmConfigured,
   checked,
@@ -473,8 +489,9 @@ function ModeTile({
 }: {
   label: string;
   desc: string;
-  /** 变体卡的基础模式；内置卡为 null。 */
+  /** 模板卡的基础模式；内置身份模板为 null。 */
   templateOf: string | null;
+  source?: 'builtin' | 'user';
   needs: readonly ('copy' | 'voice')[];
   llmConfigured: boolean | null;
   checked: boolean;
@@ -503,8 +520,12 @@ function ModeTile({
         <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
           <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>{label}</strong>
           {templateOf !== null && (
-            <Tag color="purple" style={{ marginRight: 0 }} title="出片预设：沿用基础模式的编排与出片流程，只改「每个槽写什么」与「按什么出片参数」">
-              出片预设
+            <Tag
+              color={source === 'user' ? 'purple' : 'default'}
+              style={{ marginRight: 0 }}
+              title="出片模板：沿用基础模式的编排与出片流程，只改「每个槽写什么」与「按什么出片参数」"
+            >
+              {source === 'user' ? '我的模板' : '内置模板'}
             </Tag>
           )}
           {checked && (

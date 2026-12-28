@@ -68,6 +68,19 @@
             ]
           },
           "description": "交付形态默认（套用/选中本预设时推荐）；空=不预设"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "builtin",
+            "user"
+          ],
+          "description": "模板来源：builtin=出厂内置（含内置模板卡），user=用户模板/导入模板"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "模板版本：每次保存递增，供方案快照锚定"
         }
       }
     },
@@ -204,6 +217,14 @@
                     ]
                   },
                   "description": "该预设的交付形态默认（内置与自定义对称）；空=不预设"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "builtin",
+                    "user"
+                  ],
+                  "description": "模板来源：builtin=出厂内置（含内置模板卡），user=用户模板"
                 }
               }
             }
@@ -219,6 +240,17 @@
             "items": {
               "$ref": "#/x-models/TemplateBaseInfo"
             }
+          },
+          "schema_version": {
+            "type": "integer",
+            "description": "模板导出/导入 schema 版本"
+          },
+          "builtin_templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/x-models/ModeTemplateView"
+            },
+            "description": "全部出厂内置模板（8 张身份模板 + 内置模板卡）"
           }
         }
       }
@@ -528,6 +560,146 @@
               "type": "string"
             },
             "description": "被回填或删除的全局配置键"
+          }
+        }
+      }
+    },
+    {
+      "name": "modes.template.duplicate",
+      "summary": "复制一张模板（内置模板卡或用户模板）为新用户模板；来源无覆盖的内置基础模板报 -33002，未知模板报 -33001",
+      "params": {
+        "type": "object",
+        "required": [
+          "mode",
+          "label"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "desc": {
+            "type": "string",
+            "maxLength": 60
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok",
+          "mode"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "modes.template.export",
+      "summary": "导出一张模板为版本化 JSON 载荷（与导入共用同一字段形状）",
+      "params": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "schema_version",
+          "template"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "integer"
+          },
+          "template": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "name": "modes.template.import",
+      "summary": "导入一张模板 JSON：同 schema 清洗与校验，内置模板 id 不可被覆盖，id 冲突拒绝；不合法即报 -33002",
+      "params": {
+        "type": "object",
+        "required": [
+          "template"
+        ],
+        "properties": {
+          "template": {
+            "type": "object"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok",
+          "mode"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "modes.template.from_plan",
+      "summary": "把一条已有方案的冻结模板快照另存为新的用户模板（至少需有一项模板覆盖差异）",
+      "params": {
+        "type": "object",
+        "required": [
+          "plan_id",
+          "label"
+        ],
+        "properties": {
+          "plan_id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "desc": {
+            "type": "string",
+            "maxLength": 60
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok",
+          "mode"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
           }
         }
       }

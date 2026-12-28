@@ -1,16 +1,17 @@
-/** 出片预设管理：「我的出片预设」清单 + 新建/编辑向导 + 套用/恢复出厂。
+/** 出片模板管理：「我的出片模板」清单 + 新建/编辑向导 + 套用/恢复出厂。
  *
- *  一张出片预设 = 基础模式 + 至少一项（槽位文案覆盖或出片参数）。清单与每张卡的出厂
+ *  一张出片模板 = 基础模式 + 至少一项（槽位文案覆盖或出片参数）。清单与每张卡的出厂
  *  文本都来自服务端（modes.meta.list）；保存后刷新合并视图，预设网格里立刻多出一张卡。
  *  套用把出片参数写进全局配置（Path①），可随时恢复出厂。归档是软下架——卡不再可选，
  *  历史方案照常按名渲染。 */
 import { Alert, App as AntdApp, Button, Input, Modal, Select } from 'antd';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import type { ModeTemplateView, PromoTask } from '@dramaclip/protocol';
 import { StatusChip } from '../../components/StatusChip';
 import {
   modeLabel,
+  useBuiltinTemplates,
   useModeCards,
   useModeMetaStore,
   useModeTemplateBases,
@@ -34,6 +35,7 @@ import {
 } from './modeTemplates';
 import type { BriefDraftRow, TemplateDraft } from './modeTemplates';
 import { TemplateParamsFields } from './TemplateParamsFields';
+import { downloadTemplatePayload, readTemplateFile } from './templateTransfer';
 
 const META = {
   fontSize: tokens.text.meta.size,
@@ -41,27 +43,41 @@ const META = {
 } as const;
 
 /** 自定义方案管理面板：模式管理弹窗与文案中心共用同一份编辑入口。 */
+interface EditorState {
+  target: ModeTemplateView | null;
+  copyFrom?: ModeTemplateView;
+}
+
 export function TemplateManagerPanel({ showHint = true }: { showHint?: boolean }): ReactElement {
-  const [editor, setEditor] = useState<{ target: ModeTemplateView | null } | undefined>(undefined);
+  const [editor, setEditor] = useState<EditorState | undefined>(undefined);
   return (
     <div style={{ display: 'grid', gap: tokens.spaceMd }}>
       {showHint && (
         <Alert
           type="info"
           showIcon
-          title="出片预设：改槽位文案 + 配出片参数"
+          title="出片模板：改槽位文案 + 配出片参数"
           description="文案优先级：模板 brief > 全局提示词 > 代码默认；保存后只影响新生成或重掷的方案，已生成方案不会自动改稿。出片参数在点「套用」时写入全局，可「恢复出厂」回退。"
         />
       )}
+      <BuiltinTemplateSection
+        onCopy={(copyFrom) => {
+          setEditor({ target: null, copyFrom });
+        }}
+      />
       <TemplateSection
         onEdit={(target) => {
           setEditor({ target });
         }}
+        onCopy={(copyFrom) => {
+          setEditor({ target: null, copyFrom });
+        }}
       />
       {editor !== undefined && (
         <TemplateEditorModal
-          key={editor.target?.mode ?? 'new'}
+          key={editor.target?.mode ?? editor.copyFrom?.mode ?? 'new'}
           target={editor.target}
+          copyFrom={editor.copyFrom ?? null}
           onClose={() => {
             setEditor(undefined);
           }}
@@ -71,16 +87,72 @@ export function TemplateManagerPanel({ showHint = true }: { showHint?: boolean }
   );
 }
 
-/** 「我的变体」清单（含已归档）+ 新增入口。挂在管理弹窗的内置卡清单下面。 */
+/** 出厂内置模板：列出内置身份模板与内置模板卡，供「复制做起点」。 */
+function BuiltinTemplateSection({
+  onCopy,
+}: {
+  onCopy: (view: ModeTemplateView) => void;
+}): ReactElement | null {
+  const templates = useBuiltinTemplates();
+  if (templates.length === 0) return null;
+  return (
+    <details style={{ border: `1px solid ${tokens.borderSecondary}`, borderRadius: tokens.radiusThumb, padding: tokens.spaceSm }}>
+      <summary style={{ cursor: 'pointer', ...META, color: tokens.textSecondary }}>
+        内置模板（{String(templates.length)} 张，出厂不可改；可复制为我的模板再改）
+      </summary>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.spaceXs, marginTop: tokens.spaceSm }}>
+        {templates.map((view) => (
+          <Button
+            key={view.mode}
+            size="small"
+            onClick={() => {
+              onCopy(view);
+            }}
+          >
+            复制 {view.label}
+          </Button>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+/** 「我的模板」清单（含已归档）+ 新增/导入入口。挂在管理弹窗的内置卡清单下面。 */
 export function TemplateSection({
   onEdit,
+  onCopy,
 }: {
   /** 打开向导：null=新增；否则编辑这条。 */
   onEdit: (target: ModeTemplateView | null) => void;
+  /** 复制一条已有模板做起点。 */
+  onCopy?: (view: ModeTemplateView) => void;
 }): ReactElement {
   const { message, modal } = AntdApp.useApp();
   const templates = useModeTemplates();
   const [busy, setBusy] = useState('');
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const exportTemplate = (view: ModeTemplateView): void => {
+    modesTemplateApi
+      .exportTemplate(view.mode)
+      .then((payload) => { downloadTemplatePayload(payload, view.label); })
+      .catch((error: unknown) => { message.error(errorText(error, '导出失败')); });
+  };
+
+  const importFile = (file: File): void => {
+    setBusy('import');
+    readTemplateFile(file)
+      .then((template) => modesTemplateApi.importTemplate(template))
+      .then((res) => {
+        message.success(`已导入模板：${res.mode}`);
+        return useModeMetaStore.getState().refresh();
+      })
+      .catch((error: unknown) => { message.error(errorText(error, '导入失败')); })
+      .finally(() => {
+        setBusy('');
+        if (fileRef.current) fileRef.current.value = '';
+      });
+  };
 
   const archive = (view: ModeTemplateView): void => {
     setBusy(view.mode);
@@ -118,46 +190,21 @@ export function TemplateSection({
   };
 
   const resetGlobal = (): void => {
-    modal.confirm({
-      title: '恢复出厂全局出片配置？',
-      content: '把此前被出片预设改过的全局配置恢复出厂；没被模板动过的设置不受影响。',
-      okText: '恢复',
-      cancelText: '取消',
-      onOk: () =>
-        modesTemplateApi
-          .resetGlobal()
-          .then((res) => {
-            message.success(res.restored.length === 0 ? '没有需要恢复的改动' : `已恢复 ${String(res.restored.length)} 项`);
-          })
-          .catch((error: unknown) => {
-            message.error(errorText(error, '恢复失败'));
-          }),
-    });
+    confirmResetGlobal(modal, message);
   };
 
   return (
     <div style={{ marginTop: tokens.spaceLg }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
-        <strong style={{ color: tokens.textPrimary }}>我的出片预设</strong>
-        <span style={{ ...META, color: tokens.textTertiary, flex: 1, minWidth: 0 }}>
-          基于一个内置模式，改「每个槽写什么」与「按什么出片参数」；套用把参数写进全局，可恢复出厂
-        </span>
-        <Button size="small" onClick={resetGlobal}>
-          恢复出厂全局
-        </Button>
-        <Button
-          size="small"
-          type="primary"
-          onClick={() => {
-            onEdit(null);
-          }}
-        >
-          新建出片预设
-        </Button>
-      </div>
+      <TemplateSectionHeader
+        busy={busy !== ''}
+        fileRef={fileRef}
+        onFile={(file) => { importFile(file); }}
+        onResetGlobal={resetGlobal}
+        onNew={() => { onEdit(null); }}
+      />
       {templates.length === 0 && (
         <div style={{ ...META, color: tokens.textTertiary, paddingBlock: tokens.spaceSm }}>
-          还没有出片预设。想让某个模式的钩子更狠、收尾更短，或把一套出片参数固定下来，造一张它自己的卡，不动原来的。
+          还没有出片模板。复制一张内置模板，或新建一张，把槽位文案与出片参数固定下来，不动原来的。
         </div>
       )}
       {templates.map((view) => (
@@ -168,6 +215,12 @@ export function TemplateSection({
           archiving={busy === view.mode}
           onEdit={() => {
             onEdit(view);
+          }}
+          onCopy={() => {
+            onCopy?.(view);
+          }}
+          onExport={() => {
+            exportTemplate(view);
           }}
           onApply={() => {
             apply(view);
@@ -181,12 +234,80 @@ export function TemplateSection({
   );
 }
 
-/** 一行出片预设：名字 + 「基于谁/改了几项」摘要 + 套用/编辑/归档动作。 */
+function confirmResetGlobal(
+  modal: ReturnType<typeof AntdApp.useApp>['modal'],
+  message: ReturnType<typeof AntdApp.useApp>['message'],
+): void {
+  modal.confirm({
+    title: '恢复出厂全局出片配置？',
+    content: '把此前被出片模板改过的全局配置恢复出厂；没被模板动过的设置不受影响。',
+    okText: '恢复',
+    cancelText: '取消',
+    onOk: () =>
+      modesTemplateApi
+        .resetGlobal()
+        .then((res) => {
+          message.success(
+            res.restored.length === 0 ? '没有需要恢复的改动' : `已恢复 ${String(res.restored.length)} 项`,
+          );
+        })
+        .catch((error: unknown) => {
+          message.error(errorText(error, '恢复失败'));
+        }),
+  });
+}
+
+/** 「我的模板」标题行：导入 / 恢复出厂全局 / 新建。 */
+function TemplateSectionHeader({
+  busy,
+  fileRef,
+  onFile,
+  onResetGlobal,
+  onNew,
+}: {
+  busy: boolean;
+  fileRef: React.RefObject<HTMLInputElement | null>;
+  onFile: (file: File) => void;
+  onResetGlobal: () => void;
+  onNew: () => void;
+}): ReactElement {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
+      <strong style={{ color: tokens.textPrimary }}>我的模板</strong>
+      <span style={{ ...META, color: tokens.textTertiary, flex: 1, minWidth: 0 }}>
+        复制内置模板或从空白起一张，改「每个槽写什么」与「按什么出片参数」；套用把参数写进全局，可恢复出厂
+      </span>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/json,.json"
+        style={{ display: 'none' }}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) onFile(file);
+        }}
+      />
+      <Button size="small" disabled={busy} onClick={() => { fileRef.current?.click(); }}>
+        导入
+      </Button>
+      <Button size="small" onClick={onResetGlobal}>
+        恢复出厂全局
+      </Button>
+      <Button size="small" type="primary" onClick={onNew}>
+        新建出片模板
+      </Button>
+    </div>
+  );
+}
+
+/** 一行出片模板：名字 + 「基于谁/改了几项」摘要 + 套用/编辑/归档动作。 */
 function TemplateRow({
   view,
   busy,
   archiving,
   onEdit,
+  onCopy,
+  onExport,
   onApply,
   onArchive,
 }: {
@@ -194,6 +315,8 @@ function TemplateRow({
   busy: boolean;
   archiving: boolean;
   onEdit: () => void;
+  onCopy: () => void;
+  onExport: () => void;
   onApply: () => void;
   onArchive: () => void;
 }): ReactElement {
@@ -225,6 +348,12 @@ function TemplateRow({
         )}
         <Button size="small" disabled={busy} onClick={onEdit}>
           编辑
+        </Button>
+        <Button size="small" disabled={busy} onClick={onCopy}>
+          复制
+        </Button>
+        <Button size="small" disabled={busy} onClick={onExport}>
+          导出
         </Button>
         <Button size="small" type="text" disabled={busy} loading={archiving} onClick={onArchive}>
           {view.archived ? '恢复' : '归档'}
@@ -295,7 +424,7 @@ function TemplateMetaFields({
         />
         {editing && (
           <span style={{ ...META, color: tokens.textTertiary }}>
-            出片预设不换基础模式——换基础模式等于另一张卡，请新建
+            出片模板不换基础模式——换基础模式等于另一张卡，请新建
           </span>
         )}
       </FieldRow>
@@ -334,19 +463,26 @@ function TemplateMetaFields({
 /** 新增/编辑向导：选基础模式 → 起名 → 逐张卡改槽位文案。 */
 export function TemplateEditorModal({
   target,
+  copyFrom = null,
   onClose,
 }: {
   /** null=新增；否则编辑这条。每次打开都重新挂载（父组件按 key 渲染）。 */
   target: ModeTemplateView | null;
+  /** 复制已有模板做起点（新建态，保存时走 create）。 */
+  copyFrom?: ModeTemplateView | null;
   onClose: () => void;
 }): ReactElement {
   const { message } = AntdApp.useApp();
   const bases = useModeTemplateBases();
   const baseOptions = builtinCards(useModeCards()).map((card) => ({ mode: card.mode, label: card.label }));
   const editing = target !== null;
-  const [draft, setDraft] = useState<TemplateDraft>(() =>
-    target === null ? newTemplateDraft('', bases) : templateDraftOf(target, bases),
-  );
+  const [draft, setDraft] = useState<TemplateDraft>(() => {
+    if (target !== null) return templateDraftOf(target, bases);
+    if (copyFrom !== null) {
+      return { ...templateDraftOf(copyFrom, bases), mode: null, label: `${copyFrom.label}·副本` };
+    }
+    return newTemplateDraft('', bases);
+  });
   const [saving, setSaving] = useState(false);
   const problem = templateProblem(draft);
   // 已改项 = 槽位文案 + 出片参数：数键，不能取 .length（Record 上 .length 是 undefined）
@@ -392,7 +528,13 @@ export function TemplateEditorModal({
 
   return (
     <Modal
-      title={editing ? `编辑出片预设：${draft.label}` : '新建出片预设'}
+      title={
+        editing
+          ? `编辑出片模板：${draft.label}`
+          : copyFrom !== null
+            ? `复制出片模板：${copyFrom.label}`
+            : '新建出片模板'
+      }
       open
       onCancel={() => {
         if (!saving) onClose();

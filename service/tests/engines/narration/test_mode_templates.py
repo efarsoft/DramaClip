@@ -400,3 +400,38 @@ def test_template_version_bumps_on_update() -> None:
     renamed = mode_templates.update(table, variant.id, label="新名")
     assert renamed[variant.id].version == variant.version + 1
     assert mode_templates.parse_templates(_stored(renamed))[variant.id].version == 2
+
+
+def test_duplicate_builtin_card_and_user_template() -> None:
+    builtin_copy, copy_spec = mode_templates.duplicate(
+        {}, "t_a0000001", label="单冲突高密·我的"
+    )
+    assert copy_spec.base == "dialogue_narration"
+    assert copy_spec.briefs["brief.dialogue_focus"]
+    assert copy_spec.source == "user" and copy_spec.id in builtin_copy
+    table, variant = mode_templates.create(
+        {}, base="intro_narration", label="片头原版", briefs={_HOOK: "x"}
+    )
+    table, again = mode_templates.duplicate(table, variant.id, label="片头副本")
+    assert again.base == "intro_narration" and again.briefs == variant.briefs
+    with pytest.raises(ValueError, match="基础模板"):
+        mode_templates.duplicate({}, "dialogue_narration", label="复制基础")
+
+
+def test_create_with_explicit_id_and_export_payload() -> None:
+    table, variant = mode_templates.create(
+        {}, base="intro_narration", label="导入模板", briefs={_HOOK: "x"},
+        template_id="t_12345678",
+    )
+    assert variant.id == "t_12345678"
+    with pytest.raises(ValueError, match="已存在"):
+        mode_templates.create(table, base="intro_narration", label="重复", briefs={_HOOK: "y"},
+                              template_id="t_12345678")
+    with pytest.raises(ValueError, match="形状"):
+        mode_templates.create({}, base="intro_narration", label="坏 id", briefs={_HOOK: "x"},
+                              template_id="bad")
+    payload = mode_templates.export_payload(variant)
+    assert payload["schema_version"] == mode_templates.EXPORT_SCHEMA_VERSION
+    assert payload["template"]["id"] == "t_12345678"
+    assert payload["template"]["briefs"] == {_HOOK: "x"}
+    assert payload["template"]["source"] == "user"

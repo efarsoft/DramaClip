@@ -1892,6 +1892,10 @@ export const METHOD_NAMES = [
   'modes.template.archive',
   'modes.template.apply',
   'modes.template.reset_global',
+  'modes.template.duplicate',
+  'modes.template.export',
+  'modes.template.import',
+  'modes.template.from_plan',
   'tools.extract_start',
   'tools.get_result',
   'tools.asr_start',
@@ -1959,14 +1963,20 @@ export interface ModeCardMeta {
   readonly promo_tasks: readonly PromoTask[];
   /** 自定义预设的基础模式；内置卡为 null。 */
   readonly template_of: string | null;
+  /** 模板来源：builtin=出厂内置（含内置模板卡），user=用户模板/导入模板。 */
+  readonly source?: 'builtin' | 'user';
 }
 
 export interface ModesMetaListResult {
   readonly modes: readonly ModeCardMeta[];
-  /** 全部变体（含已归档）：向导的编辑数据源。 */
+  /** 全部用户模板（含已归档）：向导的编辑数据源。 */
   readonly templates: readonly ModeTemplateView[];
   /** 能带变体的基础模式及其可覆盖的 brief 卡键。 */
   readonly template_bases: readonly TemplateBaseInfo[];
+  /** 模板导出/导入 schema 版本。 */
+  readonly schema_version?: number;
+  /** 全部出厂内置模板（8 张身份模板 + 内置模板卡）。 */
+  readonly builtin_templates?: readonly ModeTemplateView[];
 }
 
 /** 一条变体的编辑视图：现值 + 该基础模式每张可覆盖卡的出厂文本。 */
@@ -1987,6 +1997,10 @@ export interface ModeTemplateView {
   readonly brief_defaults: Readonly<Record<string, string>>;
   /** 已归档：不可选，历史方案照常按名渲染。 */
   readonly archived: boolean;
+  /** 模板来源：builtin=出厂内置，user=用户模板/导入模板。 */
+  readonly source?: 'builtin' | 'user';
+  /** 模板版本：每次保存递增，供方案快照锚定。 */
+  readonly version?: number;
 }
 
 /** 能带变体的基础模式，及其变体可覆盖的 brief 卡（= 这个模式真的会读的那几张）。 */
@@ -2047,6 +2061,41 @@ export interface TemplateAppliedResult {
 export interface TemplateResetResult {
   readonly ok: boolean;
   readonly restored: readonly string[];
+}
+
+/** 复制一张模板为新用户模板：label 必须全表唯一。 */
+export interface ModesTemplateDuplicateParams {
+  readonly mode: string;
+  readonly label: string;
+  readonly desc?: string;
+}
+
+/** 导出一张模板：版本化 schema + 模板字段（与导入共用形状）。 */
+export interface ModesTemplateExportResult {
+  readonly schema_version: number;
+  readonly template: {
+    readonly id: string;
+    readonly base: string;
+    readonly label: string;
+    readonly desc: string;
+    readonly briefs: Readonly<Record<string, string>>;
+    readonly params: Readonly<Record<string, string>>;
+    readonly promo_tasks: readonly PromoTask[];
+    readonly version: number;
+    readonly source: 'builtin' | 'user';
+  };
+}
+
+/** 导入一张模板 JSON：字段走同一 schema 清洗与校验。 */
+export interface ModesTemplateImportParams {
+  readonly template: Readonly<Record<string, unknown>>;
+}
+
+/** 把一条已有方案的模板快照另存为新的用户模板。 */
+export interface ModesTemplateFromPlanParams {
+  readonly plan_id: string;
+  readonly label: string;
+  readonly desc?: string;
 }
 
 /** 单卡覆盖写入：缺省字段不动现覆盖，与默认同值的字段由服务端削平。 */

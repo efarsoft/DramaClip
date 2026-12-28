@@ -51,15 +51,20 @@ const DEFAULT_CARDS: readonly ModeCardMeta[] = MODE_INFO.map((item, index) => ({
   params: {},
   promo_tasks: [],
   template_of: null,
+  source: 'builtin',
 }));
 
 interface ModeMetaState {
   /** 服务端合并视图；null=还没拉到（落 DEFAULT_CARDS 兜底）。 */
   cards: readonly ModeCardMeta[] | null;
-  /** 全部变体（含已归档）：向导的编辑数据源；拉不到就是空表（兜底态没有变体）。 */
+  /** 全部用户模板（含已归档）：向导的编辑数据源；拉不到就是空表（兜底态没有模板）。 */
   templates: readonly ModeTemplateView[];
-  /** 能带变体的基础模式及其可覆盖的 brief 卡键。 */
+  /** 全部出厂内置模板（8 张身份模板 + 内置模板卡）；拉不到就是空表。 */
+  builtinTemplates: readonly ModeTemplateView[];
+  /** 能带模板的基础模式及其可覆盖的 brief 卡键。 */
   templateBases: readonly TemplateBaseInfo[];
+  /** 模板导出/导入 schema 版本。 */
+  schemaVersion: number;
   /** refresh 是否已收场（成败都算）：避免失败后反复弹加载态。 */
   settled: boolean;
   refresh: () => Promise<void>;
@@ -68,7 +73,9 @@ interface ModeMetaState {
 export const useModeMetaStore = create<ModeMetaState>((set) => ({
   cards: null,
   templates: [],
+  builtinTemplates: [],
   templateBases: [],
+  schemaVersion: 1,
   settled: false,
   refresh: async () => {
     try {
@@ -76,7 +83,9 @@ export const useModeMetaStore = create<ModeMetaState>((set) => ({
       set({
         cards: result.modes,
         templates: result.templates,
+        builtinTemplates: result.builtin_templates ?? [],
         templateBases: result.template_bases,
+        schemaVersion: result.schema_version ?? 1,
         settled: true,
       });
     } catch {
@@ -91,9 +100,14 @@ export function useModeCards(): readonly ModeCardMeta[] {
   return useModeMetaStore((state) => state.cards) ?? DEFAULT_CARDS;
 }
 
-/** 组件里的变体清单（响应式，含已归档）。 */
+/** 组件里的用户模板清单（响应式，含已归档）。 */
 export function useModeTemplates(): readonly ModeTemplateView[] {
   return useModeMetaStore((state) => state.templates);
+}
+
+/** 组件里的出厂内置模板清单（响应式）。 */
+export function useBuiltinTemplates(): readonly ModeTemplateView[] {
+  return useModeMetaStore((state) => state.builtinTemplates);
 }
 
 /** 组件里的「能带变体的基础模式」清单（响应式）。 */

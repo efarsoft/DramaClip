@@ -63,7 +63,8 @@ _FILE_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/modes/__init__.py": 1046,
     # 剧本写稿链：提示词装配、格式重试与落库同函数族，随写稿链拆分。
     # 末轮对偏短稿与内容类硬违例带批注接受，重试分支增量；随写稿循环拆分偿还。
-    "dramaclip/engines/narration/scriptwriter.py": 830,
+    # +7：对谈人称豁免改读 ModePolicy.dual_person_rule（策略位收口）。
+    "dramaclip/engines/narration/scriptwriter.py": 837,
     # ASS 字幕渲染：样式头、布局压位、逐行花字与逐字节奏同属一份渲染器；词级放大
     # 的行内字号状态并入花字 span，随字幕样式拆模块时降回文件帽内。
     # +31：预设 fallback 对齐调研字高与安全区，带内压位下限与 fallback 边距解耦（同一渲染器职责）。
@@ -87,7 +88,8 @@ _FUNC_RATCHET: dict[str, int] = {
     # +13（证据三档）：本次证据口径覆盖并入作业设置 + warn 档作业日志留痕。
     "dramaclip/flows/plan_runner.py::_run_plan_variants": 260,
     # +6：模板身份与策略快照三字段写入（与文件行帽同笔）。
-    "dramaclip/flows/plan_runner.py::_plan_one": 161,
+    # +1：剧本驱动/零文案判定改读 ModePolicy。
+    "dramaclip/flows/plan_runner.py::_plan_one": 162,
     "dramaclip/flows/analysis_episode.py::_analyze_one": 206,
     "dramaclip/api/export_render.py::render_export": 298,
     # +6（2026-12-09 并行主题）：侧链路 apad=whole_dur 补齐到段长再进

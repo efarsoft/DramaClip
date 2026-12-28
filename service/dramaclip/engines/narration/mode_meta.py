@@ -92,6 +92,8 @@ class ModeCard:
     promo_tasks: tuple[str, ...] = ()
     #: 变体卡的基础模式；内置卡为 None。needs/task_scoped/排序都继承它。
     template_of: str | None = None
+    #: 模板来源：builtin=出厂内置（含内置模板卡），user=用户造/导入的模板。
+    source: str = "builtin"
 
 
 def default_cards() -> tuple[ModeCard, ...]:
@@ -205,6 +207,7 @@ def merged_cards(settings: dict[str, str]) -> list[ModeCard]:
                     params=dict(template.params),
                     promo_tasks=tuple(template.promo_tasks),
                     template_of=template.base,
+                    source=template.source,
                 )
             )
     return cards

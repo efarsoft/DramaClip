@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** 文案中心只治理提示词模板与出片预设；文案模型端点已迁到引擎中心，页内留跳转入口。 */
+/** 文案中心只治理提示词模板与出片模板；文案模型端点已迁到引擎中心，页内留跳转入口。 */
 import { App as AntdApp } from 'antd';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -8,7 +8,7 @@ import { CopyTab } from '../CopyTab';
 
 vi.mock('../PromptsTab', () => ({ PromptsTab: () => <div>提示词模板内容</div> }));
 vi.mock('../../narration/TemplateManager', () => ({
-  TemplateManagerPanel: () => <div>出片预设内容</div>,
+  TemplateManagerPanel: () => <div>出片模板内容</div>,
 }));
 
 beforeAll(() => {
@@ -44,15 +44,15 @@ function show(entry = '/copy', state?: { section?: string }): void {
 describe('文案中心', () => {
   it('默认落提示词模板，并常驻优先级/生效范围说明', () => {
     show();
-    expect(screen.getByText(/生效优先级：出片预设槽位 > 提示词模板 > 代码默认/)).toBeTruthy();
+    expect(screen.getByText(/生效优先级：出片模板槽位 > 提示词模板 > 代码默认/)).toBeTruthy();
     expect(screen.getByText(/已生成方案是快照/)).toBeTruthy();
     expect(screen.getByText('提示词模板内容')).toBeTruthy();
   });
 
   it('两个子页签可切换', () => {
     show();
-    fireEvent.click(screen.getByRole('tab', { name: '出片预设' }));
-    expect(screen.getByText('出片预设内容')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: '出片模板' }));
+    expect(screen.getByText('出片模板内容')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: '提示词模板' }));
     expect(screen.getByText('提示词模板内容')).toBeTruthy();
   });

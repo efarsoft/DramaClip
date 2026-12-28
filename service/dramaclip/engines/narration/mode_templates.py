@@ -34,6 +34,8 @@ from dramaclip.engines.narration import mode_vocab
 SETTINGS_KEY = "modes.templates_json"
 MAX_ACTIVE = 20
 _ID_RE = re.compile(r"^t_[0-9a-f]{8}$")
+#: 模板导出/导入的 schema 版本；导入时版本不符直接拒收。
+EXPORT_SCHEMA_VERSION = 1
 
 #: 出片模板能挂的全部基础模式。
 TEMPLATE_BASES: frozenset[str] = frozenset(mode_vocab.SUPPORTED_MODES)
@@ -303,6 +305,29 @@ def builtin_base_templates() -> dict[str, TemplateSpec]:
     }
 
 
+def builtin_templates() -> dict[str, TemplateSpec]:
+    """全部出厂模板：8 张内置身份模板 + 内置模板卡（t_a*）。"""
+    return {**builtin_base_templates(), **BUILTIN_TEMPLATES}
+
+
+def export_payload(template: TemplateSpec) -> dict[str, Any]:
+    """模板 → 可导出的 JSON 载荷（与导入共享同一字段形状）。"""
+    return {
+        "schema_version": EXPORT_SCHEMA_VERSION,
+        "template": {
+            "id": template.id,
+            "base": template.base,
+            "label": template.label,
+            "desc": template.desc,
+            "briefs": dict(template.briefs),
+            "params": dict(template.params),
+            "promo_tasks": list(template.promo_tasks),
+            "version": template.version,
+            "source": template.source,
+        },
+    }
+
+
 def parse_templates(settings: dict[str, str]) -> dict[str, TemplateSpec]:
     """读 settings 里的变体表：逐条白名单清洗，坏条目整条丢、不掀整表。
 
@@ -540,8 +565,9 @@ def create(
     briefs: object = None,
     params: object = None,
     promo_tasks: object = None,
+    template_id: str | None = None,
 ) -> tuple[dict[str, TemplateSpec], TemplateSpec]:
-    """造一张出片预设，返回 (新表, 新条目)（入参不动）。"""
+    """造一张出片模板，返回 (新表, 新条目)（入参不动）。"""
     if base not in TEMPLATE_BASES:
         raise ValueError(f"这个模式不能带预设：{base}")
     active = sum(1 for v in templates.values() if not v.archived)
@@ -551,8 +577,16 @@ def create(
     clean_params = validate_params(params)
     clean_tasks = validate_promo_tasks(promo_tasks)
     _require_differs(clean_briefs, clean_params, clean_tasks)
+    if template_id is not None:
+        if not _ID_RE.match(template_id):
+            raise ValueError(f"模板 id 形状不合法：{template_id}")
+        if template_id in BUILTIN_TEMPLATES or template_id in templates:
+            raise ValueError(f"模板 id 已存在：{template_id}")
+        new_template_id = template_id
+    else:
+        new_template_id = new_id(templates)
     template = TemplateSpec(
-        id=new_id(templates),
+        id=new_template_id,
         base=base,
         label=label,
         desc=desc,
@@ -561,6 +595,32 @@ def create(
         promo_tasks=clean_tasks,
     )
     return {**templates, template.id: template}, template
+
+
+def duplicate(
+    templates: Mapping[str, TemplateSpec],
+    source_mode: str,
+    *,
+    label: str,
+    desc: str | None = None,
+) -> tuple[dict[str, TemplateSpec], TemplateSpec]:
+    """复制一张模板（内置模板卡或用户模板）为新用户模板；来源必须是已有覆盖的卡。"""
+    sources = builtin_templates()
+    sources.update(templates)
+    source = sources.get(source_mode)
+    if source is None:
+        raise ValueError(f"未知模板：{source_mode}")
+    if not source.briefs and not source.params and not source.promo_tasks:
+        raise ValueError("这是内置基础模板（没有可复制的覆盖）；请从它新建并至少改一项")
+    return create(
+        templates,
+        base=source.base,
+        label=label,
+        desc=source.desc if desc is None else desc,
+        briefs=dict(source.briefs),
+        params=dict(source.params),
+        promo_tasks=list(source.promo_tasks),
+    )
 
 
 def update(

@@ -20,7 +20,9 @@ from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration import mode_meta, mode_templates
 from dramaclip.engines.narration import styles as narration_styles
 from dramaclip.engines.narration.mode_vocab import SUPPORTED_MODES, spec_of
+from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.subtitle import presets as subtitle_presets
+from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import settings as settings_repo
 from dramaclip.transport.rpc import Router, RpcDomainError
 
@@ -32,6 +34,7 @@ _ERROR_INVALID_FIELD = -33002
 def _list_modes(context: AppContext) -> dict[str, Any]:
     templates = mode_templates.parse_templates(context.settings)
     return {
+        "schema_version": mode_templates.EXPORT_SCHEMA_VERSION,
         "modes": [
             {
                 "mode": card.mode,
@@ -45,10 +48,14 @@ def _list_modes(context: AppContext) -> dict[str, Any]:
                 "params": dict(card.params),
                 "promo_tasks": list(card.promo_tasks),
                 "template_of": card.template_of,
+                "source": card.source,
             }
             for card in mode_meta.merged_cards(context.settings)
         ],
         "templates": [_template_view(v) for v in templates.values()],
+        "builtin_templates": [
+            _template_view(v) for v in mode_templates.builtin_templates().values()
+        ],
         "template_bases": [
             _template_base_info(base)
             for base in SUPPORTED_MODES
@@ -149,6 +156,18 @@ def register(router: Router, context: AppContext) -> None:
     def reset_global(_params: dict[str, Any]) -> dict[str, Any]:
         return _reset_global(context)
 
+    def duplicate_template(params: dict[str, Any]) -> dict[str, Any]:
+        return _duplicate_template(context, params)
+
+    def export_template(params: dict[str, Any]) -> dict[str, Any]:
+        return _export_template(context, params)
+
+    def import_template(params: dict[str, Any]) -> dict[str, Any]:
+        return _import_template(context, params)
+
+    def from_plan_template(params: dict[str, Any]) -> dict[str, Any]:
+        return _from_plan_template(context, params)
+
     router.register("modes.meta.list", list_modes)
     router.register("modes.meta.update", update)
     router.register("modes.meta.reset", reset)
@@ -157,6 +176,103 @@ def register(router: Router, context: AppContext) -> None:
     router.register("modes.template.archive", archive_template)
     router.register("modes.template.apply", apply_template)
     router.register("modes.template.reset_global", reset_global)
+    router.register("modes.template.duplicate", duplicate_template)
+    router.register("modes.template.export", export_template)
+    router.register("modes.template.import", import_template)
+    router.register("modes.template.from_plan", from_plan_template)
+
+
+def _duplicate_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    source = str(params.get("mode", ""))
+    if source not in mode_templates.all_templates(context.settings):
+        raise RpcDomainError(_ERROR_UNKNOWN_MODE, f"未知预设：{source}")
+    label, desc = _label_and_desc(params, require_label=True)
+    _unique_label(context, "", label or "")
+    try:
+        table, template = mode_templates.duplicate(
+            mode_templates.parse_templates(context.settings),
+            source,
+            label=label or "",
+            desc=desc if desc.strip() else None,
+        )
+    except ValueError as exc:
+        raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
+    _persist(context, mode_templates.SETTINGS_KEY, mode_templates.dump(table))
+    return {"ok": True, "mode": template.id}
+
+
+def _export_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    mode = str(params.get("mode", ""))
+    template = mode_templates.all_templates(context.settings).get(mode)
+    if template is None:
+        raise RpcDomainError(_ERROR_UNKNOWN_MODE, f"未知预设：{mode}")
+    return mode_templates.export_payload(template)
+
+
+def _import_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    data = params.get("template")
+    if not isinstance(data, dict):
+        raise RpcDomainError(_ERROR_INVALID_FIELD, "导入内容必须是模板对象")
+    raw_id = data.get("id")
+    if raw_id is not None and not isinstance(raw_id, str):
+        raise RpcDomainError(_ERROR_INVALID_FIELD, "模板 id 必须是字符串")
+    if isinstance(raw_id, str) and raw_id in (
+        *SUPPORTED_MODES,
+        *mode_templates.BUILTIN_TEMPLATES,
+    ):
+        raise RpcDomainError(_ERROR_INVALID_FIELD, f"内置模板不可被导入覆盖：{raw_id}")
+    table = mode_templates.parse_templates(context.settings)
+    if isinstance(raw_id, str) and raw_id in table:
+        raise RpcDomainError(_ERROR_INVALID_FIELD, f"模板 id 已存在：{raw_id}")
+    label, desc = _label_and_desc(data, require_label=True)
+    _unique_label(context, "", label or "")
+    try:
+        _validate_param_refs(data.get("params"))
+        table, template = mode_templates.create(
+            table,
+            base=str(data.get("base", "")),
+            label=label or "",
+            desc=desc,
+            briefs=data.get("briefs"),
+            params=data.get("params"),
+            promo_tasks=data.get("promo_tasks"),
+            template_id=raw_id if isinstance(raw_id, str) else None,
+        )
+    except ValueError as exc:
+        raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
+    _persist(context, mode_templates.SETTINGS_KEY, mode_templates.dump(table))
+    return {"ok": True, "mode": template.id}
+
+
+def _from_plan_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    plan_id = str(params.get("plan_id", ""))
+    row = plans_repo.get(context.conn, plan_id)
+    if row is None:
+        raise RpcDomainError(_ERROR_UNKNOWN_MODE, f"未知方案：{plan_id}")
+    try:
+        plan = PlanData.model_validate(row["plan_data"])
+    except Exception as exc:  # noqa: BLE001 - 坏方案数据转成域错误
+        raise RpcDomainError(_ERROR_INVALID_FIELD, f"方案数据不可读：{exc}") from None
+    resolved = mode_templates.resolve_plan(
+        plan, context.settings, fallback_id=str(row.get("narration_mode") or "")
+    )
+    label, desc = _label_and_desc(params, require_label=True)
+    _unique_label(context, "", label or "")
+    try:
+        _validate_param_refs(dict(resolved.params))
+        table, template = mode_templates.create(
+            mode_templates.parse_templates(context.settings),
+            base=resolved.base,
+            label=label or "",
+            desc=desc,
+            briefs=dict(resolved.briefs),
+            params=dict(resolved.params),
+            promo_tasks=list(resolved.promo_tasks),
+        )
+    except ValueError as exc:
+        raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
+    _persist(context, mode_templates.SETTINGS_KEY, mode_templates.dump(table))
+    return {"ok": True, "mode": template.id}
 
 
 def _apply_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
@@ -222,6 +338,8 @@ def _template_view(template: mode_templates.ModeTemplate) -> dict[str, Any]:
         "promo_tasks": list(template.promo_tasks),
         "brief_defaults": mode_templates.brief_defaults(template.base),
         "archived": template.archived,
+        "version": template.version,
+        "source": template.source,
     }
 
 
