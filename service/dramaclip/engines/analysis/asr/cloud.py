@@ -200,15 +200,15 @@ class DashscopeCloudAsrEngine:
         if self._diarization:
             with wave.open(str(wav_path), "rb") as wf:
                 duration = wf.getnframes() / wf.getframerate()
-            chunks = duration_chunks(duration, self._CHUNK_S)
-            if len(chunks) > 1:
+            hard_chunks = duration_chunks(duration, self._CHUNK_S)
+            if len(hard_chunks) > 1:
                 _LOGGER.warning(
                     "音频超过 %.0fs，已硬等分为 %d 片；各云端切片独立做说话人分离，"
                     "跨片角色编号不保证一致",
                     self._CHUNK_S,
-                    len(chunks),
+                    len(hard_chunks),
                 )
-            return chunks
+            return hard_chunks
 
         try:
             clips = pause_split.speech_clips(wav_path, max_clip_s=self._CHUNK_S)
