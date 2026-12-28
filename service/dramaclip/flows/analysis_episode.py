@@ -420,8 +420,9 @@ def _record_episode_metrics(
         "episode_index": index,
         "total": total,
         "resumed": stored is not None,
-        "duration_s": round(sum(seconds for _, seconds in clock.spans), 3),
+        "duration_s": round(clock.top_level_seconds, 3),
         "stages": metrics.span_totals(clock.spans),
+        "top_level_stages": metrics.span_totals(clock.top_level_spans),
     }
     if error is not None:
         fields["error_class"] = type(error).__name__

@@ -24,6 +24,10 @@ from dramaclip.infra.cloud_errors import FAILURE_BUCKETS
 #: 渲染五阶段键（与 encoder._PHASE_KEYS / export_metrics 白名单一致）。
 _PHASE_KEYS = ("prepare", "build", "encode", "concat", "finalize")
 
+#: 旧版指标里明确包含 stage_sink 子阶段的父阶段；旧行没有层级字段，离线回收时
+#: 用它避免把父阶段与 ASR/场景等子阶段当成并列顶层耗时。
+_LEGACY_AGGREGATE_STAGES = {"转写/场景/音频"}
+
 #: 配音回退桶（与 tts_telemetry 落盘的 ``fail_<bucket>`` 后缀一致）。
 _TTS_FAIL_FIELDS = tuple(f"fail_{bucket}" for bucket in FAILURE_BUCKETS)
 
@@ -94,6 +98,21 @@ def _counter(rows: Iterable[dict[str, Any]], key: str) -> dict[str, int]:
     return dict(counter.most_common())
 
 
+def _numbered_items(
+    mapping: Any, *, excluded: frozenset[str] = frozenset()
+) -> Iterable[tuple[str, float]]:
+    """枚举指标 dict 中可解析的数值项；非 dict、坏值和排除键直接跳过。"""
+    if not isinstance(mapping, dict):
+        return
+    for key, value in mapping.items():
+        name = str(key)
+        if name in excluded:
+            continue
+        number = _number(value)
+        if number is not None:
+            yield name, number
+
+
 def _rate(numerator: float, denominator: float) -> float | None:
     if denominator <= 0:
         return None
@@ -126,6 +145,7 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
     finished: dict[str, list[float]] = defaultdict(list)
     finished_status: Counter[str] = Counter()
     stages: dict[str, list[float]] = defaultdict(list)
+    top_level_stages: dict[str, list[float]] = defaultdict(list)
     resumed = 0
     episodes = 0
     episode_durations: list[float] = []
@@ -157,10 +177,21 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
                 duration = _number(row.get("duration_s"))
                 if duration is not None and duration >= 0:
                     episode_durations.append(duration)
-            for name, seconds in (row.get("stages") or {}).items():
-                value = _number(seconds)
-                if value is not None:
-                    stages[str(name)].append(value)
+            raw_stages = row.get("stages")
+            for name, value in _numbered_items(raw_stages):
+                stages[name].append(value)
+
+            explicit_top_level = row.get("top_level_stages")
+            if isinstance(explicit_top_level, dict):
+                top_items = _numbered_items(explicit_top_level)
+            else:
+                # 旧版本只落扁平 stages：排除已知聚合父阶段，保留其子阶段与
+                # 其他本来就不嵌套的顶层阶段。
+                top_items = _numbered_items(
+                    raw_stages, excluded=_LEGACY_AGGREGATE_STAGES
+                )
+            for name, value in top_items:
+                top_level_stages[name].append(value)
         elif event == "analysis_mining":
             mining_episodes += int(_number(row.get("episodes")) or 0)
             mining_hits += int(_number(row.get("cache_hits")) or 0)
@@ -200,6 +231,10 @@ def _legacy_jobs(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "episode_wall_s": _dist(episode_durations),
             "stage_p50_s": {
                 name: _percentile(values, 0.5) for name, values in stages.items()
+            },
+            "top_level_stage_p50_s": {
+                name: _percentile(values, 0.5)
+                for name, values in top_level_stages.items()
             },
         },
         "mining": {

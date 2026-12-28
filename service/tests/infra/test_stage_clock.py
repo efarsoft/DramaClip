@@ -52,3 +52,27 @@ def test_record_appends_a_known_span_and_clamps_negative() -> None:
     stages.record("异常值", -3.0)
     assert stages.spans == [("ASR转写", 12.5), ("异常值", 0.0)]
     assert stages.summary() == "ASR转写 12s / 异常值 0s"
+
+
+def test_nested_child_records_are_not_counted_as_top_level_spans() -> None:
+    clock = _Clock()
+    stages = StageClock(clock)
+
+    with stages.stage("转写/场景/音频"):
+        clock.now += 12.0
+        stages.record("ASR转写", 9.0)
+        stages.record("场景检测", 2.0)
+    with stages.stage("语义层"):
+        clock.now += 5.0
+
+    assert stages.top_level_spans == [
+        ("转写/场景/音频", 12.0),
+        ("语义层", 5.0),
+    ]
+    assert stages.top_level_seconds == 17.0
+    # 人读账面仍保留子阶段，但明确挂在父阶段内，避免把父子项再人工求和。
+    summary = stages.summary()
+    assert summary.startswith("转写/场景/音频 12s（")
+    assert "ASR转写 9s" in summary
+    assert "场景检测 2s" in summary
+    assert summary.endswith(" / 语义层 5s")

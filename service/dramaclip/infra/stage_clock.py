@@ -13,6 +13,16 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, field
+
+
+@dataclass
+class _StageNode:
+    """运行中的阶段树节点；子阶段只用于明细展示，不参与顶层去重求和。"""
+
+    name: str
+    seconds: float = 0.0
+    children: list[_StageNode] = field(default_factory=list)
 
 
 class StageClock:
@@ -25,27 +35,64 @@ class StageClock:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self.spans: list[tuple[str, float]] = []
+        self._roots: list[_StageNode] = []
+        self._stack: list[_StageNode] = []
 
     @contextmanager
     def stage(self, name: str) -> Iterator[None]:
         started = self._clock()
+        node = _StageNode(name)
+        if self._stack:
+            self._stack[-1].children.append(node)
+        else:
+            self._roots.append(node)
+        self._stack.append(node)
         try:
             yield
         finally:
-            self.spans.append((name, self._clock() - started))
+            seconds = max(0.0, self._clock() - started)
+            node.seconds = seconds
+            self._stack.pop()
+            self.spans.append((name, seconds))
 
     def record(self, name: str, seconds: float) -> None:
         """直接补记一笔已知耗时（用于被调方内部已自行计时的子阶段）。
 
         与 ``stage`` 退出时记账等价：同名多笔合法，汇总时由
-        ``metrics.span_totals`` 合并。只记账，不做计时。
+        ``metrics.span_totals`` 合并。若补记发生在某个父 ``stage`` 内，它会被
+        标记为子阶段；顶层求和只取父阶段墙钟，避免父子重复相加。
         """
-        self.spans.append((name, max(0.0, float(seconds))))
+        seconds = max(0.0, float(seconds))
+        node = _StageNode(name, seconds)
+        if self._stack:
+            self._stack[-1].children.append(node)
+        else:
+            self._roots.append(node)
+        self.spans.append((name, seconds))
+
+    @property
+    def top_level_spans(self) -> list[tuple[str, float]]:
+        """互不包含的顶层阶段；父阶段耗时已覆盖其内部子阶段。"""
+        return [(node.name, node.seconds) for node in self._roots]
+
+    @property
+    def top_level_seconds(self) -> float:
+        """顶层阶段墙钟之和；顺序阶段下不会把父阶段与子阶段重复求和。"""
+        return sum(seconds for _, seconds in self.top_level_spans)
+
+    @staticmethod
+    def _format_duration(name: str, seconds: float) -> str:
+        if seconds >= 60:
+            return f"{name} {seconds / 60:.1f}m"
+        return f"{name} {seconds:.0f}s"
+
+    def _format_node(self, node: _StageNode) -> str:
+        text = self._format_duration(node.name, node.seconds)
+        if node.children:
+            children = "，".join(self._format_node(child) for child in node.children)
+            text = f"{text}（{children}）"
+        return text
 
     def summary(self) -> str:
-        """「转写 3.2m / OCR 41s / 语义 58s」——分钟起进位，秒级不凑零头。"""
-        parts = []
-        for name, seconds in self.spans:
-            rendered = f"{name} {seconds / 60:.1f}m" if seconds >= 60 else f"{name} {seconds:.0f}s"
-            parts.append(rendered)
-        return " / ".join(parts)
+        """「转写 3.2m（ASR 3.0m） / 语义 58s」——分钟起进位，秒级不凑零头。"""
+        return " / ".join(self._format_node(node) for node in self._roots)

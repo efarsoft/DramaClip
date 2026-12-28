@@ -110,6 +110,56 @@ def test_legacy_sections_keep_shape() -> None:
     assert report["export"]["failures"] == {"tts": 1}
 
 
+def test_top_level_stage_p50_keeps_parent_and_children_separately() -> None:
+    analysis = summarize([
+        _row(
+            "analysis_episode",
+            1,
+            duration_s=17.0,
+            stages={
+                "转写/场景/音频": 12.0,
+                "ASR转写": 9.0,
+                "场景检测": 2.0,
+                "语义层": 5.0,
+            },
+            top_level_stages={
+                "转写/场景/音频": 12.0,
+                "语义层": 5.0,
+            },
+        )
+    ])["analysis"]
+
+    assert analysis["stage_p50_s"]["ASR转写"] == 9.0
+    assert analysis["top_level_stage_p50_s"] == {
+        "转写/场景/音频": 12.0,
+        "语义层": 5.0,
+    }
+
+
+def test_legacy_top_level_stages_exclude_known_aggregate_parent() -> None:
+    analysis = summarize([
+        _row(
+            "analysis_episode",
+            1,
+            stages={
+                "转写/场景/音频": 12.0,
+                "抽音频": 1.0,
+                "ASR转写": 9.0,
+                "场景检测": 2.0,
+                "语义层": 5.0,
+            },
+        )
+    ])["analysis"]
+
+    assert "转写/场景/音频" not in analysis["top_level_stage_p50_s"]
+    assert analysis["top_level_stage_p50_s"] == {
+        "抽音频": 1.0,
+        "ASR转写": 9.0,
+        "场景检测": 2.0,
+        "语义层": 5.0,
+    }
+
+
 def test_mining_wall_time_aggregates_extract_ratio() -> None:
     report = summarize([
         _row("analysis_mining", 1, episodes=4, cache_hits=1,
