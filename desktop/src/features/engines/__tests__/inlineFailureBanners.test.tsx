@@ -100,6 +100,7 @@ describe('端点配置弹窗', () => {
     await openAddModal();
 
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: '我的端点' } });
+    fireEvent.change(screen.getByLabelText('模型名'), { target: { value: 'qwen-plus' } });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     expect(await screen.findByText(/保存失败：SQLite 被锁/)).toBeTruthy();

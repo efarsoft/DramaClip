@@ -101,6 +101,18 @@ class ToolsCleanupResult(_WireModel):
     over_capacity: bool
 
 
+class EngineConfigModelOption(_WireModel):
+    id: str
+    name: str | None = None
+    capabilities: list[str] | None = None
+
+
+class EngineConfigModelsResult(_WireModel):
+    ok: bool
+    models: list[EngineConfigModelOption]
+    error: str | None = None
+
+
 class AnalysisEpisodeStatus(_WireModel):
     episode_id: str
     status: str
@@ -707,6 +719,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "narration.plan_trace": PlanTraceResult,
     "project.delete": OkResult,
     "settings.update": SettingsUpdateResult,
+    "engine_configs.models": EngineConfigModelsResult,
     "tools.extract_start": JobAcceptedResult,
     "tools.asr_start": JobAcceptedResult,
     "tools.usage": ToolsUsageResult,

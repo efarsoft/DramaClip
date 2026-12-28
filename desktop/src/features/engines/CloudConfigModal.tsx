@@ -1,62 +1,20 @@
-/** 端点配置弹窗：新增/编辑表单 + 保存前连通性测试；失败原文进内联横幅，不闪一次就消失。
- * 传 presets（按域的服务商预设）时表单顶部出预设下拉——选中即填默认模型（消费端点的域还填地址）。 */
-import { App as AntdApp, Alert, Button, Input, Modal, Select } from 'antd';
-import { useState, type ChangeEvent, type ReactElement } from 'react';
+/** 云端端点配置弹窗：渠道模板只填协议，模型可手填或拉取，保存前可测连接。 */
+import { App as AntdApp, Alert, Button, Modal } from 'antd';
+import { useState, type ReactElement } from 'react';
 import { engineConfigsApi } from '../../services/client';
 import { tokens } from '../../styles/theme';
-import { isFixedEndpointDefault } from './cloudDomains';
+import {
+  channelIdForBase,
+  isNativeSpeechBase,
+  type CloudChannel,
+} from './cloudDomains';
+import { CloudConfigFormFields, type FormState } from './CloudConfigFormFields';
 
-export interface FormState {
-  readonly name: string;
-  readonly base_url: string;
-  readonly api_key: string;
-  readonly model: string;
-}
+export type { FormState } from './CloudConfigFormFields';
 
-/** 服务商预设：选中自动填 API 地址与默认模型（自定义=手填）。 */
-export interface CloudPreset {
-  readonly label: string;
-  readonly base_url: string;
-  readonly model: string;
-}
+/** 兼容旧引用：渠道预设只填协议地址与推荐模型，不再把模型版本当成渠道。 */
+export type CloudPreset = CloudChannel;
 
-const FIELDS = [
-  { key: 'name', label: '名称', placeholder: '如 DashScope qwen-plus' },
-  { key: 'base_url', label: 'API 地址', placeholder: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
-  { key: 'api_key', label: 'API Key', placeholder: 'sk-…', secret: true },
-  { key: 'model', label: '模型名', placeholder: 'qwen-plus' },
-] as const;
-
-/** 每个域的字段占位符：ASR/TTS/视觉的默认模型各不相同，不能拿 LLM 的 qwen-plus 冒充。 */
-const PLACEHOLDERS: Record<string, Partial<Record<keyof FormState, string>>> = {
-  asr_cloud: {
-    name: '如 百炼 Qwen-Audio 3.1 ASR',
-    base_url:
-      '留空走百炼默认端点；业务空间填 https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1；兼容端点填 .../v1',
-    model: 'qwen-audio-3.1-asr-flash',
-  },
-  tts_cloud: {
-    name: '如 百炼 CosyVoice v3 Flash',
-    base_url:
-      '留空走百炼默认端点；业务空间填 https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1；兼容端点填 .../v1',
-    model: 'cosyvoice-v3-flash',
-  },
-  image: { name: '如 百炼 qwen3-vl-plus', model: 'qwen3-vl-plus' },
-  music_cloud: {
-    name: '如 百炼 Fun-Music v1',
-    base_url: 'https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api/v1',
-    model: 'fun-music-v1',
-  },
-};
-
-function placeholderFor(domain: string, key: keyof FormState): string {
-  return PLACEHOLDERS[domain]?.[key] ?? FIELDS.find((spec) => spec.key === key)?.placeholder ?? '';
-}
-
-
-/** 连通性测试：按当前草稿直测端点（保存前即可验证）；失败原因进弹窗内横幅。
- * editingId 存在时随请求带上——出参已无明文 key，编辑态草稿里 key 留空，
- * 由服务端按 id 取库中现值，否则空 key 一定测挂。 */
 function useConnectionTest(draft: FormState, domain: string, editingId?: string): {
   readonly testing: boolean;
   readonly testError: string | null;
@@ -65,6 +23,7 @@ function useConnectionTest(draft: FormState, domain: string, editingId?: string)
   const { message } = AntdApp.useApp();
   const [testing, setTesting] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
+
   const test = (): void => {
     if (draft.model.trim() === '') {
       setTestError('先填写模型名：为空时无从测起');
@@ -94,18 +53,100 @@ function useConnectionTest(draft: FormState, domain: string, editingId?: string)
         setTesting(false);
       });
   };
+
   return { testing, testError, test };
 }
 
-function modalTitle(domain: string, fixedEndpoint: boolean): string {
+function modalTitle(domain: string, nativeSpeech: boolean): string {
   if (domain === 'music_cloud') return '云端配置（音乐生成）';
-  return fixedEndpoint ? '云端配置（服务商固定端点）' : '端点配置（OpenAI 兼容）';
+  if (domain === 'image') return '视觉端点配置（OpenAI 兼容）';
+  if (domain === 'asr_cloud' || domain === 'tts_cloud') {
+    return nativeSpeech ? '云端配置（百炼原生渠道）' : '端点配置（OpenAI 兼容）';
+  }
+  return '端点配置（OpenAI 兼容）';
+}
+
+function fallbackHint(domain: string, nativeSpeech: boolean): string {
+  if (domain === 'asr_cloud') {
+    return nativeSpeech
+      ? '百炼原生短音频接口：Qwen-Audio 3.1 有时间戳与说话人分离；其他模型以实际返回能力为准。'
+      : '当前按标准 /audio/transcriptions：Whisper 系有字级时间戳；SenseVoice 等只回文本，时间轴按停顿切片。';
+  }
+  if (domain === 'tts_cloud') {
+    return nativeSpeech
+      ? '百炼原生语音合成渠道；模型名可按控制台可用版本修改。'
+      : '按标准 /audio/speech 兼容协议接入。';
+  }
+  if (domain === 'image') return '使用支持图片消息与 JSON 输出的 OpenAI 兼容视觉模型。';
+  return '';
+}
+
+function initialDraft(initial: FormState, channel: CloudChannel | undefined): FormState {
+  if (channel === undefined) return initial;
+  return {
+    ...initial,
+    name: channel.defaultName,
+    base_url: channel.baseUrl,
+    model: channel.defaultModel,
+  };
+}
+
+function validationError(
+  domain: string,
+  draft: FormState,
+  nativeSpeech: boolean,
+): string | null {
+  if (draft.name.trim() === '') {
+    return '请填写配置名称，方便之后在同域多个端点间区分。';
+  }
+  if (draft.model.trim() === '') {
+    return '请选择或输入模型名；渠道列表只是候选，不会限制可用模型。';
+  }
+  const speechOrVision =
+    domain === 'asr_cloud' || domain === 'tts_cloud' || domain === 'image';
+  if (speechOrVision && draft.base_url.trim() === '' && !nativeSpeech) {
+    return '该兼容渠道需要填写 API 地址；若使用百炼原生渠道，请重新选择上方渠道。';
+  }
+  return null;
+}
+
+function ConfigModalFooter({
+  testable,
+  testing,
+  saving,
+  onTest,
+  onClose,
+  onSave,
+}: {
+  testable: boolean;
+  testing: boolean;
+  saving: boolean;
+  onTest: () => void;
+  onClose: () => void;
+  onSave: () => void;
+}): ReactElement {
+  return (
+    <>
+      {testable && (
+        <Button key="test" loading={testing} onClick={onTest}>
+          测试连接
+        </Button>
+      )}
+      <Button key="cancel" onClick={onClose}>
+        取消
+      </Button>
+      <Button key="save" type="primary" loading={saving} onClick={onSave}>
+        保存
+      </Button>
+    </>
+  );
 }
 
 export function ConfigModal({
   initial,
   saving,
   saveError,
+  channels,
   presets,
   domain = 'llm',
   editingId,
@@ -116,130 +157,130 @@ export function ConfigModal({
   initial: FormState;
   saving: boolean;
   saveError: string | null;
-  /** 按域的服务商预设：不传 = 纯手填（LLM 域现状）。 */
+  /** 按域的渠道模板；不传 = 纯手填（LLM 域现状）。 */
+  channels?: readonly CloudChannel[];
+  /** 旧调用名兼容。 */
   presets?: readonly CloudPreset[];
   domain?: string;
-  /** 编辑态的建档 id：决定「测试连接」是否走服务端取密钥、密钥框留空语义。 */
   editingId?: string;
-  /** 音乐生成没有免费连通探针：不展示「测试连接」，避免一测就生成一首计费。 */
   testable?: boolean;
   onSave: (form: FormState) => void;
   onClose: () => void;
 }): ReactElement {
+  const channelList = channels ?? presets;
   const hasInitialValue =
     initial.name.trim() !== '' || initial.model.trim() !== '' || initial.base_url.trim() !== '';
-  const defaultPreset = hasInitialValue ? undefined : presets?.[0];
-  const [draft, setDraft] = useState<FormState>(() => {
-    if (defaultPreset === undefined) return initial;
-    return {
-      ...initial,
-      name: defaultPreset.label,
-      base_url: defaultPreset.base_url,
-      model: defaultPreset.model,
-    };
-  });
-  const [presetLabel, setPresetLabel] = useState<string | undefined>(defaultPreset?.label);
-  // 名称一旦被用户手改，就不该再被「换服务商」覆盖；未改过时跟预设走。
+  const defaultChannel = hasInitialValue
+    ? undefined
+    : channelList?.find((channel) => channel.defaultModel !== '') ?? channelList?.[0];
+
+  const [draft, setDraft] = useState<FormState>(() => initialDraft(initial, defaultChannel));
+  const [channelId, setChannelId] = useState<string | undefined>(
+    () => channelIdForBase(channelList, draft.base_url) ?? defaultChannel?.id,
+  );
   const [nameEdited, setNameEdited] = useState(hasInitialValue);
-  // 地址留空=百炼 SDK 固定端点；填了=OpenAI 兼容。只用于标题/提示，
-  // 不再据此隐藏地址框——地址现在有真实生效路径。
-  const fixedEndpoint = isFixedEndpointDefault(domain, draft.base_url);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const nativeSpeech = isNativeSpeechBase(domain, draft.base_url);
+  const selectedChannel = channelList?.find((channel) => channel.id === channelId);
   const { testing, testError, test } = useConnectionTest(draft, domain, editingId);
-  const field = (key: keyof FormState) => ({
-    value: draft[key],
-    onChange: (event: ChangeEvent<HTMLInputElement>) => {
-      if (key === 'name') setNameEdited(true);
-      if (key === 'base_url' || key === 'model') setPresetLabel(undefined);
-      setDraft({ ...draft, [key]: event.target.value });
-    },
-  });
-  const title = modalTitle(domain, fixedEndpoint);
+  const hint = selectedChannel?.hint ?? fallbackHint(domain, nativeSpeech);
+
+  const updateField = (key: keyof FormState, value: string): void => {
+    if (key === 'name') setNameEdited(true);
+    setDraft((current) => ({ ...current, [key]: value }));
+    if (key === 'base_url') setChannelId(channelIdForBase(channelList, value));
+  };
+
+  const changeChannel = (nextId: string): void => {
+    const channel = channelList?.find((item) => item.id === nextId);
+    if (channel === undefined) return;
+    setChannelId(channel.id);
+    setFormError(null);
+    setDraft((current) => ({
+      ...current,
+      name: nameEdited ? current.name : channel.defaultName,
+      base_url: channel.baseUrl,
+      model: channel.defaultModel,
+    }));
+  };
+
+  const submit = (): void => {
+    const nextError = validationError(domain, draft, nativeSpeech);
+    if (nextError !== null) {
+      setFormError(nextError);
+      return;
+    }
+    setFormError(null);
+    onSave({
+      ...draft,
+      name: draft.name.trim(),
+      base_url: draft.base_url.trim(),
+      model: draft.model.trim(),
+    });
+  };
+
   return (
     <Modal
-      title={title}
+      title={modalTitle(domain, nativeSpeech)}
       open
       onCancel={onClose}
-      footer={[
-        testable ? (
-          <Button key="test" loading={testing} onClick={test}>
-            测试连接
-          </Button>
-        ) : null,
-        <Button key="cancel" onClick={onClose}>
-          取消
-        </Button>,
-        <Button key="save" type="primary" loading={saving} onClick={() => { onSave(draft); }}>
-          保存
-        </Button>,
-      ]}
+      footer={
+        <ConfigModalFooter
+          testable={testable}
+          testing={testing}
+          saving={saving}
+          onTest={test}
+          onClose={onClose}
+          onSave={submit}
+        />
+      }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceMd, paddingTop: tokens.spaceSm }}>
-        <FailureBanners saveError={saveError} testError={testError} domain={domain} />
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: tokens.spaceMd,
+          paddingTop: tokens.spaceSm,
+        }}
+      >
+        <FailureBanners
+          saveError={saveError}
+          testError={testError}
+          formError={formError}
+          domain={domain}
+        />
         {!testable && <NoProbeAlert />}
-        {presets !== undefined && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd }}>
-            <span style={{ width: 64, flexShrink: 0, fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textSecondary }}>
-              服务商
-            </span>
-            <Select
-              size="small"
-              style={{ flex: 1 }}
-              value={presetLabel}
-              placeholder={fixedEndpoint ? '选预设自动填默认模型（地址留空）' : '选预设自动填地址与默认模型'}
-              options={presets.map((preset) => ({ label: preset.label, value: preset.label }))}
-              onChange={(label: string) => {
-                const preset = presets.find((item) => item.label === label);
-                if (preset === undefined) return;
-                const autoName = label.startsWith('自定义') ? '' : label;
-                setDraft({
-                  ...draft,
-                  name: nameEdited ? draft.name : autoName,
-                  base_url: preset.base_url,
-                  model: preset.model,
-                });
-                setPresetLabel(label);
-              }}
-            />
-          </label>
-        )}
-        {FIELDS.map((spec) => (
-          <LabeledInput
-            key={spec.key}
-            label={spec.label}
-            placeholder={
-              spec.key === 'api_key' && editingId !== undefined
-                ? '留空即保持库中现值'
-                : placeholderFor(domain, spec.key)
-            }
-            type={'secret' in spec ? 'password' : 'text'}
-            {...field(spec.key)}
-          />
-        ))}
-        {domain === 'asr_cloud' && (
-          <span style={{ fontSize: tokens.text.badge.size, lineHeight: tokens.text.badge.leading, color: tokens.textTertiary }}>
-            {fixedEndpoint
-              ? '地址留空 = 百炼 SDK 固定端点（Qwen-Audio 3.1 有时间戳与说话人分离）；填服务商地址 = 标准 /audio/transcriptions。'
-              : '当前按标准 /audio/transcriptions：Whisper 系有字级时间戳；SenseVoice 等只回文本，时间轴按停顿切片。'}
-          </span>
-        )}
+        <CloudConfigFormFields
+          domain={domain}
+          draft={draft}
+          editingId={editingId}
+          channels={channelList}
+          channelId={channelId}
+          hint={hint}
+          onFieldChange={updateField}
+          onChannelChange={changeChannel}
+        />
       </div>
     </Modal>
   );
 }
 
-/** 失败横幅组：常驻弹窗内直到下一次动作，各说清后果边界（卷二 P-A）。 */
 function FailureBanners({
   saveError,
   testError,
+  formError,
   domain,
 }: {
   saveError: string | null;
   testError: string | null;
+  formError: string | null;
   domain: string;
 }): ReactElement | null {
-  if (saveError === null && testError === null) return null;
+  if (saveError === null && testError === null && formError === null) return null;
   return (
     <>
+      {formError !== null && <Alert type="warning" showIcon title={formError} />}
       {saveError !== null && (
         <Alert
           type="error"
@@ -260,7 +301,6 @@ function FailureBanners({
   );
 }
 
-/** 测试失败的真实后果按域说：ASR 不会转写，TTS 不会配音，不是只有文案。 */
 const FAILURE_SUFFIX: Readonly<Record<string, string>> = {
   llm: '不会产文案',
   asr_cloud: '不会参与转写',
@@ -273,7 +313,6 @@ function failureDescription(domain: string): string {
   return `测试只验当前草稿；仍可保存，但该端点在真正启用前${FAILURE_SUFFIX[domain] ?? '不会生效'}。`;
 }
 
-/** 音乐生成没有免费探针的说明：不把「测试连接」摆出来，避免一测就烧一首配额。 */
 function NoProbeAlert(): ReactElement {
   return (
     <Alert
@@ -282,28 +321,5 @@ function NoProbeAlert(): ReactElement {
       title="音乐生成没有免费连通探针"
       description="保存后首次生成会真调一次；这里不提供「测试连接」，避免一测就白烧一首的配额。"
     />
-  );
-}
-
-function LabeledInput({
-  label,
-  type = 'text',
-  value,
-  onChange,
-  placeholder,
-}: {
-  label: string;
-  type?: 'text' | 'password';
-  value: string;
-  onChange: (event: ChangeEvent<HTMLInputElement>) => void;
-  placeholder: string;
-}): ReactElement {
-  return (
-    <label style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd }}>
-      <span style={{ width: 64, flexShrink: 0, fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textSecondary }}>
-        {label}
-      </span>
-      <Input size="small" type={type} value={value} onChange={onChange} placeholder={placeholder} />
-    </label>
   );
 }

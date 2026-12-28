@@ -1,16 +1,26 @@
 // @vitest-environment jsdom
 /**
- * 接口地址这个框只该出现在真消费它的域：asr_cloud 的地址是端点形态开关
- * （留空或百炼业务空间地址=百炼原生端点，其余=标准 OpenAI 音频转写）；
- * tts_cloud 同理。地址不再是死控件，界面/后端口径保持一致。
+ * 云端配置弹窗：渠道只决定协议地址/推荐模型，模型名必须可手填或拉取。
  */
 import { App as AntdApp } from 'antd';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { CloudConfigsPane } from '../CloudDomainUI';
 import type { FormState } from '../CloudConfigModal';
 import type { EngineConfigActions } from '../useEngineConfigs';
+
+const modelsMock = vi
+  .fn<
+    (params: unknown) => Promise<{
+      ok: boolean;
+      models: { id: string; name?: string }[];
+    }>
+  >()
+  .mockResolvedValue({
+    ok: true,
+    models: [{ id: 'qwen-audio-3.1-asr-flash-filetrans', name: 'Filetrans' }],
+  });
 
 vi.mock('../../../services/client', () => ({
   engineConfigsApi: {
@@ -21,13 +31,10 @@ vi.mock('../../../services/client', () => ({
     enable: vi.fn(() => Promise.resolve({})),
     enableLocal: vi.fn(() => Promise.resolve({ ok: true })),
     test: vi.fn(() => Promise.resolve({ ok: true, latency_s: 0.1, error: null })),
+    models: (params: unknown) => modelsMock(params),
   },
 }));
 
-/**
- * jsdom 缺 matchMedia 与 ResizeObserver（antd 断点与浮层定位要用），
- * 都是环境假象，不是被测判据。
- */
 beforeAll(() => {
   window.matchMedia = ((query: string) => ({
     matches: false,
@@ -41,23 +48,21 @@ beforeAll(() => {
   }));
   class NoResizeObserver {
     observe(): void {
-      // 尺寸变化由真浏览器管
+      return undefined;
     }
 
     unobserve(): void {
-      // 同上
+      return undefined;
     }
 
     disconnect(): void {
-      // 同上
+      return undefined;
     }
   }
   globalThis.ResizeObserver = NoResizeObserver;
 });
 
-const noop = (): void => {
-  // 只验弹窗交回什么，落库由 actions 负责
-};
+const noop = (): void => undefined;
 
 function actions(over: Partial<EngineConfigActions> = {}): EngineConfigActions {
   return {
@@ -86,66 +91,91 @@ function pane(domain: string, over: Partial<EngineConfigActions> = {}): void {
   render(<CloudConfigsPane domain={domain} actions={actions(over)} note="说明" />, { wrapper });
 }
 
-describe('云端配置弹窗的接口地址字段', () => {
-  afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  modelsMock.mockClear();
+});
 
-  it('asr_cloud 给接口地址框：留空=百炼固定端点，填了=兼容端点', () => {
+describe('云端配置弹窗的渠道与模型字段', () => {
+  it('ASR 默认选择百炼原生渠道，并填入推荐模型', () => {
     pane('asr_cloud');
-    expect(screen.getByRole('textbox', { name: 'API 地址' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /接口地址/ })).toBeTruthy();
-    expect(screen.getByText('云端配置（服务商固定端点）')).toBeTruthy();
-    expect(screen.getByLabelText('模型名')).toBeTruthy();
+    expect(screen.getByText('云端配置（百炼原生渠道）')).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '名称' }).value).toBe('阿里百炼 ASR');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'API 地址' }).value).toBe('');
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: '模型名' }).value).toBe(
+      'qwen-audio-3.1-asr-flash',
+    );
   });
 
-  it('ASR 新增自动选中首个 ASR 预设，模型不再是 LLM 的 qwen-plus 占位', () => {
+  it('切换 Groq 渠道只改协议地址和推荐模型，标题切到 OpenAI 兼容', () => {
     pane('asr_cloud');
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '名称' }).value)
-      .toBe('阿里百炼 Qwen-Audio 3.1 ASR（默认·说话人分离）');
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '模型名' }).value)
-      .toBe('qwen-audio-3.1-asr-flash');
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'API 地址' }).value)
-      .toBe('');
-  });
+    fireEvent.mouseDown(screen.getByLabelText('渠道'));
+    fireEvent.click(screen.getByText('Groq（OpenAI 兼容音频端点）'));
 
-  it('ASR 切到兼容端点预设时，地址与模型一起填，名称跟着换', () => {
-    pane('asr_cloud');
-    fireEvent.mouseDown(screen.getByRole('combobox'));
-    fireEvent.click(screen.getByText('Groq Whisper Large V3 Turbo（兼容端点·字级时间戳）'));
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '名称' }).value)
-      .toBe('Groq Whisper Large V3 Turbo（兼容端点·字级时间戳）');
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'API 地址' }).value)
-      .toBe('https://api.groq.com/openai/v1');
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '模型名' }).value)
-      .toBe('whisper-large-v3-turbo');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '名称' }).value).toBe('Groq Whisper');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'API 地址' }).value).toBe(
+      'https://api.groq.com/openai/v1',
+    );
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: '模型名' }).value).toBe(
+      'whisper-large-v3-turbo',
+    );
     expect(screen.getByText('端点配置（OpenAI 兼容）')).toBeTruthy();
   });
 
-  it('切换 TTS 服务商时，自动填入的名称跟着换，不再留着上一家的名字', () => {
-    pane('tts_cloud');
-    fireEvent.mouseDown(screen.getByRole('combobox'));
-    fireEvent.click(screen.getByText('阿里百炼 Qwen-Audio TTS Flash（新代）'));
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: '名称' }).value)
-      .toBe('阿里百炼 Qwen-Audio TTS Flash（新代）');
+  it('模型名可以脱离预设自由输入并原样保存', () => {
+    const save = vi.fn<(form: FormState) => void>();
+    pane('asr_cloud', { save });
+    const model = screen.getByRole<HTMLInputElement>('combobox', { name: '模型名' });
+    fireEvent.change(model, { target: { value: 'qwen-audio-3.1-asr-flash-filetrans' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]?.[0].model).toBe('qwen-audio-3.1-asr-flash-filetrans');
   });
 
-  it('tts_cloud 给接口地址框：地址是端点形态开关（留空=百炼，填了=兼容端点）', () => {
-    pane('tts_cloud');
-    expect(screen.getByLabelText('API 地址')).toBeTruthy();
+  it('拉取模型列表时把编辑态 id、地址和草稿 Key 传给后端', async () => {
+    pane('asr_cloud', {
+      adding: false,
+      editing: {
+        id: 'cfg-1',
+        form: {
+          name: '已有配置',
+          base_url: 'https://ws.cn-beijing.maas.aliyuncs.com/api/v1',
+          api_key: '',
+          model: 'qwen-audio-3.1-asr-flash',
+        } satisfies FormState,
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '拉取列表' }));
+    await waitFor(() => {
+      expect(modelsMock).toHaveBeenCalledTimes(1);
+    });
+    expect(modelsMock.mock.calls[0]?.[0]).toMatchObject({
+      domain: 'asr_cloud',
+      id: 'cfg-1',
+      base_url: 'https://ws.cn-beijing.maas.aliyuncs.com/api/v1',
+      api_key: '',
+    });
   });
 
-  it('OpenAI 兼容端点的域照旧给（image 真消费这个值）', () => {
+  it('image 默认使用实测推荐的 qwen3-vl-plus，而不是把旗舰模型当唯一渠道', () => {
     pane('image');
-    expect(screen.getByLabelText('API 地址')).toBeTruthy();
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'API 地址' }).value).toBe(
+      'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    );
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: '模型名' }).value).toBe('qwen3-vl-plus');
   });
 
-  it('music_cloud 给 Workspace 地址框，但不放「测连接」——真测就是生成一首计费', () => {
+  it('music_cloud 不展示连接测试和模型拉取（避免误触计费生成）', () => {
     pane('music_cloud');
     expect(screen.getByLabelText('API 地址')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /测连接/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: '拉取列表' })).toBeNull();
   });
 
-  it('旧行里存着的地址照原样回送：地址已是形态开关，不能再强制清空', () => {
-    const save = vi.fn();
+  it('编辑旧配置时原样回传，不被新渠道默认值覆盖', () => {
+    const save = vi.fn<(form: FormState) => void>();
     const legacy: FormState = {
       name: '旧配置',
       base_url: 'https://api.siliconflow.cn/v1',

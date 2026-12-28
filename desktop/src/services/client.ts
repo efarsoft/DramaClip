@@ -872,4 +872,14 @@ export const engineConfigsApi = {
     model: string;
   }): Promise<{ ok: boolean; latency_s?: number; error?: string }> =>
     rpc('engine_configs.test', input),
+  models: (input: {
+    domain: string;
+    id?: string;
+    base_url: string;
+    api_key: string;
+  }): Promise<{
+    ok: boolean;
+    models: readonly { id: string; name?: string; capabilities?: readonly string[] }[];
+    error?: string | null;
+  }> => rpc('engine_configs.models', input),
 } as const;

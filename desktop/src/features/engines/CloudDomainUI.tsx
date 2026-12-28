@@ -10,40 +10,10 @@ import type { EngineConfig } from '@dramaclip/protocol';
 import { engineConfigsApi } from '../../services/client';
 import { PageSection } from '../../components/layout/PageKit';
 import { tokens } from '../../styles/theme';
-import { ConfigModal, type CloudPreset, type FormState } from './CloudConfigModal';
+import { ConfigModal, type FormState } from './CloudConfigModal';
+import { CLOUD_CHANNELS } from './cloudDomains';
 import { CloudDataNotice } from './CloudDataNotice';
 import { useEngineConfigs, type EngineConfigActions } from './useEngineConfigs';
-
-/** 按域的服务商预设：选中即填地址与默认模型；自定义=手填。
- * asr_cloud/tts_cloud 的地址是形态开关——留空或百炼业务空间地址走百炼原生
- * 接口，其余地址走标准 OpenAI 兼容端点（ASR=/audio/transcriptions，TTS=/audio/speech）。 */
-export const CLOUD_PRESETS: Record<string, readonly CloudPreset[]> = {
-  asr_cloud: [
-    { label: '阿里百炼 Qwen-Audio 3.1 ASR（默认·说话人分离）', base_url: '', model: 'qwen-audio-3.1-asr-flash' },
-    { label: '阿里百炼 Fun-ASR Flash（方言强）', base_url: '', model: 'fun-asr-flash-2026-06-15' },
-    { label: 'Groq Whisper Large V3 Turbo（兼容端点·字级时间戳）', base_url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo' },
-    { label: '硅基流动 SenseVoice（兼容端点·仅文本）', base_url: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall' },
-    { label: 'OpenAI Whisper-1（兼容端点·字级时间戳）', base_url: 'https://api.openai.com/v1', model: 'whisper-1' },
-    { label: '自定义（兼容端点请填接口地址）', base_url: '', model: '' },
-  ],
-  tts_cloud: [
-    { label: '阿里百炼 CosyVoice v3 Flash（新代·情感与方言）', base_url: '', model: 'cosyvoice-v3-flash' },
-    { label: '阿里百炼 CosyVoice v2（稳定）', base_url: '', model: 'cosyvoice-v2' },
-    { label: '阿里百炼 Qwen-Audio TTS Flash（新代）', base_url: '', model: 'qwen-audio-3.0-tts-flash' },
-    { label: 'SiliconFlow CosyVoice2（兼容端点·系统音色/克隆）', base_url: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/CosyVoice2-0.5B' },
-    { label: '自定义（兼容端点请填接口地址）', base_url: '', model: '' },
-  ],
-  image: [
-    { label: '阿里百炼 qwen3.8-max（旗舰）', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3.8-max' },
-    { label: '阿里百炼 qwen3.8-flash（轻量）', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3.8-flash' },
-    { label: '阿里百炼 qwen3-vl-plus（旧版）', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3-vl-plus' },
-    { label: '自定义', base_url: '', model: '' },
-  ],
-  music_cloud: [
-    { label: '阿里百炼 Fun-Music v1（邀测·填 Workspace 地址）', base_url: '', model: 'fun-music-v1' },
-    { label: '自定义（填百炼 Workspace 音乐端点）', base_url: '', model: 'fun-music-v1' },
-  ],
-};
 
 const EMPTY_FORM: FormState = { name: '', base_url: '', api_key: '', model: '' };
 
@@ -172,7 +142,7 @@ export function CloudConfigsPane({
   note: string;
 }): ReactElement {
   const [tests, setTests] = useState<Readonly<Record<string, TestState>>>({});
-  const presets = CLOUD_PRESETS[domain];
+  const channels = CLOUD_CHANNELS[domain];
   const testable = domain !== 'music_cloud';
   const onTest = (config: EngineConfig): void => {
     setTests((prev) => ({ ...prev, [config.id]: { ok: true, text: '测试中…' } }));
@@ -202,7 +172,7 @@ export function CloudConfigsPane({
       <CloudDataNotice domain={domain} />
       {actions.configs.length === 0 && (
         <div style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary, marginBottom: tokens.spaceMd }}>
-          还没有云端配置——点下方「添加配置」，选服务商预设、填 API Key 即可接入。
+          还没有云端配置——点下方「添加配置」，选择渠道、填写 API Key 和模型名即可接入。
         </div>
       )}
       {actions.configs.map((config) => (
@@ -224,7 +194,7 @@ export function CloudConfigsPane({
         onClick={actions.openAdd}
         style={{ marginTop: tokens.spaceSm }}
       >
-        添加配置（服务商 / 接口地址 / 密钥 / 模型）
+        添加配置（渠道 / 接口地址 / 密钥 / 模型）
       </Button>
       <Alert
         type="info"
@@ -237,7 +207,7 @@ export function CloudConfigsPane({
           initial={actions.editing?.form ?? EMPTY_FORM}
           saving={actions.saving}
           saveError={actions.saveError}
-          presets={presets}
+          channels={channels}
           domain={domain}
           editingId={actions.editing?.id}
           testable={testable}

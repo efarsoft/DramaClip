@@ -122,6 +122,40 @@
           "error": { "type": "string" }
         }
       }
+    },
+    {
+      "name": "engine_configs.models",
+      "summary": "拉取渠道模型候选；模型名仍允许手填，列表不是保存白名单",
+      "params": {
+        "type": "object",
+        "required": ["domain"],
+        "properties": {
+          "domain": { "type": "string" },
+          "id": { "type": "string" },
+          "base_url": { "type": "string" },
+          "api_key": { "type": "string" }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": ["ok", "models"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "error": { "type": "string" },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id"],
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "capabilities": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

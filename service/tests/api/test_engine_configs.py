@@ -663,3 +663,119 @@ def test_remirror_skips_local_mode_domains(memory_db: sqlite3.Connection) -> Non
 
     assert healed == 0
     assert settings["tts.engine"] == "edge", "本地选择不许被云端镜像复活"
+
+
+def test_create_and_update_reject_blank_model(memory_db: sqlite3.Connection) -> None:
+    """模型是实际调用的必要字段；渠道预设不能成为保存空模型的理由。"""
+    harness = Harness(memory_db, {})
+    assert harness.error_code(
+        "engine_configs.create",
+        {
+            "domain": "asr_cloud",
+            "name": "空模型",
+            "base_url": "",
+            "api_key": "sk-x",
+            "model": "   ",
+        },
+    ) == -32310
+
+    created = _create(harness, model="qwen-audio-3.1-asr-flash")
+    assert harness.error_code(
+        "engine_configs.update",
+        {
+            "id": created["id"],
+            "name": "a",
+            "base_url": "",
+            "api_key": "",
+            "model": "",
+        },
+    ) == -32310
+
+
+def test_native_model_list_filters_domain_and_uses_workspace_api_root(
+    monkeypatch: Any, memory_db: sqlite3.Connection
+) -> None:
+    harness = Harness(memory_db, {})
+    requested: list[str] = []
+
+    def fake_get_json(url: str, api_key: str) -> dict[str, Any]:
+        requested.append(url)
+        assert api_key == "sk-list"
+        return {
+            "output": {
+                "total": 2,
+                "models": [
+                    {"model": "qwen-audio-asr-x", "name": "ASR X", "capabilities": ["ASR"]},
+                    {"model": "qwen-vl-x", "name": "VL X", "capabilities": ["VU"]},
+                ],
+            }
+        }
+
+    monkeypatch.setattr(engine_configs_api, "_get_json", fake_get_json)
+    result = harness.rpc(
+        "engine_configs.models",
+        {
+            "domain": "asr_cloud",
+            "base_url": "https://ws.cn-beijing.maas.aliyuncs.com/api/v1",
+            "api_key": "sk-list",
+        },
+    )
+
+    assert result["ok"] is True
+    assert [m["id"] for m in result["models"]] == ["qwen-audio-asr-x"]
+    assert requested[0].startswith(
+        "https://ws.cn-beijing.maas.aliyuncs.com/api/v1/models?"
+    )
+    assert "page_no=1" in requested[0]
+
+
+def test_openai_model_list_normalizes_chat_suffix(
+    monkeypatch: Any, memory_db: sqlite3.Connection
+) -> None:
+    harness = Harness(memory_db, {})
+    requested: list[str] = []
+
+    def fake_get_json(url: str, api_key: str) -> dict[str, Any]:
+        requested.append(url)
+        return {"data": [{"id": "whisper-1"}, "whisper-2", {"unexpected": True}]}
+
+    monkeypatch.setattr(engine_configs_api, "_get_json", fake_get_json)
+    result = harness.rpc(
+        "engine_configs.models",
+        {
+            "domain": "asr_cloud",
+            "base_url": "https://api.example.com/v1/chat/completions",
+            "api_key": "sk-list",
+        },
+    )
+
+    assert result["ok"] is True
+    assert [m["id"] for m in result["models"]] == ["whisper-1", "whisper-2"]
+    assert requested == ["https://api.example.com/v1/models"]
+
+
+def test_model_list_editing_blank_key_uses_stored_secret(
+    monkeypatch: Any, memory_db: sqlite3.Connection
+) -> None:
+    harness = Harness(memory_db, {})
+    created = _create(harness, domain="image", api_key="sk-stored-model-list")
+    seen_keys: list[str] = []
+
+    def fake_list_openai(base_url: str, api_key: str) -> list[dict[str, str]]:
+        seen_keys.append(api_key)
+        return [{"id": "vl-a", "name": "VL A", "capabilities": []}]
+
+    monkeypatch.setattr(engine_configs_api, "_list_openai_models", fake_list_openai)
+    result = harness.rpc(
+        "engine_configs.models",
+        {
+            "domain": "image",
+            "id": created["id"],
+            "base_url": "https://api.example.com/v1",
+            "api_key": "",
+        },
+    )
+
+    assert result["ok"] is True
+    assert result["models"][0]["id"] == "vl-a"
+    assert seen_keys == ["sk-stored-model-list"]

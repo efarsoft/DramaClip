@@ -15,12 +15,17 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from dramaclip.api.context import AppContext
 from dramaclip.engines.analysis.asr.endpoint import cloud_engine_for_endpoint as asr_cloud_engine
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
 from dramaclip.engines.tts import factory
 from dramaclip.infra import config
+from dramaclip.infra.dashscope_endpoint import (
+    is_dashscope_native,
+    resolve_dashscope_endpoint,
+)
 from dramaclip.infra.openai_http import (
     auth_headers,
     chat_endpoint,
@@ -36,6 +41,7 @@ _ERR_BAD = -32310
 _ERR_NOT_FOUND = -32311
 # 自检走同一条构造路径，所以 30s 只是下限：界面把超时填大，这里跟着大
 _SELFTEST_TIMEOUT_S = 30.0
+_MODEL_LIST_TIMEOUT_S = 20.0
 
 # 域 → 该域真正被消费的字段；表里没有的字段一律拒收，不静默丢弃。
 # asr_cloud 的地址是形态开关：留空=百炼 SDK 固定端点（qwen-audio 系），
@@ -152,6 +158,7 @@ def register(router: Router, context: AppContext) -> None:
     router.register("engine_configs.delete", lambda params: delete(context, params))
     router.register("engine_configs.enable", lambda params: enable(context, params))
     router.register("engine_configs.test", lambda params: test(context, params))
+    router.register("engine_configs.models", lambda params: list_models(context, params))
 
 
 def _list(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
@@ -188,13 +195,16 @@ def update(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     api_key = str(params.get("api_key", "")).strip()
     if api_key == "":
         api_key = configs_repo.get_secret(context.conn, config_id)
+    model = str(params.get("model", "")).strip()
+    if model == "":
+        raise RpcDomainError(_ERR_BAD, "模型名不能为空：可手填模型 ID，或先拉取渠道模型列表")
     configs_repo.update(
         context.conn,
         config_id,
         name=name,
         base_url=base_url,
         api_key=api_key,
-        model=str(params.get("model", "")),
+        model=model,
     )
     updated = configs_repo.get(context.conn, config_id)
     assert updated is not None, "更新后配置丢失"
@@ -273,6 +283,144 @@ def test(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
             "error": "音乐生成没有免费连通测试：保存并启用后生成一首验证（会计费）",
         }
     raise RpcDomainError(_ERR_BAD, f"不支持的能力域: {domain}")
+
+
+def list_models(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """拉取渠道可用模型；模型名最终仍允许用户手填，列表只是候选而非白名单。"""
+    domain = str(params.get("domain", "")).strip()
+    _assert_domain(domain)
+    base_url = str(params.get("base_url", "")).strip().rstrip("/")
+    api_key = str(params.get("api_key", "")).strip()
+    config_id = str(params.get("id", "")).strip()
+    if config_id != "" and api_key == "":
+        api_key = configs_repo.get_secret(context.conn, config_id)
+
+    if domain in {"image", "llm"} and base_url == "":
+        return {"ok": False, "models": [], "error": "先填写 API 地址，再拉取模型列表"}
+
+    try:
+        if is_dashscope_native(base_url):
+            models = _list_native_models(base_url, api_key, domain)
+        else:
+            if base_url == "":
+                return {"ok": False, "models": [], "error": "兼容渠道需要先填写 API 地址"}
+            models = _list_openai_models(base_url, api_key)
+    except RpcDomainError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 拉取失败要回到表单，而不是让弹窗崩掉
+        return {
+            "ok": False,
+            "models": [],
+            "error": mask_key(f"{type(exc).__name__}: {exc}", api_key)[:400],
+        }
+    return {"ok": True, "models": models, "error": None}
+
+
+def _get_json(url: str, api_key: str) -> Any:
+    request = urllib.request.Request(
+        url, headers=auth_headers(api_key, accept="application/json")
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=_MODEL_LIST_TIMEOUT_S) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        detail = mask_key(read_error_body(exc, limit=300), api_key)
+        raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
+
+
+def _native_domain_matches(domain: str, model: dict[str, Any]) -> bool:
+    model_id = str(model.get("model", "")).lower()
+    capabilities = {str(item).upper() for item in (model.get("capabilities") or [])}
+    if domain == "asr_cloud":
+        return "ASR" in capabilities or any(
+            token in model_id
+            for token in ("asr", "paraformer", "sensevoice", "fun-asr", "speech")
+        )
+    if domain == "tts_cloud":
+        return "TTS" in capabilities or any(
+            token in model_id for token in ("tts", "cosyvoice", "speech")
+        )
+    if domain == "image":
+        return "VU" in capabilities or any(
+            token in model_id for token in ("vl", "vision", "omni", "image", "ocr")
+        )
+    if domain == "llm":
+        return "TG" in capabilities
+    if domain == "music_cloud":
+        return "music" in model_id
+    return True
+
+
+def _list_native_models(base_url: str, api_key: str, domain: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for page_no in range(1, 11):
+        endpoint = resolve_dashscope_endpoint(base_url, "/models")
+        url = f"{endpoint}?{urlencode({'page_no': page_no, 'page_size': 100})}"
+        data = _get_json(url, api_key)
+        output = data.get("output") if isinstance(data, dict) else None
+        if not isinstance(output, dict):
+            break
+        page_items = output.get("models") or []
+        if not isinstance(page_items, list):
+            break
+        items.extend(item for item in page_items if isinstance(item, dict))
+        total = int(output.get("total") or 0)
+        if not page_items or (total and len(items) >= total):
+            break
+
+    models: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items:
+        model_id = str(item.get("model", "")).strip()
+        if not model_id or model_id in seen or not _native_domain_matches(domain, item):
+            continue
+        seen.add(model_id)
+        models.append(
+            {
+                "id": model_id,
+                "name": str(item.get("name") or model_id),
+                "capabilities": [str(x) for x in (item.get("capabilities") or [])],
+            }
+        )
+    return models
+
+
+def _openai_models_endpoint(base_url: str) -> str:
+    raw = base_url.strip().rstrip("/")
+    for suffix in ("/chat/completions", "/audio/transcriptions", "/audio/speech"):
+        if raw.endswith(suffix):
+            raw = raw[: -len(suffix)]
+    if raw.endswith("/models"):
+        return raw
+    return f"{raw}/models"
+
+
+def _list_openai_models(base_url: str, api_key: str) -> list[dict[str, Any]]:
+    data = _get_json(_openai_models_endpoint(base_url), api_key)
+    raw_items = (
+        data.get("data") or data.get("models") or []
+        if isinstance(data, dict)
+        else data
+    )
+    if not isinstance(raw_items, list):
+        return []
+
+    models: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        if isinstance(item, str):
+            model_id = item.strip()
+            name = model_id
+        elif isinstance(item, dict):
+            model_id = str(item.get("id") or item.get("model") or "").strip()
+            name = str(item.get("name") or model_id)
+        else:
+            continue
+        if not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        models.append({"id": model_id, "name": name, "capabilities": []})
+    return models
 
 
 def _test_llm(base_url: str, api_key: str, model: str) -> dict[str, Any]:
@@ -418,6 +566,8 @@ def _fields(params: dict[str, Any]) -> tuple[str, str, str, str]:
     _reject_unused_base_url(domain, base_url)
     if name == "":
         raise RpcDomainError(_ERR_BAD, "名称不能为空")
+    if model == "":
+        raise RpcDomainError(_ERR_BAD, "模型名不能为空：可手填模型 ID，或先拉取渠道模型列表")
     return domain, name, base_url, model
 
 

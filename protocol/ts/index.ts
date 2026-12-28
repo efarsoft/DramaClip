@@ -1868,6 +1868,7 @@ export const METHOD_NAMES = [
   'engine_configs.delete',
   'engine_configs.enable',
   'engine_configs.test',
+  'engine_configs.models',
   'settings.get',
   'settings.update',
   'tts.preview',

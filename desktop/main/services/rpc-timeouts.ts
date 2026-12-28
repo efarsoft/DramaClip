@@ -78,6 +78,7 @@ const METHOD_TIMEOUT_MS: Readonly<Record<string, number>> = {
   'engines.selftest': 600_000,
   'engines.selftest_results': 60_000,
   'engine_configs.test': 120_000,
+  'engine_configs.models': 60_000,
   // TTS：试听/清理参考音/自动选音色都可能先加载模型
   'tts.preview': LONG,
   'tts.clean_reference': 600_000,

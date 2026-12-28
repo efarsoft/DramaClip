@@ -121,6 +121,15 @@ class ModesTemplateApplyParams(_WireModel):
     mode: str
 
 
+class EngineConfigModelsParams(_WireModel):
+    """拉取云端模型候选；编辑态允许只传 id，由服务端回填已存密钥。"""
+
+    domain: str
+    id: str | None = None
+    base_url: str = ""
+    api_key: str = ""
+
+
 REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "jobs.list": JobsListParams,
     "jobs.get": JobIdParams,
@@ -137,6 +146,7 @@ REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "project.scan_episodes": ProjectIdParams,
     "project.ensure_covers": EmptyOpenParams,
     "project.reorder_episodes": ProjectReorderEpisodesParams,
+    "engine_configs.models": EngineConfigModelsParams,
     "narration.set_cta": SetCtaParams,
     "modes.meta.list": EmptyOpenParams,
     "modes.meta.update": ModesMetaUpdateParams,
