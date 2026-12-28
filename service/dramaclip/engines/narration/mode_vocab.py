@@ -1,4 +1,4 @@
-"""模式词汇表：九模式的唯一清单家（ModeSpec 注册表）与派生集合。
+"""模式词汇表：模式的唯一清单家（ModeSpec 注册表）与派生集合。
 
 为什么住在 engines：模式是领域词汇，不是 RPC 词汇——选题/裁决/审计/规划执行
 （flows）都要按它分流，api 只有受理校验需要读它。改模式名只动这里；消费方
@@ -34,19 +34,18 @@ class ModeSpec:
 # 注册顺序 = SUPPORTED_MODES 顺序（推荐菜单/方案卡按此序出）。
 _MODE_SPECS: tuple[ModeSpec, ...] = (
     ModeSpec("raw_clip", tts=False, script_driven=False),
-    # 高光混剪（highlight_cut）2026-10-27 业主裁决并入纯原片剪辑（raw_clip 单入口，
-    # 5 秒均切取消），2026-11-12 完全清除：生成/渲染/消费分支全删，存量方案行由
-    # migrations/027 删除，历史推荐缓存由 mode_recommend 读时净化。
+    # 高光混剪（highlight_cut）并入纯原片剪辑（raw_clip 单入口，5 秒均切取消）；
+    # 现以 raw_clip 的出片模板卡「跨集高光混剪」回归（见最终方案 §3.9.1），不占独立模式。
 
     ModeSpec("intro_narration", tts=True, script_driven=False),
     ModeSpec("cross_narration", tts=True, script_driven=False),
-    ModeSpec("ultra_short_hook", tts=True, script_driven=False),
+    # 超短悬念版（ultra_short_hook）合并进剧情解说（dialogue_narration）：三拍几何与
+    # 30s/15s 预算删除，形态由 dialogue_narration 的出片模板卡「单冲突高密版」承接；
+    # 存量方案行保留可读可渲染。
     ModeSpec("dialogue_narration", tts=True, script_driven=True),
     ModeSpec("full_narration", tts=True, script_driven=False),
-    # 字幕金句流（subtitle_flow）2026-12-07 业主裁决完全下线：它与纯原片剪辑的
-    # 全部差别只是「字幕换成金句」，该能力归字幕预设（karaoke-pop 等 climax 档），
-    # 撑不起一个模式。编排器 modes_w9、PlanMode 枚举值、自检期望一并删除，
-    # 存量方案行由 migrations/033 删除，历史推荐缓存由 mode_recommend 读时净化。
+    # 字幕金句流（subtitle_flow）下线，现以 raw_clip 的出片模板卡「金句大字」
+    # 回归（见最终方案 §3.9.2）：不占独立模式，靠字幕预设与分序拼贴出片。
     ModeSpec("dual_host_chat", tts=True, script_driven=False),
     ModeSpec("inner_monologue", tts=True, script_driven=False),
     # 2026-12-07 补位：九模式里唯一缺的转化型素材（涨粉/停留都有，转化没有）。
@@ -70,16 +69,16 @@ _ZERO_COPY_MODES = _NO_TTS_MODES
 # 第四份手抄模式清单——纯剪辑作业连口味层的答案都无人可读，不该为它付选题往返。
 _NARRATION_MODES = frozenset(SUPPORTED_MODES) - _NO_TTS_MODES
 
-# 剧本驱动的唯一模式（dialogue_narration）。2026-09-12 裁决之后**九个模式都能在
+# 剧本驱动的唯一模式（dialogue_narration）。2026-09-12 裁决之后**各模式都能在
 # 一条方案里跨集取画面**（Task 3c 的 casting 层给六个规则编排器补上了集身份），
 # 所以这个集合不再表示"只有它能跨集"——那是一句已经作废的话，留着它就是留下一句
 # 关于代码的假话。它现在只表示：时间轴不是 (mode, 取材集) 的纯函数（见 ModeSpec）。
 _SCRIPT_DRIVEN_MODES = frozenset(spec.name for spec in _MODE_SPECS if spec.script_driven)
 
-# 逐槽填词的七个模式：产旁白槽位、且时间轴是 (mode, 取材集) 的纯函数。槽位 brief
-# 是它们身上唯一可被「变体」改写的东西（mode_templates.VARIANT_BASES 从这里派生）：
-# 纯原片剪辑没有旁白可写，剧情解说的文案由编剧提示词现写——克隆那两个只会得到
-# 一张换了名字、出片与原卡无别的卡。
+# 逐槽填词的六个模式：产旁白槽位、且时间轴是 (mode, 取材集) 的纯函数。槽位 brief
+# 是它们身上唯一可被「出片模板卡」改写的东西（mode_templates.VARIANT_BASES 另含
+# 剧情解说的编剧重点卡 brief.dialogue_focus）：纯原片剪辑没有旁白可写，剧情解说的
+# 文案由编剧提示词现写但不逐槽填词。
 SLOT_FILLED_MODES = _NARRATION_MODES - _SCRIPT_DRIVEN_MODES
 
 

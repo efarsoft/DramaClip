@@ -1,6 +1,6 @@
 """槽位 brief 走提示词登记表（B 批模式配置化）：覆盖真生效、默认零漂移、无死登记。
 
-背景：七个逐槽填词编排器的槽位 brief 原是各自模块里的匿名串，用户改不到。B 批把它们
+背景：逐槽填词编排器的槽位 brief 原是各自模块里的匿名串，用户改不到。B 批把它们
 提名为具名常量并登记进 ``llm_prompts.SPECS``（键 ``brief.*``），编排器一律经
 ``llm_prompts.current_text(settings, key)`` 取值——覆盖非空回覆盖，否则回默认。
 
@@ -26,7 +26,7 @@ import pytest
 
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.analysis.models import AsrSegment
-from dramaclip.engines.narration import pipeline
+from dramaclip.engines.narration import pipeline, script_driver
 from dramaclip.engines.narration.casting import EpisodeMaterial, EpisodeScene
 from dramaclip.engines.narration.story_contract import ROLE_BRIEF_KEYS, roles_for
 from dramaclip.transport.rpc import Router, RpcRequest
@@ -37,7 +37,6 @@ _NARRATION_DIR = (
 _RULE_MODES = (
     "intro_narration",
     "cross_narration",
-    "ultra_short_hook",
     "full_narration",
     "dual_host_chat",
     "inner_monologue",
@@ -108,7 +107,7 @@ def _case(layout: list[tuple[int, list[int]]]) -> Case:
 
 
 def _all_briefs(settings: dict[str, str]) -> dict[tuple[str, str], str]:
-    """七条逐槽填词链的全部槽位 brief：键 (用例/模式, 槽位 id)。"""
+    """规则链的全部槽位 brief + 剧情解说编剧重点（brief.dialogue_focus 经剧本链取读）。"""
     out: dict[tuple[str, str], str] = {}
     for name, layout in _LAYOUTS:
         scenes, material, durations = _case(layout)
@@ -118,6 +117,10 @@ def _all_briefs(settings: dict[str, str]) -> dict[tuple[str, str], str]:
             )
             for text in plan.narration_texts or []:
                 out[(f"{name}/{mode}", str(text.id))] = str(text.brief)
+    # 剧情解说不是逐槽填词：它的 brief.dialogue_focus 由 script_driver 拼进解说风格要求。
+    out[("dialogue_narration", "style_directives")] = script_driver._style_with_focus(
+        settings
+    )
     return out
 
 

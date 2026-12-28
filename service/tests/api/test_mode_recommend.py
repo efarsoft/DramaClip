@@ -229,7 +229,10 @@ def test_retired_mode_is_off_the_menu_and_never_recommended(
     result = _recommend(memory_db, project_id, _LLM_SETTINGS, refresh=False)
 
     system = fake_llm.instances[0].last_system
-    assert "highlight_cut" not in system and "高光混剪" not in system, "菜单里不该有退役模式"
+    assert "highlight_cut" not in system, "菜单里不该有退役模式 id"
+    assert not any(line.endswith(": 高光混剪") for line in system.splitlines()), (
+        "退役模式的菜单行不该出现（模板卡「跨集高光混剪」是另一张合法卡）"
+    )
     assert "纯原片剪辑" in system, "可供应模式要在菜单里"
     assert "字幕金句流" not in system, "已下线模式（2026-12-07）不该进菜单"
     modes = [m["mode"] for m in result["modes"]]

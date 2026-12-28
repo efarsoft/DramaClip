@@ -205,6 +205,10 @@ def _seed(
     seg_end: float = 30.0,
     mode: str = "intro_narration",
     ocr_items: list[dict[str, Any]] | None = None,
+    card_id: str | None = None,
+    subtitle_text: str | None = None,
+    speaker_label: str | None = None,
+    emotion_label: str | None = None,
 ) -> tuple[SimpleNamespace, str, dict[str, Any], PlanData]:
     source = tmp_path / "ep1.mp4"
     source.write_bytes(b"x")
@@ -228,17 +232,21 @@ def _seed(
         mode=mode,
         timeline=[
             TimelineSegment(
-                episode_id=episode_id, start=seg_start, end=seg_end, audio="original"
+                episode_id=episode_id, start=seg_start, end=seg_end, audio="original",
+                subtitle_text=subtitle_text,
+                speaker_label=speaker_label,
+                emotion_label=emotion_label,  # type: ignore[arg-type]
             )
         ],
     )
+    row_mode = card_id or mode
     plans_repo.create(
-        memory_db, project_id, mode, [episode_id], plan_data.model_dump(), status="ready"
+        memory_db, project_id, row_mode, [episode_id], plan_data.model_dump(), status="ready"
     )
     plan_id = str(plans_repo.list_by_project(memory_db, project_id)[0]["id"])
     plan_row = plans_repo.get(memory_db, plan_id)
     assert plan_row is not None
-    export_id = exports_repo.create(memory_db, project_id, plan_id, mode)
+    export_id = exports_repo.create(memory_db, project_id, plan_id, row_mode)
     sent: list[dict[str, Any]] = []
     context = SimpleNamespace(
         conn=memory_db,
@@ -484,3 +492,33 @@ def test_burn_switch_off_skips_narration_but_keeps_provider(
     assert not _burns_ass(narration_call), "烧录关：旁白段不得带字幕"
     assert "原声窗台词" not in narration_call
     assert _burns_ass(provider_call), "原声窗的原片台词字幕不归开关管，照常烧"
+
+
+def test_quote_card_template_burns_ass_with_speaker_label(
+    monkeypatch: pytest.MonkeyPatch, memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """金句大字卡：raw_clip 但模板允许字幕，烧的是金句+人物标签，不走 ASR 台词。"""
+    items = [
+        {
+            "start": 22.0,
+            "end": 24.0,
+            "text": "屏上原字不该出现",
+            "words": [_word(22.0, 24.0, "屏上原字不该出现")],
+        }
+    ]
+    context, export_id, plan_row, plan_data = _seed(
+        memory_db,
+        tmp_path,
+        items,
+        mode="raw_clip",
+        card_id="t_a0000003",
+        subtitle_text="你敢再说一遍，我就走",
+        speaker_label="女主",
+        emotion_label="anger",
+    )
+    calls = _render(monkeypatch, context, export_id, plan_row, plan_data)
+    joined = " ".join(calls[0])
+    assert _burns_ass(joined), f"金句卡必须烧大字字幕：{joined}"
+    ass = _ass_file(context, export_id).read_text(encoding="utf-8")
+    assert "女主" in ass and "你敢再说一遍，我就走" in ass, ass
+    assert "屏上原字不该出现" not in ass

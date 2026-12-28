@@ -22,6 +22,8 @@ class TimelineSegment(BaseModel):
     transition: Literal["cut", "fade", "black", "flash"] = "cut"
     subtitle_text: str | None = None
     emotion_label: str | None = None
+    # 金句大字/高光混剪的说话人标签（见 raw_variants）：只做画面提示，不改旁白链。
+    speaker_label: str | None = None
     # 本段旁白对应的 NarrationText.id：编排时由模式写入（与槽位一一配对），
     # TTS 回填时刷新、回退原声时清空。编剧据此读画面区间、导出侧据此取音，
     # 两处都禁止再靠位置索引推断。
@@ -94,6 +96,8 @@ class RawClipOptions(BaseModel):
     target_duration_s: int | None = None
     source_mode: RawSourceMode = "auto"
     avoid_history: bool = True
+    # 出片模板卡带给纯原片剪辑的形态标记（见 raw_variants.flavor_of）。
+    variant_flavor: str | None = None
 
 
 class StrategySpec(BaseModel):

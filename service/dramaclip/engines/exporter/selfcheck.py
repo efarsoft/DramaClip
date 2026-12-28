@@ -480,9 +480,9 @@ def check_caption_residue(
     samples: list[dict[str, Any]] = []
     for film_t, boxes in probe_rows:
         rows = sorted(
-            (float(top), float(bottom), str(text))
-            for text, top, bottom, _conf in boxes
-            if float(bottom) >= band_top and float(top) <= band_bottom
+            (float(box[1]), float(box[2]), str(box[0]))
+            for box in boxes
+            if float(box[2]) >= band_top and float(box[1]) <= band_bottom
         )
         if not rows:
             continue

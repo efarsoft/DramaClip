@@ -35,20 +35,29 @@ class Harness:
         return next(item for item in cards if item["mode"] == mode)
 
 
-def test_list_returns_nine_builtin_cards_in_default_order(memory_db) -> None:
+def test_list_returns_eight_builtin_cards_plus_builtin_template_in_default_order(memory_db) -> None:
     cards = Harness(memory_db).rpc("modes.meta.list")["modes"]
     assert [card["mode"] for card in cards] == [
         "raw_clip",
+        "t_a0000002",
+        "t_a0000003",
         "intro_narration",
         "cross_narration",
-        "ultra_short_hook",
         "dialogue_narration",
+        "t_a0000001",
         "full_narration",
         "long_story",
         "dual_host_chat",
         "inner_monologue",
     ]
-    assert all(card["overridden"] is False and card["hidden"] is False for card in cards)
+    builtin = [card for card in cards if card["template_of"] is None]
+    assert all(card["overridden"] is False and card["hidden"] is False for card in builtin)
+    dense = next(card for card in cards if card["mode"] == "t_a0000001")
+    assert (dense["template_of"], dense["label"], dense["needs"]) == (
+        "dialogue_narration",
+        "单冲突高密版",
+        ["copy", "voice"],
+    )
 
 
 def test_default_labels_match_pipeline_and_vocab_derivation(memory_db) -> None:
@@ -56,6 +65,8 @@ def test_default_labels_match_pipeline_and_vocab_derivation(memory_db) -> None:
     前端静态表（后者由前端契约测试钉）。needs/task_scoped 从能力位派生。"""
     harness = Harness(memory_db)
     for card in harness.rpc("modes.meta.list")["modes"]:
+        if card["template_of"] is not None:
+            continue  # 出片模板卡按基础模式继承派生位，不在内置默认表里
         assert card["label"] == MODE_LABELS[card["mode"]]
         spec = mode_vocab.spec_of(card["mode"])
         assert card["needs"] == (["copy", "voice"] if spec.tts else [])
@@ -93,7 +104,10 @@ def test_desc_hidden_order_all_land_and_reset_restores(memory_db) -> None:
     assert card["hidden"] is True and card["order"] == 0 and card["overridden"] is True
     # 排序生效：交叉解说顶到第一格，纯原片剪辑沉到末格
     ordered = [item["mode"] for item in harness.rpc("modes.meta.list")["modes"]]
-    assert ordered[0] == "cross_narration" and ordered[-1] == "raw_clip"
+    assert ordered[0] == "cross_narration"
+    assert ordered.index("raw_clip") >= len(ordered) - 3, (
+        "纯原片剪辑沉到末格（出片模板卡跟随基础卡）"
+    )
 
     harness.rpc("modes.meta.reset", {"mode": "cross_narration"})
     card = harness.card("cross_narration")
@@ -104,12 +118,12 @@ def test_desc_hidden_order_all_land_and_reset_restores(memory_db) -> None:
 def test_hidden_is_soft_offline_not_deletion(memory_db) -> None:
     """软下架语义：hidden=True 只是一面旗，卡仍在合并视图里（历史方案要靠它渲染）。"""
     harness = Harness(memory_db)
-    harness.rpc("modes.meta.update", {"mode": "ultra_short_hook", "hidden": True})
+    harness.rpc("modes.meta.update", {"mode": "inner_monologue", "hidden": True})
     modes_by_id = {
         card["mode"]: card for card in harness.rpc("modes.meta.list")["modes"]
     }
-    assert modes_by_id["ultra_short_hook"]["hidden"] is True
-    assert len(modes_by_id) == 9
+    assert modes_by_id["inner_monologue"]["hidden"] is True
+    assert len(modes_by_id) == 11
 
 
 def test_empty_label_rejected_but_empty_desc_allowed(memory_db) -> None:
@@ -138,12 +152,12 @@ def test_unknown_mode_rejected(memory_db) -> None:
 
 
 def test_corrupt_override_json_falls_back_to_defaults(memory_db) -> None:
-    """九张卡不能因为一条手改坏的 JSON 全灭：坏块当没有，默认视图照常出。"""
+    """模式卡不能因为一条手改坏的 JSON 全灭：坏块当没有，默认视图照常出。"""
     harness = Harness(memory_db)
     harness.context.settings[mode_meta.SETTINGS_KEY] = "{oops"
     cards = harness.rpc("modes.meta.list")["modes"]
-    assert len(cards) == 9
-    assert all(card["overridden"] is False for card in cards)
+    assert len(cards) == 11  # 八张内置卡 + 三张内置出片模板卡
+    assert all(card["overridden"] is False for card in cards if card["template_of"] is None)
 
 
 def test_parse_overrides_drops_unknown_modes_and_fields() -> None:
@@ -448,7 +462,7 @@ def test_dangling_style_rejected(memory_db) -> None:
     assert mode_templates.SETTINGS_KEY not in harness.context.settings
 
 
-# ---- 行为对称：内置九卡也挂可编辑、可重置、可套用的出片参数 ----
+# ---- 行为对称：内置卡也挂可编辑、可重置、可套用的出片参数 ----
 
 
 def test_builtin_card_holds_resettable_params_and_applies(memory_db) -> None:

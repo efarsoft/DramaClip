@@ -1,10 +1,12 @@
-"""W5 模式编排：交叉解说（原案 6.3）与超短悬念版（原案 6.9）。
+"""W5 模式编排：交叉解说（原案 6.3）。
+
+超短悬念版（原案 6.9）2026-12-28 并入剧情解说的出片模板卡「单冲突高密版」，
+三拍几何与 30s/15s 预算已删除；旧方案行仍可读可渲染（兼容期，禁止新建）。
 """
 
 from __future__ import annotations
 
 from dramaclip.engines import llm_prompts
-from dramaclip.engines.narration import feasibility
 from dramaclip.engines.narration.beat_align import snap_window_end
 from dramaclip.engines.narration.casting import (
     EpisodeScene,
@@ -25,21 +27,10 @@ from dramaclip.engines.narration.models import (
     StrategySpec,
     TimelineSegment,
 )
-from dramaclip.engines.narration.story_contract import (
-    ROLE_BRIEF_KEYS,
-    closing_brief,
-    roles_for,
-)
+from dramaclip.engines.narration.story_contract import ROLE_BRIEF_KEYS, roles_for
 
 _HOOK_TTS_FALLBACK_S = 4.0  # TTS 时长回填前的保守估算
 
-# 超短钩子的画面预算（2026-10-06 业主裁决「保障素材时长，不裁」）：钩子/CTA 的
-# 文案在规划期还没生成，窗口按预算预留整段画面；文案实测比预算长时由回填的
-# 「起点前伸」吸收，短则硬切进下一拍——已选素材一秒不裁、一秒不重播。
-_HOOK_BUDGET_S = 30.0  # ≈90 字 @ IndexTTS 实测 ~3 字/秒（真机 61 字 ≈ 20s）
-_CTA_BUDGET_S = 15.0  # CTA 是公式句（真机 25 字 ≈ 8s），留 ~1.9× 余量
-# 候选池深度：出片时按实测旁白时长从池里做最终选景（业主裁决「先出语音、再选画面」）
-_ULTRA_POOL_SIZE = 6
 # 节拍吸附后的段长下限（B9）；与 A3 收缩下限同口径（casting.SCENE_WINDOW_MIN_S）。
 _SNAP_MIN_LEN_S = 2.0
 
@@ -47,20 +38,6 @@ _SNAP_MIN_LEN_S = 2.0
 # 槽位 brief 具名（B 批模式配置化）：登记表按名字取默认值；编排器读值走
 # `llm_prompts.current_text(settings, key)`，不直抄常量。
 CROSS_BRIDGE_BRIEF = "原声片段之间的串联：承接上一幕，可用一句内反差点透两幕落差，给下一幕留半句钩"
-ULTRA_HOOK_BRIEF = (
-    "开场钩子（画面可能从候选池换景，别写只属于某一镜的镜头时序细节）："
-    "把最炸的反差放在第一句且写进同一句里"
-    "（「全城最怂的会计，却是黑帮最怕的杀手」式一句内对撞；"
-    "身份错位/生死局/具体数字冲击，如「花几百万两杀妻」），"
-    "随后每一句都把冲突往前推一层——句句有信息增量，"
-    "禁止背景铺垫、概括性形容与同一句式复读；讲到冲突完全立住为止"
-)
-ULTRA_CTA_BRIEF = closing_brief(
-    "撕开新的缺口（绝不剧透最大反转），缺口可升级为「代价式」——"
-    "暗示现在退出的损失（不看完你都会惦记），禁止编造不存在的情节",
-    ban="禁止空喊关注/点赞/收藏",
-)
-
 _BRIDGE_MIN_GAP_S = 0.5  # 零空隙桥不设位的门槛：空隙不足 0.5s 结构上无旁白容身之处
 _SOURCE_FIT_TOL_S = 0.05  # 与原声窗的容差，与 layout/scene_selection 同口径
 
@@ -358,143 +335,3 @@ def build_cross(
     )
 
 
-def build_ultra_short(
-    scenes: list[EpisodeScene],
-    strategy: StrategySpec,
-    material: MaterialByEpisode | None = None,
-    source_durations: dict[str, float] | None = None,
-    settings: dict[str, str] | None = None,
-) -> PlanData:
-    """超短悬念版：钩子旁白 → 最高冲突原声画面 → 收尾引导（时长由内容讲完为止，不设上限）。
-
-    `material`（B9）只为节拍吸附而来，可选，降级同 `build_cross`。冲突窗口
-    end=起点+8s 是任意点，有拍点就吸附；钩子/CTA 是旁白段，段长由 TTS 实测回填。
-
-    三拍互不重叠、已选素材全保留（2026-10-06 业主裁决「保障素材时长，不裁」）：
-    - 钩子压在冲突场景**之前**的素材上，尾锚在场景开头——讲完正好进正片；
-    - 冲突原声拍原地不动：音画同源，挪了就对不上口型；
-    - CTA 排在原声拍之后，按公式句长度预算预留画面。
-    文案实测比预算长时由回填的「起点前伸」吸收，短则留硬切空隙，素材一秒不裁。
-
-    `source_durations` 提供时做**可行性选景**：按分值序取第一个「场景前放得下
-    钩子预算、集尾放得下 CTA 预算」的场景；全都放不下时退回最高分场景——
-    回填守卫会给出如实的失败原因，不静默出坏片。
-    """
-    if not scenes:
-        return PlanData(mode="ultra_short_hook", strategy=strategy)
-    # `min(score_order)` 而不是 `max(key=score)`：后者在同分时取**输入顺序**的第一个，
-    # 而输入顺序来自 episodes_repo.list_by_project，没有契约（活库实测 333 个场景只有
-    # 19 个不同分值）。score_order 已带 (集号, 起点, scene_index) 三个次键。
-    ranked = sorted(scenes, key=score_order)
-    if material is not None:
-        voiced = [scene for scene in ranked if has_dialogue(material, scene)]
-        if voiced:  # 唯一的冲突拍不能是无声动作戏；全哑才回退全候选
-            ranked = voiced
-
-    def _conflict_window(scene: EpisodeScene) -> tuple[float, float]:
-        """场景 → 冲突窗（最强台词 span 收缩 + 节拍吸附）。布局与候选池共用一处真相。"""
-        span = fit_scene_window(scene.end - scene.start, strongest_span_of(material, scene))
-        raw_start, raw_end = scene_window_on_span(
-            scene, strongest_span_of(material, scene), span
-        )
-        start = round(raw_start, 3)
-        end = round(
-            snap_window_end(
-                start,
-                raw_end,
-                beats_of(material, scene.episode_id),
-                min_len=_SNAP_MIN_LEN_S,
-            ),
-            3,
-        )
-        return start, end
-
-    best = next(
-        (
-            scene
-            for scene in ranked
-            if source_durations is not None
-            and scene.start >= _HOOK_BUDGET_S
-            and source_durations.get(scene.episode_id, 0.0)
-            >= scene.end + _CTA_BUDGET_S
-        ),
-        ranked[0],
-    )
-    conflict_start, conflict_end = _conflict_window(best)
-    # 时长左移（2026-12-23 体检 P1）：写稿前把「可用画面最多约 X 秒（约 Y 字）」作为
-    # 软目标交给编剧（进写稿提示，不进用户可见 brief）。只给强结构槽位——钩子尾锚
-    # 冲突窗开头、CTA 接在窗后，几何最硬；长解说仍按实测音频挑画面。
-    best_limit = (source_durations or {}).get(best.episode_id, 0.0)
-    hook_pace = (
-        feasibility.budget_note(max(conflict_start, 0.0)) if best_limit > 0 else ""
-    )
-    cta_pace = (
-        feasibility.budget_note(max(best_limit - conflict_end, 0.0))
-        if best_limit > 0
-        else ""
-    )
-    # 吸引力是唯一标准（业主裁决：时长让位，不为短而短）——brief 只描述要达成
-    # 的效果，不设字数锚。爆款节奏锚（抖音/快手公开复盘）：0-3s 生死线上第一句
-    # 必须是身份反差/生死/数字冲击；4-8s 冲突递进；结尾撕新缺口不剧透最大反转。
-    # 讲到「非点进去看不可」为止，长一点比薄一点强一百倍（薄 = 6 秒残件，实测）。
-    texts = [
-        NarrationText(
-            id="hook-1",
-            brief=llm_prompts.current_text(settings or {}, "brief.hook_ultra"),
-            pace_note=hook_pace,
-        ),
-        NarrationText(
-            id="cta-1",
-            brief=llm_prompts.current_text(settings or {}, "brief.cta_ultra"),
-            pace_note=cta_pace,
-        ),
-    ]
-    timeline = [
-        TimelineSegment(
-            episode_id=best.episode_id,
-            # 钩子尾锚在冲突场景开头：文案实测比预算长→回填起点前伸，短→硬切进正片。
-            # 场景贴着集头、前面凑不出最小铺垫时退回旧占位形状（可行性选景会在
-            # 有集时长时避开这种场景，这里是无时长兜底）。
-            start=(
-                round(conflict_start - _HOOK_BUDGET_S, 3)
-                # 门槛=能否容纳整段预算：4s 门槛会写出 conflict_start-30 的负起点占位
-                if conflict_start >= _HOOK_BUDGET_S
-                else conflict_start
-            ),
-            end=(
-                conflict_start
-                if conflict_start >= _HOOK_TTS_FALLBACK_S
-                else round(conflict_start + _HOOK_TTS_FALLBACK_S, 3)
-            ),
-            audio="narration",
-            narration_id=texts[0].id,
-        ),
-        TimelineSegment(
-            episode_id=best.episode_id,
-            start=conflict_start,
-            end=conflict_end,
-            audio="original",
-        ),
-        TimelineSegment(
-            episode_id=best.episode_id,
-            start=conflict_end,
-            end=round(conflict_end + _CTA_BUDGET_S, 3),
-            audio="narration",
-            narration_id=texts[1].id,
-        ),
-    ]
-    # 候选池 = 分值序前 N 个场景的冲突窗（含已选那个）：出片时 TTS 实测旁白时长
-    # 到手，布局阶段从这里挑第一个放得下的——「先出语音、再选画面」（业主裁决）。
-    pool_scenes = ranked[:_ULTRA_POOL_SIZE]
-    return PlanData(
-        mode="ultra_short_hook",
-        timeline=timeline,
-        narration_texts=texts,
-        strategy=strategy,
-        scene_pool=[
-            SceneCandidate(episode_id=scene.episode_id, start=start, end=end)
-            for scene, (start, end) in (
-                (scene, _conflict_window(scene)) for scene in pool_scenes
-            )
-        ],
-    )

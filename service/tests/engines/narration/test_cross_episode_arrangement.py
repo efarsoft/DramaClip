@@ -22,7 +22,7 @@ from dramaclip.engines.narration.casting import stamp
 from dramaclip.engines.narration.models import StrategySpec
 from dramaclip.engines.narration.modes import build_intro, build_raw_clip
 from dramaclip.engines.narration.modes_p2 import build_dual_host, build_monologue
-from dramaclip.engines.narration.modes_w5 import build_cross, build_ultra_short
+from dramaclip.engines.narration.modes_w5 import build_cross
 from dramaclip.engines.narration.modes_w8 import build_full
 from dramaclip.engines.semantic.models import ConflictScore
 from tests.engines.narration.conftest import assert_slots_paired
@@ -62,7 +62,6 @@ def test_every_builder_stamps_the_episode_of_each_segment() -> None:
         "raw_clip": build_raw_clip(scenes, [], _STRATEGY),
         "intro_narration": build_intro(scenes, _STRATEGY_INTRO),
         "cross_narration": build_cross(scenes, _STRATEGY),
-        "ultra_short_hook": build_ultra_short(scenes, _STRATEGY),
         "full_narration": build_full(scenes, _STRATEGY),
         "dual_host_chat": build_dual_host(scenes, _STRATEGY),
         "inner_monologue": build_monologue(scenes, _STRATEGY),
@@ -71,44 +70,9 @@ def test_every_builder_stamps_the_episode_of_each_segment() -> None:
         assert plan.timeline, f"{mode} 出了个空时间轴"
         used = {segment.episode_id for segment in plan.timeline}
         assert used <= {"ep1", "ep2"}, f"{mode} 盖了个不存在的集号：{used}"
-        if mode == "ultra_short_hook":
-            continue  # 单场景片，恒为一集；它自己的用例钉"取的是全剧最高分那一集"
         assert "ep2" in used, (
             f"{mode} 的时间轴里没有第 2 集——那不是跨集方案，是单集方案换了个说法"
         )
-
-
-def test_ultra_short_is_a_single_scene_film_and_says_which_episode() -> None:
-    """超短悬念版三个段压在同一个场景上，故恒为一集——但那一集必须是**全剧**最高分那集。
-
-    规格 §1 要的是一条方案**可以**跨集取画面，不是每条方案**必须** ≥2 集。
-    为跨集而把 15 秒的悬念版拆成两集，会毁掉这个模式的全部卖点（一个镜头一个反差）。
-    """
-    plan = build_ultra_short(_two_episodes(), _STRATEGY)
-    assert {segment.episode_id for segment in plan.timeline} == {"ep2"}, (
-        "95 分在 ep2，取的却是别的集"
-    )
-    assert len(plan.timeline) == 3
-
-
-def test_ultra_short_breaks_a_cross_episode_score_tie_by_episode_number() -> None:
-    """同分取**集号小**的那一集，而不是取输入顺序里的第一个。
-
-    夹具把 ep2 排在输入的第一位、两集同为 95 分：`max(scenes, key=lambda s: s.score)`
-    会返回输入顺序里的第一个（ep2），于是"整组重规划"两次可能取到不同的集——
-    而输入顺序来自 `episodes_repo.list_by_project`，那个顺序没有契约。
-    活库实测 333 个场景只有 19 个不同分值，同分不是边角情况。
-    """
-    tied = stamp(
-        [
-            (2, "ep2", [_scene(0, 0.0, 95)]),
-            (1, "ep1", [_scene(0, 0.0, 95)]),
-        ]
-    )
-    plan = build_ultra_short(tied, _STRATEGY)
-    assert {segment.episode_id for segment in plan.timeline} == {"ep1"}, (
-        "同分该按集号定序（取 ep1），实取的是输入顺序里的第一个"
-    )
 
 
 def test_segments_follow_broadcast_order_not_clock_order() -> None:

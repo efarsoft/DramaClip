@@ -101,7 +101,7 @@ def _subtitle_source(
     if (
         config.original_subtitle_provider is not None
         and segment.audio == "original"
-        and not segment.subtitle_text
+        and (not segment.subtitle_text or config.subtitle_burner is None)
     ):
         return "provider"
     return "none"

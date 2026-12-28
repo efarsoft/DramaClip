@@ -154,6 +154,11 @@ def _emit_asr_stats(
     stats_sink(payload)
 
 
+def _cloud_chunks(snapshot: dict[str, object]) -> int:
+    value = snapshot.get("cloud_chunks", 0)
+    return value if isinstance(value, int) else 0
+
+
 def _emit_asr_failure(
     failure_sink: Callable[[dict[str, object]], None] | None,
     transcriber: AsrEngine,
@@ -236,15 +241,13 @@ def _transcribe_tracked(
                 wall_s=time.perf_counter() - started,
                 error=exc,
                 cloud=(
-                    failed_snapshot
-                    if int(failed_snapshot.get("cloud_chunks", 0)) > 0
-                    else None
+                    failed_snapshot if _cloud_chunks(failed_snapshot) > 0 else None
                 ),
             )
             raise
         snapshot = counters.snapshot()
     wall_s = time.perf_counter() - started
-    cloud = snapshot if int(snapshot.get("cloud_chunks", 0)) > 0 else None
+    cloud = snapshot if _cloud_chunks(snapshot) > 0 else None
     return segments, wall_s, cloud
 
 

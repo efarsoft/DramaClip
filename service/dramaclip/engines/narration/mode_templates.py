@@ -7,9 +7,12 @@
 由显式的「套用」动作写进 `projects.settings`（规划链 `_effective_settings` 已支持项目
 覆盖）与（Path①）全局——切全局的项靠工厂基线快照支持「随时重置」。
 
-能挂模板的基础模式 = 九张全部（`TEMPLATE_BASES`）。会逐槽填词的七个（`VARIANT_BASES`
-= `mode_vocab.SLOT_FILLED_MODES`）可改提示词；另两张只能靠 params 区分。一条卡必须
-至少有一项（提示词或出片参数）区别于基础模式，否则它就是复制品不是新卡。
+能挂模板的基础模式 = 全部内置模式（`TEMPLATE_BASES`）。带可改提示词的七个
+（`VARIANT_BASES` = 六个逐槽填词模式 + 剧本驱动的剧情解说）可改提示词；纯原片剪辑
+只能靠 params/交付形态区分。一条卡必须至少有一项区别于基础模式，否则它就是复制品。
+
+内置出片模板卡（`BUILTIN_TEMPLATES`）随代码发布、不可改不可归档；首张
+内置卡是剧情解说的「单冲突高密版」（承接原 ultra_short_hook 的强钩子单冲突形态）。
 
 数据住 settings 的 ``modes.templates_json``（与 ``modes.meta_json`` 同纪律：默认在
 代码、库里只存用户造的东西；旧条目无 params 读作 ``{}``，无需迁移）。归档是软下架：
@@ -31,13 +34,7 @@ SETTINGS_KEY = "modes.templates_json"
 MAX_ACTIVE = 20
 _ID_RE = re.compile(r"^t_[0-9a-f]{8}$")
 
-#: 能带 brief 覆盖的基础模式：会逐槽填词的七个（要配音、且不是剧本驱动）。
-#: 另两张（纯原片剪辑 raw_clip、剧本驱动 dialogue_narration）没有可逐槽改的提示词，
-#: 但作为出片模板仍合法——差异全在 params。
-VARIANT_BASES: frozenset[str] = frozenset(mode_vocab.SLOT_FILLED_MODES)
-
-#: 出片模板能挂的全部基础模式（九张）。可覆盖的提示词卡仍只有上面七张，
-#: 这两张集合的差集是「只靠出片参数区分」的合法模板。
+#: 出片模板能挂的全部基础模式。
 TEMPLATE_BASES: frozenset[str] = frozenset(mode_vocab.SUPPORTED_MODES)
 
 #: 出片模板可打包的真实设置键（值域即 config.py 里的全局默认键）。白名单之外一律
@@ -76,7 +73,7 @@ BASE_BRIEF_KEYS: dict[str, tuple[str, ...]] = {
         "brief.role_consequence",
         "brief.role_cliffhanger",
     ),
-    "ultra_short_hook": ("brief.hook_ultra", "brief.cta_ultra"),
+    "dialogue_narration": ("brief.dialogue_focus",),
     "full_narration": (
         "brief.role_identity",
         "brief.role_pressure",
@@ -102,6 +99,21 @@ BASE_BRIEF_KEYS: dict[str, tuple[str, ...]] = {
     "long_story": ("brief.long_intro_first", "brief.long_intro_next"),
 }
 
+#: 能带 brief 覆盖的基础模式 = 「真的会读某张 brief 卡」的模式（六个逐槽填词 + 剧本驱动的
+#: 剧情解说）。纯原片剪辑没有可改的提示词，只能靠 params/交付形态区分。
+VARIANT_BASES: frozenset[str] = frozenset(BASE_BRIEF_KEYS)
+
+#: 剧情解说编剧重点的默认文本（brief.dialogue_focus 的代码兜底，也是 llm_prompts 的默认源）。
+DIALOGUE_FOCUS_BRIEF = (
+    "把一段完整冲突讲清楚：开场先抛出最强冲突或反差，中段顺着因果推进、不跳步，"
+    "结尾停在未解的悬念或情绪高点上；只讲转写里有的情节，不编造。"
+)
+#: 「单冲突高密版」模板卡覆盖：前 3–8 秒强钩子 + 一条主因果线 + 结尾硬悬念。
+DIALOGUE_FOCUS_DENSE_BRIEF = (
+    "单冲突高密：前 3–8 秒直接抛出最强钩子，只讲一条主因果线，砍掉支线与背景铺垫，"
+    "句子短、信息密，结尾停在未解的硬悬念上。"
+)
+
 
 #: 交付形态值域（与 protocol PromoTask 同形）：投流切片/结尾钩子片/二创回顾。
 VALID_PROMO_TASKS: frozenset[str] = frozenset({"pull_new", "follow_next", "retain"})
@@ -123,6 +135,38 @@ class ModeTemplate:
     archived: bool = False
 
 
+#: 内置出片模板卡：随代码发布、不可编辑/归档；id 用 ``t_`` 前缀避开用户条目空间，
+#: 且 settings 里的同名条目会被 _clean 拒绝（防用户配置覆盖内置卡）。
+BUILTIN_TEMPLATES: dict[str, ModeTemplate] = {
+    "t_a0000001": ModeTemplate(
+        id="t_a0000001",
+        base="dialogue_narration",
+        label="单冲突高密版",
+        desc="3–8 秒强钩子 + 一条主因果线 + 结尾硬悬念",
+        briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_DENSE_BRIEF},
+    ),
+    "t_a0000002": ModeTemplate(
+        id="t_a0000002",
+        base="raw_clip",
+        label="跨集高光混剪",
+        desc="一出手就是几集里最炸的名场面，冲突前置、跨集拼贴",
+        params={
+            "subtitle.burn": "true",
+            "subtitle.default_preset": "conflict-impact",
+            "export.bgm": "1",
+        },
+        promo_tasks=("retain",),
+    ),
+    "t_a0000003": ModeTemplate(
+        id="t_a0000003",
+        base="raw_clip",
+        label="金句大字",
+        desc="每段一句最扎心台词，大字压屏，人物与情绪一眼可读",
+        params={"subtitle.burn": "true", "subtitle.default_preset": "climax"},
+        promo_tasks=("retain",),
+    ),
+}
+
 @dataclass(frozen=True)
 class ResolvedMode:
     """一张卡归到引擎身份后的结果：``mode`` 是卡片 id，``base`` 是编排器认的身份。"""
@@ -130,6 +174,8 @@ class ResolvedMode:
     mode: str
     base: str
     briefs: Mapping[str, str] = field(default_factory=dict)
+    params: Mapping[str, str] = field(default_factory=dict)
+    promo_tasks: tuple[str, ...] = ()
 
     def layer(self, settings: dict[str, str]) -> dict[str, str]:
         """规划期用的 settings：变体把 brief 覆盖叠上去；内置原样返回同一个对象
@@ -160,8 +206,13 @@ def parse_templates(settings: dict[str, str]) -> dict[str, ModeTemplate]:
     return out
 
 
+def all_templates(settings: dict[str, str]) -> dict[str, ModeTemplate]:
+    """全部出片模板卡：内置在前（固定序）、用户在前者之后（JSON 序）。"""
+    return {**BUILTIN_TEMPLATES, **parse_templates(settings)}
+
+
 def _clean(key: str, fields: object) -> ModeTemplate | None:
-    if not _ID_RE.match(key) or not isinstance(fields, dict):
+    if not _ID_RE.match(key) or not isinstance(fields, dict) or key in BUILTIN_TEMPLATES:
         return None
     base = fields.get("base")
     label = fields.get("label")
@@ -203,11 +254,19 @@ def _clean(key: str, fields: object) -> ModeTemplate | None:
 
 
 def resolve(mode: str, settings: dict[str, str]) -> ResolvedMode:
-    """卡片 id → 引擎身份。内置与未知 id 原样返回（受理校验在 api 层先行拦未知）。"""
-    template = parse_templates(settings).get(mode)
+    """卡片 id → 引擎身份。先认内置出片模板卡、再认用户模板；内置模式与未知 id 原样返回
+    （受理校验在 api 层先行拦未知；旧 ultra_short_hook 方案行由此原样过下去）。
+    """
+    template = all_templates(settings).get(mode)
     if template is None:
         return ResolvedMode(mode=mode, base=mode)
-    return ResolvedMode(mode=mode, base=template.base, briefs=template.briefs)
+    return ResolvedMode(
+        mode=mode,
+        base=template.base,
+        briefs=template.briefs,
+        params=template.params,
+        promo_tasks=template.promo_tasks,
+    )
 
 
 def base_of(mode: str, settings: dict[str, str]) -> str:
@@ -215,14 +274,14 @@ def base_of(mode: str, settings: dict[str, str]) -> str:
 
 
 def card_ids(settings: dict[str, str]) -> tuple[str, ...]:
-    """当前可选的全部卡片 id：内置九张 + 未归档的变体（受理校验的判据）。"""
+    """当前可选的全部卡片 id：内置模式 + 内置出片模板卡 + 未归档的用户模板（受理校验判据）。"""
     active = tuple(v.id for v in parse_templates(settings).values() if not v.archived)
-    return (*mode_vocab.SUPPORTED_MODES, *active)
+    return (*mode_vocab.SUPPORTED_MODES, *BUILTIN_TEMPLATES, *active)
 
 
 def new_id(existing: Iterable[str]) -> str:
-    """服务端发号：``v_`` + 8 位十六进制，不取用户输入（id 是身份不是文案）。"""
-    taken = set(existing)
+    """服务端发号：``t_`` + 8 位十六进制，不取用户输入（id 是身份不是文案）。"""
+    taken = set(existing) | set(BUILTIN_TEMPLATES)
     while True:
         candidate = f"t_{uuid.uuid4().hex[:8]}"
         if candidate not in taken:
@@ -232,7 +291,7 @@ def new_id(existing: Iterable[str]) -> str:
 def brief_defaults(base: str) -> dict[str, str]:
     """某个基础模式的白名单卡与各自的出厂文本（向导里「没改过」显示的就是它）。
 
-    无提示词卡的基础模式（纯剪辑/剧本驱动）返回空表——它们只靠出片参数区分。"""
+    无提示词卡的基础模式（纯原片剪辑）返回空表——它只靠出片参数/交付形态区分。"""
     return {key: llm_prompts.SPEC_BY_KEY[key].default for key in BASE_BRIEF_KEYS.get(base, ())}
 
 

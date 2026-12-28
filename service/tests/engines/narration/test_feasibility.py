@@ -11,7 +11,8 @@ from dramaclip.engines.narration.models import (
 )
 
 
-def _ultra_plan(hook_text: str, cta_text: str, pool: list[SceneCandidate]) -> PlanData:
+def _legacy_ultra_plan(hook_text: str, cta_text: str, pool: list[SceneCandidate]) -> PlanData:
+    """旧 ultra_short_hook 方案行形状：候选池无 slot_id，走通用池预检口径。"""
     return PlanData(
         mode="ultra_short_hook",
         narration_texts=[
@@ -31,10 +32,10 @@ def _ultra_plan(hook_text: str, cta_text: str, pool: list[SceneCandidate]) -> Pl
     )
 
 
-def test_ultra_short_ok_when_a_candidate_fits_both_slots() -> None:
-    plan = _ultra_plan(
-        "钩" * 34,  # 34 字 ≈ 10.0s
-        "收尾" * 2,  # 4 字 ≈ 1.18s
+def test_legacy_ultra_plan_uses_general_pool_precheck() -> None:
+    plan = _legacy_ultra_plan(
+        "钩" * 12,  # ≈3.5s
+        "收尾",  # 2 字 ≈0.6s
         [SceneCandidate(episode_id="ep1", start=20.0, end=25.0)],
     )
     result = feasibility.precheck_plan(plan, {"ep1": 30.0})
@@ -43,9 +44,9 @@ def test_ultra_short_ok_when_a_candidate_fits_both_slots() -> None:
     assert all(row["verdict"] == "ok" for row in result["slots"])
 
 
-def test_ultra_short_infeasible_when_hook_exceeds_all_windows() -> None:
-    plan = _ultra_plan(
-        "钩" * 340,  # 340 字 ≈ 100s，房前只有 20s
+def test_legacy_ultra_plan_flags_infeasible_when_pool_window_too_short() -> None:
+    plan = _legacy_ultra_plan(
+        "钩" * 340,  # 340 字 ≈ 100s，候选窗只有 5s
         "收尾",
         [SceneCandidate(episode_id="ep1", start=20.0, end=25.0)],
     )
@@ -53,31 +54,18 @@ def test_ultra_short_infeasible_when_hook_exceeds_all_windows() -> None:
     assert result["status"] == "infeasible"
     hook = next(row for row in result["slots"] if row["slot"] == "hook-1")
     assert hook["verdict"] == "infeasible"
-    assert hook["available_s"] == 20.0
+    assert hook["available_s"] == 5.0
     assert hook["gap_s"] > 0
-    assert "自动收短" in hook["reason"]
-    assert result["note"] != ""
 
 
-def test_ultra_short_tight_when_slots_fit_only_different_candidates() -> None:
-    # 候选 A 窗前 5s / 集尾 20s；候选 B 窗前 20s / 集尾 1s。
-    pool = [
-        SceneCandidate(episode_id="epA", start=5.0, end=10.0),
-        SceneCandidate(episode_id="epB", start=20.0, end=39.0),
-    ]
-    plan = _ultra_plan(
-        "钩" * 34,  # 10s：只能进 B（20s）
-        "收尾" * 3,  # 6 字≈1.76s：只能进 A（20s 尾量），进不了 B（1s）
-        pool,
+def test_unknown_without_scene_pool() -> None:
+    plan = PlanData(
+        mode="ultra_short_hook",
+        narration_texts=[NarrationText(id="hook-1", text="钩子", brief="钩子")],
+        timeline=[],
+        scene_pool=[],
     )
-    result = feasibility.precheck_plan(plan, {"epA": 30.0, "epB": 40.0})
-    assert result["status"] == "tight"
-    assert all(row["verdict"] == "tight" for row in result["slots"])
-
-
-def test_ultra_short_unknown_without_source_durations() -> None:
-    plan = _ultra_plan("钩子", "收尾", [SceneCandidate(episode_id="ep1", start=20.0, end=25.0)])
-    result = feasibility.precheck_plan(plan, {})
+    result = feasibility.precheck_plan(plan, {"ep1": 30.0})
     assert result["status"] == "unknown"
     assert result["slots"] == []
 
@@ -114,21 +102,3 @@ def test_budget_note_is_soft_reference_with_char_budget() -> None:
     assert "10.0 秒" in note
     assert "34 字" in note  # int(10 * 3.4)
     assert feasibility.budget_note(0.0) == ""
-
-
-def test_build_ultra_short_attaches_pace_note_only_when_durations_known() -> None:
-    from dramaclip.engines.narration.casting import EpisodeScene
-    from dramaclip.engines.narration.models import StrategySpec
-    from dramaclip.engines.narration.modes_w5 import build_ultra_short
-
-    scene = EpisodeScene(
-        number=1, episode_id="ep1", start=20.0, end=45.0, score=90, scene_index=0
-    )
-    with_durations = build_ultra_short(
-        [scene], StrategySpec(), material=None, source_durations={"ep1": 60.0}
-    )
-    notes = {item.id: item.pace_note for item in with_durations.narration_texts}
-    assert notes["hook-1"].startswith("可用画面最多约")
-    assert notes["cta-1"].startswith("可用画面最多约")
-    without = build_ultra_short([scene], StrategySpec(), material=None, source_durations=None)
-    assert all(item.pace_note == "" for item in without.narration_texts)

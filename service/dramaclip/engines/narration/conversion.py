@@ -118,7 +118,7 @@ def _timeline_defects(plan: PlanData) -> list[str]:
 
     其余八个模式的时间轴由规则编排器**确定性**产出，它们的重叠全是设计行为，
     不是幻觉（真机核验过四种形状）：
-    - intro / ultra_short 的 CTA 卡复用最后场景尾部画面（`_CTA_FALLBACK_S`，
+    - intro / 旧超短方案的 CTA 卡复用最后场景尾部画面（`_CTA_FALLBACK_S`，
       结尾卡叠在既有画面上，不新取素材）；
     - cross 的场景间旁白桥「画面延续到下一场景开头」（modes_w5 注释原文）；
     - 片头解说的结尾 CTA 卡同款复用（original 音频 + subtitle_text）。
@@ -149,8 +149,18 @@ def _timeline_defects(plan: PlanData) -> list[str]:
 
 
 def grade(plan: PlanData) -> str:
-    """硬伤 → draft（能看不能渲）；仅软提醒 → ready（可出片，提醒不拦）。"""
-    return "draft" if blockers(plan) else "ready"
+    """三态：硬伤 → draft（坏片不能渲）；质量门未过/未测 → needs_review；否则 ready。
+
+    质量行来自 plan.defects（target="quality"）；无质量行的旧行/手工构造方案视为通过，
+    兼容旧行为。延迟 import 防环（quality_gate 在模块级读本文件的收尾判定）。
+    """
+    if blockers(plan):
+        return "draft"
+    from dramaclip.engines.narration import quality_gate
+
+    if quality_gate.state_of(plan.defects) != "pass":
+        return "needs_review"
+    return "ready"
 
 
 def _cta_text(plan: PlanData) -> str:

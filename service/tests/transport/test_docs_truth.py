@@ -47,9 +47,9 @@ def test_readme_distinguishes_local_media_processing_from_optional_cloud(
 
 def test_mode_badge_matches_supported_mode_registry(repo_root: Path) -> None:
     readme = (repo_root / "README.md").read_text(encoding="utf-8")
-    assert len(SUPPORTED_MODES) == 9
+    assert len(SUPPORTED_MODES) == 8
     assert f"出片模式-{len(SUPPORTED_MODES)}-" in readme
-    assert "出片模式-10-" not in readme
+    assert "出片模式-9-" not in readme
 
 
 def test_readme_asr_default_matches_runtime(repo_root: Path) -> None:

@@ -74,6 +74,25 @@
           },
           "default": [],
           "description": "生成时规则审查未通过项的落库快照（narration_plans.defects_json）；空数组=审查通过或该行未跑审查（旧库）"
+        },
+        "quality_state": {
+          "type": "string",
+          "enum": ["pass", "fail", "untested"],
+          "description": "质量门三态（由 defects 中 target=quality 行派生）：fail 优先于 untested 优先于 pass"
+        },
+        "quality_reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "质量门 L1 原因码（未达标：quality_*；未测：quality_hook_untested / quality_retell_untested）"
+        },
+        "quality_issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/x-models/PlanDefect"
+          },
+          "description": "全部质量行（含 L2 建议），形状同 defects 中的 target=quality 行"
         }
       }
     },
@@ -89,8 +108,8 @@
       "properties": {
         "target": {
           "type": "string",
-          "enum": ["copy", "script", "mode"],
-          "description": "哪套审查给的结论：copy=逐槽填词，script=剧本文档，mode=模式结构"
+          "enum": ["copy", "script", "mode", "quality"],
+          "description": "哪套审查给的结论：copy=逐槽填词，script=剧本文档，mode=模式结构，quality=质量门（五维 Q1~Q5）"
         },
         "rule_id": {
           "type": "string",
@@ -123,6 +142,27 @@
           "type": "boolean",
           "default": false,
           "description": "soft 规则默认需人工复核"
+        },
+        "reason_code": {
+          "type": "string",
+          "description": "质量门原因码（target=quality 行；= rule_id）"
+        },
+        "dimension": {
+          "type": "string",
+          "enum": ["Q1", "Q2", "Q3", "Q4", "Q5"],
+          "description": "质量维度：Q1 开场钩子 / Q2 可懂与完整 / Q3 有效增量 / Q4 声画叙事 / Q5 结尾与节奏"
+        },
+        "quality_level": {
+          "type": "string",
+          "enum": ["L1", "L2"],
+          "description": "质量层级：L1=质量门（重写或不自动交付），L2=建议"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "判定证据（命中片段/原因/混淆点），仅质量行"
         }
       }
     },
@@ -187,7 +227,7 @@
       }
     },
     "PlanMode": {
-      "description": "规划请求里的模式 id：内置九张，或用户造的变体卡（0.2.9 C 批：v_ + 8 位十六进制，服务端发号）。变体在引擎里归到它的基础模式（modes.meta.list 的 template_of）",
+      "description": "规划请求里的模式 id：内置八张、内置出片模板卡，或用户造的变体卡（t_ + 8 位十六进制，服务端发号）。模板在引擎里归到它的基础模式（modes.meta.list 的 template_of）",
       "anyOf": [
         {
           "enum": [
@@ -196,13 +236,12 @@
             "cross_narration",
             "full_narration",
             "dialogue_narration",
-            "ultra_short_hook",
             "dual_host_chat",
             "inner_monologue",
             "long_story"
           ]
         },
-        { "type": "string", "pattern": "^v_[0-9a-f]{8}$" }
+        { "type": "string", "pattern": "^t_[0-9a-f]{8}$" }
       ]
     },
     "StyleInfo": {

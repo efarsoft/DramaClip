@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import urllib.error
+from collections.abc import Iterator
 
 #: 因果链最大深度：防御自定义异常互相引用形成环，正常包装只有一两层。
 _MAX_CHAIN_DEPTH = 8
@@ -25,7 +26,7 @@ FAILURE_BUCKETS = (
 )
 
 
-def _iter_chain(exc: BaseException):
+def _iter_chain(exc: BaseException) -> Iterator[BaseException]:
     seen: set[int] = set()
     current: BaseException | None = exc
     depth = 0

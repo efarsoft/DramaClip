@@ -3,7 +3,7 @@ import type { Episode, SelfCheck, WorkItem } from '@dramaclip/protocol';
 import { MODE_INFO, baseModeOf, modeLabel } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
 
-/** 模式色板（§3.4）：六枚全部从 tokens 派生，九种模式按序循环取用——色值只在 theme.ts 有一份。
+/** 模式色板（§3.4）：六枚全部从 tokens 派生，八种模式按序循环取用——色值只在 theme.ts 有一份。
  *  取色按 MODE_INFO 静态默认序而不是合并视图（0.2.9 A 批起排序可配）：模式色是身份
  *  属性，用户调卡片排序不该让同一模式的成片换颜色。变体卡（C 批）继承基础模式的色：
  *  它就是那个模式的另一种写法，不该在成品库里另领一色。 */

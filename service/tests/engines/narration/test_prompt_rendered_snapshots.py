@@ -139,7 +139,6 @@ _CASES: list[tuple[str, Callable[[], tuple[str, str]]]] = [
     ),
     ("05_copy_full_revenge", lambda: _copy("full_narration", "逆袭爽剧")),
     ("06_copy_cross_sweet", lambda: _copy("cross_narration", "甜宠言情")),
-    ("07_copy_ultra_suspense", lambda: _copy("ultra_short_hook", "悬疑推理")),
     ("08_copy_dual_workplace", lambda: _copy("dual_host_chat", "都市职场")),
     ("09_copy_monologue_growth", lambda: _copy("inner_monologue", "女性成长")),
     ("10_copy_intro_era", lambda: _copy("intro_narration", "年代生活")),

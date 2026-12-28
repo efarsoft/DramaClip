@@ -282,6 +282,76 @@ def test_long_story_without_original_is_soft() -> None:
     assert "MODE_LONG_NO_ORIGINAL" in _rules(plan)
 
 
+def test_long_story_skipping_an_episode_is_hard() -> None:
+    plan = _long_story(("ep1", "ducked"), ("ep3", "ducked"))
+    material = {
+        "ep1": EpisodeMaterial(number=1, asr=[]),
+        "ep3": EpisodeMaterial(number=3, asr=[]),
+    }
+    report = mode_audit.audit_mode(plan, material=material)
+    skipped = [f for f in report.findings if f.rule_id == "MODE_LONG_EPISODE_SKIPPED"]
+    assert skipped and skipped[0].severity == "hard", "第 1 集直接跳到第 3 集是 L0 硬伤"
+
+
+def test_long_story_consecutive_episodes_pass_with_material() -> None:
+    plan = _long_story(("ep1", "ducked"), ("ep2", "ducked"))
+    material = {
+        "ep1": EpisodeMaterial(number=1, asr=[]),
+        "ep2": EpisodeMaterial(number=2, asr=[]),
+    }
+    assert _rules(plan, material=material) == set()
+
+
+def test_long_story_names_the_episode_missing_original() -> None:
+    plan = PlanData(
+        mode="long_story",
+        timeline=[
+            _seg(episode_id="ep1", start=0, end=5, audio="ducked", narration_id="long1-intro"),
+            _seg(episode_id="ep1", start=5, end=10, audio="ducked", narration_id="long1-a"),
+            _seg(episode_id="ep2", start=0, end=5, audio="ducked", narration_id="long2-intro"),
+            _seg(episode_id="ep2", start=5, end=10, audio="original"),
+        ],
+        narration_texts=[
+            NarrationText(id=f"long{index}-{suffix}", voice="A")
+            for index in (1, 2)
+            for suffix in ("intro", "a")
+        ],
+    )
+    report = mode_audit.audit_mode(plan)
+    finding = next(f for f in report.findings if f.rule_id == "MODE_LONG_NO_ORIGINAL")
+    assert "ep1" in finding.message, "缺原声要逐集点名，而不是只说全片"
+
+
+def test_long_story_closing_without_hook_is_soft() -> None:
+    plan = _long_story(("ep1", "ducked"), ("ep2", "ducked"))
+    material = {
+        "ep1": EpisodeMaterial(
+            number=1, asr=[AsrSegment(start=5, end=11, text="我还想再看他一眼")]
+        ),
+        "ep2": EpisodeMaterial(
+            number=2, asr=[AsrSegment(start=25, end=31, text="你到底是谁？")]
+        ),
+    }
+    report = mode_audit.audit_mode(plan, material=material)
+    finding = next(f for f in report.findings if f.rule_id == "MODE_LONG_NO_CLOSING_HOOK")
+    assert finding.severity == "soft"
+    assert "第1集" in finding.message
+    assert "第2集" not in finding.message
+
+
+def test_long_story_closing_with_hook_passes() -> None:
+    plan = _long_story(("ep1", "ducked"), ("ep2", "ducked"))
+    material = {
+        "ep1": EpisodeMaterial(
+            number=1, asr=[AsrSegment(start=5, end=11, text="他到底想干什么？")]
+        ),
+        "ep2": EpisodeMaterial(
+            number=2, asr=[AsrSegment(start=25, end=31, text="这下完了……")]
+        ),
+    }
+    assert "MODE_LONG_NO_CLOSING_HOOK" not in _rules(plan, material=material)
+
+
 def test_apply_writes_defects_into_plan() -> None:
     plan = PlanData(mode="raw_clip", timeline=[_seg(start=5, end=5)])
     audited = mode_audit.apply(plan)

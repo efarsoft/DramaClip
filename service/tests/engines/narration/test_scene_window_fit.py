@@ -1,4 +1,4 @@
-"""A3：段长跟随实际台词时长——交叉解说/超短两模式共用一个口径。
+"""A3：段长跟随实际台词时长——交叉解说（及原超短）共用一个口径。
 
 业主质量线：「听感与画面，需要考虑加一些过渡方案，不要硬切，看着很蛋疼」
 「时长服从故事」。固定 8s 段长的病：台词 2s 说完、画面还要空挂 6s 无信息。
@@ -9,7 +9,6 @@
 - 无台词不收（收了没依据），且计划与固定 8s 时代**逐字节一致**（硬验收）；
 - 台词 span + 0.5s 呼吸尾垫收进 [2, 8]，且不超场景边界；
 - B9 节拍吸附必须排在收缩**之后**（先吸附再收缩 = 卡点失效）；
-- 两处模式同一台词 span 得同一窗长（口径只有一处真相）；
 - 收缩不给转化门禁新增缺陷。
 """
 
@@ -20,7 +19,7 @@ from dramaclip.engines.narration import casting
 from dramaclip.engines.narration.casting import stamp
 from dramaclip.engines.narration.conversion import defects
 from dramaclip.engines.narration.models import StrategySpec
-from dramaclip.engines.narration.modes_w5 import build_cross, build_ultra_short
+from dramaclip.engines.narration.modes_w5 import build_cross
 from dramaclip.engines.semantic.models import ConflictScore
 
 _STRATEGY = StrategySpec()
@@ -106,46 +105,6 @@ def test_cross_snap_happens_after_shrink() -> None:
     assert originals[0].end == 3.4
 
 
-# ---- 超短悬念版（modes_w5.build_ultra_short） --------------------------------
-
-def test_ultra_short_conflict_window_follows_the_line() -> None:
-    plan = build_ultra_short(_one_scene(), _STRATEGY, _material([_line(0.5, 3.5)]))
-    hook, conflict, cta = plan.timeline
-    assert (conflict.start, conflict.end) == (0.1, 3.6)
-    # hook 旁白占位段随冲突窗起点（占位，渲染期整体重铺）
-    assert (hook.start, hook.end) == (0.1, 4.1)
-    # CTA 接在冲突窗后按预算留画面（随锚定后的冲突窗起点）
-    assert (cta.start, cta.end) == (3.6, 18.6)
-
-
-def test_ultra_short_no_dialogue_is_byte_identical() -> None:
-    baseline = build_ultra_short(_one_scene(), _STRATEGY)
-    assert baseline.timeline[1].end == 8.0
-    assert build_ultra_short(
-        _one_scene(), _STRATEGY, _material([])
-    ).model_dump_json() == baseline.model_dump_json()
-
-
-def test_ultra_short_snap_happens_after_shrink() -> None:
-    plan = build_ultra_short(_one_scene(), _STRATEGY, _material([_line(0.0, 3.0)], (3.4,)))
-    hook, conflict, cta = plan.timeline
-    assert conflict.end == 3.4
-    assert (hook.start, hook.end) == (0.0, 4.0)
-    assert (cta.start, cta.end) == (3.4, 18.4)
-
-
-# ---- 两模式口径一致 ----------------------------------------------------------
-
-def test_cross_and_ultra_share_one_duration_rule() -> None:
-    """同一场景 + 同一句台词：两模式的原声窗长必须相等（口径只有一处真相）。"""
-    asr = [_line(0.5, 3.5)]
-    cross = build_cross(_one_scene(), _STRATEGY, _material(asr))
-    ultra = build_ultra_short(_one_scene(), _STRATEGY, _material(asr))
-    cross_len = cross.timeline[0].end - cross.timeline[0].start
-    ultra_len = ultra.timeline[1].end - ultra.timeline[1].start
-    assert cross_len == ultra_len == 3.5
-
-
 # ---- 转化门禁：收缩不得新增缺陷 ----------------------------------------------
 
 def _defect_kinds(plan: object) -> list[str]:
@@ -157,13 +116,9 @@ def _defect_kinds(plan: object) -> list[str]:
 
 
 def test_shrink_adds_no_new_conversion_defects() -> None:
-    """w5 两模式收缩只许改秒数、不许加类别（规划期本就有占位缺陷）。"""
+    """交叉解说收缩只许改秒数、不许加类别（规划期本就有占位缺陷）。"""
     asr = [_line(0.5, 3.5)]
 
     cross_shrunk = build_cross(_one_scene(), _STRATEGY, _material(asr))
     cross_baseline = build_cross(_one_scene(), _STRATEGY)
     assert _defect_kinds(cross_shrunk) == _defect_kinds(cross_baseline)
-
-    ultra_shrunk = build_ultra_short(_one_scene(), _STRATEGY, _material(asr))
-    ultra_baseline = build_ultra_short(_one_scene(), _STRATEGY)
-    assert _defect_kinds(ultra_shrunk) == _defect_kinds(ultra_baseline)

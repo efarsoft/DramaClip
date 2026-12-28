@@ -40,7 +40,7 @@ export function App() {
     [navigate],
   );
   // 模式卡合并视图（0.2.9 A 批）：启动拉一次；改名/显隐在管理弹窗保存后局部刷新。
-  // 拉取失败静默守静态默认表（modeMeta.refresh 内已兜底），九张卡不因一次 RPC 失败消失。
+  // 拉取失败静默守静态默认表（modeMeta.refresh 内已兜底），八张卡不因一次 RPC 失败消失。
   useEffect(() => {
     void useModeMetaStore.getState().refresh();
   }, []);

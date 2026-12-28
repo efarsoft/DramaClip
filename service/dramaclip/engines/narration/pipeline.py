@@ -1,4 +1,4 @@
-"""解说管线：分析结果 → 规则编排（除剧情解说外的八模式）+ 剧本驱动装配 + TTS 合成回填。
+"""解说管线：分析结果 → 规则编排 + 剧本驱动装配 + TTS 合成回填。
 """
 
 from __future__ import annotations
@@ -76,7 +76,9 @@ MODE_LABELS = mode_meta.DEFAULT_LABELS
 # 2026-12-07 业主裁决字幕金句流完全下线（「它的差异化只是字幕换成金句」）：
 # 编排器 modes_w9、PlanMode 枚举值、自检期望、协议类型一并删除，存量方案行
 # 由迁移 033 删除。
-RETIRED_MODES: frozenset[str] = frozenset({"subtitle_flow"})
+# 超短悬念版（ultra_short_hook）并入剧情解说：不再进菜单/推荐
+# （模板卡「单冲突高密版」承接该形态），但旧方案行保留可读可渲染（兼容期）。
+RETIRED_MODES: frozenset[str] = frozenset({"subtitle_flow", "ultra_short_hook"})
 
 
 def build_plan(
@@ -94,8 +96,8 @@ def build_plan(
 ) -> PlanData:
     """按模式生成编排方案（纯计算，不触 IO）。
 
-    `source_durations`（{集 id: 源片秒数}）可选，供超短钩子做可行性选景——
-    钩子/CTA 的画面预算要在规划期就知道放不放得下，不能等 TTS 实测才爆。
+    `source_durations`（{集 id: 源片秒数}）可选，供模式编排器做集尾避让/窗口选景
+    等纯计算（如交叉解说候选刷新）。
     """
     strategy = StrategySpec(platform="douyin")
     if raw_options is not None:
@@ -153,10 +155,6 @@ def build_plan(
     if mode == "cross_narration":
         return _finish(
             modes_w5.build_cross(scenes, strategy, material, source_durations, settings)
-        )
-    if mode == "ultra_short_hook":
-        return _finish(
-            modes_w5.build_ultra_short(scenes, strategy, material, source_durations, settings)
         )
     if mode == "dialogue_narration":
         raise ValueError(
@@ -521,40 +519,6 @@ def _rewrite_and_resynth(
     return stats
 
 
-_ULTRA_SLOT_LABELS = {"hook-1": "钩子", "cta-1": "结尾引导"}
-
-
-def _ultra_fit_error(
-    required_left: list[dict[str, Any]],
-    fit_stats: dict[str, int],
-    rewriter_available: bool,
-) -> RuntimeError:
-    """超短核心槽收短耗尽后的可行动终态错误（候选明细已进日志，不堆进异常）。"""
-    parts: list[str] = []
-    for entry in required_left:
-        label = _ULTRA_SLOT_LABELS.get(str(entry["slot"]), str(entry["slot"]))
-        parts.append(
-            f"{label}实测 {float(entry['duration']):.1f}s，"
-            f"候选可用画面最多约 {float(entry['gap_s']):.1f}s"
-        )
-    rounds = int(fit_stats.get("rounds") or 0)
-    accepted = int(fit_stats.get("accepted") or 0)
-    if not rewriter_available:
-        action = "当前未配置可用的文案模型，未能自动收短重配；可在模型中心配置文案模型后重试。"
-    elif rounds > 0:
-        action = f"已自动收短重配 {rounds} 轮（成功重配 {accepted} 段）仍未压进可用画面。"
-    else:
-        action = "自动收短未产生更短的成稿。"
-    return RuntimeError(
-        "超短方案的核心旁白在候选素材内放不下："
-        + "；".join(parts)
-        + "。"
-        + action
-        + "可缩短对应文案后重新生成，或改用交叉解说、剧情解说等长内容模式，"
-        "也可选用素材更长的集；旁白音频不会被裁剪。"
-    )
-
-
 def _build_tts_pools(
     base_pool: _EnginePool,
     slots: int,
@@ -811,16 +775,15 @@ def synthesize_narration_texts(
     )
     _evict_cache(cache_dir, _CACHE_MAX_BYTES)
 
-    # 布局分发（2026-10-06 业主裁决「先出语音、再选画面」）：超短（带候选池）与
-    # 交叉的时间轴在编排期只是占位（超短三拍互相重叠、交叉桥段叠在下个场景开头），
-    # 实测时长到手后按模式规则**整体重铺**；其余模式（intro/full/ducker/对谈/
-    # 独白/剧本驱动）时间轴承载语义（闪前预告、ASR 吸附、台词对位），走下方的
-    # 游标修补——修补的头部扩展/尾部收口对所有模式仍是兜底。
+    # 布局分发（2026-10-06 业主裁决「先出语音、再选画面」）：选景池模式与交叉解说
+    # 的时间轴在编排期只是占位（交叉桥段叠在下个场景开头），实测时长到手后按模式
+    # 规则**整体重铺**；其余模式（intro/full/ducker/对谈/独白/剧本驱动）时间轴
+    # 承载语义（闪前预告、ASR 吸附、台词对位），走下方的游标修补——修补的头部扩展/
+    # 尾部收口对所有模式仍是兜底。
     #
     # 装不下的段不再判死（业主裁决 2026-10-26「素材时长不够，或者太长，应该重新
     # 选取判断，而不是失败」）：重排 → 定向收短重写 → 重合成 → 重回排，至多两轮；
-    # 仍放不下的段弃用留痕，成片继续。超短模式自带候选池全量重选与如实报错语义，
-    # 不进重写循环。
+    # 仍放不下的段弃用留痕，成片继续。
     timeline: list[dict[str, Any]] = []
     unplaced: list[dict[str, Any]] = []
     # 跨轮最大空隙账（#16）：桥段改锚后空隙变化，本轮首选空隙小于历史最大时
@@ -862,12 +825,6 @@ def synthesize_narration_texts(
             fit_stats[key] += stats[key]
         if stats["accepted"] == 0:
             break
-    # 超短钩子/CTA 是结构核心，不能像交叉桥段那样弃段后出残片：收短循环耗尽仍
-    # 放不下时，给可行动终态错误（配置模型/缩短文案/换模式/换长集），不进导出。
-    required_left = [entry for entry in unplaced if entry.get("required")]
-    if required_left:
-        raise _ultra_fit_error(required_left, fit_stats, rewrite_for_fit is not None)
-
     for entry in unplaced:
         _emit(
             log,

@@ -418,8 +418,7 @@ def _color_override(style_def: dict[str, Any]) -> str:
     """情绪样式的颜色 override 串（\\c 主色 + \\3c 描边）——整行与 span 区间共用同一形状。
 
     span 刻意**不带**效果标签（shake/scale_glow 的 \\fscx）：那是缩放变换，内联插进
-    行中会持续到行尾且回底色时无法撤销，一行字会一半大一倍。花字 span 只做颜色。
-    """
+    行中会持续到行尾且回底色时无法撤销，一行字会一半大一倍。花字 span 只做颜色。"""
     primary = str(style_def.get("primary", "&H00FFFFFF"))
     outline_color = str(style_def.get("outline", "&H00000000"))
     return f"\\c{primary}\\3c{outline_color}"
@@ -485,11 +484,9 @@ def _span_body(
     emphasis: dict[str, Any] | None = None,
 ) -> str:
     """按字符区间拼 span 化的行体：区间前插对应情绪颜色，区间后回插整行底色。
-
     坏区间（非三/四元组、坐标非整数、空区间、倒序、越界）逐个丢弃不 raise：花字是
     增益，一条脏数据不能把整段渲染炸掉。与底色同色的 span 不插标签，所以「span 恰好
     覆盖整行且情绪与行级一致」时输出与不给 span 逐字节相同。重叠区间先到者得。
-
     可选第四元素 scale（1.15/1.3）或 emphasis 开关命中强情绪时，区间额外带 ``\\fs``
     绝对字号；字号同颜色一样会在区间结束/回普通文本时回插行级 ``base_fs``。
     """
@@ -507,7 +504,6 @@ def _span_body(
         explicit = _coerce_emphasis_scale(span[3]) if len(span) == 4 else None
         valid.append((start, end, str(label), explicit))
     valid.sort(key=lambda item: (item[0], item[1], item[2]))
-
     resolved: list[tuple[int, int, str, str, float]] = []
     ever_scaled = False
     for start, end, label, explicit in valid:
@@ -517,7 +513,6 @@ def _span_body(
         scale = _span_scale(emotion, explicit, emphasis)
         ever_scaled = ever_scaled or scale != 1.0
         resolved.append((start, end, color, emotion, scale))
-
     if not ever_scaled:
         # 无放大区间：沿用旧的颜色状态机，标签形状与逐字节输出保持不变。
         pieces: list[str] = [f"{{{base_overrides}}}"]
@@ -646,6 +641,11 @@ def _event_line(
             emphasis=emphasis_cfg,
         )
         return _event_row(start, end, margin_v, body)
+    speaker = str(line.get("speaker_label") or "").strip()
+    if rhythm == "whole_line" and speaker:
+        fs = max(1, round(base_fs * 0.6))
+        pfx = f"{{\\fs{fs}}}{_escape(speaker)}{{\\fs{base_fs}}}\\N"
+        return _event_row(start, end, margin_v, f"{{{overrides}}}{pfx}{_escape(text)}")
     return _event_row(start, end, margin_v, f"{{{overrides}}}{_escape(text)}")
 
 

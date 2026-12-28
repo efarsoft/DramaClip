@@ -112,6 +112,9 @@ def _mine_hotwords(
             break
         episode_id = str(episode["id"])
         cached = _cached_mining(context, episode, ocr_enabled=ocr_enabled)
+        bars: list[OcrSegment] | None
+        band: tuple[float, float] | None
+        lines: list[tuple[float, float]] | None
         if cached is not None:
             cache_hits += 1
             bars, band, lines = cached

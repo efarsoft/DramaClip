@@ -160,3 +160,30 @@ def test_no_provider_keeps_original_segments_subtitle_free(
     )
     calls = _run(monkeypatch, tmp_path, plan, None)
     assert "ass=" not in " ".join(calls[0][1])
+
+
+def test_provider_handles_golden_quote_segment_when_burner_is_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """金句卡路径：槽位显式 None 时，带金句文本的原声段照样走 provider（生成大字字幕）。"""
+    plan = PlanData(
+        mode="raw_clip",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=5.0, audio="original",
+                subtitle_text="你敢再说一遍", speaker_label="女主", emotion_label="anger",
+            ),
+            TimelineSegment(episode_id="ep1", start=5.0, end=10.0, audio="original"),
+        ],
+    )
+    ass_file = tmp_path / "quote.ass"
+    ass_file.write_text("[Script Info]\n", encoding="utf-8")
+    seen: list[int] = []
+
+    def provider(index: int, _s: float, _e: float) -> str:
+        seen.append(index)
+        return str(ass_file)
+
+    calls = _run(monkeypatch, tmp_path, plan, provider, burner=None)
+    assert seen == [0, 1], f"带金句文本的原声段在无 burner 时也要进 provider：{seen}"
+    assert all("ass=" in " ".join(args) for _i, args in calls)

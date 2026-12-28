@@ -517,9 +517,20 @@ export const subtitleApi = {
   safeZone: (): Promise<SafeZoneMask> => rpc<SafeZoneMask>('subtitle.safe_zone', {}),
 } as const;
 
+/** 导出提交的可选人工放行参数（质量门未达标/未测时需确认；不绕过 L0 硬伤）。 */
+export interface ExportForceOptions {
+  readonly forceQualityHold?: boolean;
+  readonly overrideReason?: string;
+}
+
+const forcePayload = (options?: ExportForceOptions): Record<string, unknown> => ({
+  ...(options?.forceQualityHold === true ? { force_quality_hold: true } : {}),
+  ...(options?.overrideReason ? { override_reason: options.overrideReason } : {}),
+});
+
 export const exportApi = {
-  submit: (planIds: string[]): Promise<ExportSubmitResult> =>
-    rpc<ExportSubmitResult>('export.submit', { plan_ids: planIds }),
+  submit: (planIds: string[], options?: ExportForceOptions): Promise<ExportSubmitResult> =>
+    rpc<ExportSubmitResult>('export.submit', { plan_ids: planIds, ...forcePayload(options) }),
   /** 一键出样片：服务端选第一条可导出方案并提交，在途导出幂等复用。 */
   quickCut: (projectId: string, planIds: string[]): Promise<QuickCutResult> =>
     rpc<QuickCutResult>('export.quick_cut', { project_id: projectId, plan_ids: planIds }),
@@ -534,8 +545,14 @@ export const exportApi = {
       ...(params.planIds ? { plan_ids: params.planIds } : {}),
       max_exports: params.maxExports,
     }),
-  retry: (exportId: string): Promise<{ job_id: string; export_id: string }> =>
-    rpc<{ job_id: string; export_id: string }>('export.retry', { export_id: exportId }),
+  retry: (
+    exportId: string,
+    options?: ExportForceOptions,
+  ): Promise<{ job_id: string; export_id: string }> =>
+    rpc<{ job_id: string; export_id: string }>('export.retry', {
+      export_id: exportId,
+      ...forcePayload(options),
+    }),
   list: (projectId: string): Promise<ExportJob[]> =>
     rpc<ExportJob[]>('export.list', { project_id: projectId }),
   ensureCovers: (limit = 200): Promise<{ ok: boolean; generated: number }> =>

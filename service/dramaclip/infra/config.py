@@ -195,6 +195,9 @@ DEFAULTS: dict[str, str] = {
     # BGM 床总开关（C 项接线，默认开）：曲库空/该模式不该铺时自动无 BGM＝现状出片，
     # 开着不改变无曲用户的行为——「无曲可用＝逐字节一致」是 selector 的硬验收。
     "export.bgm": "1",
+    # 允许未质检方案出片：默认关——质量门 untested 不等于通过，自动链默认不
+    # 放行；项目显式打开后，仅未测（非未达标）的 ready 方案可走自动导出。
+    "export.allow_untested_quality": "0",
     # 旁白人声统一链（0.2.8 E3，默认开）：highpass → 250Hz 轻减 → 轻压缩，挂在段级
     # 混音的人声路上（engines/exporter/voice_chain.py），不进 TTS 段缓存。关掉=旁白
     # 按合成原样混入；它在段签名里，切换会让已渲的段重渲一次（音频确实变了）。

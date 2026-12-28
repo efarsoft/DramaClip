@@ -96,6 +96,17 @@ def set_scores(
     conn.commit()
 
 
+def set_gate(
+    conn: sqlite3.Connection, plan_id: str, *, status: str, defects_json: str | None
+) -> None:
+    """质量门复评后更新状态与缺陷快照（评分尾部补 hook_power 时用）。"""
+    conn.execute(
+        "UPDATE narration_plans SET status = ?, defects_json = ? WHERE id = ?",
+        (status, defects_json, plan_id),
+    )
+    conn.commit()
+
+
 def update_plan_data(conn: sqlite3.Connection, plan_id: str, plan_data: dict[str, Any]) -> None:
     """配音回填后把 plan_data 写回（audio_path / duration）。"""
     conn.execute(

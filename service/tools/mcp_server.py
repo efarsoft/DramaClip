@@ -191,7 +191,7 @@ _TOOLS: list[dict[str, Any]] = [
                 },
                 "mode": {
                     "type": "string",
-                    "description": "叙事模式；ultra_short_hook 时行长上限放宽到 240 字",
+                    "description": "叙事模式（内置模式或出片模板卡 id）",
                 },
             },
             ["lines", "slots"],

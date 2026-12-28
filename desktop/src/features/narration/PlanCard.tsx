@@ -97,6 +97,7 @@ function PlanCardFlags({ card }: { card: PlanCardView }): ReactElement {
           可播性 · {card.feasibilityLabel}
         </span>
       )}
+      <QualityCheckLine card={card} />
       <CopyCheckLine card={card} />
       <EvidenceWarningLine warnings={card.evidenceWarnings} />
     </>
@@ -110,6 +111,7 @@ export function PlanCard({
   onToggle,
   episodeCovers = {},
   onReroll,
+  onFocus,
   rerolling = false,
   compact = false,
 }: {
@@ -120,11 +122,14 @@ export function PlanCard({
   episodeCovers?: Record<string, SourceEpisode>;
   /** 重掷此条（规格 §1.3 补救入口）：提供才显示按钮——详情页等只读场合不传。 */
   onReroll?: () => void;
+  /** 不可勾选但可强制导出（质量未达标）时，点卡只聚焦到详情栏。 */
+  onFocus?: () => void;
   rerolling?: boolean;
   /** 审查左栏的紧凑密度：更小内边距与行距；信息行不删（删行会丢服务端结论）。 */
   compact?: boolean;
 }) {
   const card = planCardView(plan);
+  const focusable = card.pickable || card.forceable;
   // 取材集如实展示全集分布（真机误读修正）；封面缩略图已移除——业主裁决：
   // 单张首集画面+集号角标传达不了取材范围，反而误导（2026-10-20）
   const materialNumbers = plan.episode_ids
@@ -140,9 +145,10 @@ export function PlanCard({
   return (
     <Card
       size="small"
-      hoverable={card.pickable}
+      hoverable={focusable}
       onClick={() => {
         if (card.pickable) onToggle();
+        else if (card.forceable) onFocus?.();
       }}
       // Card 根节点不要设 display:flex：antd 的 `.ant-card-body` 会变成 flex item，
       // 默认 min-width:auto 不允许收缩到内容最小宽度，卡内的单行截断文本（nowrap）
@@ -154,10 +160,16 @@ export function PlanCard({
         },
       }}
       style={{
-        borderColor: checked ? tokens.colorPrimary : tokens.border,
+        borderColor: checked
+          ? tokens.colorPrimary
+          : card.grade === 'blocked'
+            ? tokens.colorError
+            : card.grade === 'quality'
+              ? tokens.colorWarning
+              : tokens.border,
         background: checked ? tokens.accentSoft : undefined,
-        opacity: card.pickable ? 1 : 0.55,
-        cursor: card.pickable ? 'pointer' : 'not-allowed',
+        opacity: card.pickable ? 1 : card.forceable ? 0.82 : 0.55,
+        cursor: focusable ? 'pointer' : 'not-allowed',
       }}
     >
       <div
@@ -183,6 +195,31 @@ export function PlanCard({
         <CardFooter card={card} plan={plan} materialsLabel={materialsLabel} />
       </div>
     </Card>
+  );
+}
+
+/** 质量门一行：说明未达标/未测与具体维度问题；完整证据与改法进 title 或详情栏。 */
+function QualityCheckLine({ card }: { card: PlanCardView }): ReactElement | null {
+  if (card.qualityIssues.length === 0 && card.qualityLabel === '') return null;
+  const l1 = card.qualityIssues.filter((issue) => issue.level === 'L1');
+  const detail = card.qualityIssues
+    .map((issue) => {
+      const head = `${issue.level === 'L1' ? '质量门' : '建议'}${issue.dimensionLabel !== '' ? ` · ${issue.dimensionLabel}` : ''}：${issue.rule}`;
+      const evidence = issue.evidence.length > 0 ? `｜证据：${issue.evidence.join('；')}` : '';
+      return `${head}——${issue.message}${issue.fix !== '' ? `｜改法：${issue.fix}` : ''}${evidence}`;
+    })
+    .join('\n');
+  const label = card.qualityLabel || `质量建议 ${String(card.qualityIssues.length)} 项`;
+  const text = l1.length > 0
+    ? `${label} · ${l1.slice(0, 2).map((issue) => issue.rule).join(' / ')}${l1.length > 2 ? ` 等 ${String(l1.length)} 项` : ''}`
+    : `${label}（仅建议）`;
+  return (
+    <span
+      style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, tokens.colorWarning)}
+      title={`质量门（五维）：\n${detail}`}
+    >
+      {text}
+    </span>
   );
 }
 
@@ -273,7 +310,13 @@ function EvidenceWarningLine({
           {modeLabel(card.mode)}
         </strong>
       </CardActionButton>
-      <CardBadges recommended={recommended} checked={checked} pickable={card.pickable} />
+      <CardBadges
+        recommended={recommended}
+        checked={checked}
+        pickable={card.pickable}
+        forceable={card.forceable}
+        qualityLabel={card.qualityLabel}
+      />
       {onReroll !== undefined && (
         <Button size="small" loading={rerolling === true} onClick={(e) => { e.stopPropagation(); onReroll(); }}>
           重掷
@@ -524,10 +567,14 @@ function CardBadges({
   recommended,
   checked,
   pickable,
+  forceable,
+  qualityLabel,
 }: {
   recommended: boolean;
   checked: boolean;
   pickable: boolean;
+  forceable: boolean;
+  qualityLabel: string;
 }): ReactElement {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceSm, marginLeft: 'auto' }}>
@@ -541,7 +588,12 @@ function CardBadges({
           已选
         </Tag>
       )}
-      {!pickable && (
+      {qualityLabel !== '' && (
+        <Tag color="warning" style={{ marginRight: 0 }}>
+          {qualityLabel}
+        </Tag>
+      )}
+      {!pickable && !forceable && (
         <Tag color="warning" style={{ marginRight: 0 }}>
           不能出片
         </Tag>

@@ -71,13 +71,13 @@ def test_dominant_missing_label_falls_back_to_subtitle_text() -> None:
     assert dominant_emotion(plan) == "suspense"  # 两段悬念词 > 一段 default
 
 
-# ---------- should_add_bgm（九模式全表钉死） ----------
+# ---------- should_add_bgm（八模式全表钉死） ----------
 
 
 def test_should_add_bgm_mode_table() -> None:
     off = {"raw_clip", "dialogue_narration", "long_story"}
     on = {
-        "intro_narration", "cross_narration", "ultra_short_hook", "full_narration",
+        "intro_narration", "cross_narration", "full_narration",
         "dual_host_chat", "inner_monologue",
     }
     for mode in off:
@@ -85,10 +85,10 @@ def test_should_add_bgm_mode_table() -> None:
     for mode in on:
         assert should_add_bgm(mode) is True
     assert off | on == {
-        "raw_clip", "intro_narration", "cross_narration", "ultra_short_hook",
+        "raw_clip", "intro_narration", "cross_narration",
         "dialogue_narration", "full_narration", "long_story",
         "dual_host_chat", "inner_monologue",
-    }, "九个模式一个不能漏"
+    }, "八个模式一个不能漏"
 
 
 # ---------- pick_track ----------

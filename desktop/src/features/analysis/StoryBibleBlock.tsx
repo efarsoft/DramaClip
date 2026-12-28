@@ -16,7 +16,7 @@ const META = {
 
 const CHIP = {
   maxWidth: '100%',
-  padding: '2px 8px',
+  padding: `${tokens.spaceXs} ${tokens.spaceSm}`,
   borderRadius: tokens.radiusChip,
   border: `1px solid ${tokens.borderSecondary}`,
   color: tokens.textSecondary,
@@ -49,7 +49,7 @@ function CharacterClueTags({
         {clues.slice(0, 8).map((clue) => (
           <span key={`${clue.basis}-${clue.name}`} style={CHIP} title={clueTitle(clue)}>
             {clue.name} · {clue.episodes.slice(0, 4).join('/')}
-            {clue.episodes.length > 4 ? '…' : ''}集 · {clue.count}次
+            {clue.episodes.length > 4 ? '+' : ''}集 · {clue.count}次
           </span>
         ))}
       </div>

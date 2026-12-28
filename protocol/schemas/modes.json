@@ -111,7 +111,7 @@
   "x-methods": [
     {
       "name": "modes.meta.list",
-      "summary": "模式卡合并视图（内置九张 + 变体卡）+ 变体编辑视图 + 可带变体的基础模式清单。默认值在代码，settings 的 modes.meta_json / modes.templates_json 只存改过的东西；needs/task_scoped 由模式能力位派生，不开放配置",
+      "summary": "模式卡合并视图（内置八张模式卡 + 内置出片模板卡 + 变体卡）+ 变体编辑视图 + 可带变体的基础模式清单。默认值在代码，settings 的 modes.meta_json / modes.templates_json 只存改过的东西；needs/task_scoped 由模式能力位派生，不开放配置",
       "params": {
         "type": "object",
         "properties": {}
@@ -225,7 +225,7 @@
     },
     {
       "name": "modes.meta.update",
-      "summary": "写单卡覆盖（缺省字段不动现覆盖；与默认同值的字段削平不落库）。只认内置九卡。模式名空/超长/与别的卡重名报 -33002，未知模式（含变体 id）报 -33001",
+      "summary": "写单卡覆盖（缺省字段不动现覆盖；与默认同值的字段削平不落库）。只认内置八张模式卡（出片模板卡走 template.update）。模式名空/超长/与别的卡重名报 -33002，未知模式（含变体 id）报 -33001",
       "params": {
         "type": "object",
         "required": [
@@ -314,7 +314,7 @@
     },
     {
       "name": "modes.template.create",
-      "summary": "造一张出片模板：基础模式（内置九卡之一）+ 至少一项（槽位文案覆盖或出片参数）区别于基础模式。覆盖键不在该模式白名单、参数键不在可打包白名单、一项差异都没有、与别的卡重名，均报 -33002",
+      "summary": "造一张出片模板：基础模式（内置八张模式卡之一）+ 至少一项（槽位文案覆盖或出片参数）区别于基础模式。覆盖键不在该模式白名单、参数键不在可打包白名单、一项差异都没有、与别的卡重名，均报 -33002",
       "params": {
         "type": "object",
         "required": [
@@ -324,7 +324,7 @@
         "properties": {
           "base": {
             "type": "string",
-            "description": "基础模式 id（内置九卡之一）"
+            "description": "基础模式 id（内置八张模式卡之一）"
           },
           "label": {
             "type": "string",

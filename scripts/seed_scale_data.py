@@ -42,7 +42,6 @@ MODES = (
     "inner_monologue",
     "dual_host_chat",
     "cross_narration",
-    "ultra_short_hook",
     "long_story",
     "raw_clip",
 )

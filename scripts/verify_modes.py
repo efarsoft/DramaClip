@@ -948,7 +948,7 @@ _BASELINE_FLOAT_METRICS: dict[str, float] = {
     # 比这两个引擎的真实差小，换电平必报；比同一条 ebur128 量法的自复现抖动（≤0.2）大。
     "duck_worst_limiter_db": 1.5,
     # 音轨比画面短多少秒（正数=尾部没声音）。2026-12-09 那支真机成片差 2.62s 却全绿，
-    # 容差取 0.5：正常成片实测差在 0.2s 内（raw_clip 0.04 / ultra_short_hook 0.22）。
+    # 容差取 0.5：正常成片实测差在 0.2s 内（raw_clip 0.04 / 单冲突高密版前身 0.22）。
     "audio_vs_video_s": 0.5,
 }
 _FREEZE_DRIFT_S = 0.5
@@ -1332,7 +1332,7 @@ def main() -> int:
         # 跨集度只在这一处定义：时间轴上的不重复集数。业主对这条的定案是"不做强制守卫"
         # （不拿它判红），所以默认走记录——但记录也得有个唯一来源，否则"看起来跨集了"这种
         # 印象会被当成事实。真机实测（2026-09-19）：full_narration 8 段跨 2 集、
-        # intro_narration 60 段跨 2 集、ultra_short_hook 3 段只用 1 集——开关管的就是最后那种。
+        # intro_narration 60 段跨 2 集、短片 3 段只用 1 集——开关管的就是最后那种。
         episodes_used = len({str(s.get("episode_id")) for s in timeline
                              if s.get("episode_id")})
         # 量一次取两值：ebur128 每跑一遍就要把整片音频解码一次。

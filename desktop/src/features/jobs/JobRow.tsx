@@ -187,7 +187,7 @@ export const JobRow = memo(function JobRow({
         </span>
       )}
       {job.status === 'failed' && (
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spaceMd }}>
           <FailureNextStep error={job.error ?? ''} />
           <JobDiagnosticActions job={job} names={names} />
         </div>

@@ -11,6 +11,7 @@ export const REVIEWABLE_REASON_CODES = new Set<string>([
   'empty_timeline',
   'missing_copy',
   'plan_defect',
+  'quality_hold',
 ]);
 
 export function rejectionCanLocate(reasonCode: string | null | undefined): boolean {

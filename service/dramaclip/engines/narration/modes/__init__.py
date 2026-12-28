@@ -8,7 +8,7 @@ import re
 from typing import cast
 
 from dramaclip.engines import llm_prompts
-from dramaclip.engines.narration import angle_evidence, feasibility
+from dramaclip.engines.narration import angle_evidence, feasibility, raw_variants
 from dramaclip.engines.narration import overlap as source_overlap
 from dramaclip.engines.narration.casting import (
     EpisodeScene,
@@ -309,12 +309,10 @@ def _build_line_raw_clip(
     avoid_history = bool(getattr(raw_options, "avoid_history", True))
     target_duration = getattr(raw_options, "target_duration_s", None)
     source_mode: RawSourceMode = _raw_source_mode(raw_options)
-
+    flavor = getattr(raw_options, "variant_flavor", None) if form == "retain" else None
     if form == "retain":
         # 二创回顾：线内各集名场面（候选池全量），按冲突分降序取——不挑「线」的顺序。
-        pool = list(candidates)
-        if len([scene for scene in pool if scene.episode_id in anchor_episode_ids]) >= 3:
-            pool = [scene for scene in pool if scene.episode_id in anchor_episode_ids]
+        pool = raw_variants.retain_pool(list(candidates), anchor_episode_ids)
     else:
         # 时间序形态：以最早拍点为起点、ending 为终点，只收线上这段窗口。
         stop = ending_scene or max(anchor_scene_list, key=episode_order)
@@ -350,13 +348,11 @@ def _build_line_raw_clip(
                 ]
                 extras.sort(key=lambda scene: (-scene.score, episode_order(scene)))
                 pool = [*pool, *extras[: 3 - len(pool)]]
-
     # 去重 + 历史避重（锚点永不剔）
     deduped: dict[tuple[str, float, float], EpisodeScene] = {}
     for scene in pool:
         deduped.setdefault(_scene_key(scene), scene)
     pool = _apply_history_filter(list(deduped.values()), anchor_keys, history_spans, avoid_history)
-
     if form != "retain":
         # single 偏好：只留最高分集（拍点不在那集就保拍点所在集），与老路径同语义。
         if source_mode == "single":
@@ -380,18 +376,21 @@ def _build_line_raw_clip(
             ]
             pool = kept or pool
         pool.sort(key=episode_order)
-
     # 软时长预算：锚点拍点带加分（+1000），保证预算筛选先保线、再保高光。
     selected_scores = {_scene_key(scene): scene.score for scene in pool}
     ordered = sorted(pool, key=score_order if form == "retain" else episode_order)
-    if target_duration:
+    if target_duration or flavor:
         boosted = [
             scene.model_copy(
                 update={"score": scene.score + (1000 if _scene_key(scene) in anchor_keys else 0)}
             )
             for scene in ordered
         ]
-        budgeted = _select_duration_budget(boosted, target_duration, source_mode)
+        budgeted = (
+            raw_variants.select_cross_episode_windows(boosted, target_duration, source_mode)
+            if flavor
+            else _select_duration_budget(boosted, target_duration, source_mode)
+        )
         # _select_duration_budget 返回时间序：retain 需要还原冲突分序
         if form == "retain":
             budgeted.sort(
@@ -401,13 +400,11 @@ def _build_line_raw_clip(
                 )
             )
         ordered = budgeted
-
     timeline = _fit_duration(ordered, strategy)
     timeline = _snap_windows_to_dialogue(timeline, material)
     timeline = extend_openings_over_connectives(timeline, material)
     timeline = extend_endings_over_dialogue_chains(timeline, material)
     timeline = _retract_unanswered_questions(timeline, material)
-
     # 形态重排（句界吸附/扩窗都按时间序做完，再换播放顺序）。
     keys_in_order = [_scene_key(scene) for scene in ordered]
     if len(timeline) == len(keys_in_order) and timeline:
@@ -472,7 +469,7 @@ def _build_line_raw_clip(
                     role=role,
                 )
             )
-        return PlanData(
+        plan = PlanData(
             mode="raw_clip",
             timeline=timeline,
             strategy=strategy,
@@ -483,7 +480,9 @@ def _build_line_raw_clip(
                 windows=windows,
             ),
         )
-    return PlanData(mode="raw_clip", timeline=timeline, strategy=strategy, storyline=storyline)
+        return raw_variants.finish_variant(plan, material, strategy)
+    plan = PlanData(mode="raw_clip", timeline=timeline, strategy=strategy, storyline=storyline)
+    return raw_variants.finish_variant(plan, material, strategy)
 
 
 def build_raw_clip(
@@ -581,7 +580,8 @@ def build_raw_clip(
     timeline = extend_openings_over_connectives(timeline, material)
     timeline = extend_endings_over_dialogue_chains(timeline, material)
     timeline = _retract_unanswered_questions(timeline, material)
-    return PlanData(mode="raw_clip", timeline=timeline, strategy=strategy)
+    plan = PlanData(mode="raw_clip", timeline=timeline, strategy=strategy)
+    return raw_variants.finish_variant(plan, material, strategy)
 
 
 _DIALOGUE_SNAP_EPS_S = 0.35  # 边界离句边界比这近就不算切句（字级时间戳的正常抖动）

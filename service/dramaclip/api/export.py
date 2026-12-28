@@ -79,6 +79,9 @@ from dramaclip.flows.export_gate import (
     REASON_PLAN_NOT_FOUND as REASON_PLAN_NOT_FOUND,
 )
 from dramaclip.flows.export_gate import (
+    REASON_QUALITY_HOLD as REASON_QUALITY_HOLD,  # noqa: F401 - 测试经 export_api 直呼
+)
+from dramaclip.flows.export_gate import (
     REASON_VOICE_UNAVAILABLE as REASON_VOICE_UNAVAILABLE,
 )
 from dramaclip.flows.export_gate import (
@@ -210,6 +213,9 @@ def submit(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw, list) or not raw:
         raise RpcDomainError(_ERR_NO_PLANS, "plan_ids 必须是非空数组")
     plan_ids = list(dict.fromkeys(str(item) for item in raw))
+    force_quality = bool(params.get("force_quality_hold", False))
+    override_reason = str(params.get("override_reason") or "").strip()
+    allow_untested = config.get_bool(context.settings, "export.allow_untested_quality")
     # 低盘留痕（稳定收尾批）：剩余 <5GB 记允许型降级——不拦导出（用户自担），
     # 但「盘要满了」必须进任务详情与日志，不能等 sqlite 写炸才发现。
     try:
@@ -255,7 +261,12 @@ def submit(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         _warn_if_bible_stale(context, str(plan_row["project_id"]), warned_bible)
         try:
             plan_data = PlanData.model_validate(plan_row["plan_data"])
-            _assert_renderable(plan_row, plan_data)
+            _assert_renderable(
+                plan_row,
+                plan_data,
+                force_quality_hold=force_quality,
+                allow_untested_quality=allow_untested,
+            )
         except RenderGuardRejected as exc:
             rejected.append({
                 "plan_id": plan_id,
@@ -279,6 +290,11 @@ def submit(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
                 "reason_code": REASON_VOICE_UNAVAILABLE,
             })
             continue
+        if force_quality:
+            context.notifier.log(
+                "warning",
+                f"质量门人工强制放行方案 {plan_id}：{override_reason or '未填写原因'}",
+            )
         export_id = exports_repo.create(
             conn=context.conn,
             project_id=project_id,
@@ -313,11 +329,24 @@ def retry(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if plan_row is None:
         raise RpcDomainError(_ERR_PLAN_NOT_FOUND, f"编排方案不存在: {plan_id}")
     # 守卫排在 CAS 复位之前：注定失败的重试不该把 failed 洗成 pending
+    force_quality = bool(params.get("force_quality_hold", False))
+    override_reason = str(params.get("override_reason") or "").strip()
+    allow_untested = config.get_bool(context.settings, "export.allow_untested_quality")
     plan_data = PlanData.model_validate(plan_row["plan_data"])
-    _assert_renderable(plan_row, plan_data)
+    _assert_renderable(
+        plan_row,
+        plan_data,
+        force_quality_hold=force_quality,
+        allow_untested_quality=allow_untested,
+    )
     voice_issue = _voice_issue_or_none(context, plan_data, str(record["project_id"]))
     if voice_issue is not None:
         raise RpcDomainError(_ERR_PLAN_NOT_RENDERABLE, voice_issue)
+    if force_quality:
+        context.notifier.log(
+            "warning",
+            f"质量门人工强制放行方案 {plan_id}：{override_reason or '未填写原因'}",
+        )
     # 复位是 CAS（仅当仍为 failed 才生效）：并发点两次重试时只有一个能复位成功，
     # 另一个在此被判不可重试，避免双双渲染进同一产物路径。
     if not exports_repo.reset_for_retry(context.conn, export_id):

@@ -94,3 +94,99 @@ def test_long_story_without_material_still_produces_plan() -> None:
     plan = build_long_story(_stamped(), _STRATEGY, None)
     assert plan.timeline, "缺台词表也要出得了片（降级，不是报错）"
     assert all(segment.audio in {"ducked", "original"} for segment in plan.timeline)
+    assert plan.storyline is not None and len(plan.storyline.beats) == 3
+
+
+def _five_episodes() -> list:
+    scene = [ConflictScore(scene_index=0, start=0.0, end=8.0, score=80)]
+    return stamp([(number, f"ep{number}", scene) for number in range(1, 6)])
+
+
+def test_long_story_storyline_is_a_cross_episode_arc() -> None:
+    plan = build_long_story(_stamped(), _STRATEGY, _material())
+    arc = plan.storyline
+    assert arc is not None, "长剧情必须带一条跨集故事弧，不能只是每集独立拼盘"
+    assert [beat.episode for beat in arc.beats] == [1, 2, 3], "拍点按播出序每集一拍"
+    assert arc.beats[0].quote == "这钱我一分不要，人我带走", "拍点金句接地到该集最强场景"
+    assert arc.climax is not None and arc.climax.episode == 1, "冲突最高的一集是爆点"
+    assert arc.ending is not None and arc.ending.episode == 3, "收尾落在最后一集"
+
+
+def test_long_story_closing_hook_is_kept_last() -> None:
+    scenes = stamp(
+        [
+            (
+                1,
+                "ep1",
+                [
+                    ConflictScore(scene_index=0, start=0.0, end=8.0, score=90),
+                    ConflictScore(scene_index=1, start=20.0, end=28.0, score=50),
+                ],
+            ),
+            (2, "ep2", [ConflictScore(scene_index=0, start=0.0, end=8.0, score=70)]),
+        ]
+    )
+    asr = [
+        AsrSegment(start=5.0, end=8.0, text="今天谁也别想走。"),
+        AsrSegment(start=25.0, end=27.0, text="你敢不敢再说一遍？"),
+    ]
+    material = {
+        "ep1": EpisodeMaterial(number=1, asr=asr),
+        "ep2": EpisodeMaterial(number=2, asr=[]),
+    }
+    plan = build_long_story(scenes, _STRATEGY, material)
+    ep1_original = [
+        seg for seg in plan.timeline if seg.episode_id == "ep1" and seg.audio == "original"
+    ]
+    assert len(ep1_original) >= 2, "集尾悬念场景必须被收进来"
+    assert ep1_original[-1].end >= 25.0, "集尾悬念必须落在该集最后，不能停在中间"
+    assert ep1_original[0].start <= 8.0, "集首钩子仍在前"
+
+
+def test_long_story_bridge_keeps_causal_scene() -> None:
+    scenes = stamp(
+        [
+            (
+                1,
+                "ep1",
+                [
+                    ConflictScore(scene_index=0, start=0.0, end=8.0, score=90),
+                    ConflictScore(scene_index=1, start=20.0, end=28.0, score=55),
+                    ConflictScore(scene_index=2, start=40.0, end=48.0, score=80),
+                ],
+            ),
+            (2, "ep2", [ConflictScore(scene_index=0, start=0.0, end=8.0, score=70)]),
+        ]
+    )
+    plan = build_long_story(scenes, _STRATEGY, None)
+    ep1_original = [
+        seg for seg in plan.timeline if seg.episode_id == "ep1" and seg.audio == "original"
+    ]
+    assert [round(seg.start) for seg in ep1_original] == [5, 20, 40], (
+        "两个已选冲突段之间未选的因果过场（过线分）要补回来"
+    )
+
+
+def test_long_story_respects_configured_window_width() -> None:
+    scenes = _five_episodes()
+    default = build_long_story(scenes, _STRATEGY, None)
+    assert _blocks(default) == ["ep1", "ep2", "ep3"], "默认窗口 3 集"
+    short = build_long_story(
+        scenes, _STRATEGY, None, settings={"narration.cost.long_max_episodes": "2"}
+    )
+    assert _blocks(short) == ["ep1", "ep2"], "窗口可配 2 集"
+    long = build_long_story(
+        scenes, _STRATEGY, None, settings={"narration.cost.long_max_episodes": "5"}
+    )
+    assert _blocks(long) == ["ep1", "ep2", "ep3", "ep4", "ep5"], "窗口可配 5 集"
+    clamped = build_long_story(
+        scenes, _STRATEGY, None, settings={"narration.cost.long_max_episodes": "9"}
+    )
+    assert len(_blocks(clamped)) == 5, "超上限夹回 5 集"
+
+
+def test_long_story_selects_only_requested_consecutive_episodes() -> None:
+    plan = build_long_story(_stamped(), _STRATEGY, _material(), episode_numbers=[2, 3])
+    assert _blocks(plan) == ["ep2", "ep3"], "只排给定的连续集，且按播出序"
+    assert plan.storyline is not None
+    assert [beat.episode for beat in plan.storyline.beats] == [2, 3]

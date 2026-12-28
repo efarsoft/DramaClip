@@ -1,0 +1,626 @@
+"""质量门：L1 质量维度的确定性判据与问题单行。
+
+只做负向模式匹配，不做正向强制：能确定「开场是问候/自介」「结尾在总结升华」
+「原声被掐半句」就报 L1；其余没命中一律放行，避免误杀。LLM 评分维度
+（score_dims）只在存在时参与 hook_power 判定，缺失记 untested——未测不等于通过。
+
+行形状沿用 PlanDefect（target="quality"），新增 reason_code / dimension /
+quality_level / evidence 字段；L2 建议行也落同一张表（quality_level="L2"），
+只进 issues 展示，不挡出片。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from typing import Any
+
+from dramaclip.engines.narration.conversion import CTA_TOKENS, _cta_text
+from dramaclip.engines.narration.models import PlanData
+
+TARGET = "quality"
+_LAYER = "quality"
+
+#: L1 原因码（= rule_id；落库与界面分类共用一份）。
+REASON_HOOK_FAILED = "quality_hook_failed"
+REASON_HOOK_UNTESTED = "quality_hook_untested"
+REASON_RETELL_FAILED = "quality_retell_failed"
+REASON_RETELL_UNTESTED = "quality_retell_untested"
+REASON_INCREMENT_FAILED = "quality_increment_failed"
+REASON_ORIGINAL_INCOMPLETE = "quality_original_incomplete"
+REASON_ENDING_FAILED = "quality_ending_failed"
+REASON_LONG_INTRO_MISSING = "quality_long_intro_missing"
+REASON_MODE_STRUCTURE = "quality_mode_structure"
+REASON_FABRICATION = "quality_fabrication"
+
+#: 未测标记码：state=fail 优先于 untested 优先于 pass（见 state_of）。
+UNTESTED_REASONS = frozenset({REASON_HOOK_UNTESTED, REASON_RETELL_UNTESTED})
+
+#: 重写循环自己管理的行：apply / apply_hook 永不覆盖。
+_RETELL_RULES = frozenset({REASON_RETELL_FAILED, REASON_RETELL_UNTESTED})
+
+_DIMENSION: dict[str, str] = {
+    REASON_HOOK_FAILED: "Q1",
+    REASON_HOOK_UNTESTED: "Q1",
+    REASON_RETELL_FAILED: "Q2",
+    REASON_RETELL_UNTESTED: "Q2",
+    REASON_FABRICATION: "Q2",
+    REASON_LONG_INTRO_MISSING: "Q2",
+    REASON_INCREMENT_FAILED: "Q3",
+    REASON_ORIGINAL_INCOMPLETE: "Q4",
+    REASON_MODE_STRUCTURE: "Q4",
+    REASON_ENDING_FAILED: "Q5",
+}
+
+#: mode_audit 规则 → 质量门升级（L1）与镜像（L2）。
+_MODE_L1 = frozenset({"MODE_DUAL_NO_EVIDENCE", "MODE_DUAL_NOT_DUCKED"})
+_MODE_L2: dict[str, str] = {
+    "MODE_ORDER_INVERTED": "Q5",
+    "MODE_RAW_DIALOGUE_GAP": "Q4",
+    "MODE_LONG_NO_CLOSING_HOOK": "Q5",
+}
+
+#: 开场负向匹配：问候/自介/铺垫。锚定在前缀的几条避免误伤剧情台词里的「你好」「我是」。
+_OPENING_PREFIX = re.compile(r"^\s*(?:你好|大家好|哈喽|嗨|我是)")
+_OPENING_ANY = (
+    "今天给大家",
+    "欢迎来到",
+    "欢迎收看",
+    "今天我们来",
+    "今天跟大家",
+    "咱们今天",
+    "本期",
+)
+
+#: 结尾负向匹配：总结/升华/口号。含 CTA 落点的结尾先放行。
+_ENDING_PATTERNS = (
+    "今天就讲到这里",
+    "今天就到这里",
+    "总的来说",
+    "总之",
+    "综上所述",
+    "所以说",
+    "希望大家",
+    "让我们",
+    "下期再见",
+    "下期见",
+    "记得点赞",
+    "记得关注",
+    "谢谢观看",
+    "感谢观看",
+    "以上就是本期",
+)
+
+_HOOK_MIN_POWER = 7.0
+_HOOK_OPENING_CHARS = 60
+_HALF_SENTENCE_TOLERANCE_S = 0.25
+_LONG_INTRO_RE = re.compile(r"^long(\d+)-intro$")
+
+
+def _row(
+    reason_code: str,
+    *,
+    message: str,
+    location: str = "",
+    fix_hint: str = "",
+    evidence: Sequence[str] | None = None,
+    quality_level: str = "L1",
+    dimension: str | None = None,
+    rule_id: str | None = None,
+) -> dict[str, Any]:
+    level = "L1" if quality_level == "L1" else "L2"
+    return {
+        "target": TARGET,
+        "rule_id": rule_id or reason_code,
+        "reason_code": reason_code,
+        "layer": _LAYER,
+        "dimension": dimension or _DIMENSION.get(reason_code, "Q2"),
+        "quality_level": level,
+        "severity": "hard" if level == "L1" else "soft",
+        "location": location,
+        "message": message,
+        "fix_hint": fix_hint,
+        "evidence": [str(item) for item in (evidence or [])],
+        "needs_human": level == "L1",
+    }
+
+
+# ---------------------------------------------------------------------------
+# 读取助手：行 → 三态 / 原因码 / 问题单
+# ---------------------------------------------------------------------------
+
+
+def _as_rows(source: Any) -> list[dict[str, Any]]:
+    """接受 plan / 方案行 dict / defects 列表，统一取缺陷行。"""
+    if source is None:
+        return []
+    if isinstance(source, PlanData):
+        rows = source.defects
+    elif isinstance(source, dict):
+        rows = source.get("defects") or []
+    else:
+        rows = source
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def quality_rows(source: Any) -> list[dict[str, Any]]:
+    return [row for row in _as_rows(source) if row.get("target") == TARGET]
+
+
+def state_of_defects(source: Any) -> str:
+    """pass / fail / untested。fail 优先于 untested 优先于 pass。"""
+    l1 = [
+        row
+        for row in quality_rows(source)
+        if str(row.get("quality_level") or "L1") == "L1"
+    ]
+    if any(str(row.get("reason_code") or row.get("rule_id") or "") not in UNTESTED_REASONS
+           for row in l1):
+        return "fail"
+    if l1:
+        return "untested"
+    return "pass"
+
+
+def state_of(source: Any) -> str:
+    return state_of_defects(source)
+
+
+def reasons_of(source: Any) -> list[str]:
+    """L1 原因码列表（含 untested 标记码），保序去重。"""
+    seen: list[str] = []
+    for row in quality_rows(source):
+        if str(row.get("quality_level") or "L1") != "L1":
+            continue
+        code = str(row.get("reason_code") or row.get("rule_id") or "")
+        if code and code not in seen:
+            seen.append(code)
+    return seen
+
+
+def issues_of(source: Any) -> list[dict[str, Any]]:
+    return quality_rows(source)
+
+
+# ---------------------------------------------------------------------------
+# 各维度判据（只返回未通过项）
+# ---------------------------------------------------------------------------
+
+
+def _opening_text(plan: PlanData) -> str:
+    texts = {item.id: str(item.text or "") for item in plan.narration_texts}
+    for segment in plan.timeline:
+        if segment.narration_id:
+            text = texts.get(segment.narration_id, "")
+            if text.strip():
+                return text.strip()
+    for item in plan.narration_texts:
+        text = str(item.text or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def _opening_negative(text: str) -> bool:
+    head = text[:_HOOK_OPENING_CHARS]
+    if _OPENING_PREFIX.search(head):
+        return True
+    return any(pattern in head for pattern in _OPENING_ANY)
+
+
+def _raw_opening_text(plan: PlanData, material: Any) -> str:
+    if not plan.timeline:
+        return ""
+    first = plan.timeline[0]
+    entry = material.get(first.episode_id) if material else None
+    if entry is None:
+        return ""
+    window_end = first.start + 3.0
+    texts = [
+        str(seg.text or "").strip()
+        for seg in entry.asr
+        if seg.end > first.start and seg.start < window_end and str(seg.text or "").strip()
+    ]
+    return " ".join(texts)
+
+
+def _hook_power(score_dims: Any) -> float | None:
+    if not isinstance(score_dims, dict):
+        return None
+    raw = score_dims.get("hook_power")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    return float(raw)
+
+
+def _hook_rows(
+    plan: PlanData, material: Any, score_dims: Any
+) -> list[dict[str, Any]]:
+    if plan.mode == "raw_clip":
+        opening = _raw_opening_text(plan, material)
+        if not opening:
+            return []
+        if _opening_negative(opening):
+            return [
+                _row(
+                    REASON_HOOK_FAILED,
+                    message="原声开场是问候/自介式铺垫，不是冲突或悬念",
+                    location="timeline[0]",
+                    fix_hint="把最抓人的冲突/悬念原声段提到最前，别从寒暄起剪",
+                    evidence=[f"开场 3 秒台词：{opening[:60]}"],
+                )
+            ]
+        return []
+    opening = _opening_text(plan)
+    if not opening:
+        return []
+    negative = _opening_negative(opening)
+    power = _hook_power(score_dims)
+    if negative:
+        evidence = [f"开场旁白：{opening[:_HOOK_OPENING_CHARS]}"]
+        if power is not None:
+            evidence.append(f"hook_power={power:g}")
+        return [
+            _row(
+                REASON_HOOK_FAILED,
+                message="开场是问候/自介/铺垫，前 3 秒留不住人",
+                location="timeline[0]",
+                fix_hint="删掉招呼与铺垫，第一句直接抛冲突、反常或悬念",
+                evidence=evidence,
+            )
+        ]
+    if power is None:
+        return [
+            _row(
+                REASON_HOOK_UNTESTED,
+                message="钩子力评分缺失，开场钩子未测",
+                location="timeline[0]",
+                fix_hint="重新生成或重试评分以确认开场钩子",
+                evidence=[],
+            )
+        ]
+    if power < _HOOK_MIN_POWER:
+        return [
+            _row(
+                REASON_HOOK_FAILED,
+                message=f"开头钩子力评分 {power:g} < {_HOOK_MIN_POWER:g}",
+                location="timeline[0]",
+                fix_hint="重写开场第一句：抛冲突/反差/悬念，不复述剧情",
+                evidence=[f"hook_power={power:g}", f"开场旁白：{opening[:_HOOK_OPENING_CHARS]}"],
+            )
+        ]
+    return []
+
+
+def _ending_rows(plan: PlanData) -> list[dict[str, Any]]:
+    if not plan.timeline:
+        return []
+    text = _cta_text(plan)
+    if not text.strip():
+        return []
+    if any(token in text for token in CTA_TOKENS):
+        return []
+    hit = next((pattern for pattern in _ENDING_PATTERNS if pattern in text), None)
+    if hit is None:
+        return []
+    return [
+        _row(
+            REASON_ENDING_FAILED,
+            message=f"结尾落在总结/升华/口号（「{hit}」），没有停在悬念或落点",
+            location="timeline[-1]",
+            fix_hint="删掉总结与口号，把结尾停在这场冲突的悬念或情绪高点",
+            evidence=[f"结尾文案：{text[:80]}"],
+        )
+    ]
+
+
+def _original_rows(
+    plan: PlanData, material: Any
+) -> list[dict[str, Any]] | None:
+    if material is None:
+        return None
+    tol = _HALF_SENTENCE_TOLERANCE_S
+    lines: list[str] = []
+    first_index: int | None = None
+    for index, segment in enumerate(plan.timeline):
+        if segment.audio != "original":
+            continue
+        entry = material.get(segment.episode_id)
+        if entry is None:
+            continue
+        for item in entry.asr:
+            for cut in (segment.start, segment.end):
+                if item.start + tol < cut < item.end - tol:
+                    if first_index is None:
+                        first_index = index
+                    snippet = str(item.text or "").strip()[:24]
+                    lines.append(
+                        f"第 {index + 1} 段（{segment.start:g}-{segment.end:g}s）"
+                        f"切在台词「{snippet}」（{item.start:g}-{item.end:g}s）中间"
+                    )
+                    break
+    if first_index is None or not lines:
+        return []
+    return [
+        _row(
+            REASON_ORIGINAL_INCOMPLETE,
+            message="原声段切在台词中间，观众会听到半句话",
+            location=f"timeline[{first_index}]",
+            fix_hint="把段落边界吸附到台词句首/句尾或停顿处，保留完整回合",
+            evidence=lines[:5],
+        )
+    ]
+
+
+def _long_intro_rows(plan: PlanData, material: Any) -> list[dict[str, Any]]:
+    if plan.mode != "long_story":
+        return []
+    used_ids = list(dict.fromkeys(seg.episode_id for seg in plan.timeline))
+    if not used_ids:
+        return []
+    texts = {item.id: str(item.text or "").strip() for item in plan.narration_texts}
+    evidence: list[str] = []
+    if material is not None:
+        for episode_id in used_ids:
+            entry = material.get(episode_id)
+            if entry is None:
+                continue
+            intro_id = f"long{entry.number}-intro"
+            if not texts.get(intro_id):
+                evidence.append(f"第 {entry.number} 集缺承接导语（{intro_id}）")
+        if not evidence:
+            return []
+        return [
+            _row(
+                REASON_LONG_INTRO_MISSING,
+                message=f"长剧情有 {len(evidence)} 集缺承接导语，跨集因果接不上",
+                location="narration_texts",
+                fix_hint="为每集开头补一句承接导语：回扣上集悬念、点出本集冲突",
+                evidence=evidence[:6],
+            )
+        ]
+    expected = len(used_ids)
+    have = sum(1 for slot_id, text in texts.items() if _LONG_INTRO_RE.match(slot_id) and text)
+    if have >= expected:
+        return []
+    return [
+        _row(
+            REASON_LONG_INTRO_MISSING,
+            message=f"长剧情缺少承接导语：覆盖 {expected} 集，只有 {have} 集导语",
+            location="narration_texts",
+            fix_hint="为每集开头补一句承接导语：回扣上集悬念、点出本集冲突",
+            evidence=[f"导语槽位 {have}/{expected}"],
+        )
+    ]
+
+
+def _mode_rows(plan_rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    sources = [
+        row
+        for row in plan_rows
+        if row.get("target") == "mode" and row.get("rule_id")
+    ]
+    out: list[dict[str, Any]] = []
+    l1 = [row for row in sources if row.get("rule_id") in _MODE_L1]
+    if l1:
+        first = l1[0]
+        out.append(
+            _row(
+                REASON_MODE_STRUCTURE,
+                message="对谈模式结构不合格：原声证据未完整保留或未被压底",
+                location=str(first.get("location") or ""),
+                fix_hint=str(first.get("fix_hint") or "重掷此条，确保证据回合完整、旁白压底让位"),
+                evidence=[
+                    f"{row.get('rule_id')}: {row.get('message', '')}" for row in l1
+                ],
+            )
+        )
+    for rule_id, dimension in _MODE_L2.items():
+        matches = [row for row in sources if row.get("rule_id") == rule_id]
+        if not matches:
+            continue
+        first = matches[0]
+        out.append(
+            _row(
+                rule_id,
+                rule_id=rule_id,
+                dimension=dimension,
+                quality_level="L2",
+                message=str(first.get("message") or "模式结构建议项"),
+                location=str(first.get("location") or ""),
+                fix_hint=str(first.get("fix_hint") or ""),
+                evidence=[str(row.get("message") or "") for row in matches],
+            )
+        )
+    return out
+
+
+def _rule_match_rows(
+    plan_rows: Sequence[dict[str, Any]],
+    *,
+    needle: str,
+    reason_code: str,
+    message: str,
+    fix_hint: str,
+) -> list[dict[str, Any]]:
+    matches = [
+        row
+        for row in plan_rows
+        if row.get("target") != TARGET
+        and needle in str(row.get("rule_id") or "").upper()
+    ]
+    if not matches:
+        return []
+    first = matches[0]
+    return [
+        _row(
+            reason_code,
+            message=message,
+            location=str(first.get("location") or ""),
+            fix_hint=fix_hint,
+            evidence=[f"{row.get('rule_id')}: {row.get('message', '')}" for row in matches],
+        )
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 写入口
+# ---------------------------------------------------------------------------
+
+
+def _merge(
+    plan: PlanData, replace_rules: set[str], new_rows: list[dict[str, Any]]
+) -> PlanData:
+    kept = [
+        row
+        for row in plan.defects
+        if not (
+            row.get("target") == TARGET
+            and str(row.get("rule_id") or "") in replace_rules
+        )
+    ]
+    if kept == plan.defects and not new_rows:
+        return plan
+    return plan.model_copy(update={"defects": [*kept, *new_rows]})
+
+
+def _hook_replace_rules(plan: PlanData, material: Any) -> set[str]:
+    if plan.mode == "raw_clip" and material is None:
+        return set()
+    return {REASON_HOOK_FAILED, REASON_HOOK_UNTESTED}
+
+
+def apply(
+    plan: PlanData,
+    *,
+    material: Any = None,
+    score_dims: Any = None,
+    episodes: Sequence[str] | None = None,
+) -> PlanData:
+    """在当前 defects 上重新评估能判的质量维度（幂等；retell 行保留）。"""
+    replace: set[str] = set()
+    rows: list[dict[str, Any]] = []
+
+    hook_rules = _hook_replace_rules(plan, material)
+    if hook_rules:
+        replace |= hook_rules
+        rows.extend(_hook_rows(plan, material, score_dims))
+
+    replace |= {REASON_ENDING_FAILED}
+    rows.extend(_ending_rows(plan))
+
+    original = _original_rows(plan, material)
+    if original is not None:
+        replace.add(REASON_ORIGINAL_INCOMPLETE)
+        rows.extend(original)
+
+    replace.add(REASON_LONG_INTRO_MISSING)
+    rows.extend(_long_intro_rows(plan, material))
+
+    replace |= {REASON_MODE_STRUCTURE, *_MODE_L2}
+    rows.extend(_mode_rows(plan.defects))
+
+    replace |= {REASON_FABRICATION}
+    rows.extend(
+        _rule_match_rows(
+            plan.defects,
+            needle="FABRICATION",
+            reason_code=REASON_FABRICATION,
+            message="文案疑似编造了转写外的人名/事件",
+            fix_hint="删掉转写里没有出现的人名与事件，只讲台词里真有的事",
+        )
+    )
+
+    replace |= {REASON_INCREMENT_FAILED}
+    rows.extend(
+        _rule_match_rows(
+            plan.defects,
+            needle="INCREMENT",
+            reason_code=REASON_INCREMENT_FAILED,
+            message="本片没有提供超出原片的新信息（有效增量不足）",
+            fix_hint="补上原片没说清的因果/人物动机/背景关系，别只把原片复述一遍",
+        )
+    )
+    replace -= _RETELL_RULES
+    return _merge(plan, replace, rows)
+
+
+def apply_hook(plan: PlanData, score_dims: Any) -> PlanData:
+    """评分回写后只重评开场钩子（Q1），其余质量行原样保留。"""
+    if plan.mode == "raw_clip":
+        return plan
+    replace = {REASON_HOOK_FAILED, REASON_HOOK_UNTESTED}
+    return _merge(plan, replace, _hook_rows(plan, None, score_dims))
+
+
+def _retell_evidence(report: Any) -> list[str]:
+    evidence: list[str] = []
+    reasons = list(getattr(report, "reasons", []) or [])
+    for reason in reasons:
+        evidence.append(f"复述卡点：{reason}")
+    for item in list(getattr(report, "confusions", []) or [])[:4]:
+        if not isinstance(item, dict):
+            continue
+        note = str(item.get("note") or "").strip()
+        quote = str(item.get("quote") or "").strip()
+        if note and quote:
+            evidence.append(f"{note}（原句：{quote[:40]}）")
+        elif note:
+            evidence.append(note)
+    return evidence
+
+
+def mark_retell(
+    plan: PlanData,
+    *,
+    passed: bool | None,
+    report: Any = None,
+    evidence: Sequence[str] | None = None,
+) -> PlanData:
+    """记录复述质检结论：True 清掉旧行，False 落 L1 失败，None 落 untested。"""
+    if passed is True:
+        return _merge(plan, set(_RETELL_RULES), [])
+    if passed is False:
+        rows = [
+            _row(
+                REASON_RETELL_FAILED,
+                message="复述测试未通过：无上下文观众听不懂或记不住这条剧情",
+                location="narration_texts",
+                fix_hint="按复述卡点重写：先交代人物关系与目标，再推进冲突",
+                evidence=list(evidence) if evidence else _retell_evidence(report),
+            )
+        ]
+        return _merge(plan, set(_RETELL_RULES), rows)
+    rows = [
+        _row(
+            REASON_RETELL_UNTESTED,
+            message="复述质检未运行，可懂性未测",
+            location="narration_texts",
+            fix_hint="检查 LLM 配置后重新质检，或人工确认后再强制导出",
+            evidence=[],
+        )
+    ]
+    return _merge(plan, set(_RETELL_RULES), rows)
+
+
+def mark_retell_run(plan: PlanData, *, report: Any, enabled: bool = True) -> PlanData:
+    """按「开关 + 本次裁判报告」落复述结论的便捷入口（生成链用）。"""
+    if not enabled:
+        return plan
+    return mark_retell(
+        plan, passed=None if report is None else bool(getattr(report, "passed", False)),
+        report=report,
+    )
+
+
+def finalize(
+    plan: PlanData,
+    *,
+    material: Any = None,
+    episodes: Sequence[str] | None = None,
+) -> PlanData:
+    """生成链收口：先跑模式结构审查，再跑质量门（两者都只追加/替换各自行）。"""
+    from dramaclip.engines.narration import mode_audit
+
+    audited = mode_audit.apply(plan, material=material, episodes=episodes)
+    return apply(audited, material=material)

@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from dramaclip.engines import llm_prompts
@@ -64,18 +65,52 @@ MONO_CTA_BRIEF = closing_brief(
 
 _VOICE_A = "zh-CN-YunxiNeural"  # A：替观众问的人（没看过）
 _VOICE_B = "zh-CN-XiaoyiNeural"  # B：讲剧的人（看过）
+# 以下为**成本参数**默认值（控制 LLM/TTS 次数与单段画面开销），不是质量/失败判据：
+# 成片质量优先于时长，可在 settings 用 narration.cost.* 调大调小；非法值回落默认。
 _MAX_SCENES = 5
 _TALK_MIN_S = 4.0  # 旁白窗下限：低于 4s 一句 30 字的话必然溢出
 _TALK_MAX_S = 10.0  # 旁白窗上限：与旧实现单段 10s 同口径
 _RAW_MAX_S = 5.0  # 「证据」原声只放一句，不做整段放映
 _RAW_MIN_S = casting.SCENE_WINDOW_MIN_S  # 2.0：短于此的原声在竖屏上只是闪一下
 
+
+def _cost_float(
+    settings: dict[str, str] | None, key: str, default: float, *, allow_zero: bool = True
+) -> float:
+    """读一个成本参数（秒/条数）；缺省或非法回落默认，绝不当质量判据。"""
+    raw = str((settings or {}).get(key) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if not math.isfinite(value):
+        return default
+    if value < 0 or (value == 0 and not allow_zero):
+        return default
+    return value
+
+
+def _cost_int(settings: dict[str, str] | None, key: str, default: int) -> int:
+    raw = str((settings or {}).get(key) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
 ROLE_A = "A｜替观众问（没看过这部剧）"
 ROLE_B = "B｜讲剧的人（看过全集）"
 
 
-def _pick(scenes: list[EpisodeScene]) -> list[EpisodeScene]:
-    ranked = sorted(scenes, key=score_order)[:_MAX_SCENES]
+def _pick(
+    scenes: list[EpisodeScene], settings: dict[str, str] | None = None
+) -> list[EpisodeScene]:
+    max_scenes = _cost_int(settings, "narration.cost.dual_max_scenes", _MAX_SCENES)
+    ranked = sorted(scenes, key=score_order)[:max_scenes]
     return sorted(ranked, key=episode_order)
 
 
@@ -89,16 +124,25 @@ class _Beat:
 
 
 def _beats(
-    scenes: list[EpisodeScene], material: MaterialByEpisode | None
+    scenes: list[EpisodeScene],
+    material: MaterialByEpisode | None,
+    settings: dict[str, str] | None = None,
 ) -> list[_Beat]:
     """把场景摊成「原声窗 + 旁白窗」，用集内游标保证不重叠、不越界。
 
     同一集里前一个峰的原声已经吃掉的时间，后一个峰不能再放一遍——短剧一集常有
     两三个峰挤在相邻镜头里，不推游标就会看到画面往回跳。
     """
+    talk_min_s = _cost_float(
+        settings, "narration.cost.talk_min_s", _TALK_MIN_S, allow_zero=False
+    )
+    talk_max_s = _cost_float(settings, "narration.cost.talk_max_s", _TALK_MAX_S)
+    if talk_max_s < talk_min_s:
+        talk_max_s = _TALK_MAX_S
+    raw_max_s = _cost_float(settings, "narration.cost.raw_max_s", _RAW_MAX_S)
     cursors: dict[str, float] = {}
     out: list[_Beat] = []
-    for scene in _pick(scenes):
+    for scene in _pick(scenes, settings):
         cursor = cursors.get(scene.episode_id, scene.start)
         start = max(scene.start, cursor)
         if start >= scene.end - 1.0:
@@ -107,14 +151,14 @@ def _beats(
         span = casting.strongest_span_of(material, scene)
         if span is not None:
             length = min(
-                casting.fit_scene_window(scene.end - scene.start, span), _RAW_MAX_S
+                casting.fit_scene_window(scene.end - scene.start, span), raw_max_s
             )
             raw_start, raw_end = casting.scene_window_on_span(scene, span, length)
             raw_start = max(raw_start, start)
             if raw_end - raw_start >= _RAW_MIN_S:
                 beat.raw = (round(raw_start, 3), round(raw_end, 3))
                 start = raw_end
-        talk_len = min(max(scene.end - start, _TALK_MIN_S), _TALK_MAX_S)
+        talk_len = min(max(scene.end - start, talk_min_s), talk_max_s)
         beat.talk = (round(start, 3), round(start + talk_len, 3))
         cursors[scene.episode_id] = start + talk_len
         out.append(beat)
@@ -173,7 +217,7 @@ def build_dual_host(
     settings: dict[str, str] | None = None,
 ) -> PlanData:
     """双人聊：A 替观众问、B 讲给 A 听，每个冲突峰先放一句原声作证据。"""
-    beats = _beats(scenes, material)
+    beats = _beats(scenes, material, settings)
     if not beats:
         return PlanData(mode="dual_host_chat", strategy=strategy)
 
@@ -222,7 +266,7 @@ def build_monologue(
     settings: dict[str, str] | None = None,
 ) -> PlanData:
     """主角视角：第一人称心声贯穿，段长跟场景走，情绪峰给足、过渡段收短。"""
-    beats = _beats(scenes, material)
+    beats = _beats(scenes, material, settings)
     if not beats:
         return PlanData(mode="inner_monologue", strategy=strategy)
 

@@ -18,7 +18,6 @@ def current_params(settings: dict[str, str] | None = None) -> list[dict[str, Any
         candidates,
         feasibility,
         modes_p3,
-        modes_w5,
         overlap,
         pace,
     )
@@ -117,27 +116,14 @@ def current_params(settings: dict[str, str] | None = None) -> list[dict[str, Any
             "where": "engines/narration/feasibility.py:TIGHT_RATIO",
         },
         {
-            "key": "modes_w5.hook_budget_s",
-            "label": "超短钩子画面预算",
-            "value": modes_w5._HOOK_BUDGET_S,  # noqa: SLF001
-            "unit": "秒",
-            "scope": "超短悬念版：冲突窗之前预留的钩子画面量（软参考，实测为准）",
-            "where": "engines/narration/modes_w5.py:_HOOK_BUDGET_S",
-        },
-        {
-            "key": "modes_w5.cta_budget_s",
-            "label": "超短 CTA 画面预算",
-            "value": modes_w5._CTA_BUDGET_S,  # noqa: SLF001
-            "unit": "秒",
-            "scope": "超短悬念版：冲突窗之后的结尾引导画面量",
-            "where": "engines/narration/modes_w5.py:_CTA_BUDGET_S",
-        },
-        {
             "key": "long_story.max_episodes",
             "label": "长剧情单条方案最多取集数",
             "value": modes_p3.MAX_EPISODES_PER_PLAN,
             "unit": "集",
-            "scope": "长剧情：连续三集窗口",
+            "scope": (
+                "长剧情：连续 2–5 集窗口（默认 3，"
+                "可用 narration.cost.long_max_episodes 调整）"
+            ),
             "where": "engines/narration/modes_p3.py:MAX_EPISODES_PER_PLAN",
         },
         {

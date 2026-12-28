@@ -1,8 +1,9 @@
 """先出语音、再选画面（2026-10-06 业主裁决）：TTS 实测时长到手后整体重铺时间轴。
 
-超短与交叉的编排期窗口只是占位（超短三拍互相重叠、交叉桥段叠在下个场景开头），
-实测一到手按模式规则重铺：超短从候选池挑放得下的冲突窗、三拍精确落位；交叉
-桥段放进场景间空隙、场景原声窗原样。布局 guessing（预算/前伸/收口）降级为兜底。
+交叉解说的编排期窗口只是占位（桥段叠在下个场景开头），实测一到手按模式规则
+重铺：桥段放进场景间空隙、场景原声窗原样。布局 guessing（预算/前伸/收口）
+降级为兜底；旧 ultra_short_hook 方案行无候选池时也走游标修补。超短三拍几何
+超短三拍几何已下线。
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ def _voice_slots(
 
 
 def _ultra_plan(pool: list[SceneCandidate]) -> PlanData:
-    """旧编排形状的超短方案：三拍占位窗互相重叠（布局前的真实形状）。"""
+    """旧 ultra_short_hook 方案行形状（兼容期保留：按游标修补兜底）。"""
     return PlanData(
         mode="ultra_short_hook",
         timeline=[
@@ -70,86 +71,7 @@ def _ultra_plan(pool: list[SceneCandidate]) -> PlanData:
     )
 
 
-# ---- 超短：候选池按实测时长选景 ----------------------------------------------
-
-
-def test_ultra_layout_picks_the_first_candidate_that_fits_measured_durations(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """钩子实测 20s：第一个候选集尾放不下 CTA，自动落到第二个；三拍精确落位。"""
-    plan = _ultra_plan(
-        [
-            SceneCandidate(episode_id="ep1", start=60.0, end=64.5),  # 64.5+8=72.5 > 70
-            SceneCandidate(episode_id="ep1", start=40.0, end=44.5),  # 前 40≥20 ✓ 尾 52.5≤70 ✓
-        ]
-    )
-    result = _voice_slots(
-        monkeypatch, tmp_path, plan, {"hook": 20.0, "cta": 8.0}, {"ep1": 70.0}
-    )
-    assert [(s.start, s.end, s.audio, s.narration_id) for s in result.timeline] == [
-        (20.0, 40.0, "narration", "hook-1"),
-        (40.0, 44.5, "original", None),
-        (44.5, 52.5, "narration", "cta-1"),
-    ]
-
-
-def test_ultra_unfit_cta_without_rewriter_raises_actionable_error(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """核心槽放不下且没有收短出口：给可行动终态错误（实测/可用/配置模型），不静默出残片。"""
-    plan = _ultra_plan([SceneCandidate(episode_id="ep1", start=60.0, end=64.5)])
-    with pytest.raises(RuntimeError) as excinfo:
-        _voice_slots(
-            monkeypatch, tmp_path, plan, {"hook": 20.0, "cta": 8.0}, {"ep1": 70.0}
-        )
-    message = str(excinfo.value)
-    assert "结尾引导实测 8.0s" in message
-    assert "5.5s" in message  # 集尾可用余量 70-64.5
-    assert "文案模型" in message
-
-
-def test_ultra_overlong_hook_is_rewritten_and_relayout(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """钩子 67s 远超窗前 30s：进收短循环，重配到 10s 后第二轮按三拍落位并同步文案。"""
-    plan = _ultra_plan([SceneCandidate(episode_id="ep1", start=30.0, end=34.5)])
-    seen: dict[str, float] = {}
-
-    def probe(path: Path) -> float:
-        stem = Path(path).stem
-        if stem in seen:
-            return seen[stem]
-        if stem.startswith("hook"):
-            # 第一个内容文件是原始长稿；收短稿内容不同=新 stem，给短时长。
-            seen[stem] = 67.0 if not any(k.startswith("hook") for k in seen) else 10.0
-        else:
-            seen[stem] = 3.0
-        return seen[stem]
-
-    monkeypatch.setattr(synthesis, "create_tts", lambda *a, **k: StubTts())
-    monkeypatch.setattr(pipeline.tts_base, "audio_duration_s", probe)
-
-    calls: list[tuple[str, int]] = []
-
-    def rewrite(text: str, target_chars: int) -> str:
-        calls.append((text, target_chars))
-        return "短钩子"
-
-    result = pipeline.synthesize_narration_texts(
-        plan,
-        {"tts.engine": "edge"},
-        tmp_path,
-        source_durations={"ep1": 70.0},
-        rewrite_for_fit=rewrite,
-    )
-    assert calls and calls[0][0] == "钩子文案"
-    assert calls[0][1] == 8  # 4 字 / 67s 的极低语速下仍守 8 字下限
-    assert [(s.start, s.end, s.audio, s.narration_id) for s in result.timeline] == [
-        (20.0, 30.0, "narration", "hook-1"),
-        (30.0, 34.5, "original", None),
-        (34.5, 37.5, "narration", "cta-1"),
-    ]
-    assert result.narration_texts[0].text == "短钩子"
+# ---- 兼容：旧超短方案无候选池走游标修补 ----------------------------------------
 
 
 def test_ultra_without_pool_falls_back_to_the_patch_ladder(

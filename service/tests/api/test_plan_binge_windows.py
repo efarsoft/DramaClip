@@ -42,7 +42,8 @@ def test_a_single_unusable_episode_kills_the_whole_window() -> None:
 def test_gap_in_episode_numbers_splits_runs() -> None:
     profile = {1: (90, True), 2: (90, True), 5: (90, True), 6: (90, True), 7: (90, True)}
     chosen = _binge_windows(profile, 2)
-    assert chosen == [[5, 6, 7]], "第 1-2 集后面断档，不能跨档拼窗口"
+    assert chosen == [[1, 2], [5, 6, 7]], "断档不能跨档拼窗口；第 1-2 集只有 2 集也降级出方案"
+    assert _binge_windows(profile, 1) == [[5, 6, 7]], "先按默认 3 集宽度找满窗"
 
 
 def test_output_is_in_broadcast_order() -> None:
@@ -54,5 +55,30 @@ def test_output_is_in_broadcast_order() -> None:
     assert chosen == [[1, 2, 3], [4, 5, 6]], "输出按起始集号升序，不是得分顺序"
 
 
-def test_too_few_episodes_returns_nothing() -> None:
-    assert _binge_windows({1: (90, True), 2: (80, True)}, 1) == [], "凑不满一个窗口就不出片"
+def test_two_episodes_degrade_to_two() -> None:
+    assert _binge_windows({1: (90, True), 2: (80, True)}, 1) == [[1, 2]], (
+        "连续可用集只有 2 集也要出得了方案"
+    )
+
+
+def test_single_episode_returns_nothing() -> None:
+    assert _binge_windows({1: (90, True)}, 1) == [], "连 2 集都凑不出时不硬凑一集"
+
+
+def test_width_is_configurable_and_clamped() -> None:
+    profile = {n: (50, True) for n in range(1, 8)}
+    assert _binge_windows(profile, 1, None, 4) == [[1, 2, 3, 4]], "窗口宽度可配 4 集"
+    assert _binge_windows(profile, 1, None, 9) == [[1, 2, 3, 4, 5]], "宽度上限 5 集"
+    assert _binge_windows(profile, 1, None, 1) == [[1, 2]], "宽度下限 2 集"
+
+
+def test_window_width_setting_reads_and_clamps() -> None:
+    from dramaclip.engines.narration.long_story import window_width
+
+    assert window_width(None) == 3
+    assert window_width({}) == 3
+    assert window_width({"narration.cost.long_max_episodes": "2"}) == 2
+    assert window_width({"narration.cost.long_max_episodes": "5"}) == 5
+    assert window_width({"narration.cost.long_max_episodes": "9"}) == 5
+    assert window_width({"narration.cost.long_max_episodes": "1"}) == 2
+    assert window_width({"narration.cost.long_max_episodes": "abc"}) == 3

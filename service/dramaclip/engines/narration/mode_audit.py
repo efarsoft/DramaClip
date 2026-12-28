@@ -22,7 +22,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from dramaclip.engines.narration.casting import MaterialByEpisode
 from dramaclip.engines.narration.findings import Finding, ReviewReport
@@ -306,10 +306,39 @@ def _audit_monologue(
     return []
 
 
+_LONG_HOOK_TAILS = ("？", "?", "！", "!", "…", "...")
+
+
+def _long_closing_gaps(
+    blocks: list[tuple[str, list[object]]],
+    material: MaterialByEpisode,
+    label_of: Callable[[str], str],
+) -> list[str]:
+    """逐集块看最后一段原声的末尾台词是否收在钩子标点上；无台词/无原料跳过。"""
+    gaps: list[str] = []
+    for episode_id, segments in blocks:
+        originals = [
+            segment for segment in segments if str(getattr(segment, "audio", "")) == "original"
+        ]
+        entry = material.get(episode_id)
+        if not originals or entry is None:
+            continue
+        last = originals[-1]
+        last_start = float(getattr(last, "start", 0.0))
+        last_end = float(getattr(last, "end", 0.0))
+        lines = [seg for seg in entry.asr if seg.start < last_end and seg.end > last_start]
+        if not lines:
+            continue
+        tail = str(max(lines, key=lambda seg: (seg.end, seg.start)).text or "").strip()
+        if tail and not tail.endswith(_LONG_HOOK_TAILS):
+            gaps.append(label_of(episode_id))
+    return gaps
+
+
 def _audit_long_story(
     plan: PlanData, material: MaterialByEpisode | None, _episodes: Sequence[str] | None
 ) -> list[Finding]:
-    """长剧情：连着放几集——一集接一集、每集有导语、正文是原声。"""
+    """长剧情：连着放几集——按播出序不跳集、每集有导语、正文是原声、集尾落在钩子上。"""
     found: list[Finding] = []
     if not plan.timeline:
         return found
@@ -326,7 +355,8 @@ def _audit_long_story(
         else:
             blocks.append((segment.episode_id, [segment]))
     seen = [episode_id for episode_id, _segments in blocks]
-    if len(seen) != len(set(seen)):
+    interleaved = len(seen) != len(set(seen))
+    if interleaved:
         repeated = next(ep for ep in seen if seen.count(ep) > 1)
         found.append(
             _fail(
@@ -336,6 +366,27 @@ def _audit_long_story(
                 fix_hint="长剧情每个集只能出现一段连续画面，集内按时间序推进",
             )
         )
+    # L0 不跳集：集块之间必须按播出序连续推进（A→C 这种中间缺集会断因果）。
+    if material is not None and not interleaved:
+        numbers = [
+            material[episode_id].number for episode_id, _segments in blocks
+            if episode_id in material
+        ]
+        if len(numbers) == len(blocks):
+            jumps = [
+                f"第{prev}集→第{cur}集"
+                for prev, cur in zip(numbers, numbers[1:], strict=False)
+                if cur != prev + 1
+            ]
+            if jumps:
+                found.append(
+                    _fail(
+                        "MODE_LONG_EPISODE_SKIPPED",
+                        "hard",
+                        f"{'、'.join(jumps)} 跳集或倒退：中间集不能直接跳过",
+                        fix_hint="窗口只取同一部剧的连续集，按播出顺序一集接一集",
+                    )
+                )
     if len(set(seen)) < 2:
         found.append(
             _fail(
@@ -363,15 +414,38 @@ def _audit_long_story(
             )
         )
 
-    if not any(str(getattr(s, "audio", "")) == "original" for s in plan.timeline):
+    without_original = [
+        label_of(episode_id)
+        for episode_id, segments in blocks
+        if not any(str(getattr(s, "audio", "")) == "original" for s in segments)
+    ]
+    if without_original:
+        detail = (
+            "全片没有原声段"
+            if len(without_original) == len(blocks)
+            else f"{'、'.join(without_original)} 没有原声段"
+        )
         found.append(
             _fail(
                 "MODE_LONG_NO_ORIGINAL",
                 "soft",
-                "全片没有原声段：长剧情靠的是剧里的戏，不是旁白讲戏",
+                f"{detail}：长剧情靠的是剧里的戏，不是旁白讲戏",
                 fix_hint="正文应由各集冲突峰的原声段构成",
             )
         )
+
+    # L2 建议：每集最后一段原声的末尾台词最好收在问句/感叹/省略这类悬念上。
+    if material is not None:
+        gaps = _long_closing_gaps(blocks, material, label_of)
+        if gaps:
+            found.append(
+                _fail(
+                    "MODE_LONG_NO_CLOSING_HOOK",
+                    "soft",
+                    f"{'、'.join(gaps)} 集尾没停在悬念钩子上，观众缺乏追下一集的劲",
+                    fix_hint="每集最后一段原声应落在问句/感叹/省略等悬念处",
+                )
+            )
     return found
 
 

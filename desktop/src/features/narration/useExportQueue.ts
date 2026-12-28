@@ -2,7 +2,7 @@
  * 不原地假装进度）；守望任务快照，这批全部终态才刷新出片记录，失败原文上屏不截断。 */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AutoBatchResult, ExportRejection } from '@dramaclip/protocol';
-import { exportApi } from '../../services/client';
+import { exportApi, type ExportForceOptions } from '../../services/client';
 import { isActiveJob, useJobsStore } from '../../stores/jobs';
 import { reasonOr } from './poll';
 
@@ -13,8 +13,9 @@ export interface ExportQueue {
   /** 最近一次批量自动导出的分组汇总（跳过/拒绝/失败/计数）；手动提交后清空。 */
   autoReport: AutoBatchResult | null;
   clearAutoReport: () => void;
-  /** 至少一个导出任务成功入队时返回 true；全被拒、请求失败或空选返回 false。 */
-  run: (planIds: string[]) => Promise<boolean>;
+  /** 至少一个导出任务成功入队时返回 true；全被拒、请求失败或空选返回 false。
+   *  options.forceQualityHold 仅用于用户确认过的质量门强制放行（不绕过坏片硬伤）。 */
+  run: (planIds: string[], options?: ExportForceOptions) => Promise<boolean>;
   /** 一键选优：服务端在候选里挑第一条可出片方案，命中在途导出时幂等复用。
    *  有导出（含复用在途）即返回 true；全部被拒、失败或无候选返回 false。 */
   runQuick: (projectId: string, planIds: string[]) => Promise<boolean>;
@@ -41,7 +42,7 @@ export function useExportQueue(onDone: () => Promise<void>): ExportQueue {
   const jobs = useJobsStore((state) => state.jobs);
 
   const run = useCallback(
-    async (planIds: string[]): Promise<boolean> => {
+    async (planIds: string[], options?: ExportForceOptions): Promise<boolean> => {
       if (planIds.length === 0 || inflightRef.current) return false;
       inflightRef.current = true;
       setSubmitting(true);
@@ -49,7 +50,9 @@ export function useExportQueue(onDone: () => Promise<void>): ExportQueue {
       setError('');
       setAutoReport(null);
       try {
-        const result = await exportApi.submit(planIds);
+        const result = options === undefined
+          ? await exportApi.submit(planIds)
+          : await exportApi.submit(planIds, options);
         setRejected([...result.rejected]);
         const jobIds = result.exports.map((item) => item.job_id);
         if (jobIds.length === 0) return false; // 全被拒：不开抽屉，拒绝原因留在界面

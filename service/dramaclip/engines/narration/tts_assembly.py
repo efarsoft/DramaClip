@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ from dramaclip.engines.narration.transitions import apply as apply_transitions
 
 def assemble_laid_plan(
     plan: PlanData,
-    voiced: dict[str, tuple[Path, str, float]],
+    voiced: Mapping[str, tuple[str | Path, str, float]],
     timeline: list[dict[str, Any]],
     source_durations: dict[str, float],
     compute_reports: dict[str, Any],

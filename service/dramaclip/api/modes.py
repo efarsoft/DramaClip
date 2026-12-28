@@ -143,7 +143,7 @@ def register(router: Router, context: AppContext) -> None:
         return {"ok": True}
 
     def apply_template(params: dict[str, Any]) -> dict[str, Any]:
-        """套用一张出片预设（内置九张或自定义模板）：把它绑的出片参数写进全局（Path①）。"""
+        """套用一张出片预设（内置模式卡/内置出片模板卡/自定义模板）：参数写进全局（Path①）。"""
         return _apply_template(context, params)
 
     def reset_global(_params: dict[str, Any]) -> dict[str, Any]:
@@ -160,7 +160,7 @@ def register(router: Router, context: AppContext) -> None:
 
 
 def _apply_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """套用一张出片预设（内置九张或自定义模板）：把它绑的出片参数写进全局（Path①）。
+    """套用一张出片预设（内置模式卡/内置出片模板卡/自定义模板）：参数写进全局（Path①）。
 
     切全局前先取工厂基线——首次改某个键时记下它的改前值（原本没有记 None），
     存进 ``modes.global_baseline_json``；这是「随时重置」能回出厂的唯一依据。
@@ -254,10 +254,9 @@ def _known_template(context: AppContext, params: dict[str, Any]) -> str:
 
 
 def _preset_params(context: AppContext, mode: str) -> dict[str, str] | None:
-    """取一张预设（内置九卡 或 自定义模板）当前绑定的出片参数；未知卡 id 返回 None。
-
-    内置卡与自定义模板对称：两者都能挂可编辑、可重置的出片参数包。"""
-    template = mode_templates.parse_templates(context.settings).get(mode)
+    """取一张预设（内置模式卡 / 内置出片模板卡 / 自定义模板）当前绑定的出片参数；
+    未知卡 id 返回 None。三者对称：都能挂可编辑、可重置的出片参数包。"""
+    template = mode_templates.all_templates(context.settings).get(mode)
     if template is not None:
         return dict(template.params)
     if mode in SUPPORTED_MODES:

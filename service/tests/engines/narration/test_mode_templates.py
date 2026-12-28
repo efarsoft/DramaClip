@@ -2,12 +2,13 @@
 
 三条判据：
 
-1. **模板必须真的有别于基础卡**：九张模式都能挂出片模板（合并 modes.template + 出片模板）；
-    差异可以来自提示词槽位（只有会逐槽填词的七个模式有卡），也可以只来自出片参数
-    （raw_clip / dialogue_narration 也能「只配参数」）。能覆盖的 brief 键 = 该模式「真的
-    会读」的那几张（用覆盖差分实测钉住声明表——多一条是死覆盖，少一条是想改却改不到）。
-2. **内置路径零行为变化**：内置卡的 ``resolve`` 是恒等映射，``layer`` 返回同一个
-   settings 对象（不是相等，是同一个）。
+1. **模板必须真的有别于基础卡**：全部内置模式都能挂出片模板（合并 modes.template + 出片模板）；
+    带可改提示词的为六个逐槽填词模式 + 剧本驱动的剧情解说（brief.dialogue_focus），
+    raw_clip 只能靠出片参数/交付形态区分。能覆盖的 brief 键 = 该模式「真的会读」的
+    那几张（用覆盖差分实测钉住声明表——多一条是死覆盖，少一条是想改却改不到）。
+2. **内置路径零行为变化**：内置模式卡的 ``resolve`` 是恒等映射，``layer`` 返回同一个
+   settings 对象（不是相等，是同一个）；内置出片模板卡（如单冲突高密版）归一到其基础
+   模式并叠上自己的 brief 覆盖。
 3. **坏数据不掀桌**：一条手改坏的变体条目只丢它自己；归档是软下架，历史方案照常
    按名渲染。
 """
@@ -37,12 +38,14 @@ def _intro_variant(**overrides: str) -> dict[str, mode_templates.ModeTemplate]:
 
 
 def test_template_bases_are_exactly_the_slot_filling_modes() -> None:
-    """能改提示词的 = 逐槽填词的七个；但能挂出片模板的 = 九张全部（合并后 params 也能区分）。"""
-    assert mode_templates.VARIANT_BASES == mode_vocab.SLOT_FILLED_MODES
+    """能改提示词的 = 逐槽填词的六个 + 剧情解说；能挂出片模板的 = 全部内置模式。"""
+    assert frozenset(
+        set(mode_vocab.SLOT_FILLED_MODES) | {"dialogue_narration"}
+    ) == mode_templates.VARIANT_BASES
     assert set(mode_templates.TEMPLATE_BASES) == set(mode_vocab.SUPPORTED_MODES)
     assert "raw_clip" not in mode_templates.VARIANT_BASES
     assert "raw_clip" in mode_templates.TEMPLATE_BASES  # 只配参数也是合法模板
-    assert "dialogue_narration" not in mode_templates.VARIANT_BASES
+    assert "dialogue_narration" in mode_templates.VARIANT_BASES
     assert set(mode_templates.BASE_BRIEF_KEYS) == set(mode_templates.VARIANT_BASES)
 
 
@@ -55,7 +58,7 @@ def test_base_brief_keys_pinned_by_measured_readers() -> None:
         overridden = test_slot_briefs._all_briefs({spec.key: test_slot_briefs._TOKEN})
         for key, before in defaults.items():
             if overridden[key] != before:
-                measured[key[0].split("/", 1)[1]].add(spec.key)
+                measured[key[0].split("/", 1)[-1]].add(spec.key)
     for base, keys in mode_templates.BASE_BRIEF_KEYS.items():
         assert set(keys) == measured[base], base
 
@@ -87,6 +90,17 @@ def test_variant_resolves_to_base_and_layers_briefs_without_touching_settings() 
     assert mode_templates.base_of(variant.id, settings) == "intro_narration"
 
 
+def test_builtin_template_card_resolves_to_dialogue_and_layers_dense_focus() -> None:
+    builtin = mode_templates.BUILTIN_TEMPLATES["t_a0000001"]
+    assert builtin.base == "dialogue_narration"
+    settings = {"_style_directives": "口语一点"}
+    resolved = mode_templates.resolve(builtin.id, settings)
+    assert (resolved.mode, resolved.base) == (builtin.id, "dialogue_narration")
+    layered = resolved.layer(settings)
+    assert layered["brief.dialogue_focus"] == builtin.briefs["brief.dialogue_focus"]
+    assert layered["_style_directives"] == "口语一点" and "brief.dialogue_focus" not in settings
+
+
 def test_unknown_id_resolves_to_itself() -> None:
     """受理校验在 api 层拦未知；内核对未知 id 不抛，原样返回（调用方不会走到这）。"""
     resolved = mode_templates.resolve("nope", {})
@@ -97,17 +111,22 @@ def test_card_ids_are_builtins_plus_active_variants() -> None:
     table = _intro_variant(**{_HOOK: "第一句必须是悬念问句"})
     variant = next(iter(table.values()))
     settings = _stored(table)
-    assert mode_templates.card_ids(settings) == (*mode_vocab.SUPPORTED_MODES, variant.id)
+    builtin_ids = tuple(mode_templates.BUILTIN_TEMPLATES)
+    assert mode_templates.card_ids(settings) == (
+        *mode_vocab.SUPPORTED_MODES, *builtin_ids, variant.id
+    )
     archived = mode_templates.set_archived(table, variant.id, True)
-    assert mode_templates.card_ids(_stored(archived)) == mode_vocab.SUPPORTED_MODES
+    assert mode_templates.card_ids(_stored(archived)) == (
+        *mode_vocab.SUPPORTED_MODES, *builtin_ids
+    )
 
 
 @pytest.mark.parametrize(
     ("base", "briefs", "fragment"),
     [
-        # 合并后九张模式都能挂模板；纯剪辑/剧本驱动没有提示词卡，硬给 brief 才报这条
+        # 全部内置模式都能挂模板；纯剪辑没有提示词卡，硬给 brief 才报这条
         ("raw_clip", {_HOOK: "x"}, "没有可覆盖的提示词卡"),
-        ("dialogue_narration", {_HOOK: "x"}, "没有可覆盖的提示词卡"),
+        ("dialogue_narration", {_HOOK: "x"}, "不读这张卡"),
         ("t_00000000", {_HOOK: "x"}, "不能带预设"),
         ("intro_narration", {}, "至少要改一条"),
         ("intro_narration", None, "至少要改一条"),
@@ -132,6 +151,17 @@ def test_params_only_template_is_valid_even_on_no_prompt_modes() -> None:
     assert variant.briefs == {}
     # 引擎身份仍是基础模式：出片链路不认模板 params
     assert mode_templates.base_of(variant.id, _stored(table)) == "raw_clip"
+
+
+def test_dialogue_template_can_override_its_focus_brief() -> None:
+    table, variant = mode_templates.create(
+        {},
+        base="dialogue_narration",
+        label="单冲突高密版·试用",
+        briefs={"brief.dialogue_focus": "只要一条因果线"},
+    )
+    assert variant.briefs == {"brief.dialogue_focus": "只要一条因果线"}
+    assert mode_templates.base_of(variant.id, _stored(table)) == "dialogue_narration"
 
 
 def test_params_neither_brief_nor_param_is_rejected() -> None:
@@ -221,6 +251,18 @@ def test_dump_round_trips_through_parse() -> None:
         (json.dumps({"intro_narration": {"label": "x"}}), {}),
         (json.dumps({"t_BAD": {"base": "intro_narration", "label": "x"}}), {}),
         (
+            json.dumps(
+                {
+                    "t_a0000001": {
+                        "base": "intro_narration",
+                        "label": "冒充内置卡",
+                        "briefs": {_HOOK: "x"},
+                    }
+                }
+            ),
+            {},
+        ),
+        (
             json.dumps({"t_00000001": {"base": "raw_clip", "label": "x"}}),
             {},
         ),
@@ -276,7 +318,8 @@ def test_hidden_base_hides_its_variants_and_archived_stays_renderable() -> None:
     cards = {card.mode: card for card in mode_meta.merged_cards(settings)}
     assert cards[variant.id].hidden is True, "用户藏的是整个模式，变体一并藏"
     archived = _stored(mode_templates.set_archived(table, variant.id, True))
-    (card, base) = (mode_meta.merged_cards(archived)[2], mode_meta.merged_cards(archived)[1])
+    by_mode = {item.mode: item for item in mode_meta.merged_cards(archived)}
+    card, base = by_mode[variant.id], by_mode["intro_narration"]
     assert card.hidden is True and base.hidden is False
     assert mode_meta.merged_labels(archived)[variant.id] == "片头·悬念加强版"
 

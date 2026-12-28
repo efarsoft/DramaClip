@@ -448,6 +448,7 @@ def test_plan_variants_filters_episodes_and_persists_explicit_scope(
         "target_duration_s": 60,
         "source_mode": "cross",
         "avoid_history": False,
+        "variant_flavor": None,
     }
     # submit(fn, *args)：args = (context, job_id, project_id, episodes, ...)
     runner_episodes = captured["args"][3]
@@ -480,6 +481,7 @@ def test_plan_variants_default_scope_persists_null(
         "target_duration_s": None,
         "source_mode": "auto",
         "avoid_history": True,
+        "variant_flavor": None,
     }
 
 
@@ -913,8 +915,12 @@ def test_plan_variants_writes_k_plans_without_rendering(
         assert all(not text.audio_path for text in plan.narration_texts), (
             "规划不得配音，勾选导出时再合成"
         )
-    assert all(row["status"] == "ready" for row in plans), (
-        "过转化门禁的方案必须是 ready，draft 不能出片"
+    assert all(row["status"] == "needs_review" for row in plans), (
+        "评分尾段未跑（测试不连 LLM）→ 钩子未测，方案停在待复核而非 draft"
+    )
+    assert all(
+        any(d.get("reason_code") == "quality_hook_untested" for d in row["defects"])
+        for row in plans
     )
 
     selection_calls = sum(1 for system, _user in calls if "选题操盘手" in system)
@@ -1807,12 +1813,14 @@ def test_zero_copy_modes_deterministically_anchor_episodes(
         assert anchor_episode in {seg.episode_id for seg in plan.timeline}, (
             f"时间轴必须包含锚定集（EP{anchor}）的爆点窗"
         )
+        ep_ids = {seg.episode_id for seg in plan.timeline}
         if anchor == 1:
-            assert {seg.episode_id for seg in plan.timeline} == {anchor_episode}, (
-                "第 1 集没有上一集可埋线：确定性故事线仍落在锚定集内"
+            assert anchor_episode in ep_ids
+            assert len(ep_ids) >= 2, (
+                "第 1 集没有上一集可埋线：确定性故事线改用下一集（EP2）凑跨集"
             )
         else:
-            assert id_by_number[anchor - 1] in {seg.episode_id for seg in plan.timeline}, (
+            assert id_by_number[anchor - 1] in ep_ids, (
                 f"EP{anchor} 的确定性故事线应带上一集（EP{anchor - 1}）的埋线"
             )
 

@@ -1,0 +1,52 @@
+{
+  "preset_id": "climax",
+  "preset_name": "金句大字",
+  "description": "每段一句最扎心台词，大字号压屏，情绪色与人物标签一眼可读。",
+  "dimensions": {
+    "rhythm": {
+      "type": "whole_line"
+    },
+    "animation": {
+      "entrance": "bounce",
+      "fade_ms": 200
+    },
+    "layout": {
+      "default": "bottom_bar",
+      "climax": "bottom_bar"
+    },
+    "emotion_style": {
+      "default": {
+        "primary": "&H00FFFFFF",
+        "outline": "&H00000000",
+        "effect": "none"
+      },
+      "anger": {
+        "primary": "&H000000FF",
+        "outline": "&H00FFFFFF",
+        "effect": "shake"
+      },
+      "triumph": {
+        "primary": "&H0000D7FF",
+        "outline": "&H00000000",
+        "effect": "scale_glow"
+      },
+      "suspense": {
+        "primary": "&H0000FFFF",
+        "outline": "&H00000000",
+        "effect": "none"
+      },
+      "sadness": {
+        "primary": "&H00FFB0B0",
+        "outline": "&H00000000",
+        "effect": "none"
+      }
+    }
+  },
+  "font": {
+    "size": 104,
+    "bold": true,
+    "outline_width": 4,
+    "shadow": 2,
+    "margin_v": 384
+  }
+}

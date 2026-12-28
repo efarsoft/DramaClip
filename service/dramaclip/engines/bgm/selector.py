@@ -121,16 +121,20 @@ def select_bgm(
     tracks: Iterable[BgmTrack],
     *,
     emotion_override: str | None = None,
+    allow_mode_off: bool = False,
 ) -> BgmTrack | None:
     """端到端选曲（接线层唯一入口）：模式门禁 → 主导情绪 → 选曲。
 
     ``emotion_override`` 可选：渲染层把 VL 画面轨 mood 映射出的情绪传进来（画面
     与配乐情绪一致）；给空串时回退台词主导情绪。
 
+    ``allow_mode_off``：出片模板卡显式带了 BGM 参数时越过「纯原片不铺床」的模式门禁
+    （设置开关与曲库门禁仍在调用方）；默认 False＝逐字节旧行为。
+
     返回 None 的所有情形都是合法态（模式不该铺 / 库空 / 情绪无曲且 default 也无），
     渲染层收到 None 必须走现状路径——「无曲可用 = 现状逐字节一致」是硬验收。
     """
-    if not should_add_bgm(plan.mode):
+    if not allow_mode_off and not should_add_bgm(plan.mode):
         return None
     emotion = emotion_override or dominant_emotion(plan)
     return pick_track(list(tracks), emotion)

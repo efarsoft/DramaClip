@@ -2,22 +2,21 @@
  * 底栏成本预估一期口径（意见08）：条数 + 磁盘（估），耗时/LLM 没有实测口径就是「—」。 */
 import { Alert, Button, Checkbox, Empty, Tooltip } from 'antd';
 import { DownOutlined, RightOutlined } from '@ant-design/icons';
-import { useEffect, useRef, useState } from 'react';
 import { PageSection } from '../../components/layout/PageKit';
 import type { ExportRejection, NarrationPlan } from '@dramaclip/protocol';
-import { MODE_INFO, modeLabel } from '../../components/modeMeta';
+import { modeLabel } from '../../components/modeMeta';
 import { mixins } from '../../styles/mixins';
 import { tokens } from '../../styles/theme';
 import {
-  recommendedIds,
   copyVerdict,
   planCardView,
-  groupPlansByMode,
   selectionStateOf,
   type PlanModeGroup,
   type SelectionState,
 } from './planCards';
 import { PlanCard } from './PlanCard';
+import { ForceExportDialog, useForceExport } from './ForceExportModal';
+import { toggleId, usePlanPicking } from './usePlanPicking';
 import { ReviewChecks, ReviewDetail } from './ReviewWorkspace';
 import { coverageOf, estimateDisk, type Coverage } from './produceView';
 import { rejectionCanLocate } from './exportRejections';
@@ -28,13 +27,6 @@ import type { PlanBatch } from './usePlanBatch';
 
 const NO_METRIC_TIP = '暂无渲染侧实测口径——预估错了是噪音，不预估是诚实（意见08）';
 const monoSpan: React.CSSProperties = { fontFamily: tokens.fontFamilyMono };
-
-/** 分组排序沿用模式设置里的静态顺序；未知模式垫后（见 groupPlansByMode）。 */
-const MODE_ORDER = MODE_INFO.map((item) => item.mode);
-
-/** 勾选集合的纯翻转（选中→剔除，未选→追加）。 */
-const toggleId = (ids: string[], id: string): string[] =>
-  ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
 
 type EpisodeCoverMap = Record<string, { cover: string | null; number: number }>;
 
@@ -72,8 +64,9 @@ export function PlanPickList({
   const plans = batch.plans;
   const {
     picked, setPicked, recommended, activeId, collapsed, groups, selectableIds, allState,
-    toggleAll, toggleGroup, pickClean, toggleCollapsed, toggleCard,
+    toggleAll, toggleGroup, pickClean, toggleCollapsed, toggleCard, focusCard,
   } = usePlanPicking(plans, focusPlanId);
+  const force = useForceExport(plans, queue, onExportSubmitted);
 
   // 勾选提交走统一提交队列与成功跳转；批量自动导出/一键样片由自动链接管，不在本页并排暴露。
   const { submitPicked } = useProduceActions(projectId, plans, picked, queue, onExportSubmitted);
@@ -93,6 +86,14 @@ export function PlanPickList({
   const episodeNumbers = Object.fromEntries(
     Object.entries(episodeCovers).map(([episodeId, cover]) => [episodeId, cover.number]),
   );
+  const produce = (): void => {
+    const held = pickedPlans.filter((plan) => planCardView(plan).forceable);
+    if (held.length > 0) {
+      force.openForce(held.map((plan) => plan.id));
+      return;
+    }
+    void submitPicked();
+  };
 
   return (
     <PageSection
@@ -118,6 +119,7 @@ export function PlanPickList({
           onToggleGroup={toggleGroup}
           onToggleCollapsed={toggleCollapsed}
           onToggleCard={toggleCard}
+          onFocusCard={focusCard}
           onReroll={(plan) => { void batch.rerollOne(plan); }}
         />
 
@@ -132,6 +134,9 @@ export function PlanPickList({
             if (activePlan !== undefined) setPicked((prev) => toggleId(prev, activePlan.id));
           }}
           onReroll={() => { if (activePlan !== undefined) void batch.rerollOne(activePlan); }}
+          onForceExport={activePlan !== undefined && planCardView(activePlan).forceable
+            ? () => { force.openForce([activePlan.id]); }
+            : undefined}
         />
 
         <ProduceSideColumn
@@ -149,87 +154,12 @@ export function PlanPickList({
           error={queue.error}
           onLocatePlan={onLocatePlan}
           onGoPlanning={onGoPlanning}
-          onProduce={() => { void submitPicked(); }}
+          onProduce={produce}
         />
       </div>
+      <ForceExportDialog state={force} submitting={queue.submitting} />
     </PageSection>
   );
-}
-
-/** 勾选/推荐/聚焦/分组折叠状态与批量动作；批次变化时勾选重置为默认推荐。 */
-function usePlanPicking(plans: NarrationPlan[], focusPlanId?: string | null) {
-  const [picked, setPicked] = useState<string[]>([]);
-  const [recommended, setRecommended] = useState<string[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  /** 折叠的模式分组；缺省全部展开（key=mode）。 */
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  /** 深链定位只执行一次：轮询会反复刷新 plans 引用，不能因此抢用户当前焦点。 */
-  const locatedRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!focusPlanId || locatedRef.current === focusPlanId) return;
-    const target = plans.find((plan) => plan.id === focusPlanId);
-    // 方案可能还在按批次加载，找不到时不标记，等下一次 plans 到达再定位。
-    if (target === undefined) return;
-    locatedRef.current = focusPlanId;
-    setActiveId(focusPlanId);
-    setCollapsed((prev) => (prev[target.narration_mode] === true
-      ? { ...prev, [target.narration_mode]: false }
-      : prev));
-  }, [focusPlanId, plans]);
-
-  // 默认推荐：每模式勾 2 条（有评分取前两名，无分取批次前两个可出片）——不用盲选
-  useEffect(() => {
-    const ids = recommendedIds(plans);
-    setRecommended(ids);
-    setPicked(ids);
-  }, [plans]);
-
-  // 按解说模式分组 + 三态批量选择；不可出片的方案不进全选/组选候选。
-  const groups = groupPlansByMode(plans, MODE_ORDER);
-  const selectableIds = groups.flatMap((group) => group.selectableIds);
-  const selectableSet = new Set(selectableIds);
-  const allState = selectionStateOf(picked, selectableIds);
-
-  const toggleAll = (): void => {
-    setPicked((prev) => (allState === 'all'
-      ? prev.filter((id) => !selectableSet.has(id))
-      : Array.from(new Set([...prev, ...selectableIds]))));
-  };
-
-  const toggleGroup = (mode: string): void => {
-    const group = groups.find((item) => item.mode === mode);
-    if (group === undefined) return;
-    const state = selectionStateOf(picked, group.selectableIds);
-    const groupIds = new Set(group.selectableIds);
-    setPicked((prev) => (state === 'all'
-      ? prev.filter((id) => !groupIds.has(id))
-      : Array.from(new Set([...prev, ...group.selectableIds]))));
-  };
-
-  /** 只保留「可出片且文案体检无结论项」的方案；体检有提示的不替用户勾选。 */
-  const pickClean = (): void => {
-    setPicked(
-      plans
-        .filter((plan) => selectableSet.has(plan.id) && copyVerdict(plan) === 'clean')
-        .map((plan) => plan.id),
-    );
-  };
-
-  const toggleCollapsed = (mode: string): void => {
-    setCollapsed((prev) => ({ ...prev, [mode]: !prev[mode] }));
-  };
-
-  /** 左栏点卡片：同步聚焦中栏并翻转勾选。 */
-  const toggleCard = (id: string): void => {
-    setActiveId(id);
-    setPicked((prev) => toggleId(prev, id));
-  };
-
-  return {
-    picked, setPicked, recommended, activeId, collapsed, groups, selectableIds, allState,
-    toggleAll, toggleGroup, pickClean, toggleCollapsed, toggleCard,
-  };
 }
 
 /** 左栏：标题 + 批量工具条 + 可折叠模式分组卡片。 */
@@ -250,6 +180,7 @@ function PickListColumn({
   onToggleGroup,
   onToggleCollapsed,
   onToggleCard,
+  onFocusCard,
   onReroll,
 }: {
   plans: NarrationPlan[];
@@ -268,6 +199,7 @@ function PickListColumn({
   onToggleGroup: (mode: string) => void;
   onToggleCollapsed: (mode: string) => void;
   onToggleCard: (id: string) => void;
+  onFocusCard: (id: string) => void;
   onReroll: (plan: NarrationPlan) => void;
 }): React.ReactElement {
   return (
@@ -303,6 +235,7 @@ function PickListColumn({
               onToggleGroup={() => { onToggleGroup(group.mode); }}
               onToggleCollapsed={() => { onToggleCollapsed(group.mode); }}
               onToggleCard={onToggleCard}
+              onFocusCard={onFocusCard}
               onReroll={onReroll}
             />
           ))}
@@ -369,6 +302,7 @@ function ModeGroupSection({
   onToggleGroup,
   onToggleCollapsed,
   onToggleCard,
+  onFocusCard,
   onReroll,
 }: {
   group: PlanModeGroup;
@@ -380,6 +314,7 @@ function ModeGroupSection({
   onToggleGroup: () => void;
   onToggleCollapsed: () => void;
   onToggleCard: (id: string) => void;
+  onFocusCard: (id: string) => void;
   onReroll: (plan: NarrationPlan) => void;
 }): React.ReactElement {
   const state = selectionStateOf(picked, group.selectableIds);
@@ -428,6 +363,7 @@ function ModeGroupSection({
               recommended={recommended.includes(plan.id)}
               checked={picked.includes(plan.id)}
               onToggle={() => { onToggleCard(plan.id); }}
+              onFocus={() => { onFocusCard(plan.id); }}
               onReroll={() => { onReroll(plan); }}
               rerolling={planning}
             />
@@ -448,6 +384,7 @@ function DetailColumn({
   selectable,
   onToggleSelect,
   onReroll,
+  onForceExport,
 }: {
   activePlan: NarrationPlan | undefined;
   index: number;
@@ -457,6 +394,7 @@ function DetailColumn({
   selectable: boolean;
   onToggleSelect: () => void;
   onReroll: () => void;
+  onForceExport?: () => void;
 }): React.ReactElement | null {
   if (activePlan === undefined) return null;
   return (
@@ -469,6 +407,7 @@ function DetailColumn({
       selectable={selectable}
       onToggleSelect={onToggleSelect}
       onReroll={onReroll}
+      onForceExport={onForceExport}
     />
   );
 }

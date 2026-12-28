@@ -272,7 +272,7 @@ function TemplateMetaFields({
   onDesc,
 }: {
   draft: TemplateDraft;
-  /** 全部内置九卡（合并后 raw_clip/剧本驱动也能只配出片参数当模板）。 */
+  /** 全部内置卡与内置模板卡（合并后 raw_clip/剧本驱动也能只配出片参数当模板）。 */
   baseOptions: readonly { mode: string; label: string }[];
   editing: boolean;
   saving: boolean;

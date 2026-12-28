@@ -156,7 +156,7 @@ def test_overlap_within_episode_is_a_defect_for_llm_timelines() -> None:
 def test_rule_arranged_designed_overlaps_are_not_defects() -> None:
     """规则模式的 CTA 卡/旁白桥重叠是**设计**（尾卡叠在既有画面上），不是幻觉：
     批次一把重叠检查扩到全部模式，四个规则模式恒 draft、生产线全断（真回归）。
-    形状取自 build_intro/build_ultra_short 的真实构造：尾段是前段的真子区间。"""
+    形状取自 build_intro 与旧超短方案的真实构造：尾段是前段的真子区间。"""
     timeline, texts = _good_tail()
     # intro 形状：CTA 卡复用最后场景尾部画面（_CTA_FALLBACK_S=2s）
     timeline[1] = timeline[1].model_copy(update={"start": 1.0, "end": 3.0})  # ⊂ [0,3) 同集
@@ -209,8 +209,8 @@ def test_raw_clip_still_checks_timeline_legality() -> None:
     assert any("结束不晚于开始" in issue for issue in defects(plan))
 
 
-def test_ultra_short_thin_copy_is_not_rejected_for_length() -> None:
-    """篇幅由内容与 TTS 实测决定：短文案不因少于 60 字被判 draft。"""
+def test_legacy_ultra_short_thin_copy_is_not_rejected_for_length() -> None:
+    """旧 ultra_short_hook 方案行仍按通用缺陷口径判：篇幅由内容与 TTS 实测决定。"""
     plan = PlanData(
         mode="ultra_short_hook",
         timeline=[
@@ -227,7 +227,8 @@ def test_ultra_short_thin_copy_is_not_rejected_for_length() -> None:
     assert grade(plan) == "ready"
 
 
-def test_ultra_short_dense_copy_passes() -> None:
+def test_legacy_ultra_short_dense_copy_passes() -> None:
+    """旧 ultra_short_hook 方案行可读、可判级（兼容期不抛未知模式）。"""
     plan = PlanData(
         mode="ultra_short_hook",
         timeline=[

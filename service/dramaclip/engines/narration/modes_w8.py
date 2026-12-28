@@ -17,8 +17,21 @@ from dramaclip.engines.narration.models import (
 )
 from dramaclip.engines.narration.story_contract import ROLE_BRIEF_KEYS, roles_for
 
-_MAX_SCENES = 8           # 旁白段数上限（TTS 次数约束）
+# 成本参数默认值（控制 TTS 次数与单场景画面开销），不是质量/失败判据：
+# 可在 settings 用 narration.cost.full_max_scenes 调整，非法值回落默认。
+_MAX_SCENES = 8           # 旁白段数默认上限（TTS 次数成本参数）
 _FULL_SCENE_S = 10.0      # 单场景基准时长（TTS 回填前）
+
+
+def _max_scenes(settings: dict[str, str] | None) -> int:
+    raw = str((settings or {}).get("narration.cost.full_max_scenes") or "").strip()
+    if not raw:
+        return _MAX_SCENES
+    try:
+        value = int(raw)
+    except ValueError:
+        return _MAX_SCENES
+    return value if value > 0 else _MAX_SCENES
 
 
 def build_full(
@@ -38,7 +51,7 @@ def build_full(
     关键台词窗（导出侧据此把该段原声床抬到关键档）；缺它不报错，只是全部走
     普通档。
     """
-    ranked = sorted(scenes, key=score_order)[:_MAX_SCENES]
+    ranked = sorted(scenes, key=score_order)[:_max_scenes(settings)]
     picked = sorted(ranked, key=episode_order)
     if not picked:
         return PlanData(mode="full_narration", strategy=strategy, spine=spine)

@@ -62,7 +62,7 @@ from dramaclip.engines.exporter import (
     loudness,
     voice_chain,
 )
-from dramaclip.engines.narration import mode_templates
+from dramaclip.engines.narration import mode_templates, raw_variants
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.semantic import llm_budget
 from dramaclip.engines.sfx import assets as sfx_assets
@@ -142,13 +142,22 @@ def _library_tracks(context: AppContext) -> list[bgm_library.BgmTrack] | None:
 
 
 def _select_single(
-    context: AppContext, plan_data: PlanData, tracks: list[bgm_library.BgmTrack]
+    context: AppContext,
+    plan_data: PlanData,
+    tracks: list[bgm_library.BgmTrack],
+    *,
+    allow_mode_off: bool = False,
 ) -> Path | None:
     """整片一床（旧行为）：主导情绪 → 选曲 → 文件在盘检查 → 留痕。"""
     # BGM 情绪校准（T2 VL 主线）：VL 画面轨 mood 众数覆盖台词情绪——观众看到
     # 什么就配什么。无画面数据回退台词情绪。
     vl_mood_emotion = _vl_dominant_mood(context, plan_data)
-    track = bgm_selector.select_bgm(plan_data, tracks, emotion_override=vl_mood_emotion)
+    track = bgm_selector.select_bgm(
+        plan_data,
+        tracks,
+        emotion_override=vl_mood_emotion,
+        allow_mode_off=allow_mode_off,
+    )
     if track is None:
         return None
     if not track.file.is_file():
@@ -163,7 +172,9 @@ def _select_single(
     return track.file
 
 
-def _pick_bgm_track(context: AppContext, plan_data: PlanData) -> Path | None:
+def _pick_bgm_track(
+    context: AppContext, plan_data: PlanData, *, allow_mode_off: bool = False
+) -> Path | None:
     """BGM 床选曲（C 项接线层唯一入口）：设置/曲库两层门禁（模式门禁在 selector 内）。
 
     返回 None 的所有情形都是合法态＝现状出片：设置关、表读不了、库空、该模式
@@ -175,7 +186,7 @@ def _pick_bgm_track(context: AppContext, plan_data: PlanData) -> Path | None:
     tracks = _library_tracks(context)
     if not tracks:
         return None
-    return _select_single(context, plan_data, tracks)
+    return _select_single(context, plan_data, tracks, allow_mode_off=allow_mode_off)
 
 
 def _bed_cues(
@@ -228,12 +239,16 @@ def _bed_cues(
 
 
 def _plan_bgm(
-    context: AppContext, plan_data: PlanData
+    context: AppContext, plan_data: PlanData, *, allow_mode_off: bool = False
 ) -> tuple[Path | None, list[cue_mod.BedCue] | None]:
-    """选床：(单曲, None) 或 (None, cue 表)；两者都 None ＝本条不铺 BGM。"""
+    """选床：(单曲, None) 或 (None, cue 表)；两者都 None ＝本条不铺 BGM。
+
+    ``allow_mode_off``：出片模板卡显式带了 BGM 参数（raw_clip 高光混剪卡）时越过
+    模式门禁；设置开关与曲库门禁不变。
+    """
     if not config.get_bool(context.settings, "export.bgm"):
         return None, None
-    if not bgm_selector.should_add_bgm(plan_data.mode):
+    if not allow_mode_off and not bgm_selector.should_add_bgm(plan_data.mode):
         return None, None
     tracks = _library_tracks(context)
     if not tracks:
@@ -242,7 +257,7 @@ def _plan_bgm(
         bed_cues = _bed_cues(context, plan_data, tracks)
         if bed_cues is not None:
             return None, bed_cues
-    return _select_single(context, plan_data, tracks), None
+    return _select_single(context, plan_data, tracks, allow_mode_off=allow_mode_off), None
 
 
 def _plan_sfx(context: AppContext) -> bool:
@@ -298,7 +313,12 @@ def render_export(
     project_name = str(project["name"]) if project else project_id[:8]
     safe_name = _safe_filename(project_name)
     # 文件名里的模式段写引擎身份（变体 id 是一串无意义的号，用户在输出目录里认不出）
-    mode_tag = _engine_mode(str(plan_row["narration_mode"] or ""), context)
+    card_id = str(plan_row["narration_mode"] or "")
+    resolved = mode_templates.resolve(card_id, context.settings)
+    mode_tag = resolved.base
+    raw_subtitles = raw_variants.allows_subtitle(resolved.params)
+    raw_bgm = raw_variants.allows_bgm(resolved.params)
+    raw_flavor = raw_variants.flavor_of(resolved.params, resolved.promo_tasks)
     out_path = output_root / f"{safe_name}_{mode_tag}_{export_id[:6]}.mp4"
 
     episode_paths = {
@@ -313,7 +333,10 @@ def render_export(
     # ASS 的 PlayRes/字号/拆行上限与编码器 out_size 必须同一画布——两边各算一份
     # 就是「字幕超出屏幕」的新产房。
     out_size = encoder.resolve_canvas(episode_paths, _output_size(context.settings))
-    subtitle_prep = SubtitlePreparer(context, plan_data, export_id, out_size)
+    subtitle_prep = SubtitlePreparer(
+        context, plan_data, export_id, out_size,
+        card_id=card_id, variant_flavor=raw_flavor,
+    )
 
     # 输出编码：auto=硬编探测（黑帧实编验证，NVENC/QSV/VT 按平台候选），失败/关闭回退 libx264
     codec_setting = str(context.settings.get("export.encoder", "auto") or "auto").lower()
@@ -334,7 +357,7 @@ def render_export(
     chain_on = voice_chain.enabled(context.settings)
     _LOGGER.info("%s", voice_chain.describe(context.settings))
     # BGM 床：单曲与「按情绪分段」二选一（E1）；两者都空＝本条不铺床
-    bgm_track, bgm_cues = _plan_bgm(context, plan_data)
+    bgm_track, bgm_cues = _plan_bgm(context, plan_data, allow_mode_off=raw_bgm)
     # 转场音效（E2）：默认关；三条门禁（设置/素材/成片位置）都在 _plan_sfx 与
     # finalize 内，这里只传一个布尔
     sfx_on = _plan_sfx(context)
@@ -359,11 +382,15 @@ def render_export(
             on_progress=report,
             subtitle_burner=(
                 subtitle_prep.burn_subtitle
-                if plan_data.mode != "raw_clip" and burn_narration
+                if (plan_data.mode != "raw_clip" or raw_subtitles)
+                and burn_narration
+                and raw_flavor != "quote_card"
                 else None
             ),
             original_subtitle_provider=(
-                subtitle_prep.dialogue_subtitle if plan_data.mode != "raw_clip" else None
+                subtitle_prep.dialogue_subtitle
+                if plan_data.mode != "raw_clip" or raw_subtitles
+                else None
             ),
             dialogue_zones=subtitle_prep.dialogue_zones,
             subtitle_bands=subtitle_prep.subtitle_bands,

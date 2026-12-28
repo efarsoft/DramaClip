@@ -349,3 +349,84 @@ def test_concurrent_retell_traces_are_distinct_and_readable(
         "敏感正文-1",
     }
     assert all("敏感正文" not in path.name for path in files)
+
+
+def test_scripted_retell_rewrites_with_feedback(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dramaclip.flows import narration as narration_plans
+
+    reports = iter([_report(3), _report(1, passed=True)])
+    calls: list[str] = []
+
+    def fake_script(scoped, settings, *, angle_block, trace_dir, past_copies):
+        calls.append(angle_block)
+        return _plan("重写后的剧本"), ["ep"]
+
+    monkeypatch.setattr(narration_plans, "_retell_gate", lambda *a, **k: next(reports))
+    monkeypatch.setattr(narration_plans.script_driver, "script_dialogue_plan", fake_script)
+
+    out = narration_plans._finalize_scripted_retell(
+        SimpleNamespace(notifier=_FakeNotifier()),
+        _plan("初稿剧本"),
+        scoped=[],
+        settings={"narration.retell_check": "1"},
+        angle_block="原角度",
+        trace_dir=None,
+        past_copies=None,
+        meta={"promo_task": "pull_new"},
+    )
+    assert out.narration_texts[0].text == "重写后的剧本"
+    assert out.promo_task == "pull_new"
+    assert calls and "原角度" in calls[0] and "复述卡点" in calls[0]
+    assert not any(row.get("reason_code") == "quality_retell_failed" for row in out.defects)
+
+
+def test_scripted_retell_keeps_original_when_rewrite_not_better(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dramaclip.flows import narration as narration_plans
+
+    reports = iter([_report(3), _report(3)])
+    monkeypatch.setattr(narration_plans, "_retell_gate", lambda *a, **k: next(reports))
+    monkeypatch.setattr(
+        narration_plans.script_driver,
+        "script_dialogue_plan",
+        lambda *_a, **_k: (_plan("没有变好的剧本"), ["ep"]),
+    )
+
+    out = narration_plans._finalize_scripted_retell(
+        SimpleNamespace(notifier=_FakeNotifier()),
+        _plan("原稿剧本"),
+        scoped=[],
+        settings={"narration.retell_check": "1"},
+        angle_block="",
+        trace_dir=None,
+        past_copies=None,
+        meta={},
+    )
+    assert out.narration_texts[0].text == "原稿剧本"
+    assert any(row.get("reason_code") == "quality_retell_failed" for row in out.defects)
+
+
+def test_scripted_retell_rewrite_failure_keeps_original(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dramaclip.flows import narration as narration_plans
+
+    monkeypatch.setattr(narration_plans, "_retell_gate", lambda *a, **k: _report(2))
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("LLM 不可用")
+
+    monkeypatch.setattr(narration_plans.script_driver, "script_dialogue_plan", boom)
+    out = narration_plans._finalize_scripted_retell(
+        SimpleNamespace(notifier=_FakeNotifier()),
+        _plan("原稿剧本"),
+        scoped=[],
+        settings={"narration.retell_check": "1"},
+        angle_block="",
+        trace_dir=None,
+        past_copies=None,
+        meta={},
+    )
+    assert out.narration_texts[0].text == "原稿剧本"
+    assert any(row.get("reason_code") == "quality_retell_failed" for row in out.defects)

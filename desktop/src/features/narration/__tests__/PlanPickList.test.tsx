@@ -5,10 +5,26 @@
  * 上一批的勾选如果留着，`export.submit` 就会收到本批根本不存在的 id。
  * 另钉（卷三图4 / 意见08 / 静默清单第2条）：覆盖度行常驻、成本预估一期口径。
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { NarrationPlan } from '@dramaclip/protocol';
 import { PlanPickList } from '../PlanPickList';
+
+/** jsdom 缺 ResizeObserver（antd Modal 浮层要用）：环境假象，不是被测判据。 */
+beforeAll(() => {
+  class NoResizeObserver {
+    observe(): void {
+      // 尺寸变化由真浏览器管
+    }
+    unobserve(): void {
+      // 同上
+    }
+    disconnect(): void {
+      // 同上
+    }
+  }
+  globalThis.ResizeObserver = NoResizeObserver;
+});
 
 afterEach(() => {
   cleanup();
@@ -448,5 +464,73 @@ describe('空态与整批不可生成的主出口', () => {
     fireEvent.click(screen.getByRole('button', { name: '清空' }));
     expect(screen.getByText('先勾选至少一条方案')).toBeTruthy();
     expect(screen.queryByText(/都还不能生成/)).toBeNull();
+  });
+});
+
+describe('质量门与强制导出', () => {
+  it('质量未达标方案不可勾选，但可从详情确认强制导出并带原因提交', async () => {
+    const run = vi.fn(() => Promise.resolve(true));
+    const held: NarrationPlan = {
+      ...plan('held'),
+      status: 'needs_review',
+      defects: [
+        {
+          target: 'quality',
+          rule_id: 'quality_hook_failed',
+          reason_code: 'quality_hook_failed',
+          layer: 'quality',
+          severity: 'hard',
+          dimension: 'Q1',
+          quality_level: 'L1',
+          message: '开场是问候/自介，前 3 秒留不住人',
+          fix_hint: '第一句直接抛冲突',
+          location: 'timeline[0]',
+          evidence: ['hook_power=5'],
+        },
+      ],
+    };
+    render(
+      <PlanPickList
+        batch={{ ...idleBatch, plans: [held] }}
+        queue={{ ...idleQueue, run }}
+        projectId="proj"
+        episodeCount={2}
+        avgBytes={null}
+      />,
+    );
+
+    expect(screen.getAllByText(/质量未达标/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/开场钩子不足/).length).toBeGreaterThan(0);
+    expect(screen.getByText('改法：第一句直接抛冲突')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '强制导出（已确认）' }));
+    fireEvent.change(screen.getByPlaceholderText(/放行原因/), { target: { value: '人工确认' } });
+    fireEvent.click(await screen.findByRole('button', { name: '确认强制导出' }));
+    await waitFor(() => {
+      expect(run).toHaveBeenCalledWith(['held'], {
+        forceQualityHold: true,
+        overrideReason: '人工确认',
+      });
+    });
+  });
+
+  it('quality_hold 拒绝项可回审查定位', () => {
+    const onLocatePlan = vi.fn();
+    const rejectedQueue = {
+      ...idleQueue,
+      rejected: [
+        { plan_id: 'a', reason: '方案质量未达标，需人工确认强制导出', reason_code: 'quality_hold' },
+      ],
+    };
+    render(
+      <PlanPickList
+        batch={{ ...idleBatch, plans: [plan('a')] }}
+        queue={rejectedQueue}
+        episodeCount={2}
+        avgBytes={null}
+        onLocatePlan={onLocatePlan}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /查\s*看\s*方\s*案/ }));
+    expect(onLocatePlan).toHaveBeenCalledWith('a');
   });
 });

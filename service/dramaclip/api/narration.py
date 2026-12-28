@@ -18,6 +18,7 @@ from dramaclip.engines.narration import (
     feasibility,
     mode_recommend,
     mode_templates,
+    quality_gate,
     variant_scoring,
 )
 from dramaclip.engines.narration import pipeline as narration_pipeline
@@ -155,6 +156,11 @@ def _annotate_gate(
     if gate_warnings:
         # 仅在非空时挂键：无提醒的方案行与历史响应逐键一致（快照/旧前端无感知）。
         annotated["advisories"] = gate_warnings
+    # 质量门三态：从该行自己的 defects 派生；旧行无质量行按 pass，不补算。
+    row_defects = annotated.get("defects")
+    annotated["quality_state"] = quality_gate.state_of_defects(row_defects)
+    annotated["quality_reasons"] = quality_gate.reasons_of(row_defects)
+    annotated["quality_issues"] = quality_gate.issues_of(row_defects)
     return annotated
 
 
@@ -398,7 +404,7 @@ def plan_variants(context: AppContext, params: dict[str, Any]) -> dict[str, Any]
         raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, f"项目不存在: {project_id}")
     modes = [str(mode) for mode in params.get("modes", [])]
     settings = _effective_settings(context, project_id)
-    # 可选卡 = 内置九张 + 未归档的变体（C 批）：变体 id 与内置 id 走同一张受理口，
+    # 可选卡 = 内置八张 + 内置出片模板卡 + 未归档的变体：模板 id 与内置 id 走同一张受理口，
     # 归到基础模式是规划链的事（plan_runner 入口统一解析）。
     invalid = [mode for mode in modes if mode not in mode_templates.card_ids(settings)]
     if invalid:

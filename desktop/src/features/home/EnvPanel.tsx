@@ -128,7 +128,7 @@ function EnvItem({ row, onAction }: { row: EnvRow; onAction: (path: string) => v
 
 const TIPS = [
   { icon: <EditOutlined />, text: '转写有误？分析页点对白流直接改，改完重跑语义' },
-  { icon: <BookOutlined />, text: '九种模式支持一键全部生成，横向对比效果' },
+  { icon: <BookOutlined />, text: '八种模式支持一键全部生成，横向对比效果' },
 ] as const;
 
 export function TipsPanel(): ReactElement {

@@ -50,8 +50,20 @@ def _needs_voice(plan: PlanData) -> bool:
     return bool(plan.narration_texts)
 
 
+def _setting_flag(context: Any, key: str) -> bool:
+    settings = getattr(context, "settings", None)
+    if settings is None:
+        return False
+    try:
+        return str(settings.get(key, "0")).strip().lower() in ("1", "true", "yes")
+    except Exception:  # noqa: BLE001 - 读不到设置按默认关
+        return False
+
+
 def classify_plan(
-    row: dict[str, Any], *, voice_issue: str | None = None
+    row: dict[str, Any], *,
+    voice_issue: str | None = None,
+    allow_untested_quality: bool = False,
 ) -> dict[str, Any]:
     """单条方案的准入结论。
 
@@ -77,8 +89,10 @@ def classify_plan(
     needs_voice = _needs_voice(plan)
 
     try:
-        # 复用导出前唯一的可渲染守卫：状态、空时间轴、逐段缺文案、硬 blocker。
-        export_gate.assert_renderable(row, plan)
+        # 复用导出前唯一的可渲染守卫：状态、质量门、空时间轴、逐段缺文案、硬 blocker。
+        export_gate.assert_renderable(
+            row, plan, allow_untested_quality=allow_untested_quality
+        )
     except export_gate.RenderGuardRejected as exc:
         return {
             "plan_id": plan_id,
@@ -149,12 +163,13 @@ def pick_exportable(
     配音故障牵连，仍可被选中。
     """
     checker = voice_checker or _default_voice_checker
+    allow_untested = _setting_flag(context, "export.allow_untested_quality")
     voice_cache: dict[str, str | None] = {}
     evaluations: list[dict[str, Any]] = []
     selected: dict[str, Any] | None = None
 
     for row in rows:
-        verdict = classify_plan(row)
+        verdict = classify_plan(row, allow_untested_quality=allow_untested)
         if verdict["exportable"] and verdict["needs_voice"]:
             project_id = str(_field(row, "project_id") or "")
             if project_id not in voice_cache:

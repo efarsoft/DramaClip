@@ -563,20 +563,19 @@ export interface ProjectVoiceState {
 
 /** ---- narration / export 命名空间（W4）---- */
 
-/** 内置九模式（引擎身份）。 */
+/** 内置八模式（引擎身份）。 */
 export type BuiltinNarrationMode =
   | 'raw_clip'
   | 'intro_narration'
   | 'cross_narration'
   | 'full_narration'
   | 'dialogue_narration'
-  | 'ultra_short_hook'
   | 'dual_host_chat'
   | 'inner_monologue'
   | 'long_story';
 
 /**
- * 规划请求与方案行里的模式 id：内置九张，或用户造的变体卡（`v_` + 8 位十六进制，
+ * 规划请求与方案行里的模式 id：内置八张，或用户造的变体卡/内置出片模板卡（`v_` + 8 位十六进制，
  * 服务端发号）。变体在引擎里归到它的基础模式（`ModeCardMeta.template_of`）。
  * 与 `string` 的交叉保留字面量自动补全，同时放行变体 id。
  */
@@ -709,8 +708,8 @@ export interface PlanFeasibility {
 
 /** 生成时规则审查未通过项（narration_plans.defects_json 原样；空数组=通过或未跑审查）。 */
 export interface PlanDefect {
-  /** 哪套审查给的结论：copy=逐槽填词，script=剧本文档，mode=模式结构。 */
-  readonly target: 'copy' | 'script' | 'mode';
+  /** 哪套审查给的结论：copy=逐槽填词，script=剧本文档，mode=模式结构，quality=质量门（五维 Q1~Q5）。 */
+  readonly target: 'copy' | 'script' | 'mode' | 'quality';
   /** 规则 id（如 COPY_SENTENCE_LENGTH / COPY_CTA_NOT_STANDALONE）。 */
   readonly rule_id: string;
   /** 规则所属层：structure / fund_base / fund_full / fund_slot / copy。 */
@@ -723,6 +722,14 @@ export interface PlanDefect {
   /** 可执行修法；空串=只有定位没有修法。 */
   readonly fix_hint?: string;
   readonly needs_human?: boolean;
+  /** 质量门原因码（target=quality 行；= rule_id）。 */
+  readonly reason_code?: string;
+  /** 质量维度：Q1 开场钩子 / Q2 可懂与完整 / Q3 有效增量 / Q4 声画叙事 / Q5 结尾与节奏。 */
+  readonly dimension?: 'Q1' | 'Q2' | 'Q3' | 'Q4' | 'Q5';
+  /** 质量层级：L1=质量门（重写或不自动交付），L2=建议。 */
+  readonly quality_level?: 'L1' | 'L2';
+  /** 判定证据（命中片段/原因/混淆点），仅质量行。 */
+  readonly evidence?: readonly string[];
 }
 
 /** narration.pending_review 返回体：各剧最新一批方案中未提交过渲染的条数（工作台 KPI）。 */
@@ -760,6 +767,12 @@ export interface NarrationPlan {
   readonly publish_meta?: PublishMeta | null;
   /** 生成时规则审查未通过项；空数组=审查通过或该行未跑审查（旧库）。 */
   readonly defects?: PlanDefect[];
+  /** 质量门三态（由 defects 中 target=quality 行派生）：fail 优先于 untested 优先于 pass。 */
+  readonly quality_state?: 'pass' | 'fail' | 'untested';
+  /** 质量门 L1 原因码（未达标：quality_*；未测：quality_hook_untested / quality_retell_untested）。 */
+  readonly quality_reasons?: readonly string[];
+  /** 全部质量行（含 L2 建议），形状同 defects 中的 target=quality 行。 */
+  readonly quality_issues?: PlanDefect[];
   /** 规划期可播性预检（服务端读时纯计算；旧库/无候选池模式为 unknown）。 */
   readonly feasibility?: PlanFeasibility | null;
 }

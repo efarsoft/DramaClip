@@ -157,3 +157,29 @@ def test_cue_mode_without_any_track_stays_silent(
         path.unlink()
     track, cues = export_api._plan_bgm(context, _two_emotion_plan())
     assert cues is None, "全静音的床不许铺（会白多一代转码）"
+
+
+# ---- M1b 出片模板卡显式允许 BGM（raw_clip 高光混剪卡） -----------------------------
+
+
+def test_raw_clip_allowed_by_template_card_gets_bgm_track(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """出片模板卡显式带了 BGM 参数：越过 raw_clip 模式门禁，设置/曲库门禁不变。"""
+    context = _context(memory_db, tmp_path)
+    track = _seed_track(memory_db, tmp_path)
+    raw_plan = _plan(mode="raw_clip")
+    assert export_api._pick_bgm_track(context, raw_plan, allow_mode_off=True) == track
+    bed, cues = export_api._plan_bgm(context, raw_plan, allow_mode_off=True)
+    assert bed == track and cues is None
+
+
+def test_raw_clip_allowed_still_respects_bgm_setting_off(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """allow_mode_off 只越过模式门禁；export.bgm=0 时照旧不铺床。"""
+    context = _context(memory_db, tmp_path, **{"export.bgm": "0"})
+    _seed_track(memory_db, tmp_path)
+    raw_plan = _plan(mode="raw_clip")
+    assert export_api._pick_bgm_track(context, raw_plan, allow_mode_off=True) is None
+    assert export_api._plan_bgm(context, raw_plan, allow_mode_off=True) == (None, None)

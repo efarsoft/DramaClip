@@ -67,6 +67,51 @@ const COPY_RULE_NAMES: Readonly<Record<string, string>> = {
   COPY_SPEAKER_RESOLVE: '声纹没换成人话',
 };
 
+/** 质量维度人读名（Q1~Q5）。 */
+const QUALITY_DIMENSION_NAMES: Readonly<Record<string, string>> = {
+  Q1: '开场钩子',
+  Q2: '可懂完整',
+  Q3: '有效增量',
+  Q4: '声画叙事',
+  Q5: '结尾节奏',
+};
+
+/** 质量原因码 → 卡面人读名（真源在 service quality_gate.py）。 */
+const QUALITY_REASON_NAMES: Readonly<Record<string, string>> = {
+  quality_hook_failed: '开场钩子不足',
+  quality_hook_untested: '开场钩子未测',
+  quality_retell_failed: '复述未达标',
+  quality_retell_untested: '复述未测',
+  quality_increment_failed: '有效增量不足',
+  quality_original_incomplete: '原声回合被切断',
+  quality_ending_failed: '结尾没收住',
+  quality_long_intro_missing: '长剧情缺导语',
+  quality_mode_structure: '模式结构不达标',
+  quality_fabrication: '疑似编造',
+  MODE_ORDER_INVERTED: '顺序倒置',
+  MODE_RAW_DIALOGUE_GAP: '原声对话断层',
+  MODE_LONG_NO_CLOSING_HOOK: '长剧情缺集尾钩子',
+};
+
+const UNTESTED_QUALITY_RULES = new Set(['quality_hook_untested', 'quality_retell_untested']);
+
+export type QualityState = 'pass' | 'fail' | 'untested';
+
+/** 三色分级：红=坏片（不能出片），橙=质量门未达标/未测，灰=只有劝告，ok=干净。 */
+export type PlanGrade = 'blocked' | 'quality' | 'advisory' | 'ok';
+
+export interface QualityIssueView {
+  readonly id: string;
+  readonly rule: string;
+  readonly dimension: string;
+  readonly dimensionLabel: string;
+  readonly level: 'L1' | 'L2';
+  readonly message: string;
+  readonly fix: string;
+  readonly evidence: readonly string[];
+  readonly where: string;
+}
+
 export interface CopyFindingView {
   /** 卡面短名（规则的人读名）。 */
   readonly rule: string;
@@ -120,6 +165,16 @@ export interface PlanCardView {
   readonly feasibilityLabel: string;
   /** 预检明细（每槽估算/可用/缺口 + 服务端 note），进 title 与详情栏。 */
   readonly feasibilityDetail: string;
+  /** 三色分级判据（卡面边框与标签同源）。 */
+  readonly grade: PlanGrade;
+  /** 质量门三态（服务端派生；旧行按 defects 兜底）。 */
+  readonly qualityState: QualityState;
+  /** 卡面质量标签：「质量未达标」「质检未测」；通过为空串。 */
+  readonly qualityLabel: string;
+  /** 质量行视图（L1 未达标 + L2 建议，含维度/证据/改法）。 */
+  readonly qualityIssues: readonly QualityIssueView[];
+  /** 质量门拦截但无 L0 硬伤：可走人工确认的强制导出。 */
+  readonly forceable: boolean;
 }
 
 export function planCardView(plan: NarrationPlan): PlanCardView {
@@ -128,6 +183,33 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
   const episodeIds = isUnknownArray(plan.episode_ids)
     ? plan.episode_ids.filter((id): id is string => typeof id === 'string')
     : [];
+  const advisories = advisoriesOf(plan);
+  const copyFindings = copyFindingsOf(plan);
+  const qualityIssues = qualityIssuesOf(plan);
+  const qualityState = qualityStateOf(plan, qualityIssues);
+  const blocked = blockReason !== '' || (plan.status !== 'ready' && plan.status !== 'needs_review');
+  const qualityHeld = !blocked && (plan.status === 'needs_review' || qualityState !== 'pass');
+  const qualityLabel = qualityState === 'fail'
+    ? '质量未达标'
+    : qualityState === 'untested'
+      ? '质检未测'
+      : plan.status === 'needs_review' ? '质量待复核' : '';
+  const reasonText = qualityReasonText(plan, qualityIssues);
+  const gate = blockReason !== ''
+    ? blockReason
+    : blocked
+      ? '过不了转化门禁，不能出片'
+      : qualityHeld
+        ? `${qualityLabel}${reasonText !== '' ? `（${reasonText}）` : ''}，可重掷或人工确认强制导出`
+        : '';
+  const grade: PlanGrade = blocked
+    ? 'blocked'
+    : qualityHeld
+      ? 'quality'
+      : advisories.length > 0 || copyFindings.length > 0 || qualityIssues.length > 0
+        ? 'advisory'
+        : 'ok';
+  const feasibility = feasibilityOf(plan);
   return {
     planId: plan.id,
     mode: plan.narration_mode,
@@ -142,15 +224,66 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
     dropped: droppedText(data.dropped_segments),
     assets: assetLine(plan),
     storyline: storylineLine(plan),
-    pickable: plan.status === 'ready' && blockReason === '',
-    gate: blockReason !== '' ? blockReason : (plan.status === 'ready' ? '' : '过不了转化门禁，不能出片'),
-    advisories: advisoriesOf(plan),
-    copyFindings: copyFindingsOf(plan),
+    pickable: !blocked && !qualityHeld,
+    gate,
+    advisories,
+    copyFindings,
     evidenceWarnings: evidenceWarningsOf(data),
-    feasibilityLevel: feasibilityOf(plan).level,
-    feasibilityLabel: feasibilityOf(plan).label,
-    feasibilityDetail: feasibilityOf(plan).detail,
+    feasibilityLevel: feasibility.level,
+    feasibilityLabel: feasibility.label,
+    feasibilityDetail: feasibility.detail,
+    grade,
+    qualityState,
+    qualityLabel,
+    qualityIssues,
+    forceable: !blocked && qualityHeld,
   };
+}
+
+function stringsOf(raw: unknown): string[] {
+  if (!isUnknownArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === 'string' && item.trim() !== '');
+}
+
+function qualityIssuesOf(plan: NarrationPlan): QualityIssueView[] {
+  const defects = plan.defects;
+  if (!isUnknownArray(defects)) return [];
+  const rows: QualityIssueView[] = [];
+  for (const item of defects) {
+    if (!isRecord(item)) continue;
+    if (item.target !== 'quality') continue;
+    const id = typeof item.rule_id === 'string' ? item.rule_id : '';
+    const dimension = typeof item.dimension === 'string' ? item.dimension : '';
+    const evidence = stringsOf(item.evidence);
+    rows.push({
+      id,
+      rule: QUALITY_REASON_NAMES[id] ?? (id !== '' ? id : '质量问题'),
+      dimension,
+      dimensionLabel: QUALITY_DIMENSION_NAMES[dimension] ?? '',
+      level: item.quality_level === 'L2' ? 'L2' : 'L1',
+      message: typeof item.message === 'string' ? item.message : '',
+      fix: typeof item.fix_hint === 'string' ? item.fix_hint : '',
+      evidence,
+      where: typeof item.location === 'string' ? item.location : '',
+    });
+  }
+  return rows;
+}
+
+function qualityStateOf(plan: NarrationPlan, issues: readonly QualityIssueView[]): QualityState {
+  const raw = plan.quality_state;
+  if (raw === 'pass' || raw === 'fail' || raw === 'untested') return raw;
+  const l1 = issues.filter((issue) => issue.level === 'L1');
+  if (l1.some((issue) => !UNTESTED_QUALITY_RULES.has(issue.id))) return 'fail';
+  return l1.length > 0 ? 'untested' : 'pass';
+}
+
+function qualityReasonText(plan: NarrationPlan, issues: readonly QualityIssueView[]): string {
+  const raw = stringsOf(plan.quality_reasons);
+  const codes = raw.length > 0
+    ? raw
+    : issues.filter((issue) => issue.level === 'L1').map((issue) => issue.id);
+  return codes.map((code) => QUALITY_REASON_NAMES[code] ?? code).join('、');
 }
 
 /** 规划期可播性预检（服务端 feasibility.precheck_plan）：只把 tight/infeasible 抬上卡面，

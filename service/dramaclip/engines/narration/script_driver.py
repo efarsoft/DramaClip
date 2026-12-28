@@ -14,6 +14,7 @@ from dramaclip.engines.narration import audit as narration_audit
 from dramaclip.engines.narration import casting, flow_writer, scriptwriter, styles
 from dramaclip.engines.narration import modes as narration_modes
 from dramaclip.engines.narration import pipeline as narration_pipeline
+from dramaclip.engines.narration.mode_templates import DIALOGUE_FOCUS_BRIEF
 from dramaclip.engines.narration.models import PlanData, StrategySpec
 from dramaclip.engines.semantic.llm_client import client_for
 
@@ -23,6 +24,23 @@ from dramaclip.engines.semantic.llm_client import client_for
 SCRIPT_LLM_TIMEOUT_S = 600.0
 
 LogFn = Callable[[str, str], None]
+
+#: brief.dialogue_focus 的代码默认（经 llm_prompts 登记表取，模板卡可覆盖）。
+#: 从 mode_templates 引入并在此重导出，登记表按「script_driver 模块属性」延迟读取。
+__all__ = ["DIALOGUE_FOCUS_BRIEF", "script_dialogue_plan"]
+
+
+def _style_with_focus(settings: dict[str, str]) -> str:
+    """把剧情解说编剧重点（brief.dialogue_focus）拼进解说风格要求。
+
+    模板卡「单冲突高密版」等通过 settings 覆盖这张卡；默认文本保证没有模板时
+    也有一条清晰的开场/因果/收尾要求。
+    """
+    base = str(settings.get("_style_directives") or "")
+    focus = llm_prompts.current_text(settings, "brief.dialogue_focus").strip()
+    if not focus:
+        return base
+    return f"{base}\n{focus}" if base else focus
 
 
 def _resolve_min_segments(settings: dict[str, str]) -> int:
@@ -135,7 +153,7 @@ def script_dialogue_plan(
             episode_inputs,
             project_name=str(settings.get("_project_name") or "这部剧"),
             angle_block=angle_block,
-            style_directives=str(settings.get("_style_directives") or ""),
+            style_directives=_style_with_focus(settings),
             genre=str(settings.get("_genre") or ""),
             trace_path=(
                 Path(trace_dir) / f"flow_{time.strftime('%m%d_%H%M%S')}.json"
@@ -204,7 +222,7 @@ def script_dialogue_plan(
         audit_hard=audit_hard,
         project_name=str(settings.get("_project_name") or "这部剧"),
         angle_block=angle_block,
-        style_directives=str(settings.get("_style_directives") or ""),
+        style_directives=_style_with_focus(settings),
         genre=str(settings.get("_genre") or ""),
         trace_path=trace_path,
         prompts=llm_prompts.overrides_from(settings),

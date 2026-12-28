@@ -655,6 +655,15 @@
             "items": {
               "type": "string"
             }
+          },
+          "force_quality_hold": {
+            "type": "boolean",
+            "default": false,
+            "description": "人工确认强制放行质量门未达标/未测方案（不绕过 L0 硬伤；服务端留痕）"
+          },
+          "override_reason": {
+            "type": "string",
+            "description": "强制放行原因（留痕用，可缺省）"
           }
         },
         "additionalProperties": false
@@ -1066,6 +1075,15 @@
         "properties": {
           "export_id": {
             "type": "string"
+          },
+          "force_quality_hold": {
+            "type": "boolean",
+            "default": false,
+            "description": "人工确认强制放行质量门未达标/未测方案（不绕过 L0 硬伤；服务端留痕）"
+          },
+          "override_reason": {
+            "type": "string",
+            "description": "强制放行原因（留痕用，可缺省）"
           }
         },
         "additionalProperties": false

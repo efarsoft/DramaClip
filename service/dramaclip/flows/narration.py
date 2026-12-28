@@ -25,6 +25,7 @@ from dramaclip.engines.narration import (
     casting,
     copywriter,
     overlap,
+    quality_gate,
     script_driver,
     style_seed,
     variant_scoring,
@@ -34,6 +35,16 @@ from dramaclip.engines.narration import (
     styles as styles_lib,
 )
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
+from dramaclip.engines.narration.conversion import grade
+from dramaclip.engines.narration.long_story import (
+    WINDOW_MIN as _BINGE_WINDOW_MIN,
+)
+from dramaclip.engines.narration.long_story import (
+    binge_windows as _binge_windows,
+)
+from dramaclip.engines.narration.long_story import (
+    window_width as _binge_window_width,
+)
 from dramaclip.engines.narration.mode_vocab import (
     _NARRATION_MODES,
     _NO_TTS_MODES,
@@ -55,6 +66,15 @@ from dramaclip.engines.narration.plan_inputs import (
 )
 from dramaclip.engines.semantic.llm_client import is_configured
 from dramaclip.engines.semantic.models import ConflictScore, HighlightSegment
+from dramaclip.flows.long_story_inputs import (
+    episode_profile as _episode_profile,
+)
+from dramaclip.flows.long_story_inputs import (
+    episode_suspense as _episode_suspense,
+)
+from dramaclip.flows.long_story_inputs import (
+    window_hook as _binge_window_hook,
+)
 from dramaclip.flows.narration_inputs import (
     SPEAKER_MAPPING_SETTINGS_KEY as SPEAKER_MAPPING_SETTINGS_KEY,  # noqa: F401 - API 兼容重导出
 )
@@ -82,7 +102,8 @@ def _score_batch(
 
     任何失败（未配置/网关坏/产出全废）都只留一句日志：评分是排序信号，
     绝不让规划 job 因它变红——job 的成败只由方案生成本身决定。
-    grade/defects 在此零触碰：`set_scores` 只写 score_* 与 suggestion 三列。
+    评分维度里带 hook_power，落分后用 apply_hook 复评 Q1 钩子并同步
+    status / defects_json（仅这两列变化时才写，评分失败原样不动）。
     """
     if not is_configured(settings):
         return  # 没配 LLM 的项目：静默跳过，不发请求不留错误
@@ -104,14 +125,42 @@ def _score_batch(
     except Exception as exc:  # noqa: BLE001 - 评分失败不挡规划 job（业主红线）
         context.notifier.log("warn", f"方案评分跳过（不影响方案生成）: {exc}")
         return
+    by_id = {str(row.get("id")): row for row in rows}
     for plan_id, entry in scored.items():
+        dims = entry["dims"]
         plans_repo.set_scores(
             context.conn,
             plan_id,
             float(entry["total"]),
-            entry["dims"],
+            dims,
             str(entry.get("suggestion") or ""),
         )
+        row = by_id.get(str(plan_id))
+        if row is None:
+            continue
+        try:
+            plan = PlanData.model_validate(row["plan_data"]).model_copy(
+                update={"defects": list(row.get("defects") or [])}
+            )
+            updated = quality_gate.apply_hook(plan, dims)
+            new_status = grade(updated)
+            old_defects = list(row.get("defects") or [])
+            if new_status != row.get("status") or updated.defects != old_defects:
+                defects_json = (
+                    json.dumps(updated.defects, ensure_ascii=False)
+                    if updated.defects
+                    else None
+                )
+                plans_repo.set_gate(
+                    context.conn,
+                    str(plan_id),
+                    status=new_status,
+                    defects_json=defects_json,
+                )
+        except Exception as exc:  # noqa: BLE001 - 复评失败不拖垮评分尾部
+            context.notifier.log(
+                "warn", f"评分后质量门复评跳过 {plan_id}: {str(exc)[:100]}"
+            )
     context.notifier.log("info", f"方案评分完成：{len(scored)}/{len(rows)} 条")
 
 
@@ -206,6 +255,29 @@ def _rewrite_target_ids(plan: PlanData, report: Any) -> list[str]:
     return ids[:3]
 
 
+def _retell_notes(report: Any) -> list[str]:
+    """复述卡点 → 定向改稿提示（规则族与剧本族重写共用）。"""
+    # 卡点带原句定位（quote=哪句卡住）：只给 note（「太密」）不定位，重写模型只能全篇盲改
+    notes = [
+        f"复述卡点：{c.get('note', '')}（原句：{c.get('quote', '')[:40]}）"
+        if c.get('quote') else f"复述卡点：{c.get('note', '')}"
+        for c in report.confusions[:4]
+    ]
+    notes.extend(report.reasons)
+    # 层次两项（2026-12-08）：原地打转与开场泄底不进 verdict，但要带原句喂给重写
+    # 环节——只说「太平」模型只会再换一遍措辞，点出哪一句没推进才有靶子。
+    notes.extend(
+        f"原地打转：{item.get('note', '')}（原句：{str(item.get('quote', ''))[:40]}）"
+        for item in getattr(report, "flat", [])[:2]
+    )
+    if getattr(report, "spoiler", ""):
+        notes.append(
+            "层次错位：开场就把后面的答案说了"
+            f"（原句：{str(report.spoiler)[:40]}）——把「后来」留到收尾，开场只留缺口"
+        )
+    return notes
+
+
 def _rewrite_copy_until_retellable(
     context: AppContext,
     plan: PlanData,
@@ -225,35 +297,22 @@ def _rewrite_copy_until_retellable(
     first_report = _retell_gate(
         plan, settings, trace_dir, context.notifier, context=context, round_index=1
     )
-    if first_report is None or first_report.passed:
-        return plan
-    if settings.get("narration.rewrite_loop", "1") != "1":
-        return plan
-
-    # 卡点带原句定位（quote=哪句卡住）：只给 note（「太密」）不定位，重写模型只能全篇盲改
-    notes = [
-        f"复述卡点：{c.get('note', '')}（原句：{c.get('quote', '')[:40]}）"
-        if c.get('quote') else f"复述卡点：{c.get('note', '')}"
-        for c in first_report.confusions[:4]
-    ]
-    notes.extend(first_report.reasons)
-    # 层次两项（2026-12-08）：原地打转与开场泄底不进 verdict，但要带原句喂给重写
-    # 环节——只说「太平」模型只会再换一遍措辞，点出哪一句没推进才有靶子。
-    notes.extend(
-        f"原地打转：{item.get('note', '')}（原句：{str(item.get('quote', ''))[:40]}）"
-        for item in getattr(first_report, "flat", [])[:2]
-    )
-    if getattr(first_report, "spoiler", ""):
-        notes.append(
-            "层次错位：开场就把后面的答案说了"
-            f"（原句：{str(first_report.spoiler)[:40]}）——把「后来」留到收尾，开场只留缺口"
+    if first_report is None:
+        return quality_gate.mark_retell_run(
+            plan, report=None, enabled=settings.get("narration.retell_check", "1") == "1"
         )
+    if first_report.passed:
+        return quality_gate.mark_retell(plan, passed=True)
+    if settings.get("narration.rewrite_loop", "1") != "1":
+        return quality_gate.mark_retell(plan, passed=False, report=first_report)
+
+    notes = _retell_notes(first_report)
     target_ids = _rewrite_target_ids(plan, first_report)
     if not target_ids:
         context.notifier.log(
             "warning", "复述缺口无法定位到任一槽位，回选题，不付重写钱"
         )
-        return plan
+        return quality_gate.mark_retell(plan, passed=False, report=first_report)
     # 评分器六维诊断并流（2026-10-20 审计①）：两个 LLM 各看一半——复述抓
     # 「听不懂」，评分抓「不吸引」（节奏/钩子/CTA）；只喂复述卡点会把可读但
     # 平的稿放行。单稿调用只在本分支发生（初稿不达标才评），不是每条方案付费。
@@ -280,14 +339,14 @@ def _rewrite_copy_until_retellable(
         )
     except Exception as exc:  # noqa: BLE001 - 重写失败保留原稿，不阻塞出片
         context.notifier.log("warning", f"重写失败保留原稿：{str(exc)[:120]}")
-        return plan
+        return quality_gate.mark_retell(plan, passed=False, report=first_report)
 
     second_report = _retell_gate(
         rewritten, settings, trace_dir, context.notifier, context=context, round_index=2
     )
     if second_report is not None and second_report.passed:
         context.notifier.log("info", "重写稿复述达标，采用重写稿")
-        return rewritten
+        return quality_gate.mark_retell(rewritten, passed=True)
     if (
         second_report is not None
         and first_report is not None
@@ -302,9 +361,72 @@ def _rewrite_copy_until_retellable(
             f"{len(second_report.confusions)}，理由 {len(first_report.reasons)}→"
             f"{len(second_report.reasons)}），采用重写稿",
         )
-        return rewritten
+        return quality_gate.mark_retell(rewritten, passed=False, report=second_report)
     context.notifier.log("warning", "重写稿复述仍未达标，保留原稿")
-    return plan
+    return quality_gate.mark_retell(plan, passed=False, report=first_report)
+
+
+def _finalize_scripted_retell(
+    context: AppContext,
+    plan: PlanData,
+    *,
+    scoped: list[dict[str, Any]],
+    settings: dict[str, str],
+    angle_block: str,
+    trace_dir: Path | None,
+    past_copies: list[str] | None,
+    meta: dict[str, Any],
+) -> PlanData:
+    """剧本驱动方案的复述质检与带卡点重写：与规则族同一 L1 口径。
+
+    初稿不达标 → 把复述卡点附在角度块后重生成一版剧本 → 达标或严格更优才换稿；
+    预算用尽仍不达标落 quality 失败行，方案进入 needs_review 待人工裁决。
+    """
+    first = _retell_gate(plan, settings, trace_dir, context.notifier, context=context)
+    if first is None:
+        return quality_gate.mark_retell_run(
+            plan, report=None, enabled=settings.get("narration.retell_check", "1") == "1"
+        )
+    if first.passed:
+        return quality_gate.mark_retell(plan, passed=True)
+    if settings.get("narration.rewrite_loop", "1") != "1":
+        return quality_gate.mark_retell(plan, passed=False, report=first)
+    notes = _retell_notes(first)
+    context.notifier.log(
+        "info", f"复述不达标，带卡点重写一轮（{'；'.join(notes)[:80]}）"
+    )
+    rewrite_block = (
+        angle_block
+        + "\n\n上一版复述质检指出的问题，重写时逐条改掉：\n"
+        + "\n".join(f"- {item}" for item in notes)
+    )
+    try:
+        rewritten, _used = script_driver.script_dialogue_plan(
+            scoped,
+            settings,
+            angle_block=rewrite_block,
+            trace_dir=trace_dir,
+            past_copies=past_copies,
+        )
+        rewritten = rewritten.model_copy(update=meta)
+    except Exception as exc:  # noqa: BLE001 - 重写失败保留原稿
+        context.notifier.log("warning", f"剧本重写失败保留原稿：{str(exc)[:120]}")
+        return quality_gate.mark_retell(plan, passed=False, report=first)
+    second = _retell_gate(
+        rewritten, settings, trace_dir, context.notifier, context=context, round_index=2
+    )
+    if second is not None and second.passed:
+        context.notifier.log("info", "重写稿复述达标，采用重写稿")
+        return quality_gate.mark_retell(rewritten, passed=True)
+    if (
+        second is not None
+        and len(second.confusions) < len(first.confusions)
+        and len(second.reasons) < len(first.reasons)
+    ):
+        context.notifier.log("info", "重写稿未达标但严格更优，采用重写稿")
+        return quality_gate.mark_retell(rewritten, passed=False, report=second)
+    context.notifier.log("warning", "重写稿复述仍未达标，保留原稿")
+    return quality_gate.mark_retell(plan, passed=False, report=first)
 
 
 def _original_dialogue_annex(context: AppContext, plan: PlanData) -> str:
@@ -542,25 +664,25 @@ def _deterministic_storyline(
     if not ending_quote:
         ending_quote = climax_quote
 
-    # 埋线只取**上一集**（前因所在）：若同时允许下一集，相邻两个锚点会拼出同一条
-    # 线（锚 1 带 2、锚 2 带 1），Jaccard 重叠直接撞 60% 闸门。
-    setup_number = anchor - 1 if (anchor - 1) in by_number else None
-    setup_quote = ""
-    if setup_number is not None:
-        prev_asr, prev_conflicts = _episode_lines(context, by_number[setup_number])
-        prev_top = max(prev_conflicts, key=lambda scene: scene.score, default=None)
-        if prev_top is not None:
-            setup_quote = _line_quote(prev_asr, prev_top.start, prev_top.end)
-        if not setup_quote and prev_asr:
-            for seg in reversed(prev_asr):
-                text = str(seg.text or "").strip()
-                if text:
-                    setup_quote = text
-                    break
-    setup_norm = angle_evidence.normalize(setup_quote) if setup_quote else None
+    # 埋线/收束线优先取相邻集（先上一集再看下一集）：单集兜底会把整条线锁死在同一集，
+    # 高光混剪/二创回顾最缺的「跨集」就消失了；同一条线首拍必须取自别集台词。
     climax_norm = angle_evidence.normalize(climax_quote)
-    if setup_norm is None or setup_norm == climax_norm:
-        # 没有上一集可埋线（或凑不出不同拍点）：从锚定集爆点之前找一句当埋线，
+    setup_number = None
+    setup_quote = ""
+    candidates = [anchor - 1, anchor + 1, *sorted(n for n in by_number if n != anchor)]
+    for number in candidates:
+        if number not in by_number or number == anchor:
+            continue
+        other_asr, other_conflicts = _episode_lines(context, by_number[number])
+        other_top = max(other_conflicts, key=lambda scene: scene.score, default=None)
+        quote = _line_quote(other_asr, other_top.start, other_top.end) if other_top else ""
+        if not quote:
+            quote = _line_quote(other_asr, 0.0, float("inf"))
+        if quote and angle_evidence.normalize(quote) != climax_norm:
+            setup_number, setup_quote = number, quote
+            break
+    if setup_number is None:
+        # 没有相邻集可埋线（或凑不出不同拍点）：从锚定集爆点之前找一句当埋线，
         # 单集内仍是一条线（有前因句 + 爆点句 + 收尾句）。
         before = [
             seg
@@ -651,166 +773,33 @@ def _deterministic_variants(
     return variants
 
 
-#: 长剧情的窗口长度：连着放几集。业主 2026-12-07 定名时口播的是「三集」，
-#: 但代码不写死集数以外的假设——集不够就少一条，不缩窗凑数。
-_BINGE_WINDOW = 3
-
-
-def _episode_profile(
-    context: AppContext, episode_inputs: list[dict[str, Any]]
-) -> dict[int, tuple[int, bool]]:
-    """集号 → (该集最高冲突分, 是否可编排)。
-
-    可编排 = 有分析记录 + 有冲突场景 + 有台词。缺任一项的集放进窗口就是一段
-    「画面在动但没人说话」的黑洞，长剧情最受不了这个。
-    """
-    profile: dict[int, tuple[int, bool]] = {}
-    for episode in episode_inputs:
-        number = int(episode["number"])
-        record = analysis_repo.get(context.conn, str(episode["episode_id"]))
-        if record is None:
-            profile[number] = (0, False)
-            continue
-        try:
-            conflicts = parse_conflicts(record["conflict_scores"])
-            peak = max((scene.score for scene in conflicts), default=0)
-            usable = bool(conflicts) and bool(
-                narration_pipeline.parse_asr_segments(record["asr_segments"])
-            )
-        except Exception:  # noqa: BLE001 - 坏记录=这一集不可编排，不挡别的窗口
-            profile[number] = (0, False)
-            continue
-        profile[number] = (peak, usable)
-    return profile
-
-
-def _binge_windows(
-    profile: dict[int, tuple[int, bool]],
-    k: int,
-    suspense: dict[int, float] | None = None,
-) -> list[list[int]]:
-    """从「集号 → (冲突峰, 可编排)」里选出 K 个互不重叠的连续集窗口。
-
-    纯函数（不碰 IO），窗口选择规则的全部分歧都在这里，测试直接打这个靶：
-
-    - 先在连续段内滑 `_BINGE_WINDOW` 集窗口，窗口内每集都必须可编排（缺一集整窗
-      弃用——连续性一断，「连着看」就没了立身之本，与 `_deterministic_variants`
-      的「缺数据排最后」相反）；
-    - 按窗口冲突峰之和（+ 收官集悬念尾劲）降序贪心取，选中即剔除与它重叠的窗口；
-      ``suspense``（集号 → 0~100 悬念分，可选）给「停在钩子上」的窗口加权；
-    - 输出按起始集号升序（播出顺序），不是得分顺序。
-    """
-    numbers = sorted(profile)
-    runs: list[list[int]] = []
-    for number in numbers:
-        if runs and number == runs[-1][-1] + 1:
-            runs[-1].append(number)
-        else:
-            runs.append([number])
-
-    windows: list[tuple[int, list[int], float]] = []
-    for run in runs:
-        for i in range(len(run) - _BINGE_WINDOW + 1):
-            span = run[i : i + _BINGE_WINDOW]
-            if not all(profile[n][1] for n in span):
-                continue
-            score = float(sum(profile[n][0] for n in span))
-            if suspense:
-                score += _BINGE_SUSPENSE_WEIGHT * float(suspense.get(span[-1], 0.0))
-            windows.append((span[0], span, score))
-
-    windows.sort(key=lambda item: (-item[2], item[0]))
-    chosen: list[list[int]] = []
-    used: set[int] = set()
-    for _start, span, _score in windows:
-        if len(chosen) >= max(1, k):
-            break
-        if used & set(span):
-            continue
-        used |= set(span)
-        chosen.append(span)
-    chosen.sort(key=lambda span: span[0])
-    return chosen
-
-
-#: 收官集悬念分对窗口排序的权重：悬念分 0~100，×0.5 最多加 50，约等于半集冲突峰。
-_BINGE_SUSPENSE_WEIGHT = 0.5
-
-
-def _episode_suspense(
-    context: AppContext, episode_inputs: list[dict[str, Any]]
-) -> dict[int, float]:
-    """集号 → 悬念尾劲（0~100）：最后一拍冲突越靠集尾越强、台词收在问/叹/省略，越像停在钩子上。"""
-    out: dict[int, float] = {}
-    for episode in episode_inputs:
-        number = int(episode["number"])
-        record = analysis_repo.get(context.conn, str(episode["episode_id"]))
-        if record is None:
-            out[number] = 0.0
-            continue
-        try:
-            conflicts = parse_conflicts(record["conflict_scores"])
-            asr = narration_pipeline.parse_asr_segments(record["asr_segments"])
-        except Exception:  # noqa: BLE001 - 坏记录=悬念分 0，不挡窗口选择
-            out[number] = 0.0
-            continue
-        if not conflicts:
-            out[number] = 0.0
-            continue
-        last = max(conflicts, key=lambda scene: scene.end)
-        duration = max(
-            float(episode.get("duration") or 0.0),
-            max(scene.end for scene in conflicts),
-        )
-        tail_ratio = last.end / duration if duration > 0 else 0.0
-        tail_text = str(asr[-1].text or "").strip() if asr else ""
-        hook_tail = 1.0 if tail_text.endswith(("？", "?", "！", "!", "…", "...")) else 0.0
-        out[number] = float(last.score) * (0.5 + 0.5 * tail_ratio) + 10.0 * hook_tail
-    return out
-
-
-def _binge_window_hook(
-    context: AppContext, episode_inputs: list[dict[str, Any]], span: list[int]
-) -> str:
-    """窗口的故事线名（≤12 字）：取窗口里冲突峰最高那一场的 reason。"""
-    by_number = {int(ep["number"]): str(ep["episode_id"]) for ep in episode_inputs}
-    best: tuple[int, str] = (0, "")
-    for episode in span:
-        episode_id = by_number.get(episode)
-        if episode_id is None:
-            continue
-        record = analysis_repo.get(context.conn, episode_id)
-        if record is None:
-            continue
-        try:
-            conflicts = parse_conflicts(record["conflict_scores"])
-        except Exception:  # noqa: BLE001
-            conflicts = []
-        for scene in conflicts:
-            reason = str(getattr(scene, "reason", "") or "").strip()
-            if reason and scene.score > best[0]:
-                best = (scene.score, reason)
-    return re.sub(r"[\s，。！？、：；…“”‘’（）()·,.:;!?\"']+", "", best[1])[:12]
-
-
 def _binge_variants(
     context: AppContext,
     label: str,
     episode_inputs: list[dict[str, Any]],
     k: int,
     excluded_angles: list[str],
+    settings: dict[str, str] | None = None,
 ) -> list[_Variant]:
     """长剧情：K 条 = K 个互不重叠的连续集窗口。
 
     与其他模式的根本区别：它的编排是确定性的（同一窗口重跑逐帧相同），所以变体
-    不能靠「换个叙事角度」（`_angle_variants`），也不能靠「换一个锚定集」
-    （`_deterministic_variants` 的单集锚定会把长剧情退化回原声直出）。唯一成立的
-    变体轴是**换一段集**。2026-12-23 故事线化：窗口排序额外偏爱收官集停在悬念的
-    窗口，窗口名带线名（冲突峰那场的理由）、理由说清这条线从哪铺到哪。
+    不能靠「换个叙事角度」（_angle_variants），也不能靠「换一个锚定集」
+    （_deterministic_variants 的单集锚定会把长剧情退化回原声直出）。唯一成立的
+    变体轴是**换一段集**。窗口宽度可配 2–5 集（默认 3），凑不满时降到 2 集；
+    连 2 集都凑不出时明确报错（调用方提示改用原声/单集解说），不硬凑一集。
+    2026-12-23 故事线化：窗口排序额外偏爱收官集停在悬念的窗口，窗口名带线名
+    （冲突峰那场的理由）、理由说清这条线从哪铺到哪。
     """
     profile = _episode_profile(context, episode_inputs)
     suspense = _episode_suspense(context, episode_inputs)
-    chosen = _binge_windows(profile, k, suspense)
+    chosen = _binge_windows(profile, k, suspense, _binge_window_width(settings))
+    if not chosen:
+        usable = sum(1 for _peak, ok in profile.values() if ok)
+        raise ValueError(
+            f"长剧情至少需要连续 {_BINGE_WINDOW_MIN} 集可编排素材（当前可用 {usable} 集）"
+            "——只有 1 集时请改用纯原片或单集解说"
+        )
 
     variants: list[_Variant] = []
     for span in chosen:
@@ -825,7 +814,10 @@ def _binge_variants(
                 f"第 {span[-1]} 集，收在悬念上——看到一半就想追全集"
             )
         else:
-            reason = f"第 {span[0]}–{span[-1]} 集连着放：这三集冲突最密，看到一半就想追全集"
+            reason = (
+                f"第 {span[0]}–{span[-1]} 集连着放：这 {len(span)} 集冲突最密，"
+                "看到一半就想追全集"
+            )
         variants.append(
             _Variant(
                 name=name,

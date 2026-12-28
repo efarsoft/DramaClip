@@ -14,7 +14,6 @@ from dramaclip.engines.narration.layout import (
     _SOURCE_FIT_TOL_S,
     _fit_start_to_dialogue,
     _layout_cross,
-    _layout_ultra_short,
     _patch_timeline,
     _snap_start,
 )
@@ -657,10 +656,6 @@ def layout_after_tts(
     dialogue_spans: dict[str, list[tuple[float, float]]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """TTS 后统一布局入口：新选景优先，旧方案保留原兜底。"""
-    if plan.mode == "ultra_short_hook" and plan.scene_pool:
-        # 超短与其他布局同契约：返回 (timeline, unplaced)；放不下的核心槽带
-        # required，由 pipeline 收短重配循环与终态错误处理，不再就地裸抛。
-        return _layout_ultra_short(plan, voiced, source_durations, log)
     if has_slot_pool(plan):
         if plan.mode == "full_narration":
             return select_full(

@@ -31,7 +31,6 @@ export const MODE_INFO: readonly ModeInfoItem[] = [
   { mode: 'raw_clip', label: '纯原片剪辑', desc: '不写文案、不配音，几分钟出一条，用来铺量测品', needs: [] },
   { mode: 'intro_narration', label: '片头解说', desc: '前 3 秒决定划不划走，把最炸的放开头', needs: ['copy', 'voice'] },
   { mode: 'cross_narration', label: '交叉解说', desc: '纯解说闷、纯原声看不懂，交替能兼顾', needs: ['copy', 'voice'] },
-  { mode: 'ultra_short_hook', label: '超短悬念版', desc: '最短决策路径，专治划走', needs: ['copy', 'voice'] },
   { mode: 'dialogue_narration', label: '剧情解说', desc: '讲清一段完整冲突，结局留钩，完播高', needs: ['copy', 'voice'] },
   { mode: 'full_narration', label: '全片解说', desc: '一部剧一条高密解说，关键结局留原剧', needs: ['copy', 'voice'] },
   { mode: 'long_story', label: '长剧情', desc: '连着放三集，看到一半就想追全集', needs: ['copy', 'voice'] },
@@ -81,7 +80,7 @@ export const useModeMetaStore = create<ModeMetaState>((set) => ({
         settled: true,
       });
     } catch {
-      // 拉不到就守默认表：九张卡不能因为一次 RPC 失败消失
+      // 拉不到就守默认表：八张卡不能因为一次 RPC 失败消失
       set({ settled: true });
     }
   },

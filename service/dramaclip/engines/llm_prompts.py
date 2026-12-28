@@ -101,7 +101,7 @@ SPECS: list[PromptSpec] = [
     PromptSpec(
         "prompt.copywriter_system",
         "逐槽填词·结构指令",
-        "六种逐槽模式（片头/交叉/超短/全片/双人/独白）共用槽位契约；改坏会让槽位缺内容或串位，拼不成一条完整片。",
+        "六种逐槽模式（片头/交叉/全片/双人/独白/长剧情导语）共用槽位契约；改坏会让槽位缺内容或串位，拼不成一条完整片。",
         _default("dramaclip.engines.narration.copywriter", "_COPY_STRUCTURE_DEFAULT"),
         stage="writing",
     ),
@@ -147,7 +147,7 @@ SPECS: list[PromptSpec] = [
     # 各编排器模块的具名常量；改坏会让该槽位跑偏——片头钩子改坏最贵（黄金 3 秒），
     # 收尾改坏会被审查器拦成不成句。每张卡都必须有槽位真的读它（死登记守卫在
     # tests/engines/narration/test_slot_briefs.py）：剧情解说的文案由编剧提示词
-    # 现写、不逐槽填词，所以这里没有它的卡。
+    # 现写、不逐槽填词，但它的编剧重点走 brief.dialogue_focus（注入解说风格要求）。
     PromptSpec(
         "brief.intro_hook",
         "片头钩子",
@@ -180,17 +180,10 @@ SPECS: list[PromptSpec] = [
         stage="writing",
     ),
     PromptSpec(
-        "brief.hook_ultra",
-        "超短悬念·开场",
-        "超短悬念版开场槽：最炸反差写进第一句、句句递进不铺背景；改坏会让整条短片开头没立住冲突。",
-        _default("dramaclip.engines.narration.modes_w5", "ULTRA_HOOK_BRIEF"),
-        stage="writing",
-    ),
-    PromptSpec(
-        "brief.cta_ultra",
-        "超短悬念·收尾",
-        "超短悬念版收尾槽（撕新缺口、可升级代价式）；改坏会被审查器拦成收尾不成句。",
-        _default("dramaclip.engines.narration.modes_w5", "ULTRA_CTA_BRIEF"),
+        "brief.dialogue_focus",
+        "剧情解说·编剧重点",
+        "剧情解说（含「单冲突高密版」模板卡）写稿时注入解说风格要求；改坏会让开场没钩子、铺背景或收尾泄底，整条片的吸引力一起掉。",
+        _default("dramaclip.engines.narration.script_driver", "DIALOGUE_FOCUS_BRIEF"),
         stage="writing",
     ),
     PromptSpec(

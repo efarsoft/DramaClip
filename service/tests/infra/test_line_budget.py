@@ -56,7 +56,8 @@ _FILE_RATCHET: dict[str, int] = {
     "dramaclip/engines/analysis/asr/audiocpp.py": 821,
     # OCR 识别通道：抽帧调度、字幕带定位、逐行擦除框与跨帧结果合并同属一条管线，
     # 拆开会让字幕带几何与文本相似度阈值多处取数；随 OCR 按阶段拆分偿还。
-    "dramaclip/engines/analysis/subtitle_ocr.py": 973,
+    # 显卡 OCR 档与窄字幕条保护并入同一识别管线，随 OCR 拆分偿还。
+    "dramaclip/engines/analysis/subtitle_ocr.py": 1017,
     # 模式编排总入口：故事线选窗与多形态共用选景仍在同一编排轴，随选窗逻辑拆分。
     "dramaclip/engines/narration/modes/__init__.py": 1046,
     # 剧本写稿链：提示词装配、格式重试与落库同函数族，随写稿链拆分。
@@ -107,7 +108,6 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/layout.py::_layout_cross": 190,
     "dramaclip/engines/narration/layout.py::_patch_timeline": 148,
     "dramaclip/engines/narration/modes_w5.py::build_cross": 134,
-    "dramaclip/engines/narration/modes_w5.py::build_ultra_short": 140,
     # +2：兼容端点 TTS（两处 _EnginePool 调用点带 base_url 透传，2026-12-01）
     "dramaclip/engines/narration/pipeline.py::synthesize_narration_texts": 208,
     # 末轮篇幅/硬违例接受分支与批注留痕增量；随写稿重试循环拆分偿还。
@@ -119,7 +119,6 @@ _FUNC_RATCHET: dict[str, int] = {
     # 全量行帽扫描补登：选题校验、超短布局、纯原片故事线选窗、参数归一与作业
     # 执行的既有超帽函数，先锁现值，随对应链路抽函数/拆模块时降。
     "dramaclip/engines/narration/angles.py::select_angles": 135,
-    "dramaclip/engines/narration/layout.py::_layout_ultra_short": 138,
     "dramaclip/engines/narration/modes/__init__.py::_build_line_raw_clip": 233,
     "dramaclip/engines/narration/params.py::current_params": 138,
     # 自动批量导出主循环：闸序（幂等/名额/软跳过/致命分类）一条轴，拆开即失真；

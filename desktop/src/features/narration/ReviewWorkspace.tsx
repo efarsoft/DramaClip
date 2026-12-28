@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import { Button, Empty } from 'antd';
 import type { NarrationPlan } from '@dramaclip/protocol';
 import { modeLabel, useModeCards } from '../../components/modeMeta';
-import { copyFindingLabel, planCardView } from './planCards';
+import { copyFindingLabel, planCardView, type PlanCardView } from './planCards';
 import { estimatedDurationS, formatDuration, PlanCopyButton } from './PlanCard';
 import { narrationTextsOf, timelineOf } from './planDataSafe';
 
@@ -48,6 +48,7 @@ export function ReviewDetail({
   episodeNumbers,
   rerolling,
   onReroll,
+  onForceExport,
   selected = false,
   selectable = true,
   onToggleSelect,
@@ -57,6 +58,8 @@ export function ReviewDetail({
   episodeNumbers: Record<string, number>;
   rerolling: boolean;
   onReroll: () => void;
+  /** 质量门拦截后的唯一人工出口：打开确认弹窗，带原因放行。 */
+  onForceExport?: () => void;
   /** 左栏勾选态在详情栏的镜像；不传则不显示选择按钮（只读调用方）。 */
   selected?: boolean;
   /** 过不了转化门禁时禁用选择，按钮说明原因。 */
@@ -77,6 +80,7 @@ export function ReviewDetail({
             <span>{card.episodes}</span>
             <span>预计 {formatDuration(estimatedDurationS(plan))}</span>
             {card.overlap !== '' && <span>{card.overlap}</span>}
+            {card.qualityLabel !== '' && <span>{card.qualityLabel}</span>}
           </div>
         </div>
         <div className="dc-rv-detail-actions">
@@ -87,13 +91,20 @@ export function ReviewDetail({
               disabled={!selectable}
               onClick={onToggleSelect}
             >
-              {!selectable ? '不能出片' : selected ? '取消选择' : '加入选择'}
+              {!selectable
+                ? card.forceable ? '需强制导出' : '不能出片'
+                : selected ? '取消选择' : '加入选择'}
             </Button>
           )}
           <PlanCopyButton plan={plan} />
           <Button size="small" loading={rerolling} onClick={onReroll}>
             重掷此条
           </Button>
+          {card.forceable && onForceExport !== undefined && (
+            <Button size="small" danger onClick={onForceExport}>
+              强制导出（已确认）
+            </Button>
+          )}
         </div>
       </header>
 
@@ -104,17 +115,8 @@ export function ReviewDetail({
         {card.feasibilityLabel !== '' && (
           <FeasibilityNotice label={card.feasibilityLabel} detail={card.feasibilityDetail} />
         )}
-        {card.copyFindings.length > 0 && (
-          <div className="dc-rv-findings">
-            {card.copyFindings.map((finding, findingIndex) => (
-              <div key={`${finding.rule}-${finding.where}-${String(findingIndex)}`} className="dc-rv-issue">
-                <strong>{copyFindingLabel(finding)}</strong>
-                <p>{finding.message}</p>
-                {finding.fix !== '' && <p className="dc-rv-fix">改法：{finding.fix}</p>}
-              </div>
-            ))}
-          </div>
-        )}
+        <QualityFindings issues={card.qualityIssues} />
+        <CopyFindings findings={card.copyFindings} />
 
         <h3>旁白文案</h3>
         {scripts.length === 0 ? (
@@ -161,6 +163,43 @@ export function ReviewDetail({
         )}
       </div>
     </section>
+  );
+}
+
+/** 质量门问题单：维度/消息/证据/改法逐条展开；L1 与 L2 靠标题区分。 */
+function QualityFindings({ issues }: { issues: PlanCardView['qualityIssues'] }): ReactElement | null {
+  if (issues.length === 0) return null;
+  return (
+    <div className="dc-rv-findings">
+      {issues.map((issue, issueIndex) => (
+        <div key={`${issue.id}-${String(issueIndex)}`} className="dc-rv-issue">
+          <strong>
+            {`${issue.level === 'L1' ? '质量门' : '建议'}${issue.dimensionLabel !== '' ? ` · ${issue.dimensionLabel}` : ''} · ${issue.rule}`}
+          </strong>
+          <p>{issue.message}</p>
+          {issue.evidence.length > 0 && (
+            <p className="dc-rv-muted">{`证据：${issue.evidence.join('；')}`}</p>
+          )}
+          {issue.fix !== '' && <p className="dc-rv-fix">{`改法：${issue.fix}`}</p>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 文案体检问题单：只渲染服务端 copy 结论。 */
+function CopyFindings({ findings }: { findings: PlanCardView['copyFindings'] }): ReactElement | null {
+  if (findings.length === 0) return null;
+  return (
+    <div className="dc-rv-findings">
+      {findings.map((finding, findingIndex) => (
+        <div key={`${finding.rule}-${finding.where}-${String(findingIndex)}`} className="dc-rv-issue">
+          <strong>{copyFindingLabel(finding)}</strong>
+          <p>{finding.message}</p>
+          {finding.fix !== '' && <p className="dc-rv-fix">改法：{finding.fix}</p>}
+        </div>
+      ))}
+    </div>
   );
 }
 

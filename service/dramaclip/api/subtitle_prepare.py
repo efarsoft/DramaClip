@@ -25,9 +25,15 @@ from dramaclip.engines.analysis.dialogue_windows import (
     timed_spans_from_json,
 )
 from dramaclip.engines.analysis.models import SpeechZone
-from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration import mode_templates
+from dramaclip.engines.narration.models import PlanData, TimelineSegment
 from dramaclip.engines.subtitle import presets as subtitle_presets
-from dramaclip.engines.subtitle.ass_generator import Canvas, build_ass, line_char_cap
+from dramaclip.engines.subtitle.ass_generator import (
+    Canvas,
+    build_ass,
+    line_char_cap,
+    split_subtitle_text,
+)
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 
 
@@ -40,14 +46,24 @@ class SubtitlePreparer:
         plan_data: PlanData,
         export_id: str,
         out_size: tuple[int, int],
+        *,
+        card_id: str | None = None,
+        variant_flavor: str | None = None,
     ) -> None:
         self.context = context
         self.plan_data = plan_data
         self.export_id = export_id
         self.out_size = out_size
-        self.preset = subtitle_presets.get_preset(
-            context.settings.get("subtitle.default_preset")
-        )
+        self.variant_flavor = variant_flavor
+        preset_id = context.settings.get("subtitle.default_preset")
+        if card_id:
+            # 出片模板卡自带字幕预设：卡片参数优先于全局默认（金句大字= climax）
+            override = mode_templates.resolve(card_id, context.settings).params.get(
+                "subtitle.default_preset"
+            )
+            if override:
+                preset_id = override
+        self.preset = subtitle_presets.get_preset(preset_id)
         self.canvas = Canvas(*out_size)
         # 台词保护区的库内兜底源：分析层 asr_segments 按集预取一次。
         # 优先级在编码器里判：源视频同名 .srt（人工校对过的手工字幕）优先，
@@ -163,7 +179,11 @@ class SubtitlePreparer:
         """
         if not (0 <= segment_index < len(self.plan_data.timeline)):
             return None
-        episode_id = self.plan_data.timeline[segment_index].episode_id
+        segment = self.plan_data.timeline[segment_index]
+        episode_id = segment.episode_id
+        quote = str(segment.subtitle_text or "").strip()
+        if self.variant_flavor == "quote_card" and quote:
+            return self._quote_card_subtitle(segment_index, segment, quote, win_start, win_end)
         items = self.dialogue_items.get(episode_id) or []
         cropped = crop_dialogue_lines(items, win_start, win_end)
         if not cropped:
@@ -190,4 +210,54 @@ class SubtitlePreparer:
             cropped, win_start, self.subtitle_erase_windows.get(episode_id) or []
         )
         self.clock_stats.append((len(cropped), checked, stray))
+        return str(ass_path)
+
+    def _quote_card_subtitle(
+        self,
+        segment_index: int,
+        segment: TimelineSegment,
+        text: str,
+        win_start: float,
+        win_end: float,
+    ) -> str | None:
+        """金句大字卡：整段只烧该段最强的一句（已回链原台词），按字数比例占满窗口。"""
+        cap = line_char_cap(self.preset, self.canvas)
+        chunks = split_subtitle_text(text, cap)
+        total = sum(len(chunk) for chunk in chunks)
+        duration = max(win_end - win_start, 0.0)
+        if total <= 0 or duration <= 0:
+            return None
+        lines: list[dict[str, Any]] = []
+        cursor = 0.0
+        for chunk in chunks:
+            span = duration * len(chunk) / total
+            lines.append(
+                {
+                    "start": cursor,
+                    "end": cursor + span,
+                    "text": chunk,
+                    "emotion_label": segment.emotion_label,
+                    "speaker_label": segment.speaker_label,
+                }
+            )
+            cursor += span
+        self.burned_lines[segment_index] = [
+            (float(line["start"]), float(line["end"]), str(line["text"])) for line in lines
+        ]
+        ass_dir = self.context.work_dir / "export" / self.export_id
+        ass_dir.mkdir(parents=True, exist_ok=True)
+        ass_path = ass_dir / f"seg_{segment_index:03d}.ass"
+        ass_path.write_text(
+            build_ass(
+                lines,
+                self.preset,
+                source_band=self._cover_rect(segment.episode_id),
+                play_res=self.out_size,
+            ),
+            encoding="utf-8",
+        )
+        checked, stray = _clock_audit(
+            lines, win_start, self.subtitle_erase_windows.get(segment.episode_id) or []
+        )
+        self.clock_stats.append((len(lines), checked, stray))
         return str(ass_path)

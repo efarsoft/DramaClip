@@ -18,10 +18,11 @@ from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import (
     copywriter,
     diversity,
-    mode_audit,
     mode_meta,
     mode_templates,
     overlap,
+    quality_gate,
+    raw_variants,
     script_driver,
     scriptwriter,
     story_arc,
@@ -43,9 +44,9 @@ from dramaclip.flows.narration import (
     _casting_for,
     _collect_prior_texts,
     _deterministic_variants,
+    _finalize_scripted_retell,
     _inject_run_settings,
     _reject_same_episode_sibling,
-    _retell_gate,
     _rewrite_copy_until_retellable,
     _score_batch,
     _settle_failed,
@@ -297,6 +298,17 @@ def _task_axis_for(mode: str, tasks: list[str]) -> list[str]:
     return [""] if not task_scoped(mode) else tasks
 
 
+def _unit_promo_and_raw(
+    resolved: mode_templates.ResolvedMode, raw: RawClipOptions
+) -> tuple[str, RawClipOptions]:
+    """模板卡的默认交付形态与纯原片形态标记（M1b）：卡片 promo_tasks 作默认形态。"""
+    promo = resolved.promo_tasks[0] if resolved.promo_tasks else ""
+    flavor = raw_variants.flavor_of(resolved.params, resolved.promo_tasks)
+    if resolved.base == "raw_clip" and flavor:
+        raw = raw.model_copy(update={"variant_flavor": flavor})
+    return promo, raw
+
+
 def _traced_angle_variants(
     context: AppContext,
     resolved: mode_templates.ResolvedMode,
@@ -322,7 +334,9 @@ def _traced_angle_variants(
     ):
         if mode == "long_story":
             # 确定性编排，变体轴只有「换一段集」：不跑选题模型，也就不会烧 token
-            return _binge_variants(context, label, episode_inputs, k, excluded_angles)
+            return _binge_variants(
+                context, label, episode_inputs, k, excluded_angles, settings
+            )
         if mode in _ZERO_COPY_MODES:
             try:
                 return _angle_variants(
@@ -446,6 +460,8 @@ def _run_plan_variants(
                 break
             label = mode_meta.merged_labels(settings).get(mode, mode)
             # 多目标批的标签带目标后缀，用户才分得清这条是拉新还是留存
+            unit_promo, unit_raw = _unit_promo_and_raw(engine[mode], raw_generation)
+            promo = task or unit_promo
             head = (
                 label
                 if len(axes[mode]) == 1
@@ -461,7 +477,7 @@ def _run_plan_variants(
             try:
                 variants = _traced_angle_variants(
                     context, engine[mode], label, episode_inputs, settings, k,
-                    effective_excluded, job_id, project_id, promo_task=task,
+                    effective_excluded, job_id, project_id, promo_task=promo,
                     recent_angles=recent_angles, candidate_storylines=candidate_storylines,
                 )
                 if mode in _ZERO_COPY_MODES and (history.soft_names or history.soft_sigs):
@@ -530,8 +546,8 @@ def _run_plan_variants(
                                 past_copies=past_copies or None,
                                 speaker_mapping=speaker_mapping,
                                 accepted_plans=accepted,
-                                promo_task=task,
-                                raw_options=raw_generation,
+                                promo_task=promo,
+                                raw_options=unit_raw,
                                 history_spans=history_spans,
                             )
                     finally:
@@ -694,26 +710,27 @@ def _plan_one(
         )
         plan, used_ids = script_driver.script_dialogue_plan(
             scoped,
-            settings,
+            resolved.layer(settings),
             angle_block=angle_block,
             trace_dir=trace_dir,
             past_copies=past_copies,
         )
-        plan = plan.model_copy(
-            update={
-                "spine": variant.spine,
-                "arc": variant.arc,
-                "style_seed": style_seed.label_of(settings),
-                "promo_task": promo_task,
-                "evidence_warnings": list(variant.evidence_warnings),
-            }
-        )
+        meta = {
+            "spine": variant.spine,
+            "arc": variant.arc,
+            "style_seed": style_seed.label_of(settings),
+            "promo_task": promo_task,
+            "evidence_warnings": list(variant.evidence_warnings),
+        }
+        plan = plan.model_copy(update=meta)
         _warn_high_overlap(context.notifier, plan, accepted_plans or [])
-        # 复述质检：不达标只留痕不自动重写——整篇重写与首稿同价，是否换血让
-        # 不达标率数据说话；卡点进通知面与 trace，人工裁决「重掷此条」。
-        _retell_gate(plan, settings, trace_dir, context.notifier, context=context)
+        plan = _finalize_scripted_retell(
+            context, plan, scoped=scoped, settings=resolved.layer(settings),
+            angle_block=angle_block, trace_dir=trace_dir, past_copies=past_copies, meta=meta,
+        )
+        used_ids = sorted({seg.episode_id for seg in plan.timeline})
         # 剧本驱动没有 material（时间轴自带台词窗），只按声明的取材集查越界。
-        return mode_audit.apply(plan, episodes=used_ids), used_ids
+        return quality_gate.finalize(plan, episodes=used_ids), used_ids
     scenes, highlights, material = _casting_for(
         context, episodes, variant, speaker_mapping=speaker_mapping
     )
@@ -806,7 +823,5 @@ def _plan_one(
             "evidence_warnings": list(variant.evidence_warnings),
         }
     )
-    # 模式结构审查放在最后：此时文案已定稿、时间轴已回填，查的是「这个模式
-    # 承诺的形态到底有没有发生」。与 copy 缺陷并列落库（本函数只追加不覆盖）。
-    plan = mode_audit.apply(plan, material=material, episodes=used_ids)
-    return plan, used_ids
+    # 模式结构审查 + 质量门收口放在最后：文案已定稿、时间轴已回填。
+    return quality_gate.finalize(plan, material=material, episodes=used_ids), used_ids

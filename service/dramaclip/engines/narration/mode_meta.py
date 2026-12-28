@@ -1,4 +1,4 @@
-"""模式卡元数据：内置九卡的默认展示表 + settings 覆盖的合并视图。
+"""模式卡元数据：内置八卡的默认展示表 + settings 覆盖的合并视图。
 
 A 批（模式配置化）：label/desc 可改、可隐藏、可排序。默认值只有这里一份——
 ``pipeline.MODE_LABELS`` 引用本表的标签（进 prompt 与日志的那个名字跟用户改的
@@ -39,11 +39,6 @@ _DEFAULTS: tuple[dict[str, str], ...] = (
         "mode": "cross_narration",
         "label": "交叉解说",
         "desc": "纯解说闷、纯原声看不懂，交替能兼顾",
-    },
-    {
-        "mode": "ultra_short_hook",
-        "label": "超短悬念版",
-        "desc": "最短决策路径，专治划走",
     },
     {
         "mode": "dialogue_narration",
@@ -100,7 +95,7 @@ class ModeCard:
 
 
 def default_cards() -> tuple[ModeCard, ...]:
-    """内置九卡的默认视图（无覆盖）：网格序 = _DEFAULTS 排列序。"""
+    """内置八卡的默认视图（无覆盖）：网格序 = _DEFAULTS 排列序。"""
     return tuple(
         ModeCard(
             mode=entry["mode"],
@@ -119,7 +114,7 @@ def default_cards() -> tuple[ModeCard, ...]:
 def parse_overrides(settings: dict[str, str]) -> dict[str, dict[str, object]]:
     """读 settings 里的覆盖块：字段级白名单清洗，坏值丢弃不整卡拒绝。
 
-    JSON 坏了回空表——九张卡不能因为一条手改坏的 JSON 全灭；未知模式与未知
+    JSON 坏了回空表——内置卡不能因为一条手改坏的 JSON 全灭；未知模式与未知
     字段同罪丢弃（内置卡下线是代码裁决的事，不是配置能干的事）。
     """
     raw = settings.get(SETTINGS_KEY, "")
@@ -187,8 +182,9 @@ def merged_cards(settings: dict[str, str]) -> list[ModeCard]:
     builtin = sorted(
         _builtin_cards(overrides), key=lambda card: (card.order, default_order_of(card.mode))
     )
+    # 出片模板卡：内置卡在前、用户卡在后（all_templates 已按此序），都挂到各自基础卡后。
     by_base: dict[str, list[mode_templates.ModeTemplate]] = {}
-    for template in mode_templates.parse_templates(settings).values():
+    for template in mode_templates.all_templates(settings).values():
         by_base.setdefault(template.base, []).append(template)
     cards: list[ModeCard] = []
     for card in builtin:

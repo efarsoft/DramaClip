@@ -219,7 +219,8 @@ def _emit_render_stats(
     """
     if stats_sink is None:
         return
-    phases = state.get("phase_s") if isinstance(state.get("phase_s"), dict) else {}
+    raw_phases = state.get("phase_s")
+    phases: dict[str, Any] = raw_phases if isinstance(raw_phases, dict) else {}
     payload: dict[str, Any] = {
         "passes": 2 if state.get("fallback") else 1,
         "segments": int(state.get("last_segments") or 0),

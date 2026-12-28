@@ -443,3 +443,75 @@ describe('按解说模式分组', () => {
     expect(only.issueCount).toBe(1);
   });
 });
+
+describe('质量门三色分级', () => {
+  const defect = (over: Record<string, unknown> = {}) => ({
+    target: 'quality' as const,
+    rule_id: 'quality_hook_failed',
+    reason_code: 'quality_hook_failed',
+    layer: 'quality',
+    severity: 'hard' as const,
+    dimension: 'Q1' as const,
+    quality_level: 'L1' as const,
+    message: '开场是问候/自介，前 3 秒留不住人',
+    fix_hint: '第一句直接抛冲突',
+    location: 'timeline[0]',
+    evidence: ['hook_power=5'],
+    ...over,
+  });
+
+  it('质量未达标：橙色分级、不可勾选但可强制导出，问题单带维度证据改法', () => {
+    const view = planCardView(plan({ status: 'needs_review', defects: [defect()] }));
+    expect(view.grade).toBe('quality');
+    expect(view.qualityState).toBe('fail');
+    expect(view.qualityLabel).toBe('质量未达标');
+    expect(view.pickable).toBe(false);
+    expect(view.forceable).toBe(true);
+    expect(view.gate).toContain('质量未达标');
+    expect(view.gate).toContain('强制导出');
+    expect(view.qualityIssues).toHaveLength(1);
+    expect(view.qualityIssues[0]?.dimensionLabel).toBe('开场钩子');
+    expect(view.qualityIssues[0]?.evidence).toEqual(['hook_power=5']);
+    expect(view.qualityIssues[0]?.fix).toBe('第一句直接抛冲突');
+  });
+
+  it('质检未测：与未达标分开标注，同样需人工确认', () => {
+    const view = planCardView(
+      plan({
+        status: 'needs_review',
+        defects: [defect({ rule_id: 'quality_hook_untested' })],
+      }),
+    );
+    expect(view.qualityState).toBe('untested');
+    expect(view.qualityLabel).toBe('质检未测');
+    expect(view.forceable).toBe(true);
+  });
+
+  it('只有 L2 建议时保持可勾选，归为劝告级', () => {
+    const view = planCardView(
+      plan({
+        status: 'ready',
+        defects: [defect({ rule_id: 'MODE_ORDER_INVERTED', quality_level: 'L2', severity: 'soft' })],
+      }),
+    );
+    expect(view.qualityState).toBe('pass');
+    expect(view.pickable).toBe(true);
+    expect(view.forceable).toBe(false);
+    expect(view.grade).toBe('advisory');
+  });
+
+  it('硬伤阻断：红色分级，不可勾选也不可强制导出', () => {
+    const view = planCardView(plan({ status: 'draft', block_reason: '空时间轴' }));
+    expect(view.grade).toBe('blocked');
+    expect(view.pickable).toBe(false);
+    expect(view.forceable).toBe(false);
+  });
+
+  it('一键出片候选排除质量未达标方案', () => {
+    const ids = quickCutCandidateIds([
+      plan({ id: 'ok', status: 'ready' }),
+      plan({ id: 'held', status: 'needs_review', defects: [defect()] }),
+    ]);
+    expect(ids).toEqual(['ok']);
+  });
+});

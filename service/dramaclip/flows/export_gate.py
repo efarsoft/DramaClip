@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from dramaclip.engines.narration import quality_gate
 from dramaclip.engines.narration.conversion import blockers
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.transport.rpc import RpcDomainError
@@ -26,6 +27,7 @@ REASON_EMPTY_TIMELINE = "empty_timeline"
 REASON_MISSING_COPY = "missing_copy"
 REASON_PLAN_DEFECT = "plan_defect"
 REASON_VOICE_UNAVAILABLE = "voice_unavailable"
+REASON_QUALITY_HOLD = "quality_hold"
 
 ERR_PLAN_NOT_RENDERABLE = -32407
 
@@ -65,12 +67,58 @@ class RenderGuardRejected(RpcDomainError):
         self.reason_code = reason_code
 
 
-def assert_renderable(plan_row: dict[str, Any], plan_data: PlanData) -> None:
+def _quality_rows(plan_row: dict[str, Any], plan_data: PlanData) -> Any:
+    row_defects = plan_row.get("defects") if isinstance(plan_row, dict) else None
+    return row_defects if row_defects else plan_data.defects
+
+
+def _quality_reason_text(reasons: list[str]) -> str:
+    return "、".join(reasons) if reasons else "未标注具体原因"
+
+
+def assert_renderable(
+    plan_row: dict[str, Any],
+    plan_data: PlanData,
+    *,
+    force_quality_hold: bool = False,
+    allow_untested_quality: bool = False,
+) -> None:
     """提交/重试前的可渲染性守卫：方案行必须是拿去就能渲的成品输入。
+
+    质量门三态：needs_review / 质量 fail 默认拦为 quality_hold；untested
+    默认同样不放行，只有项目显式打开 allow_untested_quality 或人工强制放行才过。
+    L0 硬伤（draft / 空时间轴 / 缺文案 / blockers）任何开关都不能绕过。
     """
-    if plan_row["status"] != "ready":
+    status = str(plan_row["status"])
+    rows = _quality_rows(plan_row, plan_data)
+    state = quality_gate.state_of_defects(rows)
+    reasons = quality_gate.reasons_of(rows)
+    untested_only = state == "untested" and all(
+        reason in quality_gate.UNTESTED_REASONS for reason in reasons
+    )
+    allow_untested = untested_only and allow_untested_quality
+    if status == "needs_review" and not (force_quality_hold or allow_untested):
+        label = "未测" if state == "untested" else "未达标"
         raise RenderGuardRejected(
-            REASON_PLAN_NOT_READY, f"方案状态为 {plan_row['status']}，不可渲染"
+            REASON_QUALITY_HOLD,
+            f"方案质量{label}（{_quality_reason_text(reasons)}），"
+            "需人工确认「强制导出」后放行",
+        )
+    if status not in ("ready", "needs_review"):
+        raise RenderGuardRejected(
+            REASON_PLAN_NOT_READY, f"方案状态为 {status}，不可渲染"
+        )
+    if state == "fail" and not force_quality_hold:
+        raise RenderGuardRejected(
+            REASON_QUALITY_HOLD,
+            f"方案质量未达标（{_quality_reason_text(reasons)}），"
+            "需人工确认「强制导出」后放行",
+        )
+    if state == "untested" and not (force_quality_hold or allow_untested_quality):
+        raise RenderGuardRejected(
+            REASON_QUALITY_HOLD,
+            f"方案质检未测（{_quality_reason_text(reasons)}）——未测不等于通过，"
+            "需人工确认或打开「允许未质检出片」",
         )
     if not plan_data.timeline:
         raise RenderGuardRejected(REASON_EMPTY_TIMELINE, "编排时间轴为空")

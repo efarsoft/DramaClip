@@ -55,8 +55,8 @@ beforeEach(() => {
 });
 
 describe('默认表（静态兜底）', () => {
-  it('九种可供应模式都有中文名（模式九宫格的可选面就是这张表）', () => {
-    expect(MODE_INFO).toHaveLength(9);
+  it('八种可供应模式都有中文名（模式可选面就是这张表）', () => {
+    expect(MODE_INFO).toHaveLength(8);
     expect(MODE_INFO.every((item) => item.label !== '' && item.desc !== '')).toBe(true);
     expect(modeLabel('dialogue_narration')).toBe('剧情解说');
   });
@@ -71,9 +71,9 @@ describe('默认表（静态兜底）', () => {
     expect(modeLabel(undefined)).toBe('成片');
   });
 
-  it('兜底视图与服务端默认同构：九卡、无隐藏、order=内置序', () => {
+  it('兜底视图与服务端默认同构：八卡、无隐藏、order=内置序', () => {
     const cards = modeCards();
-    expect(cards).toHaveLength(9);
+    expect(cards).toHaveLength(8);
     expect(cards.every((item) => !item.hidden && !item.overridden)).toBe(true);
     expect(cards.map((item) => item.mode)).toEqual(MODE_INFO.map((item) => item.mode));
   });

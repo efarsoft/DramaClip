@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -592,3 +593,81 @@ def test_submit_still_rejects_hard_timeline_blocker(
     rejection = result["rejected"][0]
     assert rejection["reason_code"] == "plan_defect"
     assert "起点为负" in rejection["reason"]
+
+
+def _quality_row(code: str) -> dict[str, Any]:
+    return {
+        "target": "quality",
+        "rule_id": code,
+        "reason_code": code,
+        "layer": "quality",
+        "dimension": "Q1",
+        "quality_level": "L1",
+        "severity": "hard",
+        "message": code,
+        "fix_hint": "重写",
+        "evidence": [],
+    }
+
+
+def test_submit_quality_hold_rejected_then_force_releases(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(export_api, "_run_export", lambda *_a, **_k: None)
+    _project_id, plan_id = _seed_plan(memory_db, tmp_path, _voiced_plan(tmp_path))
+    plans_repo.set_gate(
+        memory_db,
+        plan_id,
+        status="needs_review",
+        defects_json=json.dumps([_quality_row("quality_hook_failed")], ensure_ascii=False),
+    )
+    harness = _harness(memory_db, tmp_path)
+
+    blocked = _rpc(harness, "export.submit", {"plan_ids": [plan_id]})
+    assert blocked["exports"] == []
+    assert blocked["rejected"][0]["reason_code"] == "quality_hold"
+    assert "强制导出" in blocked["rejected"][0]["reason"]
+
+    forced = _rpc(
+        harness,
+        "export.submit",
+        {"plan_ids": [plan_id], "force_quality_hold": True, "override_reason": "人工确认"},
+    )
+    assert len(forced["exports"]) == 1 and forced["rejected"] == []
+
+
+def test_submit_draft_cannot_be_forced(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(export_api, "_run_export", lambda *_a, **_k: None)
+    _project_id, plan_id = _seed_plan(
+        memory_db, tmp_path, _voiced_plan(tmp_path), status="draft"
+    )
+    harness = _harness(memory_db, tmp_path)
+
+    result = _rpc(
+        harness,
+        "export.submit",
+        {"plan_ids": [plan_id], "force_quality_hold": True},
+    )
+    assert result["exports"] == []
+    assert result["rejected"][0]["reason_code"] == "plan_not_ready"
+
+
+def test_submit_untested_allowed_by_project_switch(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(export_api, "_run_export", lambda *_a, **_k: None)
+    _project_id, plan_id = _seed_plan(memory_db, tmp_path, _voiced_plan(tmp_path))
+    plans_repo.set_gate(
+        memory_db,
+        plan_id,
+        status="needs_review",
+        defects_json=json.dumps([_quality_row("quality_hook_untested")], ensure_ascii=False),
+    )
+    harness = _harness(memory_db, tmp_path)
+    assert _rpc(harness, "export.submit", {"plan_ids": [plan_id]})["exports"] == []
+
+    harness.context.settings["export.allow_untested_quality"] = "1"
+    allowed = _rpc(harness, "export.submit", {"plan_ids": [plan_id]})
+    assert len(allowed["exports"]) == 1 and allowed["rejected"] == []

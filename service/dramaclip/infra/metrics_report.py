@@ -54,12 +54,14 @@ def _dist(values: list[float]) -> dict[str, float | int] | None:
     if not values:
         return None
     total = sum(values)
+    p50 = _percentile(values, 0.5)
+    p95 = _percentile(values, 0.95)
     return {
         "n": len(values),
         "sum": round(total, 3),
         "avg": round(total / len(values), 3),
-        "p50": _percentile(values, 0.5),
-        "p95": _percentile(values, 0.95),
+        "p50": p50 if p50 is not None else 0.0,
+        "p95": p95 if p95 is not None else 0.0,
         "max": round(max(values), 3),
     }
 

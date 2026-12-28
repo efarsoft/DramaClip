@@ -21,7 +21,7 @@ from tests.api.test_plan_variants import (
 
 
 @pytest.mark.parametrize(
-    "mode", ["intro_narration", "cross_narration", "ultra_short_hook"]
+    "mode", ["intro_narration", "cross_narration"]
 )
 def test_rule_mode_back_to_ready(
     mode: str,
@@ -46,6 +46,9 @@ def test_rule_mode_back_to_ready(
     plan = PlanData.model_validate(row["plan_data"])
     from dramaclip.engines.narration.conversion import defects
 
-    assert row["status"] == "ready", (
+    assert row["status"] == "needs_review", (
         f"{mode} 仍 draft：defects={defects(plan)}——规则模式生产线断着"
     )
+    assert any(
+        item.get("reason_code") == "quality_hook_untested" for item in row["defects"]
+    ), "评分尾段未跑（测试不连 LLM）→ 钩子未测，待复核而非坏片"
