@@ -15,7 +15,10 @@ from pathlib import Path
 import pytest
 
 from dramaclip.engines.analysis import pause_split
-from dramaclip.engines.analysis.asr.cloud import DashscopeCloudAsrEngine
+from dramaclip.engines.analysis.asr.cloud import (
+    DashscopeCloudAsrEngine,
+    duration_chunks,
+)
 from dramaclip.engines.analysis.diarize import _speaker_label
 
 
@@ -140,6 +143,76 @@ def test_single_chunk_does_not_open_pool(
     assert peak == 1
     assert len(segments) == 1
     assert segments[0].speaker == _speaker_label(0)
+
+
+def test_diarized_short_audio_uses_one_full_clip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """分离模式不能按短句停顿切碎：每片独立分离会把不同说话人都编号成 0。"""
+    wav = tmp_path / "ep.wav"
+    _write_wav(wav, seconds=0.1)
+
+    def fail_if_pause_split(*_args, **_kwargs):
+        raise AssertionError("开启说话人分离时，短音频应整段请求，不做停顿切分")
+
+    monkeypatch.setattr(pause_split, "speech_clips", fail_if_pause_split)
+
+    engine = DashscopeCloudAsrEngine(api_key="sk-test", diarization=True)
+    chunks = engine._chunks(wav)
+
+    assert len(chunks) == 1
+    assert chunks[0].start == 0.0
+    assert round(chunks[0].end, 3) == 0.1
+
+
+def test_duration_chunks_are_contiguous_and_bounded() -> None:
+    assert duration_chunks(101.0, 240.0) == [pause_split.Clip(0.0, 101.0)]
+
+    chunks = duration_chunks(500.0, 240.0)
+
+    assert len(chunks) == 3
+    assert chunks[0].start == 0.0
+    assert chunks[-1].end == 500.0
+    assert all(
+        right.start == left.end for left, right in zip(chunks, chunks[1:], strict=False)
+    )
+    assert all(clip.end - clip.start <= 240.0 for clip in chunks)
+
+
+def test_diarized_transcribe_preserves_native_speaker_ids(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    wav = tmp_path / "ep.wav"
+    _write_wav(wav, seconds=0.1)
+    engine = DashscopeCloudAsrEngine(api_key="sk-test", diarization=True)
+
+    def fake_split(_wav_path: Path, chunks: list[pause_split.Clip], _work_dir: Path):
+        return [(clip, tmp_path / f"clip-{index}.wav") for index, clip in enumerate(chunks)]
+
+    call_count = 0
+
+    def fake_call(_clip_path: Path, *, sample_rate: int, clip_seconds: float):
+        nonlocal call_count
+        call_count += 1
+        return [
+            _sentence("经理质问", 0),
+            _sentence("工人申辩", 1),
+            _sentence("配角插话", 2),
+            _sentence("路人劝阻", 3),
+        ]
+
+    monkeypatch.setattr(pause_split, "split_wav", fake_split)
+    monkeypatch.setattr(engine, "_call", fake_call)
+
+    segments = engine.transcribe(wav)
+
+    assert call_count == 1
+    assert [segment.speaker for segment in segments] == [
+        _speaker_label(0),
+        _speaker_label(1),
+        _speaker_label(2),
+        _speaker_label(3),
+    ]
 
 
 def test_chunk_failure_propagates(

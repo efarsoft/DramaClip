@@ -170,6 +170,7 @@ def _stub_sync_asr(
         return _BytesResp(json.dumps({"output": output}).encode("utf-8"))
 
     monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    return clips
 
 
 def test_dashscope_asr_chunks_offsets_and_call_shape(
@@ -177,7 +178,7 @@ def test_dashscope_asr_chunks_offsets_and_call_shape(
 ) -> None:
     """逐片同步调用：片起点偏移锚定整集时间轴；参数带 format/sample_rate/分离开关。"""
     captured: dict[str, Any] = {}
-    _stub_sync_asr(
+    clips = _stub_sync_asr(
         monkeypatch,
         captured,
         [
@@ -207,7 +208,10 @@ def test_dashscope_asr_chunks_offsets_and_call_shape(
     )
     wav = tmp_path / "ep.wav"
     _write_wav(wav)
-    segments = DashscopeCloudAsrEngine(api_key="sk-test").transcribe(wav)
+    engine = DashscopeCloudAsrEngine(api_key="sk-test")
+    # 本用例验证多片偏移；真实短音频分离路径会整段提交，因此显式构造超长切片。
+    monkeypatch.setattr(engine, "_chunks", lambda _wav_path: clips)
+    segments = engine.transcribe(wav)
     assert [(s.start, s.end, s.text) for s in segments] == [
         (0.1, 1.5, "陛下大事不好"),
         (2.2, 3.2, "何事惊慌"),
@@ -253,7 +257,9 @@ def test_dashscope_asr_chunk_fallback_is_traced(
     wav = tmp_path / "ep.wav"
     _write_wav(wav, seconds=2.0)
 
-    chunks = DashscopeCloudAsrEngine(api_key="sk-test")._chunks(wav)
+    chunks = DashscopeCloudAsrEngine(
+        api_key="sk-test", diarization=False
+    )._chunks(wav)
 
     assert [(c.start, c.end) for c in chunks] == [(0.0, 2.0)]
     assert "停顿切分" in caplog.text

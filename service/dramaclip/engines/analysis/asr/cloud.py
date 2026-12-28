@@ -7,10 +7,13 @@
 ``{base}/services/aigc/multimodal-generation/generation``，本地切片编码成
 Data URI 随请求发送，不再依赖 dashscope SDK 或 OSS 上传。
 
-整集 wav 先按能量停顿切 ≤4 分钟片（官方单次上限 5 分钟），逐片转写后按片
-起点偏移合并。qwen-audio-3.1 系开启 ``speaker_diarization_enabled`` 时响应
-带 ``output.sentences``；未开启时是单个 ``output.sentence``，两条形态都要读。
-各片独立分离，跨片编号不保证对齐——已知局限。
+整集 wav 按接口时长上限切片（官方单次上限 5 分钟，代码留余量取 4 分钟），
+逐片转写后按片起点偏移合并。开启说话人分离时不能按短句停顿切碎：每个短请求
+都会独立编号，不同说话人可能都被编成 0，再按数字跨片合并会塌缩角色；因此短集
+整段提交，超长音频只在时长上限附近硬等分。未开启分离时保留能量停顿切分，以
+改善 BGM 素材的句界和字级时间戳。qwen-audio-3.1 系开启
+``speaker_diarization_enabled`` 时响应带 ``output.sentences``；未开启时是单个
+``output.sentence``，两条形态都要读。超长硬切片各自分离，跨片编号不保证对齐。
 """
 
 from __future__ import annotations
@@ -48,6 +51,18 @@ _HTTP_TIMEOUT_S = 180
 #: 保守取 2——单片是数 MB~十余 MB Base64，弱网上行与云端 QPS 都不适合更高并发；
 #: 短剧单集通常只有一片，此时根本不开线程池。
 _CHUNK_WORKERS = 2
+
+
+def duration_chunks(duration_s: float, max_chunk_s: float) -> list[pause_split.Clip]:
+    """按时长上限等分；短音频保持一整段，给云端分离完整上下文。"""
+    if duration_s <= max_chunk_s:
+        return [pause_split.Clip(0.0, duration_s)]
+    parts = int(duration_s / max_chunk_s) + 1
+    step = duration_s / parts
+    return [
+        pause_split.Clip(k * step, duration_s if k == parts - 1 else (k + 1) * step)
+        for k in range(parts)
+    ]
 
 
 def _error_fields(detail: str) -> tuple[str, str]:
@@ -181,7 +196,20 @@ class DashscopeCloudAsrEngine:
         return results
 
     def _chunks(self, wav_path: Path) -> list[pause_split.Clip]:
-        """能量停顿切 ≤_CHUNK_S 片；分析失败退整条，超限片硬等分兜底。"""
+        """返回提交片；分离模式保上下文，非分离模式按能量停顿改善句界。"""
+        if self._diarization:
+            with wave.open(str(wav_path), "rb") as wf:
+                duration = wf.getnframes() / wf.getframerate()
+            chunks = duration_chunks(duration, self._CHUNK_S)
+            if len(chunks) > 1:
+                _LOGGER.warning(
+                    "音频超过 %.0fs，已硬等分为 %d 片；各云端切片独立做说话人分离，"
+                    "跨片角色编号不保证一致",
+                    self._CHUNK_S,
+                    len(chunks),
+                )
+            return chunks
+
         try:
             clips = pause_split.speech_clips(wav_path, max_clip_s=self._CHUNK_S)
         except (OSError, pause_split.PauseAnalysisUnavailable) as exc:
