@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from dramaclip.engines.analysis.dialogue_windows import timed_spans_from_json
 from dramaclip.engines.analysis.models import AsrSegment
-from dramaclip.engines.narration.plan_inputs import silences_of, timed_spans_from_json
+from dramaclip.engines.narration.plan_inputs import silences_of
 
 
 def _zones(*spans: tuple[float, float]) -> SimpleNamespace:

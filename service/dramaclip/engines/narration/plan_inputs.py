@@ -13,9 +13,13 @@ casting 原料（AudioFeatures / 静音区间 / 拍点 / 窗口表 / 切点表 /
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from typing import Any
 
+from dramaclip.engines.analysis.dialogue_windows import (
+    coerce_spans,
+    gap_spans,
+    merge_span_groups,
+)
 from dramaclip.engines.analysis.models import AudioFeatures
 from dramaclip.engines.semantic.models import ConflictScore, HighlightSegment
 
@@ -26,61 +30,6 @@ def audio_of(raw: Any) -> Any:
         return AudioFeatures.model_validate(json.loads(raw) if raw else {})
     except (json.JSONDecodeError, TypeError, ValueError):
         return None
-
-
-def _timed_spans(items: Any) -> list[tuple[float, float]]:
-    """把带 start/end 的对象整理成有序、合并重叠后的时间区间。
-
-    坏对象/负时长逐条跳过；调用方传入的是已解析模型，仍保留宽容解析是因为旧数据
-    或测试替身可能缺字段。
-    """
-    spans: list[tuple[float, float]] = []
-    for item in items or []:
-        try:
-            if isinstance(item, (tuple, list)) and len(item) >= 2:
-                start, end = float(item[0]), float(item[1])
-            elif isinstance(item, Mapping):
-                start, end = float(item["start"]), float(item["end"])
-            else:
-                start, end = float(item.start), float(item.end)
-            start = max(0.0, start)
-        except (AttributeError, KeyError, TypeError, ValueError):
-            continue
-        if end > start:
-            spans.append((start, end))
-    spans.sort()
-
-    merged: list[list[float]] = []
-    for start, end in spans:
-        if not merged or start > merged[-1][1] + 1e-6:
-            merged.append([start, end])
-        else:
-            merged[-1][1] = max(merged[-1][1], end)
-    return [(start, end) for start, end in merged]
-
-
-def timed_spans_from_json(raw: Any) -> list[tuple[float, float]]:
-    """解析落库的 ASR/OCR JSON 区间；坏 JSON 或坏条目降级为空。"""
-    if not raw:
-        return []
-    try:
-        items = json.loads(raw) if isinstance(raw, str) else raw
-    except (json.JSONDecodeError, TypeError):
-        return []
-    return _timed_spans(items if isinstance(items, list) else [])
-
-
-def _gap_spans(spans: list[tuple[float, float]]) -> tuple[tuple[float, float], ...]:
-    """语音区间之前与相邻区间之间的空隙；不补集最后一个区间之后的尾音。"""
-    if not spans:
-        return ()
-    silences: list[tuple[float, float]] = []
-    if spans[0][0] > 1e-6:
-        silences.append((0.0, spans[0][0]))
-    for (_, prev_end), (next_start, _) in zip(spans, spans[1:], strict=False):
-        if next_start - prev_end > 1e-6:
-            silences.append((prev_end, next_start))
-    return tuple(silences)
 
 
 def silences_of(
@@ -97,12 +46,12 @@ def silences_of(
 
     解析失败/字段缺失返回空元组——静音精修是增强不是义务，不为它重分析。
     """
-    dialogue_spans = _timed_spans(speech_segments) + _timed_spans(subtitle_segments)
-    if dialogue_spans:
-        return _gap_spans(_timed_spans(dialogue_spans))
+    dialogue = merge_span_groups(speech_segments, subtitle_segments)
+    if dialogue:
+        return gap_spans(dialogue)
 
     zones = getattr(audio, "speech_zones", None) or []
-    return _gap_spans(_timed_spans(zones))
+    return gap_spans(coerce_spans(zones))
 
 
 def parse_beats(raw: str | None) -> tuple[float, ...]:

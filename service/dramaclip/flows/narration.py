@@ -18,6 +18,7 @@ from typing import Any
 from dramaclip.context import AppContext, llm_trace_dir
 from dramaclip.engines import llm_trace
 from dramaclip.engines.analysis import hotwords as hotwords_engine
+from dramaclip.engines.analysis.dialogue_windows import timed_spans_from_json
 from dramaclip.engines.narration import (
     angle_evidence,
     angles,
@@ -50,7 +51,6 @@ from dramaclip.engines.narration.plan_inputs import (
     parse_conflicts,
     parse_highlights,
     silences_of,
-    timed_spans_from_json,
     visual_frames_of,
 )
 from dramaclip.engines.semantic.llm_client import is_configured

@@ -60,9 +60,9 @@ class AudioFeatures(BaseModel):
 
     energy_curve: list[list[float]] = Field(default_factory=list)  # [[t, rms], ...]
     # 注意：这是旧能量阈值下“非高能帧”的占比，不是声学静音占比；满混音/BGM 短剧会偏高。
-    # 规划句界停顿优先使用 ASR 句段间隙，见 plan_inputs.silences_of。
+    # 规划停顿与导出对白窗优先合并 ASR/OCR，见 analysis.dialogue_windows。
     silence_ratio: float = 0.0
-    # 能量法高能区间；无 ASR 时间轴时作为停顿补集的回退信号，不声称是权威人声窗。
+    # 能量法高能区间；仅在缺少 ASR/OCR 文本时间轴时作为停顿补集的回退信号。
     speech_zones: list[SpeechZone] = Field(default_factory=list)
     bpm: float | None = None
     peak_dbfs: float | None = None

@@ -19,6 +19,11 @@ from dramaclip.api.export_covers import (
     crop_dialogue_lines,
 )
 from dramaclip.api.render_inputs import _narration_lines
+from dramaclip.engines.analysis.dialogue_windows import (
+    as_speech_zones,
+    merge_span_groups,
+    timed_spans_from_json,
+)
 from dramaclip.engines.analysis.models import SpeechZone
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.subtitle import presets as subtitle_presets
@@ -77,26 +82,31 @@ class SubtitlePreparer:
                 self.subtitle_line_rects[episode_id] = list(cover.line_rects)
             if cover.dwell_windows:
                 self.subtitle_erase_windows[episode_id] = list(cover.dwell_windows)
-            if not record["asr_segments"]:
-                continue
+            raw_asr = record.get("asr_segments")
             try:
-                raw_items = json.loads(record["asr_segments"])
+                asr_items = json.loads(raw_asr) if raw_asr else []
             except (TypeError, json.JSONDecodeError):
-                continue
-            zones = [
-                SpeechZone(start=float(item["start"]), end=float(item["end"]))
-                for item in raw_items
-                if isinstance(item, dict)
-                and float(item.get("end", 0)) > float(item.get("start", 0))
-            ]
+                asr_items = []
+            if not isinstance(asr_items, list):
+                asr_items = []
+
+            # 压底/字幕保护只需要“有人说话”的时间窗：ASR 漏转时用 OCR 字幕驻留窗补上。
+            # dialogue_items 仍只保留 ASR 原文与词戳，OCR 文本不能冒充转写台词。
+            spans = merge_span_groups(
+                asr_items, timed_spans_from_json(record.get("ocr_segments"))
+            )
+            zones = as_speech_zones(spans)
             if zones:
                 self.dialogue_zones[episode_id] = zones
+
             items = [
                 item
-                for item in raw_items
+                for item in asr_items
                 if isinstance(item, dict)
                 and isinstance(item.get("start"), (int, float))
+                and not isinstance(item.get("start"), bool)
                 and isinstance(item.get("end"), (int, float))
+                and not isinstance(item.get("end"), bool)
                 and float(item["end"]) > float(item["start"])
             ]
             if items:
