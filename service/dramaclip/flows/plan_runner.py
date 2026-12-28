@@ -18,6 +18,7 @@ from dramaclip.engines import llm_trace
 from dramaclip.engines.narration import (
     copywriter,
     diversity,
+    increment,
     mode_meta,
     mode_templates,
     overlap,
@@ -76,7 +77,9 @@ def _effective_settings(context: AppContext, project_id: str) -> dict[str, str]:
     settings = dict(context.settings)
     for key, value in projects_repo.get_settings(context.conn, project_id).items():
         if value is not None:
-            settings[str(key)] = str(value)
+            settings[str(key)] = (
+                value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+            )
     return settings
 
 
@@ -570,6 +573,7 @@ def _run_plan_variants(
                         overlap_max=None if worst is None else worst.ratio,
                         batch_id=job_id,
                         defects_json=_defects_json(plan),
+                        increment_json=_increment_json(plan),
                     )
                     accepted.append((variant, plan))
                     presynth_candidates.append(plan)
@@ -618,6 +622,10 @@ def _run_plan_variants(
 def _defects_json(plan: PlanData) -> str | None:
     """方案缺陷快照的落库串：无缺陷存 NULL（老库/未跑审查同形），不存空数组。"""
     return json.dumps(plan.defects, ensure_ascii=False) if plan.defects else None
+
+
+def _increment_json(plan: PlanData) -> str | None:
+    return json.dumps(plan.increment, ensure_ascii=False) if plan.increment else None
 
 
 #: 跨形态「几乎同一部片」闸门（纯原片共享池）。同形态兄弟仍按 overlap.OVERLAP_LIMIT
@@ -695,7 +703,10 @@ def _plan_one(
     mode = resolved.base
     trace_dir = llm_trace_dir(context)
     # 叙事任务只锁任务/素材范围/结尾类型，不携带秒数；空串=零文案/试跑未指定。
-    angle_block = variant.angle_block + promo_task_rules.block(promo_task)
+    angle_block = (
+        variant.angle_block + promo_task_rules.block(promo_task)
+        + increment.writing_context(settings, query=f"{variant.name} {variant.reason}")
+    )
     if mode == "dialogue_narration":
         wanted = set(variant.episode_numbers)
         scoped = [

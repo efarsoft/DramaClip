@@ -394,6 +394,41 @@ def _long_intro_rows(plan: PlanData, material: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _increment_rows(plan: PlanData) -> list[dict[str, Any]]:
+    report = plan.increment
+    if not isinstance(report, dict):
+        return []
+    level = str(report.get("level") or "advisory")
+    status = str(report.get("status") or "untested")
+    if status == "ok":
+        return []
+    raw_metrics = report.get("metrics")
+    metrics: dict[str, Any] = raw_metrics if isinstance(raw_metrics, dict) else {}
+    evidence = [
+        f"增量句 {metrics.get('increment_units', 0)} / "
+        f"观点清晰度 {metrics.get('viewpoint_clarity', 0)} / "
+        f"无依据外部事实 {metrics.get('ungrounded_external_claims', 0)}"
+    ]
+    for issue in list(report.get("issues") or [])[:3]:
+        if isinstance(issue, dict) and issue.get("impact"):
+            evidence.append(f"{issue.get('rule', '')}: {issue.get('impact')}")
+    fix = "；".join(str(item) for item in report.get("rewrite_hints") or [])
+    fix = fix[:120] or "补上基于剧情的分析或主观点，外部事实只引用背景资料包"
+    hard = level == "strict" and status == "fail"
+    label = "未达标" if hard else ("未检测" if status == "untested" else "待加强")
+    return [
+        _row(
+            REASON_INCREMENT_FAILED,
+            message=f"有效增量{label}（{status}）",
+            location="narration_texts",
+            fix_hint=fix,
+            evidence=evidence,
+            quality_level="L1" if hard else "L2",
+            dimension="Q3",
+        )
+    ]
+
+
 def _mode_rows(plan_rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     sources = [
         row
@@ -532,15 +567,18 @@ def apply(
     )
 
     replace |= {REASON_INCREMENT_FAILED}
-    rows.extend(
-        _rule_match_rows(
-            plan.defects,
-            needle="INCREMENT",
-            reason_code=REASON_INCREMENT_FAILED,
-            message="本片没有提供超出原片的新信息（有效增量不足）",
-            fix_hint="补上原片没说清的因果/人物动机/背景关系，别只把原片复述一遍",
+    if isinstance(plan.increment, dict):
+        rows.extend(_increment_rows(plan))
+    else:
+        rows.extend(
+            _rule_match_rows(
+                plan.defects,
+                needle="INCREMENT",
+                reason_code=REASON_INCREMENT_FAILED,
+                message="本片没有提供超出原片的新信息（有效增量不足）",
+                fix_hint="补上原片没说清的因果/人物动机/背景关系，别只把原片复述一遍",
+            )
         )
-    )
     replace -= _RETELL_RULES
     return _merge(plan, replace, rows)
 
@@ -579,7 +617,9 @@ def mark_retell(
 ) -> PlanData:
     """记录复述质检结论：True 清掉旧行，False 落 L1 失败，None 落 untested。"""
     if passed is True:
-        return _merge(plan, set(_RETELL_RULES), [])
+        return _merge(plan, set(_RETELL_RULES), []).model_copy(
+            update={"retell_passed": True}
+        )
     if passed is False:
         rows = [
             _row(
@@ -590,7 +630,9 @@ def mark_retell(
                 evidence=list(evidence) if evidence else _retell_evidence(report),
             )
         ]
-        return _merge(plan, set(_RETELL_RULES), rows)
+        return _merge(plan, set(_RETELL_RULES), rows).model_copy(
+            update={"retell_passed": False}
+        )
     rows = [
         _row(
             REASON_RETELL_UNTESTED,
@@ -600,7 +642,9 @@ def mark_retell(
             evidence=[],
         )
     ]
-    return _merge(plan, set(_RETELL_RULES), rows)
+    return _merge(plan, set(_RETELL_RULES), rows).model_copy(
+        update={"retell_passed": None}
+    )
 
 
 def mark_retell_run(plan: PlanData, *, report: Any, enabled: bool = True) -> PlanData:

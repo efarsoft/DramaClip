@@ -146,6 +146,8 @@ DEFAULTS: dict[str, str] = {
     "narration.retell_check": "1",
     # 复述驱动重写：初稿不达标带卡点重写一轮，重写稿达标才换血；"0"=关闭（只测不重写）
     "narration.rewrite_loop": "1",
+    # 有效增量自检档位：off=关闭 / advisory=只评分与重写建议（默认） / strict=未达门槛进质量门
+    "narration.increment_level": "advisory",
     # 剧本硬规则内联审查：生成→audit→带 prompt 原句重掷，soft 只进 trace；"0"=关闭
     "narration.script_audit": "1",
     # 整篇叙事试验线开关（W6）：'1'=flow 线（自由文本+锚定铺轴），'0'=槽位/剧本链

@@ -113,6 +113,17 @@ DIALOGUE_FOCUS_DENSE_BRIEF = (
     "单冲突高密：前 3–8 秒直接抛出最强钩子，只讲一条主因果线，砍掉支线与背景铺垫，"
     "句子短、信息密，结尾停在未解的硬悬念上。"
 )
+#: 「观点角度」模板卡覆盖：先定一句话主观点，再用剧情证据在解说中自然撑住它。
+DIALOGUE_FOCUS_OPINION_BRIEF = (
+    "观点角度：先定一句话主观点，开场用剧情冲突或反差抛出问题；正文用原剧证据撑住观点，"
+    "在关键转折处插入基于剧情的分析或判断（有背景资料包时只引用包内资料 id，没有资料就只写"
+    "观点与分析、不编外部事实）；结尾回扣观点并留悬念，不要变成剧情复述。"
+)
+#: 「盘点角度」模板卡覆盖：只盘点本剧的角色、名场面或反转。
+DIALOGUE_FOCUS_LIST_BRIEF = (
+    "本剧盘点：围绕本剧的角色、名场面或反转做盘点式解说（只盘点本剧，不编造别的剧目）；"
+    "开场先抛最反差的盘点结论，中段一项一项给出原剧证据与一句判断，结尾收在态度或悬念上。"
+)
 
 
 #: 交付形态值域（与 protocol PromoTask 同形）：投流切片/结尾钩子片/二创回顾。
@@ -144,6 +155,20 @@ BUILTIN_TEMPLATES: dict[str, ModeTemplate] = {
         label="单冲突高密版",
         desc="3–8 秒强钩子 + 一条主因果线 + 结尾硬悬念",
         briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_DENSE_BRIEF},
+    ),
+    "t_a0000004": ModeTemplate(
+        id="t_a0000004",
+        base="dialogue_narration",
+        label="观点角度",
+        desc="先立一句主观点，用原剧证据与可选背景资料撑住它",
+        briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_OPINION_BRIEF},
+    ),
+    "t_a0000005": ModeTemplate(
+        id="t_a0000005",
+        base="dialogue_narration",
+        label="盘点角度",
+        desc="只盘点本剧的角色、名场面或反转，逐项给证据",
+        briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_LIST_BRIEF},
     ),
     "t_a0000002": ModeTemplate(
         id="t_a0000002",

@@ -93,6 +93,67 @@
             "$ref": "#/x-models/PlanDefect"
           },
           "description": "全部质量行（含 L2 建议），形状同 defects 中的 target=quality 行"
+        },
+        "increment": {
+          "anyOf": [
+            {
+              "$ref": "#/x-models/IncrementReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "有效增量自检报告（narration_plans.increment_json）；null=未检测/旧方案"
+        }
+      }
+    },
+    "IncrementReport": {
+      "type": "object",
+      "required": ["level", "status"],
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["off", "advisory", "strict"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ok", "warn", "fail", "untested"]
+        },
+        "thesis": {
+          "type": "string"
+        },
+        "metrics": {
+          "type": "object",
+          "description": "代码计算的指标：增量句数/占比、复述占比、观点清晰度、外部无依据数、复述是否通过等"
+        },
+        "units": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "逐句增量标注单元（已回链校验）"
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "问题单：location/evidence/impact/fix/rule/protect"
+        },
+        "blind_spots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rewrite_hints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "prompt_version": {
+          "type": "string"
         }
       }
     },

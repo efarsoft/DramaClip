@@ -66,6 +66,7 @@ from dramaclip.engines.narration.plan_inputs import (
 )
 from dramaclip.engines.semantic.llm_client import is_configured
 from dramaclip.engines.semantic.models import ConflictScore, HighlightSegment
+from dramaclip.flows import increment_gate
 from dramaclip.flows.long_story_inputs import (
     episode_profile as _episode_profile,
 )
@@ -278,7 +279,7 @@ def _retell_notes(report: Any) -> list[str]:
     return notes
 
 
-def _rewrite_copy_until_retellable(
+def _rewrite_copy_by_retell(
     context: AppContext,
     plan: PlanData,
     material: MaterialByEpisode,
@@ -366,7 +367,43 @@ def _rewrite_copy_until_retellable(
     return quality_gate.mark_retell(plan, passed=False, report=first_report)
 
 
-def _finalize_scripted_retell(
+def _rewrite_copy_until_retellable(
+    context: AppContext,
+    plan: PlanData,
+    material: MaterialByEpisode,
+    settings: dict[str, str],
+    mode_label: str,
+    angle_block: str,
+    trace_dir: Path | None,
+    angle_name: str = "",
+) -> PlanData:
+    """复述重写收口后再跑有效增量自检（advisory 落报告；strict 失败可再重写一轮）。"""
+    plan = _rewrite_copy_by_retell(
+        context, plan, material, settings, mode_label, angle_block, trace_dir, angle_name
+    )
+
+    def rewrite(current: PlanData, hints: list[str]) -> PlanData:
+        return copywriter.write_plan_copy(
+            current,
+            material,
+            settings,
+            mode_label=mode_label,
+            angle_block=angle_block,
+            trace_dir=trace_dir,
+            rewrite_notes="有效增量自检建议：" + "；".join(hints),
+        )
+
+    return increment_gate.apply_increment_gate(
+        context.notifier,
+        plan,
+        settings,
+        source_context=increment_gate.transcript_from_material(material),
+        trace_dir=trace_dir,
+        rewrite=rewrite,
+    )
+
+
+def _finalize_scripted_retell_only(
     context: AppContext,
     plan: PlanData,
     *,
@@ -427,6 +464,46 @@ def _finalize_scripted_retell(
         return quality_gate.mark_retell(rewritten, passed=False, report=second)
     context.notifier.log("warning", "重写稿复述仍未达标，保留原稿")
     return quality_gate.mark_retell(plan, passed=False, report=first)
+
+
+def _finalize_scripted_retell(
+    context: AppContext,
+    plan: PlanData,
+    *,
+    scoped: list[dict[str, Any]],
+    settings: dict[str, str],
+    angle_block: str,
+    trace_dir: Path | None,
+    past_copies: list[str] | None,
+    meta: dict[str, Any],
+) -> PlanData:
+    """剧本链复述收口后接有效增量自检；strict 失败带建议重生成一版并择优。"""
+    plan = _finalize_scripted_retell_only(
+        context, plan, scoped=scoped, settings=settings,
+        angle_block=angle_block, trace_dir=trace_dir, past_copies=past_copies, meta=meta,
+    )
+
+    def rewrite(current: PlanData, hints: list[str]) -> PlanData:
+        block = (
+            angle_block + "\n\n有效增量自检建议：\n"
+            + "\n".join(f"- {h}" for h in hints)
+        )
+        rewritten, _used = script_driver.script_dialogue_plan(
+            scoped, settings, angle_block=block, trace_dir=trace_dir,
+            past_copies=past_copies,
+        )
+        return rewritten.model_copy(
+            update={**meta, "retell_passed": current.retell_passed}
+        )
+
+    return increment_gate.apply_increment_gate(
+        context.notifier,
+        plan,
+        settings,
+        source_context=increment_gate.transcript_from_inputs(scoped),
+        trace_dir=trace_dir,
+        rewrite=rewrite,
+    )
 
 
 def _original_dialogue_annex(context: AppContext, plan: PlanData) -> str:

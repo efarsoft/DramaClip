@@ -27,6 +27,9 @@ from dramaclip.engines.narration import (
     angle_grounding as grounding,
 )
 from dramaclip.engines.narration import (
+    increment as increment_mod,
+)
+from dramaclip.engines.narration import (
     promo_task as promo_task_rules,
 )
 from dramaclip.engines.narration.angle_profiles import episode_profiles_block
@@ -337,6 +340,7 @@ class AngleBrief(BaseModel):
     # 放行但有话说的账（warn 档未接地引文、道具无出处等）：随方案透传到卡片
     # 「证据待核」，不进淘汰路径。旧冻结 JSON 无此键时为空表。
     warnings: list[str] = Field(default_factory=list)
+    increment: increment_mod.AngleIncrement | None = None
 
     def storyline(self) -> Storyline | None:
         """有故事线字段时组装成 PlanData 的形状；全空（旧角度/旧冻结）返回 None。"""
@@ -387,6 +391,16 @@ def prompt_block(
             f"\n- 人物表（统一称呼）：{'、'.join(spine.cast) or '未提供'}"
         )
         asset_text = story_contract.asset_block(spine)
+    inc_block = ""
+    if brief.increment is not None and (
+        brief.increment.thesis.strip() or brief.increment.type.strip()
+    ):
+        inc_block = (
+            "\n【本条片增量锚点】"
+            f"\n- 主观点：{brief.increment.thesis.strip() or '未指定'}"
+            f"\n- 增量类型：{brief.increment.type.strip() or 'thesis'}"
+            f"\n- 依据：{brief.increment.basis.strip() or '留空'}"
+        )
     return (
         f"\n本条片的取材角度：{brief.name}"
         f"\n这条角度为什么成立：{brief.reason}"
@@ -394,6 +408,7 @@ def prompt_block(
         + spine_block
         + asset_text
         + arc_block
+        + inc_block
     )
 
 
@@ -879,6 +894,16 @@ def _accept_angle(
         warnings.append(message)
     seen.add(name)
     arc_seen[arc] = arc_seen.get(arc, 0) + 1
+    inc = None
+    raw_inc = candidate.increment
+    if raw_inc is not None and not zero_copy:
+        kind = str(raw_inc.type or "").strip().lower()
+        if kind not in ("analysis", "thesis", "context", "comparison", "real_world", "reframe"):
+            kind = "thesis" if str(raw_inc.thesis or "").strip() else ""
+        thesis = grounding.truncate(str(raw_inc.thesis or "").strip(), 80)
+        basis = grounding.truncate(str(raw_inc.basis or "").strip(), 60)
+        if kind and (thesis or basis):
+            inc = increment_mod.AngleIncrement(type=kind, thesis=thesis, basis=basis)
     brief = AngleBrief(
         name=name,
         reason=reason,
@@ -890,6 +915,7 @@ def _accept_angle(
         climax=None if storyline is None else storyline.climax,
         ending=None if storyline is None else storyline.ending,
         warnings=warnings,
+        increment=inc,
     )
     return brief, warnings
 
@@ -984,6 +1010,7 @@ def _prompt(
     transcript: str,
     line_block: str = "",
     candidates_block: str = "",
+    guide_block: str = "",
 ) -> str:
     """选题的 user prompt：拼装与取样规则分开，规则块各由调用方算好传进来。"""
     hints_block = (
@@ -1003,6 +1030,7 @@ def _prompt(
         + f"{profiles_block}"
         f"{hints_block}"
         f"{shift_block}"
+        f"{guide_block}"
         f"{excluded_block}\n"
         f"台词转写：\n{transcript}"
     )
@@ -1188,9 +1216,12 @@ def select_angles(
     # 剧里怎么喊人（OCR 字幕条派生）：转写只有「角色A」时，这是模型唯一能
     # 落地的合法称呼；不提供就只能自己编「寡妇」「老板」这类身份代称。
     cast_hints = _cast_hints_of(settings)
+    guide_block = "" if zero_copy else increment_mod.angle_guide(settings)
+
     def build_prompt(transcript_text: str) -> str:
         return _prompt(
             settings=settings,
+            guide_block=guide_block,
             mode=mode,
             mode_label=mode_label,
             k=k,

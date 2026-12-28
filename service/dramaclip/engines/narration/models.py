@@ -276,3 +276,7 @@ class PlanData(BaseModel):
     # narration_plans.defects_json。exclude=True——不重复存进 plan_data JSON，
     # 方案正文与缺陷快照各占各的列。
     defects: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
+    # 有效增量自检报告（生成链挂载，落 narration_plans.increment_json；exclude=True）
+    increment: dict[str, Any] | None = Field(default=None, exclude=True)
+    # 复述质检结论（生成链内部传递，供有效增量判官引用；不落 plan_data）
+    retell_passed: bool | None = Field(default=None, exclude=True)

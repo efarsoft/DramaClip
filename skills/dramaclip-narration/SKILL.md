@@ -27,6 +27,7 @@ metadata:
 | 为方案真实出稿并审计 | `uv run python tools/run_prompts.py run … --from-db`（service/ 目录下） |
 | 审查一份剧本/文案 | `uv run python tools/narration_review.py audit …` |
 | 闭卷复述质检（可懂度/卡点） | 网关 `/tools/retell_check` 或 MCP `dramaclip_retell_check`（需文案 LLM） |
+| 有效增量自检（是否有原剧之外的独立表达） | `prompt.increment_system` 判官 + 代码校验；报告落 `narration_plans.increment_json`，方案卡显示有效增量徽标；默认 advisory |
 | 改提示词规则 | 改引擎常量 → 同步 audit.py 引文与测试锚点 → 重跑 export_skill → 跑门禁 |
 
 ## 出稿与审查（工具自查，不要凭记忆执行规则）

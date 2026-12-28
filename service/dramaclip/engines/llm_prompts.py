@@ -127,6 +127,16 @@ SPECS: list[PromptSpec] = [
         stage="review",
     ),
     PromptSpec(
+        "prompt.increment_system",
+        "有效增量自检",
+        (
+            "文案质检时用，逐句判断内容有没有原剧之外的分析、观点、背景与延伸；"
+            "改坏会把纯复述判成有效增量，或把有依据的观点误判成无增量。"
+        ),
+        _default("dramaclip.engines.narration.increment", "_SYSTEM_PROMPT"),
+        stage="review",
+    ),
+    PromptSpec(
         "prompt.variant_scoring_system",
         "方案评分",
         "方案排序时用，六维打分只影响顺序、不参与门禁；改坏会让好方案排在后面，但不会挡你出片。",

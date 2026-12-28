@@ -161,6 +161,7 @@ def _annotate_gate(
     annotated["quality_state"] = quality_gate.state_of_defects(row_defects)
     annotated["quality_reasons"] = quality_gate.reasons_of(row_defects)
     annotated["quality_issues"] = quality_gate.issues_of(row_defects)
+    annotated["increment"] = annotated.get("increment")
     return annotated
 
 

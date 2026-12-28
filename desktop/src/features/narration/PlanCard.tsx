@@ -98,6 +98,7 @@ function PlanCardFlags({ card }: { card: PlanCardView }): ReactElement {
         </span>
       )}
       <QualityCheckLine card={card} />
+      <IncrementLine card={card} />
       <CopyCheckLine card={card} />
       <EvidenceWarningLine warnings={card.evidenceWarnings} />
     </>
@@ -195,6 +196,26 @@ export function PlanCard({
         <CardFooter card={card} plan={plan} materialsLabel={materialsLabel} />
       </div>
     </Card>
+  );
+}
+
+/** 有效增量一行：通过/待加强/未检测；指标与建议放 title。 */
+function IncrementLine({ card }: { card: PlanCardView }): ReactElement {
+  const inc = card.increment;
+  const color = inc.status === 'ok'
+    ? tokens.colorSuccess
+    : inc.status === 'none' || inc.status === 'untested'
+      ? tokens.textTertiary
+      : tokens.colorWarning;
+  const detail = [
+    inc.thesis !== '' ? `主观点：${inc.thesis}` : '',
+    inc.metricsLine,
+    ...inc.issues.map((item) => `${item.rule}：${item.impact}${item.fix !== '' ? `｜改法：${item.fix}` : ''}`),
+  ].filter((line) => line !== '').join('\n\nn');
+  return (
+    <span style={clampLine(tokens.text.meta.size, tokens.text.meta.leading, color)} title={detail}>
+      {inc.label}
+    </span>
   );
 }
 

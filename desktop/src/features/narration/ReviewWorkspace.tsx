@@ -4,6 +4,7 @@ import type { ReactElement } from 'react';
 import { Button, Empty } from 'antd';
 import type { NarrationPlan } from '@dramaclip/protocol';
 import { modeLabel, useModeCards } from '../../components/modeMeta';
+import { tokens } from '../../styles/theme';
 import { copyFindingLabel, planCardView, type PlanCardView } from './planCards';
 import { estimatedDurationS, formatDuration, PlanCopyButton } from './PlanCard';
 import { narrationTextsOf, timelineOf } from './planDataSafe';
@@ -116,6 +117,7 @@ export function ReviewDetail({
           <FeasibilityNotice label={card.feasibilityLabel} detail={card.feasibilityDetail} />
         )}
         <QualityFindings issues={card.qualityIssues} />
+        <IncrementSection increment={card.increment} />
         <CopyFindings findings={card.copyFindings} />
 
         <h3>旁白文案</h3>
@@ -163,6 +165,31 @@ export function ReviewDetail({
         )}
       </div>
     </section>
+  );
+}
+
+/** 有效增量自检：主观点、指标与问题单（旧方案/关闭档位显示未检测）。 */
+function IncrementSection({ increment }: { increment: PlanCardView['increment'] }): ReactElement {
+  const held = increment.status !== 'ok';
+  const color = increment.status === 'ok' ? tokens.colorSuccess : tokens.colorWarning;
+  return (
+    <div className="dc-rv-findings">
+      <div className="dc-rv-issue">
+        <strong style={{ color }}>{increment.label}</strong>
+        {increment.thesis !== '' && <p>{`主观点：${increment.thesis}`}</p>}
+        {increment.metricsLine !== '' && (
+          <p className="dc-rv-muted">{`指标：${increment.metricsLine}`}</p>
+        )}
+        {increment.issues.map((issue, index) => (
+          <p key={`${issue.rule}-${String(index)}`} className="dc-rv-fix">
+            {`${issue.rule}：${issue.impact}${issue.fix !== '' ? `｜改法：${issue.fix}` : ''}`}
+          </p>
+        ))}
+        {held && increment.status === 'none' && (
+          <p className="dc-rv-muted">本方案未跑有效增量自检（旧方案或档位关闭）。</p>
+        )}
+      </div>
+    </div>
   );
 }
 

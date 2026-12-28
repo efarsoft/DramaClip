@@ -49,7 +49,8 @@ _FILE_RATCHET: dict[str, int] = {
     # 同属一份选题契约，拆开会让档位阈值与校验两处各说各话；随 angles 按校验/提示词
     # 分模块时一起降。故事线逐句接地与跨批去重并入后继续膨胀，随接地校验/
     # 故事线分模块时降。
-    "dramaclip/engines/narration/angles.py": 1240,
+    # 增量锚点字段与角度提示词引导并入同一选题契约（同一处 prompt_block/sanitize 真相源）。
+    "dramaclip/engines/narration/angles.py": 1271,
     # 以下为全量行帽扫描补登：均已超文件帽、此前未记账的既有文件，先锁现值，
     # 随各自模块拆分偿还，不在功能批次内强行拆分。
     # ASR audio.cpp 进程托管、模型发现与转写结果解析同文件，随运行时会话层拆分。
@@ -68,11 +69,13 @@ _FILE_RATCHET: dict[str, int] = {
     # +31：预设 fallback 对齐调研字高与安全区，带内压位下限与 fallback 边距解耦（同一渲染器职责）。
     "dramaclip/engines/subtitle/ass_generator.py": 893,
     # 规划 flow：运行设置注入、评分/复述反馈与故事线兜底同链，随规划阶段拆分。
-    "dramaclip/flows/narration.py": 1003,
+    # 复述与增量两族包装入口（同一条写稿收口链，随规划阶段拆分时一起收）。
+    "dramaclip/flows/narration.py": 1076,
     # 方案批量执行器：选题、证据、故事线去重与单方案落库同链，随批量编排拆分。
     # 失败批处理策略：致命错误判定抽为模块函数，非致命连续失败改为警告并继续，
     # 不再因连续条数 raise 停批；待失败归因词表外迁后随降随收。
-    "dramaclip/flows/plan_runner.py": 829,
+    # 增量上下文注入与报告落库串（同一条单方案落库链，随批量编排拆分时一起收）。
+    "dramaclip/flows/plan_runner.py": 838,
 }
 
 _FUNC_RATCHET: dict[str, int] = {
@@ -80,7 +83,7 @@ _FUNC_RATCHET: dict[str, int] = {
     # 选集链路（episode_ids/纯原片历史去重）批次恢复落地后升到 205，随降随收。
     # +13（证据三档）：本次证据口径覆盖并入作业设置 + warn 档作业日志留痕。
     "dramaclip/flows/plan_runner.py::_run_plan_variants": 260,
-    "dramaclip/flows/plan_runner.py::_plan_one": 153,
+    "dramaclip/flows/plan_runner.py::_plan_one": 155,
     "dramaclip/flows/analysis_episode.py::_analyze_one": 206,
     "dramaclip/api/export_render.py::render_export": 298,
     # +6（2026-12-09 并行主题）：侧链路 apad=whole_dur 补齐到段长再进
@@ -118,12 +121,14 @@ _FUNC_RATCHET: dict[str, int] = {
     # +12：funasr 双实况门（dev 主进程 torch 无 XPU 只熄自己的灯——自检实锤批）
     # 全量行帽扫描补登：选题校验、超短布局、纯原片故事线选窗、参数归一与作业
     # 执行的既有超帽函数，先锁现值，随对应链路抽函数/拆模块时降。
-    "dramaclip/engines/narration/angles.py::select_angles": 135,
+    "dramaclip/engines/narration/angles.py::select_angles": 138,
     "dramaclip/engines/narration/modes/__init__.py::_build_line_raw_clip": 233,
     "dramaclip/engines/narration/params.py::current_params": 138,
     # 自动批量导出主循环：闸序（幂等/名额/软跳过/致命分类）一条轴，拆开即失真；
     # 随费用预算与速率熔断补齐时一并降回帽内。
     "dramaclip/flows/auto_export.py::run_auto_export": 121,
+    # 判官解析与问题单生成同函数族，随判官拆分时收
+    "dramaclip/engines/narration/increment.py::increment_check": 171,
 }
 
 

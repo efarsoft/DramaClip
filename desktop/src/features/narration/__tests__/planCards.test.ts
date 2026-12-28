@@ -515,3 +515,46 @@ describe('质量门三色分级', () => {
     expect(ids).toEqual(['ok']);
   });
 });
+
+
+describe('有效增量自检视图', () => {
+  it('旧方案/缺省显示未检测', () => {
+    const view = planCardView(plan({}));
+    expect(view.increment.status).toBe('none');
+    expect(view.increment.label).toBe('有效增量 · 未检测');
+  });
+
+  it('通过报告展示主观点与指标；待加强报告展示问题单', () => {
+    const ok = planCardView(plan({
+      increment: {
+        level: 'advisory',
+        status: 'ok',
+        thesis: '她要的是一句认错',
+        metrics: {
+          increment_units: 2,
+          increment_ratio: 0.25,
+          viewpoint_clarity: 4,
+          ungrounded_external_claims: 0,
+        },
+        issues: [],
+        rewrite_hints: [],
+      },
+    }));
+    expect(ok.increment.label).toBe('有效增量 · 通过');
+    expect(ok.increment.metricsLine).toContain('增量句 2');
+    expect(ok.increment.metricsLine).toContain('观点 4/5');
+    const warn = planCardView(plan({
+      increment: {
+        level: 'advisory',
+        status: 'warn',
+        thesis: '',
+        metrics: { increment_units: 0, increment_ratio: 0, viewpoint_clarity: 1, ungrounded_external_claims: 1 },
+        issues: [{ rule: 'increment.low_units', location: '全篇', evidence: '', impact: '几乎全是复述', fix: '补一句分析' }],
+        rewrite_hints: ['补一句分析'],
+      },
+    }));
+    expect(warn.increment.label).toBe('有效增量 · 待加强');
+    expect(warn.increment.issues[0]?.impact).toBe('几乎全是复述');
+    expect(warn.increment.hints).toEqual(['补一句分析']);
+  });
+});

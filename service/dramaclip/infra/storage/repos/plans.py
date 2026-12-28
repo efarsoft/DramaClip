@@ -16,6 +16,7 @@ _COLUMNS = (
     "id", "project_id", "narration_mode", "episode_ids", "plan_data", "status", "created_at",
     "angle", "angle_reason", "variant_index", "overlap_max", "batch_id", "titles",
     "score_total", "score_dims", "suggestion", "publish_meta", "defects_json",
+    "increment_json",
 )
 
 
@@ -63,6 +64,12 @@ def _row_to_dict(row: tuple) -> dict[str, Any]:  # type: ignore[type-arg]
     raw_defects = data.pop("defects_json", None)
     data["defects"] = (
         _loads_or(raw_defects, [], column="defects_json", plan_id=plan_id) if raw_defects else []
+    )
+    raw_increment = data.pop("increment_json", None)
+    data["increment"] = (
+        _loads_or(raw_increment, None, column="increment_json", plan_id=plan_id)
+        if raw_increment
+        else None
     )
     return data
 
@@ -130,6 +137,7 @@ def create(
     overlap_max: float | None = None,
     batch_id: str | None = None,
     defects_json: str | None = None,
+    increment_json: str | None = None,
 ) -> dict[str, Any]:
     """建一条方案行并原样返回（含五个角度字段）。
     """
@@ -138,8 +146,8 @@ def create(
     conn.execute(
         "INSERT INTO narration_plans (id, project_id, narration_mode, episode_ids, plan_data,"
         " status, created_at, angle, angle_reason, variant_index, overlap_max, batch_id,"
-        " defects_json)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " defects_json, increment_json)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             plan_id,
             project_id,
@@ -154,6 +162,7 @@ def create(
             overlap_max,
             batch_id,
             defects_json,
+            increment_json,
         ),
     )
     conn.commit()
@@ -175,6 +184,7 @@ def create(
         "score_dims": None,
         "suggestion": None,
         "defects": json.loads(defects_json) if defects_json else [],
+        "increment": json.loads(increment_json) if increment_json else None,
     }
 
 

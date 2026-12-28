@@ -45,6 +45,8 @@ def test_list_returns_eight_builtin_cards_plus_builtin_template_in_default_order
         "cross_narration",
         "dialogue_narration",
         "t_a0000001",
+        "t_a0000004",
+        "t_a0000005",
         "full_narration",
         "long_story",
         "dual_host_chat",
@@ -123,7 +125,7 @@ def test_hidden_is_soft_offline_not_deletion(memory_db) -> None:
         card["mode"]: card for card in harness.rpc("modes.meta.list")["modes"]
     }
     assert modes_by_id["inner_monologue"]["hidden"] is True
-    assert len(modes_by_id) == 11
+    assert len(modes_by_id) == 13
 
 
 def test_empty_label_rejected_but_empty_desc_allowed(memory_db) -> None:
@@ -156,7 +158,7 @@ def test_corrupt_override_json_falls_back_to_defaults(memory_db) -> None:
     harness = Harness(memory_db)
     harness.context.settings[mode_meta.SETTINGS_KEY] = "{oops"
     cards = harness.rpc("modes.meta.list")["modes"]
-    assert len(cards) == 11  # 八张内置卡 + 三张内置出片模板卡
+    assert len(cards) == 13  # 八张内置卡 + 五张内置出片模板卡
     assert all(card["overridden"] is False for card in cards if card["template_of"] is None)
 
 

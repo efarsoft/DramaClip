@@ -149,3 +149,36 @@ def test_concurrent_updates_to_different_keys_do_not_lose_each_other(
         list(pool.map(write, range(40)))
     merged = projects_repo.get_settings(memory_db, str(project["id"]))
     assert merged == {f"k{i}": i for i in range(40)}
+
+
+def test_background_pack_is_validated_and_normalized(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    router = _router(memory_db, tmp_path)
+    project = _call(router, "project.create", {"name": "资料剧", "source_path": str(tmp_path)})
+    bad = router.dispatch(RpcRequest(
+        id=1, method="project.update_settings",
+        params={"project_id": project["id"], "settings": {
+            "background_pack": {"items": [{"id": "bg1", "type": "bogus"}]}
+        }},
+    ))
+    assert bad.error is not None
+    good_item = {
+        "id": "bg-001",
+        "type": "industry",
+        "title": "婚姻财产",
+        "content": "婚后出资加名常见争议",
+        "source": "用户资料",
+        "rights": "user_supplied",
+    }
+    _call(router, "project.update_settings", {
+        "project_id": project["id"],
+        "settings": {"background_pack": {"items": [good_item]}},
+    })
+    saved = _call(router, "project.get", {"project_id": project["id"]})["project"]["settings"]
+    assert saved["background_pack"] == {"items": [good_item]}
+    _call(router, "project.update_settings", {
+        "project_id": project["id"], "settings": {"background_pack": None}
+    })
+    cleared = _call(router, "project.get", {"project_id": project["id"]})["project"]["settings"]
+    assert "background_pack" not in cleared

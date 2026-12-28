@@ -112,6 +112,23 @@ export interface QualityIssueView {
   readonly where: string;
 }
 
+export interface IncrementIssueView {
+  readonly rule: string;
+  readonly location: string;
+  readonly evidence: string;
+  readonly impact: string;
+  readonly fix: string;
+}
+
+export interface IncrementView {
+  readonly status: 'ok' | 'warn' | 'fail' | 'untested' | 'none';
+  readonly label: string;
+  readonly thesis: string;
+  readonly metricsLine: string;
+  readonly issues: readonly IncrementIssueView[];
+  readonly hints: readonly string[];
+}
+
 export interface CopyFindingView {
   /** 卡面短名（规则的人读名）。 */
   readonly rule: string;
@@ -175,6 +192,8 @@ export interface PlanCardView {
   readonly qualityIssues: readonly QualityIssueView[];
   /** 质量门拦截但无 L0 硬伤：可走人工确认的强制导出。 */
   readonly forceable: boolean;
+  /** 有效增量自检视图（旧方案/关闭档位为未检测）。 */
+  readonly increment: IncrementView;
 }
 
 export function planCardView(plan: NarrationPlan): PlanCardView {
@@ -210,6 +229,7 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
         ? 'advisory'
         : 'ok';
   const feasibility = feasibilityOf(plan);
+  const increment = incrementOf(plan);
   return {
     planId: plan.id,
     mode: plan.narration_mode,
@@ -237,6 +257,61 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
     qualityLabel,
     qualityIssues,
     forceable: !blocked && qualityHeld,
+    increment,
+  };
+}
+
+function incrementOf(plan: NarrationPlan): IncrementView {
+  const raw = plan.increment;
+  if (raw === null || raw === undefined) {
+    return {
+      status: 'none',
+      label: '有效增量 · 未检测',
+      thesis: '',
+      metricsLine: '',
+      issues: [],
+      hints: [],
+    };
+  }
+  const status = raw.status === 'ok' || raw.status === 'warn' || raw.status === 'fail'
+    ? raw.status
+    : 'untested';
+  const label = status === 'ok'
+    ? '有效增量 · 通过'
+    : status === 'untested'
+      ? '有效增量 · 未检测'
+      : '有效增量 · 待加强';
+  const m = raw.metrics;
+  const metricsLine = m === undefined
+    ? ''
+    : [
+      `增量句 ${String(m.increment_units ?? 0)}`,
+      `占比 ${String(Math.round((m.increment_ratio ?? 0) * 100))}%`,
+      `观点 ${String(m.viewpoint_clarity ?? 0)}/5`,
+      `无依据外部事实 ${String(m.ungrounded_external_claims ?? 0)}`,
+    ].join(' · ');
+  const issueRows = raw.issues ?? [];
+  const issues: IncrementIssueView[] = [];
+  for (const item of issueRows) {
+    if (!isRecord(item)) continue;
+    issues.push({
+      rule: typeof item.rule === 'string' ? item.rule : '增量建议',
+      location: typeof item.location === 'string' ? item.location : '',
+      evidence: typeof item.evidence === 'string' ? item.evidence : '',
+      impact: typeof item.impact === 'string' ? item.impact : '',
+      fix: typeof item.fix === 'string' ? item.fix : '',
+    });
+  }
+  const hints = Array.isArray(raw.rewrite_hints)
+    ? raw.rewrite_hints.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    : [];
+  return {
+    status,
+    label,
+    thesis: typeof raw.thesis === 'string' ? raw.thesis : '',
+    metricsLine,
+    issues,
+    hints,
   };
 }
 

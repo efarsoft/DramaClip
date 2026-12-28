@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from dramaclip.engines.narration import increment as increment_mod
 from dramaclip.engines.narration import variant_scoring
 from dramaclip.engines.semantic import llm_quota
 from dramaclip.flows import plan_runner
@@ -53,6 +54,7 @@ def _llm_side_channels_offline(monkeypatch: pytest.MonkeyPatch) -> None:
         raise RuntimeError("测试默认不连 LLM 端点（要测的用例请自行打桩）")
 
     monkeypatch.setattr(variant_scoring, "client_for", _refuse_client)
+    monkeypatch.setattr(increment_mod, "client_for", _refuse_client)
     monkeypatch.setattr(llm_quota, "probe_quota", lambda _config: llm_quota.SKIPPED)
 
 

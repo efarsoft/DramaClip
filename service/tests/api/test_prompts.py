@@ -128,7 +128,11 @@ def test_each_stage_group_holds_the_prompts_it_should(memory_db) -> None:
     ]
     assert groups["angles"] == ["prompt.angles_system"]
     assert groups["publish"] == ["prompt.titles_system"]
-    assert groups["review"] == ["prompt.retell_system", "prompt.variant_scoring_system"]
+    assert groups["review"] == [
+        "prompt.retell_system",
+        "prompt.increment_system",
+        "prompt.variant_scoring_system",
+    ]
     # 4 条结构指令 + 22 条槽位 brief + 1 条剧情解说编剧重点（B 批模式配置化）
     writing = groups["writing"]
     assert len(writing) == 27

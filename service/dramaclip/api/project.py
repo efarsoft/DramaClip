@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext
+from dramaclip.engines.narration import background_pack
 from dramaclip.flows import overview_flow
 from dramaclip.infra.ffmpeg import cover as cover_engine
 from dramaclip.infra.ffmpeg import probe
@@ -113,6 +114,12 @@ def update_settings(context: AppContext, params: dict[str, Any]) -> dict[str, An
     changes = params.get("settings")
     if not isinstance(changes, dict):
         raise RpcDomainError(_ERR_INVALID_SETTINGS, "settings 必须是对象")
+    if "background_pack" in changes and changes["background_pack"] is not None:
+        try:
+            items = background_pack.validate_pack(changes["background_pack"])
+        except ValueError as exc:
+            raise RpcDomainError(_ERR_INVALID_SETTINGS, str(exc)) from exc
+        changes = {**changes, "background_pack": {"items": items}}
     merged = projects_repo.update_settings(context.conn, project_id, changes)
     if merged is None:
         raise RpcDomainError(_ERR_PROJECT_NOT_FOUND, f"项目不存在: {project_id}")

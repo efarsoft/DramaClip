@@ -251,7 +251,7 @@ export const projectApi = {
   /** 项目级参数覆盖（K/转写档位/风格/字幕预设）；null 值 = 恢复该项全局默认。 */
   updateSettings: (
     projectId: string,
-    settings: Record<string, string | number | boolean | null>,
+    settings: Record<string, unknown>,
   ): Promise<{ project_id: string; settings: Record<string, unknown> }> =>
     rpc<{ project_id: string; settings: Record<string, unknown> }>('project.update_settings', {
       project_id: projectId,

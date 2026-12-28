@@ -706,6 +706,39 @@ export interface PlanFeasibility {
   readonly note: string;
 }
 
+/** 有效增量自检问题单（location/evidence/impact/fix/rule/protect）。 */
+export interface IncrementIssue {
+  readonly location: string;
+  readonly evidence: string;
+  readonly impact: string;
+  readonly fix: string;
+  readonly rule: string;
+  readonly protect?: string;
+}
+
+/** 有效增量自检报告（代码校验计分，LLM 判官只出逐句标注）。 */
+export interface IncrementReport {
+  readonly level: 'off' | 'advisory' | 'strict';
+  readonly status: 'ok' | 'warn' | 'fail' | 'untested';
+  readonly thesis?: string;
+  readonly metrics?: {
+    readonly duration_s?: number;
+    readonly increment_units?: number;
+    readonly increment_ratio?: number;
+    readonly pure_retell_ratio?: number;
+    readonly viewpoint_clarity?: number;
+    readonly thesis_count?: number;
+    readonly type_coverage?: number;
+    readonly ungrounded_external_claims?: number;
+    readonly off_screen_retell?: { readonly passed: boolean | null; readonly reasons: readonly string[] };
+  };
+  readonly units?: readonly Record<string, unknown>[];
+  readonly issues?: readonly IncrementIssue[];
+  readonly blind_spots?: readonly string[];
+  readonly rewrite_hints?: readonly string[];
+  readonly prompt_version?: string;
+}
+
 /** 生成时规则审查未通过项（narration_plans.defects_json 原样；空数组=通过或未跑审查）。 */
 export interface PlanDefect {
   /** 哪套审查给的结论：copy=逐槽填词，script=剧本文档，mode=模式结构，quality=质量门（五维 Q1~Q5）。 */
@@ -773,6 +806,8 @@ export interface NarrationPlan {
   readonly quality_reasons?: readonly string[];
   /** 全部质量行（含 L2 建议），形状同 defects 中的 target=quality 行。 */
   readonly quality_issues?: PlanDefect[];
+  /** 有效增量自检报告；null/缺省=未检测或旧方案。 */
+  readonly increment?: IncrementReport | null;
   /** 规划期可播性预检（服务端读时纯计算；旧库/无候选池模式为 unknown）。 */
   readonly feasibility?: PlanFeasibility | null;
 }
