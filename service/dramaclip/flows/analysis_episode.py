@@ -220,13 +220,18 @@ def _resumable_raw(
     if strict and episode.get("status") == "done":
         return None
     record = analysis_repo.get(context.conn, str(episode["id"]))
-    if record is None or not record["asr_segments"]:
+    if record is None:
         return None
     try:
+        asr_segments = [
+            AsrSegment.model_validate(item) for item in json.loads(record["asr_segments"])
+        ]
+        # OCR 挖掘阶段会用字符串 "[]" 预占 NOT NULL 的 ASR 列；必须按解析后的句段
+        # 判空，不能把非空 JSON 文本误当成“已有转写”，否则会跳过 ASR 并把空语义标完成。
+        if not asr_segments:
+            return None
         return EpisodeRawAnalysis(
-            asr_segments=[
-                AsrSegment.model_validate(item) for item in json.loads(record["asr_segments"])
-            ],
+            asr_segments=asr_segments,
             scenes=[
                 SceneInfo.model_validate(item) for item in json.loads(record["scene_data"] or "[]")
             ],

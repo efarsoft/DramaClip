@@ -173,6 +173,28 @@ def test_corrupt_first_layer_redoes_everything(
     assert calls["pipeline"] == 1, "第一层产物损坏按不可续走全量重算"
 
 
+def test_ocr_only_placeholder_reruns_transcription(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OCR 挖掘预写的 ``asr_segments='[]'`` 不是可续跑的第一层转写产物。"""
+    context = _context(memory_db, tmp_path)
+    episode = _episode(memory_db, tmp_path)
+    analysis_repo.save_ocr_snapshot(
+        memory_db,
+        str(episode["id"]),
+        json.dumps([{"start": 0.0, "end": 1.0, "text": "字幕草稿"}]),
+    )
+    episodes_repo.set_source_signature(memory_db, str(episode["id"]), _SIG)
+
+    ok, calls = _run_analyze(monkeypatch, context, episode, enhance_fails=False)
+
+    assert ok is True
+    assert calls["pipeline"] == 1, "空 ASR 占位必须触发真实转写，不能直接补空语义"
+    record = analysis_repo.get(memory_db, str(episode["id"]))
+    assert record is not None and _has_text(record, "台词")
+    assert json.loads(record["ocr_segments"])[0]["text"] == "字幕草稿"
+
+
 def test_llm_stamp_change_resumes_first_layer(
     memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
