@@ -28,6 +28,7 @@ from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.casting import MaterialByEpisode
 from dramaclip.engines.narration.findings import Finding, ReviewReport
 from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration.rule_registry import rule_severity
 
 _LAYER = "structure"
 _INTRO_SLOT = "intro-1"
@@ -198,7 +199,7 @@ def _audit_intro(
         found.append(
             _fail(
                 "MODE_INTRO_NO_CTA",
-                "soft",
+                rule_severity("cta_three_part"),
                 "结尾没有 CTA 槽位（CTA 可选：不写导看也成立，写了才需 cta-1 承接）",
                 fix_hint="如需导看可在编排器补 cta-1 段；不写导看不影响交付",
             )

@@ -18,6 +18,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from dramaclip.engines.narration.rule_registry import RULES
+
 #: 交片必须全绿的项目（四项交付徽章 + 响度复核）。
 WATCHED: tuple[tuple[str, str], ...] = (
     ("duration", "时长达标"),
@@ -29,8 +31,10 @@ WATCHED: tuple[tuple[str, str], ...] = (
 
 #: 劝告项：只提示，不参与 `ok` 与退出码。安全区遮罩是推断值、字幕不自动挪位，
 #: 判成「未测」会把能交的片拦死（五项硬判 + 安全区劝告）。
-ADVISORY: tuple[tuple[str, str], ...] = (
-    ("safe_zone", "字幕安全区"),
+ADVISORY: tuple[tuple[str, str], ...] = tuple(
+    (rule.id, rule.label)
+    for rule in RULES.values()
+    if rule.severity == "advisory" and rule.label
 )
 
 

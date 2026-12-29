@@ -18,6 +18,8 @@ from collections.abc import Iterable
 from dataclasses import asdict
 from typing import Any
 
+from dramaclip.engines.narration import copy_limits as _L
+from dramaclip.engines.narration import rule_registry as _R
 from dramaclip.engines.narration.findings import Finding, ReviewReport
 from dramaclip.engines.narration.numerals import cn_to_int
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS as _RULES
@@ -126,8 +128,8 @@ def _narrative_texture_findings(segs: list[dict[str, Any]]) -> list[Finding]:
     suspensive = [i for i, text in enumerate(texts) if text.rstrip("”’」』\"')").endswith("？")]
     findings.append(Finding(
         "NARR_SUSPENSE_QUOTA", "fund_full", "soft",
-        len(suspensive) <= 2,
-        "问号收尾配额内" if len(suspensive) <= 2
+        len(suspensive) <= _L.QUESTION_ENDING_CAP,
+        "问号收尾配额内" if len(suspensive) <= _L.QUESTION_ENDING_CAP
         else f"以问号收尾的段 {len(suspensive)} 个（下标 {suspensive}）——悬问连发节拍单一",
         location="segments" if suspensive else "",
         prompt_quote=_RULES["question_ending_cap"],
@@ -138,26 +140,24 @@ def _narrative_texture_findings(segs: list[dict[str, Any]]) -> list[Finding]:
     for i, text in enumerate(texts):
         for match in _IMAGE_PHRASE_RE.finditer(text):
             phrase_locations.setdefault(match.group(0), []).append(i)
-    over = {phrase: locs for phrase, locs in phrase_locations.items() if len(locs) > 2}
+    over = {p: locs for p, locs in phrase_locations.items() if len(locs) > _L.CORE_MOTIF_CAP}
     findings.append(Finding(
-        "NARR_IMAGE_QUOTA", "fund_full", "soft",
-        not over,
+        "NARR_IMAGE_QUOTA", "fund_full", "soft", not over,
         "核心意象点名在配额内" if not over
-        else f"同一「数字+量词」意象点名超两次：{over}——再提用代称或只讲新后果",
+        else f"同一「数字+量词」意象点名超过{_L.CORE_MOTIF_CAP}次：{over}——再提用代称或只讲新后果",
         location=";".join(sorted(over)) if over else "",
         prompt_quote=_RULES["core_motif_cap"],
         needs_human=True,
     ))
 
-    window = 6
+    window = _L.EMOTION_BEAT_WINDOW
     beatless = [
         start
         for start in range(0, max(len(texts) - window + 1, 0))
         if not any(_EMOTION_BEAT_RE.search(texts[start + k]) for k in range(window))
     ]
     findings.append(Finding(
-        "NARR_EMOTION_BEAT", "fund_full", "soft",
-        not beatless,
+        "NARR_EMOTION_BEAT", "fund_full", _R.rule_severity("body_sensation_sparse"), not beatless,
         "情绪落点分布健康" if not beatless
         else f"连续 {window} 段无情绪/体感落点的窗口：{beatless[:3]}"
         "——事件复述连排，情绪共鸣偏薄；在关键情绪转折处补一处动作或体感即可（不设固定配额）",
@@ -251,11 +251,11 @@ def _phrase_monotony_finding(segs: list[dict[str, Any]]) -> Finding:
     ]
     tails = [t.rstrip(_TAIL_PUNCT)[-2:] for t in texts if len(t) >= 2]
     hits: list[str] = []
-    for i in range(max(len(heads) - 2, 0)):
-        if heads[i] and heads[i] == heads[i + 1] == heads[i + 2]:
-            hits.append(f"段{i + 1}-{i + 3} 同头「{heads[i]}」")
-        if tails[i] and tails[i] == tails[i + 1] == tails[i + 2]:
-            hits.append(f"段{i + 1}-{i + 3} 同尾「{tails[i]}」")
+    for i in range(max(len(heads) - _L.PHRASE_MONOTONY_RUN + 1, 0)):
+        if heads[i] and all(heads[i + k] == heads[i] for k in range(1, _L.PHRASE_MONOTONY_RUN)):
+            hits.append(f"段{i + 1}-{i + _L.PHRASE_MONOTONY_RUN} 同头「{heads[i]}」")
+        if tails[i] and all(tails[i + k] == tails[i] for k in range(1, _L.PHRASE_MONOTONY_RUN)):
+            hits.append(f"段{i + 1}-{i + _L.PHRASE_MONOTONY_RUN} 同尾「{tails[i]}」")
     return Finding(
         "NARR_PHRASE_MONOTONY", "fund_full", "soft",
         not hits,
@@ -431,14 +431,14 @@ def _hook_findings(hook: str) -> list[Finding]:
     )
     return [
         Finding(
-            "STRUCT_HOOK_FACT", "structure", "soft",
+            "STRUCT_HOOK_FACT", "structure", _R.rule_severity("hook_concrete_contrast"),
             not hook_empty,
             "hook 非「他竟然…」式空泛悬念" if not hook_empty else "hook 为空泛悬念（'他竟然'式）",
             location="hook" if hook_empty else "",
             prompt_quote=_RULES["hook_concrete_contrast"], needs_human=hook_empty,
         ),
         Finding(
-            "STRUCT_HOOK_ANCHOR", "structure", "soft",
+            "STRUCT_HOOK_ANCHOR", "structure", _R.rule_severity("hook_concrete_contrast"),
             hook_has_anchor,
             "hook 含具体冲突锚点（冲突/身份/生死/数字/秘密/期限/揭示/物件）" if hook_has_anchor
             else "hook 未检出具体冲突锚点（可能偏虚，需人工复核）",
@@ -471,7 +471,7 @@ def _hook_payoff_finding(hook: str, segs: list[dict[str, Any]]) -> Finding:
     payoff = any(anchor in body for anchor in anchors) if anchors else True
     detail = "；".join(anchors[:5]) if anchors else ""
     return Finding(
-        "FUND_HOOK_PAYOFF", "fund_base", "soft",
+        "FUND_HOOK_PAYOFF", "fund_base", _R.rule_severity("hook_concrete_contrast"),
         payoff,
         "钩子锚点在正文有兑现"
         if payoff
@@ -499,7 +499,7 @@ def _cta_findings(cta: str) -> list[Finding]:
             prompt_quote=_RULES["no_spoiler_climax"],
         ),
         Finding(
-            "STRUCT_CTA_THREE_PART", "structure", "soft", complete,
+            "STRUCT_CTA_THREE_PART", "structure", _R.rule_severity("cta_three_part"), complete,
             "cta 含自然导看引导（行动 + 全集/悬念）" if complete
             else f"cta 导看意图不全（行动={action} 全集/悬念={target}）",
             location="cta" if not complete else "",
