@@ -557,4 +557,51 @@ describe('有效增量自检视图', () => {
     expect(warn.increment.issues[0]?.impact).toBe('几乎全是复述');
     expect(warn.increment.hints).toEqual(['补一句分析']);
   });
+
+  it('对白驱动模式把 advisory 观点占比报告折叠为桥接模式视图', () => {
+    const card = planCardView(plan({
+      narration_mode: 'dialogue_narration',
+      increment: {
+        level: 'advisory',
+        status: 'warn',
+        thesis: '',
+        metrics: { increment_units: 0, increment_ratio: 0, viewpoint_clarity: 1 },
+        issues: [{
+          rule: 'increment.low_units',
+          location: '全篇',
+          evidence: '',
+          impact: '几乎全是复述',
+          fix: '补观点',
+        }],
+        rewrite_hints: ['补观点'],
+      },
+    }));
+
+    expect(card.increment.status).toBe('dialogue');
+    expect(card.increment.label).toBe('对白驱动 · 旁白桥接模式');
+    expect(card.increment.issues).toEqual([]);
+  });
+
+  it('对白模式的 strict 失败仍保留阻断视图', () => {
+    const card = planCardView(plan({
+      narration_mode: 'dual_host_chat',
+      increment: {
+        level: 'strict',
+        status: 'fail',
+        thesis: '',
+        metrics: { increment_units: 0, increment_ratio: 0, viewpoint_clarity: 1 },
+        issues: [{
+          rule: 'increment.low_units',
+          location: '全篇',
+          evidence: '',
+          impact: '几乎全是复述',
+          fix: '补观点',
+        }],
+        rewrite_hints: ['补观点'],
+      },
+    }));
+
+    expect(card.increment.status).toBe('fail');
+    expect(card.increment.issues).toHaveLength(1);
+  });
 });

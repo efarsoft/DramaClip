@@ -257,6 +257,11 @@ _SCRIPT_DRIVEN_MODES = frozenset(spec.name for spec in _MODE_SPECS if spec.scrip
 # 文案由编剧提示词现写但不逐槽填词。
 SLOT_FILLED_MODES = _NARRATION_MODES - _SCRIPT_DRIVEN_MODES
 
+# 原声对白承担主要叙事的模式：解说稿里会大量无引号转述角色对话，人称、问号密度、
+# 句长等“旁白散文”启发式不能按纯解说口径判。有效增量也以旁白桥是否补足因果为主，
+# 不套用评论型模式的观点句占比；详细判官报告仍保留，只不升级成质量门警告。
+DIALOGUE_DRIVEN_MODES = frozenset({"dialogue_narration", "dual_host_chat"})
+
 
 def task_scoped(mode: str) -> bool:
     """交付物形态轴（投流切片/结尾钩子片/二创回顾）是否对该模式生效。

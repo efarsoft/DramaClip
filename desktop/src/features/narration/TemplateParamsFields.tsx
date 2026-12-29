@@ -1,7 +1,7 @@
 /** 出片模板的「出片参数」编辑区：方案数 K / 字幕烧录 / BGM / 字幕预设 / 解说风格。
  *
  *  空值一律表示「不覆盖、跟随默认」——只有用户显式设过的键才提交给后端写全局。
- *  预设与风格是数据驱动下拉（选项来自后端列表），不在这里臆造枚举。 */
+ *  字幕预设与风格是数据驱动下拉（选项来自后端列表），不在这里臆造枚举。 */
 import { useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { InputNumber, Select } from 'antd';

@@ -43,10 +43,13 @@ _FORBIDDEN_CTA_RE = re.compile(r"关注|点赞|收藏|二维码")
 # 只拦空钩模式；裸「竟然/居然」可带实体事实（揭晓词已由业主裁决放开），
 # 实体锚由 HOOK_ANCHOR 软检兜底
 _SUSPECT_EMPTY_RE = re.compile(r"他竟然|后续更精彩|更精彩")
-_IDENTITY_DEATH_RE = re.compile(r"死|亡|杀|真实身份|竟是|身份竟|公主|皇子|王爷|娘娘|陛下|皇帝")
+_IDENTITY_DEATH_RE = re.compile(
+    r"死|亡|杀|活埋|埋|救命|求救|真实身份|竟是|身份竟|公主|皇子|王爷|娘娘|陛下|皇帝"
+)
 # 具体反差锚点（除数字/身份/生死外的「物件/信物」类，避免漏判好 hook）
 _CONCRETE_OBJECT_RE = re.compile(
-    r"婚书|玉佩|信物|刀|剑|银子|银两|金|毒|血|诏|旨|印|契|账|银票|地契|书信|遗嘱|密函"
+    r"婚书|玉佩|信物|刀|剑|银子|银两|金|毒|血|诏|旨|印|契|账|银票|地契|书信|遗嘱|密函|"
+    r"手机|通知书|录取通知|鞋|钥匙|合同|欠条|工资|违约金|录音|监控|视频|照片|病历"
 )
 # 五类具体冲突锚点（调研 §10.2）：与 prompt_rules.hook_concrete_contrast 同口径；软检宁漏勿冤。
 _HOOK_CONFLICT_RE = re.compile(
@@ -844,6 +847,43 @@ def audit_script(
     return review_script(
         payload, transcript, prior_texts=prior_texts, episode_durations=episode_durations
     )
+
+
+# 写稿阶段可能整体改写编剧初稿；这些规则只看文本，必须按最终旁白重算，不能展示旧稿快照。
+FINAL_COPY_REFRESH_RULES = frozenset({
+    "STRUCT_HOOK_FACT",
+    "STRUCT_HOOK_ANCHOR",
+    "FUND_NUMERALS_CN",
+    "FUND_PERSON_CONSISTENT",
+    "NARR_SUSPENSE_QUOTA",
+    "NARR_IMAGE_QUOTA",
+    "NARR_EMOTION_BEAT",
+    "NARR_PHRASE_MONOTONY",
+    "NARR_NO_INFO_GAIN",
+})
+
+
+def final_copy_defect_rows(
+    texts: list[str], *, dialogue_driven: bool = False
+) -> list[dict[str, Any]]:
+    """按最终旁白稿重算纯文本软建议。
+
+    对白驱动模式中大量“我/你”属于角色原话而非解说视角切换，问号和情绪词密度也由
+    对白节奏决定，因此只保留跨模式有效的开场锚点检查；其余规则不套旁白散文口径。
+    """
+    clean = [str(text or "").strip() for text in texts if str(text or "").strip()]
+    if not clean:
+        return []
+    hook = clean[0]
+    segments = [{"text": text} for text in clean]
+    findings = [*_hook_findings(hook)]
+    if not dialogue_driven:
+        findings.extend(_numerals_and_person_findings(segments, hook, ""))
+        findings.extend(_narrative_texture_findings(segments))
+    rows = ReviewReport(target="script", findings=findings).defect_rows()
+    # 只替换注册表声明的纯文本规则；纹理 helper 将来新增规则时，未登记项不能
+    # 绕过 reconcile 的“先删旧行”集合，否则会新旧快照并存。
+    return [row for row in rows if row.get("rule_id") in FINAL_COPY_REFRESH_RULES]
 
 
 # ---------------------------------------------------------------------------

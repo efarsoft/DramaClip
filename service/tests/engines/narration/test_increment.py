@@ -437,6 +437,113 @@ def test_increment_gate_targeted_rewrite_for_retell_streak(
     assert out.narration_texts[0].text == rewritten_text
 
 
+def test_advisory_viewpoint_gap_rewrites_commentary_mode_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = _units(
+        _unit("她推门进来，全场安静。", "plot_retell"),
+        _unit("这段婚姻本来就是一场交易。", "plot_retell"),
+        _unit("其实她要的不是钱，而是认错。", "plot_retell"),
+    )
+    rewritten_text = "她要的不是钱，而是认错。这场婚姻不是交易，是两个人都在等对方先低头。"
+    second = {
+        "thesis": "她要的不是钱，而是认错",
+        "viewpoint_clarity": 4,
+        "units": [
+            _unit("她要的不是钱，而是认错。", "thesis"),
+            _unit("这场婚姻不是交易，是两个人都在等对方先低头。", "analysis"),
+        ],
+    }
+
+    class _SequenceClient:
+        def __init__(self) -> None:
+            self.answers = [first, second]
+            self.calls = 0
+
+        def chat_json(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            self.calls += 1
+            return self.answers.pop(0)
+
+    client = _SequenceClient()
+    monkeypatch.setattr(increment, "client_for", lambda *_a, **_k: client)
+    notifier = _Notifier()
+    plan = _flow_plan().model_copy(
+        update={"mode": "intro_narration", "retell_passed": True}
+    )
+    seen: list[list[str]] = []
+
+    def rewrite(current: PlanData, hints: list[str]) -> PlanData:
+        seen.append(hints)
+        return current.model_copy(
+            update={"narration_texts": [NarrationText(id="n1", text=rewritten_text)]}
+        )
+
+    out = increment_gate.apply_increment_gate(
+        notifier,
+        plan,
+        {"narration.increment_level": "advisory"},
+        rewrite=rewrite,
+    )
+
+    assert len(seen) == 1
+    assert any("主观点" in hint for hint in seen[0])
+    assert client.calls == 2
+    assert out.increment is not None and out.increment["status"] == "ok"
+    assert out.narration_texts[0].text == rewritten_text
+
+
+def test_dialogue_mode_does_not_use_commentary_viewpoint_rewrite() -> None:
+    report = increment.IncrementReport(
+        level="advisory",
+        status="warn",
+        issues=[{"rule": "increment.no_thesis"}],
+    )
+    dialogue = _flow_plan().model_copy(update={"mode": "dialogue_narration"})
+    commentary = _flow_plan().model_copy(update={"mode": "cross_narration"})
+
+    assert not increment_gate._advisory_viewpoint_gap(report, dialogue)
+    assert increment_gate._advisory_viewpoint_gap(report, commentary)
+
+
+def test_dialogue_advisory_increment_warn_has_no_quality_row() -> None:
+    base = _flow_plan().model_copy(update={"mode": "dialogue_narration"})
+    warned = base.model_copy(
+        update={
+            "increment": {
+                "level": "advisory",
+                "status": "warn",
+                "metrics": {"increment_units": 0, "viewpoint_clarity": 1},
+                "issues": [{"rule": "increment.no_thesis", "impact": "缺主观点"}],
+                "rewrite_hints": ["补观点"],
+            }
+        }
+    )
+
+    out = quality_gate.apply(warned, score_dims={"hook_power": 8.0})
+
+    assert not [
+        row
+        for row in out.defects
+        if row.get("reason_code") == quality_gate.REASON_INCREMENT_FAILED
+    ]
+
+    strict = warned.model_copy(
+        update={
+            "increment": {
+                **warned.increment,
+                "level": "strict",
+                "status": "fail",
+            }
+        }
+    )
+    strict_out = quality_gate.apply(strict, score_dims={"hook_power": 8.0})
+    assert any(
+        row.get("reason_code") == quality_gate.REASON_INCREMENT_FAILED
+        and row.get("quality_level") == "L1"
+        for row in strict_out.defects
+    )
+
+
 def test_quality_gate_heeds_increment_report() -> None:
     base = _flow_plan()
     ok = base.model_copy(

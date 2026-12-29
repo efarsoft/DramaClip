@@ -130,6 +130,12 @@ def _annotate_gate(
         # 旧库行（0.2.6 之前落库的）没有 defects_json：读时按同一份审查器补算，
         # 别让界面去猜。补算不落库，只在这次载荷里带上。
         annotated["defects"] = copy_audit.review_plan_copy(plan)
+    visible_defects = quality_gate.reconcile_read_defects(
+        plan, list(annotated.get("defects") or [])
+    )
+    annotated["defects"] = visible_defects
+    if isinstance(annotated.get("plan_data"), dict):
+        annotated["plan_data"]["defects"] = visible_defects
     if context is not None:
         try:
             ids = sorted(

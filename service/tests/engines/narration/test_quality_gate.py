@@ -462,6 +462,123 @@ def test_template_quality_snapshot_overrides_hook_and_l2_off() -> None:
     assert _codes(out) == ["quality_hook_failed"]
     assert "8.5" in str(_rows(out)[0]["message"])
 
+
+def test_final_copy_replaces_stale_dialogue_text_warnings() -> None:
+    stale_rules = [
+        "STRUCT_HOOK_ANCHOR",
+        "FUND_PERSON_CONSISTENT",
+        "NARR_SUSPENSE_QUOTA",
+        "NARR_EMOTION_BEAT",
+    ]
+    defects = [
+        {
+            "target": "script",
+            "rule_id": rule_id,
+            "layer": "fund_full",
+            "severity": "soft",
+            "message": f"初稿阶段的 {rule_id} 提示",
+        }
+        for rule_id in stale_rules
+    ]
+    defects.append(
+        {
+            "target": "script",
+            "rule_id": "STRUCT_EPISODE_JUMP",
+            "layer": "structure",
+            "severity": "soft",
+            "message": "跨集跳集需人工确认",
+        }
+    )
+    plan = _voiced(
+        "他下令往坑里浇水泥，坑底喊救命的，是他亲女儿。",
+        mode="dialogue_narration",
+    ).model_copy(
+        update={
+            "narration_texts": [
+                NarrationText(
+                    id="n0",
+                    text="他下令往坑里浇水泥，坑底喊救命的，是他亲女儿。",
+                ),
+                NarrationText(
+                    id="n1",
+                    text="陈岩说：我今天早上之前没见过你女儿，怎么伪造？",
+                ),
+                NarrationText(
+                    id="n2",
+                    text="三百万违约金压下来，他指着陈岩：误了工期，这钱你掏？",
+                ),
+            ],
+            "defects": defects,
+        }
+    )
+
+    out = quality_gate.finalize(plan)
+    script_rules = {
+        str(row.get("rule_id"))
+        for row in out.defects
+        if row.get("target") == "script"
+    }
+
+    assert "STRUCT_EPISODE_JUMP" in script_rules
+    assert not (script_rules & set(stale_rules))
+
+
+def test_final_copy_refresh_replaces_phrase_rule_and_keeps_empty_diagnosis() -> None:
+    phrase_row = {
+        "target": "script",
+        "rule_id": "NARR_PHRASE_MONOTONY",
+        "layer": "fund_full",
+        "severity": "soft",
+        "message": "旧稿句式雷同",
+    }
+    plan = _voiced(mode="cross_narration").model_copy(
+        update={
+            "narration_texts": [
+                NarrationText(id="n0", text="陈岩进门。"),
+                NarrationText(id="n1", text="陈岩坐下。"),
+                NarrationText(id="n2", text="陈岩抬头。"),
+            ],
+            "defects": [phrase_row],
+        }
+    )
+
+    refreshed = quality_gate.reconcile_final_script_defects(plan, plan.defects)
+    phrase_rows = [
+        row for row in refreshed if row.get("rule_id") == "NARR_PHRASE_MONOTONY"
+    ]
+    assert len(phrase_rows) == 1
+    assert "句式雷同" in str(phrase_rows[0].get("message"))
+
+    empty_plan = plan.model_copy(update={"narration_texts": []})
+    assert quality_gate.reconcile_final_script_defects(empty_plan, [phrase_row]) == [
+        phrase_row
+    ]
+
+
+def test_read_reconcile_hides_dialogue_advisory_increment_without_db_write() -> None:
+    plan = _voiced("他下令往坑里浇水泥。", mode="dialogue_narration")
+    defects = [
+        {
+            "target": "quality",
+            "rule_id": quality_gate.REASON_INCREMENT_FAILED,
+            "reason_code": quality_gate.REASON_INCREMENT_FAILED,
+            "quality_level": "L2",
+            "message": "有效增量待加强",
+        },
+        {
+            "target": "script",
+            "rule_id": "STRUCT_EPISODE_JUMP",
+            "layer": "structure",
+            "severity": "soft",
+            "message": "跨集跳集需确认",
+        },
+    ]
+
+    visible = quality_gate.reconcile_read_defects(plan, defects)
+
+    assert [row.get("rule_id") for row in visible] == ["STRUCT_EPISODE_JUMP"]
+    assert plan.defects == []
+
     raw = PlanData(
         mode="raw_clip",
         timeline=[TimelineSegment(episode_id="ep1", start=0.0, end=5.0, audio="original")],

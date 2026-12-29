@@ -807,14 +807,84 @@ def mark_retell_run(plan: PlanData, *, report: Any, enabled: bool = True) -> Pla
     )
 
 
+def reconcile_final_script_defects(
+    plan: PlanData,
+    defects: Sequence[dict[str, Any]],
+    *,
+    only_if_refreshable: bool = False,
+) -> list[dict[str, Any]]:
+    """按最终文案替换编剧初稿阶段的纯文本建议，避免按旧稿警告新稿。"""
+    old_rows = list(defects)
+    has_refreshable = any(
+        row.get("target") == "script"
+        and row.get("rule_id") in narration_audit.FINAL_COPY_REFRESH_RULES
+        for row in old_rows
+    )
+    if only_if_refreshable and not has_refreshable:
+        return old_rows
+
+    texts = [str(item.text or "") for item in plan.narration_texts]
+    if not any(text.strip() for text in texts):
+        # 空稿是更上游的结构/写稿失败；不能用空终稿把旧稿诊断全部抹掉。
+        return old_rows
+    fresh = narration_audit.final_copy_defect_rows(
+        texts,
+        dialogue_driven=plan.mode in mode_vocab.DIALOGUE_DRIVEN_MODES,
+    )
+    kept = [
+        row
+        for row in old_rows
+        if not (
+            row.get("target") == "script"
+            and row.get("rule_id") in narration_audit.FINAL_COPY_REFRESH_RULES
+        )
+    ]
+    return [*kept, *fresh]
+
+
+def _hidden_dialogue_advisory_increment(
+    plan: PlanData, row: dict[str, Any]
+) -> bool:
+    if plan.mode not in mode_vocab.DIALOGUE_DRIVEN_MODES:
+        return False
+    if row.get("target") != TARGET:
+        return False
+    if row.get("reason_code") != REASON_INCREMENT_FAILED:
+        return False
+    # L1 只可能来自显式 strict fail；用户主动开严格档时仍要展示。
+    return row.get("quality_level") != "L1"
+
+
+def reconcile_read_defects(
+    plan: PlanData, defects: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """读时降噪：只做确定性视图修正，不回写数据库。"""
+    reconciled = reconcile_final_script_defects(
+        plan, defects, only_if_refreshable=True
+    )
+    return [
+        row
+        for row in reconciled
+        if not _hidden_dialogue_advisory_increment(plan, row)
+    ]
+
+
+def _refresh_final_script_rows(plan: PlanData) -> PlanData:
+    defects = reconcile_final_script_defects(plan, plan.defects)
+    if defects == plan.defects:
+        return plan
+    return plan.model_copy(update={"defects": defects})
+
+
 def finalize(
     plan: PlanData,
     *,
     material: Any = None,
     episodes: Sequence[str] | None = None,
 ) -> PlanData:
-    """生成链收口：先跑模式结构审查，再跑质量门（两者都只追加/替换各自行）。"""
+    """生成链收口：先刷新终稿文本建议，再跑模式审查和质量门。"""
     from dramaclip.engines.narration import mode_audit
 
-    audited = mode_audit.apply(plan, material=material, episodes=episodes)
+    refreshed = _refresh_final_script_rows(plan)
+    audited = mode_audit.apply(refreshed, material=material, episodes=episodes)
     return apply(audited, material=material)

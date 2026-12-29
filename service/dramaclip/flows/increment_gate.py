@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from dramaclip.engines.narration import background_pack, increment
+from dramaclip.engines.narration import background_pack, increment, mode_vocab
 from dramaclip.engines.narration.models import PlanData
 
 RewriteFn = Callable[[PlanData, list[str]], PlanData]
@@ -121,6 +121,24 @@ def retell_streak_target_ids(plan: PlanData, report: Any) -> list[str]:
     return ids[:6]
 
 
+def _advisory_viewpoint_gap(report: increment.IncrementReport, plan: PlanData) -> bool:
+    """评论型模式缺少主观点/增量句时，允许一次受限改稿。
+
+    对白驱动模式的旁白承担的是转场和桥接，观点句占比天然偏低；其可懂度由复述门和
+    原声完整性规则负责，不在此触发整篇重生成。
+    """
+    if plan.mode in mode_vocab.DIALOGUE_DRIVEN_MODES:
+        return False
+    if report.level != increment.LEVEL_ADVISORY or report.status != "warn":
+        return False
+    rules = {
+        str(issue.get("rule") or "")
+        for issue in report.issues
+        if isinstance(issue, dict)
+    }
+    return bool(rules & {"increment.low_units", "increment.no_thesis"})
+
+
 def _check(
     notifier: Any,
     plan: PlanData,
@@ -181,7 +199,12 @@ def apply_increment_gate(
     streak_rewrite = (
         bool(streak) and _is_template_plan(plan) and report.status in {"warn", "fail"}
     )
-    should_rewrite = rewrite is not None and rewrite_loop and (strict_fail or streak_rewrite)
+    viewpoint_rewrite = _advisory_viewpoint_gap(report, plan)
+    should_rewrite = (
+        rewrite is not None
+        and rewrite_loop
+        and (strict_fail or streak_rewrite or viewpoint_rewrite)
+    )
     if should_rewrite and rewrite is not None:
         hints = list(report.rewrite_hints[:4])
         if streak:

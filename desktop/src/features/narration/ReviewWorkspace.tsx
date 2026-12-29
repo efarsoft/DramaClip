@@ -112,6 +112,7 @@ export function ReviewDetail({
       </header>
 
       <div className="dc-rv-scroll dc-rv-detail-body">
+        <NonBlockingHint card={card} />
         {card.reason !== '' && <p className="dc-rv-angle-reason">{card.reason}</p>}
         {card.assets !== '' && <p className="dc-rv-assets">{card.assets}</p>}
         {card.storyline !== '' && <p className="dc-rv-assets">{card.storyline}</p>}
@@ -170,13 +171,35 @@ export function ReviewDetail({
   );
 }
 
+/** 可生成方案的建议区总提示：避免把 L2 建议和导出阻断混为同一层警告。 */
+function NonBlockingHint({ card }: { card: PlanCardView }): ReactElement | null {
+  const advisoryCount = card.qualityIssues.length
+    + card.copyFindings.length
+    + (card.increment.status === 'warn' || card.increment.status === 'fail' ? 1 : 0);
+  if (!card.pickable || advisoryCount === 0) return null;
+  return (
+    <div className="dc-rv-nonblocking">
+      当前没有阻断生成的硬问题；以下为写稿与质量建议，可直接加入生成，也可按建议重掷。
+    </div>
+  );
+}
+
 /** 有效增量自检：主观点、指标与问题单（旧方案/关闭档位显示未检测）。 */
 function IncrementSection({ increment }: { increment: PlanCardView['increment'] }): ReactElement {
   const held = increment.status !== 'ok';
-  const color = increment.status === 'ok' ? tokens.colorSuccess : tokens.colorWarning;
+  const color = increment.status === 'ok'
+    ? tokens.colorSuccess
+    : increment.status === 'dialogue'
+      ? tokens.textTertiary
+      : tokens.colorWarning;
+  const toneClass = increment.status === 'fail'
+    ? 'dc-rv-issue--hold'
+    : increment.status === 'ok'
+      ? 'dc-rv-issue--ok'
+      : 'dc-rv-issue--hint';
   return (
     <div className="dc-rv-findings">
-      <div className="dc-rv-issue">
+      <div className={`dc-rv-issue ${toneClass}`}>
         <strong style={{ color }}>{increment.label}</strong>
         {increment.thesis !== '' && <p>{`主观点：${increment.thesis}`}</p>}
         {increment.metricsLine !== '' && (
@@ -195,35 +218,51 @@ function IncrementSection({ increment }: { increment: PlanCardView['increment'] 
   );
 }
 
-/** 质量门问题单：维度/消息/证据/改法逐条展开；L1 与 L2 靠标题区分。 */
+/** 质量门问题单：阻断项、未测项与优化建议使用不同视觉层级。 */
 function QualityFindings({ issues }: { issues: PlanCardView['qualityIssues'] }): ReactElement | null {
   if (issues.length === 0) return null;
   return (
     <div className="dc-rv-findings">
-      {issues.map((issue, issueIndex) => (
-        <div key={`${issue.id}-${String(issueIndex)}`} className="dc-rv-issue">
-          <strong>
-            {`${issue.level === 'L1' ? '质量门' : '建议'}${issue.dimensionLabel !== '' ? ` · ${issue.dimensionLabel}` : ''} · ${issue.rule}`}
-          </strong>
-          <p>{issue.message}</p>
-          {issue.evidence.length > 0 && (
-            <p className="dc-rv-muted">{`证据：${issue.evidence.join('；')}`}</p>
-          )}
-          {issue.fix !== '' && <p className="dc-rv-fix">{`改法：${issue.fix}`}</p>}
-        </div>
-      ))}
+      {issues.map((issue, issueIndex) => {
+        const untested = issue.id.endsWith('_untested');
+        const toneClass = issue.level === 'L2'
+          ? 'dc-rv-issue--hint'
+          : untested
+            ? 'dc-rv-issue--neutral'
+            : 'dc-rv-issue--hold';
+        const groupLabel = issue.level === 'L2'
+          ? '优化建议'
+          : untested
+            ? '质检未测'
+            : '需处理';
+        return (
+          <div key={`${issue.id}-${String(issueIndex)}`} className={`dc-rv-issue ${toneClass}`}>
+            <strong>
+              {`${groupLabel}${issue.dimensionLabel !== '' ? ` · ${issue.dimensionLabel}` : ''} · ${issue.rule}`}
+            </strong>
+            <p>{issue.message}</p>
+            {issue.evidence.length > 0 && (
+              <p className="dc-rv-muted">{`证据：${issue.evidence.join('；')}`}</p>
+            )}
+            {issue.fix !== '' && <p className="dc-rv-fix">{`改法：${issue.fix}`}</p>}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-/** 文案体检问题单：只渲染服务端 copy 结论。 */
+/** 文案体检问题单：只渲染服务端 copy 结论；这些是写稿反馈，不与质量门阻断混色。 */
 function CopyFindings({ findings }: { findings: PlanCardView['copyFindings'] }): ReactElement | null {
   if (findings.length === 0) return null;
   return (
     <div className="dc-rv-findings">
       {findings.map((finding, findingIndex) => (
-        <div key={`${finding.rule}-${finding.where}-${String(findingIndex)}`} className="dc-rv-issue">
-          <strong>{copyFindingLabel(finding)}</strong>
+        <div
+          key={`${finding.rule}-${finding.where}-${String(findingIndex)}`}
+          className="dc-rv-issue dc-rv-issue--hint"
+        >
+          <strong>{`写稿建议 · ${copyFindingLabel(finding)}`}</strong>
           <p>{finding.message}</p>
           {finding.fix !== '' && <p className="dc-rv-fix">改法：{finding.fix}</p>}
         </div>
@@ -236,7 +275,7 @@ function CopyFindings({ findings }: { findings: PlanCardView['copyFindings'] }):
 function FeasibilityNotice({ label, detail }: { label: string; detail: string }): ReactElement {
   return (
     <div className="dc-rv-findings">
-      <div className="dc-rv-issue">
+      <div className="dc-rv-issue dc-rv-issue--hint">
         <strong>可播性预检 · {label}</strong>
         {detail !== '' && <p>{detail}</p>}
         <p className="dc-rv-fix">只提示不阻断：未配音，按字数 3.4 字/秒估算；出片时仍会先自动收短重配。</p>

@@ -29,13 +29,18 @@ _FILE_RATCHET: dict[str, int] = {
     # +38（2026-12-10 门禁精简批）：三条规则去误伤——人称统计剔除引号内台词、
     # 编造锚点改为核对转写（含数字核与 hook/cta）、CTA 认「点开」。都是「规则判错」
     # 的修正而非新规则，拆出去会多一处真相源；随规则注册表整理一并清。
-    "dramaclip/engines/narration/audit.py": 915,
+    # +40（2026-12-29 终稿重评）：现代冲突词表、终稿文本规则集合与纯文本重算入口；
+    # 随规则注册表/读模型调和模块拆分一并偿还。
+    "dramaclip/engines/narration/audit.py": 955,
     # +124（2026-12-09 剧情解说成片质量批 S1/S2/S3/S5/S6）：跨集尾接落段
     # （_apply_tail_links）、旁白槽位的角色兜底与情绪档传递、双角色音色选择、
     # 越集尾四出口。都是同一条编排链上的阶段，拆出去会变成「编排被切成两半」，
     # 下一步随尾接/音色两块各自成模块时一起降。
     # +1（2026-12-10）：estimate_duration 改从 pace.py 单一真相源引入。
     "dramaclip/engines/narration/pipeline.py": 925,
+    # 质量门规则、模式镜像与读时缺陷调和同源；2026-12-29 终稿重评/对白增量降噪后
+    # 暂时超帽，下一步把读模型 reconcile 拆为独立模块后降回。
+    "dramaclip/engines/narration/quality_gate.py": 890,
     # 配音执行族（两层内容缓存/落位/引擎回退/干音电平归一）同一模块；逐句耗时、
     # 缓存来源与失败分类指标只在既有出口接线，不改变缓存、回退与音频处理，随 TTS
     # 执行链拆分偿还。
@@ -72,10 +77,13 @@ _FILE_RATCHET: dict[str, int] = {
     # 的行内字号状态并入花字 span，随字幕样式拆模块时降回文件帽内。
     # +31：预设 fallback 对齐调研字高与安全区，带内压位下限与 fallback 边距解耦（同一渲染器职责）。
     "dramaclip/engines/subtitle/ass_generator.py": 893,
+    # 单集分析 flow：云端 ASR/VL/OCR 档位、阶段事件与失败归因暂在同一编排链；
+    # 912 行为并行分析链路遗留台账，随分析阶段拆分偿还（_analyze_one 函数仍在预算内）。
+    "dramaclip/flows/analysis_episode.py": 912,
     # 规划 flow：运行设置注入、评分/复述反馈与故事线兜底同链，随规划阶段拆分。
     # 复述与增量两族包装入口（同一条写稿收口链，随规划阶段拆分时一起收）。
     # +7：长剧情窗口变体接候选故事线（先定弧后选场的取材入口），随规划阶段拆分收。
-    "dramaclip/flows/narration.py": 1083,
+    "dramaclip/flows/narration.py": 1085,
     # 方案批量执行器：选题、证据、故事线去重与单方案落库同链，随批量编排拆分。
     # 失败批处理策略：致命错误判定抽为模块函数，非致命连续失败改为警告并继续，
     # 不再因连续条数 raise 停批；待失败归因词表外迁后随降随收。
@@ -124,8 +132,6 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/pipeline.py::synthesize_narration_texts": 208,
     # 末轮篇幅/硬违例接受分支与批注留痕增量；随写稿重试循环拆分偿还。
     "dramaclip/engines/narration/scriptwriter.py::write_script_episodes": 168,
-    # 末轮对元叙述与整句复读宽容并收集批注，文案重试循环增量；随重试链拆分偿还。
-    "dramaclip/engines/narration/copywriter.py::write_plan_copy": 134,
     # +9：分离 cap 点亮 DML 实况（intel_xpu 块——徽标漏报 DirectML，2026-11-19 Arc 实测批）
     # +12：funasr 双实况门（dev 主进程 torch 无 XPU 只熄自己的灯——自检实锤批）
     # 全量行帽扫描补登：选题校验、超短布局、纯原片故事线选窗、参数归一与作业

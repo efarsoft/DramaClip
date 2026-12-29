@@ -150,6 +150,17 @@
   color: #7f8aa5;
 }
 
+.dc-rv-nonblocking {
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid rgba(116, 143, 196, 0.24);
+  border-radius: 9px;
+  background: rgba(116, 143, 196, 0.09);
+  color: #b8c6df;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .dc-rv-findings {
   display: flex;
   flex-direction: column;
@@ -178,6 +189,50 @@
 
 .dc-rv-issue .dc-rv-fix {
   color: #aeb8cf;
+}
+
+.dc-rv-issue--hold {
+  border-color: rgba(255, 117, 117, 0.28);
+  background: rgba(255, 117, 117, 0.08);
+}
+
+.dc-rv-issue--hold strong {
+  color: #ff9a9a;
+}
+
+.dc-rv-issue--hold p {
+  color: #e0c4c4;
+}
+
+.dc-rv-issue--neutral {
+  border-color: rgba(148, 163, 184, 0.24);
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.dc-rv-issue--neutral strong {
+  color: #c3ccdc;
+}
+
+.dc-rv-issue--neutral p {
+  color: #c6cdda;
+}
+
+.dc-rv-issue--hint {
+  border-color: rgba(148, 163, 184, 0.2);
+  background: rgba(148, 163, 184, 0.07);
+}
+
+.dc-rv-issue--hint strong {
+  color: #b7c1d4;
+}
+
+.dc-rv-issue--hint p {
+  color: #c2c9d6;
+}
+
+.dc-rv-issue--ok {
+  border-color: rgba(103, 194, 128, 0.2);
+  background: rgba(103, 194, 128, 0.07);
 }
 
 .dc-rv-checks {

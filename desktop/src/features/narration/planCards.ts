@@ -121,8 +121,10 @@ export interface IncrementIssueView {
   readonly fix: string;
 }
 
+const DIALOGUE_DRIVEN_MODES = new Set(['dialogue_narration', 'dual_host_chat']);
+
 export interface IncrementView {
-  readonly status: 'ok' | 'warn' | 'fail' | 'untested' | 'none';
+  readonly status: 'ok' | 'warn' | 'fail' | 'untested' | 'none' | 'dialogue';
   readonly label: string;
   readonly thesis: string;
   readonly metricsLine: string;
@@ -277,6 +279,21 @@ function incrementOf(plan: NarrationPlan): IncrementView {
   const status = raw.status === 'ok' || raw.status === 'warn' || raw.status === 'fail'
     ? raw.status
     : 'untested';
+  const strictFailure = raw.level === 'strict' && status === 'fail';
+  if (
+    DIALOGUE_DRIVEN_MODES.has(plan.narration_mode)
+    && !strictFailure
+    && status !== 'ok'
+  ) {
+    return {
+      status: 'dialogue',
+      label: '对白驱动 · 旁白桥接模式',
+      thesis: '',
+      metricsLine: '',
+      issues: [],
+      hints: [],
+    };
+  }
   const label = status === 'ok'
     ? '有效增量 · 通过'
     : status === 'untested'

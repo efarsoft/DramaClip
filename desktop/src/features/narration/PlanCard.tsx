@@ -204,7 +204,7 @@ function IncrementLine({ card }: { card: PlanCardView }): ReactElement {
   const inc = card.increment;
   const color = inc.status === 'ok'
     ? tokens.colorSuccess
-    : inc.status === 'none' || inc.status === 'untested'
+    : inc.status === 'none' || inc.status === 'untested' || inc.status === 'dialogue'
       ? tokens.textTertiary
       : tokens.colorWarning;
   const detail = [
