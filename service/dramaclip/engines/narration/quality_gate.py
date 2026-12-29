@@ -19,6 +19,7 @@ from dramaclip.engines.narration import audit as narration_audit
 from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.conversion import CTA_TOKENS, _cta_text
 from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration.quality_rhythm import rhythm_rows
 
 TARGET = "quality"
 _LAYER = "quality"
@@ -97,9 +98,9 @@ _ENDING_PATTERNS = (
 )
 
 _HOOK_MIN_POWER = 7.0
+_HOOK_HARD_MIN_POWER = 5.0
 _HOOK_OPENING_CHARS = 60
 _HALF_SENTENCE_TOLERANCE_S = 0.25
-_RHYTHM_GAP_S = 45.0  # 连续无新旁白超过此秒数只报 L2 节奏建议，不拦出片
 #: 相邻时间轴段因帧取整产生的缝/重叠不视为换源跳切。
 _CONTINUOUS_BOUNDARY_TOLERANCE_S = 0.25
 _LONG_INTRO_RE = re.compile(r"^long(\d+)-intro$")
@@ -335,15 +336,37 @@ def _hook_rows(
             )
         ]
     override = _quality_override(plan, "hook_min_power")
-    threshold = float(override) if isinstance(override, (int, float)) else _HOOK_MIN_POWER
-    if power < threshold:
+    explicit = (
+        float(override)
+        if isinstance(override, (int, float)) and not isinstance(override, bool)
+        else None
+    )
+    recommended = explicit if explicit is not None else _HOOK_MIN_POWER
+    hard_threshold = explicit if explicit is not None else _HOOK_HARD_MIN_POWER
+    evidence = [f"hook_power={power:g}", f"开场旁白：{opening[:_HOOK_OPENING_CHARS]}"]
+    if power < hard_threshold:
         return [
             _row(
                 REASON_HOOK_FAILED,
-                message=f"开头钩子力评分 {power:g} < {threshold:g}",
+                message=f"开头钩子力评分 {power:g} < {hard_threshold:g}",
                 location="timeline[0]",
                 fix_hint="重写开场第一句：抛冲突/反差/悬念，不复述剧情",
-                evidence=[f"hook_power={power:g}", f"开场旁白：{opening[:_HOOK_OPENING_CHARS]}"],
+                evidence=evidence,
+            )
+        ]
+    if power < recommended:
+        return [
+            _row(
+                REASON_HOOK_FAILED,
+                message=(
+                    f"开头钩子力评分 {power:g}，低于建议线 {recommended:g}；"
+                    "可强化前 3 秒，但不作为导出硬拦截"
+                ),
+                location="timeline[0]",
+                fix_hint="优先把具体人物、赌注和反常悬念压进第一句",
+                evidence=evidence + [f"建议线={recommended:g}", f"强拦线={hard_threshold:g}"],
+                quality_level="L2",
+                dimension="Q1",
             )
         ]
     return []
@@ -367,49 +390,6 @@ def _ending_rows(plan: PlanData) -> list[dict[str, Any]]:
             location="timeline[-1]",
             fix_hint="删掉总结与口号，把结尾停在这场冲突的悬念或情绪高点",
             evidence=[f"结尾文案：{text[:80]}"],
-        )
-    ]
-
-
-def _rhythm_rows(plan: PlanData) -> list[dict[str, Any]]:
-    """Q5 节奏建议：输出时间轴上超过 45 秒没有新旁白信息视为停滞（L2）。"""
-    policy = _policy_of(plan.mode)
-    if policy is None or not policy.tts or not plan.timeline:
-        return []
-    elapsed = 0.0
-    last_info_at: float | None = None
-    last_index = 0
-    longest: tuple[float, int, int] | None = None
-    for index, segment in enumerate(plan.timeline):
-        start = elapsed
-        elapsed += max(0.0, segment.end - segment.start)
-        if not segment.narration_id:
-            continue
-        if last_info_at is None:
-            if start > _RHYTHM_GAP_S:
-                longest = (start, 0, index)
-        else:
-            gap = start - last_info_at
-            if gap > _RHYTHM_GAP_S and (longest is None or gap > longest[0]):
-                longest = (gap, last_index, index)
-        last_info_at = elapsed
-        last_index = index
-    if last_info_at is not None:
-        tail = elapsed - last_info_at
-        if tail > _RHYTHM_GAP_S and (longest is None or tail > longest[0]):
-            longest = (tail, last_index, len(plan.timeline) - 1)
-    if longest is None:
-        return []
-    gap, start_idx, end_idx = longest
-    return [
-        _row(
-            REASON_RHYTHM_STAGNANT,
-            message=f"节奏停滞：第 {start_idx + 1}–{end_idx + 1} 段之间 {gap:.0f}s 无新旁白信息",
-            location=f"timeline[{start_idx}]",
-            fix_hint="在长原声/长停顿中补一句承接或判断，或压缩该段，让每 30–40 秒有新事实或变化",
-            evidence=[f"连续 {gap:.0f}s 无新旁白（阈值 {_RHYTHM_GAP_S:g}s）"],
-            quality_level="L2",
-            dimension="Q5",
         )
     ]
 
@@ -691,7 +671,14 @@ def apply(
 
     replace |= {REASON_ENDING_FAILED, REASON_RHYTHM_STAGNANT}
     rows.extend(_ending_rows(plan))
-    rows.extend(_rhythm_rows(plan))
+    rows.extend(
+        rhythm_rows(
+            plan,
+            _policy_of(plan.mode),
+            reason_code=REASON_RHYTHM_STAGNANT,
+            row_factory=_row,
+        )
+    )
 
     original = _original_rows(plan, material)
     if original is not None:

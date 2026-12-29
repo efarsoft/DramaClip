@@ -1,7 +1,7 @@
 /** 模板策略/质量覆盖编辑区：成本策略键与质量阈值/L2 劝告开关。
  *
  *  只展示该基础模式真正会读的策略键（ModePolicy.costs）；质量覆盖只允许
- *  hook_min_power 与 L2 advisory_off，L0/L1 规则不可由模板关闭。 */
+ *  hook_min_power 自定义强拦线与 L2 advisory_off，L0/L1 规则不可由模板关闭。 */
 import { Input, InputNumber, Select } from 'antd';
 import type { ReactElement } from 'react';
 import type { TemplateBaseInfo } from '@dramaclip/protocol';
@@ -54,11 +54,11 @@ export function TemplatePolicyFields({
         ))
       )}
       <div style={{ ...META, color: tokens.textTertiary, marginTop: tokens.spaceSm }}>
-        质量覆盖：钩子阈值与 L2 劝告开关（L0/L1 规则不可关闭）。
+        质量覆盖：默认钩子低于 5 分强拦，5–7 分为强化建议；自定义阈值作为该模板的强拦线。L0/L1 规则不可关闭。
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
         <span style={{ width: 260, flexShrink: 0, ...META, color: tokens.textSecondary }}>
-          开场钩子力下限（1–9）
+          自定义钩子强拦线（1–9）
         </span>
         <InputNumber
           size="small"
@@ -67,8 +67,8 @@ export function TemplatePolicyFields({
           step={0.5}
           disabled={disabled}
           value={quality.hook_min_power === '' ? null : Number(quality.hook_min_power)}
-          placeholder="默认 7.0"
-          aria-label="开场钩子力下限"
+          placeholder="默认强拦 5.0"
+          aria-label="自定义钩子强拦线"
           onChange={(next) => { onHook(next === null ? '' : String(next)); }}
         />
       </div>

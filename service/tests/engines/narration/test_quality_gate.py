@@ -60,11 +60,36 @@ def test_greeting_or_self_intro_opening_fails_hook(opening: str) -> None:
     assert grade(plan) == "needs_review"
 
 
-@pytest.mark.parametrize("power", [1.0, 5.0, 6.9])
-def test_low_hook_power_fails(power: float) -> None:
+@pytest.mark.parametrize("power", [1.0, 4.9])
+def test_very_low_hook_power_fails(power: float) -> None:
     plan = quality_gate.apply(_voiced(), score_dims={"hook_power": power})
+    row = _rows(plan)[0]
     assert _codes(plan) == ["quality_hook_failed"]
-    assert any("hook_power" in str(item) for item in _rows(plan)[0]["evidence"])
+    assert row["quality_level"] == "L1"
+    assert any("hook_power" in str(item) for item in row["evidence"])
+    assert grade(plan) == "needs_review"
+
+
+@pytest.mark.parametrize("power", [5.0, 6.0, 6.9])
+def test_mid_hook_power_is_advisory_not_export_hold(power: float) -> None:
+    plan = quality_gate.apply(_voiced(), score_dims={"hook_power": power})
+    row = _rows(plan)[0]
+    assert _codes(plan) == ["quality_hook_failed"]
+    assert row["quality_level"] == "L2"
+    assert row["severity"] == "soft"
+    assert row["needs_human"] is False
+    assert quality_gate.state_of_defects(plan.defects) == "pass"
+    assert grade(plan) == "ready"
+
+
+def test_score_batch_hook_regrade_uses_soft_row_for_mid_score() -> None:
+    """尾部批量评分走 apply_hook，不能只在全量 apply 时放宽。"""
+    plan = quality_gate.apply_hook(_voiced(), {"hook_power": 5.0})
+
+    row = _rows(plan)[0]
+    assert row["quality_level"] == "L2"
+    assert quality_gate.state_of_defects(plan.defects) == "pass"
+    assert grade(plan) == "ready"
 
 
 @pytest.mark.parametrize("dims", [None, {}, {"rhythm": 6.0}])
@@ -243,6 +268,35 @@ def test_rhythm_stagnant_is_q5_advisory() -> None:
     assert row["quality_level"] == "L2"
     assert "50s" in str(row["evidence"])
     assert quality_gate.state_of_defects(out.defects) == "pass"
+
+
+def test_dense_original_dialogue_is_not_rhythm_gap() -> None:
+    segments = [
+        TimelineSegment(
+            episode_id="ep1",
+            start=0.0,
+            end=3.0,
+            audio="ducked",
+            narration_id="n1",
+        )
+    ]
+    segments.extend(
+        TimelineSegment(
+            episode_id="ep1",
+            start=3.0 + index * 3.0,
+            end=6.0 + index * 3.0,
+            audio="original",
+            subtitle_text=f"第{index + 1}句推进剧情的对白",
+        )
+        for index in range(20)
+    )
+    plan = PlanData(
+        mode="full_narration",
+        timeline=segments,
+        narration_texts=[NarrationText(id="n1", text="总裁忽然摔门，她抬头冷笑。")],
+    )
+    out = quality_gate.apply(plan, score_dims={"hook_power": 8.0})
+    assert "quality_rhythm_stagnant" not in _codes(out)
 
 
 def test_long_story_missing_all_intros() -> None:
