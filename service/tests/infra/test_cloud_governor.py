@@ -158,6 +158,97 @@ def test_qps_pacing_uses_injected_clock_and_sleep() -> None:
     assert sleeps == [0.5]
 
 
+def test_circuit_opens_after_consecutive_terminal_outages_and_recovers() -> None:
+    now = 100.0
+    governor = cloud_governor.CloudGovernor(
+        "test",
+        cloud_governor.CloudPolicy(
+            max_attempts=1,
+            circuit_failure_threshold=2,
+            circuit_open_s=10.0,
+        ),
+        clock=lambda: now,
+    )
+
+    def fail_server() -> None:
+        raise _http_error(503)
+
+    for _ in range(2):
+        with pytest.raises(urllib.error.HTTPError):
+            governor.execute(fail_server, sleep=lambda _seconds: None)
+
+    assert governor.circuit_state() == "open"
+    calls = 0
+
+    def unexpected_call() -> None:
+        nonlocal calls
+        calls += 1
+
+    with pytest.raises(cloud_governor.CloudCircuitOpenError):
+        governor.execute(unexpected_call, sleep=lambda _seconds: None)
+    assert calls == 0
+
+    now += 11.0
+    with pytest.raises(urllib.error.HTTPError):
+        governor.execute(fail_server, sleep=lambda _seconds: None)
+    assert governor.circuit_state() == "open"
+
+    now += 11.0
+    assert governor.execute(lambda: "recovered") == "recovered"
+    assert governor.circuit_state() == "closed"
+
+
+def test_successful_or_client_error_call_resets_circuit_failures() -> None:
+    governor = cloud_governor.CloudGovernor(
+        "test",
+        cloud_governor.CloudPolicy(
+            max_attempts=1,
+            circuit_failure_threshold=2,
+        ),
+    )
+
+    def fail(status: int) -> None:
+        raise _http_error(status)
+
+    with pytest.raises(urllib.error.HTTPError):
+        governor.execute(lambda: fail(503))
+    governor.execute(lambda: "ok")
+    with pytest.raises(urllib.error.HTTPError):
+        governor.execute(lambda: fail(503))
+    with pytest.raises(urllib.error.HTTPError):
+        governor.execute(lambda: fail(400))
+    with pytest.raises(urllib.error.HTTPError):
+        governor.execute(lambda: fail(503))
+
+    assert governor.circuit_state() == "closed"
+
+
+def test_cancelled_half_open_probe_releases_slot() -> None:
+    now = 0.0
+    cancel = threading.Event()
+    governor = cloud_governor.CloudGovernor(
+        "test",
+        cloud_governor.CloudPolicy(
+            max_attempts=1,
+            circuit_failure_threshold=1,
+            circuit_open_s=10.0,
+        ),
+        clock=lambda: now,
+    )
+
+    with pytest.raises(urllib.error.HTTPError):
+        governor.execute(lambda: (_ for _ in ()).throw(_http_error(503)))
+
+    now = 11.0
+    cancel.set()
+    with pytest.raises(cloud_governor.CloudCallCancelled):
+        governor.execute(lambda: None, cancel_event=cancel)
+
+    cancel.clear()
+    assert governor.execute(lambda: "ok") == "ok"
+    assert governor.circuit_state() == "closed"
+
+
 def test_registry_reuses_governor_for_same_provider_model() -> None:
     cloud_governor.reset_governors()
     first = cloud_governor.governor_for(

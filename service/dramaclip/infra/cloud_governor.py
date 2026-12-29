@@ -25,11 +25,25 @@ _RETRYABLE_4XX = frozenset({408, 409, 425, 429})
 _DEFAULT_NETWORK_BACKOFF = (5.0, 15.0)
 _DEFAULT_RATE_BACKOFF = (10.0, 30.0)
 _DEFAULT_SERVER_BACKOFF = (5.0, 15.0)
+_CIRCUIT_FAILURE_REASONS = frozenset(
+    {"rate_limited", "http_5xx", "timeout", "network"}
+)
 T = TypeVar("T")
 
 
 class CloudCallCancelled(RuntimeError):
     """调用在重试等待前被取消；已发出的单次 HTTP 请求不保证被远端中止。"""
+
+
+class CloudCircuitOpenError(RuntimeError):
+    """熔断打开期间未发出请求；``retry_after_s`` 是建议等待时间。"""
+
+    def __init__(self, key: str, retry_after_s: float) -> None:
+        self.key = key
+        self.retry_after_s = max(0.0, retry_after_s)
+        super().__init__(
+            f"云端服务暂时不可用，熔断中，建议 {self.retry_after_s:.0f}s 后重试"
+        )
 
 
 @dataclass(frozen=True)
@@ -48,6 +62,9 @@ class CloudPolicy:
     server_backoff: tuple[float, ...] = _DEFAULT_SERVER_BACKOFF
     max_retry_after_s: float = 60.0
     jitter_ratio: float = 0.0
+    #: 连续多少个逻辑调用以限流/服务端/网络终态失败后熔断；<=0 关闭熔断。
+    circuit_failure_threshold: int = 5
+    circuit_open_s: float = 30.0
 
 
 class RetryDecision(NamedTuple):
@@ -158,6 +175,81 @@ class CloudGovernor:
         )
         self._rate_lock = threading.Lock()
         self._next_allowed_at = 0.0
+        self._circuit_lock = threading.Lock()
+        self._circuit_state = "closed"
+        self._failure_streak = 0
+        self._opened_at: float | None = None
+        self._probe_in_flight = False
+
+    def circuit_state(self) -> str:
+        """当前熔断状态：``closed``、``open`` 或 ``half_open``。"""
+        with self._circuit_lock:
+            self._refresh_circuit_locked()
+            return self._circuit_state
+
+    def _refresh_circuit_locked(self) -> None:
+        if (
+            self._circuit_state == "open"
+            and self._opened_at is not None
+            and self._clock() - self._opened_at >= float(self.policy.circuit_open_s)
+        ):
+            self._circuit_state = "half_open"
+
+    def _before_call(self) -> None:
+        if int(self.policy.circuit_failure_threshold) <= 0:
+            return
+        with self._circuit_lock:
+            self._refresh_circuit_locked()
+            if self._circuit_state == "open":
+                assert self._opened_at is not None
+                retry_after = float(self.policy.circuit_open_s) - (
+                    self._clock() - self._opened_at
+                )
+                raise CloudCircuitOpenError(self.key, retry_after)
+            if self._circuit_state == "half_open":
+                if self._probe_in_flight:
+                    raise CloudCircuitOpenError(
+                        self.key, float(self.policy.circuit_open_s)
+                    )
+                self._probe_in_flight = True
+
+    def _record_success(self) -> None:
+        if int(self.policy.circuit_failure_threshold) <= 0:
+            return
+        with self._circuit_lock:
+            self._circuit_state = "closed"
+            self._failure_streak = 0
+            self._opened_at = None
+            self._probe_in_flight = False
+
+    def _record_terminal_failure(self, decision: RetryDecision) -> None:
+        threshold = int(self.policy.circuit_failure_threshold)
+        if threshold <= 0:
+            return
+        outage = decision.reason in _CIRCUIT_FAILURE_REASONS
+        with self._circuit_lock:
+            was_probe = self._circuit_state == "half_open" and self._probe_in_flight
+            self._probe_in_flight = False
+            if not outage:
+                # 4xx/参数/审核等应答证明服务可达，不能按服务商故障累计。
+                self._circuit_state = "closed"
+                self._failure_streak = 0
+                self._opened_at = None
+                return
+
+            self._failure_streak += 1
+            if (
+                was_probe
+                or self._circuit_state == "open"
+                or self._failure_streak >= threshold
+            ):
+                self._circuit_state = "open"
+                self._opened_at = self._clock()
+
+    def _release_probe(self) -> None:
+        with self._circuit_lock:
+            if self._circuit_state == "half_open":
+                self._probe_in_flight = False
 
     def _pace(self, sleep: Callable[[float], None]) -> None:
         qps = float(self.policy.qps)
@@ -181,24 +273,32 @@ class CloudGovernor:
     ) -> T:
         """执行一次远端操作；每次尝试单独申请并发许可，退避期间释放许可。"""
         wait = sleep or time.sleep
+        self._before_call()
         last_exc: BaseException | None = None
-        for attempt in range(1, max(1, self.policy.max_attempts) + 1):
-            if cancel_event is not None and cancel_event.is_set():
-                raise CloudCallCancelled("云端调用在发起前被取消")
-            try:
-                with self._semaphore:
-                    self._pace(wait)
-                    return operation()
-            except Exception as exc:  # noqa: BLE001 - 需按统一分类决定重试或上抛
-                last_exc = exc
-                decision = retry_decision(exc, attempt, self.policy)
-                if not decision.should_retry:
-                    raise
+        try:
+            for attempt in range(1, max(1, self.policy.max_attempts) + 1):
                 if cancel_event is not None and cancel_event.is_set():
-                    raise CloudCallCancelled("云端调用在重试等待前被取消") from exc
-                if on_retry is not None:
-                    on_retry(decision, exc)
-                wait(decision.delay_s)
+                    raise CloudCallCancelled("云端调用在发起前被取消")
+                try:
+                    with self._semaphore:
+                        self._pace(wait)
+                        result = operation()
+                    self._record_success()
+                    return result
+                except Exception as exc:  # noqa: BLE001 - 需按统一分类决定重试或上抛
+                    last_exc = exc
+                    decision = retry_decision(exc, attempt, self.policy)
+                    if not decision.should_retry:
+                        self._record_terminal_failure(decision)
+                        raise
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise CloudCallCancelled("云端调用在重试等待前被取消") from exc
+                    if on_retry is not None:
+                        on_retry(decision, exc)
+                    wait(decision.delay_s)
+        except CloudCallCancelled:
+            self._release_probe()
+            raise
         assert last_exc is not None
         raise last_exc
 
