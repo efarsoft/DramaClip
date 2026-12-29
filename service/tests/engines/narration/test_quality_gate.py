@@ -338,6 +338,32 @@ def test_mode_structure_failure_promoted(rules: list[str]) -> None:
     assert _rows(out)[0]["dimension"] == "Q4"
 
 
+@pytest.mark.parametrize(
+    ("rule_id", "dimension"),
+    [
+        ("MODE_LONG_NO_ORIGINAL", "Q4"),
+        ("MODE_LONG_NO_CLOSING_HOOK", "Q5"),
+    ],
+)
+def test_long_story_structure_rules_are_l1(rule_id: str, dimension: str) -> None:
+    """长剧情每集有原声、集尾留钩从 L2 升为 L1 质量门。"""
+    plan = PlanData(mode="long_story")
+    plan.defects = [
+        {
+            "target": "mode",
+            "rule_id": rule_id,
+            "layer": "structure",
+            "severity": "soft",
+            "message": rule_id,
+        }
+    ]
+    out = quality_gate.apply(plan)
+    assert _codes(out) == ["quality_mode_structure"]
+    row = _rows(out)[0]
+    assert row["quality_level"] == "L1"
+    assert row["dimension"] == dimension
+
+
 def test_l2_only_keeps_pass() -> None:
     plan = PlanData(
         mode="raw_clip",

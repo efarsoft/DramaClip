@@ -15,6 +15,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
+from dramaclip.engines.narration import audit as narration_audit
 from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.conversion import CTA_TOKENS, _cta_text
 from dramaclip.engines.narration.models import PlanData
@@ -58,11 +59,10 @@ _DIMENSION: dict[str, str] = {
 #: mode_audit 规则 → 质量门升级（L1）与镜像（L2）。
 _MODE_L1 = frozenset(
     rule for policy in mode_vocab.MODE_POLICIES for rule in policy.l1_rules
-)
+) | frozenset({"MODE_LONG_NO_ORIGINAL", "MODE_LONG_NO_CLOSING_HOOK"})
 _MODE_L2: dict[str, str] = {
     "MODE_ORDER_INVERTED": "Q5",
     "MODE_RAW_DIALOGUE_GAP": "Q4",
-    "MODE_LONG_NO_CLOSING_HOOK": "Q5",
 }
 
 #: 开场负向匹配：问候/自介/铺垫。锚定在前缀的几条避免误伤剧情台词里的「你好」「我是」。
@@ -552,6 +552,10 @@ def _increment_rows(plan: PlanData) -> list[dict[str, Any]]:
     fix = "；".join(str(item) for item in report.get("rewrite_hints") or [])
     fix = fix[:120] or "补上基于剧情的分析或主观点，外部事实只引用背景资料包"
     hard = level == "strict" and status == "fail"
+    # 对白/对谈模式以原声回合和旁白桥为主：评论型“观点句占比”的 advisory 结果不直接
+    # 挂质量警告，避免把角色对话中的我/你、提问密度误当成解说稿缺陷。显式 strict 仍生效。
+    if not hard and plan.mode in mode_vocab.DIALOGUE_DRIVEN_MODES:
+        return []
     label = "未达标" if hard else ("未检测" if status == "untested" else "待加强")
     return [
         _row(
@@ -576,15 +580,21 @@ def _mode_rows(plan_rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     l1 = [row for row in sources if row.get("rule_id") in _MODE_L1]
     if l1:
         first = l1[0]
+        first_rule = str(first.get("rule_id") or "")
+        detail = str(first.get("message") or "模式结构未达标")
         out.append(
             _row(
                 REASON_MODE_STRUCTURE,
-                message="对谈模式结构不合格：原声证据未完整保留或未被压底",
+                message=f"模式结构不合格：{detail}",
                 location=str(first.get("location") or ""),
-                fix_hint=str(first.get("fix_hint") or "重掷此条，确保证据回合完整、旁白压底让位"),
+                fix_hint=str(
+                    first.get("fix_hint")
+                    or "重掷此条，确保证据回合完整、旁白压底让位"
+                ),
                 evidence=[
                     f"{row.get('rule_id')}: {row.get('message', '')}" for row in l1
                 ],
+                dimension="Q5" if first_rule == "MODE_LONG_NO_CLOSING_HOOK" else "Q4",
             )
         )
     for rule_id, dimension in _MODE_L2.items():

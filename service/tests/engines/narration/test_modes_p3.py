@@ -264,3 +264,36 @@ def test_pipeline_passes_storyline_to_long_story() -> None:
         seg.episode_id == "ep1" and seg.audio == "original" and seg.start >= 60.0
         for seg in plan.timeline
     )
+
+
+def test_long_story_closing_hook_falls_back_to_low_score_scene() -> None:
+    """集尾有钩子标点的场景即使分数低于一半也收进来，不能为保高分丢掉集尾钩。"""
+    scenes = stamp(
+        [
+            (
+                1,
+                "ep1",
+                [
+                    ConflictScore(scene_index=0, start=0.0, end=8.0, score=90),
+                    ConflictScore(scene_index=1, start=10.0, end=18.0, score=85),
+                    ConflictScore(scene_index=2, start=20.0, end=28.0, score=80),
+                    ConflictScore(scene_index=3, start=40.0, end=48.0, score=20),
+                ],
+            ),
+            (2, "ep2", [ConflictScore(scene_index=0, start=0.0, end=8.0, score=70)]),
+        ]
+    )
+    material = {
+        "ep1": EpisodeMaterial(
+            number=1,
+            asr=[AsrSegment(start=45.0, end=47.0, text="你敢不敢再说一遍？")],
+        ),
+        "ep2": EpisodeMaterial(number=2, asr=[]),
+    }
+    plan = build_long_story(scenes, _STRATEGY, material)
+    ep1_original = [
+        seg for seg in plan.timeline if seg.episode_id == "ep1" and seg.audio == "original"
+    ]
+    assert any(seg.start >= 40.0 and seg.end <= 48.0 for seg in ep1_original), (
+        "低分但有集尾钩子的场景必须被兜底收进，否则集尾停在平铺直叙"
+    )

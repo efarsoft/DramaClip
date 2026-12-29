@@ -218,17 +218,16 @@ def _closing_scene(
     material: MaterialByEpisode | None,
     best: int,
 ) -> EpisodeScene | None:
-    """集尾真实悬念：score 过线且窗口末尾台词收在钩子标点上的最靠后场景。"""
+    """集尾真实悬念：窗口末尾台词收在钩子标点上的最靠后场景；弱场景也兜底收。"""
     candidates: list[EpisodeScene] = []
     for scene in episode_scenes:
-        if scene.score < 0.5 * best:
-            continue
         tail = _tail_line(scene, material)
         if tail is not None and tail.endswith(_HOOK_TAILS):
             candidates.append(scene)
     if not candidates:
         return None
-    return max(candidates, key=_scene_key)
+    preferred = [scene for scene in candidates if scene.score >= 0.5 * best]
+    return max(preferred or candidates, key=_scene_key)
 
 
 def _select_episode_scenes(
