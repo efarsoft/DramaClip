@@ -3,7 +3,7 @@
  * 状态一律以 models.list 的 engine_ready/status 与 models.verify 的结论为准，前端不写死；
  * 免模型的云端引擎单独走「无需本地模型」说明，不冒充体检结果。
  */
-import { Alert, Button } from 'antd';
+import { Alert, AutoComplete, Button } from 'antd';
 import { CustomerServiceOutlined } from '@ant-design/icons';
 import type { ReactElement } from 'react';
 import type { EngineConfig, ModelInfo } from '@dramaclip/protocol';
@@ -44,6 +44,7 @@ import { CloudNudgeCard } from './CloudNudgeCard';
 import { cloudRecommendation } from './cloudRecommend';
 import {
   TTS_ENGINES,
+  cloudVoiceHint,
   isAudiocppPresetVoice,
   isModelFreeEngine,
   ttsEngineLabel,
@@ -216,7 +217,7 @@ function CloudActiveCard({
       { label: '密钥', value: config.api_key_masked },
       { label: '生效时机', value: '保存后下次任务' },
     ],
-    footnote: `${VOICE_HINT[engine] ?? ''} · 切回本地模型用上方下拉选「本地模型」分组`,
+    footnote: `${engine === 'cosyvoice_cloud' ? cloudVoiceHint(config.model) : VOICE_HINT[engine] ?? ''} · 切回本地模型用上方下拉选「本地模型」分组`,
   };
   return <ActiveEngineCard {...card} />;
 }
@@ -301,7 +302,14 @@ function ActiveCard({
       {
         label: '音色',
         value: (
-          <VoiceRow engine={engine} voice={voice} state={state} settings={settings} onSave={onSave} />
+          <VoiceRow
+            engine={engine}
+            voice={voice}
+            state={state}
+            settings={settings}
+            onSave={onSave}
+            model={settings['tts.model'] ?? ''}
+          />
         ),
       },
       ...(engine === 'audiocpp' && voice !== '' && !isAudiocppPresetVoice(voice)
@@ -364,19 +372,21 @@ function VoiceRow({
   state,
   settings,
   onSave,
+  model,
 }: {
   engine: string;
   voice: string;
   state: AssetState | null;
   settings: DomainTabProps['settings'];
   onSave: DomainTabProps['onSave'];
+  model: string;
 }): ReactElement {
   if (engine === 'audiocpp') {
     return <AudiocppVoiceRow voice={voice} state={state} settings={settings} onSave={onSave} />;
   }
   return (
     <span style={{ display: 'inline-flex', alignItems: 'flex-start', gap: tokens.spaceSm }}>
-      <VoiceSelect engine={engine} settings={settings} onSave={onSave} />
+      <VoiceSelect engine={engine} settings={settings} onSave={onSave} model={model} />
       <TtsPreviewButton engine={engine} voice={voice} blocked={previewNotice({ engine, voice, state })} />
     </span>
   );
@@ -477,13 +487,33 @@ function VoiceSelect({
   model?: string;
 }): ReactElement {
   const key = voiceSettingKey(engine);
+  const value = settings[key] ?? '';
+  if (engine === 'cosyvoice_cloud' || engine === 'openai_compat') {
+    return (
+      <AutoComplete
+        value={value}
+        options={voiceOptions(engine, model)}
+        style={{ width: 260 }}
+        placeholder="选择或填写音色 ID"
+        showSearch={{
+          filterOption: (input, option) =>
+            String(option?.value ?? '')
+              .toLowerCase()
+              .includes(input.trim().toLowerCase()),
+        }}
+        onChange={(next: string) => {
+          onSave({ [key]: next });
+        }}
+      />
+    );
+  }
   return (
     <SettingSelect
-      value={settings[key] ?? ''}
+      value={value}
       options={voiceOptions(engine, model)}
       searchable={engine === 'audiocpp'}
-      onChange={(value: string) => {
-        onSave({ [key]: value });
+      onChange={(next: string) => {
+        onSave({ [key]: next });
       }}
     />
   );

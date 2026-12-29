@@ -14,12 +14,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from dramaclip.engines.tts import cloud_voices
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.infra import compute
 from dramaclip.infra.dashscope_endpoint import resolve_dashscope_endpoint
 from dramaclip.infra.openai_http import auth_headers, json_body, mask_key, read_error_body
 
 _TTS_PATH = "/services/audio/tts/SpeechSynthesizer"
+_QWEN3_TTS_PATH = "/services/aigc/multimodal-generation/generation"
 
 
 #: 内容审核降级词表（确定性兜底，零 LLM 成本）：短剧台词的打斗/血腥/亲密
@@ -46,12 +48,41 @@ def _sanitize_blocked_text(text: str) -> str:
 
 
 def _default_voice(model: str) -> str:
-    """模型代际 → 默认音色（三族音色体系互不相通，各自取官方标杆音色）。"""
-    if model.startswith("qwen-audio"):
-        return "longanhuan_v3.6"
-    if "v3" in model:
-        return "longanyang"
-    return "longxiaochun_v2"
+    """模型代际 → 默认音色；v3.5 等只支持克隆音色的模型返回空串。"""
+    return cloud_voices.default_cloud_voice(model)
+
+
+def _build_tts_request(
+    base_url: str, model: str, text: str, voice: str
+) -> tuple[str, dict[str, Any]]:
+    """按模型族选择端点与请求体；Qwen3-TTS 与 CosyVoice 的 HTTP 契约不同。"""
+    family = cloud_voices.model_family(model)
+    resolved_voice = voice.strip() or _default_voice(model)
+    if not resolved_voice:
+        if family == "cosy35":
+            raise ValueError(
+                f"{model} 不支持百炼系统音色：请先在百炼控制台完成音色复刻或"
+                "音色设计，并把返回的音色 ID 填入配音设置"
+            )
+        raise ValueError("百炼 TTS 缺少音色：请在引擎中心选择或填写有效音色 ID")
+    if family == "qwen3":
+        endpoint = resolve_dashscope_endpoint(base_url, _QWEN3_TTS_PATH)
+        payload: dict[str, Any] = {
+            "model": model,
+            "input": {"text": text, "voice": resolved_voice},
+        }
+        return endpoint, payload
+    endpoint = resolve_dashscope_endpoint(base_url, _TTS_PATH)
+    payload = {
+        "model": model,
+        "input": {
+            "text": text,
+            "voice": resolved_voice,
+            "format": "wav",
+            "sample_rate": 22050,
+        },
+    }
+    return endpoint, payload
 
 
 class DashscopeCosyVoiceEngine:
@@ -101,17 +132,11 @@ class DashscopeCosyVoiceEngine:
         import urllib.error
         import urllib.request
 
-        payload: dict[str, Any] = {
-            "model": self._model,
-            "input": {
-                "text": text,
-                "voice": voice.strip() or _default_voice(self._model),
-                "format": "wav",
-                "sample_rate": 22050,
-            },
-        }
+        endpoint, payload = _build_tts_request(
+            self._base_url, self._model, text, voice
+        )
         req = urllib.request.Request(
-            self._endpoint,
+            endpoint,
             data=json_body(payload),
             headers=auth_headers(self._api_key),
         )
@@ -168,7 +193,7 @@ class DashscopeCosyVoiceEngine:
             if isinstance(payload.get("input"), dict):
                 payload["input"]["text"] = safe_text
             retry_req = urllib.request.Request(
-                self._endpoint,
+                endpoint,
                 data=json_body(payload),
                 headers=auth_headers(self._api_key),
             )
@@ -178,12 +203,20 @@ class DashscopeCosyVoiceEngine:
                 raise RuntimeError(
                     f"CosyVoice 内容审核拒绝（词表降级后仍被拒）: {exc2}"
                 ) from exc2
-        audio_url = ((body.get("output") or {}).get("audio") or {}).get("url")
-        if not audio_url:
-            raise RuntimeError(f"CosyVoice 云端合成未返回音频地址: {str(body)[:200]}")
-        audio = fetch(
-            urllib.request.Request(audio_url), "CosyVoice 音频下载"
-        )
+        audio_node = ((body.get("output") or {}).get("audio") or {})
+        audio_url = audio_node.get("url")
+        audio_data = audio_node.get("data")
+        if audio_url:
+            audio = fetch(urllib.request.Request(audio_url), "百炼音频下载")
+        elif audio_data:
+            import base64
+
+            try:
+                audio = base64.b64decode(str(audio_data))
+            except (ValueError, TypeError) as exc:
+                raise RuntimeError("百炼返回的音频 Base64 无法解码") from exc
+        else:
+            raise RuntimeError(f"百炼云端合成未返回音频地址或数据: {str(body)[:200]}")
         if not audio:
             raise RuntimeError("CosyVoice 云端合成返回空音频")
         out_path.parent.mkdir(parents=True, exist_ok=True)

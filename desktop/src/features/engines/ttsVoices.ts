@@ -39,12 +39,37 @@ export function voiceOptions(engine: string, model = ''): DefaultOptionType[] {
   return (TTS_VOICE_OPTIONS as Record<string, DefaultOptionType[]>)[engine] ?? [];
 }
 
-/** 云端模型代际 → 音色表：三族音色体系互不相通（v2 音色 v3 不收，反之亦然）；
- *  自定义/未知模型按 v2 表回落（克隆音色 id 不在表内，手填同样可用）。 */
+/** 云端模型代际 → 音色表：系统音色不能跨模型版本混用；
+ *  v3.5 不提供系统音色，返回空表，由输入框填写复刻/设计音色 ID。 */
 export function cloudVoiceOptions(model: string): DefaultOptionType[] {
-  if (model.startsWith('qwen-audio')) return QWEN_AUDIO_TTS_VOICES;
-  if (model.includes('v3')) return COSYVOICE_V3_VOICES;
+  const name = model.toLowerCase();
+  if (name.includes('qwen3-tts') || name.startsWith('qwen-tts')) {
+    return QWEN3_TTS_VOICES;
+  }
+  if (name.includes('qwen-audio')) {
+    return name.includes('3.1') ? QWEN_AUDIO_31_TTS_VOICES : QWEN_AUDIO_30_TTS_VOICES;
+  }
+  if (name.includes('v3.5')) return [];
+  if (name.includes('v3')) return COSYVOICE_V3_VOICES;
   return COSYVOICE_CLOUD;
+}
+
+/** 云端音色下拉为空时的可操作说明；有系统音色时返回普通体系提示。 */
+export function cloudVoiceHint(model: string): string {
+  const name = model.toLowerCase();
+  if (name.includes('cosyvoice-v3.5')) {
+    return 'CosyVoice v3.5 不支持系统音色：请先在百炼完成音色复刻或音色设计，再把返回的音色 ID 填入上方输入框。';
+  }
+  if (name.includes('qwen3-tts') || name.startsWith('qwen-tts')) {
+    return 'Qwen3-TTS 使用 Cherry、Ethan 等独立音色名；也可直接填写复刻/设计音色 ID。';
+  }
+  if (name.includes('qwen-audio-3.1')) {
+    return 'Qwen-Audio 3.1 音色需带 _v3.1 后缀；克隆/设计音色 ID 也可直接填写。';
+  }
+  if (name.includes('qwen-audio')) {
+    return 'Qwen-Audio 3.0 与 3.1 音色不通用；克隆/设计音色 ID 可直接填写。';
+  }
+  return '百炼预置音色，下拉选择或填写克隆/设计音色 ID。';
 }
 
 /** 兼容端点（SiliconFlow 系）系统音色：值=「模型名:音色名」，克隆音色（speech: uri）走自定义手填。
@@ -124,6 +149,7 @@ const COSYVOICE_CLOUD = [
 
 // CosyVoice v3 系音色（官方音色列表 v3 代命名；短剧解说向精选——旁白知性/磁性 + 台词情感/沧桑）
 const COSYVOICE_V3_VOICES = [
+  { label: 'longanyang · 男声（龙安洋·阳光标杆）', value: 'longanyang' },
   { label: 'longanwen_v3 · 女声（优雅知性）', value: 'longanwen_v3' },
   { label: 'longxiaochun_v3 · 女声（知性积极）', value: 'longxiaochun_v3' },
   { label: 'longwan_v3 · 女声（细腻柔声）', value: 'longwan_v3' },
@@ -142,8 +168,24 @@ const COSYVOICE_V3_VOICES = [
   { label: 'longlaobo_v3 · 男声（沧桑岁月·台词）', value: 'longlaobo_v3' },
 ];
 
-// Qwen-Audio-TTS 官方音色（qwen-audio-tts-voice-list，带显式性别；与 CosyVoice 音色互不相通）
-const QWEN_AUDIO_TTS_VOICES = [
+// Qwen3-TTS 官方音色（qwen-tts-voice-list）：独立的首字母大写音色名。
+const QWEN3_TTS_VOICES = [
+  { label: 'Cherry · 芊悦（阳光亲切女声）', value: 'Cherry' },
+  { label: 'Serena · 苏瑶（温柔女声）', value: 'Serena' },
+  { label: 'Ethan · 晨煦（阳光活力男声）', value: 'Ethan' },
+  { label: 'Chelsie · 千雪（二次元女声）', value: 'Chelsie' },
+  { label: 'Momo · 茉兔（活泼女声）', value: 'Momo' },
+  { label: 'Moon · 月白（率性男声）', value: 'Moon' },
+  { label: 'Kai · 凯（低沉男声）', value: 'Kai' },
+  { label: 'Ryan · 甜茶（戏感男声）', value: 'Ryan' },
+  { label: 'Eldric Sage · 沧明子（沉稳老年男声）', value: 'Eldric Sage' },
+  { label: 'Vincent · 田叔（沙哑烟嗓男声）', value: 'Vincent' },
+  { label: 'Neil · 阿闻（新闻主持男声）', value: 'Neil' },
+  { label: 'Bellona · 燕铮莺（洪亮叙事女声）', value: 'Bellona' },
+];
+
+// Qwen-Audio 3.0 官方音色（qwen-audio-tts-voice-list）；3.0/3.1 不能混用。
+const QWEN_AUDIO_30_TTS_VOICES = [
   { label: 'longanhuan_v3.6 · 女声（龙安欢）', value: 'longanhuan_v3.6' },
   { label: 'longanlingxin · 女声（龙安灵心）', value: 'longanlingxin' },
   { label: 'longanfengyue · 女声（龙安风悦）', value: 'longanfengyue' },
@@ -152,6 +194,18 @@ const QWEN_AUDIO_TTS_VOICES = [
   { label: 'longhuohuo_v3.6 · 男声（龙火火）', value: 'longhuohuo_v3.6' },
   { label: 'longanlufeng · 男声（龙安鲁风）', value: 'longanlufeng' },
   { label: 'longjielidou_v3.6 · 男声（龙杰力豆）', value: 'longjielidou_v3.6' },
+];
+
+// Qwen-Audio 3.1 官方音色：系统音色统一带 _v3.1 后缀。
+const QWEN_AUDIO_31_TTS_VOICES = [
+  { label: 'longanhuan_v3.1 · 女声（龙安欢）', value: 'longanhuan_v3.1' },
+  { label: 'longanlingxin_v3.1 · 女声（龙安灵心）', value: 'longanlingxin_v3.1' },
+  { label: 'longanfengyue_v3.1 · 女声（龙安风悦）', value: 'longanfengyue_v3.1' },
+  { label: 'xunanchuan_v3.1 · 男声（许南川）', value: 'xunanchuan_v3.1' },
+  { label: 'anmingyuan_v3.1 · 男声（安明远·旁白）', value: 'anmingyuan_v3.1' },
+  { label: 'longshu_v3.1 · 男声（龙书·新闻）', value: 'longshu_v3.1' },
+  { label: 'longcheng_v3.1 · 男声（龙橙）', value: 'longcheng_v3.1' },
+  { label: 'longmiao_v3.1 · 女声（龙妙·有声书）', value: 'longmiao_v3.1' },
 ];
 
 const AUDIOCPP_KOKORO_FEMALE_IDS = [

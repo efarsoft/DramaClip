@@ -317,6 +317,74 @@ def test_enable_tts_cloud_mirrors_three_keys(memory_db: sqlite3.Connection) -> N
     assert settings["tts.api_key"] == "sk-test-1234"
 
 
+def test_enable_tts_cloud_writes_model_matching_voice_and_replaces_legacy_local(
+    memory_db: sqlite3.Connection,
+) -> None:
+    settings: dict[str, str] = {"tts.voice": "zf_003"}
+    settings_repo.set_value(memory_db, "tts.voice", "zf_003")
+    harness = Harness(memory_db, settings)
+    config = _create(
+        harness,
+        domain="tts_cloud",
+        base_url="",
+        model="cosyvoice-v3-flash",
+    )
+
+    harness.rpc("engine_configs.enable", {"id": config["id"]})
+
+    assert settings["tts.voice.cosyvoice_cloud"] == "longanyang"
+    mirrored = settings_repo.get_all(memory_db)
+    assert mirrored["tts.voice.cosyvoice_cloud"] == "longanyang"
+    # 旧全局键保留给本地引擎；云端解析不得回退使用它。
+    assert mirrored["tts.voice"] == "zf_003"
+
+
+def test_enable_qwen_31_tts_writes_v31_voice(memory_db: sqlite3.Connection) -> None:
+    settings: dict[str, str] = {}
+    harness = Harness(memory_db, settings)
+    config = _create(
+        harness,
+        domain="tts_cloud",
+        base_url="",
+        model="qwen-audio-3.1-tts-flash",
+    )
+
+    harness.rpc("engine_configs.enable", {"id": config["id"]})
+
+    assert settings["tts.voice.cosyvoice_cloud"] == "longanhuan_v3.1"
+
+
+def test_enable_cosyvoice_v35_clears_system_voice_and_keeps_custom(
+    memory_db: sqlite3.Connection,
+) -> None:
+    settings: dict[str, str] = {
+        "tts.voice.cosyvoice_cloud": "longanyang",
+        "tts.voice": "zf_003",
+    }
+    harness = Harness(memory_db, settings)
+    config = _create(
+        harness,
+        domain="tts_cloud",
+        base_url="",
+        model="cosyvoice-v3.5-flash",
+    )
+
+    harness.rpc("engine_configs.enable", {"id": config["id"]})
+
+    assert settings["tts.voice.cosyvoice_cloud"] == ""
+
+    custom = _create(
+        harness,
+        name="custom",
+        domain="tts_cloud",
+        base_url="",
+        model="cosyvoice-v3.5-flash",
+    )
+    settings["tts.voice.cosyvoice_cloud"] = "cosyvoice-v3.5-flash-vc-custom"
+    harness.rpc("engine_configs.enable", {"id": custom["id"]})
+    assert settings["tts.voice.cosyvoice_cloud"] == "cosyvoice-v3.5-flash-vc-custom"
+
+
 def test_enable_tts_compat_endpoint_mirrors_engine_and_base_url(
     memory_db: sqlite3.Connection,
 ) -> None:
@@ -393,6 +461,32 @@ def test_tts_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:
     result = engine_configs_api._test_tts("sk-x", "cosyvoice-v2", "")
     assert result["ok"] is True
     assert captured["engine"] == "cosyvoice_cloud"
+
+
+def test_tts_connection_uses_production_voice_resolution(monkeypatch: Any) -> None:
+    from dramaclip.engines.tts import factory
+
+    captured: dict[str, str] = {}
+
+    class _Fake:
+        def synthesize(self, text: str, voice: str, out: Any) -> None:
+            captured["voice"] = voice
+
+    def _fake_create(engine: str, *_args: Any, **_kwargs: Any) -> _Fake:
+        captured["engine"] = engine
+        return _Fake()
+
+    monkeypatch.setattr(factory, "create", _fake_create)
+
+    result = engine_configs_api._test_tts(
+        "sk-x",
+        "cosyvoice-v3-flash",
+        "",
+        settings={"tts.voice": "zf_003"},
+    )
+
+    assert result["ok"] is True
+    assert captured["voice"] == "longanyang"
 
 
 def test_asr_connection_dispatches_by_endpoint_shape(monkeypatch: Any) -> None:

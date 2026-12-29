@@ -113,14 +113,20 @@ export const CLOUD_CHANNELS: Record<string, readonly CloudChannel[]> = {
   tts_cloud: [
     {
       id: 'bailian-native',
-      label: '阿里百炼原生（CosyVoice / Qwen-Audio TTS）',
+      label: '阿里百炼原生（CosyVoice / Qwen TTS）',
       defaultName: '阿里百炼 TTS',
       baseUrl: '',
       defaultModel: 'cosyvoice-v3-flash',
       models: [
         { value: 'cosyvoice-v3-flash', label: 'cosyvoice-v3-flash（推荐）' },
-        { value: 'cosyvoice-v2', label: 'cosyvoice-v2（稳定）' },
+        { value: 'qwen3-tts-flash', label: 'qwen3-tts-flash（Qwen3 音色）' },
+        { value: 'qwen-audio-3.1-tts-flash', label: 'qwen-audio-3.1-tts-flash' },
         { value: 'qwen-audio-3.0-tts-flash', label: 'qwen-audio-3.0-tts-flash' },
+        { value: 'cosyvoice-v2', label: 'cosyvoice-v2（稳定）' },
+        {
+          value: 'cosyvoice-v3.5-flash',
+          label: 'cosyvoice-v3.5-flash（需复刻/设计音色 ID）',
+        },
       ],
     },
     {

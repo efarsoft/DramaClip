@@ -78,6 +78,28 @@ describe('配音引擎下拉与音色表', () => {
     expect(labelOf.has('longxiang_v2')).toBe(false);
   });
 
+  it('Qwen TTS 音色按 3.0/3.1 模型代际隔离', () => {
+    const v31 = voiceOptions('cosyvoice_cloud', 'qwen-audio-3.1-tts-flash');
+    const v31Values = v31.map((item) => item.value);
+    expect(v31Values).toContain('longanhuan_v3.1');
+    expect(v31Values).not.toContain('longanhuan_v3.6');
+
+    const v30 = voiceOptions('cosyvoice_cloud', 'qwen-audio-3.0-tts-flash');
+    expect(v30.map((item) => item.value)).toContain('longanhuan_v3.6');
+  });
+
+  it('Qwen3-TTS 使用独立的首字母大写音色名，不混入 Qwen-Audio 长 ID', () => {
+    const options = voiceOptions('cosyvoice_cloud', 'qwen3-tts-flash');
+    expect(options.map((item) => item.value)).toContain('Cherry');
+    expect(options.map((item) => item.value)).not.toContain('longanhuan_v3.1');
+  });
+
+  it('CosyVoice v3.5 不提供系统音色下拉，只允许填写复刻/设计 ID', () => {
+    expect(voiceOptions('cosyvoice_cloud', 'cosyvoice-v3.5-flash')).toEqual([]);
+    const v3 = voiceOptions('cosyvoice_cloud', 'cosyvoice-v3-flash');
+    expect(v3.map((item) => item.value)).toContain('longanyang');
+  });
+
   it('双角色音色键与后端读的键一致：错一个字两人就同色', () => {
     expect(voiceSlotKey('audiocpp', 'a')).toBe('tts.voice.audiocpp.a');
     expect(voiceSlotKey('audiocpp', 'b')).toBe('tts.voice.audiocpp.b');

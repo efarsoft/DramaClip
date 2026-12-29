@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dramaclip.engines.tts import cloud_voices
 from dramaclip.engines.tts.factory import canonical_engine
 from dramaclip.engines.tts.voice_capability import profile_issue
 
@@ -96,10 +97,18 @@ def resolve(
         return _from_profile(
             profile, engine, allow_engine_override=allow_engine_override, data_dir=data_dir
         )
+    model = str(settings.get("tts.model") or "")
     for key, source in ((f"tts.voice.{engine}", "engine_key"), ("tts.voice", "legacy")):
         value = str(settings.get(key) or "").strip()
-        if value:
-            return VoiceChoice(voice=value, engine=engine, source=source)
+        if not value:
+            continue
+        # 引擎键是该引擎自己的显式选择，即使是旧 ID 也保留给服务商报错；
+        # 旧全局键可能来自本地/Edge/另一代云端模型，不能跨体系静默继承。
+        if source == "legacy" and not cloud_voices.legacy_voice_allowed(
+            engine, value, model
+        ):
+            continue
+        return VoiceChoice(voice=value, engine=engine, source=source)
     return VoiceChoice(voice="", engine=engine, source="none")
 
 

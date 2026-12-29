@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 from dramaclip.api.context import AppContext
 from dramaclip.engines.analysis.asr.endpoint import cloud_engine_for_endpoint as asr_cloud_engine
 from dramaclip.engines.semantic.llm_client import LlmUnavailable, client_for
-from dramaclip.engines.tts import factory
+from dramaclip.engines.tts import cloud_voices, factory, voice_chain
 from dramaclip.infra import config
 from dramaclip.infra.dashscope_endpoint import (
     is_dashscope_native,
@@ -271,7 +271,13 @@ def test(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if domain == "asr_cloud":
         return _test_asr(api_key, model, base_url)
     if domain == "tts_cloud":
-        return _test_tts(api_key, model, base_url)
+        return _test_tts(
+            api_key,
+            model,
+            base_url,
+            settings=context.settings,
+            voice=str(params.get("voice") or ""),
+        )
     if domain == "image":
         return _test_vision(base_url, api_key, model)
     if domain == "music_cloud":
@@ -490,11 +496,16 @@ def _test_asr(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:
     return {"ok": True, "latency_s": round(time.monotonic() - started, 2), "error": None}
 
 
-def _test_tts(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:
+def _test_tts(
+    api_key: str,
+    model: str,
+    base_url: str = "",
+    *,
+    settings: dict[str, Any] | None = None,
+    voice: str = "",
+) -> dict[str, Any]:
     """TTS 连通：合成单字「好」落临时文件。引擎按端点形态分派（与镜像同一判据）。"""
     import time
-
-    from dramaclip.engines.tts import factory
 
     if api_key.strip() == "" or model.strip() == "":
         return {"ok": False, "latency_s": None, "error": "API Key 与模型不能为空"}
@@ -502,12 +513,22 @@ def _test_tts(api_key: str, model: str, base_url: str = "") -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as tmp:
         try:
             engine_name = factory.cloud_engine_for_endpoint(base_url)
+            chosen_voice = voice.strip()
+            if not chosen_voice and settings is not None:
+                # 与正式配音同一个解析顺序，避免连接测试用代码默认音、出片却继承
+                # 旧本地音色而失败。表单里的未保存模型优先于 settings 旧模型。
+                resolution_settings = {**settings, "tts.model": model}
+                chosen_voice = voice_chain.resolve(
+                    engine=engine_name, settings=resolution_settings
+                ).voice
+                if engine_name == "cosyvoice_cloud":
+                    chosen_voice = cloud_voices.reconcile_voice(model, chosen_voice)
             factory.create(
                 engine_name,
                 api_key=api_key,
                 model=model,
                 base_url=base_url,
-            ).synthesize("好", "", Path(tmp) / "ping.wav")
+            ).synthesize("好", chosen_voice, Path(tmp) / "ping.wav")
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "latency_s": None, "error": str(exc)[:300]}
     return {"ok": True, "latency_s": round(time.monotonic() - started, 2), "error": None}
@@ -595,5 +616,27 @@ def _mirror(context: AppContext, domain: str, config: dict[str, Any]) -> None:
     出参 dict 已脱敏（无明文 api_key），真值从 engine_configs 内部取得，不外发。
     """
     cfg = {**config, "api_key": configs_repo.get_secret(context.conn, str(config["id"]))}
-    for key, value in _MIRROR[domain](cfg).items():
+    mirrored = _MIRROR[domain](cfg)
+    for key, value in mirrored.items():
         _store_setting(context.conn, context.settings, key, str(value))
+    if domain == "tts_cloud":
+        _mirror_tts_voice(context, str(cfg["model"]), str(mirrored["tts.engine"]))
+
+
+def _mirror_tts_voice(context: AppContext, model: str, engine_name: str) -> None:
+    """启用云端 TTS 时把音色键校正到当前模型体系。
+
+    引擎专属键为空时允许继承兼容的旧全局云端音色；本地/Edge/跨代系统音色不迁移。
+    用户已填的未知克隆 ID 不覆盖；v3.5 无系统默认时写空串，由正式合成给出明确引导。
+    """
+    if engine_name != "cosyvoice_cloud":
+        return
+    voice_key = f"tts.voice.{engine_name}"
+    current = str(context.settings.get(voice_key) or "").strip()
+    if not current:
+        legacy = str(context.settings.get("tts.voice") or "").strip()
+        if cloud_voices.legacy_voice_allowed(engine_name, legacy, model):
+            current = legacy
+    reconciled = cloud_voices.reconcile_voice(model, current)
+    if reconciled != str(context.settings.get(voice_key) or ""):
+        _store_setting(context.conn, context.settings, voice_key, reconciled)

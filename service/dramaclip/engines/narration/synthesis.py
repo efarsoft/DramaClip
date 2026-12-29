@@ -26,12 +26,13 @@ from dramaclip.engines.narration.tts_telemetry import (
     record_segment as record_tts_segment,
 )
 from dramaclip.engines.tts import base as tts_base
-from dramaclip.engines.tts import level_fix, voice_chain
+from dramaclip.engines.tts import cloud_voices, level_fix, voice_chain
 from dramaclip.engines.tts.cache_identity import (
     narration_audio_digest,
     narration_cache_key,
     service_identity,
 )
+from dramaclip.engines.tts.factory import canonical_engine
 from dramaclip.engines.tts.factory import create as create_tts
 from dramaclip.infra import atomic_file, run_ledger
 from dramaclip.infra.compute import ComputeReport
@@ -644,21 +645,14 @@ class _EnginePool:
         return self._requested
 
     def voice_for(self, settings: dict[str, str]) -> str:
-        """引擎默认音色：项目绑卡就用卡，否则按引擎独立成键（兼容旧全局键）。
-
-        项目绑定的卡插在「角色档之后、引擎默认之前」，所以这里是它的位置：
-        角色档（`.a/.b`）在 `voice_for_item` 里先判，这里只兜「没有角色档」的情形。
-        卡与引擎不匹配时 `voice_chain` 直接报错，不静默凑合（-32323）。
-        """
-        if self._profile is not None:
-            choice = voice_chain.resolve(
-                engine=self._setting.strip() or "auto",
-                settings=settings,
-                profile=self._profile,
-                data_dir=self._data_dir,
-            )
-            return choice.voice
-        return settings.get(f"tts.voice.{self._setting}") or settings.get("tts.voice") or ""
+        """默认音色统一走 voice_chain（绑卡、引擎键、旧全局键与隔离规则）。"""
+        choice = voice_chain.resolve(
+            engine=self._setting.strip() or "auto",
+            settings=settings,
+            profile=self._profile,
+            data_dir=self._data_dir,
+        )
+        return choice.voice
 
     def voice_for_item(self, item: Any, settings: dict[str, str]) -> str:
         """一段该用哪个音色：段级优先，克隆系再按「角色档」找第二条参考音。
@@ -679,7 +673,8 @@ class _EnginePool:
             if voice and Path(voice).is_file():
                 return voice
             return self.voice_for(settings)
-        if voice and self.accepts_voice(voice):
+        model = str(settings.get("tts.model") or getattr(self, "_model", "") or "")
+        if voice and self.accepts_voice(voice, model):
             return voice
         return self.voice_for(settings)
 
@@ -705,17 +700,19 @@ class _EnginePool:
         }
         return len(configured) < 2
 
-    def accepts_voice(self, voice: str) -> bool:
-        """段级音色对请求引擎是否有意义；克隆系引擎要求真实存在的音频文件。
-
-        双人对谈/内心独白模式在槽位里硬编码的是 Edge 音色名——引擎切到 audio.cpp
-        参考音频模式（音色=参考音频文件）时段级名字不再是文件，必须回退引擎默认
-        音色，否则克隆引擎拿 Edge 名当路径直接报错（真机：mono-1 合成失败）。
-        edge 的音色名体系维持现状（非空即有效）。
-        """
-        if self._requested != "audiocpp":
-            return True
-        return bool(voice) and Path(voice).is_file()
+    def accepts_voice(self, voice: str, model: str = "") -> bool:
+        """段级音色是否属于当前引擎/模型；不合法时由调用方回退引擎默认解析。"""
+        engine = canonical_engine(self._requested)
+        if engine == "audiocpp":
+            return bool(voice) and Path(voice).is_file()
+        if engine == "cosyvoice_cloud":
+            return not (
+                cloud_voices.is_foreign_voice_for_engine(engine, voice)
+                or cloud_voices.is_generation_mismatch(model or self._model, voice)
+            )
+        if engine in cloud_voices.CLOUD_TTS_ENGINES:
+            return not cloud_voices.is_foreign_voice_for_engine(engine, voice)
+        return True
 
     def synthesize_item(
         self,

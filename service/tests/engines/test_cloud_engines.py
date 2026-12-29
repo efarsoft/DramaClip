@@ -56,7 +56,7 @@ def _stub_tts_http(
 
     def _fake_urlopen(request: Any, timeout: float) -> _BytesResp:
         url = str(getattr(request, "full_url", request))
-        if "SpeechSynthesizer" in url:
+        if "SpeechSynthesizer" in url or "multimodal-generation/generation" in url:
             captured["url"] = url
             captured["payload"] = json.loads(request.data.decode("utf-8"))
             captured["auth"] = request.headers.get("Authorization")
@@ -113,6 +113,7 @@ def test_dashscope_tts_default_voice_follows_model_gen(
         "cosyvoice-v2": "longxiaochun_v2",
         "cosyvoice-v3-flash": "longanyang",
         "qwen-audio-3.0-tts-flash": "longanhuan_v3.6",
+        "qwen3-tts-flash": "Cherry",
     }
     for model, expected_voice in cases.items():
         captured: dict[str, Any] = {}
@@ -121,6 +122,26 @@ def test_dashscope_tts_default_voice_follows_model_gen(
             "台词", "", tmp_path / "t.wav"
         )
         assert captured["payload"]["input"]["voice"] == expected_voice, model
+
+
+def test_dashscope_qwen3_tts_uses_multimodal_endpoint_and_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, Any] = {}
+    _stub_tts_http(monkeypatch, captured, b"RIFF")
+
+    DashscopeCosyVoiceEngine(api_key="sk-test", model="qwen3-tts-flash").synthesize(
+        "台词", "", tmp_path / "t.wav"
+    )
+
+    assert captured["url"] == (
+        "https://dashscope.aliyuncs.com/api/v1/services/aigc/"
+        "multimodal-generation/generation"
+    )
+    assert captured["payload"] == {
+        "model": "qwen3-tts-flash",
+        "input": {"text": "台词", "voice": "Cherry"},
+    }
 
 
 def _stub_sync_asr(
