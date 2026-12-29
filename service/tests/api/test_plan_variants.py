@@ -842,12 +842,10 @@ def _stub_language_and_tts(
                 user,
                 flags=re.MULTILINE | re.DOTALL,
             )
-            # 桩模型只保证槽位 id 完整、文案含 CTA；不再按字数截断，篇幅由内容决定。
+            # 桩模型只保证槽位 id 完整、文案含 CTA；收尾句保持短于写稿重试阈值，
+            # 避免与被本桩忽略的“长句定向重试”耦合，让调用计数只反映当前被测闸门。
             def _line(slot: str, block: str) -> dict[str, str]:
-                body = (
-                    f"{slot} 的解说：沈修远买凶杀妻，八年后她以龙王之尊归来"
-                    "揭穿杀局——点击左下角，免费观看全集。"
-                )
+                body = f"{slot}：沈修远归来揭穿杀局，点击看全集。"
                 return {"id": slot, "text": body}
 
             # 变异三件套（第一梯队①）：桩与真模型同责——收到策略卡就该按

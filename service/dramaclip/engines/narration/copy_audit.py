@@ -198,6 +198,8 @@ def _readability_findings(
         if _NUMERAL_RESIDUE.search(to_chinese_numerals(text)):
             residue_ids.append(line_id)
     findings = [
+        # 这里的 hard 是写稿审查口径：copywriter 会定向重试一次。它不进入
+        # conversion.grade/export_gate，末轮仍超长也只作为文案建议展示，不挡生成。
         Finding(
             "COPY_SENTENCE_LENGTH", "copy", "hard", not long_ids,
             "收尾末句一口气念得完" if not long_ids

@@ -116,6 +116,28 @@ def test_fills_every_slot_and_flips_planner(llm: Any) -> None:
     ]
 
 
+def test_closing_length_feedback_retries_once(llm: Any) -> None:
+    long_lines = _lines()
+    long_lines["lines"][-1]["text"] = (
+        "他站在雨里看着远处的灯光，一句话也说不出来，心里却清楚这件事远远没有结束，"
+        "那些被压住的真相早晚会重新回到所有人面前。"
+    )
+    short_lines = _lines()
+    llm.queue = [long_lines, short_lines]
+
+    plan = copywriter.write_plan_copy(
+        _plan(), _MATERIAL, _SETTINGS, mode_label=_MODE_LABEL, angle_block=""
+    )
+
+    assert len(llm.calls) == 2
+    assert "收尾句过长" in llm.calls[1]
+    assert plan.narration_texts[-1].text == short_lines["lines"][-1]["text"]
+    assert all(
+        defect.get("rule_id") != "COPY_SENTENCE_LENGTH"
+        for defect in plan.defects
+    )
+
+
 def test_prompt_carries_slot_brief_and_local_transcript(llm: Any) -> None:
     """台词必须按槽位各自的画面区间分发——只在 prompt 里"出现过"等于没验。"""
     llm.queue = [_lines()]

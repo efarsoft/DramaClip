@@ -551,6 +551,46 @@ def build_copy_request(
     return system, user_prompt
 
 
+def _closing_length_feedback(
+    plan: PlanData,
+    filled: dict[str, str],
+    target_set: set[str] | None,
+) -> str:
+    """收尾句超长时生成一次定向重写反馈；其他 copy 规则不在填词循环里重试。"""
+    from dramaclip.engines.narration.copy_audit import (  # noqa: PLC0415
+        plan_copy_inputs,
+        review_copy,
+    )
+
+    _, slots = plan_copy_inputs(plan)
+    closing_id = slots[-1].get("id") if slots else None
+    if target_set is not None and (closing_id is None or closing_id not in target_set):
+        return ""
+
+    current_text = {item.id: item.text for item in plan.narration_texts}
+    current_text.update(filled)
+    lines = [
+        {"id": item.id, "text": current_text.get(item.id, "")}
+        for item in plan.narration_texts
+    ]
+    report = review_copy(lines, slots, mode=plan.mode)
+    hit = next(
+        (
+            finding
+            for finding in report.findings
+            if finding.rule_id == "COPY_SENTENCE_LENGTH" and not finding.passed
+        ),
+        None,
+    )
+    if hit is None:
+        return ""
+    return (
+        "\n\n【收尾句过长，需要重写】"
+        f"{hit.message}。{hit.fix_hint}。"
+        "只修改收尾槽，保持剧情事实、槽位 id 与 JSON 结构不变。"
+    )
+
+
 def _attach_copy_defects(plan: PlanData) -> PlanData:
     """终稿逐槽审查快照（A1）：槽位覆盖/元叙述一次算清，随方案落库。
 
@@ -560,6 +600,57 @@ def _attach_copy_defects(plan: PlanData) -> PlanData:
     from dramaclip.engines.narration.copy_audit import review_plan_copy  # noqa: PLC0415
 
     return plan.model_copy(update={"defects": review_plan_copy(plan)})
+
+
+def _record_copy_attempt_error(
+    exc: Exception,
+    *,
+    attempts: list[dict[str, Any]],
+    round_index: int,
+    user_prompt: str,
+) -> str:
+    """记录一轮写稿异常，并返回下一轮实际使用的 prompt。"""
+    format_like = isinstance(
+        exc,
+        (LlmResponseFormatError, ValueError, TypeError, KeyError),
+    )
+    entry: dict[str, Any] = {
+        "error": f"{type(exc).__name__}: {exc}",
+        "error_kind": "format" if format_like else "service",
+    }
+    if isinstance(exc, LlmUnavailable):
+        if exc.raw_head:
+            entry["raw_head"] = exc.raw_head
+        if exc.finish_reason:
+            entry["finish_reason"] = exc.finish_reason
+    attempts.append(entry)
+
+    last_round = round_index == _ATTEMPTS - 1
+    if not format_like and isinstance(exc, LlmUnavailable) and not last_round:
+        delay = _COPY_RETRY_BACKOFF_S[min(round_index, len(_COPY_RETRY_BACKOFF_S) - 1)]
+        logger.warning(
+            "LLM 服务类失败，%.0fs 后重试 (%d/%d)", delay, round_index + 1, _ATTEMPTS
+        )
+        time.sleep(delay)
+    elif format_like and not last_round:
+        # 反馈注入（编剧链 _FORMAT_REINFORCEMENT 同款纪律）：原样重发同一
+        # prompt 等于期待模型原样再犯。JSON 解析失败只重申契约（异常里带
+        # 模型散文，不回拼）；_sanitize 硬闸违例则把具体原因喂回去。
+        if isinstance(exc, LlmResponseFormatError):
+            feedback = _FORMAT_RETRY_NOTE
+        else:
+            feedback = (
+                f"\n\n【上一稿被判无效，原因】{exc}\n"
+                "这一稿必须避开该问题：漏掉的槽位补齐、元叙述词（镜头/画面/素材类）"
+                "换成故事内的表述、整句复读换角度；按原要求完整输出全部槽位。"
+            )
+        logger.info(
+            "文案第 %d 轮结构化输出失败（%s），带反馈立即重问",
+            round_index + 1,
+            type(exc).__name__,
+        )
+        return user_prompt + feedback
+    return user_prompt
 
 
 def write_plan_copy(
@@ -618,53 +709,27 @@ def write_plan_copy(
                 style_notes=style_notes,
             )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
-            # 结构/格式类（含 LlmResponseFormatError——它虽是 LlmUnavailable 子类，
-            # 但端点是通的）退避等待无意义，应立即带纠错反馈重问；只有网络/限流/
-            # 截断等服务类 LlmUnavailable 才按分钟级退避。
-            format_like = isinstance(
+            round_prompt = _record_copy_attempt_error(
                 exc,
-                (LlmResponseFormatError, ValueError, TypeError, KeyError),
+                attempts=attempts,
+                round_index=round_index,
+                user_prompt=user_prompt,
             )
-            entry: dict[str, Any] = {
-                "error": f"{type(exc).__name__}: {exc}",
-                "error_kind": "format" if format_like else "service",
-            }
-            if isinstance(exc, LlmUnavailable):
-                if exc.raw_head:
-                    entry["raw_head"] = exc.raw_head
-                if exc.finish_reason:
-                    entry["finish_reason"] = exc.finish_reason
-            attempts.append(entry)
-            if (
-                not format_like
-                and isinstance(exc, LlmUnavailable)
-                and round_index < _ATTEMPTS - 1
-            ):
-                delay = _COPY_RETRY_BACKOFF_S[
-                    min(round_index, len(_COPY_RETRY_BACKOFF_S) - 1)
-                ]
-                logger.warning(
-                    "LLM 服务类失败，%.0fs 后重试 (%d/%d)", delay, round_index + 1, _ATTEMPTS
-                )
-                time.sleep(delay)
-            elif format_like and round_index < _ATTEMPTS - 1:
-                # 反馈注入（编剧链 _FORMAT_REINFORCEMENT 同款纪律）：原样重发同一
-                # prompt 等于期待模型原样再犯。JSON 解析失败只重申契约（异常里带
-                # 模型散文，不回拼）；_sanitize 硬闸违例则把具体原因喂回去。
-                if isinstance(exc, LlmResponseFormatError):
-                    round_prompt = user_prompt + _FORMAT_RETRY_NOTE
-                else:
-                    round_prompt = user_prompt + (
-                        f"\n\n【上一稿被判无效，原因】{exc}\n"
-                        "这一稿必须避开该问题：漏掉的槽位补齐、元叙述词（镜头/画面/素材类）"
-                        "换成故事内的表述、整句复读换角度；按原要求完整输出全部槽位。"
-                    )
-                logger.info(
-                    "文案第 %d 轮结构化输出失败（%s），带反馈立即重问",
-                    round_index + 1,
-                    type(exc).__name__,
-                )
             continue
+        length_feedback = (
+            _closing_length_feedback(plan, filled, target_set)
+            if not last_round
+            else ""
+        )
+        if length_feedback:
+            attempts.append({
+                "raw": raw,
+                "retry": "closing_sentence_length",
+                "feedback": length_feedback,
+            })
+            round_prompt = user_prompt + length_feedback
+            continue
+
         accepted_entry: dict[str, Any] = {"raw": raw, "accepted": True}
         if style_notes:
             # 末轮带批注收下：元叙述终稿另由 _attach_copy_defects 落 COPY_NO_METANARRATIVE；
