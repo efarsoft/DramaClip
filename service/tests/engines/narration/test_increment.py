@@ -190,9 +190,10 @@ def test_retell_failure_or_missing_never_passes() -> None:
     assert missing.metrics["off_screen_retell"]["passed"] is None
 
 
-def test_source_basis_is_checked_against_source_context() -> None:
+def test_source_basis_description_is_not_treated_as_ungrounded() -> None:
+    """source 是软出处标签：判官常写「原剧台词」这类概述，不能因此清掉有效增量。"""
     answer = _units(
-        _unit("这段婚姻本来就是一场交易。", "analysis", basis_type="source", ref="不存在的台词"),
+        _unit("这段婚姻本来就是一场交易。", "analysis", basis_type="source", ref="原剧台词"),
     )
     report = increment.increment_check(
         _NARRATION,
@@ -202,8 +203,9 @@ def test_source_basis_is_checked_against_source_context() -> None:
         duration_s=40.0,
         level="advisory",
     )
-    assert report.units[0]["increment"] is False
-    assert report.units[0]["ungrounded"] is True
+    assert report.units[0]["increment"] is True
+    assert "ungrounded" not in report.units[0]
+    assert report.metrics["increment_units"] == 1
 
 
 def test_long_form_requires_two_increment_units() -> None:

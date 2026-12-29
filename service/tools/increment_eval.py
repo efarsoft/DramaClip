@@ -26,9 +26,11 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from dramaclip.engines.narration import background_pack, increment  # noqa: E402
+from dramaclip.infra import secrets  # noqa: E402
 from dramaclip.infra.paths import data_root, db_path  # noqa: E402
 from dramaclip.infra.storage import db as db_mod  # noqa: E402
 from dramaclip.infra.storage.repos import analysis as analysis_repo  # noqa: E402
+from dramaclip.infra.storage.repos import engine_configs as configs_repo  # noqa: E402
 
 _REVIEW_COLUMNS = [
     "plan_id",
@@ -67,7 +69,10 @@ _README = """有效增量金标复核表说明
 
 def _load_settings(conn: sqlite3.Connection, settings_file: str) -> dict[str, str]:
     if settings_file:
-        return json.loads(Path(settings_file).read_text(encoding="utf-8"))
+        data = json.loads(Path(settings_file).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("settings 文件必须是 JSON 对象")
+        return {str(key): str(value) for key, value in data.items()}
     values: dict[str, str] = {}
     try:
         rows = conn.execute(
@@ -77,6 +82,16 @@ def _load_settings(conn: sqlite3.Connection, settings_file: str) -> dict[str, st
         values = {str(key): str(value or "") for key, value in rows}
     except sqlite3.OperationalError:
         values = {}
+    # 与生产同一条取密钥链：启用中的 engine_configs 优先于旧 settings 副本；
+    # 密钥已加密，连接必须已 attach secrets.key（main 里先 attach 再 load）。
+    try:
+        enabled = configs_repo.get_enabled(conn, "llm")
+    except sqlite3.OperationalError:
+        enabled = None
+    if enabled is not None:
+        values["llm.base_url"] = str(enabled.get("base_url") or "")
+        values["llm.model"] = str(enabled.get("model") or "")
+        values["llm.api_key"] = configs_repo.get_secret(conn, str(enabled["id"]))
     if not any(key.startswith("llm.") and value for key, value in values.items()):
         env_map = {
             "llm.base_url": os.environ.get("LLM_BASE_URL", ""),
@@ -316,8 +331,9 @@ def main(argv: list[str] | None = None) -> int:
     if not db_file.is_file():
         print(f"数据库不存在：{db_file}（用 --db 指定 data.db）")
         return 2
-    conn = sqlite3.connect(db_file)
+    conn = db_mod.connect(db_file)
     try:
+        secrets.attach(conn, db_file.parent)
         db_mod.migrate(conn)
         settings = _load_settings(conn, args.settings)
         from dramaclip.engines.semantic.llm_client import LlmConfig

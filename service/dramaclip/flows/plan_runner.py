@@ -726,7 +726,7 @@ def _plan_one(
     angle_block = (
         variant.angle_block + promo_task_rules.block(promo_task)
         + increment.writing_context(settings, query=f"{variant.name} {variant.reason}")
-    )
+    ) + script_driver.template_focus_block(resolved.briefs)
     if policy.script_driven:
         wanted = set(variant.episode_numbers)
         scoped = [

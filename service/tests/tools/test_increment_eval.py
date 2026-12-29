@@ -11,6 +11,9 @@ import pytest
 
 from dramaclip.engines.narration import increment
 from dramaclip.engines.narration.models import NarrationText, PlanData, TimelineSegment
+from dramaclip.infra import secrets
+from dramaclip.infra.storage import db as storage_db
+from dramaclip.infra.storage.repos import engine_configs as configs_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from tools import increment_eval
@@ -107,3 +110,21 @@ def test_llm_failure_still_produces_untested_row(
     )
     reports = increment_eval.evaluate_plans(memory_db, {"llm.base_url": "x"})
     assert reports[0]["increment"]["status"] == "untested"
+
+
+def test_load_settings_reads_enabled_engine_config_secret(tmp_path: Path) -> None:
+    """settings 表的 llm.api_key 可能为空；启用配置的真值在 engine_configs（加密）。"""
+    conn = storage_db.connect(tmp_path / "data.db")
+    try:
+        secrets.attach(conn, tmp_path)
+        storage_db.migrate(conn)
+        cfg = configs_repo.create(
+            conn, "llm", "DeepSeek", "https://api.deepseek.com", "sk-test-secret", "deepseek-flash"
+        )
+        configs_repo.set_enabled(conn, "llm", str(cfg["id"]))
+        settings = increment_eval._load_settings(conn, "")
+        assert settings["llm.base_url"] == "https://api.deepseek.com"
+        assert settings["llm.model"] == "deepseek-flash"
+        assert settings["llm.api_key"] == "sk-test-secret"
+    finally:
+        conn.close()

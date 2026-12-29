@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +40,16 @@ def _style_with_focus(settings: dict[str, str]) -> str:
     focus = llm_prompts.current_text(settings, "brief.dialogue_focus").strip()
     if not focus:
         return base
-    return f"{base}\n{focus}" if base else focus
+    focus_block = f"【编剧重点（必须执行）】\n{focus}"
+    return f"{base}\n{focus_block}" if base else focus_block
+
+
+def template_focus_block(briefs: Mapping[str, str]) -> str:
+    """把模板卡的编剧重点提升到角度块里当硬要求；未覆盖 dialogue_focus 返回空串。"""
+    focus = str(briefs.get("brief.dialogue_focus") or "").strip()
+    if not focus:
+        return ""
+    return f"\n【本模板写作要求（必须执行，优先于一般解说风格）】\n{focus}"
 
 
 def _resolve_min_segments(settings: dict[str, str]) -> int:

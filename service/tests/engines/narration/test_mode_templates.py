@@ -503,3 +503,31 @@ def test_template_dry_run_reports_cleaned_template_and_problems() -> None:
     dup = mode_templates.dry_run(table, {"base": "long_story", "label": "已有",
                                          "policy": {"narration.cost.long_max_episodes": "5"}})
     assert dup["ok"] is False and any("同名" in p for p in dup["problems"])
+
+
+def test_opinion_template_layers_with_project_pack_and_strong_constraints() -> None:
+    pack = {
+        "items": [
+            {
+                "id": "bg-001",
+                "type": "industry",
+                "title": "工程合同",
+                "content": "违约金条款常见约定",
+                "source": "用户资料",
+                "rights": "user_supplied",
+            }
+        ]
+    }
+    settings = {
+        "narration.increment_level": "advisory",
+        "background_pack": pack,
+    }
+    resolved = mode_templates.resolve("t_a0000004", settings)
+    layer = resolved.layer(settings)
+    focus = layer["brief.dialogue_focus"]
+    assert "主观点" in focus and "不要先复述剧情" in focus
+    assert layer["background_pack"] is pack
+    from dramaclip.engines.narration import increment
+
+    ctx = increment.writing_context(layer, query="工地 违约金")
+    assert "bg-001" in ctx and "有效增量写法" in ctx

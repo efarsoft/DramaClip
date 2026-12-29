@@ -110,7 +110,8 @@ _SYSTEM_PROMPT = """你是一位挑剔的内容审查员，也是关掉画面只
    {"type":"pack","ref":"资料id"}，且 id 必须来自【背景资料包】；没有对应资料就降级为
    thesis 或 analysis，禁止编造数据、法条、案例、剧名或来源。
 4. 观点要与剧情证据相连，不要因为观点尖锐就加分；不要把观点写成事实。
-5. 每句都要给 basis：source（指向原剧事实/台词）| pack（资料 id）| opinion | none。
+5. 每句都要给 basis：source（依据原剧事实/台词；ref 可留空，若填只填一小段逐字原台词，
+   不要写「原剧台词」「原剧事件」这类描述）| pack（资料 id）| opinion | none。
 
 只输出 JSON（不要多余文字）：
 {
@@ -290,8 +291,9 @@ def _parse_units(
                 valid_basis, reason = False, f"资料 id 不在背景资料包：{ref}"
         elif btype == "pack" and ref and ref not in all_pack_ids:
             valid_basis, reason = False, f"资料 id 不在背景资料包：{ref}"
-        elif btype == "source" and source_norm and _norm(ref) not in source_norm:
-            valid_basis, reason = False, f"source 依据未能在原剧台词中找到：{ref}"
+        # source 只是原剧出处标签：判官常把 ref 写成「原剧台词」这类概述而非逐字原句，
+        # 不能因此把 analysis/thesis 判成无增量（校准实锤：整篇分析句全被
+        # 这个检查清成 0 增量）。只有外部事实的 pack id 才做确定性校验。
         increment = label in INCREMENT_LABELS and valid_basis
         entry = {
             "quote": quote,
