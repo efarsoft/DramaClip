@@ -554,27 +554,16 @@ def test_openai_compat_http_error_keeps_service_detail(
 ) -> None:
     """HTTP 错误原文进异常（配额/音色名写错等服务商话术要能透到用户面前）。"""
 
-    class _ErrResp:
-        def __init__(self) -> None:
-            self.code = 429
-
-        def read(self) -> bytes:
-            return b'{"message":"rate limit exceeded"}'
-
-        def __enter__(self) -> _ErrResp:
-            return self
-
-        def __exit__(self, *_a: object) -> None:
-            return None
-
     from dramaclip.engines.tts.engines.openai_compat import OpenaiCompatTtsEngine
 
-    def _fake_urlopen(_request: Any, timeout: float) -> _ErrResp:
-        import urllib.error
-
+    def _fake_urlopen(_request: Any, timeout: float) -> io.BytesIO:
         raise urllib.error.HTTPError(
-            "https://sf/v1/audio/speech", 429, "Too Many Requests", {}, _ErrResp()
-        )  # type: ignore[arg-type]
+            "https://sf/v1/audio/speech",
+            429,
+            "Too Many Requests",
+            {},
+            io.BytesIO(b'{"message":"rate limit exceeded"}'),
+        )
 
     monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
     engine = OpenaiCompatTtsEngine(api_key="sk-x", model="m/x", base_url="https://sf/v1")

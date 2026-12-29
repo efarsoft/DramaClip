@@ -79,7 +79,7 @@ def _probe_once(config: LlmConfig) -> str:
     return OK
 
 
-def precheck_or_warn(config: LlmConfig, warn: Any) -> bool:
+def precheck_or_warn(config: LlmConfig, warn: Any) -> None:
     """预检并留痕；当前策略始终放行，余额不足只产生警告。
 
     预检端点由中转站实现，缺字段、超时或计费口径不同都可能误判；因此不能用它
@@ -92,5 +92,4 @@ def precheck_or_warn(config: LlmConfig, warn: Any) -> bool:
             "LLM 额度预检：余额不足——批量出片可能中途碰墙 "
             "（充值后重跑；预检为 fail-open，此提示不拦出片）"
         )
-    return True
 

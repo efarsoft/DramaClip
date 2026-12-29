@@ -43,7 +43,8 @@ def test_precheck_warns_but_remains_fail_open(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(llm_quota, "probe_quota", lambda _config: llm_quota.EXHAUSTED)
     warnings: list[str] = []
 
-    assert llm_quota.precheck_or_warn(_CONFIG, warnings.append) is True
+    llm_quota.precheck_or_warn(_CONFIG, warnings.append)
+
     assert len(warnings) == 1
     assert "余额不足" in warnings[0]
 
@@ -61,4 +62,4 @@ def test_unsupported_billing_endpoint_skips(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(urllib.request, "urlopen", fail)
 
     assert llm_quota._probe_once(_CONFIG) == llm_quota.SKIPPED  # noqa: SLF001
-    assert llm_quota.precheck_or_warn(_CONFIG, lambda _msg: None) is True
+    llm_quota.precheck_or_warn(_CONFIG, lambda _msg: None)

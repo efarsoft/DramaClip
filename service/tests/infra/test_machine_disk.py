@@ -48,17 +48,21 @@ def test_disk_free_falls_back_to_home_when_data_dir_drive_is_gone(
     gone = Path("Z:/拔掉的盘/dramaclip/data")
     seen: list[Path] = []
     real = shutil.disk_usage
+    home_usage = real(tmp_path)
 
     def flaky(path: Path) -> object:
-        seen.append(Path(path))
-        if Path(path) == gone.anchor:
+        path = Path(path)
+        seen.append(path)
+        if path == gone.anchor:
             raise OSError("设备未就绪")
+        if path == tmp_path:
+            return home_usage
         return real(path)
 
     monkeypatch.setattr(machine.shutil, "disk_usage", flaky)
     monkeypatch.setenv("DRAMACLIP_DATA_DIR", str(gone))
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
-    assert machine._disk_free() == real(tmp_path).free
+    assert machine._disk_free() == home_usage.free
     assert seen == [Path(gone.anchor), tmp_path]
 
 
