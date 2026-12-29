@@ -53,8 +53,8 @@ def _flow_system(by_number: bool = False) -> str:
             "「第几号、说什么」，不要算任何时间戳、不要管画面窗口。只管把故事讲得抓人。\n"
         )
         output = (
-            '{"hook": {"text": "开场钩子句", "alt": {"text": "备选钩子，换一个切角；'
-            "没有把握就省略\"} }, "
+            '{"hook": {"text": "开场钩子句", "alt": {"text": "备选钩子，换种开场形态；'
+            "无合适备选就省略\"} }, "
             '"segments": [{"no": 选段号, "text": "解说句", '
             '"highlight": true 可选, "emo": "语气档，可选" }…], '
             '"cta": {"text": "结尾引导句"}}。\n'
@@ -83,8 +83,8 @@ def _flow_system(by_number: bool = False) -> str:
         )
         output = (
             '{"hook": {"quote": "开场句依据的原文台词，一字不差摘录，无则空串", '
-            '"text": "开场钩子句", "alt": {"quote": "…", "text": "备选钩子，换一个切角；'
-            "没有把握就省略\"}, "
+            '"text": "开场钩子句", "alt": {"quote": "…", "text": "备选钩子，换种开场形态；'
+            "无合适备选就省略\"}, "
             '"segments": [{"quote": "该句依据的原文台词，无则空串", "text": "解说句", '
             '"highlight": true 可选, "emo": "语气档，可选" }…], '
             '"cta": {"quote": "…", "text": "结尾引导句"}}。\n'

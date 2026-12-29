@@ -340,6 +340,39 @@ def test_judge_low_score_feeds_suggestion_into_reroll(
     assert "把身份反差提到第一句" in llm.prompts[1]
 
 
+def test_low_hook_power_rewrites_hook_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """总分过线但 hook_power 低：定向重写一次开场钩子，反馈带具体扣分原因。"""
+    llm = _AlwaysOkLlm(_flow_json())
+    verdicts = iter(
+        [
+            {
+                "total": 8.1,
+                "dims": {"hook_power": 5.0, "cta_pull": 8.0},
+                "suggestion": "中段不错",
+            },
+            {
+                "total": 8.2,
+                "dims": {"hook_power": 8.0, "cta_pull": 8.0},
+                "suggestion": "钩子立住了",
+            },
+        ]
+    )
+
+    def _score_one(*_a: object, **_k: object) -> Any:
+        return next(verdicts)
+
+    script = _write_with_settings(tmp_path, monkeypatch, llm, _score_one)
+    assert script.segments
+    assert len(llm.prompts) == 2
+    assert "开头钩子力 5/10" in llm.prompts[1]
+    assert "只重写开场钩子" in llm.prompts[1]
+    trace = json.loads((tmp_path / "trace.json").read_text(encoding="utf-8"))
+    assert trace["attempts"][0]["rejected_by"] == "hook"
+    assert trace["attempts"][0]["judge"]["hook_power"] == 5.0
+
+
 def test_judge_failure_skips_silently(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
