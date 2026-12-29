@@ -35,6 +35,10 @@ _CTA_SLOT = "cta-1"
 # 连续几段同类音频算「没有交替」：两段是正常呼吸（如钩子 + 正片开场），
 # 三段同类才是结构走样。
 _ALTERNATION_RUN = 3
+#: 相邻取景窗因帧取整/压底床重叠产生的小幅起点回退不算跳序。
+_ORDER_TOLERANCE_S = 0.25
+#: 片头模式允许先放一个高潮窗，再回到该集故事起点；每集只豁免这一次冷启动回跳。
+_COLD_OPEN_RESET_MODES = frozenset({"intro_narration"})
 
 
 def _fail(
@@ -92,7 +96,10 @@ def _common(plan: PlanData) -> list[Finding]:
                 )
             )
             break
-    same_episode: dict[str, float] = {}
+    # 记录同集上一取景窗起点。不能拿上一段 end 比较：旁白/压底段会保留原声床，
+    # 后一个原声窗与它重叠是正常混音结构，并不代表时间轴倒放。
+    last_start: dict[str, float] = {}
+    cold_reset_used: set[str] = set()
     # 纯原片剪辑的两种形态按设计重排时间轴：投流切片 climax 前置开场、二创回顾按
     # 冲突分降序跳时间序——同集内「回到更早位置」是形态承诺，不是走样（结尾钩子片
     # 仍是时间序，照查）。
@@ -102,8 +109,20 @@ def _common(plan: PlanData) -> list[Finding]:
         exempt = ()
     reorder_by_design = plan.promo_task in exempt
     for index, segment in enumerate(plan.timeline if not reorder_by_design else []):
-        last = same_episode.get(segment.episode_id)
-        if last is not None and segment.start < last:
+        previous_start = last_start.get(segment.episode_id)
+        inverted = (
+            previous_start is not None
+            and segment.start + _ORDER_TOLERANCE_S < previous_start
+        )
+        cold_open_reset = (
+            inverted
+            and plan.mode in _COLD_OPEN_RESET_MODES
+            and segment.episode_id not in cold_reset_used
+        )
+        if cold_open_reset:
+            # 片头钩子先取后段高潮，再回到故事起点；每集只放行这一次设计内回跳。
+            cold_reset_used.add(segment.episode_id)
+        elif inverted:
             found.append(
                 _fail(
                     "MODE_ORDER_INVERTED",
@@ -114,7 +133,7 @@ def _common(plan: PlanData) -> list[Finding]:
                 )
             )
             break
-        same_episode[segment.episode_id] = segment.end
+        last_start[segment.episode_id] = segment.start
     return found
 
 

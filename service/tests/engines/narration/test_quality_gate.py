@@ -147,6 +147,64 @@ def test_original_segment_cut_mid_sentence(cut: float) -> None:
     assert row["evidence"]
 
 
+def test_contiguous_original_split_is_not_mid_sentence_cut() -> None:
+    """同一源时间轴被拆成两个相邻原声段时，渲染仍连续，不能报半句。"""
+    base = _voiced()
+    base.timeline = [
+        TimelineSegment(episode_id="ep1", start=34.75, end=36.033, audio="original"),
+        TimelineSegment(episode_id="ep1", start=36.033, end=39.0, audio="original"),
+    ]
+    material = {
+        "ep1": EpisodeMaterial(
+            number=1,
+            asr=[AsrSegment(start=35.5, end=37.5, text="今天一定给您打好地基")],
+        )
+    }
+    plan = quality_gate.apply(base, material=material, score_dims={"hook_power": 9.0})
+    assert "quality_original_incomplete" not in _codes(plan)
+
+
+def test_voiceover_boundary_keeps_source_bed_continuous() -> None:
+    """切到旁白/压底段时，原片声床仍在混音链路中，不是硬切半句。"""
+    base = _voiced()
+    base.timeline = [
+        TimelineSegment(episode_id="ep1", start=65.25, end=69.056, audio="original"),
+        TimelineSegment(
+            episode_id="ep1",
+            start=69.056,
+            end=71.167,
+            audio="narration",
+            narration_id="cross-3",
+        ),
+        TimelineSegment(episode_id="ep1", start=71.167, end=77.605, audio="original"),
+    ]
+    material = {
+        "ep1": EpisodeMaterial(
+            number=1,
+            asr=[AsrSegment(start=68.725, end=77.605, text="爸救我，救我！")],
+        )
+    }
+    plan = quality_gate.apply(base, material=material, score_dims={"hook_power": 9.0})
+    assert "quality_original_incomplete" not in _codes(plan)
+
+
+def test_episode_jump_inside_dialogue_still_flags_cut() -> None:
+    base = _voiced()
+    base.timeline = [
+        TimelineSegment(episode_id="ep1", start=1.0, end=3.0, audio="original"),
+        TimelineSegment(episode_id="ep2", start=3.0, end=6.0, audio="original"),
+    ]
+    material = {
+        "ep1": EpisodeMaterial(
+            number=1,
+            asr=[AsrSegment(start=0.0, end=5.0, text="总裁推门进来，全场瞬间安静")],
+        ),
+        "ep2": EpisodeMaterial(number=2, asr=[]),
+    }
+    plan = quality_gate.apply(base, material=material, score_dims={"hook_power": 9.0})
+    assert "quality_original_incomplete" in _codes(plan)
+
+
 @pytest.mark.parametrize(
     "ending",
     ["今天就讲到这里。", "总的来说，他赢了。", "希望大家喜欢这部剧。"],

@@ -110,6 +110,44 @@ def test_intro_with_slots_passes() -> None:
     assert _rules(plan) == set()
 
 
+def test_overlapping_voiceover_bed_windows_are_not_order_inverted() -> None:
+    """旁白压底窗与后续原声窗重叠时，起点仍在前进，不是时间倒序。"""
+    plan = PlanData(
+        mode="cross_narration",
+        timeline=[
+            _seg(start=96.42, end=103.01, audio="narration", narration_id="cross-1"),
+            _seg(start=101.75, end=108.75),
+        ],
+    )
+    assert "MODE_ORDER_INVERTED" not in _rules(plan)
+
+
+def test_intro_cold_open_can_return_to_story_start() -> None:
+    plan = PlanData(
+        mode="intro_narration",
+        timeline=[
+            _seg(start=85.83, end=89.75, audio="narration", narration_id="intro-1"),
+            _seg(start=1.25, end=5.25),
+            _seg(start=5.25, end=8.23),
+        ],
+    )
+    assert "MODE_ORDER_INVERTED" not in _rules(plan)
+
+
+def test_intro_second_backward_jump_still_warns() -> None:
+    plan = PlanData(
+        mode="intro_narration",
+        timeline=[
+            _seg(start=85.0, end=90.0, audio="narration", narration_id="intro-1"),
+            _seg(start=1.0, end=5.0),
+            _seg(start=5.0, end=10.0),
+            _seg(start=40.0, end=45.0),
+            _seg(start=20.0, end=25.0),
+        ],
+    )
+    assert "MODE_ORDER_INVERTED" in _rules(plan)
+
+
 def test_cross_three_same_audio_is_not_alternating() -> None:
     plan = PlanData(
         mode="cross_narration",

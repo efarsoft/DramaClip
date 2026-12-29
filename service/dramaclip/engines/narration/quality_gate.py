@@ -97,6 +97,8 @@ _ENDING_PATTERNS = (
 _HOOK_MIN_POWER = 7.0
 _HOOK_OPENING_CHARS = 60
 _HALF_SENTENCE_TOLERANCE_S = 0.25
+#: 相邻时间轴段因帧取整产生的缝/重叠不视为换源跳切。
+_CONTINUOUS_BOUNDARY_TOLERANCE_S = 0.25
 _LONG_INTRO_RE = re.compile(r"^long(\d+)-intro$")
 
 
@@ -366,6 +368,35 @@ def _ending_rows(plan: PlanData) -> list[dict[str, Any]]:
     ]
 
 
+def _has_contiguous_source_neighbor(
+    segments: Sequence[Any],
+    index: int,
+    cut: float,
+    side: str,
+) -> bool:
+    """该切点是否只是同一源时间轴上的相邻段接缝。
+
+    相邻段即使是 narration/ducked 也不算硬切：导出混音会把原声作为压底床，旁白开口
+    只是侧链压低，不会让观众听到台词被剪断。真正的句中切断发生在换集、跳源时间，或
+    时间轴首尾没有相邻素材承接时。
+    """
+    if side == "start":
+        if index <= 0:
+            return False
+        neighbor = segments[index - 1]
+        neighbor_boundary = float(neighbor.end)
+    else:
+        if index + 1 >= len(segments):
+            return False
+        neighbor = segments[index + 1]
+        neighbor_boundary = float(neighbor.start)
+
+    current = segments[index]
+    if getattr(neighbor, "episode_id", None) != getattr(current, "episode_id", None):
+        return False
+    return abs(neighbor_boundary - float(cut)) <= _CONTINUOUS_BOUNDARY_TOLERANCE_S
+
+
 def _original_rows(
     plan: PlanData, material: Any
 ) -> list[dict[str, Any]] | None:
@@ -374,23 +405,30 @@ def _original_rows(
     tol = _HALF_SENTENCE_TOLERANCE_S
     lines: list[str] = []
     first_index: int | None = None
-    for index, segment in enumerate(plan.timeline):
+    segments = list(plan.timeline)
+    for index, segment in enumerate(segments):
         if segment.audio != "original":
             continue
         entry = material.get(segment.episode_id)
         if entry is None:
             continue
         for item in entry.asr:
-            for cut in (segment.start, segment.end):
-                if item.start + tol < cut < item.end - tol:
-                    if first_index is None:
-                        first_index = index
-                    snippet = str(item.text or "").strip()[:24]
-                    lines.append(
-                        f"第 {index + 1} 段（{segment.start:g}-{segment.end:g}s）"
-                        f"切在台词「{snippet}」（{item.start:g}-{item.end:g}s）中间"
-                    )
-                    break
+            for cut, side in (
+                (segment.start, "start"),
+                (segment.end, "end"),
+            ):
+                if not (item.start + tol < cut < item.end - tol):
+                    continue
+                if _has_contiguous_source_neighbor(segments, index, cut, side):
+                    continue
+                if first_index is None:
+                    first_index = index
+                snippet = str(item.text or "").strip()[:24]
+                lines.append(
+                    f"第 {index + 1} 段（{segment.start:g}-{segment.end:g}s）"
+                    f"切在台词「{snippet}」（{item.start:g}-{item.end:g}s）中间"
+                )
+                break
     if first_index is None or not lines:
         return []
     return [
