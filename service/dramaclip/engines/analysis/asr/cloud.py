@@ -35,7 +35,7 @@ from dramaclip.engines.analysis.asr import cloud_telemetry
 from dramaclip.engines.analysis.asr.common import _LOGGER
 from dramaclip.engines.analysis.diarize import _speaker_label
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
-from dramaclip.infra import compute
+from dramaclip.infra import cloud_governor, compute
 from dramaclip.infra.dashscope_endpoint import resolve_dashscope_endpoint
 from dramaclip.infra.openai_http import (
     auth_headers,
@@ -51,6 +51,16 @@ _HTTP_TIMEOUT_S = 180
 #: 保守取 2——单片是数 MB~十余 MB Base64，弱网上行与云端 QPS 都不适合更高并发；
 #: 短剧单集通常只有一片，此时根本不开线程池。
 _CHUNK_WORKERS = 2
+#: 同一 ASR 模型跨分析作业/切片池的在途请求上限。单作业仍只有 2 个切片线程；
+#: 多作业叠加时由进程级治理器兜底，具体 QPS 需以百炼配额和真实 429 校准。
+_GOVERNOR_POLICY = cloud_governor.CloudPolicy(
+    max_concurrency=4,
+    max_attempts=3,
+    network_backoff=(5.0, 15.0),
+    rate_backoff=(10.0, 30.0),
+    server_backoff=(5.0, 15.0),
+    jitter_ratio=0.1,
+)
 
 
 def duration_chunks(duration_s: float, max_chunk_s: float) -> list[pause_split.Clip]:
@@ -101,6 +111,9 @@ class DashscopeCloudAsrEngine:
         self._diarization = diarization
         self._base_url = base_url.strip()
         self._endpoint = resolve_dashscope_endpoint(self._base_url, _ASR_PATH)
+        self._governor = cloud_governor.governor_for(
+            "asr", "bailian", self._model, self._base_url, _GOVERNOR_POLICY
+        )
 
     @property
     def name(self) -> str:
@@ -236,8 +249,6 @@ class DashscopeCloudAsrEngine:
                 )
         return chunks
 
-    _NET_BACKOFF = (5.0, 15.0)  # 网络类异常短退避：抖动型故障两轮内多数自愈
-
     def _call(
         self, clip_path: Path, *, sample_rate: int, clip_seconds: float
     ) -> list[dict[str, Any]]:
@@ -286,9 +297,9 @@ class DashscopeCloudAsrEngine:
         return self._sentences(body, clip_seconds=clip_seconds)
 
     def _send(self, request: urllib.request.Request) -> dict[str, Any]:
-        """发请求并解析 JSON；无词静音片返回空字典，其余失败如实报错。"""
-        last_exc: Exception | None = None
-        for attempt in range(len(self._NET_BACKOFF) + 1):
+        """发请求并解析 JSON；无词静音片返回空字典，其余失败按治理策略重试/上抛。"""
+
+        def _request_once() -> dict[str, Any]:
             try:
                 with urllib.request.urlopen(request, timeout=_HTTP_TIMEOUT_S) as resp:
                     raw = resp.read().decode("utf-8")
@@ -308,24 +319,27 @@ class DashscopeCloudAsrEngine:
                 ) from exc
             except json.JSONDecodeError as exc:
                 raise RuntimeError("云端转写返回了无法解析的 JSON") from exc
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                last_exc = exc
-                if attempt >= len(self._NET_BACKOFF):
-                    break
-                pause = self._NET_BACKOFF[attempt]
-                _LOGGER.warning(
-                    "云端转写网络类失败（%s），%.0fs 后重试 (%d/%d)",
-                    exc,
-                    pause,
-                    attempt + 1,
-                    len(self._NET_BACKOFF),
-                )
-                cloud_telemetry.record_net_retry()
-                time.sleep(pause)
-        raise RuntimeError(
-            f"云端转写失败（{self._model}，已重试 {len(self._NET_BACKOFF)} 次）: "
-            f"{last_exc}"
-        ) from last_exc
+
+        def _on_retry(decision: cloud_governor.RetryDecision, exc: BaseException) -> None:
+            cloud_telemetry.record_retry(decision.reason, decision.delay_s)
+            _LOGGER.warning(
+                "云端转写可重试失败（%s），%.1fs 后重试: %s",
+                decision.reason,
+                decision.delay_s,
+                exc,
+            )
+
+        try:
+            return self._governor.execute(
+                _request_once, sleep=time.sleep, on_retry=_on_retry
+            )
+        except RuntimeError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 保留旧版最终错误包装与 cause 链
+            retries = max(0, _GOVERNOR_POLICY.max_attempts - 1)
+            raise RuntimeError(
+                f"云端转写失败（{self._model}，已重试 {retries} 次）: {exc}"
+            ) from exc
 
     def _sentences(
         self, body: dict[str, Any], *, clip_seconds: float

@@ -27,6 +27,9 @@ class CloudAsrCounters:
         self.chunks = 0
         self.empty_chunks = 0
         self.net_retries = 0
+        self.rate_retries = 0
+        self.server_retries = 0
+        self.retry_wait_s = 0.0
         self.wall_sum_s = 0.0
         self.wall_max_s = 0.0
 
@@ -39,6 +42,20 @@ class CloudAsrCounters:
             self.wall_sum_s += seconds
             if seconds > self.wall_max_s:
                 self.wall_max_s = seconds
+
+    def add_retry(self, reason: str, wait_s: float = 0.0) -> None:
+        """记录一次传输重试；业务静音片等特殊分支不计入。"""
+        with self._lock:
+            if reason == "rate_limited":
+                self.rate_retries += 1
+            elif reason in {"http_5xx", "timeout", "network"}:
+                if reason == "http_5xx":
+                    self.server_retries += 1
+                else:
+                    self.net_retries += 1
+            else:
+                self.net_retries += 1
+            self.retry_wait_s += max(0.0, float(wait_s))
 
     def add_net_retry(self, count: int = 1) -> None:
         if count <= 0:
@@ -53,6 +70,9 @@ class CloudAsrCounters:
                 "cloud_chunks": self.chunks,
                 "cloud_empty_chunks": self.empty_chunks,
                 "cloud_net_retries": self.net_retries,
+                "cloud_rate_retries": self.rate_retries,
+                "cloud_server_retries": self.server_retries,
+                "cloud_retry_wait_s": round(self.retry_wait_s, 3),
                 "cloud_chunk_wall_s": round(self.wall_sum_s, 3),
                 "cloud_chunk_max_s": round(self.wall_max_s, 3),
             }
@@ -86,3 +106,10 @@ def record_net_retry() -> None:
     counters = _CURRENT.get()
     if counters is not None:
         counters.add_net_retry(1)
+
+
+def record_retry(reason: str, wait_s: float) -> None:
+    """记录治理器裁决后的一次重试等待；无批次作用域时为空操作。"""
+    counters = _CURRENT.get()
+    if counters is not None:
+        counters.add_retry(reason, wait_s)

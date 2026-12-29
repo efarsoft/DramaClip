@@ -7,11 +7,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import time
 import urllib.error
 import urllib.request
 import wave
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -158,3 +160,79 @@ def test_batch_scope_starts_clean_and_resets() -> None:
         assert second.snapshot()["cloud_chunks"] == 0
         cloud_telemetry.record_net_retry()
         assert second.snapshot()["cloud_net_retries"] == 1
+
+def _http_error(status: int, body: dict, *, retry_after: str = "") -> urllib.error.HTTPError:
+    headers = Message()
+    if retry_after:
+        headers["Retry-After"] = retry_after
+    return urllib.error.HTTPError(
+        "https://example.invalid/generation",
+        status,
+        "error",
+        headers,
+        io.BytesIO(json.dumps(body).encode("utf-8")),
+    )
+
+
+def test_rate_limit_is_retried_and_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = DashscopeCloudAsrEngine(api_key="sk-test", model="asr-model")
+    attempts = 0
+    sleeps: list[float] = []
+
+    def fake_urlopen(_request: object, timeout: float | None = None):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise _http_error(429, {"code": "Throttling.RateQuota"}, retry_after="0")
+        return _FakeResponse({"output": {"sentences": []}})
+
+    monkeypatch.setattr(cloud_module.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(cloud_module.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    with cloud_telemetry.cloud_asr_batch() as counters:
+        body = engine._send(urllib.request.Request("https://example.invalid/asr"))
+        snapshot = counters.snapshot()
+
+    assert body["output"]["sentences"] == []
+    assert attempts == 2
+    assert sleeps == [0.0]
+    assert snapshot["cloud_rate_retries"] == 1
+    assert snapshot["cloud_server_retries"] == 0
+
+
+def test_normal_4xx_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine = DashscopeCloudAsrEngine(api_key="sk-test", model="asr-model")
+    attempts = 0
+
+    def fake_urlopen(_request: object, timeout: float | None = None):
+        nonlocal attempts
+        attempts += 1
+        raise _http_error(400, {"code": "InvalidParameter", "message": "bad format"})
+
+    monkeypatch.setattr(cloud_module.urllib.request, "urlopen", fake_urlopen)
+
+    with pytest.raises(RuntimeError, match="InvalidParameter"):
+        engine._send(urllib.request.Request("https://example.invalid/asr"))
+    assert attempts == 1
+
+
+def test_no_words_http_error_returns_empty_without_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = DashscopeCloudAsrEngine(api_key="sk-test", model="asr-model")
+    attempts = 0
+
+    def fake_urlopen(_request: object, timeout: float | None = None):
+        nonlocal attempts
+        attempts += 1
+        raise _http_error(400, {"code": "ASR_RESPONSE_HAVE_NO_WORDS"})
+
+    monkeypatch.setattr(cloud_module.urllib.request, "urlopen", fake_urlopen)
+
+    with cloud_telemetry.cloud_asr_batch() as counters:
+        assert engine._send(urllib.request.Request("https://example.invalid/asr")) == {}
+        snapshot = counters.snapshot()
+
+    assert attempts == 1
+    assert snapshot["cloud_rate_retries"] == 0
+
