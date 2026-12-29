@@ -87,7 +87,7 @@ describe('禁用按钮的可见前置条件', () => {
       />,
     );
     expect(screen.getByRole('button', { name: /生成方案/ }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('先勾选至少一个模式')).toBeTruthy();
+    expect(screen.getByText('先勾选至少一个模板')).toBeTruthy();
   });
 
   it('ModePicker：勾了模式 → 前置条件提示退场，按钮可用', () => {
@@ -104,7 +104,7 @@ describe('禁用按钮的可见前置条件', () => {
         onKChange={() => undefined}
       />,
     );
-    expect(screen.queryByText('先勾选至少一个模式')).toBeNull();
+    expect(screen.queryByText('先勾选至少一个模板')).toBeNull();
     expect(screen.getByRole('button', { name: /生成方案/ }).hasAttribute('disabled')).toBe(false);
   });
 });
@@ -199,7 +199,7 @@ describe('选模式底栏：交付形态单选与条数公式', () => {
     expect(screen.getByText('共 5 条').getAttribute('title')).toContain(
       '（纯原片剪辑 2 + 长剧情 1 + 交叉解说 2）',
     );
-    expect(screen.getByText('· 3 种模式')).toBeTruthy();
+    expect(screen.getByText('· 3 种模板')).toBeTruthy();
     expect(screen.getByText(/长剧情按连续三集窗口出片，不按交付形态倍增/)).toBeTruthy();
     expect(screen.queryByText(/纯原片、长剧情按素材出片/)).toBeNull();
   });

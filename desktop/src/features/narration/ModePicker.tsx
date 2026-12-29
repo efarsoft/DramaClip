@@ -1,4 +1,4 @@
-/** 阶段·选模式（规格 §6 的 ③）：选模式、定每个模式出几条，发起规划并显示进度。
+/** 阶段·选模式（规格 §6 的 ③）：选模式、定每个模板出几条，发起规划并显示进度。
  *  0.2.9 A/C 批：卡片清单走服务端合并视图（useModeCards，含用户造的变体卡），右上
  *  「管理」改卡名/副标题/显隐/排序、新增/编辑/归档变体；软下架（hidden）的卡不进
  *  网格，历史方案照常渲染。 */
@@ -83,7 +83,7 @@ export function ModePicker({
   const [managing, setManaging] = useState(false);
   return (
     <PageSection
-      title="选预设，出方案"
+      title="选出片模板，出方案"
       extra={
         <Button
           size="small"
@@ -140,7 +140,7 @@ export function ModePicker({
   );
 }
 
-/** 推荐理由行：AI 按题材/高光给出的三个模式与各自依据；重掷显式重算并覆盖勾选。 */
+/** 推荐理由行：AI 按题材/高光给出的三个模板与各自依据；重掷显式重算并覆盖勾选。 */
 function RecommendationLine({
   recommendation,
   recLoading,
@@ -201,7 +201,7 @@ function PlanToolbar({
   const hasExempt = hasScoped && scopedModes.length < modes.length;
   const multi = promoTasks.length > 1;
   const activeHint = multi
-    ? `每种各出一版：同一模式按三种形态各出 ${String(k)} 条，批量更大`
+    ? `每种各出一版：同一模板按三种形态各出 ${String(k)} 条，批量更大`
     : (PROMO_TASK_OPTIONS.find((item) => item.value === promoTasks[0])?.hint ?? '');
   const hintLine = hasScoped
     ? [activeHint, hasExempt ? LONG_STORY_EXEMPT_HINT : '']
@@ -216,8 +216,8 @@ function PlanToolbar({
   const countSummary = !multiple
     ? ''
     : allSameCount
-      ? `${String(modes.length)} 种模式各 ${String(firstCount)} 条`
-      : `${String(modes.length)} 种模式`;
+      ? `${String(modes.length)} 种模板各 ${String(firstCount)} 条`
+      : `${String(modes.length)} 种模板`;
   return (
     <>
       <div
@@ -242,18 +242,18 @@ function PlanToolbar({
           )}
           {modes.length === 0 && (
             <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.colorWarning }}>
-              先勾选至少一个模式
+              先勾选至少一个模板
             </span>
           )}
           <span style={{ flex: 1 }} />
           <span style={META_STYLE}>
-            已选 {String(modes.length)} / {String(selectable.length)} 个模式
+            已选 {String(modes.length)} / {String(selectable.length)} 个模板
           </span>
           <Button
             size="small"
             type="text"
             disabled={batch.planning || modes.length === selectable.length}
-            title="勾上全部模式（形态与条数保持当前选择）"
+            title="勾上全部模板（形态与条数保持当前选择）"
             onClick={onSelectAll}
           >
             全选
@@ -342,11 +342,11 @@ function CountAndGenerateBar({
         }}
         options={K_OPTIONS.map((n) => ({ value: n, label: `${String(n)} 条` }))}
       />
-      <span style={META_STYLE} title={multiple ? `按模式拆开：${breakdown}` : undefined}>
+      <span style={META_STYLE} title={multiple ? `按模板拆开：${breakdown}` : undefined}>
         共 {String(total)} 条
       </span>
       {countSummary !== '' && (
-        <span style={META_STYLE} title={multiple ? `按模式拆开：${breakdown}` : undefined}>
+        <span style={META_STYLE} title={multiple ? `按模板拆开：${breakdown}` : undefined}>
           · {countSummary}
         </span>
       )}
@@ -497,7 +497,7 @@ function ModeTile({
   checked: boolean;
   onToggle: () => void;
 }): React.ReactElement {
-  // 变体卡的副标题前缀「基于：X」：一眼看出它沿用的是哪个模式，用户起的名不必自带这层信息
+  // 变体卡的副标题前缀「基于：X」：一眼看出它沿用的是哪个模板，用户起的名不必自带这层信息
   const subline = templateOf === null ? desc : `基于：${modeLabel(templateOf)}${desc === '' ? '' : ` · ${desc}`}`;
   return (
     <Card

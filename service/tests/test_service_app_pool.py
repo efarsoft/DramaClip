@@ -144,6 +144,7 @@ WRITE_OR_HEAVY = frozenset(
         "modes.template.export",
         "modes.template.import",
         "modes.template.from_plan",
+        "modes.template.validate",
         "engine_configs.models",
         "tools.extract_start",
         "tools.get_result",

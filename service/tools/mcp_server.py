@@ -191,7 +191,7 @@ _TOOLS: list[dict[str, Any]] = [
                 },
                 "mode": {
                     "type": "string",
-                    "description": "叙事模式（内置模式或出片模板卡 id）",
+                    "description": "出片模板 id（内置模板如 full_narration，或我的模板 id）",
                 },
             },
             ["lines", "slots"],
@@ -244,9 +244,9 @@ _TOOLS: list[dict[str, Any]] = [
                     "type": "array",
                     "items": {"type": "string"},
                     "minItems": 1,
-                    "description": "叙事模式，如 full_narration；未配文案 LLM 时用 raw_clip",
+                    "description": "出片模板，如 full_narration；未配文案 LLM 时用 raw_clip",
                 },
-                "k": {"type": "integer", "minimum": 1, "description": "每种模式生成候选数"},
+                "k": {"type": "integer", "minimum": 1, "description": "每个模板生成候选数"},
                 "auto_export": {
                     "type": "boolean",
                     "description": "是否在规划后自动批量导出，默认 false",

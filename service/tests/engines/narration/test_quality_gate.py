@@ -344,3 +344,29 @@ def test_grade_three_states() -> None:
 
     draft = PlanData(mode="full_narration", timeline=[], defects=held.defects)
     assert grade(draft) == "draft"
+
+
+def test_template_quality_snapshot_overrides_hook_and_l2_off() -> None:
+    plan = _voiced()
+    plan.template_policy = {"quality": {"hook_min_power": 8.5}}
+    out = quality_gate.apply(plan, score_dims={"hook_power": 8.0})
+    assert _codes(out) == ["quality_hook_failed"]
+    assert "8.5" in str(_rows(out)[0]["message"])
+
+    raw = PlanData(
+        mode="raw_clip",
+        timeline=[TimelineSegment(episode_id="ep1", start=0.0, end=5.0, audio="original")],
+    )
+    raw.defects = [
+        {
+            "target": "mode",
+            "rule_id": "MODE_ORDER_INVERTED",
+            "layer": "structure",
+            "severity": "soft",
+            "message": "顺序倒置",
+        }
+    ]
+    raw.template_policy = {"quality": {"advisory_off": ["MODE_ORDER_INVERTED"]}}
+    out2 = quality_gate.apply(raw)
+    assert _rows(out2) == []
+    assert grade(out2) == "ready"

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, RootModel
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 _STRICT_OPEN = ConfigDict(extra="allow", strict=True)
 
@@ -596,6 +596,7 @@ class ModeCardMeta(_WireModel):
     params: dict[str, str]
     promo_tasks: list[str]
     template_of: str | None
+    source: str = "builtin"
 
 
 class ModeTemplateView(_WireModel):
@@ -610,21 +611,30 @@ class ModeTemplateView(_WireModel):
     promo_tasks: list[str]
     brief_defaults: dict[str, str]
     archived: bool
+    version: int = 1
+    source: str = "user"
+    policy: dict[str, str] = Field(default_factory=dict)
+    quality: dict[str, Any] = Field(default_factory=dict)
 
 
 class TemplateBaseInfo(_WireModel):
-    """能带变体的基础模式，及其变体可覆盖的 brief 卡（键、出厂文本、卡名）。"""
+    """能带模板的基础模式：可覆盖 brief 卡、成本策略键与 L2 劝告规则清单。"""
 
     mode: str
     brief_keys: list[str]
     brief_defaults: dict[str, str]
     brief_titles: dict[str, str]
+    cost_keys: list[str] = Field(default_factory=list)
+    cost_defaults: dict[str, str] = Field(default_factory=dict)
+    l2_rules: list[str] = Field(default_factory=list)
 
 
 class ModesMetaListResult(_WireModel):
     modes: list[ModeCardMeta]
     templates: list[ModeTemplateView]
     template_bases: list[TemplateBaseInfo]
+    schema_version: int = 1
+    builtin_templates: list[ModeTemplateView] = Field(default_factory=list)
 
 
 class TemplateCreatedResult(_WireModel):
@@ -632,6 +642,22 @@ class TemplateCreatedResult(_WireModel):
 
     ok: bool
     mode: str
+
+
+class TemplateExportResult(_WireModel):
+    """模板导出载荷：版本化 schema + 模板字段（与导入共用形状）。"""
+
+    schema_version: int
+    template: dict[str, Any]
+
+
+class TemplateValidateResult(_WireModel):
+    """保存前干跑回执：是否可保存、清洗后模板字段与差异摘要。"""
+
+    ok: bool
+    problems: list[str]
+    template: dict[str, Any] | None
+    diff: dict[str, Any] = Field(default_factory=dict)
 
 
 class TemplateAppliedResult(_WireModel):
@@ -733,4 +759,9 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "modes.template.archive": OkResult,
     "modes.template.apply": TemplateAppliedResult,
     "modes.template.reset_global": TemplateResetResult,
+    "modes.template.duplicate": TemplateCreatedResult,
+    "modes.template.export": TemplateExportResult,
+    "modes.template.import": TemplateCreatedResult,
+    "modes.template.from_plan": TemplateCreatedResult,
+    "modes.template.validate": TemplateValidateResult,
 }

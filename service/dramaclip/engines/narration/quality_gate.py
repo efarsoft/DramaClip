@@ -185,6 +185,36 @@ def issues_of(source: Any) -> list[dict[str, Any]]:
     return quality_rows(source)
 
 
+def _advisory_off_of(source: Any) -> set[str]:
+    if isinstance(source, PlanData):
+        snapshot = source.template_policy
+    elif isinstance(source, dict):
+        snapshot = source.get("template_policy")
+    else:
+        snapshot = None
+    if not isinstance(snapshot, dict):
+        return set()
+    quality = snapshot.get("quality")
+    if not isinstance(quality, dict):
+        return set()
+    raw = quality.get("advisory_off")
+    return {str(x) for x in raw} if isinstance(raw, list) else set()
+
+
+def _drop_advisory_off(plan: PlanData, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    off = _advisory_off_of(plan)
+    if not off:
+        return rows
+    return [
+        row
+        for row in rows
+        if not (
+            str(row.get("quality_level") or "L1") == "L2"
+            and str(row.get("reason_code") or row.get("rule_id") or "") in off
+        )
+    ]
+
+
 # ---------------------------------------------------------------------------
 # 各维度判据（只返回未通过项）
 # ---------------------------------------------------------------------------
@@ -243,6 +273,15 @@ def _policy_of(mode: str) -> mode_vocab.ModePolicy | None:
         return None
 
 
+def _quality_override(plan: PlanData, key: str) -> Any:
+    """从方案冻结的模板质量策略里取值（旧方案无快照/无覆盖 → None）。"""
+    snapshot = getattr(plan, "template_policy", None)
+    if not isinstance(snapshot, dict):
+        return None
+    quality = snapshot.get("quality")
+    return quality.get(key) if isinstance(quality, dict) else None
+
+
 def _hook_rows(
     plan: PlanData, material: Any, score_dims: Any
 ) -> list[dict[str, Any]]:
@@ -290,11 +329,13 @@ def _hook_rows(
                 evidence=[],
             )
         ]
-    if power < _HOOK_MIN_POWER:
+    override = _quality_override(plan, "hook_min_power")
+    threshold = float(override) if isinstance(override, (int, float)) else _HOOK_MIN_POWER
+    if power < threshold:
         return [
             _row(
                 REASON_HOOK_FAILED,
-                message=f"开头钩子力评分 {power:g} < {_HOOK_MIN_POWER:g}",
+                message=f"开头钩子力评分 {power:g} < {threshold:g}",
                 location="timeline[0]",
                 fix_hint="重写开场第一句：抛冲突/反差/悬念，不复述剧情",
                 evidence=[f"hook_power={power:g}", f"开场旁白：{opening[:_HOOK_OPENING_CHARS]}"],
@@ -593,7 +634,7 @@ def apply(
             )
         )
     replace -= _RETELL_RULES
-    return _merge(plan, replace, rows)
+    return _merge(plan, replace, _drop_advisory_off(plan, rows))
 
 
 def apply_hook(plan: PlanData, score_dims: Any) -> PlanData:

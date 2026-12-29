@@ -50,6 +50,9 @@ _FILE_RATCHET: dict[str, int] = {
     # 分模块时一起降。故事线逐句接地与跨批去重并入后继续膨胀，随接地校验/
     # 故事线分模块时降。
     # 增量锚点字段与角度提示词引导并入同一选题契约（同一处 prompt_block/sanitize 真相源）。
+    # 模板规格/校验/干跑/导入导出同源：结构位 + policy/quality + 序列化都按同一口径清洗，
+    # 拆开会让「模板保存」与「方案快照」两处校验漂移；随模板模型单独拆模块时收。
+    "dramaclip/engines/narration/mode_templates.py": 1064,
     "dramaclip/engines/narration/angles.py": 1271,
     # 以下为全量行帽扫描补登：均已超文件帽、此前未记账的既有文件，先锁现值，
     # 随各自模块拆分偿还，不在功能批次内强行拆分。

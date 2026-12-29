@@ -611,3 +611,46 @@ def test_template_duplicate_export_import_and_from_plan(memory_db, tmp_path) -> 
     saved = next(v for v in harness.rpc("modes.meta.list")["templates"] if v["mode"] == from_plan)
     assert saved["base"] == "dialogue_narration"
     assert saved["briefs"] == resolved.briefs
+
+
+def test_template_policy_quality_validate_and_lossless_roundtrip(memory_db) -> None:
+    harness = Harness(memory_db)
+    created = harness.rpc(
+        "modes.template.create",
+        {
+            "base": "long_story",
+            "label": "长剧情·四集",
+            "policy": {"narration.cost.long_max_episodes": "4"},
+            "quality": {"hook_min_power": 7.5},
+        },
+    )["mode"]
+    view = next(v for v in harness.rpc("modes.meta.list")["templates"] if v["mode"] == created)
+    assert view["policy"] == {"narration.cost.long_max_episodes": "4"}
+    assert view["quality"] == {"hook_min_power": 7.5}
+    harness.rpc("modes.template.update", {"mode": created, "desc": "二版"})
+    exported = harness.rpc("modes.template.export", {"mode": created})
+    assert exported["template"]["version"] == 2
+    assert exported["template"]["policy"] == {"narration.cost.long_max_episodes": "4"}
+    # 导出 → 导入无损（id 可改，version/source/policy/quality/content 保留）
+    payload = dict(exported["template"])
+    payload["id"] = "t_12345678"
+    payload["label"] = "导入的长剧情"
+    imported = harness.rpc("modes.template.import", {"template": payload})["mode"]
+    got = next(v for v in harness.rpc("modes.meta.list")["templates"] if v["mode"] == imported)
+    for field in ("base", "desc", "briefs", "params", "promo_tasks", "policy", "quality", "version", "source"):
+        assert got[field] == exported["template"][field], field
+
+    # 干跑：坏策略报问题但不落库；好模板返回清洗结果
+    bad = harness.rpc(
+        "modes.template.validate",
+        {"template": {"base": "long_story", "label": "干跑坏",
+                      "policy": {"narration.cost.long_max_episodes": "9"}}},
+    )
+    assert bad["ok"] is False and bad["problems"]
+    good = harness.rpc(
+        "modes.template.validate",
+        {"template": {"base": "long_story", "label": "干跑好",
+                      "quality": {"hook_min_power": 8}}},
+    )
+    assert good["ok"] is True and good["template"]["quality"] == {"hook_min_power": 8.0}
+    assert "干跑好" not in {v["label"] for v in harness.rpc("modes.meta.list")["templates"]}

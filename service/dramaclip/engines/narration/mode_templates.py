@@ -62,6 +62,23 @@ TEMPLATE_PARAM_KEYS: frozenset[str] = frozenset(
 #: 单值长度上限——模板值会写进 settings 并喂给出片链路，不设闸等于给了条无界通道。
 MAX_PARAM_VALUE_CHARS = 64
 
+#: 模板策略白名单：与出片编排真正读取的成本参数同键（规划期并入 layer 实生效）。
+#: 值域是 (下限, 上限, 类型)；上下限只防喷，不是质量判据。
+TEMPLATE_POLICY_KEYS: dict[str, tuple[float, float, str]] = {
+    "narration.cost.long_max_episodes": (2, 5, "int"),
+    "narration.cost.long_peaks_per_episode": (1, 10, "int"),
+    "narration.cost.long_peak_max_s": (2, 30, "float"),
+    "narration.cost.long_intro_s": (1, 15, "float"),
+    "narration.cost.full_max_scenes": (1, 30, "int"),
+    "narration.cost.dual_max_scenes": (1, 20, "int"),
+    "narration.cost.talk_min_s": (1, 20, "float"),
+    "narration.cost.talk_max_s": (1, 60, "float"),
+    "narration.cost.raw_max_s": (1, 60, "float"),
+}
+
+#: 模板质量策略：允许覆盖阈值与 L2 劝告开关，L0/L1 规则不可关闭。
+TEMPLATE_QUALITY_KEYS: frozenset[str] = frozenset({"hook_min_power", "advisory_off"})
+
 #: 每个基础模式「真的会读」的 brief 卡 = 变体可覆盖的白名单。声明式，由
 #: test_mode_templates 用覆盖差分实测钉住：改其中一个键，必须让该模式至少一条
 #: 槽位变；不在表里的键对那个模式是死覆盖（改了不生效的假控件）。
@@ -119,6 +136,8 @@ class TemplateSpec:
     archived: bool = False
     version: int = 1
     source: str = "user"
+    policy: dict[str, str] = field(default_factory=dict)
+    quality: dict[str, Any] = field(default_factory=dict)
 
 
 #: 旧名兼容：现有 API/测试仍可按 ModeTemplate 引用模板规格。
@@ -195,15 +214,18 @@ class ResolvedTemplate:
     source: str = "user"
     label: str = ""
     desc: str = ""
+    policy_overrides: Mapping[str, str] = field(default_factory=dict)
+    quality: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def template_id(self) -> str:
         return self.mode
 
     def layer(self, settings: dict[str, str]) -> dict[str, str]:
-        """规划期用的 settings：变体把 brief 覆盖叠上去；内置原样返回同一个对象
-        （内置路径连对象身份都不变，出厂行为逐字节不动的把握在这）。"""
-        return {**settings, **self.briefs} if self.briefs else settings
+        """规划期用的 settings：brief 覆盖与策略成本参数叠上去；都没有时原样返回同一个对象。"""
+        if not self.briefs and not self.policy_overrides:
+            return settings
+        return {**settings, **self.policy_overrides, **self.briefs}
 
     def snapshot(self) -> dict[str, Any]:
         """冻结快照：随方案落库，历史方案渲染/审计读它而非当前模板设置。"""
@@ -237,6 +259,8 @@ class ResolvedTemplate:
             "params": dict(self.params),
             "promo_tasks": list(self.promo_tasks),
             "policy": policy_data,
+            "policy_overrides": dict(self.policy_overrides),
+            "quality": dict(self.quality),
         }
 
     @classmethod
@@ -262,6 +286,14 @@ class ResolvedTemplate:
             else {}
         )
         tasks = tuple(str(x) for x in raw_tasks) if isinstance(raw_tasks, list) else ()
+        raw_overrides = data.get("policy_overrides")
+        policy_overrides = (
+            {str(k): str(v) for k, v in raw_overrides.items()}
+            if isinstance(raw_overrides, Mapping)
+            else {}
+        )
+        raw_quality = data.get("quality")
+        quality = dict(raw_quality) if isinstance(raw_quality, Mapping) else {}
         try:
             policy = mode_vocab.policy_of(base)
         except KeyError:
@@ -279,6 +311,8 @@ class ResolvedTemplate:
             source=str(data.get("source") or "user"),
             label=str(data.get("label") or ""),
             desc=str(data.get("desc") or ""),
+            policy_overrides=policy_overrides,
+            quality=quality,
         )
 
 
@@ -324,6 +358,8 @@ def export_payload(template: TemplateSpec) -> dict[str, Any]:
             "promo_tasks": list(template.promo_tasks),
             "version": template.version,
             "source": template.source,
+            "policy": dict(template.policy),
+            "quality": dict(template.quality),
         },
     }
 
@@ -387,7 +423,9 @@ def _clean(key: str, fields: object) -> TemplateSpec | None:
             task = str(item)
             if task in VALID_PROMO_TASKS and task not in promo_tasks:
                 promo_tasks.append(task)
-    if not briefs and not params and not promo_tasks:
+    policy = _clean_policy(fields.get("policy"))
+    quality = _clean_quality(fields.get("quality"))
+    if not briefs and not params and not promo_tasks and not policy and not quality:
         return None  # 与基础模式毫无差异的条目不是卡，是噪声
     desc = fields.get("desc")
     raw_version = fields.get("version")
@@ -407,6 +445,8 @@ def _clean(key: str, fields: object) -> TemplateSpec | None:
         archived=fields.get("archived") is True,
         version=version,
         source="user",
+        policy=policy,
+        quality=quality,
     )
 
 
@@ -436,6 +476,8 @@ def resolve(mode: str, settings: dict[str, str]) -> ResolvedTemplate:
         source=template.source,
         label=template.label,
         desc=template.desc,
+        policy_overrides=template.policy,
+        quality=template.quality,
     )
 
 
@@ -481,6 +523,173 @@ def brief_defaults(base: str) -> dict[str, str]:
 
     无提示词卡的基础模式（纯原片剪辑）返回空表——它只靠出片参数/交付形态区分。"""
     return {key: llm_prompts.SPEC_BY_KEY[key].default for key in BASE_BRIEF_KEYS.get(base, ())}
+
+
+#: 传给模板策略参数时永远拒绝的前缀（凭证、路径、端点）。
+_FORBIDDEN_POLICY_PREFIXES: tuple[str, ...] = (
+    "llm.",
+    "cloud.",
+    "asr.",
+    "tts.",
+    "export.",
+    "storage.",
+    "llama.",
+    "audiocpp.",
+)
+#: 不允许模板关闭的 L0/L1 规则（结构身份与质量门硬规则）。
+_L0_L1_GUARDED: frozenset[str] = frozenset(
+    {
+        "MODE_EMPTY_TIMELINE",
+        "MODE_NONPOSITIVE_DURATION",
+        "MODE_ORDER_INVERTED",
+        "MODE_RAW_NOT_ORIGINAL",
+        "MODE_DIALOGUE_EPISODE_SHIFT",
+        "MODE_DUAL_SINGLE_VOICE",
+        "MODE_DUAL_NO_EVIDENCE",
+        "MODE_DUAL_NOT_DUCKED",
+        "MODE_LONG_EPISODE_INTERLEAVED",
+        "MODE_LONG_EPISODE_SKIPPED",
+        "MODE_LONG_INTRO_MISSING",
+        "quality_hook_failed",
+        "quality_hook_untested",
+        "quality_retell_failed",
+        "quality_retell_untested",
+        "quality_increment_failed",
+        "quality_fabrication",
+        "quality_ending_failed",
+    }
+)
+
+
+def _clean_policy(raw: object) -> dict[str, str]:
+    """读时宽松清洗策略覆盖：只留白名单键 + 数值在上下限内。"""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, str] = {}
+    for key, value in raw.items():
+        spec = TEMPLATE_POLICY_KEYS.get(str(key))
+        if spec is None:
+            continue
+        low, high, _kind = spec
+        try:
+            number = float(str(value).strip())
+        except (TypeError, ValueError):
+            continue
+        if not (low <= number <= high) or number != number:
+            continue
+        out[str(key)] = str(value).strip()
+    return out
+
+
+def _clean_quality(raw: object) -> dict[str, Any]:
+    """读时宽松清洗质量覆盖：hook_min_power 数值夹在 1–9；advisory_off 只收字符串列表。"""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, Any] = {}
+    hook = raw.get("hook_min_power")
+    if hook is not None:
+        try:
+            value = float(str(hook).strip())
+        except (TypeError, ValueError):
+            value = -1
+        if 1.0 <= value <= 9.0:
+            out["hook_min_power"] = value
+    off = raw.get("advisory_off")
+    if isinstance(off, list):
+        rules = [str(item) for item in off if str(item).strip()]
+        if rules:
+            out["advisory_off"] = rules[:20]
+    return out
+
+
+def validate_policy(base: str, policy: object) -> dict[str, str]:
+    """写入侧策略覆盖校验：键必须属于该基础模式的成本参数，值必须在上下限内。"""
+    if policy is None:
+        return {}
+    if not isinstance(policy, dict):
+        raise ValueError("策略覆盖必须是对象")
+    policy_of_base = mode_vocab.policy_of(base)
+    allowed = {
+        key: TEMPLATE_POLICY_KEYS[key]
+        for key in policy_of_base.costs
+        if key in TEMPLATE_POLICY_KEYS
+    }
+    out: dict[str, str] = {}
+    for key, value in policy.items():
+        if not isinstance(key, str) or key in _FORBIDDEN_POLICY_PREFIXES or (
+            "base_url" in key or "api_key" in key or "output_dir" in key
+        ):
+            raise ValueError(f"这个参数不能进模板策略：{key}")
+        spec = allowed.get(key)
+        if spec is None:
+            raise ValueError(f"这个策略参数不适用于该模式：{key}")
+        low, high, kind = spec
+        text = str(value).strip()
+        if not text:
+            continue
+        try:
+            number = float(text)
+        except ValueError as exc:
+            raise ValueError(f"策略值必须是数字：{key}={value!r}") from exc
+        if kind == "int" and number != int(number):
+            raise ValueError(f"策略值必须是整数：{key}={value!r}")
+        if not (low <= number <= high):
+            raise ValueError(f"策略值超出范围 {low:g}-{high:g}：{key}={value!r}")
+        out[key] = str(int(number)) if kind == "int" else str(number)
+    return out
+
+
+def validate_quality(base: str, quality: object) -> dict[str, Any]:
+    """写入侧质量覆盖校验：只认 hook_min_power 与 advisory_off；L0/L1 规则不可配置。"""
+    if quality is None:
+        return {}
+    if not isinstance(quality, dict):
+        raise ValueError("质量策略必须是对象")
+    allowed_l2 = set(mode_vocab.policy_of(base).l2)
+    out: dict[str, Any] = {}
+    for key, value in quality.items():
+        if key not in TEMPLATE_QUALITY_KEYS:
+            raise ValueError(f"这个质量字段不可被模板覆盖：{key}")
+        if key == "hook_min_power":
+            try:
+                number = float(str(value).strip())
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"hook_min_power 必须是数字：{value!r}") from exc
+            if not (1.0 <= number <= 9.0):
+                raise ValueError(f"hook_min_power 超出范围 1-9：{value!r}")
+            out[key] = number
+        else:
+            if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+                raise ValueError("advisory_off 必须是规则 id 字符串数组")
+            rules = [x for x in dict.fromkeys(value) if x.strip()]
+            if any(r in _L0_L1_GUARDED for r in rules):
+                raise ValueError("L0/L1 规则不可由模板关闭")
+            if any(r not in allowed_l2 for r in rules):
+                raise ValueError(
+                    f"advisory_off 只能关闭该模式登记的 L2 劝告规则：{sorted(allowed_l2)}"
+                )
+            if rules:
+                out[key] = rules[:20]
+    return out
+
+
+def validate_template_fields(
+    base: str,
+    *,
+    briefs: object = None,
+    params: object = None,
+    promo_tasks: object = None,
+    policy: object = None,
+    quality: object = None,
+) -> tuple[dict[str, str], dict[str, str], tuple[str, ...], dict[str, str], dict[str, Any]]:
+    """模板全部可编辑字段的统一校验入口（create/update/import/dry-run 共用）。"""
+    return (
+        validate_briefs(base, briefs),
+        validate_params(params),
+        validate_promo_tasks(promo_tasks),
+        validate_policy(base, policy),
+        validate_quality(base, quality),
+    )
 
 
 def validate_briefs(base: str, briefs: object) -> dict[str, str]:
@@ -549,11 +758,18 @@ def validate_promo_tasks(promo_tasks: object) -> tuple[str, ...]:
 
 
 def _require_differs(
-    briefs: dict[str, str], params: dict[str, str], promo_tasks: tuple[str, ...] = ()
+    briefs: dict[str, str],
+    params: dict[str, str],
+    promo_tasks: tuple[str, ...] = (),
+    *,
+    policy: dict[str, str] | None = None,
+    quality: dict[str, Any] | None = None,
 ) -> None:
-    """一张新卡必须至少有一项（提示词/出片参数/交付形态默认）区别于基础模式，否则是复制品。"""
-    if not briefs and not params and not promo_tasks:
-        raise ValueError("至少要改一条提示词、出片参数或交付形态，否则它与基础模式没有区别")
+    """一张新卡必须至少有一项（提示词/出片参数/交付形态/策略/质量）区别于基础模式。"""
+    if not briefs and not params and not promo_tasks and not policy and not quality:
+        raise ValueError(
+            "至少要改一条提示词、出片参数、交付形态、策略或质量设置，否则它与基础模式没有区别"
+        )
 
 
 def create(
@@ -565,7 +781,10 @@ def create(
     briefs: object = None,
     params: object = None,
     promo_tasks: object = None,
+    policy: object = None,
+    quality: object = None,
     template_id: str | None = None,
+    version: int = 1,
 ) -> tuple[dict[str, TemplateSpec], TemplateSpec]:
     """造一张出片模板，返回 (新表, 新条目)（入参不动）。"""
     if base not in TEMPLATE_BASES:
@@ -573,10 +792,23 @@ def create(
     active = sum(1 for v in templates.values() if not v.archived)
     if active >= MAX_ACTIVE:
         raise ValueError(f"预设最多 {MAX_ACTIVE} 条，请先归档不用的")
-    clean_briefs = validate_briefs(base, briefs)
-    clean_params = validate_params(params)
-    clean_tasks = validate_promo_tasks(promo_tasks)
-    _require_differs(clean_briefs, clean_params, clean_tasks)
+    clean_briefs, clean_params, clean_tasks, clean_policy, clean_quality = (
+        validate_template_fields(
+            base,
+            briefs=briefs,
+            params=params,
+            promo_tasks=promo_tasks,
+            policy=policy,
+            quality=quality,
+        )
+    )
+    _require_differs(
+        clean_briefs,
+        clean_params,
+        clean_tasks,
+        policy=clean_policy,
+        quality=clean_quality,
+    )
     if template_id is not None:
         if not _ID_RE.match(template_id):
             raise ValueError(f"模板 id 形状不合法：{template_id}")
@@ -593,6 +825,9 @@ def create(
         briefs=clean_briefs,
         params=clean_params,
         promo_tasks=clean_tasks,
+        policy=clean_policy,
+        quality=clean_quality,
+        version=version if isinstance(version, int) and version > 0 else 1,
     )
     return {**templates, template.id: template}, template
 
@@ -620,6 +855,8 @@ def duplicate(
         briefs=dict(source.briefs),
         params=dict(source.params),
         promo_tasks=list(source.promo_tasks),
+        policy=dict(source.policy),
+        quality=dict(source.quality),
     )
 
 
@@ -632,15 +869,27 @@ def update(
     briefs: object = None,
     params: object = None,
     promo_tasks: object = None,
+    policy: object = None,
+    quality: object = None,
 ) -> dict[str, TemplateSpec]:
-    """改名/副标题/提示词覆盖/出片参数覆盖/交付形态默认；缺省字段不动。返回新表（入参不动）。"""
+    """改名/副标题/提示词/参数/交付形态/策略/质量覆盖；缺省字段不动。返回新表（入参不动）。"""
     current = _require(templates, mode)
     clean_briefs = validate_briefs(current.base, briefs) if briefs is not None else current.briefs
     clean_params = validate_params(params) if params is not None else current.params
     clean_tasks = (
         validate_promo_tasks(promo_tasks) if promo_tasks is not None else current.promo_tasks
     )
-    _require_differs(clean_briefs, clean_params, clean_tasks)
+    clean_policy = validate_policy(current.base, policy) if policy is not None else current.policy
+    clean_quality = (
+        validate_quality(current.base, quality) if quality is not None else current.quality
+    )
+    _require_differs(
+        clean_briefs,
+        clean_params,
+        clean_tasks,
+        policy=clean_policy,
+        quality=clean_quality,
+    )
     return {
         **templates,
         mode: replace(
@@ -650,6 +899,8 @@ def update(
             briefs=clean_briefs,
             params=clean_params,
             promo_tasks=clean_tasks,
+            policy=clean_policy,
+            quality=clean_quality,
             version=current.version + 1,
         ),
     }
@@ -675,23 +926,139 @@ def _require(templates: Mapping[str, TemplateSpec], mode: str) -> TemplateSpec:
     return template
 
 
+def validate_template_payload(fields: object) -> dict[str, Any]:
+    """干跑/导入/新建共用的字段校验：返回清洗后字段，不写库；不合法抛 ValueError。"""
+    if not isinstance(fields, dict):
+        raise ValueError("模板内容必须是对象")
+    base = fields.get("base")
+    if base not in TEMPLATE_BASES:
+        raise ValueError(f"这个模式不能带预设：{base}")
+    label, desc = validate_label_desc(fields)
+    clean_briefs, clean_params, clean_tasks, clean_policy, clean_quality = (
+        validate_template_fields(
+            str(base),
+            briefs=fields.get("briefs"),
+            params=fields.get("params"),
+            promo_tasks=fields.get("promo_tasks"),
+            policy=fields.get("policy"),
+            quality=fields.get("quality"),
+        )
+    )
+    _require_differs(
+        clean_briefs,
+        clean_params,
+        clean_tasks,
+        policy=clean_policy,
+        quality=clean_quality,
+    )
+    return {
+        "base": str(base),
+        "label": label,
+        "desc": desc,
+        "briefs": clean_briefs,
+        "params": clean_params,
+        "promo_tasks": list(clean_tasks),
+        "policy": clean_policy,
+        "quality": clean_quality,
+    }
+
+
+def validate_label_desc(fields: Mapping[str, Any]) -> tuple[str, str]:
+    """名称/副标题的写入校验（新建、导入、干跑共用口径）与上限常量同源。"""
+    raw_label = fields.get("label")
+    label = str(raw_label).strip() if raw_label is not None else ""
+    if not label:
+        raise ValueError("模板名不能为空")
+    if len(label) > 20:
+        raise ValueError("模板名超出上限（20 字）")
+    desc = str(fields.get("desc") or "").strip()
+    if len(desc) > 60:
+        raise ValueError("副标题超出上限（60 字）")
+    return label, desc
+
+
+def dry_run(
+    templates: Mapping[str, TemplateSpec],
+    fields: object,
+    *,
+    existing_id: str | None = None,
+) -> dict[str, Any]:
+    """保存前干跑校验：返回清洗后的可保存字段、结构化问题与差异摘要（不写库、不发号）。"""
+    problems: list[str] = []
+    cleaned: dict[str, Any] | None = None
+    try:
+        cleaned = validate_template_payload(fields)
+    except ValueError as exc:
+        problems.append(str(exc))
+    template = cleaned
+    if template is not None:
+        label_conflict = next(
+            (
+                v.id
+                for v in templates.values()
+                if v.label == template["label"] and v.id != (existing_id or template.get("id"))
+            ),
+            None,
+        )
+        if label_conflict is not None:
+            problems.append(f"已有同名卡片：{template['label']}")
+        active = sum(1 for v in templates.values() if not v.archived and v.id != existing_id)
+        if active >= MAX_ACTIVE:
+            problems.append(f"预设最多 {MAX_ACTIVE} 条，请先归档不用的")
+    diff = template_diff(fields, cleaned) if cleaned is not None else {}
+    return {
+        "ok": not problems,
+        "problems": problems,
+        "template": cleaned,
+        "diff": diff,
+    }
+
+
+def template_diff(raw: object, cleaned: Mapping[str, Any] | None) -> dict[str, Any]:
+    """干跑差异摘要：粗查输入与清洗结果不一致的地方（被丢弃/被改写）。"""
+    if not isinstance(raw, Mapping) or cleaned is None:
+        return {}
+    dropped: list[str] = []
+    for section in ("briefs", "params", "policy"):
+        given = raw.get(section)
+        kept = cleaned.get(section) or {}
+        if isinstance(given, Mapping):
+            dropped.extend(
+                f"{section}.{key}"
+                for key, value in given.items()
+                if str(value).strip() and key not in kept
+            )
+    return {"dropped": dropped}
+
+
 def dump(templates: Mapping[str, TemplateSpec]) -> str:
     """模板表 → settings 里的 JSON 串（形状与 ``_clean`` 读的那面是同一份，改要两边改）。
 
     params 为空时不写这个键——旧数据（无 params）读作空覆盖，往返稳定，无需迁移。"""
     return json.dumps(
         {
-            v.id: {
-                "base": v.base,
-                "label": v.label,
-                "desc": v.desc,
-                "briefs": v.briefs,
-                **({"params": v.params} if v.params else {}),
-                **({"promo_tasks": list(v.promo_tasks)} if v.promo_tasks else {}),
-                "archived": v.archived,
-                "version": v.version,
-            }
+            v.id: _dump_entry(v)
             for v in templates.values()
         },
         ensure_ascii=False,
     )
+
+
+def _dump_entry(v: TemplateSpec) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "base": v.base,
+        "label": v.label,
+        "desc": v.desc,
+        "briefs": v.briefs,
+        "archived": v.archived,
+        "version": v.version,
+    }
+    if v.params:
+        entry["params"] = v.params
+    if v.promo_tasks:
+        entry["promo_tasks"] = list(v.promo_tasks)
+    if v.policy:
+        entry["policy"] = v.policy
+    if v.quality:
+        entry["quality"] = v.quality
+    return entry

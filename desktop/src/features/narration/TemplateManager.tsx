@@ -6,7 +6,7 @@
  *  历史方案照常按名渲染。 */
 import { Alert, App as AntdApp, Button, Input, Modal, Select } from 'antd';
 import { useRef, useState } from 'react';
-import type { ReactElement, ReactNode } from 'react';
+import type { Dispatch, ReactElement, ReactNode, SetStateAction } from 'react';
 import type { ModeTemplateView, PromoTask } from '@dramaclip/protocol';
 import { StatusChip } from '../../components/StatusChip';
 import {
@@ -24,17 +24,17 @@ import {
   briefRowChanged,
   builtinCards,
   changedTotal,
-  collectBriefs,
-  collectParams,
   newTemplateDraft,
   PROMO_TASK_OPTIONS,
   templateDraftOf,
+  templatePayload,
   templateProblem,
   TEMPLATE_DESC_MAX,
   TEMPLATE_LABEL_MAX,
 } from './modeTemplates';
 import type { BriefDraftRow, TemplateDraft } from './modeTemplates';
 import { TemplateParamsFields } from './TemplateParamsFields';
+import { TemplatePolicyFields } from './TemplatePolicyFields';
 import { downloadTemplatePayload, readTemplateFile } from './templateTransfer';
 
 const META = {
@@ -160,7 +160,7 @@ export function TemplateSection({
       .archive({ mode: view.mode, archived: !view.archived })
       .then(() => useModeMetaStore.getState().refresh())
       .then(() => {
-        message.success(view.archived ? '已恢复：卡回到预设网格' : '已归档：卡不再可选，历史方案照常出片');
+        message.success(view.archived ? '已恢复：模板回到模板网格' : '已归档：卡不再可选，历史方案照常出片');
       })
       .catch((error: unknown) => {
         message.error(errorText(error, '操作失败'));
@@ -366,24 +366,33 @@ function TemplateRow({
 function TemplateEditorFooter({
   editing,
   saving,
+  validating,
+  validation,
   problem,
   changedCount,
   onCancel,
+  onValidate,
   onSave,
 }: {
   editing: boolean;
   saving: boolean;
+  validating: boolean;
+  validation: string;
   problem: string;
   changedCount: number;
   onCancel: () => void;
+  onValidate: () => void;
   onSave: () => void;
 }): ReactElement {
   return (
     <span style={{ display: 'flex', gap: tokens.spaceSm, alignItems: 'center', justifyContent: 'flex-end' }}>
-      <span style={{ ...META, color: changedCount > 0 ? tokens.textTertiary : tokens.colorWarning, marginRight: 'auto' }}>
-        {problem !== '' ? problem : `已改 ${String(changedCount)} 项（文案 / 参数）`}
+      <span style={{ ...META, color: problem !== '' || validation !== '' ? tokens.colorWarning : tokens.textTertiary, marginRight: 'auto' }}>
+        {problem !== '' ? problem : validation !== '' ? validation : `已改 ${String(changedCount)} 项（文案 / 参数 / 策略 / 质量）`}
       </span>
       <Button size="small" onClick={onCancel}>取消</Button>
+      <Button size="small" loading={validating} disabled={problem !== ''} onClick={onValidate}>
+        校验预览
+      </Button>
       <Button size="small" type="primary" loading={saving} disabled={problem !== ''} onClick={onSave}>
         {editing ? '保存' : '建卡'}
       </Button>
@@ -460,6 +469,133 @@ function TemplateMetaFields({
   );
 }
 
+function TemplateEditorFields({
+  draft,
+  setDraft,
+  bases,
+  baseOptions,
+  editing,
+  saving,
+}: {
+  draft: TemplateDraft;
+  setDraft: Dispatch<SetStateAction<TemplateDraft>>;
+  bases: ReturnType<typeof useModeTemplateBases>;
+  baseOptions: readonly { mode: string; label: string }[];
+  editing: boolean;
+  saving: boolean;
+}): ReactElement {
+  const baseInfo = bases.find((item) => item.mode === draft.base);
+  const setBrief = (key: string, text: string): void => {
+    setDraft((prev) => ({
+      ...prev,
+      briefs: prev.briefs.map((item) => (item.key === key ? { ...item, text } : item)),
+    }));
+  };
+  const setParam = (key: string, value: string): void => {
+    setDraft((prev) => ({ ...prev, params: { ...prev.params, [key]: value } }));
+  };
+  const setPolicy = (key: string, value: string): void => {
+    setDraft((prev) => ({ ...prev, policy: { ...prev.policy, [key]: value } }));
+  };
+  const setQuality = (patch: Partial<TemplateDraft['quality']>): void => {
+    setDraft((prev) => ({ ...prev, quality: { ...prev.quality, ...patch } }));
+  };
+  const setPromoTasks = (tasks: PromoTask[]): void => {
+    setDraft((prev) => ({ ...prev, promo_tasks: tasks }));
+  };
+  return (
+    <>
+      <TemplateMetaFields
+        draft={draft}
+        baseOptions={baseOptions}
+        editing={editing}
+        saving={saving}
+        onBase={(base) => {
+          setDraft((prev) => ({ ...newTemplateDraft(base, bases), label: prev.label, desc: prev.desc }));
+        }}
+        onLabel={(label) => { setDraft((prev) => ({ ...prev, label })); }}
+        onDesc={(desc) => { setDraft((prev) => ({ ...prev, desc })); }}
+      />
+      <div style={{ ...META, color: tokens.textTertiary, marginBlock: tokens.spaceSm }}>
+        出片参数：把「按什么出片参数」钉进这张卡（空=跟随默认）。套用后写全局配置，可随时恢复出厂。
+      </div>
+      <TemplateParamsFields value={draft.params} disabled={saving} onChange={setParam} />
+      <TemplatePolicyFields
+        baseInfo={baseInfo}
+        policy={draft.policy}
+        quality={draft.quality}
+        disabled={saving}
+        onPolicy={setPolicy}
+        onHook={(value) => { setQuality({ hook_min_power: value }); }}
+        onAdvisoryOff={(rules) => { setQuality({ advisory_off: rules }); }}
+      />
+      <PromoTasksField tasks={draft.promo_tasks} disabled={saving} onChange={setPromoTasks} />
+      <div style={{ ...META, color: tokens.textTertiary, marginBlock: tokens.spaceSm }}>
+        槽位文案：下面每张卡是这个模板「每个槽写什么」的出厂要求，想改哪条改哪条；清空=回到出厂文本
+      </div>
+      {draft.briefs.map((row) => (
+        <BriefRow
+          key={row.key}
+          row={row}
+          disabled={saving}
+          onChange={(text) => { setBrief(row.key, text); }}
+        />
+      ))}
+    </>
+  );
+}
+
+type AppMessage = ReturnType<typeof AntdApp.useApp>['message'];
+
+function saveDraftTemplate(
+  draft: TemplateDraft,
+  message: AppMessage,
+  setSaving: (value: boolean) => void,
+  onClose: () => void,
+): void {
+  setSaving(true);
+  const { base, ...rest } = templatePayload(draft);
+  const request =
+    draft.mode === null
+      ? modesTemplateApi.create({ base, ...rest })
+      : modesTemplateApi.update({ mode: draft.mode, ...rest });
+  request
+    .then(() => useModeMetaStore.getState().refresh())
+    .then(() => {
+      message.success(draft.mode === null ? `已新增「${draft.label.trim()}」，模板网格里可以勾了` : '已保存');
+      onClose();
+    })
+    .catch((error: unknown) => { message.error(errorText(error, '保存失败')); })
+    .finally(() => { setSaving(false); });
+}
+
+function validateDraftTemplate(
+  draft: TemplateDraft,
+  message: AppMessage,
+  setValidating: (value: boolean) => void,
+  setValidation: (value: string) => void,
+): void {
+  setValidating(true);
+  setValidation('');
+  const { base, ...rest } = templatePayload(draft);
+  modesTemplateApi
+    .validateTemplate({
+      template: { base, ...rest },
+      ...(draft.mode === null ? {} : { mode: draft.mode }),
+    })
+    .then((res) => {
+      setValidation(res.ok ? '校验通过：可保存' : res.problems.join('；'));
+      if (res.ok) message.success('校验通过');
+      else message.error(res.problems.join('；'));
+    })
+    .catch((error: unknown) => {
+      const text = errorText(error, '校验失败');
+      setValidation(text);
+      message.error(text);
+    })
+    .finally(() => { setValidating(false); });
+}
+
 /** 新增/编辑向导：选基础模式 → 起名 → 逐张卡改槽位文案。 */
 export function TemplateEditorModal({
   target,
@@ -484,46 +620,19 @@ export function TemplateEditorModal({
     return newTemplateDraft('', bases);
   });
   const [saving, setSaving] = useState(false);
+  const [validating, setValidating] = useState(false);
+  const [validation, setValidation] = useState('');
   const problem = templateProblem(draft);
-  // 已改项 = 槽位文案 + 出片参数：数键，不能取 .length（Record 上 .length 是 undefined）
   const changedCount = changedTotal(draft);
 
   const save = (): void => {
     if (problem !== '') return;
-    setSaving(true);
-    const briefs = collectBriefs(draft.briefs);
-    const params = collectParams(draft.params);
-    const request =
-      draft.mode === null
-        ? modesTemplateApi.create({ base: draft.base, label: draft.label.trim(), desc: draft.desc.trim(), briefs, params, promo_tasks: draft.promo_tasks })
-        : modesTemplateApi.update({ mode: draft.mode, label: draft.label.trim(), desc: draft.desc.trim(), briefs, params, promo_tasks: draft.promo_tasks });
-    request
-      .then(() => useModeMetaStore.getState().refresh())
-      .then(() => {
-        message.success(draft.mode === null ? `已新增「${draft.label.trim()}」，预设网格里可以勾了` : '已保存');
-        onClose();
-      })
-      .catch((error: unknown) => {
-        message.error(errorText(error, '保存失败'));
-      })
-      .finally(() => {
-        setSaving(false);
-      });
+    saveDraftTemplate(draft, message, setSaving, onClose);
   };
 
-  const setBrief = (key: string, text: string): void => {
-    setDraft((prev) => ({
-      ...prev,
-      briefs: prev.briefs.map((item) => (item.key === key ? { ...item, text } : item)),
-    }));
-  };
-
-  const setParam = (key: string, value: string): void => {
-    setDraft((prev) => ({ ...prev, params: { ...prev.params, [key]: value } }));
-  };
-
-  const setPromoTasks = (tasks: PromoTask[]): void => {
-    setDraft((prev) => ({ ...prev, promo_tasks: tasks }));
+  const validateDraft = (): void => {
+    if (problem !== '') return;
+    validateDraftTemplate(draft, message, setValidating, setValidation);
   };
 
   return (
@@ -544,46 +653,24 @@ export function TemplateEditorModal({
         <TemplateEditorFooter
           editing={editing}
           saving={saving}
+          validating={validating}
+          validation={validation}
           problem={problem}
           changedCount={changedCount}
           onCancel={onClose}
+          onValidate={validateDraft}
           onSave={save}
         />
       }
     >
-      <TemplateMetaFields
+      <TemplateEditorFields
         draft={draft}
+        setDraft={setDraft}
+        bases={bases}
         baseOptions={baseOptions}
         editing={editing}
         saving={saving}
-        onBase={(base) => {
-          setDraft((prev) => ({ ...newTemplateDraft(base, bases), label: prev.label, desc: prev.desc }));
-        }}
-        onLabel={(label) => {
-          setDraft((prev) => ({ ...prev, label }));
-        }}
-        onDesc={(desc) => {
-          setDraft((prev) => ({ ...prev, desc }));
-        }}
       />
-      <div style={{ ...META, color: tokens.textTertiary, marginBlock: tokens.spaceSm }}>
-        出片参数：把「按什么出片参数」钉进这张卡（空=跟随默认）。套用后写全局配置，可随时恢复出厂。
-      </div>
-      <TemplateParamsFields value={draft.params} disabled={saving} onChange={setParam} />
-      <PromoTasksField tasks={draft.promo_tasks} disabled={saving} onChange={setPromoTasks} />
-      <div style={{ ...META, color: tokens.textTertiary, marginBlock: tokens.spaceSm }}>
-        槽位文案：下面每张卡是这个模式「每个槽写什么」的出厂要求，想改哪条改哪条；清空=回到出厂文本
-      </div>
-      {draft.briefs.map((row) => (
-        <BriefRow
-          key={row.key}
-          row={row}
-          disabled={saving}
-          onChange={(text) => {
-            setBrief(row.key, text);
-          }}
-        />
-      ))}
     </Modal>
   );
 }
@@ -601,7 +688,7 @@ export function PromoTasksField({
   return (
     <>
       <div style={{ ...META, color: tokens.textTertiary, marginBlock: tokens.spaceSm }}>
-        交付形态默认：选中这张预设生成时，底部形态先按这里勾的预选（仍可临时改）。
+        交付形态默认：选中这张模板生成时，底部形态先按这里勾的预选（仍可临时改）。
       </div>
       <Select
         size="small"
@@ -609,7 +696,7 @@ export function PromoTasksField({
         style={{ width: '100%', maxWidth: 360 }}
         disabled={disabled}
         aria-label="交付形态默认"
-        placeholder="不预设（按上次选择）"
+        placeholder="不指定（按上次选择）"
         value={[...tasks]}
         options={PROMO_TASK_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
         onChange={onChange}

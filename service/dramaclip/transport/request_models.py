@@ -95,6 +95,8 @@ class ModesTemplateCreateParams(_WireModel):
     briefs: dict[str, str] = Field(default_factory=dict)
     params: dict[str, str] = Field(default_factory=dict)
     promo_tasks: list[str] = Field(default_factory=list)
+    policy: dict[str, str] = Field(default_factory=dict)
+    quality: dict[str, Any] = Field(default_factory=dict)
 
 
 class ModesTemplateUpdateParams(_WireModel):
@@ -106,6 +108,8 @@ class ModesTemplateUpdateParams(_WireModel):
     briefs: dict[str, str] | None = None
     params: dict[str, str] | None = None
     promo_tasks: list[str] | None = None
+    policy: dict[str, str] | None = None
+    quality: dict[str, Any] | None = None
 
 
 class ModesTemplateArchiveParams(_WireModel):
@@ -119,6 +123,41 @@ class ModesTemplateApplyParams(_WireModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     mode: str
+
+
+class ModesTemplateDuplicateParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: str
+    label: str = Field(min_length=1, max_length=20)
+    desc: str | None = Field(default=None, max_length=60)
+
+
+class ModesTemplateExportParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: str
+
+
+class ModesTemplateImportParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    template: dict[str, Any]
+
+
+class ModesTemplateFromPlanParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    plan_id: str
+    label: str = Field(min_length=1, max_length=20)
+    desc: str | None = Field(default=None, max_length=60)
+
+
+class ModesTemplateValidateParams(_WireModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    template: dict[str, Any]
+    mode: str | None = None
 
 
 class EngineConfigModelsParams(_WireModel):
@@ -156,6 +195,11 @@ REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "modes.template.archive": ModesTemplateArchiveParams,
     "modes.template.apply": ModesTemplateApplyParams,
     "modes.template.reset_global": EmptyClosedParams,
+    "modes.template.duplicate": ModesTemplateDuplicateParams,
+    "modes.template.export": ModesTemplateExportParams,
+    "modes.template.import": ModesTemplateImportParams,
+    "modes.template.from_plan": ModesTemplateFromPlanParams,
+    "modes.template.validate": ModesTemplateValidateParams,
     "tools.usage": EmptyClosedParams,
     "tools.cleanup": EmptyClosedParams,
 }

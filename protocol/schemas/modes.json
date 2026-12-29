@@ -81,6 +81,30 @@
           "type": "integer",
           "minimum": 1,
           "description": "模板版本：每次保存递增，供方案快照锚定"
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "结构化策略覆盖：当前只放开成本参数白名单（narration.cost.*），规划期并入 layer 生效"
+        },
+        "quality": {
+          "type": "object",
+          "properties": {
+            "hook_min_power": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 9
+            },
+            "advisory_off": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "关闭的 L2 劝告规则 id；L0/L1 不可关闭"
+            }
+          }
         }
       }
     },
@@ -117,6 +141,27 @@
             "type": "string"
           },
           "description": "每张可覆盖卡的卡名（与提示词两栏里同一张卡同名）"
+        },
+        "cost_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "该基础模式可覆盖的策略成本键（ModePolicy.costs）"
+        },
+        "cost_defaults": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "成本键默认值"
+        },
+        "l2_rules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "该基础模式登记为 L2 劝告的规则 id（模板可关闭；L0/L1 不可关闭）"
         }
       }
     }
@@ -700,6 +745,53 @@
           },
           "mode": {
             "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "modes.template.validate",
+      "summary": "保存前干跑校验模板字段：返回清洗后模板、问题列表与差异摘要，不写库、不发号",
+      "params": {
+        "type": "object",
+        "required": [
+          "template"
+        ],
+        "properties": {
+          "template": {
+            "type": "object"
+          },
+          "mode": {
+            "type": "string",
+            "description": "编辑既有模板时传，用于同名/数量校验"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok",
+          "problems",
+          "template"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "template": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "diff": {
+            "type": "object"
           }
         }
       }

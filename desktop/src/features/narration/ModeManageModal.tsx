@@ -84,12 +84,12 @@ function confirmApplyBuiltin(
   const card = cards.find((item) => item.mode === mode);
   const keys = Object.keys(card?.params ?? {});
   if (keys.length === 0) {
-    message.info('这张内置预设还没绑定出片参数；先「配出片参数」并保存，再套用');
+    message.info('这张内置模板还没绑定出片参数；先「配出片参数」并保存，再套用');
     return;
   }
   modal.confirm({
-    title: '套用内置预设到全局出片配置？',
-    content: `将改动 ${String(keys.length)} 项全局配置（${keys.join('、')}）。这是本机全局设置，会影响其它剧的出片；可随时「恢复出厂全局」回退（在下方自定义预设区）。`,
+    title: '套用内置模板到全局出片配置？',
+    content: `将改动 ${String(keys.length)} 项全局配置（${keys.join('、')}）。这是本机全局设置，会影响其它剧的出片；可随时「恢复出厂全局」回退（在下方我的模板区）。`,
     okText: '套用',
     cancelText: '取消',
     onOk: () =>
@@ -143,7 +143,7 @@ function ManageRow({
           style={{ width: 140, flexShrink: 0 }}
           maxLength={20}
           value={row.label}
-          aria-label="预设名"
+          aria-label="模板名"
           disabled={saving}
           status={row.label.trim() === '' ? 'error' : undefined}
           onChange={(event) => {
@@ -269,7 +269,7 @@ export function ModeManageModal({ open, onClose }: { open: boolean; onClose: () 
   return (
     <>
       <Modal
-        title="管理出片预设"
+        title="管理出片模板"
         open={open}
         onCancel={() => {
           if (!saving) onClose();
@@ -278,7 +278,7 @@ export function ModeManageModal({ open, onClose }: { open: boolean; onClose: () 
         footer={
           <span style={{ display: 'flex', gap: tokens.spaceSm, justifyContent: 'flex-end' }}>
             <span style={{ ...META, color: tokens.textTertiary, marginRight: 'auto' }}>
-              改名会同步到 AI 推荐与文案提示词；隐藏的模式不进选择网格（它的出片预设一并藏），历史方案照常出片
+              改名会同步到 AI 推荐与文案提示词；隐藏的内置模板不进选择网格（它的出片模板一并藏），历史方案照常出片
             </span>
             <Button
               size="small"

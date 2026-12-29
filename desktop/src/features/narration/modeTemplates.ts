@@ -2,7 +2,13 @@
  *
  *  一条变体 = 基础模式 + 至少一条槽位文案覆盖。服务端只认「非空且与出厂文本不同」
  *  的覆盖，这里的收集口径与它一致：清空输入框=回到出厂文本，不是提交一段空白。 */
-import type { ModeCardMeta, ModeTemplateView, PromoTask, TemplateBaseInfo } from '@dramaclip/protocol';
+import type {
+  ModeCardMeta,
+  ModesTemplateCreateParams,
+  ModeTemplateView,
+  PromoTask,
+  TemplateBaseInfo,
+} from '@dramaclip/protocol';
 
 /** 与服务端 mode_meta.LABEL_MAX_CHARS / DESC_MAX_CHARS 同口径。 */
 export const TEMPLATE_LABEL_MAX = 20;
@@ -18,17 +24,27 @@ export interface BriefDraftRow {
   readonly defaultText: string;
 }
 
-/** 变体草稿（新建与编辑共用一个形状）。 */
+/** 模板质量覆盖草稿：钩子阈值与 L2 劝告开关（L0/L1 不可关闭）。 */
+export interface TemplateQualityDraft {
+  readonly hook_min_power: string;
+  readonly advisory_off: readonly string[];
+}
+
+/** 模板草稿（新建与编辑共用一个形状）。 */
 export interface TemplateDraft {
-  /** 编辑既有变体时才有：新建由服务端发号。 */
+  /** 编辑既有模板时才有：新建由服务端发号。 */
   readonly mode: string | null;
-  /** 新建时可选；编辑时锁定——变体不换基础模式，换了就是另一张卡。 */
+  /** 新建时可选；编辑时锁定——模板不换基础模式，换了就是另一张卡。 */
   readonly base: string;
   readonly label: string;
   readonly desc: string;
   readonly briefs: readonly BriefDraftRow[];
   /** 出片参数覆盖：键=服务端可打包白名单内的设置键，空串=不覆盖（跟随默认）。 */
   readonly params: Readonly<Record<string, string>>;
+  /** 策略成本覆盖（narration.cost.*），空串=跟随默认。 */
+  readonly policy: Readonly<Record<string, string>>;
+  /** 质量覆盖：阈值与 L2 劝告开关。 */
+  readonly quality: TemplateQualityDraft;
   /** 交付形态默认（非 settings 键）；生成时按选中预设 seed 一次，用户仍可改。 */
   readonly promo_tasks: readonly PromoTask[];
 }
@@ -91,6 +107,8 @@ export function newTemplateDraft(
     label: '',
     desc: '',
     params: {},
+    policy: {},
+    quality: { hook_min_power: '', advisory_off: [] },
     promo_tasks: [],
     briefs: keys.map((key) => ({
       key,
@@ -114,6 +132,12 @@ export function templateDraftOf(
     label: view.label,
     desc: view.desc,
     params: { ...view.params },
+    policy: { ...(view.policy ?? {}) },
+    quality: {
+      hook_min_power:
+        view.quality?.hook_min_power === undefined ? '' : String(view.quality.hook_min_power),
+      advisory_off: [...(view.quality?.advisory_off ?? [])],
+    },
     promo_tasks: [...view.promo_tasks],
     briefs: keys.map((key) => {
       const defaultText = view.brief_defaults[key] ?? info?.brief_defaults[key] ?? '';
@@ -154,6 +178,26 @@ export function collectParams(params: Readonly<Record<string, string>>): Record<
 }
 
 /** 可保存判据：空串=可保存；否则是给用户看的原因（与服务端的拒绝理由同口径）。 */
+export function collectPolicy(policy: Readonly<Record<string, string>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(policy)) {
+    const text = value.trim();
+    if (text !== '') out[key] = text;
+  }
+  return out;
+}
+
+export function collectQuality(quality: TemplateQualityDraft): {
+  hook_min_power?: number;
+  advisory_off?: string[];
+} {
+  const out: { hook_min_power?: number; advisory_off?: string[] } = {};
+  const hook = quality.hook_min_power.trim();
+  if (hook !== '') out.hook_min_power = Number(hook);
+  if (quality.advisory_off.length > 0) out.advisory_off = [...quality.advisory_off];
+  return out;
+}
+
 export function templateProblem(draft: TemplateDraft): string {
   if (draft.base === '') return '先选一个基础模式';
   const label = draft.label.trim();
@@ -164,18 +208,41 @@ export function templateProblem(draft: TemplateDraft): string {
   }
   const hasBrief = Object.keys(collectBriefs(draft.briefs)).length > 0;
   const hasParam = Object.keys(collectParams(draft.params)).length > 0;
+  const hasPolicy = Object.keys(collectPolicy(draft.policy)).length > 0;
+  const hasQuality = Object.keys(collectQuality(draft.quality)).length > 0;
   const hasPromo = draft.promo_tasks.length > 0;
-  if (!hasBrief && !hasParam && !hasPromo) {
-    return '至少改一条槽位文案、出片参数或交付形态——都不改，它就和基础模式没有区别';
+  if (!hasBrief && !hasParam && !hasPolicy && !hasQuality && !hasPromo) {
+    return '至少改一条槽位文案、出片参数、策略、质量或交付形态——都不改，它就和基础模式没有区别';
   }
   return '';
 }
 
-/** 已改项总数（提示词 + 出片参数）：向导页脚的计数依据。 */
+/** 已改项总数（提示词 + 参数 + 策略 + 质量）：向导页脚的计数依据。 */
 export function changedTotal(draft: TemplateDraft): number {
+  const quality = collectQuality(draft.quality);
   return (
-    Object.keys(collectBriefs(draft.briefs)).length + Object.keys(collectParams(draft.params)).length
+    Object.keys(collectBriefs(draft.briefs)).length +
+    Object.keys(collectParams(draft.params)).length +
+    Object.keys(collectPolicy(draft.policy)).length +
+    (quality.hook_min_power === undefined ? 0 : 1) +
+    (quality.advisory_off?.length ?? 0)
   );
+}
+
+/** 提交给 create/update/validate 的模板字段：空策略/质量不占键。 */
+export function templatePayload(draft: TemplateDraft): ModesTemplateCreateParams {
+  const policy = collectPolicy(draft.policy);
+  const quality = collectQuality(draft.quality);
+  return {
+    base: draft.base,
+    label: draft.label.trim(),
+    desc: draft.desc.trim(),
+    briefs: collectBriefs(draft.briefs),
+    params: collectParams(draft.params),
+    promo_tasks: [...draft.promo_tasks],
+    ...(Object.keys(policy).length > 0 ? { policy } : {}),
+    ...(Object.keys(quality).length > 0 ? { quality } : {}),
+  };
 }
 
 /** 管理弹窗只管内置卡：变体卡跟在基础卡后面、不可拖动排序，混进草稿会把位次算错。 */

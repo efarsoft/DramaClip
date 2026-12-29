@@ -7,9 +7,12 @@ import {
   changedTotal,
   collectBriefs,
   collectParams,
+  collectPolicy,
+  collectQuality,
   K_PARAM,
   newTemplateDraft,
   templateDraftOf,
+  templatePayload,
   templateProblem,
 } from '../modeTemplates';
 
@@ -129,5 +132,29 @@ describe('modeTemplates', () => {
     const draft = templateDraftOf(view({ briefs: {}, params: {} }), BASES);
     expect(templateProblem(draft)).toMatch(/至少改一条.*出片参数.*交付形态/);
     expect(changedTotal(draft)).toBe(0);
+  });
+});
+
+
+describe('policy/quality 覆盖', () => {
+  it('新建草稿策略/质量为默认空；policy-only / quality-only 也算可保存', () => {
+    const base = newTemplateDraft('long_story', BASES);
+    expect(base.policy).toEqual({});
+    expect(base.quality).toEqual({ hook_min_power: '', advisory_off: [] });
+    expect(templateProblem({ ...base, label: '只改策略', policy: { 'narration.cost.long_max_episodes': '4' } })).toBe('');
+    expect(templateProblem({ ...base, label: '只改质量', quality: { hook_min_power: '7.5', advisory_off: ['MODE_ORDER_INVERTED'] } })).toBe('');
+  });
+
+  it('collectPolicy/collectQuality 去空，templatePayload 仅在非空时带策略/质量键', () => {
+    const draft = templateDraftOf(view({ policy: { 'narration.cost.long_max_episodes': '4' }, quality: { hook_min_power: 7.5, advisory_off: ['MODE_ORDER_INVERTED'] } }), BASES);
+    expect(collectPolicy({ a: ' 1 ', b: '  ' })).toEqual({ a: '1' });
+    expect(collectQuality({ hook_min_power: '8', advisory_off: ['MODE_ORDER_INVERTED'] })).toEqual({ hook_min_power: 8, advisory_off: ['MODE_ORDER_INVERTED'] });
+    expect(collectQuality({ hook_min_power: '', advisory_off: [] })).toEqual({});
+    expect(draft.policy).toEqual({ 'narration.cost.long_max_episodes': '4' });
+    expect(templatePayload({ ...draft, label: '带策略', briefs: [] })).toMatchObject({
+      policy: { 'narration.cost.long_max_episodes': '4' },
+      quality: { hook_min_power: 7.5, advisory_off: ['MODE_ORDER_INVERTED'] },
+    });
+    expect('policy' in templatePayload(newTemplateDraft('intro_narration', BASES))).toBe(false);
   });
 });

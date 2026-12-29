@@ -1896,6 +1896,7 @@ export const METHOD_NAMES = [
   'modes.template.export',
   'modes.template.import',
   'modes.template.from_plan',
+  'modes.template.validate',
   'tools.extract_start',
   'tools.get_result',
   'tools.asr_start',
@@ -2001,6 +2002,13 @@ export interface ModeTemplateView {
   readonly source?: 'builtin' | 'user';
   /** 模板版本：每次保存递增，供方案快照锚定。 */
   readonly version?: number;
+  /** 结构化策略覆盖（当前为 narration.cost.* 成本参数白名单）。 */
+  readonly policy?: Readonly<Record<string, string>>;
+  /** 结构化质量覆盖：钩子阈值与 L2 劝告开关；L0/L1 不可关闭。 */
+  readonly quality?: {
+    readonly hook_min_power?: number;
+    readonly advisory_off?: readonly string[];
+  };
 }
 
 /** 能带变体的基础模式，及其变体可覆盖的 brief 卡（= 这个模式真的会读的那几张）。 */
@@ -2011,6 +2019,12 @@ export interface TemplateBaseInfo {
   readonly brief_defaults: Readonly<Record<string, string>>;
   /** 每张可覆盖卡的卡名（与提示词两栏里同一张卡同名）。 */
   readonly brief_titles: Readonly<Record<string, string>>;
+  /** 该基础模式可覆盖的策略成本键。 */
+  readonly cost_keys?: readonly string[];
+  /** 成本键默认值。 */
+  readonly cost_defaults?: Readonly<Record<string, string>>;
+  /** 该基础模式 L2 劝告规则 id（模板可关闭；L0/L1 不可关闭）。 */
+  readonly l2_rules?: readonly string[];
 }
 
 /** 造一张出片模板：基础模式 + 至少一项（提示词覆盖或出片参数）区别于基础模式。 */
@@ -2021,6 +2035,11 @@ export interface ModesTemplateCreateParams {
   readonly briefs?: Readonly<Record<string, string>>;
   readonly params?: Readonly<Record<string, string>>;
   readonly promo_tasks?: readonly PromoTask[];
+  readonly policy?: Readonly<Record<string, string>>;
+  readonly quality?: {
+    readonly hook_min_power?: number;
+    readonly advisory_off?: readonly string[];
+  };
 }
 
 export interface ModesTemplateCreatedResult {
@@ -2037,6 +2056,11 @@ export interface ModesTemplateUpdateParams {
   readonly briefs?: Readonly<Record<string, string>>;
   readonly params?: Readonly<Record<string, string>>;
   readonly promo_tasks?: readonly PromoTask[];
+  readonly policy?: Readonly<Record<string, string>>;
+  readonly quality?: {
+    readonly hook_min_power?: number;
+    readonly advisory_off?: readonly string[];
+  };
 }
 
 /** 归档/恢复一条变体（软下架）。 */
@@ -2096,6 +2120,19 @@ export interface ModesTemplateFromPlanParams {
   readonly plan_id: string;
   readonly label: string;
   readonly desc?: string;
+}
+
+/** 保存前干跑校验模板字段：不写库，返回清洗后模板与问题列表。 */
+export interface ModesTemplateValidateParams {
+  readonly template: Readonly<Record<string, unknown>>;
+  readonly mode?: string;
+}
+
+export interface ModesTemplateValidateResult {
+  readonly ok: boolean;
+  readonly problems: readonly string[];
+  readonly template: Readonly<Record<string, unknown>> | null;
+  readonly diff: Readonly<Record<string, unknown>>;
 }
 
 /** 单卡覆盖写入：缺省字段不动现覆盖，与默认同值的字段由服务端削平。 */

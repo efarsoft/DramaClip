@@ -7,6 +7,7 @@ import { modeLabel, useModeCards } from '../../components/modeMeta';
 import { tokens } from '../../styles/theme';
 import { copyFindingLabel, planCardView, type PlanCardView } from './planCards';
 import { estimatedDurationS, formatDuration, PlanCopyButton } from './PlanCard';
+import { SaveTemplateButton } from './SaveTemplateButton';
 import { narrationTextsOf, timelineOf } from './planDataSafe';
 
 interface SourceWindow {
@@ -98,6 +99,7 @@ export function ReviewDetail({
             </Button>
           )}
           <PlanCopyButton plan={plan} />
+          <SaveTemplateButton planId={plan.id} label={modeLabel(plan.narration_mode)} />
           <Button size="small" loading={rerolling} onClick={onReroll}>
             重掷此条
           </Button>

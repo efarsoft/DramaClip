@@ -435,3 +435,71 @@ def test_create_with_explicit_id_and_export_payload() -> None:
     assert payload["template"]["id"] == "t_12345678"
     assert payload["template"]["briefs"] == {_HOOK: "x"}
     assert payload["template"]["source"] == "user"
+
+
+def test_template_policy_quality_round_trip_and_layer() -> None:
+    table, spec = mode_templates.create(
+        {},
+        base="long_story",
+        label="长剧情·四集",
+        policy={"narration.cost.long_max_episodes": "4"},
+        quality={"hook_min_power": 7.5, "advisory_off": ["MODE_LONG_NO_CLOSING_HOOK"]},
+    )
+    assert spec.policy == {"narration.cost.long_max_episodes": "4"}
+    assert spec.quality == {"hook_min_power": 7.5, "advisory_off": ["MODE_LONG_NO_CLOSING_HOOK"]}
+    settings = _stored(table)
+    parsed = mode_templates.parse_templates(settings)
+    assert parsed[spec.id] == spec
+    resolved = mode_templates.resolve(spec.id, settings)
+    assert resolved.policy_overrides == spec.policy
+    assert resolved.quality == spec.quality
+    layered = resolved.layer({"llm.model": "x"})
+    assert layered["narration.cost.long_max_episodes"] == "4"
+    assert layered["llm.model"] == "x"
+    snap = resolved.snapshot()
+    assert snap["policy_overrides"] == spec.policy
+    assert snap["quality"] == spec.quality
+    restored = mode_templates.ResolvedTemplate.from_snapshot(snap)
+    assert restored is not None and restored.policy_overrides == spec.policy
+    assert mode_templates.export_payload(spec)["template"]["policy"] == spec.policy
+
+
+def test_template_policy_quality_rejects_bad_values_and_guards_l0_l1() -> None:
+    with pytest.raises(ValueError, match="不适用于该模式"):
+        mode_templates.create({}, base="intro_narration", label="x",
+                              policy={"narration.cost.long_max_episodes": "4"})
+    with pytest.raises(ValueError, match="超出范围"):
+        mode_templates.create({}, base="long_story", label="x",
+                              policy={"narration.cost.long_max_episodes": "9"})
+    with pytest.raises(ValueError, match="L0/L1"):
+        mode_templates.create({}, base="long_story", label="x",
+                              quality={"advisory_off": ["MODE_ORDER_INVERTED"]})
+    with pytest.raises(ValueError, match="L2 劝告规则"):
+        mode_templates.create({}, base="long_story", label="x",
+                              quality={"advisory_off": ["MODE_RAW_DIALOGUE_GAP"]})
+    with pytest.raises(ValueError, match="不可被模板覆盖"):
+        mode_templates.create({}, base="long_story", label="x", quality={"retell": "off"})
+
+
+def test_template_dry_run_reports_cleaned_template_and_problems() -> None:
+    table, _spec = mode_templates.create(
+        {}, base="long_story", label="已有", policy={"narration.cost.long_max_episodes": "4"}
+    )
+    bad = mode_templates.dry_run(
+        table, {"base": "long_story", "label": "干跑",
+                "policy": {"narration.cost.long_max_episodes": "9"}}
+    )
+    assert bad["ok"] is False and bad["problems"]
+    assert "超出范围" in bad["problems"][0]
+    good = mode_templates.dry_run(
+        table,
+        {"base": "long_story", "label": "干跑",
+         "policy": {"narration.cost.long_max_episodes": "5"},
+         "quality": {"hook_min_power": 8}},
+    )
+    assert good["ok"] is True and good["problems"] == []
+    assert good["template"]["policy"] == {"narration.cost.long_max_episodes": "5"}
+    assert good["template"]["quality"] == {"hook_min_power": 8.0}
+    dup = mode_templates.dry_run(table, {"base": "long_story", "label": "已有",
+                                         "policy": {"narration.cost.long_max_episodes": "5"}})
+    assert dup["ok"] is False and any("同名" in p for p in dup["problems"])

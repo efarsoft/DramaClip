@@ -10,7 +10,7 @@ import type {
   ModesMetaListResult, ModesMetaUpdateParams,
   ModesTemplateArchiveParams, ModesTemplateCreateParams, ModesTemplateCreatedResult,
   ModesTemplateDuplicateParams, ModesTemplateExportResult, ModesTemplateFromPlanParams,
-  ModesTemplateUpdateParams,
+  ModesTemplateUpdateParams, ModesTemplateValidateParams, ModesTemplateValidateResult,
   RecheckResult,
   SelftestResults, ServiceEvent, StyleInfo, SubtitlePresetInfo, TitleCandidate, TtsAutoVoiceResult,
   ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
@@ -849,6 +849,9 @@ export const modesTemplateApi = {
   /** 把一条已有方案的模板快照另存为新的用户模板。 */
   fromPlan: (params: ModesTemplateFromPlanParams): Promise<ModesTemplateCreatedResult> =>
     rpc<ModesTemplateCreatedResult>('modes.template.from_plan', { ...params }),
+  /** 保存前干跑校验：不写库，返回清洗后的模板与问题列表。 */
+  validateTemplate: (params: ModesTemplateValidateParams): Promise<ModesTemplateValidateResult> =>
+    rpc<ModesTemplateValidateResult>('modes.template.validate', { ...params }),
 } as const;
 
 /** 引擎配置（云端/服务端点多实例，单启用）。 */

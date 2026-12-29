@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   archive: vi.fn<(params: unknown) => Promise<{ ok: boolean }>>(),
   apply: vi.fn<(mode: string) => Promise<{ ok: boolean; applied: string[] }>>(),
   resetGlobal: vi.fn<() => Promise<{ ok: boolean; restored: string[] }>>(),
+  validateTemplate: vi.fn<(params: unknown) => Promise<{ ok: boolean; problems: string[]; template: unknown; diff: Record<string, unknown> }>>(),
   listPresets: vi.fn<() => Promise<unknown[]>>(),
   listStyles: vi.fn<() => Promise<unknown[]>>(),
 }));
@@ -27,6 +28,7 @@ vi.mock('../../../services/client', () => ({
     archive: (params: unknown) => api.archive(params),
     apply: (mode: string) => api.apply(mode),
     resetGlobal: () => api.resetGlobal(),
+    validateTemplate: (params: unknown) => api.validateTemplate(params),
   },
   subtitleApi: { listPresets: () => api.listPresets() },
   narrationApi: { listStyles: () => api.listStyles() },
@@ -51,10 +53,16 @@ const EXISTING: ModeTemplateView = {
   archived: false,
 };
 
-function Harness({ target }: { target: ModeTemplateView | null }): React.ReactElement {
+function Harness({
+  target,
+  copyFrom = null,
+}: {
+  target: ModeTemplateView | null;
+  copyFrom?: ModeTemplateView | null;
+}): React.ReactElement {
   return (
     <AntdApp>
-      <TemplateEditorModal target={target} onClose={() => undefined} />
+      <TemplateEditorModal target={target} copyFrom={copyFrom} onClose={() => undefined} />
     </AntdApp>
   );
 }
@@ -135,7 +143,7 @@ describe('TemplateEditorModal', () => {
       target: { value: '第一句必须是悬念问句' },
     });
     expect(screen.getAllByText('已改').length).toBe(1);
-    expect(screen.getByText('已改 1 项（文案 / 参数）')).toBeTruthy();
+    expect(screen.getByText('已改 1 项（文案 / 参数 / 策略 / 质量）')).toBeTruthy();
 
     fireEvent.click(buildButton());
     await waitFor(() => {
@@ -161,6 +169,27 @@ describe('TemplateEditorModal', () => {
     expect(buildButton().disabled).toBe(false);
     fireEvent.change(hook, { target: { value: '   ' } });
     expect(buildButton().disabled).toBe(true);
+  });
+
+  it('复制已有模板：作为新建草稿打开，名字带副本，保存走 create 并保留原覆盖', async () => {
+    api.create.mockResolvedValue({ ok: true, mode: 't_ffffffff' });
+    api.list.mockResolvedValue(REFRESHED);
+    render(<Harness target={null} copyFrom={EXISTING} />);
+    expect(screen.getByDisplayValue('片头·悬念加强版·副本')).toBeTruthy();
+    expect(screen.getByDisplayValue('第一句必须是悬念问句')).toBeTruthy();
+    fireEvent.click(buildButton());
+    await waitFor(() => {
+      expect(api.create).toHaveBeenCalledTimes(1);
+    });
+    expect(api.create).toHaveBeenCalledWith({
+      base: 'intro_narration',
+      label: '片头·悬念加强版·副本',
+      desc: '钩子更狠',
+      briefs: { 'brief.intro_hook': '第一句必须是悬念问句' },
+      params: {},
+      promo_tasks: [],
+    });
+    await settled();
   });
 
   it('编辑：基础模式锁定、现值带「已改」、保存走 update 并刷新', async () => {
@@ -190,5 +219,19 @@ describe('TemplateEditorModal', () => {
       promo_tasks: [],
     });
     await settled();
+  });
+});
+
+
+describe('TemplateEditorModal 干跑校验', () => {
+  it('点校验预览调用 validateTemplate，通过后显示可保存', async () => {
+    api.validateTemplate.mockResolvedValue({ ok: true, problems: [], template: {}, diff: {} });
+    render(<Harness target={EXISTING} />);
+    fireEvent.change(screen.getByLabelText('模板名字'), { target: { value: '片头·校验' } });
+    fireEvent.click(screen.getByRole('button', { name: /校验预览/ }));
+    await waitFor(() => {
+      expect(api.validateTemplate).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByText('校验通过：可保存')).toBeTruthy();
   });
 });

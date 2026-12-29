@@ -85,7 +85,7 @@ function CapacityReadout({
     <Alert
       type="info"
       showIcon
-      title={`${llmPart}；在下方选预设、定条数与形态后生成方案`}
+      title={`${llmPart}；在下方选出片模板、定条数与形态后生成方案`}
     />
   );
 }
@@ -555,7 +555,7 @@ function PageHeader({ view }: { view: ProductionView }): ReactElement {
       ? '审查方案'
       : '成片记录';
   const desc = view === 'planning'
-    ? '选预设、取材范围和生成参数；方案生成后再逐条审查，避免批量无效配音。'
+    ? '选出片模板、取材范围和生成参数；方案生成后再逐条审查，避免批量无效配音。'
     : view === 'review'
       ? '确认文案、取材窗口和成本后生成成片；渲染进度在成片页查看。'
       : '本项目的渲染任务、失败重试和历史成片；跨项目管理请前往成片库。';

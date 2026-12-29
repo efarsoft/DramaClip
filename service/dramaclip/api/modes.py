@@ -19,7 +19,7 @@ from dramaclip.api.context import AppContext
 from dramaclip.engines import llm_prompts
 from dramaclip.engines.narration import mode_meta, mode_templates
 from dramaclip.engines.narration import styles as narration_styles
-from dramaclip.engines.narration.mode_vocab import SUPPORTED_MODES, spec_of
+from dramaclip.engines.narration.mode_vocab import SUPPORTED_MODES, policy_of, spec_of
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.subtitle import presets as subtitle_presets
 from dramaclip.infra.storage.repos import plans as plans_repo
@@ -108,6 +108,8 @@ def register(router: Router, context: AppContext) -> None:
                 briefs=params.get("briefs"),
                 params=params.get("params"),
                 promo_tasks=params.get("promo_tasks"),
+                policy=params.get("policy"),
+                quality=params.get("quality"),
             )
         except ValueError as exc:
             raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
@@ -129,6 +131,8 @@ def register(router: Router, context: AppContext) -> None:
                 briefs=params.get("briefs"),
                 params=params.get("params"),
                 promo_tasks=params.get("promo_tasks"),
+                policy=params.get("policy"),
+                quality=params.get("quality"),
             )
         except ValueError as exc:
             raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
@@ -149,13 +153,6 @@ def register(router: Router, context: AppContext) -> None:
         _persist(context, mode_templates.SETTINGS_KEY, mode_templates.dump(table))
         return {"ok": True}
 
-    def apply_template(params: dict[str, Any]) -> dict[str, Any]:
-        """套用一张出片预设（内置模式卡/内置出片模板卡/自定义模板）：参数写进全局（Path①）。"""
-        return _apply_template(context, params)
-
-    def reset_global(_params: dict[str, Any]) -> dict[str, Any]:
-        return _reset_global(context)
-
     def duplicate_template(params: dict[str, Any]) -> dict[str, Any]:
         return _duplicate_template(context, params)
 
@@ -168,18 +165,22 @@ def register(router: Router, context: AppContext) -> None:
     def from_plan_template(params: dict[str, Any]) -> dict[str, Any]:
         return _from_plan_template(context, params)
 
+    def validate_template(params: dict[str, Any]) -> dict[str, Any]:
+        return _validate_template(context, params)
+
     router.register("modes.meta.list", list_modes)
     router.register("modes.meta.update", update)
     router.register("modes.meta.reset", reset)
     router.register("modes.template.create", create_template)
     router.register("modes.template.update", update_template)
     router.register("modes.template.archive", archive_template)
-    router.register("modes.template.apply", apply_template)
-    router.register("modes.template.reset_global", reset_global)
+    router.register("modes.template.apply", lambda params: _apply_template(context, params))
+    router.register("modes.template.reset_global", lambda _params: _reset_global(context))
     router.register("modes.template.duplicate", duplicate_template)
     router.register("modes.template.export", export_template)
     router.register("modes.template.import", import_template)
     router.register("modes.template.from_plan", from_plan_template)
+    router.register("modes.template.validate", validate_template)
 
 
 def _duplicate_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
@@ -236,7 +237,16 @@ def _import_template(context: AppContext, params: dict[str, Any]) -> dict[str, A
             briefs=data.get("briefs"),
             params=data.get("params"),
             promo_tasks=data.get("promo_tasks"),
+            policy=data.get("policy"),
+            quality=data.get("quality"),
             template_id=raw_id if isinstance(raw_id, str) else None,
+            version=(
+                int(data["version"])
+                if isinstance(data.get("version"), int)
+                and not isinstance(data.get("version"), bool)
+                and data["version"] > 0
+                else 1
+            ),
         )
     except ValueError as exc:
         raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
@@ -268,11 +278,33 @@ def _from_plan_template(context: AppContext, params: dict[str, Any]) -> dict[str
             briefs=dict(resolved.briefs),
             params=dict(resolved.params),
             promo_tasks=list(resolved.promo_tasks),
+            policy=dict(resolved.policy_overrides),
+            quality=dict(resolved.quality),
         )
     except ValueError as exc:
         raise RpcDomainError(_ERROR_INVALID_FIELD, str(exc)) from None
     _persist(context, mode_templates.SETTINGS_KEY, mode_templates.dump(table))
     return {"ok": True, "mode": template.id}
+
+
+def _validate_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """保存前干跑：校验字段并返回清洗后的可保存形态，不写库、不发号。"""
+    fields = params.get("template")
+    if not isinstance(fields, dict):
+        raise RpcDomainError(_ERROR_INVALID_FIELD, "模板内容必须是对象")
+    existing_id = params.get("mode")
+    if existing_id is not None and not isinstance(existing_id, str):
+        raise RpcDomainError(_ERROR_INVALID_FIELD, "mode 必须是字符串")
+    table = mode_templates.parse_templates(context.settings)
+    result = mode_templates.dry_run(
+        table, fields, existing_id=existing_id if isinstance(existing_id, str) else None
+    )
+    return {
+        "ok": bool(result.get("ok")),
+        "problems": list(result.get("problems") or []),
+        "template": result.get("template"),
+        "diff": dict(result.get("diff") or {}),
+    }
 
 
 def _apply_template(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
@@ -340,6 +372,8 @@ def _template_view(template: mode_templates.ModeTemplate) -> dict[str, Any]:
         "archived": template.archived,
         "version": template.version,
         "source": template.source,
+        "policy": dict(template.policy),
+        "quality": dict(template.quality),
     }
 
 
@@ -347,11 +381,15 @@ def _template_base_info(base: str) -> dict[str, Any]:
     """向导「选基础模式」后展开的可覆盖卡：键、出厂文本、卡名——卡名与提示词两栏
     里是同一张（登记表单源），用户在两处看到的名字一致。"""
     keys = mode_templates.BASE_BRIEF_KEYS[base]
+    policy = policy_of(base)
     return {
         "mode": base,
         "brief_keys": list(keys),
         "brief_defaults": mode_templates.brief_defaults(base),
         "brief_titles": {key: llm_prompts.SPEC_BY_KEY[key].title for key in keys},
+        "cost_keys": list(policy.costs),
+        "cost_defaults": dict(policy.costs),
+        "l2_rules": list(policy.l2),
     }
 
 
