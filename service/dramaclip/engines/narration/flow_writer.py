@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key
 from dramaclip.engines.narration import audit as narration_audit
-from dramaclip.engines.narration import diversity, variant_scoring
+from dramaclip.engines.narration import diversity, flow_quality, variant_scoring
 from dramaclip.engines.narration.candidates import (
     Candidate,
     candidates_from_inputs,
@@ -54,7 +54,6 @@ _RETRY_BACKOFF_S = (15.0, 30.0)
 _MIN_BODY_LINES = 4  # 正文句数下限（防退化，同剧本链段数下限纪律）
 _JUDGE_REJECT_BELOW = 7.0  # 六维评审总分低于此值触发重掷；7.0~8.0 只记批注不拒
 _JUDGE_NOTE_BELOW = 8.0  # 批注线：≥8.0 干净采纳
-_HOOK_POWER_MIN = 7.0  # 钩子力低于此值定向重写一次开场钩子（不改正文）
 _MAX_SEMANTIC_REJECTS = 2  # 语义类拒稿（避重/复述/评审）共享预算；audit 硬闸独立
 _MAX_HIGHLIGHTS = 4  # 强拍标注确定性上限：全标 true 就退化成「拍拍都停」
 #: 回喂给模型的软规则白名单——只挑「改一句能修、且不与选段表冲突」的。
@@ -400,13 +399,6 @@ def _position_gate(
     return _GateOutcome(rejected=True, rejected_by="budget")
 
 
-def _hook_power_of(verdict: dict[str, Any]) -> float | None:
-    dims = verdict.get("dims")
-    raw = dims.get("hook_power") if isinstance(dims, dict) else None
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-        return None
-    return float(raw)
-
 def _run_semantic_gates(
     attempts: list[dict[str, Any]],
     script: Script,
@@ -501,44 +493,20 @@ def _run_semantic_gates(
             trace_dir=trace_path.parent if trace_path is not None else None,
         )
         if verdict is not None:
-            total = float(verdict.get("total") or 0.0)
-            hook_power = _hook_power_of(verdict)
-            suggestion = str(verdict.get("suggestion") or "").strip()
-            judge_trace: dict[str, Any] = {
-                "total": total,
-                "suggestion": suggestion,
-                "tier": (
-                    "clean"
-                    if total >= _JUDGE_NOTE_BELOW
-                    else ("note" if total >= _JUDGE_REJECT_BELOW else "reject")
-                ),
-            }
-            if hook_power is not None:
-                judge_trace["hook_power"] = hook_power
-            attempts[-1]["judge"] = judge_trace
-            hook_low = hook_power is not None and hook_power < _HOOK_POWER_MIN
-            hook_retried = any(
-                isinstance(i.get("judge"), dict)
-                and isinstance(i["judge"].get("hook_power"), (int, float))
-                and not isinstance(i["judge"].get("hook_power"), bool)
-                and float(i["judge"]["hook_power"]) < _HOOK_POWER_MIN
-                for i in attempts[:-1]
+            outcome = flow_quality.judge_outcome(
+                attempts,
+                verdict,
+                has_cta=bool(script.cta.strip()),
+                reject_below=_JUDGE_REJECT_BELOW,
+                note_below=_JUDGE_NOTE_BELOW,
+                semantic_left=semantic_left,
             )
-            feedback = [f"- 评审建议：{suggestion}"] if suggestion else []
-            if hook_low:
-                feedback.append(
-                    f"- 开头钩子力 {hook_power:g}/10 未到 {_HOOK_POWER_MIN:g}："
-                    "只重写开场钩子（hook），第一句必须同时给出具体人物+处境/赌注+"
-                    "打破预期的悬念；正文事实、段序和 CTA 保持不动"
-                )
-            if total < _JUDGE_REJECT_BELOW and semantic_left:
-                attempts[-1]["rejected_by"] = "judge"
-                _add_feedback(attempts, feedback)
-                return _GateOutcome(rejected=True, rejected_by="judge")
-            if hook_low and not hook_retried and semantic_left:
-                attempts[-1]["rejected_by"] = "hook"
-                _add_feedback(attempts, feedback)
-                return _GateOutcome(rejected=True, rejected_by="hook")
+            attempts[-1]["judge"] = outcome["trace"]
+            reject_by = str(outcome["reject_by"])
+            if reject_by:
+                attempts[-1]["rejected_by"] = reject_by
+                _add_feedback(attempts, list(outcome["feedback"]))
+                return _GateOutcome(rejected=True, rejected_by=reject_by)
     return _GateOutcome(rejected=False, rejected_by="")
 
 

@@ -373,6 +373,40 @@ def test_low_hook_power_rewrites_hook_once(
     assert trace["attempts"][0]["judge"]["hook_power"] == 5.0
 
 
+@pytest.mark.parametrize(
+    ("field", "needle", "rejected_by"),
+    [
+        ("cta_pull", "收尾导看力 4/10", "cta"),
+        ("rhythm", "节奏力 4/10", "rhythm"),
+    ],
+)
+def test_low_q5_dimension_rewrites_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    needle: str,
+    rejected_by: str,
+) -> None:
+    """Q5 单维低分也定向重写一次，反馈指向对应位置而不是整篇重掷。"""
+    llm = _AlwaysOkLlm(_flow_json())
+    verdicts = iter(
+        [
+            {"total": 8.0, "dims": {field: 4.0}, "suggestion": "重点修这一项"},
+            {"total": 8.2, "dims": {field: 8.0}, "suggestion": "已修正"},
+        ]
+    )
+
+    def _score_one(*_a: object, **_k: object) -> Any:
+        return next(verdicts)
+
+    script = _write_with_settings(tmp_path, monkeypatch, llm, _score_one)
+    assert script.segments
+    assert len(llm.prompts) == 2
+    assert needle in llm.prompts[1]
+    trace = json.loads((tmp_path / "trace.json").read_text(encoding="utf-8"))
+    assert trace["attempts"][0]["rejected_by"] == rejected_by
+
+
 def test_judge_failure_skips_silently(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
