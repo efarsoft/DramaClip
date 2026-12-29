@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
 import urllib.request
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -514,6 +517,43 @@ def test_cloud_session_reports_only_after_answering(
     report = session.compute()
     assert report is not None
     assert (report.component, report.actual) == ("vision.cloud", "cloud")
+
+
+def test_cloud_session_retries_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = runtime.CloudVisionSession(
+        base_url="https://vl-example.invalid/v1", api_key="k", model="qwen-vl-retry"
+    )
+    frame = tmp_path / "frame-01.png"
+    frame.write_bytes(b"\x89PNG\r\n\x1a\n")
+    attempts = 0
+    sleeps: list[float] = []
+
+    def fake_urlopen(_request: object, timeout: float):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            headers = Message()
+            headers["Retry-After"] = "0"
+            raise urllib.error.HTTPError(
+                "https://vl-example.invalid/v1/chat/completions",
+                429,
+                "rate limited",
+                headers,
+                io.BytesIO(b'{"error":{"code":"Throttling"}}'),
+            )
+        return _FakeResp(_fake_chat_body(1))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(runtime.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    text = session._ask_group([frame], 1)  # noqa: SLF001
+
+    assert "特写" in text
+    assert attempts == 2
+    assert sleeps == [0.0]
+    assert session.compute() is not None
 
 
 # ── 共享租约：并发分析共用一只 llama-server，租约归零才停进程 ──

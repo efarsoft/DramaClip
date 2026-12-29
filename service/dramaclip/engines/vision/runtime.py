@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import socket
 import subprocess
 import threading
@@ -29,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines import vision_telemetry
-from dramaclip.infra import compute_budget, llama_device, process_guard
+from dramaclip.infra import cloud_governor, compute_budget, llama_device, process_guard
 from dramaclip.infra.compute import (
     ComputeReport,
     ComputeUnavailableError,
@@ -55,6 +56,15 @@ _FRAME_WIDTH = 640
 # 把一整集 2~4 组的等待叠起来。本地 llama-server 单进程自身排队且算力已饱和，不走
 # 这条（group_workers=1）。没有真机 QPS 数据前保守取 3，避免瞬时并发触发云端限流。
 _CLOUD_GROUP_WORKERS = 3
+_CLOUD_GOVERNOR_POLICY = cloud_governor.CloudPolicy(
+    max_concurrency=4,
+    max_attempts=3,
+    network_backoff=(5.0, 15.0),
+    rate_backoff=(10.0, 30.0),
+    server_backoff=(5.0, 15.0),
+    jitter_ratio=0.1,
+)
+_LOGGER = logging.getLogger(__name__)
 # 画面理解采样档位（vision.quality）：帧数 × 帧宽。fast 是速度换精度的档——分析
 # 明显提速、封面/开场选帧精度略降；档位值参与源签名的画面 stamp（转写不陪跑）。
 _QUALITY_SPECS: dict[str, tuple[int, int]] = {
@@ -445,7 +455,11 @@ class CloudVisionSession:
         self._endpoint = chat_endpoint(base_url)
         self._api_key = api_key
         self._model = model
+        self._base_url = base_url
         self._answered = False
+        self._governor = cloud_governor.governor_for(
+            "vision", "openai_compatible", model, base_url, _CLOUD_GOVERNOR_POLICY
+        )
 
     def compute(self) -> ComputeReport | None:
         """云端回执；一组都没答过（各集走缓存）时没有证据，不编造。"""
@@ -480,14 +494,31 @@ class CloudVisionSession:
             data=payload,
             headers=auth_headers(self._api_key),
         )
-        try:
-            with urllib.request.urlopen(request, timeout=self._REQUEST_TIMEOUT_S) as resp:
-                body = json.load(resp)
-        except urllib.error.HTTPError as exc:
-            detail = mask_key(read_error_body(exc, limit=300), self._api_key)
-            raise RuntimeError(f"云端视觉请求失败 HTTP {exc.code}: {detail}") from exc
-        self._answered = True
-        return str(body["choices"][0]["message"]["content"])
+        def _once() -> str:
+            try:
+                with urllib.request.urlopen(
+                    request, timeout=self._REQUEST_TIMEOUT_S
+                ) as resp:
+                    body = json.load(resp)
+            except urllib.error.HTTPError as exc:
+                detail = mask_key(read_error_body(exc, limit=300), self._api_key)
+                raise RuntimeError(
+                    f"云端视觉请求失败 HTTP {exc.code}: {detail}"
+                ) from exc
+            self._answered = True
+            return str(body["choices"][0]["message"]["content"])
+
+        def _on_retry(
+            decision: cloud_governor.RetryDecision, exc: BaseException
+        ) -> None:
+            _LOGGER.warning(
+                "云端视觉可重试失败（%s），%.1fs 后重试: %s",
+                decision.reason,
+                decision.delay_s,
+                exc,
+            )
+
+        return self._governor.execute(_once, on_retry=_on_retry)
 
     def close(self) -> None:
         """云端无会话生命周期；接口与本地会话对齐。"""

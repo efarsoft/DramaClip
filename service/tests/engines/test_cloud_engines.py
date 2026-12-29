@@ -6,6 +6,7 @@ import io
 import json
 import urllib.error
 import wave
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +143,43 @@ def test_dashscope_qwen3_tts_uses_multimodal_endpoint_and_shape(
         "model": "qwen3-tts-flash",
         "input": {"text": "台词", "voice": "Cherry"},
     }
+
+
+def test_dashscope_tts_retries_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    compose_attempts = 0
+    sleeps: list[float] = []
+
+    def fake_urlopen(request: Any, timeout: float) -> _BytesResp:
+        nonlocal compose_attempts
+        url = str(getattr(request, "full_url", request))
+        if "audio-result" in url:
+            return _BytesResp(b"RIFF audio")
+        compose_attempts += 1
+        if compose_attempts == 1:
+            headers = Message()
+            headers["Retry-After"] = "0"
+            raise urllib.error.HTTPError(
+                url,
+                429,
+                "rate limited",
+                headers,
+                io.BytesIO(b'{"code":"Throttling"}'),
+            )
+        body = {"output": {"audio": {"url": "http://audio-result/x.wav"}}}
+        return _BytesResp(json.dumps(body).encode("utf-8"))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("time.sleep", lambda seconds: sleeps.append(seconds))
+
+    out = DashscopeCosyVoiceEngine(api_key="sk-test").synthesize(
+        "台词", "longanyang", tmp_path / "rate.wav"
+    )
+
+    assert out.read_bytes() == b"RIFF audio"
+    assert compose_attempts == 2
+    assert sleeps == [0.0]
 
 
 def _stub_sync_asr(

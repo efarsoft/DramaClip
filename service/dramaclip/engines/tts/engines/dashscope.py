@@ -16,12 +16,22 @@ from typing import Any
 
 from dramaclip.engines.tts import cloud_voices
 from dramaclip.engines.tts.base import EngineCaps
-from dramaclip.infra import compute
+from dramaclip.infra import cloud_governor, compute
 from dramaclip.infra.dashscope_endpoint import resolve_dashscope_endpoint
 from dramaclip.infra.openai_http import auth_headers, json_body, mask_key, read_error_body
 
 _TTS_PATH = "/services/audio/tts/SpeechSynthesizer"
 _QWEN3_TTS_PATH = "/services/aigc/multimodal-generation/generation"
+
+#: 同一 TTS 模型跨配音段/作业的在途请求上限；QPS 与账号并发仍以百炼控制台为准。
+_GOVERNOR_POLICY = cloud_governor.CloudPolicy(
+    max_concurrency=4,
+    max_attempts=3,
+    network_backoff=(3.0, 8.0),
+    rate_backoff=(10.0, 30.0),
+    server_backoff=(3.0, 8.0),
+    jitter_ratio=0.1,
+)
 
 
 #: 内容审核降级词表（确定性兜底，零 LLM 成本）：短剧台词的打斗/血腥/亲密
@@ -102,6 +112,9 @@ class DashscopeCosyVoiceEngine:
         self._model = model.strip() or "cosyvoice-v2"
         self._base_url = base_url.strip()
         self._endpoint = resolve_dashscope_endpoint(self._base_url, _TTS_PATH)
+        self._governor = cloud_governor.governor_for(
+            "tts", "bailian", self._model, self._base_url, _GOVERNOR_POLICY
+        )
 
     @property
     def name(self) -> str:
@@ -128,7 +141,6 @@ class DashscopeCosyVoiceEngine:
     def synthesize(self, text: str, voice: str, out_path: Path) -> Path:
         import json
         import logging
-        import time
         import urllib.error
         import urllib.request
 
@@ -145,26 +157,34 @@ class DashscopeCosyVoiceEngine:
             """合成请求 HTTP 错误（带响应体细节），供审核降级分支判别。"""
 
         def fetch(request: urllib.request.Request, what: str) -> bytes:
-            # 网络类失败（连接重置/超时）短退避重试：一次抖动不该炸掉整段配音
-            # ——导出链一段失败即整条导出失败（_ensure_voiced 不容降级）。
-            # HTTPError 原样上抛：响应体带业务细节（配额/参数错），重试没有意义。
-            backoff = (3.0, 8.0)
-            for attempt in range(len(backoff) + 1):
-                try:
-                    with urllib.request.urlopen(request, timeout=120) as resp:
-                        return bytes(resp.read())
-                except urllib.error.HTTPError:
+            # 网络抖动、429 和 5xx 由治理器统一短退避；最终 HTTPError 仍交给
+            # _compose 读取错误体，以保留内容审核词表降级和配额/参数错误正名。
+            def _once() -> bytes:
+                with urllib.request.urlopen(request, timeout=120) as resp:
+                    return bytes(resp.read())
+
+            def _on_retry(
+                decision: cloud_governor.RetryDecision, exc: BaseException
+            ) -> None:
+                logging.getLogger(__name__).warning(
+                    "%s 可重试失败（%s），%.1fs 后重试: %s",
+                    what,
+                    decision.reason,
+                    decision.delay_s,
+                    exc,
+                )
+
+            try:
+                return self._governor.execute(_once, on_retry=_on_retry)
+            except urllib.error.HTTPError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 保持旧版网络失败包装
+                if isinstance(exc, RuntimeError):
                     raise
-                except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                    if attempt >= len(backoff):
-                        raise RuntimeError(f"{what}网络失败（已重试 {attempt} 次）: {exc}") from exc
-                    pause = backoff[attempt]
-                    logging.getLogger(__name__).warning(
-                        "%s 网络类失败（%s），%.0fs 后重试 (%d/%d)",
-                        what, exc, pause, attempt + 1, len(backoff),
-                    )
-                    time.sleep(pause)
-            raise RuntimeError(f"{what}网络失败: 不可达路径")
+                retries = max(0, _GOVERNOR_POLICY.max_attempts - 1)
+                raise RuntimeError(
+                    f"{what}网络失败（已重试 {retries} 次）: {exc}"
+                ) from exc
 
         def _compose(request: urllib.request.Request) -> dict[str, Any]:
             try:

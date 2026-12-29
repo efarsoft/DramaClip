@@ -176,17 +176,18 @@ class CloudGovernor:
         operation: Callable[[], T],
         *,
         cancel_event: threading.Event | None = None,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], None] | None = None,
         on_retry: Callable[[RetryDecision, BaseException], None] | None = None,
     ) -> T:
         """执行一次远端操作；每次尝试单独申请并发许可，退避期间释放许可。"""
+        wait = sleep or time.sleep
         last_exc: BaseException | None = None
         for attempt in range(1, max(1, self.policy.max_attempts) + 1):
             if cancel_event is not None and cancel_event.is_set():
                 raise CloudCallCancelled("云端调用在发起前被取消")
             try:
                 with self._semaphore:
-                    self._pace(sleep)
+                    self._pace(wait)
                     return operation()
             except Exception as exc:  # noqa: BLE001 - 需按统一分类决定重试或上抛
                 last_exc = exc
@@ -197,7 +198,7 @@ class CloudGovernor:
                     raise CloudCallCancelled("云端调用在重试等待前被取消") from exc
                 if on_retry is not None:
                     on_retry(decision, exc)
-                sleep(decision.delay_s)
+                wait(decision.delay_s)
         assert last_exc is not None
         raise last_exc
 
