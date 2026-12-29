@@ -23,6 +23,7 @@ from pathlib import Path
 
 from dramaclip.engines.narration.mode_vocab import MODE_POLICIES
 from dramaclip.engines.narration.prompt_rules import DETERMINISTIC_RULES, RULE_TEXTS
+from dramaclip.engines.narration.rule_registry import RULES
 
 _ROOT = Path(__file__).resolve().parents[1]
 _AUDIT_FILES = (
@@ -73,6 +74,21 @@ def _const(node: ast.AST | None) -> str:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
 
 
+def _severity(node: ast.AST | None) -> str:
+    """取等级实参：字面量或 rule_severity("key")，解析成最终等级。"""
+    value = _const(node)
+    if value:
+        return value
+    if isinstance(node, ast.Call) and node.args:
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if name == "rule_severity":
+            key = _const(node.args[0])
+            if key in RULES:
+                return RULES[key].severity
+    return ""
+
+
 def _quote_of(call: ast.Call) -> tuple[str, str]:
     """从 `prompt_quote=` 取出 (注册 key, 字面原文)。"""
     for keyword in call.keywords:
@@ -107,7 +123,7 @@ def _scan_file(path: Path) -> list[Check]:
             Check(
                 rule_id=_const(node.args[0]) if node.args else "",
                 layer=_const(node.args[1]) if len(node.args) > 1 else "",
-                severity=_const(node.args[2]) if len(node.args) > 2 else "",
+                severity=_severity(node.args[2]) if len(node.args) > 2 else "",
                 quote_key=quote_key,
                 quote_literal=quote_literal,
                 source=path.name,
@@ -126,7 +142,7 @@ def _scan_mode_rules() -> dict[str, str]:
             continue
         rule_id = _const(node.args[0])
         if rule_id.startswith("MODE_"):
-            rules[rule_id] = _const(node.args[1])
+            rules[rule_id] = _severity(node.args[1])
     return rules
 
 
