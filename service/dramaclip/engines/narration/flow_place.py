@@ -30,6 +30,22 @@ from dramaclip.engines.narration.scriptwriter import Script, ScriptSegment
 _FUZZY_ANCHOR_RATIO = 0.55
 _BUDGET_TOL_S = 0.5  # 预算判定容差：小超不退稿（渲染期收短兜底够用）
 _HOOK_MIN_CHARS = 6  # 首选钩子低于此字数视为无效，备选候选接管
+_HOOK_WEAK_PREFIXES = ("你好", "大家好", "哈喽", "嗨", "我是", "今天给大家", "欢迎来到")
+_HOOK_CONCRETE_HINTS = (
+    "死", "命", "钱", "债", "救", "杀", "骗", "跪", "打", "离", "婚",
+    "真相", "秘密", "为什么", "怎么会", "竟然", "没想到",
+)
+
+
+def _hook_rank(text: str) -> tuple[int, int, int, int]:
+    """候选钩子排序：非寒暄 > 长度有效 > 具体冲突词多 > 更长；平局保留首选。"""
+    cleaned = text.strip()
+    if not cleaned:
+        return (-1, -1, 0, 0)
+    clean = 0 if cleaned.startswith(_HOOK_WEAK_PREFIXES) else 1
+    valid = int(len(cleaned) >= _HOOK_MIN_CHARS)
+    concrete = sum(1 for hint in _HOOK_CONCRETE_HINTS if hint in cleaned)
+    return (clean, valid, concrete, len(cleaned))
 
 
 def transcript_index(
@@ -326,10 +342,10 @@ def place_flow(
         cursor_by_ep[number] = max(cursor_by_ep.get(number, 0.0), end)
     hook_line = flow.hook
     hook = hook_line.text.strip()
-    if len(hook) < _HOOK_MIN_CHARS and hook_line.alt is not None:
+    if hook_line.alt is not None:
         alt = hook_line.alt.text.strip()
-        if len(alt) >= len(hook):
-            hook = alt  # 多候选挑优：首选无效（空/过短）备选接管
+        if _hook_rank(alt) > _hook_rank(hook):
+            hook = alt  # 多候选挑优：首选寒暄/过短时备选取更具体的一句
     hook = hook or (placed[0].text if placed else "")
     cta = flow.cta.text.strip()
     return Script(hook=hook, segments=placed, cta=cta), overs, deduped, invalid_nos

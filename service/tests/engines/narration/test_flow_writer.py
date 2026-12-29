@@ -602,6 +602,35 @@ def test_hook_alt_takes_over_when_primary_weak(tmp_path: Path) -> None:
     assert script.hook == "备选钩子顶上来了"
 
 
+def test_hook_alt_replaces_greeting_opening(tmp_path: Path) -> None:
+    """首选是寒暄时即使够长也让备选接管（非寒暄 > 长度）。"""
+    payload = json.dumps(
+        {
+            "hook": {
+                "quote": "",
+                "text": "大家好，今天给大家讲一个家庭故事",
+                "alt": {"quote": "", "text": "她把丈夫的药倒进了老鼠洞"},
+            },
+            "segments": [
+                {"quote": "", "text": "一。"},
+                {"quote": "丈夫的病总不见好，是药里有人动了手脚", "text": "二。"},
+                {"quote": "那人终于登门", "text": "三。"},
+                {"quote": "", "text": "收尾。"},
+            ],
+            "cta": {"quote": "", "text": "引导。"},
+        },
+        ensure_ascii=False,
+    )
+    script = flow_writer.write_flow_script(
+        _AlwaysOkLlm(payload),
+        _episode_inputs(),
+        project_name="测试剧",
+        angle_block="",
+        trace_path=tmp_path / "trace.json",
+    )
+    assert script.hook == "她把丈夫的药倒进了老鼠洞"
+
+
 def test_judge_note_tier_recorded_without_reject(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

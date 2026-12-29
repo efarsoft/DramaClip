@@ -1,14 +1,15 @@
-"""规划链的有效增量闸：LLM 判官调用、失败降级、报告挂载与 strict 重写。
+"""规划链的有效增量闸：LLM 判官调用、失败降级、报告挂载与重写。
 
 判定与指标计算在 ``engines.narration.increment``；本模块只做编排：
 - 档位 off / 无解说文本 / raw_clip 跳过；
 - 判官不可用或失败 → untested 报告（不阻塞生成）；
 - 报告挂到 ``plan.increment``，由落库层写 increment_json；
-- strict 且判 fail 且给了重写回调时，带建议重写一轮并择优保留。
+- strict 判 fail 或出现连续 3 句以上纯复述时，带建议重写一轮并择优保留。
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,8 @@ from dramaclip.engines.narration.models import PlanData
 
 RewriteFn = Callable[[PlanData, list[str]], PlanData]
 _STATUS_RANK = {"ok": 3, "warn": 2, "untested": 1, "fail": 0}
+_PUNCT_RE = re.compile(r"[\s，。！？、：；…—“”‘’（）()·,.:;!?\"']+")
+_RETELL_STREAK_MIN = 3
 
 
 def transcript_from_material(material: Any) -> str:
@@ -54,6 +57,68 @@ def _narration_of(plan: PlanData) -> str:
 
 def _duration_of(plan: PlanData) -> float:
     return sum(max(0.0, seg.end - seg.start) for seg in plan.timeline)
+
+
+def _units_of(report: Any) -> list[Any]:
+    raw = report.get("units") if isinstance(report, dict) else getattr(report, "units", None)
+    return list(raw) if isinstance(raw, list) else []
+
+
+def retell_streak_quotes(report: Any) -> list[str]:
+    """报告里连续 3 个以上 plot_retell 单元的原句（定向重写靶子）。"""
+    runs: list[str] = []
+    current: list[str] = []
+
+    def flush() -> None:
+        nonlocal current
+        if len(current) >= _RETELL_STREAK_MIN:
+            runs.extend(current)
+        current = []
+
+    for unit in _units_of(report):
+        if not isinstance(unit, dict):
+            continue
+        if str(unit.get("label") or "") == "plot_retell":
+            quote = str(unit.get("quote") or "").strip()
+            if quote:
+                current.append(quote)
+        else:
+            flush()
+    flush()
+    return runs
+
+
+def _norm(text: str) -> str:
+    return _PUNCT_RE.sub("", str(text or ""))
+
+
+def _is_template_plan(plan: PlanData) -> bool:
+    """方案是否由非身份出片模板生成（模板卡才启用 advisory 连续复述定向重写，控成本）。"""
+    snapshot = getattr(plan, "template_policy", None)
+    if not isinstance(snapshot, dict):
+        return False
+    template_id = str(snapshot.get("template_id") or "")
+    base = str(snapshot.get("base") or "")
+    return bool(template_id and template_id != base)
+
+
+def retell_streak_target_ids(plan: PlanData, report: Any) -> list[str]:
+    """把连续复述原句映射到方案槽位 id，供规则族只重写这些槽（最多 6 槽）。"""
+    quotes = retell_streak_quotes(report)
+    if not quotes:
+        return []
+    slots = [(item.id, _norm(item.text)) for item in plan.narration_texts]
+    ids: list[str] = []
+    for quote in quotes:
+        needle = _norm(quote)
+        if not needle:
+            continue
+        for slot_id, text in slots:
+            if needle in text or text in needle:
+                if slot_id not in ids:
+                    ids.append(slot_id)
+                break
+    return ids[:6]
 
 
 def _check(
@@ -110,13 +175,23 @@ def apply_increment_gate(
         f"有效增量自检：{report.status}（增量句 {metrics.get('increment_units', 0)}，"
         f"观点清晰度 {metrics.get('viewpoint_clarity', 0)}）",
     )
-    if (
-        level == increment.LEVEL_STRICT
-        and report.status == "fail"
-        and rewrite is not None
-        and str(settings.get("narration.rewrite_loop", "1")) == "1"
-    ):
-        hints = report.rewrite_hints[:4] or ["按有效增量自检建议补一句基于剧情的分析或主观点"]
+    streak = retell_streak_quotes(report)
+    rewrite_loop = str(settings.get("narration.rewrite_loop", "1")) == "1"
+    strict_fail = level == increment.LEVEL_STRICT and report.status == "fail"
+    streak_rewrite = (
+        bool(streak) and _is_template_plan(plan) and report.status in {"warn", "fail"}
+    )
+    should_rewrite = rewrite is not None and rewrite_loop and (strict_fail or streak_rewrite)
+    if should_rewrite and rewrite is not None:
+        hints = list(report.rewrite_hints[:4])
+        if streak:
+            sample = "；".join(quote[:40] for quote in streak[:2])
+            hints.insert(
+                0,
+                "连续复述段改成「剧情触发→判断/分析→回扣观点」，保留事实但不要逐句复述："
+                + sample,
+            )
+        hints = hints[:5] or ["按有效增量自检建议补一句基于剧情的分析或主观点"]
         try:
             rewritten = rewrite(plan, hints)
             second = _check(
@@ -125,15 +200,22 @@ def apply_increment_gate(
             )
             rewritten = rewritten.model_copy(update={"increment": second.to_json()})
             better = _STATUS_RANK.get(second.status, 0) > _STATUS_RANK.get(report.status, 0)
-            same_more = (
-                _STATUS_RANK.get(second.status, 0) == _STATUS_RANK.get(report.status, 0)
-                and int(second.metrics.get("increment_units", 0))
+            same_rank = _STATUS_RANK.get(second.status, 0) == _STATUS_RANK.get(report.status, 0)
+            more_units = (
+                int(second.metrics.get("increment_units", 0))
                 > int(report.metrics.get("increment_units", 0))
             )
+            fewer_streak = len(retell_streak_quotes(second)) < len(streak)
+            same_more = same_rank and (more_units or (fewer_streak and bool(streak)))
             if better or same_more:
                 plan = rewritten
                 report = second
-                notifier.log("info", "有效增量重写稿更优，采用重写稿")
+                notifier.log(
+                    "info",
+                    "有效增量定向重写稿更优，采用重写稿"
+                    f"（增量句 {metrics.get('increment_units', 0)}→"
+                    f"{second.metrics.get('increment_units', 0)}）",
+                )
             else:
                 notifier.log("warning", "有效增量重写稿未更优，保留原稿")
         except Exception as exc:  # noqa: BLE001 - 重写失败保留原稿

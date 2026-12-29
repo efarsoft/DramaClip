@@ -386,6 +386,7 @@ def _rewrite_copy_until_retellable(
     )
 
     def rewrite(current: PlanData, hints: list[str]) -> PlanData:
+        target_ids = increment_gate.retell_streak_target_ids(current, current.increment)
         return copywriter.write_plan_copy(
             current,
             material,
@@ -394,6 +395,7 @@ def _rewrite_copy_until_retellable(
             angle_block=angle_block,
             trace_dir=trace_dir,
             rewrite_notes="有效增量自检建议：" + "；".join(hints),
+            **({"target_ids": target_ids} if target_ids else {}),
         )
 
     return increment_gate.apply_increment_gate(

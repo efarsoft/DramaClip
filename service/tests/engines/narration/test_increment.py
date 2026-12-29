@@ -371,6 +371,72 @@ def test_increment_gate_degrades_to_untested_on_llm_failure(
     assert any("跳过" in line for line in notifier.lines)
 
 
+def test_increment_gate_targeted_rewrite_for_retell_streak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """advisory 下出现连续纯复述也定向重写一次，且只重写复述槽位。"""
+    first = _units(
+        _unit("她推门进来，全场安静。", "plot_retell"),
+        _unit("这段婚姻本来就是一场交易。", "plot_retell"),
+        _unit("其实她要的不是钱，而是认错。", "plot_retell"),
+    )
+    rewritten_text = "她要的不是钱，而是认错。这段婚姻不是交易，是两个人都等着对方先低头。"
+    second = {
+        "thesis": "她要的不是钱，而是认错",
+        "viewpoint_clarity": 4,
+        "units": [
+            _unit("她要的不是钱，而是认错。", "thesis"),
+            _unit("这段婚姻不是交易，是两个人都等着对方先低头。", "analysis"),
+        ],
+    }
+
+    class _SequenceClient:
+        def __init__(self) -> None:
+            self.answers = [first, second]
+            self.calls = 0
+
+        def chat_json(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            self.calls += 1
+            return self.answers.pop(0)
+
+    client = _SequenceClient()
+    monkeypatch.setattr(increment, "client_for", lambda *_a, **_k: client)
+    notifier = _Notifier()
+    plan = _flow_plan().model_copy(
+        update={
+            "retell_passed": True,
+            "template_policy": {
+                "template_id": "t_a0000004",
+                "base": "dialogue_narration",
+            },
+        }
+    )
+    seen: list[tuple[list[str], list[str]]] = []
+
+    def rewrite(current: PlanData, hints: list[str]) -> PlanData:
+        seen.append((hints, increment_gate.retell_streak_target_ids(current, current.increment)))
+        return current.model_copy(
+            update={
+                "narration_texts": [
+                    NarrationText(id="n1", text=rewritten_text)
+                ]
+            }
+        )
+
+    out = increment_gate.apply_increment_gate(
+        notifier,
+        plan,
+        {"narration.increment_level": "advisory"},
+        rewrite=rewrite,
+    )
+    assert len(seen) == 1
+    assert seen[0][0][0].startswith("连续复述段")
+    assert seen[0][1] == ["n1"]
+    assert client.calls == 2
+    assert out.increment is not None and out.increment["status"] == "ok"
+    assert out.narration_texts[0].text == rewritten_text
+
+
 def test_quality_gate_heeds_increment_report() -> None:
     base = _flow_plan()
     ok = base.model_copy(
