@@ -11,6 +11,7 @@ import json
 import re
 import urllib.error
 import urllib.request
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -254,6 +255,91 @@ def test_plain_401_still_fails_fast(monkeypatch: pytest.MonkeyPatch) -> None:
     sleeps = _patch_transport(monkeypatch, _governor_blocked(calls, b'{"error":"bad key"}'))
     with pytest.raises(llm_client.LlmUnavailable, match="401"):
         llm_client.client_for(_CONFIGURED).ping()
+    assert calls == [1]
+    assert sleeps == []
+
+
+class _JsonResponse:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self._raw = json.dumps(payload).encode("utf-8")
+
+    def __enter__(self) -> _JsonResponse:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self._raw
+
+
+def test_retry_after_overrides_fixed_llm_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = llm_client.client_for(_CONFIGURED)
+    attempts = 0
+    sleeps: list[float] = []
+
+    def fake_urlopen(_request: object, timeout: float | None = None) -> _JsonResponse:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            headers = Message()
+            headers["Retry-After"] = "1"
+            raise urllib.error.HTTPError(
+                "https://x/v1/chat/completions",
+                429,
+                "rate limited",
+                headers,
+                io.BytesIO(b"slow down"),
+            )
+        return _JsonResponse({"ok": True})
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(llm_client.time, "sleep", sleeps.append)
+
+    body = client._urlopen_with_429_backoff({}, b"{}")  # noqa: SLF001
+
+    assert body == {"ok": True}
+    assert attempts == 2
+    assert sleeps == [1.0]
+
+
+def test_retry_after_is_capped_for_long_server_values() -> None:
+    headers = Message()
+    headers["Retry-After"] = "999"
+    exc = urllib.error.HTTPError(
+        "https://x/v1/chat/completions", 503, "unavailable", headers, io.BytesIO(b"")
+    )
+
+    wait = llm_client._http_retry_wait(exc, 1, (30.0, 60.0))  # noqa: SLF001
+
+    assert wait == llm_client._MAX_RETRY_AFTER_S
+
+
+def test_daily_quota_429_fails_without_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+    sleeps: list[float] = []
+
+    def fake_urlopen(_request: object, timeout: float | None = None) -> Any:
+        calls.append(1)
+        body = json.dumps(
+            {"error": {"message": "PerDay quota exceeded, please recharge"}}
+        ).encode("utf-8")
+        raise urllib.error.HTTPError(
+            "https://x/v1/chat/completions",
+            429,
+            "quota",
+            {},
+            io.BytesIO(body),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(llm_client.time, "sleep", sleeps.append)
+
+    with pytest.raises(llm_client.LlmQuotaExceeded, match="额度耗尽"):
+        llm_client.client_for(_CONFIGURED)._urlopen_with_429_backoff(  # noqa: SLF001
+            {}, b"{}"
+        )
+
     assert calls == [1]
     assert sleeps == []
 

@@ -80,13 +80,17 @@ def _probe_once(config: LlmConfig) -> str:
 
 
 def precheck_or_warn(config: LlmConfig, warn: Any) -> bool:
-    """预检并留痕；返回 True=可继续（OK 或 SKIPPED），False=余额不足应拦。"""
+    """预检并留痕；当前策略始终放行，余额不足只产生警告。
+
+    预检端点由中转站实现，缺字段、超时或计费口径不同都可能误判；因此不能用它
+    硬拦用户手动导出。真正的 PerDay/余额类 429 会在 LLM 调用时分类为
+    ``LlmQuotaExceeded``，由作业层停止后续批处理。
+    """
     verdict = probe_quota(config)
     if verdict == EXHAUSTED:
         warn(
             "LLM 额度预检：余额不足——批量出片可能中途碰墙 "
             "（充值后重跑；预检为 fail-open，此提示不拦出片）"
         )
-        return True  # fail-open：只警告不拦（业主裁决点：拦还是警告）
     return True
 

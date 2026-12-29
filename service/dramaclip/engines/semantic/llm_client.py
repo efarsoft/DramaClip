@@ -13,6 +13,7 @@ from typing import Any
 
 from dramaclip.engines import llm_trace
 from dramaclip.engines.semantic import llm_budget
+from dramaclip.infra import cloud_governor
 from dramaclip.infra.openai_http import (
     auth_headers,
     chat_endpoint,
@@ -23,7 +24,9 @@ from dramaclip.infra.redaction import redact_secrets, redact_sensitive
 
 _REQUEST_TIMEOUT_S = 60
 _NET_RETRY_BACKOFF = (5.0, 15.0)  # 网络类失败短退避：抖动型故障两轮内多数自愈
-_429_BACKOFF = [30, 60, 120]
+#: 表长同时是终止阈值：前两档为实际等待，第 3 次可重试失败直接终止。
+_429_BACKOFF = (30.0, 60.0, 120.0)
+_MAX_RETRY_AFTER_S = 120.0
 #: 默认输出预算。不给时网关默认值常只有几百～4096，长一点的 JSON 直接
 #: finish_reason=length（2026-12-08 交叉解说第 1、2 条即此）。
 #: 实测本机网关 8K/32K/64K 都接受（200 + finish_reason=stop），
@@ -188,6 +191,19 @@ def _retryable_http(code: int, detail: str) -> bool:
     LLM 调用没有副作用，重试不会重复计费。
     """
     return code == 429 or _is_governor(detail) or 500 <= code < 600
+
+
+def _http_retry_wait(
+    exc: urllib.error.HTTPError, failure_count: int, backoff: tuple[float, ...]
+) -> float:
+    """限流/网关错误的等待秒数；厂商给了 Retry-After 时优先遵守并封顶。"""
+    retry_after = cloud_governor.parse_retry_after(exc.headers.get("Retry-After"))
+    if retry_after is not None:
+        return min(retry_after, _MAX_RETRY_AFTER_S)
+    if not backoff:
+        return 0.0
+    index = min(max(0, failure_count - 1), len(backoff) - 1)
+    return backoff[index]
 
 
 def _classify_http_error(exc: urllib.error.HTTPError) -> LlmUnavailable:
@@ -499,9 +515,9 @@ class LlmClient:
                     # 不重试的客户端第一次 429 就到这：说「重试耗尽」是假话
                     tail = "重试耗尽" if self._rate_backoff else "限流"
                     raise LlmUnavailable(f"LLM 请求失败: {exc.code} {tail}") from exc
-                wait = self._rate_backoff[rate_failures - 1]
+                wait = _http_retry_wait(exc, rate_failures, self._rate_backoff)
                 logger.warning(
-                    "LLM %s 限流（%s），%ds 后重试 (%d/%d)",
+                    "LLM %s 限流（%s），%.0fs 后重试 (%d/%d)",
                     exc.code,
                     "governor" if _is_governor(detail) else "rate",
                     wait, rate_failures, len(self._rate_backoff),
@@ -626,9 +642,9 @@ class LlmClient:
                     # 不重试的客户端第一次 429 就到这：说「重试耗尽」是假话
                     tail = "重试耗尽" if self._rate_backoff else "限流"
                     raise LlmUnavailable(f"LLM 请求失败: {exc.code} {tail}") from exc
-                wait = self._rate_backoff[rate_failures - 1]
+                wait = _http_retry_wait(exc, rate_failures, self._rate_backoff)
                 logger.warning(
-                    "LLM %s 限流（%s），%ds 后重试 (%d/%d)",
+                    "LLM %s 限流（%s），%.0fs 后重试 (%d/%d)",
                     exc.code,
                     "governor" if _is_governor(detail) else "rate",
                     wait, rate_failures, len(self._rate_backoff),
