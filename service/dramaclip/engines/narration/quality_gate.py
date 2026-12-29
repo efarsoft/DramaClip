@@ -30,6 +30,7 @@ REASON_RETELL_UNTESTED = "quality_retell_untested"
 REASON_INCREMENT_FAILED = "quality_increment_failed"
 REASON_ORIGINAL_INCOMPLETE = "quality_original_incomplete"
 REASON_ENDING_FAILED = "quality_ending_failed"
+REASON_RHYTHM_STAGNANT = "quality_rhythm_stagnant"
 REASON_LONG_INTRO_MISSING = "quality_long_intro_missing"
 REASON_MODE_STRUCTURE = "quality_mode_structure"
 REASON_FABRICATION = "quality_fabrication"
@@ -51,6 +52,7 @@ _DIMENSION: dict[str, str] = {
     REASON_ORIGINAL_INCOMPLETE: "Q4",
     REASON_MODE_STRUCTURE: "Q4",
     REASON_ENDING_FAILED: "Q5",
+    REASON_RHYTHM_STAGNANT: "Q5",
 }
 
 #: mode_audit 规则 → 质量门升级（L1）与镜像（L2）。
@@ -97,6 +99,7 @@ _ENDING_PATTERNS = (
 _HOOK_MIN_POWER = 7.0
 _HOOK_OPENING_CHARS = 60
 _HALF_SENTENCE_TOLERANCE_S = 0.25
+_RHYTHM_GAP_S = 45.0  # 连续无新旁白超过此秒数只报 L2 节奏建议，不拦出片
 #: 相邻时间轴段因帧取整产生的缝/重叠不视为换源跳切。
 _CONTINUOUS_BOUNDARY_TOLERANCE_S = 0.25
 _LONG_INTRO_RE = re.compile(r"^long(\d+)-intro$")
@@ -368,6 +371,49 @@ def _ending_rows(plan: PlanData) -> list[dict[str, Any]]:
     ]
 
 
+def _rhythm_rows(plan: PlanData) -> list[dict[str, Any]]:
+    """Q5 节奏建议：输出时间轴上超过 45 秒没有新旁白信息视为停滞（L2）。"""
+    policy = _policy_of(plan.mode)
+    if policy is None or not policy.tts or not plan.timeline:
+        return []
+    elapsed = 0.0
+    last_info_at: float | None = None
+    last_index = 0
+    longest: tuple[float, int, int] | None = None
+    for index, segment in enumerate(plan.timeline):
+        start = elapsed
+        elapsed += max(0.0, segment.end - segment.start)
+        if not segment.narration_id:
+            continue
+        if last_info_at is None:
+            if start > _RHYTHM_GAP_S:
+                longest = (start, 0, index)
+        else:
+            gap = start - last_info_at
+            if gap > _RHYTHM_GAP_S and (longest is None or gap > longest[0]):
+                longest = (gap, last_index, index)
+        last_info_at = elapsed
+        last_index = index
+    if last_info_at is not None:
+        tail = elapsed - last_info_at
+        if tail > _RHYTHM_GAP_S and (longest is None or tail > longest[0]):
+            longest = (tail, last_index, len(plan.timeline) - 1)
+    if longest is None:
+        return []
+    gap, start_idx, end_idx = longest
+    return [
+        _row(
+            REASON_RHYTHM_STAGNANT,
+            message=f"节奏停滞：第 {start_idx + 1}–{end_idx + 1} 段之间 {gap:.0f}s 无新旁白信息",
+            location=f"timeline[{start_idx}]",
+            fix_hint="在长原声/长停顿中补一句承接或判断，或压缩该段，让每 30–40 秒有新事实或变化",
+            evidence=[f"连续 {gap:.0f}s 无新旁白（阈值 {_RHYTHM_GAP_S:g}s）"],
+            quality_level="L2",
+            dimension="Q5",
+        )
+    ]
+
+
 def _has_contiguous_source_neighbor(
     segments: Sequence[Any],
     index: int,
@@ -633,8 +679,9 @@ def apply(
         replace |= hook_rules
         rows.extend(_hook_rows(plan, material, score_dims))
 
-    replace |= {REASON_ENDING_FAILED}
+    replace |= {REASON_ENDING_FAILED, REASON_RHYTHM_STAGNANT}
     rows.extend(_ending_rows(plan))
+    rows.extend(_rhythm_rows(plan))
 
     original = _original_rows(plan, material)
     if original is not None:

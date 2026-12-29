@@ -220,6 +220,31 @@ def test_cta_ending_passes() -> None:
     assert _codes(plan) == []
 
 
+def test_rhythm_stagnant_is_q5_advisory() -> None:
+    plan = PlanData(
+        mode="full_narration",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=3.0, audio="ducked", narration_id="n1"
+            ),
+            TimelineSegment(episode_id="ep1", start=3.0, end=53.0, audio="original"),
+            TimelineSegment(
+                episode_id="ep1", start=53.0, end=56.0, audio="ducked", narration_id="n2"
+            ),
+        ],
+        narration_texts=[
+            NarrationText(id="n1", text="总裁忽然摔门，她抬头冷笑。"),
+            NarrationText(id="n2", text="后面更狠——点进去看全集。"),
+        ],
+    )
+    out = quality_gate.apply(plan, score_dims={"hook_power": 8.0})
+    row = next(r for r in _rows(out) if r["reason_code"] == "quality_rhythm_stagnant")
+    assert row["dimension"] == "Q5"
+    assert row["quality_level"] == "L2"
+    assert "50s" in str(row["evidence"])
+    assert quality_gate.state_of_defects(out.defects) == "pass"
+
+
 def test_long_story_missing_all_intros() -> None:
     plan = PlanData(
         mode="long_story",

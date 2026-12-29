@@ -85,6 +85,7 @@ const QUALITY_REASON_NAMES: Readonly<Record<string, string>> = {
   quality_increment_failed: '有效增量不足',
   quality_original_incomplete: '原声回合被切断',
   quality_ending_failed: '结尾没收住',
+  quality_rhythm_stagnant: '节奏停滞',
   quality_long_intro_missing: '长剧情缺导语',
   quality_mode_structure: '模式结构不达标',
   quality_fabrication: '疑似编造',
