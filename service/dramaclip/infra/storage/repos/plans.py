@@ -114,12 +114,45 @@ def set_gate(
     conn.commit()
 
 
+def _narration_body(plan_data: Any) -> str:
+    """解说正文拼接（指纹比较用）：只看 narration_texts 的 text，不看音频/时间轴。"""
+    if not isinstance(plan_data, dict):
+        return ""
+    items = plan_data.get("narration_texts") or []
+    texts = [
+        str(item.get("text") or "").strip()
+        for item in items
+        if isinstance(item, dict)
+    ]
+    return "\n".join(texts)
+
+
 def update_plan_data(conn: sqlite3.Connection, plan_id: str, plan_data: dict[str, Any]) -> None:
-    """配音回填后把 plan_data 写回（audio_path / duration）。"""
-    conn.execute(
-        "UPDATE narration_plans SET plan_data = ? WHERE id = ?",
-        (json.dumps(plan_data, ensure_ascii=False), plan_id),
-    )
+    """配音回填后把 plan_data 写回（audio_path / duration）。
+
+    若回写把文案本身改了（narration_texts 正文与库里旧稿不一致），
+    旧的三列评分立刻清空——分数是给旧稿的，留着就是过期分数误导排序与质量门。
+    """
+    row = conn.execute(
+        "SELECT plan_data FROM narration_plans WHERE id = ?", (plan_id,)
+    ).fetchone()
+    text_changed = False
+    if row is not None and row[0]:
+        try:
+            text_changed = _narration_body(json.loads(row[0])) != _narration_body(plan_data)
+        except (TypeError, ValueError):
+            text_changed = False
+    if text_changed:
+        conn.execute(
+            "UPDATE narration_plans SET plan_data = ?, score_total = NULL, score_dims = NULL,"
+            " suggestion = NULL WHERE id = ?",
+            (json.dumps(plan_data, ensure_ascii=False), plan_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE narration_plans SET plan_data = ? WHERE id = ?",
+            (json.dumps(plan_data, ensure_ascii=False), plan_id),
+        )
     conn.commit()
 
 

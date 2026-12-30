@@ -3,6 +3,15 @@
 每条规则一份只读定义；提示词组装从这里的 text 取原文，审查 finding 的
 默认等级也从这里取（见 rule_severity），同一 id 不允许出现两种互相矛盾
 的等级——冲突由一致性门禁在测试期暴露。
+
+等级 → 消费端后果（同一 severity 在三个消费端后果不同，改等级前先看这张表）：
+- 生成链 audit_script：hard 违规 → 拒稿重掷一轮（带 prompt 原句与违例明细）；
+  soft → 进 trace / 回喂名单才回喂。
+- 质量门 quality_gate（L1）：hard → quality_hold（人工「强制导出」可放行）；
+  untested → 默认不放行（评分不可用类除外）。
+- copy_audit / conversion：hard → grade 落 draft → 导出守卫拦（L0 blockers，任何开关不可绕）。
+- 正向吸引力规则（payoff_land / info_gap_used / line_hook）：只有教学文本，无 finding、
+  不进任何 L1——故意不写代码检查。
 """
 
 from __future__ import annotations
@@ -65,11 +74,13 @@ RULES: dict[str, Rule] = {
         scope=("*",),
         severity="soft",
         text=(
-            "hook 必须落在具体冲突事实上（直接冲突、身份/地位反差、秘密/误会、"
-            "倒计时/期限、身份揭示，或明确的生死/数字代价，至少一种），"
-            "从现场瞬间或人物处境切入，禁上帝视角复盘，禁「他竟然…」式空泛悬念；"
+            "hook 第一句必须同时立住两件事：我站谁（具体的人+处境/赌注）与"
+            "凭什么（打破一个默认预期，让观众冒出「接下来怎么办」的问题）；"
+            "预期差可从直接冲突、身份/地位反差、秘密/误会、倒计时/期限、"
+            "身份揭示五处取，任选其一；只有冲突事件没有预期差"
+            "（纯打脸/下跪/耳光式开场）不算钩子，禁上帝视角复盘，禁「他竟然…」式空泛悬念；"
         ),
-        fix_hint="把钩子换成现场瞬间里的具体冲突事实，不用空泛悬念",
+        fix_hint="第一句同时立住「我站谁」与「凭什么」，别只堆冲突画面",
         finding_ids=("STRUCT_HOOK_FACT", "STRUCT_HOOK_ANCHOR", "FUND_HOOK_PAYOFF"),
     ),
     "question_ending_cap": Rule(
@@ -105,8 +116,8 @@ RULES: dict[str, Rule] = {
         scope=("*",),
         severity="soft",
         text=(
-            "每 3–5 秒或每场戏至少给一种可见变化（信息新增、关系反转、身份揭示、"
-            "利益变化、情绪升级、风险逼近）；"
+            "连续的事件复述不超过四段，中间至少给一种可见变化（信息新增、关系反转、"
+            "身份揭示、利益变化、情绪升级、风险逼近）；"
             "关键情绪转折处用环境、肢体体感或动作细节呈现，"
             "不设固定段落配额，不每段硬塞；禁直呼「愤怒/悲伤」这类情绪名词"
         ),
@@ -165,7 +176,12 @@ RULES: dict[str, Rule] = {
             "cta 是可选项，不强制：多数题材靠剧情、故事性与吸引力让人自己点进去，"
             "收尾自然停在悬念或情绪最高点就成立，不必加导看口播；"
             "确实需要（连播、合集这类要指路的形态）才写，"
-            "写了要承接本段情绪、导看动作单独成句、话术随情绪变化，禁固定模板复读"
+            "写了要承接本段情绪、导看动作单独成句、话术随情绪变化，禁固定模板复读；"
+            "收尾停在情绪最高点的具体悬念上（例：她这口委屈，憋到第三十八集才吐出来）——"
+            "按本段情绪选一档句式骨架：悬念未揭（未出的结果悬着：那封信到底是谁送的，还没人知道）／"
+            "憋屈待爆（情绪憋到临界：她这一巴掌，迟早要还回来）／"
+            "爽点回甘（刚落的爽回扣一句：这一桌，她掀的是婚，也是十年的委屈）。"
+            "确实要指路，就用与情绪同频的一句话，禁「点击左下角」式模板句复读"
         ),
         fix_hint="CTA 可选；写了才需导看动作单独成句并承接本段情绪",
         finding_ids=(
@@ -173,6 +189,36 @@ RULES: dict[str, Rule] = {
             "COPY_CTA_NOT_STANDALONE",
             "MODE_INTRO_NO_CTA",
         ),
+    ),
+    "payoff_land": Rule(
+        id="payoff_land",
+        scope=("*",),
+        severity="soft",
+        text=(
+            "承诺的爽/痛必须落到可感知的具体结果（谁得到了什么、谁失去了什么），"
+            "不许停在「他愣住了」这类空反应"
+        ),
+        fix_hint="把空反应换成落地结果：谁得到了什么、谁失去了什么",
+    ),
+    "info_gap_used": Rule(
+        id="info_gap_used",
+        scope=("*",),
+        severity="soft",
+        text=(
+            "有机会就用信息差：「观众知道角色不知道」或反之，"
+            "并让这个差制造一次错位反应（角色自信地走向陷阱 / 观众提前捏汗）"
+        ),
+        fix_hint="把信息差落到一次错位反应上：角色自信地走向陷阱 / 观众提前捏汗",
+    ),
+    "line_hook": Rule(
+        id="line_hook",
+        scope=("*",),
+        severity="soft",
+        text=(
+            "段尾停在半拍上（剑落一半/身份将出口），下一句才有揭晓——"
+            "不许把事件讲圆再收"
+        ),
+        fix_hint="段尾停在半拍上，下一句才揭晓，别把事件讲圆再收",
     ),
     "speaker_tag_realname": Rule(
         id="speaker_tag_realname",
@@ -334,6 +380,11 @@ FINDING_SEVERITY: dict[str, str] = {
 
 #: 等级随命中形态变化的 finding（不在静态表里，由 finding_severity 直接判定）。
 DYNAMIC_FINDING_IDS: frozenset[str] = frozenset({"COPY_CTA_NOT_STANDALONE"})
+
+#: 只做教学、无 finding 的正向规则：
+#: 它们只有提示词原文，故意不写代码检查（正则查不出「钩子的锐度」，只会误杀）；
+#: 因此不算孤儿规则，不要求被 audit 的 prompt_quote 引用。
+PROMPT_ONLY_RULES: frozenset[str] = frozenset({"payoff_land", "info_gap_used", "line_hook"})
 
 
 def finding_severity(finding_id: str, *, glued: bool = False) -> str:

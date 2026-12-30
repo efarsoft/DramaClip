@@ -236,3 +236,34 @@ def test_corrupt_json_degrades_instead_of_raising(
     )
     detail = plans_repo.get(memory_db, plan_id)
     assert detail is not None and detail["plan_data"] == {}
+
+
+def test_update_plan_data_clears_scores_when_narration_text_changed(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """改稿（narration_texts 正文变了）→ 旧三列评分清空，不再拿旧稿分数当真。"""
+    project_id = _seed_project(memory_db)
+    plan_data = {
+        "mode": "full_narration",
+        "narration_texts": [{"id": "n1", "text": "旧稿的解说文案。"}],
+        "timeline": [],
+    }
+    row = plans_repo.create(
+        memory_db, project_id, "full_narration", ["ep1"], plan_data, batch_id="b1"
+    )
+    plans_repo.set_scores(memory_db, str(row["id"]), 7.5, {"hook_power": 8.0}, "旧建议")
+
+    same = {**plan_data, "timeline": [{"episode_id": "ep1", "start": 0.0, "end": 2.0}]}
+    plans_repo.update_plan_data(memory_db, str(row["id"]), same)
+    kept = plans_repo.get(memory_db, str(row["id"]))
+    assert kept["score_total"] == 7.5, "文案没变（只是补了时间轴/音频）→ 分数保留"
+
+    changed = {
+        **plan_data,
+        "narration_texts": [{"id": "n1", "text": "改过的解说文案。"}],
+    }
+    plans_repo.update_plan_data(memory_db, str(row["id"]), changed)
+    cleared = plans_repo.get(memory_db, str(row["id"]))
+    assert cleared["score_total"] is None
+    assert cleared["score_dims"] is None
+    assert cleared["suggestion"] is None

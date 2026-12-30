@@ -8,6 +8,7 @@ engines/narration/mode_vocab.py（flows 与 api 同向引入，不再有惰性�
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -128,10 +129,45 @@ def _score_batch(
         )
     except Exception as exc:  # noqa: BLE001 - 评分失败不挡规划 job（业主红线）
         context.notifier.log("warn", f"方案评分跳过（不影响方案生成）: {exc}")
+        # 评分调用失败（限流/超时/网络）不是内容不合格——
+        # 把钩子未测行改记为 score_unavailable：导出守卫对它 fail-open（放行+标记），
+        # 不再让一夜的云端抖动变成「0 条成品 + 整批待处理」。
+        for failed_row in rows:
+            try:
+                plan = PlanData.model_validate(failed_row["plan_data"]).model_copy(
+                    update={"defects": list(failed_row.get("defects") or [])}
+                )
+                updated = quality_gate.mark_score_unavailable(plan)
+                new_status = grade(updated)
+                if new_status != failed_row.get("status") or updated.defects != list(
+                    failed_row.get("defects") or []
+                ):
+                    plans_repo.set_gate(
+                        context.conn,
+                        str(failed_row.get("id")),
+                        status=new_status,
+                        defects_json=(
+                            json.dumps(updated.defects, ensure_ascii=False)
+                            if updated.defects
+                            else None
+                        ),
+                    )
+            except Exception as mark_exc:  # noqa: BLE001 - 标记失败不拖垮评分尾部
+                context.notifier.log(
+                    "warn", f"评分不可用标记跳过 {failed_row.get('id')}: {str(mark_exc)[:100]}"
+                )
         return
     by_id = {str(row.get("id")): row for row in rows}
     for plan_id, entry in scored.items():
-        dims = entry["dims"]
+        dims = dict(entry["dims"] or {})
+        row = by_id.get(str(plan_id))
+        if row is not None:
+            # 把评分时的文案指纹记进 score_dims——改稿后指纹对不上就是
+            # 「分数过期」，读接口据此标 score_stale，质量门不再拿过期分做硬拦截。
+            with contextlib.suppress(Exception):  # 指纹只是过期判据，算不出就不记
+                dims["_text_sig"] = quality_gate.text_signature(
+                    PlanData.model_validate(row["plan_data"])
+                )
         plans_repo.set_scores(
             context.conn,
             plan_id,
@@ -139,7 +175,6 @@ def _score_batch(
             dims,
             str(entry.get("suggestion") or ""),
         )
-        row = by_id.get(str(plan_id))
         if row is None:
             continue
         try:

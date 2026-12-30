@@ -97,7 +97,16 @@ def assert_renderable(
         reason in quality_gate.UNTESTED_REASONS for reason in reasons
     )
     allow_untested = untested_only and allow_untested_quality
-    if status == "needs_review" and not (force_quality_hold or allow_untested):
+    # 评分调用失败（限流/超时/网络）不是内容不合格——fail-open：
+    # 只标「评分缺失，质量未验证」，不拦导出也不推 wait；never-scored 仍按原 untested 处理。
+    score_unavailable_only = (
+        state == "untested"
+        and bool(reasons)
+        and all(reason in quality_gate.SCORE_UNAVAILABLE_REASONS for reason in reasons)
+    )
+    if status == "needs_review" and not (
+        force_quality_hold or allow_untested or score_unavailable_only
+    ):
         label = "未测" if state == "untested" else "未达标"
         raise RenderGuardRejected(
             REASON_QUALITY_HOLD,
@@ -114,7 +123,9 @@ def assert_renderable(
             f"方案质量未达标（{_quality_reason_text(reasons)}），"
             "需人工确认「强制导出」后放行",
         )
-    if state == "untested" and not (force_quality_hold or allow_untested_quality):
+    if state == "untested" and not (
+        force_quality_hold or allow_untested_quality or score_unavailable_only
+    ):
         raise RenderGuardRejected(
             REASON_QUALITY_HOLD,
             f"方案质检未测（{_quality_reason_text(reasons)}）——未测不等于通过，"

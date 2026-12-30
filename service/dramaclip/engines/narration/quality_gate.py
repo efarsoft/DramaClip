@@ -11,6 +11,7 @@ quality_level / evidence 字段；L2 建议行也落同一张表（quality_level
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Sequence
 from typing import Any
@@ -37,9 +38,18 @@ REASON_LONG_INTRO_MISSING = "quality_long_intro_missing"
 REASON_MODE_STRUCTURE = "quality_mode_structure"
 REASON_FABRICATION = "quality_fabrication"
 REASON_SCORE_LOW = "quality_score_low"
+#: 评分调用失败（网络/限流/超时/额度）——不是内容不合格，是「没测成」。
+#: 与 never-scored（没配 LLM / 没跑过评分）分开：前者导出守卫默认放行（fail-open），
+#: 后者仍是 untested 默认不放行。
+REASON_SCORE_UNAVAILABLE = "quality_score_unavailable"
 
 #: 未测标记码：state=fail 优先于 untested 优先于 pass（见 state_of）。
-UNTESTED_REASONS = frozenset({REASON_HOOK_UNTESTED, REASON_RETELL_UNTESTED})
+UNTESTED_REASONS = frozenset(
+    {REASON_HOOK_UNTESTED, REASON_RETELL_UNTESTED, REASON_SCORE_UNAVAILABLE}
+)
+
+#: 「没测成」类：只说明评分/复述基础设施故障，导出守卫对它们 fail-open（不拦，只标）。
+SCORE_UNAVAILABLE_REASONS = frozenset({REASON_SCORE_UNAVAILABLE})
 
 #: 重写循环自己管理的行：apply / apply_hook 永不覆盖。
 _RETELL_RULES = frozenset({REASON_RETELL_FAILED, REASON_RETELL_UNTESTED})
@@ -57,6 +67,7 @@ _DIMENSION: dict[str, str] = {
     REASON_ENDING_FAILED: "Q5",
     REASON_RHYTHM_STAGNANT: "Q5",
     REASON_SCORE_LOW: "overall",
+    REASON_SCORE_UNAVAILABLE: "Q1",
 }
 
 #: mode_audit 规则 → 质量门升级（L1）与镜像（L2）。
@@ -352,7 +363,7 @@ def _hook_rows(
                 REASON_HOOK_FAILED,
                 message=f"开头钩子力评分 {power:g} < {hard_threshold:g}",
                 location="timeline[0]",
-                fix_hint="重写开场第一句：抛冲突/反差/悬念，不复述剧情",
+                fix_hint="重写开场第一句：同时立住「我站谁」与「凭什么」，不复述剧情",
                 evidence=evidence,
             )
         ]
@@ -365,7 +376,7 @@ def _hook_rows(
                     "可强化前 3 秒，但不作为导出硬拦截"
                 ),
                 location="timeline[0]",
-                fix_hint="优先把具体人物、赌注和反常悬念压进第一句",
+                fix_hint="把「我站谁」（具体的人+处境/赌注）与「凭什么」（预期差）压进第一句",
                 evidence=evidence + [f"建议线={recommended:g}", f"强拦线={hard_threshold:g}"],
                 quality_level="L2",
                 dimension="Q1",
@@ -733,6 +744,32 @@ def apply_hook(plan: PlanData, score_dims: Any) -> PlanData:
     return _merge(plan, replace, _hook_rows(plan, None, score_dims))
 
 
+def mark_score_unavailable(plan: PlanData) -> PlanData:
+    """评分调用失败时的留痕把钩子未测行改记为 score_unavailable。
+
+    与「从未评分」（没配 LLM、生成时还没有分数）分开：这是基础设施故障
+    （限流/超时/网络/额度），不是内容不合格——导出守卫对这类默认放行（fail-open），
+    方案卡上仍标「评分缺失，质量未验证」。
+    """
+    policy = _policy_of(plan.mode)
+    if policy is not None and not policy.tts:
+        return plan
+    return _merge(
+        plan,
+        {REASON_HOOK_UNTESTED, REASON_HOOK_FAILED, REASON_SCORE_UNAVAILABLE},
+        [
+            _row(
+                REASON_SCORE_UNAVAILABLE,
+                message="方案评分调用失败（限流/超时/网络）——质量未验证，可照常出片",
+                location="score",
+                fix_hint="等模型服务恢复后重试评分即可；本方案不会被质量门拦下",
+                quality_level="L1",
+                dimension="Q1",
+            )
+        ],
+    )
+
+
 def _retell_evidence(report: Any) -> list[str]:
     evidence: list[str] = []
     reasons = list(getattr(report, "reasons", []) or [])
@@ -880,3 +917,13 @@ def finalize(
     refreshed = _refresh_final_script_rows(plan)
     audited = mode_audit.apply(refreshed, material=material, episodes=episodes)
     return apply(audited, material=material)
+
+
+def text_signature(plan: PlanData) -> str:
+    """解说正文指纹评分写回时记进 score_dims['_text_sig']。
+
+    读时比对：指纹不一致 = 评分是旧稿的 → 分数过期（界面标 score_stale，不拿过期分
+    做硬拦截）。只取 narration_texts 的正文，声口/时间轴字段变了不算改稿。
+    """
+    body = "\n".join(str(item.text or "").strip() for item in plan.narration_texts)
+    return hashlib.sha1(body.encode("utf-8")).hexdigest()[:16]

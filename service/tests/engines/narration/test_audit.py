@@ -346,6 +346,7 @@ def test_all_prompt_quotes_are_literal_substrings() -> None:
     from dramaclip.engines.narration import copywriter as C
     from dramaclip.engines.narration import scriptwriter as S
     from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
+    from dramaclip.engines.narration.rule_registry import PROMPT_ONLY_RULES
 
     texts = []
     for mod in (S, C):
@@ -367,7 +368,8 @@ def test_all_prompt_quotes_are_literal_substrings() -> None:
     unknown = sorted(used - set(RULE_TEXTS))
     assert unknown == [], f"audit 引用了注册表不存在的 key：{unknown}"
 
-    orphans = sorted(set(RULE_TEXTS) - used)
+    # 正向教学规则（PROMPT_ONLY_RULES）只做教学、故意不写代码检查——不算孤儿。
+    orphans = sorted(set(RULE_TEXTS) - used - set(PROMPT_ONLY_RULES))
     assert orphans == [], f"注册表存在无人引用的孤儿条目（删掉或接线）：{orphans}"
 
     # homeless 语义（W5 约束搬家后收紧）：原文的合法消费位置有两处——初始 prompt

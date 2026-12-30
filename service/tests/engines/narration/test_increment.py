@@ -468,7 +468,7 @@ def test_advisory_viewpoint_gap_rewrites_commentary_mode_once(
     monkeypatch.setattr(increment, "client_for", lambda *_a, **_k: client)
     notifier = _Notifier()
     plan = _flow_plan().model_copy(
-        update={"mode": "intro_narration", "retell_passed": True}
+        update={"mode": "full_narration", "retell_passed": True}
     )
     seen: list[list[str]] = []
 
@@ -499,10 +499,13 @@ def test_dialogue_mode_does_not_use_commentary_viewpoint_rewrite() -> None:
         issues=[{"rule": "increment.no_thesis"}],
     )
     dialogue = _flow_plan().model_copy(update={"mode": "dialogue_narration"})
-    commentary = _flow_plan().model_copy(update={"mode": "cross_narration"})
+    commentary = _flow_plan().model_copy(update={"mode": "full_narration"})
+    narrative = _flow_plan().model_copy(update={"mode": "cross_narration"})
 
     assert not increment_gate._advisory_viewpoint_gap(report, dialogue)
     assert increment_gate._advisory_viewpoint_gap(report, commentary)
+    # 叙事代入型模式不因「缺观点」触发定向重写
+    assert not increment_gate._advisory_viewpoint_gap(report, narrative)
 
 
 def test_dialogue_advisory_increment_warn_has_no_quality_row() -> None:

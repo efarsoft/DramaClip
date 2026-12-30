@@ -121,13 +121,23 @@ def retell_streak_target_ids(plan: PlanData, report: Any) -> list[str]:
     return ids[:6]
 
 
+#: 叙事代入型模式目标函数是代入与悬念，不是「观点密度」。
+#: 增量报告照跑（可看），但不因「缺观点」触发定向重写——别把剧情推着往「边讲边评」走。
+#: 对白驱动（DIALOGUE_DRIVEN_MODES）已在下面整个排除，这里补的是旁白主导的叙事模式。
+_NARRATIVE_SUSPENSE_MODES = frozenset(
+    {"cross_narration", "intro_narration", "inner_monologue"}
+)
+
+
 def _advisory_viewpoint_gap(report: increment.IncrementReport, plan: PlanData) -> bool:
     """评论型模式缺少主观点/增量句时，允许一次受限改稿。
 
     对白驱动模式的旁白承担的是转场和桥接，观点句占比天然偏低；其可懂度由复述门和
-    原声完整性规则负责，不在此触发整篇重生成。
+    原声完整性规则负责，不在此触发整篇重生成。叙事代入型模式同理（D3）。
     """
     if plan.mode in mode_vocab.DIALOGUE_DRIVEN_MODES:
+        return False
+    if plan.mode in _NARRATIVE_SUSPENSE_MODES:
         return False
     if report.level != increment.LEVEL_ADVISORY or report.status != "warn":
         return False

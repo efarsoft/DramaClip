@@ -40,7 +40,9 @@ _FILE_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/pipeline.py": 925,
     # 质量门规则、模式镜像与读时缺陷调和同源；2026-12-29 终稿重评/对白增量降噪后
     # 暂时超帽，下一步把读模型 reconcile 拆为独立模块后降回。
-    "dramaclip/engines/narration/quality_gate.py": 890,
+    # +39：评分不可用留痕（mark_score_unavailable）与正文指纹 text_signature——
+    # 同属质量门状态机；随质量门读模型拆出时一并收。
+    "dramaclip/engines/narration/quality_gate.py": 929,
     # 配音执行族（两层内容缓存/落位/引擎回退/干音电平归一）同一模块；逐句耗时、
     # 缓存来源与失败分类指标只在既有出口接线，不改变缓存、回退与音频处理，随 TTS
     # 执行链拆分偿还。
@@ -72,7 +74,8 @@ _FILE_RATCHET: dict[str, int] = {
     # 剧本写稿链：提示词装配、格式重试与落库同函数族，随写稿链拆分。
     # 末轮对偏短稿与内容类硬违例带批注接受，重试分支增量；随写稿循环拆分偿还。
     # +7：对谈人称豁免改读 ModePolicy.dual_person_rule（策略位收口）。
-    "dramaclip/engines/narration/scriptwriter.py": 837,
+    # +1：钩子教学与评分端同构的一句文案。
+    "dramaclip/engines/narration/scriptwriter.py": 838,
     # ASS 字幕渲染：样式头、布局压位、逐行花字与逐字节奏同属一份渲染器；词级放大
     # 的行内字号状态并入花字 span，随字幕样式拆模块时降回文件帽内。
     # +31：预设 fallback 对齐调研字高与安全区，带内压位下限与 fallback 边距解耦（同一渲染器职责）。
@@ -83,7 +86,9 @@ _FILE_RATCHET: dict[str, int] = {
     # 规划 flow：运行设置注入、评分/复述反馈与故事线兜底同链，随规划阶段拆分。
     # 复述与增量两族包装入口（同一条写稿收口链，随规划阶段拆分时一起收）。
     # +7：长剧情窗口变体接候选故事线（先定弧后选场的取材入口），随规划阶段拆分收。
-    "dramaclip/flows/narration.py": 1085,
+    # +36：评分失败时给方案打 score_unavailable 标记（导出守卫 fail-open）；评分写回
+    # 时记正文指纹。随规划阶段拆分时一起收。
+    "dramaclip/flows/narration.py": 1121,
     # 方案批量执行器：选题、证据、故事线去重与单方案落库同链，随批量编排拆分。
     # 失败批处理策略：致命错误判定抽为模块函数，非致命连续失败改为警告并继续，
     # 不再因连续条数 raise 停批；待失败归因词表外迁后随降随收。

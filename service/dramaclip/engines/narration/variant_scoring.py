@@ -12,6 +12,7 @@ defects，也不阻断规划。调用方最多把宽弱总分落成 L2 建议，
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from pathlib import Path
@@ -216,8 +217,14 @@ def score_variants(
     """
     if not rows:
         return {}
+    # 批内按 plan id 的确定性哈希乱序送评——同一方案不再永远占同一个
+    # 位置（LLM 有首尾偏差）；评完按同一顺序映射回 plan_id，返回与输入顺序无关。
+    order = sorted(
+        rows,
+        key=lambda row: hashlib.sha256(str(row.get("id", "")).encode("utf-8")).hexdigest(),
+    )
     user_prompt = "\n\n".join(
-        format_variant(index, row) for index, row in enumerate(rows, start=1)
+        format_variant(index, row) for index, row in enumerate(order, start=1)
     )
     client = client_for(
         settings, min_timeout_s=SCORING_LLM_TIMEOUT_S, site="文案评分"
@@ -252,7 +259,7 @@ def score_variants(
     if scored is None:
         detail = "；".join(str(item["error"]) for item in attempts)
         raise ValueError(f"文案评分未产出可用结果：{detail}")
-    return {str(rows[index - 1]["id"]): entry for index, entry in scored.items()}
+    return {str(order[index - 1]["id"]): entry for index, entry in scored.items()}
 
 
 def score_one(

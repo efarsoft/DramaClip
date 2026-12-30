@@ -130,3 +130,31 @@ def test_quick_cut_allows_untested_only_when_flag_on() -> None:
     assert quick_cut.classify_plan(row, allow_untested_quality=True)["exportable"] is True
     fail_row = _row(plan, status="needs_review", defects=[_quality("quality_hook_failed")])
     assert quick_cut.classify_plan(fail_row, allow_untested_quality=True)["exportable"] is False
+
+
+def test_score_unavailable_fails_open_without_flag() -> None:
+    """评分调用失败（score_unavailable）默认放行；never-scored（hook_untested）仍拦。"""
+    row = _row(_plan(), status="needs_review", defects=[_quality("quality_score_unavailable")])
+    export_gate.assert_renderable(row, _plan())  # 不传 allow_untested_quality 也放行
+    assert quick_cut.classify_plan(row)["exportable"] is True
+    # 与 fail 混合时仍按 fail 拦
+    mixed = _row(
+        _plan(),
+        status="needs_review",
+        defects=[_quality("quality_score_unavailable"), _quality("quality_hook_failed")],
+    )
+    with pytest.raises(export_gate.RenderGuardRejected):
+        export_gate.assert_renderable(mixed, _plan())
+
+
+def test_mark_score_unavailable_turns_untested_into_fail_open() -> None:
+    from dramaclip.engines.narration import quality_gate
+
+    plan = _plan().model_copy(update={"defects": [dict(_quality("quality_hook_untested"))]})
+    marked = quality_gate.mark_score_unavailable(plan)
+    assert quality_gate.state_of(marked.defects) == "untested"
+    reasons = quality_gate.reasons_of(marked.defects)
+    assert quality_gate.REASON_SCORE_UNAVAILABLE in reasons
+    assert "quality_hook_untested" not in reasons
+    row = _row(marked, status="needs_review", defects=list(marked.defects))
+    export_gate.assert_renderable(row, marked)  # fail-open

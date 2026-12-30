@@ -83,6 +83,16 @@ def _payload(entries: list[tuple[int, dict[str, Any], str]]) -> dict[str, Any]:
     }
 
 
+def _sent_order(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """批内按 plan id 的确定性哈希乱序送评（测试必须按同一顺序构造应答）。"""
+    import hashlib
+
+    return sorted(
+        rows,
+        key=lambda row: hashlib.sha256(str(row.get("id", "")).encode("utf-8")).hexdigest(),
+    )
+
+
 # ── prompt 形状（钉行为锚点，防退化成抽象形容词） ─────────────────────────────
 
 
@@ -189,18 +199,20 @@ def test_prompt_registered_for_editing(monkeypatch) -> None:
 
 def test_one_batch_is_scored_in_a_single_call(monkeypatch) -> None:
     rows = [_row(f"p{i}", i) for i in (1, 2, 3)]
+    sent = _sent_order(rows)
     out, client = _score(
         monkeypatch,
-        [_payload([(i, _FULL_DIMS, f"建议{i}") for i in (1, 2, 3)])],
+        [_payload([(pos, _FULL_DIMS, f"建议{pos}") for pos in (1, 2, 3)])],
         rows,
     )
     assert client.calls == 1, f"一批 3 条应只发一次请求，实得 {client.calls} 次"
     assert set(out) == {"p1", "p2", "p3"}
-    assert out["p2"]["suggestion"] == "建议2"
-    assert out["p1"]["dims"] == {k: float(v) for k, v in _FULL_DIMS.items()}
+    for pos, row in enumerate(sent, start=1):
+        assert out[row["id"]]["suggestion"] == f"建议{pos}", "应答按序号映射回 plan_id"
+        assert out[row["id"]]["dims"] == {k: float(v) for k, v in _FULL_DIMS.items()}
     user = client.users[0]
-    for i in (1, 2, 3):
-        assert f"[方案 {i}]" in user and f"方案{i}的解说文案" in user
+    for pos, row in enumerate(sent, start=1):
+        assert f"[方案 {pos}]" in user and f"方案{row['variant_index']}的解说文案" in user
 
 
 def test_unconfigured_llm_raises(monkeypatch) -> None:
@@ -242,11 +254,13 @@ def test_dims_are_clamped_and_bad_dims_dropped(monkeypatch) -> None:
 
 
 def test_variant_without_any_valid_dim_is_dropped(monkeypatch) -> None:
-    out, _ = _score(
-        monkeypatch,
-        [_payload([(1, {"bogus": 5}, "空话"), (2, _FULL_DIMS, "建议2")])],
-        [_row("p1"), _row("p2", 2)],
-    )
+    rows = [_row("p1"), _row("p2", 2)]
+    sent = _sent_order(rows)
+    payload = [
+        (pos, {"bogus": 5} if row["id"] == "p1" else _FULL_DIMS, "空话")
+        for pos, row in enumerate(sent, start=1)
+    ]
+    out, _ = _score(monkeypatch, [_payload(payload)], rows)
     assert set(out) == {"p2"}, "一个合法维度都没有的条目是幻觉，不该落进结果"
 
 
@@ -350,3 +364,13 @@ def test_rank_puts_unscored_rows_after_scored_ones_in_original_order() -> None:
     ]
     ranked = variant_scoring.rank_variants(rows)
     assert [row["id"] for row in ranked] == ["s2", "s1", "u1", "u2"]
+
+
+def test_batch_order_is_independent_of_input_order(monkeypatch) -> None:
+    """同一批方案换个输入顺序，送评 prompt 与映射结果完全相同（消位置效应）。"""
+    rows = [_row(f"p{i}", i) for i in (1, 2, 3)]
+    payload = [_payload([(pos, _FULL_DIMS, f"建议{pos}") for pos in (1, 2, 3)])]
+    out_a, client_a = _score(monkeypatch, payload, rows)
+    out_b, client_b = _score(monkeypatch, payload, list(reversed(rows)))
+    assert client_a.users[0] == client_b.users[0]
+    assert out_a == out_b

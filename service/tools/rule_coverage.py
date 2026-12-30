@@ -23,7 +23,7 @@ from pathlib import Path
 
 from dramaclip.engines.narration.mode_vocab import MODE_POLICIES
 from dramaclip.engines.narration.prompt_rules import DETERMINISTIC_RULES, RULE_TEXTS
-from dramaclip.engines.narration.rule_registry import RULES, finding_severity
+from dramaclip.engines.narration.rule_registry import PROMPT_ONLY_RULES, RULES, finding_severity
 
 _ROOT = Path(__file__).resolve().parents[1]
 _AUDIT_FILES = (
@@ -165,7 +165,8 @@ def scan() -> Coverage:
     registered = set(RULE_TEXTS)
     sources = _prompt_sources()
     coverage = Coverage(checks=checks)
-    coverage.unchecked_rules = sorted(set(RULE_TEXTS) - quoted)
+    # 正向教学规则（PROMPT_ONLY_RULES）故意不写审查：不算「有生成无审查」缺口。
+    coverage.unchecked_rules = sorted(set(RULE_TEXTS) - quoted - set(PROMPT_ONLY_RULES))
     coverage.unregistered_quotes = [c for c in checks if c.quote_key and c.quote_key not in registered]
     coverage.unquoted_checks = [c for c in checks if not c.quote_key and not c.quote_literal]
     coverage.deterministic_rules = sorted(DETERMINISTIC_RULES & set(RULE_TEXTS))

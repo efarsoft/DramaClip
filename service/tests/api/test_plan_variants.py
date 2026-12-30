@@ -922,9 +922,9 @@ def test_plan_variants_writes_k_plans_without_rendering(
         "评分尾段未跑（测试不连 LLM）→ 钩子未测，方案停在待复核而非 draft"
     )
     assert all(
-        any(d.get("reason_code") == "quality_hook_untested" for d in row["defects"])
+        any(d.get("reason_code") == "quality_score_unavailable" for d in row["defects"])
         for row in plans
-    )
+    ), "评分失败记 score_unavailable（导出守卫 fail-open），不再记 never-scored 的 hook_untested"
 
     selection_calls = sum(1 for system, _user in calls if "选题操盘手" in system)
     assert selection_calls == 1, f"选题应每模式一次，实得 {selection_calls} 次"
