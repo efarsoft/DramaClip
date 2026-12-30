@@ -17,6 +17,7 @@ from dramaclip.engines.narration import audit as A
 from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
 from dramaclip.engines.narration.prompt_rules import assemble as _assemble_rules
+from dramaclip.engines.narration.script_evidence import script_context_suffix
 from dramaclip.engines.narration.text_repair import repair_narration
 from dramaclip.engines.semantic.llm_client import (
     LlmClient,
@@ -647,10 +648,9 @@ def build_script_request(
         "3) 同一片段的画面必须取自同一集，同一集内按时间顺序。"
     )
     style_block = f"\n解说风格要求：{style_directives}" if style_directives != "" else ""
-    visual_block = format_visual_tracks(episode_inputs)
-    visual_suffix = f"\n\n{visual_block}" if visual_block else ""
-    mute_block = format_mute_canvas(episode_inputs)
-    mute_suffix = f"\n\n{mute_block}" if mute_block else ""
+    trailing = script_context_suffix(
+        episode_inputs, format_visual_tracks(episode_inputs), format_mute_canvas(episode_inputs)
+    )
     user_prompt = (
         f"项目：{project_name}\n"
         f"段数随剧情需要而定：每段只承载一个信息点，把关键冲突讲透、反转给足戏份。\n"
@@ -658,8 +658,7 @@ def build_script_request(
         f"{cross_block}\n"
         f"{angle_block}\n"
         f"台词转写：\n" + transcript_block
-        + visual_suffix
-        + mute_suffix
+        + trailing
         + genre_emphasis_block(genre)
         + f"{style_block}"
     )

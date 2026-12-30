@@ -284,7 +284,7 @@ RULES: dict[str, Rule] = {
             "每个出场的人都要让观众认得出来（身份或关系随出场带一句）；"
             "同一人物全稿只用一个写法；人物要有当下欲望、顾虑或一丝矛盾，不做纯工具人"
         ),
-        finding_ids=("FUND_PERSON_INTRO_ONCE", "FUND_PERSON_INTRO_CARRIED"),
+        finding_ids=("FUND_PERSON_INTRO_ONCE", "FUND_PERSON_INTRO_CARRIED", "FUND_CAST_DRIFT"),
     ),
     "lines_cover_all_slots": Rule(
         id="lines_cover_all_slots",
@@ -321,6 +321,7 @@ FINDING_SEVERITY: dict[str, str] = {
     "COPY_NUMERALS_RESIDUE": "hard",
     "COPY_SENTENCE_LENGTH": "hard",
     "COPY_SPEAKER_RESOLVE": "soft",
+    "FUND_CAST_DRIFT": "soft",
     "FUND_CROSS_EPISODE_BRIDGE": "soft",
     "FUND_EPISODE_OUT_OF_PACK": "soft",
     "FUND_HOOK_PAYOFF": "soft",

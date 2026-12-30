@@ -22,6 +22,7 @@ from dramaclip.engines.narration.rule_registry import (
 
 _AUDIT_SOURCES = (
     "audit.py",
+    "cast_consistency.py",
     "copy_audit.py",
     "mode_audit.py",
     "structure_continuity.py",

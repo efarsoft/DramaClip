@@ -19,6 +19,7 @@ from dataclasses import asdict
 from typing import Any
 
 from dramaclip.engines.narration import copy_limits as _L
+from dramaclip.engines.narration.cast_consistency import cast_consistency_findings
 from dramaclip.engines.narration.findings import Finding, ReviewReport
 from dramaclip.engines.narration.numerals import cn_to_int
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS as _RULES
@@ -821,6 +822,7 @@ def review_script(
     findings.extend(_numerals_and_person_findings(segs, hook, cta))
     if transcript:
         findings.extend(_fabrication_findings(segs, transcript))
+        findings.extend(cast_consistency_findings(segs, transcript))
     findings.extend(_invented_anchor_findings(segs, transcript, hook, cta))
     findings.extend(_narrative_texture_findings(segs))
     duplicate = _duplicate_line_finding(segs)
@@ -884,11 +886,6 @@ def final_copy_defect_rows(
     # 只替换注册表声明的纯文本规则；纹理 helper 将来新增规则时，未登记项不能
     # 绕过 reconcile 的“先删旧行”集合，否则会新旧快照并存。
     return [row for row in rows if row.get("rule_id") in FINAL_COPY_REFRESH_RULES]
-
-
-# ---------------------------------------------------------------------------
-# 报告渲染 + 持续优化
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------

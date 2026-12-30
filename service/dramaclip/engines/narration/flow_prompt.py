@@ -19,6 +19,7 @@ from dramaclip.engines.narration import diversity
 from dramaclip.engines.narration.candidates import Candidate
 from dramaclip.engines.narration.pace import CHARS_PER_SECOND
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
+from dramaclip.engines.narration.script_evidence import script_context_suffix
 from dramaclip.engines.narration.scriptwriter import (
     FUNDAMENTALS,
     format_mute_canvas,
@@ -193,10 +194,9 @@ def build_flow_request(
         )
     candidates_block = format_candidate_block(candidates or [])
     style_block = f"\n解说风格要求：{style_directives}" if style_directives != "" else ""
-    visual_suffix = format_visual_tracks(episode_inputs)
-    visual_suffix = f"\n\n{visual_suffix}" if visual_suffix else ""
-    mute_block = format_mute_canvas(episode_inputs)
-    mute_suffix = f"\n\n{mute_block}" if mute_block else ""
+    trailing = script_context_suffix(
+        episode_inputs, format_visual_tracks(episode_inputs), format_mute_canvas(episode_inputs)
+    )
     user_prompt = (
         f"项目：{project_name}\n"
         f"句子数随剧情需要而定：把关键冲突讲透、反转给足戏份；故事短就少写几句。\n"
@@ -204,8 +204,7 @@ def build_flow_request(
         f"{angle_block}\n"
         + (f"{candidates_block}\n" if candidates_block else "")
         + "台词转写：\n" + transcript_block
-        + visual_suffix
-        + mute_suffix
+        + trailing
         + genre_emphasis_block(genre)
         + f"{style_block}"
     )
