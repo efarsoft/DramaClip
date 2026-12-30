@@ -15,14 +15,28 @@ voice 传法跟服务商走：SiliconFlow 系统音色=「模型名:音色」（
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+from typing import Any
 
 from dramaclip.engines.tts.base import EngineCaps
 from dramaclip.infra import compute
+from dramaclip.infra.cloud_governor import CloudPolicy, governor_for
 from dramaclip.infra.openai_http import auth_headers, json_body, mask_key, read_error_body
+
+_LOGGER = logging.getLogger(__name__)
 
 # SiliconFlow 官方文档的示范音色：系统音色必须带模型前缀，8 音色里取男声标杆
 _FALLBACK_VOICE_TAIL = "alex"
+
+# 合成是可能已计费的非幂等 POST：只给限流/5xx/连接抖动一次额外尝试；超时不证明
+# 未计费，因此不像无副作用查询那样默认重试到 3 次。
+_TTS_POLICY = CloudPolicy(
+    max_attempts=2,
+    network_backoff=(5.0,),
+    rate_backoff=(10.0,),
+    server_backoff=(5.0,),
+)
 
 
 class OpenaiCompatTtsEngine:
@@ -44,6 +58,13 @@ class OpenaiCompatTtsEngine:
         self._api_key = key
         self._model = model.strip()
         self._base_url = base_url.strip().rstrip("/")
+        self._governor = governor_for(
+            "tts",
+            "openai_compat",
+            self._model,
+            base_url=self._base_url,
+            policy=_TTS_POLICY,
+        )
 
     @property
     def name(self) -> str:
@@ -95,12 +116,23 @@ class OpenaiCompatTtsEngine:
             data=json_body(payload),
             headers=auth_headers(self._api_key),
         )
-        try:
-            with urllib.request.urlopen(request, timeout=120) as response:
-                audio = response.read()
-        except urllib.error.HTTPError as exc:
-            detail = mask_key(read_error_body(exc, limit=200), self._api_key)
-            raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
+        def _fetch() -> bytes:
+            try:
+                with urllib.request.urlopen(request, timeout=120) as response:
+                    return bytes(response.read())
+            except urllib.error.HTTPError as exc:
+                detail = mask_key(read_error_body(exc, limit=200), self._api_key)
+                raise RuntimeError(f"HTTP {exc.code}: {detail}") from exc
+
+        def _on_retry(decision: Any, exc: BaseException) -> None:
+            _LOGGER.warning(
+                "OpenAI 兼容 TTS 调用失败（%s），%.1fs 后重试：%s",
+                decision.reason,
+                decision.delay_s,
+                exc,
+            )
+
+        audio = self._governor.execute(_fetch, on_retry=_on_retry)
         if not audio:
             raise RuntimeError("响应为空——服务商没有返回音频字节")
         out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -33,6 +33,33 @@ def test_explicit_setting_wins_and_clamps(monkeypatch) -> None:
     assert compute_budget.tts_workers("-3", "edge") >= 1
 
 
+def test_cloud_engine_uses_independent_parallel_setting(monkeypatch) -> None:
+    _patch_specs(monkeypatch, total=64.0, free=48.0)
+    _patch_cpus(monkeypatch, count=16)
+    settings = {
+        "hardware.tts_parallel": "1",
+        "hardware.cloud_tts_parallel": "0",
+    }
+
+    assert compute_budget.resolve_tts_workers(settings, "cosyvoice_cloud") == 4
+    assert compute_budget.resolve_tts_workers(settings, "openai_compat") == 4
+    assert compute_budget.resolve_tts_workers(settings, "edge") == 4
+    # 本地克隆引擎仍只认本地槽位设置，不被云端自动档放大。
+    assert compute_budget.resolve_tts_workers(settings, "audiocpp") == 1
+
+    settings["hardware.cloud_tts_parallel"] = "2"
+    assert compute_budget.resolve_tts_workers(settings, "cosyvoice_cloud") == 2
+
+
+def test_auto_tts_engine_stays_on_conservative_local_lane(monkeypatch) -> None:
+    _patch_specs(monkeypatch, total=64.0, free=48.0)
+    _patch_cpus(monkeypatch, count=16)
+    settings = {"hardware.tts_parallel": "1", "hardware.cloud_tts_parallel": "4"}
+
+    # auto 可能回退到 audiocpp；在真正解析出云端引擎前不提前开多槽。
+    assert compute_budget.resolve_tts_workers(settings, "auto") == 1
+
+
 def test_small_ram_forces_single_local_worker(monkeypatch) -> None:
     _patch_specs(monkeypatch, total=8.0, free=6.0)
     # 8GB 机器上两个 IndexTTS worker 会直接进换页，收益为负

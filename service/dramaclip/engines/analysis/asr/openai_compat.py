@@ -14,17 +14,18 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.analysis import pause_split
+from dramaclip.engines.analysis.asr import cloud_telemetry
 from dramaclip.engines.analysis.asr.common import _LOGGER
 from dramaclip.engines.analysis.asr.endpoint import resolve_transcription_endpoint
 from dramaclip.engines.analysis.models import AsrSegment, WordSpan
 from dramaclip.infra import compute
+from dramaclip.infra.cloud_governor import CloudPolicy, governor_for
 from dramaclip.infra.openai_http import (
     auth_headers,
     mask_key,
@@ -51,9 +52,13 @@ class OpenaiCompatAsrEngine:
     # 单片上限：标准端点多数 25MB；60s 16k 单声道 wav 约 1.9MB，且文本-only
     # 服务商的“整片一句”不会粗到 4 分钟。停顿切分仍优先落在真实停顿上。
     _CHUNK_S = 60.0
-    _NET_BACKOFF = (5.0, 15.0)
     _VERBOSE_FALLBACK_STATUS = frozenset({400, 422})
-    _RETRY_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
+    _GOVERNOR_POLICY = CloudPolicy(
+        max_attempts=3,
+        network_backoff=(5.0, 15.0),
+        rate_backoff=(10.0, 30.0),
+        server_backoff=(5.0, 15.0),
+    )
 
     def __init__(
         self,
@@ -68,6 +73,13 @@ class OpenaiCompatAsrEngine:
         self._base_url = base_url.strip().rstrip("/")
         self._diarization = diarization
         self._endpoint = resolve_transcription_endpoint(self._base_url)
+        self._governor = governor_for(
+            "asr",
+            "openai_compat",
+            self._model,
+            base_url=self._base_url,
+            policy=self._GOVERNOR_POLICY,
+        )
         self._last_report: compute.ComputeReport | None = None
 
     @property
@@ -145,56 +157,43 @@ class OpenaiCompatAsrEngine:
         return chunks
 
     def _call(self, clip_path: Path, language: str, hotwords: str) -> dict[str, Any]:
-        """单片请求；verbose_json 被拒时回退 json，网络/限流短退避。"""
-        last_error: str | None = None
-        for attempt in range(len(self._NET_BACKOFF) + 1):
+        """单片请求；verbose_json 被拒时在同一次尝试内回退 json，瞬态错误由治理器重试。"""
+
+        def _attempt() -> dict[str, Any]:
             try:
-                try:
-                    return self._post(clip_path, language, hotwords, verbose=True)
-                except _HttpStatus as exc:
-                    if exc.status in self._VERBOSE_FALLBACK_STATUS:
-                        _LOGGER.info(
-                            "兼容端点拒绝 verbose_json（HTTP %s），回退 json：%s",
-                            exc.status,
-                            mask_key(exc.detail, self._api_key)[:120],
-                        )
-                        return self._post(clip_path, language, hotwords, verbose=False)
-                    raise
+                return self._post(clip_path, language, hotwords, verbose=True)
             except _HttpStatus as exc:
-                last_error = str(exc)
-                if exc.status in self._RETRY_STATUS and attempt < len(self._NET_BACKOFF):
-                    pause = self._NET_BACKOFF[attempt]
-                    _LOGGER.warning(
-                        "兼容端点转写失败（HTTP %s），%.0fs 后重试 (%d/%d)",
-                        exc.status,
-                        pause,
-                        attempt + 1,
-                        len(self._NET_BACKOFF),
-                    )
-                    time.sleep(pause)
-                    continue
-                raise RuntimeError(
-                    f"兼容端点转写失败：HTTP {exc.status}: "
-                    f"{mask_key(exc.detail, self._api_key)[:300]}"
-                ) from exc
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                last_error = f"{type(exc).__name__}: {exc}"
-                if attempt < len(self._NET_BACKOFF):
-                    pause = self._NET_BACKOFF[attempt]
-                    _LOGGER.warning(
-                        "兼容端点转写网络失败（%s），%.0fs 后重试 (%d/%d)",
-                        exc,
-                        pause,
-                        attempt + 1,
-                        len(self._NET_BACKOFF),
-                    )
-                    time.sleep(pause)
-                    continue
-                raise RuntimeError(
-                    f"兼容端点转写失败（{self._model}，已重试 {len(self._NET_BACKOFF)} 次）："
-                    f"{last_error}"
-                ) from exc
-        raise RuntimeError(f"兼容端点转写失败：{last_error or '未知错误'}")
+                if exc.status not in self._VERBOSE_FALLBACK_STATUS:
+                    raise
+                _LOGGER.info(
+                    "兼容端点拒绝 verbose_json（HTTP %s），回退 json：%s",
+                    exc.status,
+                    mask_key(exc.detail, self._api_key)[:120],
+                )
+                return self._post(clip_path, language, hotwords, verbose=False)
+
+        def _on_retry(decision: Any, exc: BaseException) -> None:
+            cloud_telemetry.record_retry(decision.reason, decision.delay_s)
+            _LOGGER.warning(
+                "兼容端点转写失败（%s），%.1fs 后重试：%s",
+                decision.reason,
+                decision.delay_s,
+                exc,
+            )
+
+        try:
+            return self._governor.execute(_attempt, on_retry=_on_retry)
+        except _HttpStatus as exc:
+            raise RuntimeError(
+                f"兼容端点转写失败：HTTP {exc.status}: "
+                f"{mask_key(exc.detail, self._api_key)[:300]}"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            retries = max(0, self._GOVERNOR_POLICY.max_attempts - 1)
+            raise RuntimeError(
+                f"兼容端点转写失败（{self._model}，已重试 {retries} 次）："
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
 
     def _post(
         self, clip_path: Path, language: str, hotwords: str, *, verbose: bool

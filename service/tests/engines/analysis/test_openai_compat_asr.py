@@ -198,6 +198,40 @@ def test_verbose_json_rejection_falls_back_to_json_once(
     assert b'timestamp_granularities' not in captured["calls"][1].data
 
 
+def test_rate_limit_is_retried_by_shared_governor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wav = _stub_wave(monkeypatch, tmp_path)
+    rate_limited = urllib.error.HTTPError(
+        "https://api.example.com/v1/audio/transcriptions",
+        429,
+        "Too Many Requests",
+        {"Retry-After": "0"},
+        io.BytesIO(b'{"error":"rate limited"}'),
+    )
+    success_payload = {
+        "text": "重试成功",
+        "segments": [{"start": 0, "end": 1, "text": "重试成功"}],
+    }
+    captured = _stub_urlopen(monkeypatch, [rate_limited, success_payload])
+    sleeps: list[float] = []
+    monkeypatch.setattr("time.sleep", sleeps.append)
+
+    from dramaclip.infra import cloud_governor
+
+    cloud_governor.reset_governors()
+    try:
+        segments = OpenaiCompatAsrEngine(
+            api_key="sk-test", model="whisper-1", base_url="https://api.example.com/v1"
+        ).transcribe(wav)
+    finally:
+        cloud_governor.reset_governors()
+
+    assert [s.text for s in segments] == ["重试成功"]
+    assert len(captured["calls"]) == 2
+    assert sleeps == [0.0]
+
+
 def test_upload_contains_only_audio_and_transcription_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

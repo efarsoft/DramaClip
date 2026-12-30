@@ -549,26 +549,80 @@ def test_openai_compat_empty_voice_falls_back_to_model_prefixed_demo(
         bare.synthesize("词", "", tmp_path / "seg.wav")
 
 
-def test_openai_compat_http_error_keeps_service_detail(
+def test_openai_compat_rate_limit_retries_with_retry_after(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """HTTP 错误原文进异常（配额/音色名写错等服务商话术要能透到用户面前）。"""
-
+    """429 走共享治理器；Retry-After=0 时退避后重试成功，不把瞬时限流直接抛给用户。"""
     from dramaclip.engines.tts.engines.openai_compat import OpenaiCompatTtsEngine
+    from dramaclip.infra import cloud_governor
 
-    def _fake_urlopen(_request: Any, timeout: float) -> io.BytesIO:
-        raise urllib.error.HTTPError(
+    cloud_governor.reset_governors()
+    sleeps: list[float] = []
+    responses = [
+        urllib.error.HTTPError(
             "https://sf/v1/audio/speech",
             429,
             "Too Many Requests",
-            {},
+            {"Retry-After": "0"},
             io.BytesIO(b'{"message":"rate limit exceeded"}'),
+        ),
+        _BytesResp(b"RIFF retry audio"),
+    ]
+    calls = 0
+
+    def _fake_urlopen(_request: Any, timeout: float) -> Any:
+        nonlocal calls
+        calls += 1
+        item = responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+    monkeypatch.setattr("time.sleep", sleeps.append)
+    try:
+        out = OpenaiCompatTtsEngine(
+            api_key="sk-x", model="m/x", base_url="https://sf/v1"
+        ).synthesize("词", "m/x:alex", tmp_path / "seg.wav")
+    finally:
+        cloud_governor.reset_governors()
+
+    assert calls == 2
+    assert sleeps == [0.0]
+    assert out.read_bytes() == b"RIFF retry audio"
+
+
+def test_openai_compat_non_retryable_http_error_does_not_retry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """400 是服务可达的业务/参数错误：立即上抛并保留服务商详情，不做无意义重试。"""
+    from dramaclip.engines.tts.engines.openai_compat import OpenaiCompatTtsEngine
+    from dramaclip.infra import cloud_governor
+
+    cloud_governor.reset_governors()
+    calls = 0
+
+    def _fake_urlopen(_request: Any, timeout: float) -> io.BytesIO:
+        nonlocal calls
+        calls += 1
+        raise urllib.error.HTTPError(
+            "https://sf/v1/audio/speech",
+            400,
+            "Bad Request",
+            {},
+            io.BytesIO(b'{"message":"invalid voice"}'),
         )
 
     monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
-    engine = OpenaiCompatTtsEngine(api_key="sk-x", model="m/x", base_url="https://sf/v1")
-    with pytest.raises(RuntimeError, match="rate limit"):
-        engine.synthesize("词", "m/x:alex", tmp_path / "seg.wav")
+    monkeypatch.setattr("time.sleep", lambda _seconds: pytest.fail("400 不应退避重试"))
+    try:
+        engine = OpenaiCompatTtsEngine(api_key="sk-x", model="m/x", base_url="https://sf/v1")
+        with pytest.raises(RuntimeError, match="invalid voice"):
+            engine.synthesize("词", "m/x:alex", tmp_path / "seg.wav")
+    finally:
+        cloud_governor.reset_governors()
+
+    assert calls == 1
 
 
 def test_openai_compat_rides_cloud_engine_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -654,12 +654,25 @@ const HARDWARE_SECTION: SectionSpec = {
     // 配音槽位（2026-12-09 事故后补的入口）：一个克隆引擎 worker 约占一整份模型内存。
     {
       key: 'hardware.tts_parallel',
-      label: '配音并行数',
+      label: '本地配音并行数',
       type: 'select',
-      help: '串行=一段一段配音，最省内存（默认）；自动=按可用内存与核数算，会先扣掉给系统的预留；固定 2–4 需要足够空闲内存，否则会换页甚至卡死在就绪握手。',
+      help: '本地克隆引擎串行=一段一段配音，最省内存（默认）；自动=按可用内存与核数算，会先扣掉给系统的预留；固定 2–4 需要足够空闲内存，否则会换页甚至卡死在就绪握手。',
       options: () => [
         { label: '串行（推荐）', value: '1' },
         { label: '自动', value: '0' },
+        { label: '2 个并行', value: '2' },
+        { label: '3 个并行', value: '3' },
+        { label: '4 个并行', value: '4' },
+      ],
+    },
+    {
+      key: 'hardware.cloud_tts_parallel',
+      label: '云端配音并行数',
+      type: 'select',
+      help: '百炼、OpenAI 兼容等云端配音主要等待网络，默认自动取 1–4；实际并发还会受服务商限流、Retry-After 和熔断保护约束。若频繁 429 或服务商计费压力明显，可手动降为串行。',
+      options: () => [
+        { label: '自动（推荐）', value: '0' },
+        { label: '串行', value: '1' },
         { label: '2 个并行', value: '2' },
         { label: '3 个并行', value: '3' },
         { label: '4 个并行', value: '4' },

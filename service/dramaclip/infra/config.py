@@ -248,6 +248,9 @@ DEFAULTS: dict[str, str] = {
     # 0=自动（按核数与可用内存算、上限 4，唯一决策点在 infra/compute_budget.py）。
     # 默认不给 0：实测自动档换来的一点吞吐抵不过双份内存，要用自动得自己填。
     "hardware.tts_parallel": "1",
+    # 云端 TTS 不常驻本地模型，等待主要发生在 HTTP；默认 0=按轻量连接自动取 1~4，
+    # 仍受各云端治理器并发和服务商限流约束。auto 回退链可能落到本地引擎，不走此键。
+    "hardware.cloud_tts_parallel": "0",
     # Agent 网关（本机 127.0.0.1 HTTP 工具面：外部 agent 调用审查/出稿；api/agent_gateway.py）
     "agent_gateway.enabled": "false",
     "agent_gateway.port": "8340",

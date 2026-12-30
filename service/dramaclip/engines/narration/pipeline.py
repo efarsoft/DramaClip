@@ -61,6 +61,7 @@ from dramaclip.engines.narration.tts_telemetry import record_tts_batch
 from dramaclip.engines.semantic.models import HighlightSegment
 from dramaclip.engines.tts import base as tts_base
 from dramaclip.engines.tts import emotion
+from dramaclip.engines.tts.factory import canonical_engine
 from dramaclip.engines.tts.factory import model_for_settings as model_for_tts_settings
 from dramaclip.infra import compute_budget
 
@@ -664,12 +665,10 @@ def _voice_all_items(
 ) -> tuple[dict[str, tuple[str, str, float]], dict[str, Any]]:
     """把整条方案的旁白逐段合成完（按算力预算决定串行还是并行）。
 
-    返回 (逐段结果, 各槽位汇总后的算力回执)。并行度由全局算力预算裁决
-    （`hardware.tts_parallel`，0=自动）：本地克隆引擎一个槽位一个 worker 进程，
-    槽位一多就抢线程，所以「开几个」只能有一个决策点。缺键一律当 1（串行）：
-    生产 settings 经 config.load 必带该键，而测试/脚本手搭的 settings 不带——
-    缺键就多开 worker 等于让「显式引擎只构造一次」这类断言凭空变红，把风险留给
-    看不见的现场。
+    返回 (逐段结果, 各槽位汇总后的算力回执)。并行度由全局算力预算裁决：本地克隆
+    引擎使用 `hardware.tts_parallel`（缺省保守串行），明确的云端 TTS 引擎使用
+    `hardware.cloud_tts_parallel`（缺省按 HTTP 轻量连接自动计算）。auto 回退链
+    可能落到本地引擎，因此仍走保守本地档，等实际引擎解析后再由各 HTTP 治理器限流。
 
     算力回执必须汇总所有槽位：只报槽位 0 会把并行 worker 的真实落点藏掉，设备
     账变成假账。并行池用完即还内存（槽位 0 的池留给上层定向重写继续用）。
@@ -677,10 +676,10 @@ def _voice_all_items(
     `on_eta`（剩余秒数，样本不足时 None）在每段完成后回调一次，口径见
     `narration.eta`：只用本作业实测的每字秒数，不查机型表。
     """
-    slots = compute_budget.tts_workers(
-        settings.get("hardware.tts_parallel", "1"), engine_setting
-    )
-    _emit(log, compute_budget.budget_label(engine_setting, slots))
+    canonical_tts_engine = canonical_engine(engine_setting)
+    slots = compute_budget.resolve_tts_workers(settings, canonical_tts_engine)
+    slots = max(1, min(slots, len(plan.narration_texts)))
+    _emit(log, compute_budget.budget_label(canonical_tts_engine, slots))
     pools = _build_tts_pools(
         pool,
         slots,

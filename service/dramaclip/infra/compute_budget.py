@@ -25,6 +25,9 @@ import os
 #: 需要常驻模型进程的本地克隆系引擎：一个槽位 = 一个 worker 进程 = 一份模型内存
 _LOCAL_CLONE_ENGINES = frozenset({"audiocpp"})
 
+#: 无本地模型常驻、主要等待 HTTP 的 TTS 引擎；可使用独立的云端并发设置。
+_CLOUD_TTS_ENGINES = frozenset({"edge", "cosyvoice_cloud", "openai_compat"})
+
 _MAX_TTS_WORKERS = 4
 #: 每个本地克隆 worker 的常驻估算：audio.cpp 克隆模型（6~10GB）再加运行开销；
 #: 上限取大值 10.5GB，避免按小模型估算导致多 worker 同时冷启把内存挤爆。
@@ -118,6 +121,30 @@ def is_local_clone_engine(engine_name: str) -> bool:
     return name in _LOCAL_CLONE_ENGINES
 
 
+def is_cloud_tts_engine(engine_name: str) -> bool:
+    """已确认是 HTTP 合成、不占用本地模型内存的 TTS 引擎。
+
+    ``auto`` 可能回退到本地克隆引擎，因此这里刻意返回 False；并发槽位必须在引擎
+    实际解析为具体云端实现后才能放宽。
+    """
+    return str(engine_name or "").strip() in _CLOUD_TTS_ENGINES
+
+
+def resolve_tts_workers(settings: dict[str, str] | None, engine_name: str) -> int:
+    """按引擎形态选择对应并发设置并计算槽位。
+
+    本地/未知/auto 沿用 ``hardware.tts_parallel`` 的保守默认 1；明确的云端引擎使用
+    ``hardware.cloud_tts_parallel``，缺省 0（按云端轻量连接自动计算）。
+    """
+    values = settings or {}
+    name = str(engine_name or "").strip()
+    if is_cloud_tts_engine(name):
+        raw = values.get("hardware.cloud_tts_parallel", "0")
+    else:
+        raw = values.get("hardware.tts_parallel", "1")
+    return tts_workers(raw, name)
+
+
 def threads_per_worker(engine_name: str) -> int:
     return (
         _THREADS_PER_LOCAL_WORKER
@@ -148,7 +175,7 @@ def auto_tts_workers(engine_name: str) -> int:
 
 
 def tts_workers(setting: str, engine_name: str) -> int:
-    """解析 `hardware.tts_parallel`：0/空/非法 = 自动，其余按 [1, 4] 夹取。"""
+    """解析 TTS 并发设置：0/空/非法 = 按引擎形态自动，其余按 [1, 4] 夹取。"""
     raw = str(setting or "").strip()
     try:
         configured = int(raw or "0")

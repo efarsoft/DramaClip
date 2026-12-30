@@ -68,6 +68,7 @@ const KNOWN_KEYS = new Set([
   'hardware.max_parallel_jobs',
   'hardware.analysis_parallel',
   'hardware.tts_parallel',
+  'hardware.cloud_tts_parallel',
 ]);
 
 const dynamic: DynamicOptions = {
@@ -264,6 +265,16 @@ describe('配音并行数（2026-12-09 内存超卖事故后补的入口）', ()
     const field = section('hardware').fields.find((f) => f.key === 'hardware.tts_parallel');
     expect(field?.help).toContain('预留');
     expect(field?.help).not.toContain('更快');
+  });
+
+  it('云端配音使用独立自动档，不与本地克隆内存闸混用', () => {
+    const field = section('hardware').fields.find(
+      (f) => f.key === 'hardware.cloud_tts_parallel',
+    );
+    const options = field?.options?.({}) ?? [];
+    expect(options[0]).toEqual({ label: '自动（推荐）', value: '0' });
+    expect(options.map((o) => o.value)).toEqual(['0', '1', '2', '3', '4']);
+    expect(field?.help).toContain('Retry-After');
   });
 });
 
