@@ -268,6 +268,84 @@ RULES: dict[str, Rule] = {
 }
 
 
+FINDING_SEVERITY: dict[str, str] = {
+    "COPY_COVER_ALL_IDS": "hard",
+    "COPY_DOES_THE_JOB": "soft",
+    "COPY_NO_METANARRATIVE": "hard",
+    "COPY_NUMERALS_RESIDUE": "hard",
+    "COPY_SENTENCE_LENGTH": "hard",
+    "COPY_SPEAKER_RESOLVE": "soft",
+    "FUND_CROSS_EPISODE_BRIDGE": "soft",
+    "FUND_EPISODE_OUT_OF_PACK": "soft",
+    "FUND_HOOK_PAYOFF": "soft",
+    "FUND_LINE_DUPLICATE": "hard",
+    "FUND_NO_FABRICATION": "soft",
+    "FUND_NO_INVENTED_ANCHOR": "soft",
+    "FUND_NO_METANARRATIVE": "hard",
+    "FUND_NUMERALS_CN": "soft",
+    "FUND_PERSON_CONSISTENT": "soft",
+    "FUND_PERSON_INTRO_CARRIED": "soft",
+    "FUND_PERSON_INTRO_ONCE": "soft",
+    "FUND_SPEAKER_RESOLVE": "soft",
+    "MODE_CROSS_NOT_ALTERNATING": "soft",
+    "MODE_DIALOGUE_EPISODE_SHIFT": "hard",
+    "MODE_DUAL_NOT_ALTERNATING": "soft",
+    "MODE_DUAL_NOT_DUCKED": "soft",
+    "MODE_DUAL_NO_EVIDENCE": "soft",
+    "MODE_DUAL_SINGLE_VOICE": "hard",
+    "MODE_EMPTY_TIMELINE": "hard",
+    "MODE_FULL_ORIGINAL_ISLAND": "soft",
+    "MODE_INTRO_NO_CTA": "soft",
+    "MODE_INTRO_SLOT_MISSING": "hard",
+    "MODE_LONG_EPISODE_INTERLEAVED": "hard",
+    "MODE_LONG_EPISODE_SKIPPED": "hard",
+    "MODE_LONG_INTRO_MISSING": "hard",
+    "MODE_LONG_NO_CLOSING_HOOK": "soft",
+    "MODE_LONG_NO_ORIGINAL": "soft",
+    "MODE_LONG_TOO_SHORT": "soft",
+    "MODE_MONO_MULTI_VOICE": "hard",
+    "MODE_NONPOSITIVE_DURATION": "hard",
+    "MODE_ORDER_INVERTED": "soft",
+    "MODE_RAW_DIALOGUE_GAP": "soft",
+    "MODE_RAW_NOT_ORIGINAL": "hard",
+    "NARR_EMOTION_BEAT": "soft",
+    "NARR_IMAGE_QUOTA": "soft",
+    "NARR_NO_INFO_GAIN": "soft",
+    "NARR_PHRASE_MONOTONY": "soft",
+    "NARR_SUSPENSE_QUOTA": "soft",
+    "RAW_HIGHLIGHT_EPISODE_DOMINANT": "soft",
+    "RAW_HIGHLIGHT_SINGLE_EPISODE": "soft",
+    "RAW_QUOTE_LABEL_MISSING": "soft",
+    "RAW_QUOTE_NOT_GROUNDED": "soft",
+    "STRUCT_COLD_OPEN": "soft",
+    "STRUCT_CROSS_EPISODE_BRIDGE": "soft",
+    "STRUCT_CTA_FORBIDDEN": "hard",
+    "STRUCT_CTA_THREE_PART": "soft",
+    "STRUCT_EPISODE_JUMP": "soft",
+    "STRUCT_EPISODE_REQUIRED": "hard",
+    "STRUCT_HOOK_ANCHOR": "soft",
+    "STRUCT_HOOK_FACT": "soft",
+    "STRUCT_JSON_ONLY": "hard",
+    "STRUCT_NON_OVERLAP": "hard",
+    "STRUCT_ORIGINAL_RUN": "soft",
+    "STRUCT_SEGMENT_CROSSES_EPISODE": "soft",
+    "STRUCT_TIME_BOUNDS": "hard",
+}
+
+#: 等级随命中形态变化的 finding（不在静态表里，由 finding_severity 直接判定）。
+DYNAMIC_FINDING_IDS: frozenset[str] = frozenset({"COPY_CTA_NOT_STANDALONE"})
+
+
+def finding_severity(finding_id: str, *, glued: bool = False) -> str:
+    """取审查 finding 的等级；审查调用点一律从这里读，不手写等级。
+
+    glued 只用于 COPY_CTA_NOT_STANDALONE：CTA 黏在剧情后只剩一句时升为 hard。
+    """
+    if finding_id == "COPY_CTA_NOT_STANDALONE":
+        return "hard" if glued else "soft"
+    return FINDING_SEVERITY[finding_id]
+
+
 def rule_severity(rule_id: str) -> str:
     """取规则默认等级；审查 finding 的等级从这里读，不在调用点另写一份。"""
     return RULES[rule_id].severity

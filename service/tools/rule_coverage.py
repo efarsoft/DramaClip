@@ -23,7 +23,7 @@ from pathlib import Path
 
 from dramaclip.engines.narration.mode_vocab import MODE_POLICIES
 from dramaclip.engines.narration.prompt_rules import DETERMINISTIC_RULES, RULE_TEXTS
-from dramaclip.engines.narration.rule_registry import RULES
+from dramaclip.engines.narration.rule_registry import RULES, finding_severity
 
 _ROOT = Path(__file__).resolve().parents[1]
 _AUDIT_FILES = (
@@ -82,10 +82,14 @@ def _severity(node: ast.AST | None) -> str:
     if isinstance(node, ast.Call) and node.args:
         func = node.func
         name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-        if name == "rule_severity":
-            key = _const(node.args[0])
-            if key in RULES:
-                return RULES[key].severity
+        key = _const(node.args[0])
+        if name == "rule_severity" and key in RULES:
+            return RULES[key].severity
+        if name in ("finding_severity", "_FS") and key:
+            try:
+                return finding_severity(key)
+            except KeyError:
+                return ""
     return ""
 
 
