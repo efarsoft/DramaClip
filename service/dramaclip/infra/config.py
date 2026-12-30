@@ -142,6 +142,10 @@ DEFAULTS: dict[str, str] = {
     # 默认 3（2026-11-18 业主裁决·开箱即用）：方案卡批量+评分排序+避重三件套全为
     # K>1 服务——K=1 时候选择优整层闲置；与前端 DEFAULT_K 兜底对齐（曾三处矛盾）。
     "narration.variants_per_mode": "3",
+    # 同一角度的多稿竞争：每条角度产 N 稿、全部过复述/质量门，按确定性三键
+    # （grade 三态 → L1 数 → 缺陷总数）取最优落库，其余只进 trace。默认 1=现行为；
+    # 调大按 N 倍增加写稿 token（用户自带 Key 承担），硬顶见 flows/draft_race.MAX_DRAFTS。
+    "narration.drafts_per_variant": "1",
     # 复述测试（软质检）：无上下文观众闭卷复述度量可懂度，结论进 trace；"0"=关闭
     "narration.retell_check": "1",
     # 复述驱动重写：初稿不达标带卡点重写一轮，重写稿达标才换血；"0"=关闭（只测不重写）

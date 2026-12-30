@@ -37,6 +37,7 @@ from dramaclip.engines.narration import styles as styles_lib
 from dramaclip.engines.narration.conversion import grade
 from dramaclip.engines.narration.mode_vocab import policy_of, task_scoped
 from dramaclip.engines.narration.models import PlanData, RawClipOptions
+from dramaclip.flows import draft_race
 from dramaclip.flows.job_errors import is_fatal_job_error
 from dramaclip.flows.job_runner import launch_threaded_job
 from dramaclip.flows.narration import (
@@ -561,14 +562,38 @@ def _run_plan_variants(
                             mode=mode, angle=variant.name, variant_index=index,
                             style_seed=str(settings.get("_style_seed_id") or ""),
                         ):
-                            plan, used_ids = _plan_one(
-                                context, engine[mode], episodes, episode_inputs, settings, variant,
-                                past_copies=past_copies or None,
-                                speaker_mapping=speaker_mapping,
-                                accepted_plans=accepted,
-                                promo_task=promo,
-                                raw_options=unit_raw,
-                                history_spans=history_spans,
+                            # 多稿竞争：LLM 写稿链同角度产 N 稿择优（默认 1=现行为）；
+                            # 规则编排是纯函数，同输入同输出，一稿即定稿。循环变量
+                            # 用默认参绑定进构建闭包（B023），race 在本迭代内立即消费。
+                            def _build(
+                                _mode: str = mode,
+                                _variant: _Variant = variant,
+                                _past: list[str] | None = past_copies or None,
+                                _accepted: list[tuple[_Variant, PlanData]] | None = accepted,
+                                _promo: str = promo,
+                                _raw: RawClipOptions | None = unit_raw,
+                            ) -> PlanData:
+                                return _plan_one(
+                                    context, engine[_mode], episodes, episode_inputs, settings,
+                                    _variant,
+                                    past_copies=_past,
+                                    speaker_mapping=speaker_mapping,
+                                    accepted_plans=_accepted,
+                                    promo_task=_promo,
+                                    raw_options=_raw,
+                                    history_spans=history_spans,
+                                )[0]
+
+                            plan, _picked = draft_race.race(
+                                _build,
+                                draft_race.drafts_per_variant(settings)
+                                if draft_race.raceable(engine[mode].base)
+                                else 1,
+                                label=variant.name,
+                                log=context.notifier.log,
+                            )
+                            used_ids = sorted(
+                                {segment.episode_id for segment in plan.timeline}
                             )
                     finally:
                         if suppress_directives:

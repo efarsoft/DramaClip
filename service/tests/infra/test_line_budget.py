@@ -95,14 +95,16 @@ _FILE_RATCHET: dict[str, int] = {
     # 增量上下文注入与报告落库串（同一条单方案落库链，随批量编排拆分时一起收）。
     # +6：模板身份与策略快照写入（template_id/template_version/template_policy）。
     # +20：模式分叉收口到 ModePolicy（零文案/变体轴/模板卡历史避重判定助手）。
-    "dramaclip/flows/plan_runner.py": 864,
+    # +25：多稿竞争接线（drafts_per_variant 读取 + 竞争构建闭包 + race 调用位）；
+    # 随规划编排拆分收账。
+    "dramaclip/flows/plan_runner.py": 889,
 }
 
 _FUNC_RATCHET: dict[str, int] = {
     # _run_plan_variants：2026-09 起的欠账（api 时代 200），下沉 flows 后实测 195；
     # 选集链路（episode_ids/纯原片历史去重）批次恢复落地后升到 205，随降随收。
     # +13（证据三档）：本次证据口径覆盖并入作业设置 + warn 档作业日志留痕。
-    "dramaclip/flows/plan_runner.py::_run_plan_variants": 260,
+    "dramaclip/flows/plan_runner.py::_run_plan_variants": 283,
     # +6：模板身份与策略快照三字段写入（与文件行帽同笔）。
     # +1：剧本驱动/零文案判定改读 ModePolicy。
     "dramaclip/flows/plan_runner.py::_plan_one": 162,
