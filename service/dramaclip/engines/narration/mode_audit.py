@@ -28,7 +28,7 @@ from dramaclip.engines.narration import mode_vocab
 from dramaclip.engines.narration.casting import MaterialByEpisode
 from dramaclip.engines.narration.findings import Finding, ReviewReport
 from dramaclip.engines.narration.models import PlanData
-from dramaclip.engines.narration.rule_registry import rule_severity
+from dramaclip.engines.narration.rule_registry import finding_severity as _FS
 
 _LAYER = "structure"
 _INTRO_SLOT = "intro-1"
@@ -90,7 +90,7 @@ def _common(plan: PlanData) -> list[Finding]:
             found.append(
                 _fail(
                     "MODE_NONPOSITIVE_DURATION",
-                    "hard",
+                    _FS("MODE_NONPOSITIVE_DURATION"),
                     f"第 {index + 1} 段时长不为正（{segment.start}–{segment.end}）",
                     location=f"timeline[{index}]",
                     fix_hint="这一段渲染出来是 0 秒或倒放，重掷或检查取景边界",
@@ -127,7 +127,7 @@ def _common(plan: PlanData) -> list[Finding]:
             found.append(
                 _fail(
                     "MODE_ORDER_INVERTED",
-                    "soft",
+                    _FS("MODE_ORDER_INVERTED"),
                     f"第 {index + 1} 段在同集内回到更早的位置，时间轴会跳回",
                     location=f"timeline[{index}]",
                     fix_hint="多为选段后未按时间序重排；换角度重掷通常恢复",
@@ -151,7 +151,7 @@ def _audit_raw_clip(
         found.append(
             _fail(
                 "MODE_RAW_NOT_ORIGINAL",
-                "hard",
+                _FS("MODE_RAW_NOT_ORIGINAL"),
                 "原声直出出现了非原声段（旁白/压底），这个模式没有旁白槽位",
                 fix_hint="编排器应只产出 original 段；出现即取景/回填链路串了模式",
             )
@@ -171,7 +171,7 @@ def _audit_raw_clip(
             found.append(
                 _fail(
                     "MODE_RAW_DIALOGUE_GAP",
-                    "soft",
+                    _FS("MODE_RAW_DIALOGUE_GAP"),
                     f"{len(silent)} 段没有台词在场（第 {where} 段）",
                     fix_hint="原声直出的卖点是原声台词，哑段混进来比少一段更伤；重掷可换开",
                 )
@@ -187,7 +187,7 @@ def _audit_intro(
         found.append(
             _fail(
                 "MODE_INTRO_SLOT_MISSING",
-                "hard",
+                _FS("MODE_INTRO_SLOT_MISSING"),
                 "首段不是片头钩子槽位（intro-1），预告式的前置就没了",
                 location="timeline[0]",
                 fix_hint="首段必须挂 intro-1；被顶走说明排序或长度回填改写了首段",
@@ -199,7 +199,7 @@ def _audit_intro(
         found.append(
             _fail(
                 "MODE_INTRO_NO_CTA",
-                rule_severity("cta_three_part"),
+                _FS("MODE_INTRO_NO_CTA"),
                 "结尾没有 CTA 槽位（CTA 可选：不写导看也成立，写了才需 cta-1 承接）",
                 fix_hint="如需导看可在编排器补 cta-1 段；不写导看不影响交付",
             )
@@ -216,7 +216,7 @@ def _audit_cross(
         found.append(
             _fail(
                 "MODE_CROSS_NOT_ALTERNATING",
-                "soft",
+                _FS("MODE_CROSS_NOT_ALTERNATING"),
                 f"连续 {run[1]} 段都是「{run[0]}」，交叉解说变成了整段同质",
                 fix_hint="多为原声窗被吞或桥段占位未铺；重掷可换开",
             )
@@ -232,7 +232,7 @@ def _audit_full(
         found.append(
             _fail(
                 "MODE_FULL_ORIGINAL_ISLAND",
-                "soft",
+                _FS("MODE_FULL_ORIGINAL_ISLAND"),
                 "全剧串讲出现了未被压底的原声段，节奏会突然中断",
                 fix_hint="全片解说应全程 ducked；孤立原声段多为槽位未配对",
             )
@@ -251,7 +251,7 @@ def _audit_dialogue(
         return [
             _fail(
                 "MODE_DIALOGUE_EPISODE_SHIFT",
-                "hard",
+                _FS("MODE_DIALOGUE_EPISODE_SHIFT"),
                 f"时间轴用了方案声明之外的 {len(set(outside))} 集素材，成片和文案的取材对不上",
                 fix_hint="剧本驱动的时间轴必须落在选中角度声明的集内；越界说明取材映射串了",
             )
@@ -270,7 +270,7 @@ def _audit_dual_host(
         found.append(
             _fail(
                 "MODE_DUAL_NOT_DUCKED",
-                "soft",
+                _FS("MODE_DUAL_NOT_DUCKED"),
                 "对谈段不是压底混音，原声会被整段丢掉",
                 fix_hint="对谈要让人听到剧；旁白段 audio 应为 ducked",
             )
@@ -279,7 +279,7 @@ def _audit_dual_host(
         found.append(
             _fail(
                 "MODE_DUAL_NO_EVIDENCE",
-                "soft",
+                _FS("MODE_DUAL_NO_EVIDENCE"),
                 "全片没有一句原声：两个人在干聊，观众看不到剧里到底怎么了",
                 fix_hint="每个冲突峰前应有一句原声证据段（锚最强台词 span）",
             )
@@ -289,7 +289,7 @@ def _audit_dual_host(
         found.append(
             _fail(
                 "MODE_DUAL_SINGLE_VOICE",
-                "hard",
+                _FS("MODE_DUAL_SINGLE_VOICE"),
                 "对谈只配到一个音色，两个人在聊不成立",
                 fix_hint="A/B 两个音色都必须落到槽位",
             )
@@ -307,7 +307,7 @@ def _audit_dual_host(
         found.append(
             _fail(
                 "MODE_DUAL_NOT_ALTERNATING",
-                "soft",
+                _FS("MODE_DUAL_NOT_ALTERNATING"),
                 f"同一个音色连说 {longest} 段，对谈变成了独白",
                 fix_hint="槽位应 A/B 交替；连续同类多为段落数或排序被改",
             )
@@ -323,7 +323,7 @@ def _audit_monologue(
         return [
             _fail(
                 "MODE_MONO_MULTI_VOICE",
-                "hard",
+                _FS("MODE_MONO_MULTI_VOICE"),
                 f"内心独白出现了 {len(voices)} 个音色，一个人的 OS 不成立",
                 fix_hint="全片只应有一个音色",
             )
@@ -386,7 +386,7 @@ def _audit_long_story(
         found.append(
             _fail(
                 "MODE_LONG_EPISODE_INTERLEAVED",
-                "hard",
+                _FS("MODE_LONG_EPISODE_INTERLEAVED"),
                 f"时间轴回到了{label_of(repeated)}：连播变成了跳集",
                 fix_hint="长剧情每个集只能出现一段连续画面，集内按时间序推进",
             )
@@ -407,7 +407,7 @@ def _audit_long_story(
                 found.append(
                     _fail(
                         "MODE_LONG_EPISODE_SKIPPED",
-                        "hard",
+                        _FS("MODE_LONG_EPISODE_SKIPPED"),
                         f"{'、'.join(jumps)} 跳集或倒退：中间集不能直接跳过",
                         fix_hint="窗口只取同一部剧的连续集，按播出顺序一集接一集",
                     )
@@ -416,7 +416,7 @@ def _audit_long_story(
         found.append(
             _fail(
                 "MODE_LONG_TOO_SHORT",
-                "soft",
+                _FS("MODE_LONG_TOO_SHORT"),
                 "只连了一集：这条片和原声直出没有区别，撑不起「连着看」",
                 fix_hint="窗口至少连 2 集（默认 3 集）",
             )
@@ -433,7 +433,7 @@ def _audit_long_story(
         found.append(
             _fail(
                 "MODE_LONG_INTRO_MISSING",
-                "hard",
+                _FS("MODE_LONG_INTRO_MISSING"),
                 f"{'、'.join(missing)} 没有导语开场，观众接不上上一集",
                 fix_hint="每个集块第一段应是压底导语段（ducked + narration_id）",
             )
@@ -453,7 +453,7 @@ def _audit_long_story(
         found.append(
             _fail(
                 "MODE_LONG_NO_ORIGINAL",
-                "soft",
+                _FS("MODE_LONG_NO_ORIGINAL"),
                 f"{detail}：长剧情靠的是剧里的戏，不是旁白讲戏",
                 fix_hint="正文应由各集冲突峰的原声段构成",
             )
@@ -466,7 +466,7 @@ def _audit_long_story(
             found.append(
                 _fail(
                     "MODE_LONG_NO_CLOSING_HOOK",
-                    "soft",
+                    _FS("MODE_LONG_NO_CLOSING_HOOK"),
                     f"{'、'.join(gaps)} 集尾没停在悬念钩子上，观众缺乏追下一集的劲",
                     fix_hint="每集最后一段原声应落在问句/感叹/省略等悬念处",
                 )
@@ -498,7 +498,7 @@ def audit_mode(
         findings.append(
             _fail(
                 "MODE_EMPTY_TIMELINE",
-                "hard",
+                _FS("MODE_EMPTY_TIMELINE"),
                 "时间轴为空：这条方案渲染出来是 0 秒的片",
                 fix_hint="换角度重掷，或确认取材集有可用素材",
             )

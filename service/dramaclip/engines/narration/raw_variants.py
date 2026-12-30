@@ -21,6 +21,7 @@ from dramaclip.engines.narration.casting import (
 )
 from dramaclip.engines.narration.findings import Finding, ReviewReport
 from dramaclip.engines.narration.models import PlanData, TimelineSegment
+from dramaclip.engines.narration.rule_registry import finding_severity as _FS
 from dramaclip.engines.subtitle.emotion_matcher import match_emotion
 
 # 与 modes 的软时长容差/跨集罚分同口径（不从 modes import，避免循环依赖）。
@@ -274,7 +275,7 @@ def quote_card_defects(plan: PlanData, material: MaterialByEpisode | None) -> li
                 Finding(
                     rule_id="RAW_QUOTE_NOT_GROUNDED",
                     layer="structure",
-                    severity="soft",
+                    severity=_FS("RAW_QUOTE_NOT_GROUNDED"),
                     passed=False,
                     message=(
                         f"金句段字幕「{text[:16] or '（空）'}」不在该段台词转写里"
@@ -293,7 +294,7 @@ def quote_card_defects(plan: PlanData, material: MaterialByEpisode | None) -> li
                 Finding(
                     rule_id="RAW_QUOTE_LABEL_MISSING",
                     layer="structure",
-                    severity="soft",
+                    severity=_FS("RAW_QUOTE_LABEL_MISSING"),
                     passed=False,
                     message="金句段缺少人物/情绪标签（大字卡必须让观众一眼看清谁在什么情绪下说的）",
                     location=f"timeline[{index}]",
@@ -316,7 +317,7 @@ def cross_episode_defects(plan: PlanData) -> list[dict[str, Any]]:
             Finding(
                 rule_id="RAW_HIGHLIGHT_SINGLE_EPISODE",
                 layer="structure",
-                severity="soft",
+                severity=_FS("RAW_HIGHLIGHT_SINGLE_EPISODE"),
                 passed=False,
                 message="跨集高光混剪只覆盖了 1 集：至少要点到 2 集才成立",
                 location="timeline",
@@ -332,7 +333,7 @@ def cross_episode_defects(plan: PlanData) -> list[dict[str, Any]]:
                 Finding(
                     rule_id="RAW_HIGHLIGHT_EPISODE_DOMINANT",
                     layer="structure",
-                    severity="soft",
+                    severity=_FS("RAW_HIGHLIGHT_EPISODE_DOMINANT"),
                     passed=False,
                     message=(
                         f"跨集高光混剪中 {dominant[:8]} 集占时长 {share:.0%}，超过 60% 上限"

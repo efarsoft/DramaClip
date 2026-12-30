@@ -19,10 +19,10 @@ from dataclasses import asdict
 from typing import Any
 
 from dramaclip.engines.narration import copy_limits as _L
-from dramaclip.engines.narration import rule_registry as _R
 from dramaclip.engines.narration.findings import Finding, ReviewReport
 from dramaclip.engines.narration.numerals import cn_to_int
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS as _RULES
+from dramaclip.engines.narration.rule_registry import finding_severity as _FS
 
 # ---------------------------------------------------------------------------
 # 通用侦探（heuristics）
@@ -127,7 +127,7 @@ def _narrative_texture_findings(segs: list[dict[str, Any]]) -> list[Finding]:
     # 只剥收尾引号/括号，问号本体保留在串尾参与判定
     suspensive = [i for i, text in enumerate(texts) if text.rstrip("”’」』\"')").endswith("？")]
     findings.append(Finding(
-        "NARR_SUSPENSE_QUOTA", "fund_full", "soft",
+        "NARR_SUSPENSE_QUOTA", "fund_full", _FS("NARR_SUSPENSE_QUOTA"),
         len(suspensive) <= _L.QUESTION_ENDING_CAP,
         "问号收尾配额内" if len(suspensive) <= _L.QUESTION_ENDING_CAP
         else f"以问号收尾的段 {len(suspensive)} 个（下标 {suspensive}）——悬问连发节拍单一",
@@ -142,7 +142,7 @@ def _narrative_texture_findings(segs: list[dict[str, Any]]) -> list[Finding]:
             phrase_locations.setdefault(match.group(0), []).append(i)
     over = {p: locs for p, locs in phrase_locations.items() if len(locs) > _L.CORE_MOTIF_CAP}
     findings.append(Finding(
-        "NARR_IMAGE_QUOTA", "fund_full", "soft", not over,
+        "NARR_IMAGE_QUOTA", "fund_full", _FS("NARR_IMAGE_QUOTA"), not over,
         "核心意象点名在配额内" if not over
         else f"同一「数字+量词」意象点名超过{_L.CORE_MOTIF_CAP}次：{over}——再提用代称或只讲新后果",
         location=";".join(sorted(over)) if over else "",
@@ -157,7 +157,7 @@ def _narrative_texture_findings(segs: list[dict[str, Any]]) -> list[Finding]:
         if not any(_EMOTION_BEAT_RE.search(texts[start + k]) for k in range(window))
     ]
     findings.append(Finding(
-        "NARR_EMOTION_BEAT", "fund_full", _R.rule_severity("body_sensation_sparse"), not beatless,
+        "NARR_EMOTION_BEAT", "fund_full", _FS("NARR_EMOTION_BEAT"), not beatless,
         "情绪落点分布健康" if not beatless
         else f"连续 {window} 段无情绪/体感落点的窗口：{beatless[:3]}"
         "——事件复述连排，情绪共鸣偏薄；在关键情绪转折处补一处动作或体感即可（不设固定配额）",
@@ -176,7 +176,7 @@ def _narrative_texture_findings(segs: list[dict[str, Any]]) -> list[Finding]:
         if 0 < i < len(texts) - 1 and _PREACH_CLICHE_RE.search(text)
     ]
     findings.append(Finding(
-        "NARR_NO_INFO_GAIN", "fund_full", "soft",
+        "NARR_NO_INFO_GAIN", "fund_full", _FS("NARR_NO_INFO_GAIN"),
         not preachy,
         "无俗语劝和空转句" if not preachy
         else f"中段疑似俗语劝和空转（下标 {preachy[:3]}）——信息/关系/风险没有变化，"
@@ -224,7 +224,7 @@ def _duplicate_line_finding(segs: list[dict[str, Any]]) -> Finding | None:
     )
     locations = "；".join(f"segments[{idx}]" for _t, _f, idx in duplicates[:3])
     return Finding(
-        "FUND_LINE_DUPLICATE", "fund_full", "hard",
+        "FUND_LINE_DUPLICATE", "fund_full", _FS("FUND_LINE_DUPLICATE"),
         passed=False,
         message=f"整句复读：{sample}——重复句挤掉新信息位",
         location=locations,
@@ -257,7 +257,7 @@ def _phrase_monotony_finding(segs: list[dict[str, Any]]) -> Finding:
         if tails[i] and all(tails[i + k] == tails[i] for k in range(1, _L.PHRASE_MONOTONY_RUN)):
             hits.append(f"段{i + 1}-{i + _L.PHRASE_MONOTONY_RUN} 同尾「{tails[i]}」")
     return Finding(
-        "NARR_PHRASE_MONOTONY", "fund_full", "soft",
+        "NARR_PHRASE_MONOTONY", "fund_full", _FS("NARR_PHRASE_MONOTONY"),
         not hits,
         "未检出句式雷同三连"
         if not hits
@@ -272,13 +272,13 @@ def _script_shape_findings(segs: list[dict[str, Any]]) -> list[Finding]:
     """结构组一：JSON 只输出（尾句）+ 每片段带 episode（首条）+ 跨集跳变点名（软）。"""
     findings: list[Finding] = []
     findings.append(Finding(
-        "STRUCT_JSON_ONLY", "structure", "hard", True,
+        "STRUCT_JSON_ONLY", "structure", _FS("STRUCT_JSON_ONLY"), True,
         "输出为合法 JSON（解析通过）", prompt_quote=_RULES["json_only"],
     ))
     missing_ep = [i for i, s in enumerate(segs) if "episode" not in s or s.get("episode") is None]
     findings.append(Finding(
         "STRUCT_EPISODE_REQUIRED", "structure",
-        "hard",
+        _FS("STRUCT_EPISODE_REQUIRED"),
         not missing_ep,
         "每个片段都带 episode" if not missing_ep else f"缺 episode 的片段下标：{missing_ep}",
         location="segments" if missing_ep else "",
@@ -304,7 +304,7 @@ def _episode_jump_finding(segs: list[dict[str, Any]]) -> Finding:
                 f"段{i + 1}→{i + 2}（第{episodes[i]}集→第{episodes[i + 1]}集，跨 {span} 集）"
             )
     return Finding(
-        "STRUCT_EPISODE_JUMP", "structure", "soft",
+        "STRUCT_EPISODE_JUMP", "structure", _FS("STRUCT_EPISODE_JUMP"),
         not jumps,
         "换集均为相邻集"
         if not jumps
@@ -352,7 +352,7 @@ def _script_time_findings(
         last_end_per_ep[ep] = max(prev if prev is not None else 0.0, end)
     return [
         Finding(
-            "STRUCT_TIME_BOUNDS", "structure", "hard",
+            "STRUCT_TIME_BOUNDS", "structure", _FS("STRUCT_TIME_BOUNDS"),
             not start_viol,
             "每段起点都落在所在集内" if not start_viol else "；".join(
                 f"第 {i + 1} 段 start={st:.2f}s 超出第 {ep} 集整集时长 {ub:.2f}s"
@@ -366,7 +366,7 @@ def _script_time_findings(
             ),
         ),
         Finding(
-            "STRUCT_SEGMENT_CROSSES_EPISODE", "structure", "soft",
+            "STRUCT_SEGMENT_CROSSES_EPISODE", "structure", _FS("STRUCT_SEGMENT_CROSSES_EPISODE"),
             not crosses,
             "没有跨集段" if not crosses else "；".join(
                 f"第 {i + 1} 段 end={en:.2f}s 越过第 {ep} 集 {ub:.2f}s"
@@ -377,7 +377,7 @@ def _script_time_findings(
             needs_human=bool(crosses),
         ),
         Finding(
-            "STRUCT_NON_OVERLAP", "structure", "hard",
+            "STRUCT_NON_OVERLAP", "structure", _FS("STRUCT_NON_OVERLAP"),
             not overlap_viol,
             "同集内按时间递增且互不重叠"
             if not overlap_viol else f"重叠/倒序片段下标：{overlap_viol}",
@@ -409,7 +409,7 @@ def _episode_pack_findings(
     )
     return [
         Finding(
-            "FUND_EPISODE_OUT_OF_PACK", "fund_base", "soft",
+            "FUND_EPISODE_OUT_OF_PACK", "fund_base", _FS("FUND_EPISODE_OUT_OF_PACK"),
             False,
             f"文案引用了素材包外的集号：{refs_desc}——素材只到第{max_episode}集，"
             "确认是否在讲素材外剧情（清洗层已丢弃包外画面段，但文案讲述仍在）",
@@ -431,14 +431,14 @@ def _hook_findings(hook: str) -> list[Finding]:
     )
     return [
         Finding(
-            "STRUCT_HOOK_FACT", "structure", _R.rule_severity("hook_concrete_contrast"),
+            "STRUCT_HOOK_FACT", "structure", _FS("STRUCT_HOOK_FACT"),
             not hook_empty,
             "hook 非「他竟然…」式空泛悬念" if not hook_empty else "hook 为空泛悬念（'他竟然'式）",
             location="hook" if hook_empty else "",
             prompt_quote=_RULES["hook_concrete_contrast"], needs_human=hook_empty,
         ),
         Finding(
-            "STRUCT_HOOK_ANCHOR", "structure", _R.rule_severity("hook_concrete_contrast"),
+            "STRUCT_HOOK_ANCHOR", "structure", _FS("STRUCT_HOOK_ANCHOR"),
             hook_has_anchor,
             "hook 含具体冲突锚点（冲突/身份/生死/数字/秘密/期限/揭示/物件）" if hook_has_anchor
             else "hook 未检出具体冲突锚点（可能偏虚，需人工复核）",
@@ -471,7 +471,7 @@ def _hook_payoff_finding(hook: str, segs: list[dict[str, Any]]) -> Finding:
     payoff = any(anchor in body for anchor in anchors) if anchors else True
     detail = "；".join(anchors[:5]) if anchors else ""
     return Finding(
-        "FUND_HOOK_PAYOFF", "fund_base", _R.rule_severity("hook_concrete_contrast"),
+        "FUND_HOOK_PAYOFF", "fund_base", _FS("FUND_HOOK_PAYOFF"),
         payoff,
         "钩子锚点在正文有兑现"
         if payoff
@@ -491,7 +491,7 @@ def _cta_findings(cta: str) -> list[Finding]:
     complete = action and target
     return [
         Finding(
-            "STRUCT_CTA_FORBIDDEN", "structure", "hard", not forbidden,
+            "STRUCT_CTA_FORBIDDEN", "structure", _FS("STRUCT_CTA_FORBIDDEN"), not forbidden,
             "cta 未空喊关注/点赞/收藏/二维码"
             if not forbidden
             else "cta 出现禁用引导词（关注/点赞/收藏/二维码）",
@@ -499,7 +499,7 @@ def _cta_findings(cta: str) -> list[Finding]:
             prompt_quote=_RULES["no_spoiler_climax"],
         ),
         Finding(
-            "STRUCT_CTA_THREE_PART", "structure", _R.rule_severity("cta_three_part"), complete,
+            "STRUCT_CTA_THREE_PART", "structure", _FS("STRUCT_CTA_THREE_PART"), complete,
             "cta 含自然导看引导（行动 + 全集/悬念）" if complete
             else f"cta 导看意图不全（行动={action} 全集/悬念={target}）",
             location="cta" if not complete else "",
@@ -520,7 +520,7 @@ def _speaker_and_meta_findings(
         if _SPEAKER_LABEL_RE.search(t):
             unresolved.append(i)
     findings.append(Finding(
-        "FUND_SPEAKER_RESOLVE", "fund_base", "soft",
+        "FUND_SPEAKER_RESOLVE", "fund_base", _FS("FUND_SPEAKER_RESOLVE"),
         not unresolved,
         "声纹标签 [角色X] 已全部解析为剧里称呼/代称" if not unresolved
         else f"仍存在未解析声纹标签的片段下标：{unresolved}（应换剧里称呼/代称或保留原标签并说明）",
@@ -536,7 +536,7 @@ def _speaker_and_meta_findings(
         if _METANARRATIVE_RE.search(s.get("text", "") or ""):
             meta_hits.append(f"segment[{i}]")
     findings.append(Finding(
-        "FUND_NO_METANARRATIVE", "fund_base", "hard",
+        "FUND_NO_METANARRATIVE", "fund_base", _FS("FUND_NO_METANARRATIVE"),
         not meta_hits,
         "无元叙述字眼（第X集/画面里/镜头/素材/转写）"
         if not meta_hits
@@ -559,7 +559,7 @@ def _numerals_and_person_findings(
         if _ARABIC_NUM_RE.search(_PASSTHROUGH_TOKEN_RE.sub("", t)):
             arabic_in_text.append(i)
     findings.append(Finding(
-        "FUND_NUMERALS_CN", "fund_base", "soft",
+        "FUND_NUMERALS_CN", "fund_base", _FS("FUND_NUMERALS_CN"),
         not arabic_in_text,
         "解说文案中未见阿拉伯数字（已中文化）" if not arabic_in_text
         else f"含阿拉伯数字的片段下标：{arabic_in_text}（应写中文）",
@@ -572,7 +572,7 @@ def _numerals_and_person_findings(
     fp = _count(joined, _PERSON_FIRST)
     sp = _count(joined, _PERSON_SECOND)
     findings.append(Finding(
-        "FUND_PERSON_CONSISTENT", "fund_base", "soft",
+        "FUND_PERSON_CONSISTENT", "fund_base", _FS("FUND_PERSON_CONSISTENT"),
         not (fp > 0 and sp > 0),
         "人称未混用（一/二人称未同时出现）" if not (fp > 0 and sp > 0)
         else f"一/二人称同时出现（第一={fp} 第二={sp}），可能中途切换",
@@ -597,7 +597,7 @@ def _fabrication_findings(
             fabricated.append((i, novel[:3]))
     return [
         Finding(
-            "FUND_NO_FABRICATION", "fund_base", "soft",
+            "FUND_NO_FABRICATION", "fund_base", _FS("FUND_NO_FABRICATION"),
             not fabricated,
             "未检出明显转写外专名" if not fabricated else f"疑似编造专名：{fabricated[:3]}",
             prompt_quote=_RULES["no_fabrication"],
@@ -641,7 +641,7 @@ def _invented_anchor_findings(
             break
     return [
         Finding(
-            "FUND_NO_INVENTED_ANCHOR", "fund_base", "soft",
+            "FUND_NO_INVENTED_ANCHOR", "fund_base", _FS("FUND_NO_INVENTED_ANCHOR"),
             not invent_hits,
             "未检出可疑转写外数量/称号锚点"
             if not invent_hits
@@ -658,7 +658,7 @@ def _cross_episode_finding(segs: list[dict[str, Any]]) -> Finding:
     eps_present = sorted({int(s.get("episode", 1)) for s in segs})
     cross = len(eps_present) > 1
     return Finding(
-        "FUND_CROSS_EPISODE_BRIDGE", "fund_full", "soft",
+        "FUND_CROSS_EPISODE_BRIDGE", "fund_full", _FS("FUND_CROSS_EPISODE_BRIDGE"),
         not cross,
         "本稿未跨集（无需桥接）"
         if not cross
@@ -740,7 +740,7 @@ def _person_intro_findings(
     )
     findings.append(
         Finding(
-            "FUND_PERSON_INTRO_ONCE", "fund_base", "soft",
+            "FUND_PERSON_INTRO_ONCE", "fund_base", _FS("FUND_PERSON_INTRO_ONCE"),
             not repeated,
             "未检出同一人物被完整介绍多次"
             if not repeated
@@ -765,7 +765,7 @@ def _person_intro_findings(
     )
     findings.append(
         Finding(
-            "FUND_PERSON_INTRO_CARRIED", "fund_base", "soft",
+            "FUND_PERSON_INTRO_CARRIED", "fund_base", _FS("FUND_PERSON_INTRO_CARRIED"),
             not carried,
             "前集无重复介绍"
             if not carried

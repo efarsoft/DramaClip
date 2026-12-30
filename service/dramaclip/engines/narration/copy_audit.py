@@ -19,6 +19,7 @@ from dramaclip.engines.narration.findings import Finding, ReviewReport
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.narration.numerals import to_chinese_numerals
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS as _RULES
+from dramaclip.engines.narration.rule_registry import finding_severity as _FS
 
 #: 一口气念得完的上限（字）。桌面前端不再自带一份，只渲染本模块的结论。
 #: 只用于**收尾槽**（CTA 必须一口气说完）；其余槽的长句不再判缺陷，见
@@ -108,7 +109,7 @@ def review_copy(
     # —— 覆盖全部槽位 id（硬性要求一字不差）——
     missing = [sid for sid in slot_ids if sid not in line_ids]
     findings.append(Finding(
-        "COPY_COVER_ALL_IDS", "copy", "hard",
+        "COPY_COVER_ALL_IDS", "copy", _FS("COPY_COVER_ALL_IDS"),
         not missing,
         "lines 覆盖全部槽位 id" if not missing else f"漏覆盖槽位：{missing}",
         location="lines" if missing else "",
@@ -122,7 +123,7 @@ def review_copy(
         if _METANARRATIVE_RE.search(line.get("text", "") or "")
     ]
     findings.append(Finding(
-        "COPY_NO_METANARRATIVE", "copy", "hard",
+        "COPY_NO_METANARRATIVE", "copy", _FS("COPY_NO_METANARRATIVE"),
         not meta_hits,
         "无元叙述字眼" if not meta_hits else f"出现元叙述的槽位：{meta_hits}",
         location=";".join(str(h) for h in meta_hits) if meta_hits else "",
@@ -132,7 +133,7 @@ def review_copy(
     # —— 完成「要做的事」（软：空文本 / 明显跑题无法全判，标需人工）——
     empty = [line.get("id") for line in lines if not (line.get("text") or "").strip()]
     findings.append(Finding(
-        "COPY_DOES_THE_JOB", "fund_slot", "soft",
+        "COPY_DOES_THE_JOB", "fund_slot", _FS("COPY_DOES_THE_JOB"),
         not empty,
         "无空文案槽位" if not empty else f"空文案槽位：{empty}（未完成任务契约）",
         location=";".join(str(e) for e in empty) if empty else "",
@@ -147,7 +148,7 @@ def review_copy(
         if _SPEAKER_LABEL_RE.search(line.get("text", "") or "")
     ]
     findings.append(Finding(
-        "COPY_SPEAKER_RESOLVE", "fund_slot", "soft",
+        "COPY_SPEAKER_RESOLVE", "fund_slot", _FS("COPY_SPEAKER_RESOLVE"),
         not unresolved,
         "声纹标签已换真名" if not unresolved else f"未解析声纹标签槽位：{unresolved}",
         prompt_quote=_RULES["speaker_tag_realname"],
@@ -201,7 +202,7 @@ def _readability_findings(
         # 这里的 hard 是写稿审查口径：copywriter 会定向重试一次。它不进入
         # conversion.grade/export_gate，末轮仍超长也只作为文案建议展示，不挡生成。
         Finding(
-            "COPY_SENTENCE_LENGTH", "copy", "hard", not long_ids,
+            "COPY_SENTENCE_LENGTH", "copy", _FS("COPY_SENTENCE_LENGTH"), not long_ids,
             "收尾末句一口气念得完" if not long_ids
             else f"收尾末句一口气念不完（超 {LONG_SENTENCE_CHARS} 字）：{long_ids}",
             location=";".join(long_ids) if long_ids else "",
@@ -212,7 +213,7 @@ def _readability_findings(
             ) if long_ids else "",
         ),
         Finding(
-            "COPY_NUMERALS_RESIDUE", "copy", "hard",
+            "COPY_NUMERALS_RESIDUE", "copy", _FS("COPY_NUMERALS_RESIDUE"),
             not residue_ids,
             "数字已全中文读法" if not residue_ids
             else f"数字写法中文化后仍有残留的槽位：{residue_ids}（配音会读错）",
@@ -257,7 +258,7 @@ def _closing_sentence_findings(
     standalone = last.startswith(_CTA_INSTRUCTION)
     glued = not standalone and len(sentences) == 1
     return [Finding(
-        "COPY_CTA_NOT_STANDALONE", "copy", "hard" if glued else "soft", standalone,
+        "COPY_CTA_NOT_STANDALONE", "copy", _FS("COPY_CTA_NOT_STANDALONE", glued=glued), standalone,
         "导看动作单独成句" if standalone
         else (
             f"整条收尾只有一句，导看动作压在这截剧情后面：{last}"

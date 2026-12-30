@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from dramaclip.engines.narration.findings import Finding
+from dramaclip.engines.narration.rule_registry import finding_severity as _FS
 
 _MIN_ORIGINAL_RUN = 3
 
@@ -59,7 +60,7 @@ def structure_continuity_findings(timeline: Any) -> list[Finding]:
         Finding(
             rule_id="STRUCT_ORIGINAL_RUN",
             layer="structure",
-            severity="soft",
+            severity=_FS("STRUCT_ORIGINAL_RUN"),
             passed=not runs,
             message=(
                 "无连续原声段的长串"
@@ -86,7 +87,7 @@ def structure_continuity_findings(timeline: Any) -> list[Finding]:
         Finding(
             rule_id="STRUCT_CROSS_EPISODE_BRIDGE",
             layer="structure",
-            severity="soft",
+            severity=_FS("STRUCT_CROSS_EPISODE_BRIDGE"),
             passed=not bridges,
             message=(
                 "跨集切换均未前后保持原声"
@@ -104,7 +105,7 @@ def structure_continuity_findings(timeline: Any) -> list[Finding]:
         Finding(
             rule_id="STRUCT_COLD_OPEN",
             layer="structure",
-            severity="soft",
+            severity=_FS("STRUCT_COLD_OPEN"),
             passed=not cold_open,
             message=(
                 "第一段为旁白钩子（非冷开场）"
