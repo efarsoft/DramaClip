@@ -1,6 +1,6 @@
 """B10 接线面：评分落库三列、生成链尾部评分、list_plans 软排序与降级。
 
-硬边界（业主红线）：评分只做排序信号+改进建议，grade/defects 零改动；
+边界：评分负责排序信号、改进建议和 L2 低分提示；L2 不改变硬门禁 grade。
 评分失败/缺失不挡任何现有流程（job 照常 completed）。
 """
 
@@ -16,6 +16,7 @@ import pytest
 
 from dramaclip.engines.narration import variant_scoring
 from dramaclip.engines.narration.models import NarrationText, PlanData, TimelineSegment
+from dramaclip.flows import narration as narration_flow
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
 from tests.api.test_plan_variants import (
@@ -276,6 +277,79 @@ def test_plan_variants_scores_the_batch_at_the_tail_of_the_job(
         "narration.list_plans", {"project_id": project_id, "batch_id": result["batch_id"]}
     )
     assert all(row["score_total"] == pytest.approx(7.0) for row in listed)
+
+
+def test_low_score_feedback_persists_l2_without_holding_export(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """尾部评分把宽弱总分落成 L2；status 仍 ready，导出守卫不被软建议拦住。"""
+    from types import SimpleNamespace
+
+    project_id = _seed_project(memory_db)
+    plan = PlanData(
+        mode="dual_host_chat",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1",
+                start=0.0,
+                end=3.0,
+                audio="ducked",
+                narration_id="n1",
+            )
+        ],
+        narration_texts=[NarrationText(id="n1", text="三百万和一条人命，他选了钱。")],
+    )
+    row = plans_repo.create(
+        memory_db,
+        project_id,
+        "dual_host_chat",
+        ["ep1"],
+        plan.model_dump(),
+        batch_id="low-score-batch",
+    )
+    dims = {
+        "hook_power": 7.0,
+        "rhythm": 5.0,
+        "emotion_curve": 6.0,
+        "conflict_clarity": 5.0,
+        "cta_pull": 5.0,
+        "visual_potential": 5.0,
+    }
+    monkeypatch.setattr(
+        variant_scoring,
+        "score_variants",
+        lambda rows, settings, **kwargs: {
+            str(rows[0]["id"]): {
+                "dims": dims,
+                "total": 5.62,
+                "suggestion": "把完整求救回合提前。",
+            }
+        },
+    )
+    context = SimpleNamespace(
+        conn=memory_db,
+        data_dir=tmp_path,
+        notifier=SimpleNamespace(log=lambda *args, **kwargs: None),
+    )
+
+    narration_flow._score_batch(
+        context, "low-score-batch", project_id, dict(_LLM_SETTINGS)
+    )
+
+    fetched = plans_repo.get(memory_db, str(row["id"]))
+    assert fetched is not None
+    assert fetched["status"] == "ready"
+    assert fetched["score_total"] == pytest.approx(5.62)
+    score_rows = [
+        defect
+        for defect in fetched["defects"]
+        if isinstance(defect, dict) and defect.get("rule_id") == "quality_score_low"
+    ]
+    assert len(score_rows) == 1
+    assert score_rows[0]["quality_level"] == "L2"
+    assert score_rows[0]["severity"] == "soft"
 
 
 def test_scoring_failure_does_not_fail_the_job(

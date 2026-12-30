@@ -7,7 +7,11 @@ from types import SimpleNamespace
 import pytest
 
 from dramaclip.engines.analysis.models import AsrSegment
-from dramaclip.engines.narration import quality_gate
+from dramaclip.engines.narration import (
+    quality_gate,
+    quality_score_feedback,
+    variant_scoring,
+)
 from dramaclip.engines.narration.casting import EpisodeMaterial
 from dramaclip.engines.narration.conversion import grade
 from dramaclip.engines.narration.models import (
@@ -90,6 +94,79 @@ def test_score_batch_hook_regrade_uses_soft_row_for_mid_score() -> None:
     assert row["quality_level"] == "L2"
     assert quality_gate.state_of_defects(plan.defects) == "pass"
     assert grade(plan) == "ready"
+
+
+def test_broad_low_score_is_l2_advisory_but_not_export_hold() -> None:
+    """总分低且多个核心维度弱时提示人工复核，但不把 L2 变成导出硬拦截。"""
+    dims = {
+        "hook_power": 7.0,
+        "rhythm": 5.0,
+        "emotion_curve": 6.0,
+        "conflict_clarity": 5.0,
+        "cta_pull": 5.0,
+        "visual_potential": 5.0,
+    }
+    plan = quality_score_feedback.apply_score_feedback(
+        _voiced(mode="dual_host_chat"), dims, 5.62
+    )
+
+    row = next(r for r in _rows(plan) if r["reason_code"] == "quality_score_low")
+    assert row["quality_level"] == "L2"
+    assert row["severity"] == "soft"
+    assert row["needs_human"] is False
+    assert row["dimension"] == "overall"
+    assert "5.62" in row["message"]
+    assert "节奏" in " ".join(row["evidence"])
+    assert quality_gate.state_of_defects(plan.defects) == "pass"
+    assert grade(plan) == "ready"
+
+
+def test_isolated_weak_dimensions_do_not_add_broad_score_row() -> None:
+    """短剧评分波动大：一两个维度弱由专项规则/建议承接，不制造总分噪音。"""
+    dims = {
+        "hook_power": 7.0,
+        "rhythm": 8.0,
+        "emotion_curve": 5.0,
+        "conflict_clarity": 5.0,
+        "cta_pull": 8.0,
+        "visual_potential": 8.0,
+    }
+    plan = quality_score_feedback.apply_score_feedback(_voiced(mode="intro_narration"), dims, 6.91)
+
+    assert "quality_score_low" not in _codes(plan)
+
+
+def test_score_feedback_clears_stale_low_score_after_improvement() -> None:
+    low = {dim: 5.0 for dim in variant_scoring.DIMENSIONS}
+    high = {dim: 8.0 for dim in variant_scoring.DIMENSIONS}
+    first = quality_score_feedback.apply_score_feedback(_voiced(), low, 5.0)
+    second = quality_score_feedback.apply_score_feedback(first, high, 8.0)
+
+    assert "quality_score_low" in _codes(first)
+    assert "quality_score_low" not in _codes(second)
+
+
+def test_existing_hard_hook_failure_does_not_duplicate_broad_score_row() -> None:
+    dims = {dim: 4.0 for dim in variant_scoring.DIMENSIONS}
+    plan = quality_score_feedback.apply_score_feedback(_voiced(), dims, 4.0)
+
+    assert _codes(plan) == ["quality_hook_failed"]
+    assert quality_gate.state_of_defects(plan.defects) == "fail"
+
+
+def test_score_feedback_respects_template_advisory_off() -> None:
+    plan = _voiced().model_copy(
+        update={
+            "template_policy": {
+                "quality": {"advisory_off": ["quality_score_low"]}
+            }
+        }
+    )
+    dims = {dim: 5.0 for dim in variant_scoring.DIMENSIONS}
+
+    updated = quality_score_feedback.apply_score_feedback(plan, dims, 5.2)
+
+    assert "quality_score_low" not in _codes(updated)
 
 
 @pytest.mark.parametrize("dims", [None, {}, {"rhythm": 6.0}])

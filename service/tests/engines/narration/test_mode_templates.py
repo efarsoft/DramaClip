@@ -477,6 +477,12 @@ def test_template_policy_quality_rejects_bad_values_and_guards_l0_l1() -> None:
     with pytest.raises(ValueError, match="L2 劝告规则"):
         mode_templates.create({}, base="long_story", label="x",
                               quality={"advisory_off": ["MODE_RAW_DIALOGUE_GAP"]})
+
+    global_advisory = mode_templates.validate_quality(
+        "raw_clip", {"advisory_off": ["quality_score_low"]}
+    )
+    assert global_advisory == {"advisory_off": ["quality_score_low"]}
+
     with pytest.raises(ValueError, match="不可被模板覆盖"):
         mode_templates.create({}, base="long_story", label="x", quality={"retell": "off"})
 

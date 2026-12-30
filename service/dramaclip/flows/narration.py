@@ -26,6 +26,7 @@ from dramaclip.engines.narration import (
     copywriter,
     overlap,
     quality_gate,
+    quality_score_feedback,
     script_driver,
     style_seed,
     variant_scoring,
@@ -106,8 +107,7 @@ def _score_batch(
 
     任何失败（未配置/网关坏/产出全废）都只留一句日志：评分是排序信号，
     绝不让规划 job 因它变红——job 的成败只由方案生成本身决定。
-    评分维度里带 hook_power，落分后用 apply_hook 复评 Q1 钩子并同步
-    status / defects_json（仅这两列变化时才写，评分失败原样不动）。
+    落分后用 hook_power 复评钩子与综合分 L2；仅状态/缺陷变化时写库，失败不影响主流程。
     """
     if not is_configured(settings):
         return  # 没配 LLM 的项目：静默跳过，不发请求不留错误
@@ -146,7 +146,7 @@ def _score_batch(
             plan = PlanData.model_validate(row["plan_data"]).model_copy(
                 update={"defects": list(row.get("defects") or [])}
             )
-            updated = quality_gate.apply_hook(plan, dims)
+            updated = quality_score_feedback.apply_score_feedback(plan, dims, entry.get("total"))
             new_status = grade(updated)
             old_defects = list(row.get("defects") or [])
             if new_status != row.get("status") or updated.defects != old_defects:

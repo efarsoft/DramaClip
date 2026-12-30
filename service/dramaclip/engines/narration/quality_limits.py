@@ -19,5 +19,13 @@ RHYTHM_MIN = 5.0
 JUDGE_REJECT_BELOW = 7.0
 #: 六维评审批注线：达到即干净采纳。
 JUDGE_NOTE_BELOW = 8.0
+#: 成片后评分的综合复核线：低于它只落 L2 建议，不做导出硬拦截。
+SCORE_REVIEW_BELOW = 6.0
+#: 核心维度低于等于此值视为明显短板；多个同时偏弱才落综合 L2，避免单维噪音。
+SCORE_WEAK_DIMENSION_MAX = 5.0
+#: 多少个核心维度同时偏弱时，即使总分未破线也提示人工复核。
+SCORE_WEAK_DIMENSION_COUNT = 3
+#: 综合评分至少覆盖多少维才允许落总分软门，防止缺维归一化后误判。
+SCORE_MIN_DIMENSION_COVERAGE = 4
 #: 连续无新解说/对白超过此秒数只报节奏建议，不拦出片。
 RHYTHM_GAP_S = 45.0

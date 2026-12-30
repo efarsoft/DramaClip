@@ -1,6 +1,6 @@
 """B10 六维文案评分（引擎层）：解析防御、加权总分、确定性排序、prompt 行为锚点。
 
-评分是**软信号**：只做排序与改进建议，绝不参与 grade/defects 硬门禁。
+评分模块只产出排序、建议和维度分；低分 L2 由 quality_gate 单独判定，不形成硬门禁。
 LLM 替身形状学 test_titles / test_angles（按队列应答 chat_json，不真调）。
 """
 
@@ -116,6 +116,49 @@ def test_hook_anchor_requires_immersion_and_gap() -> None:
     assert "代入点" in prompt and "预期差" in prompt, "9 档必须判代入点与预期差"
     assert "当众打脸" not in prompt, "纯强刺激不再是满分锚点，降档进 5 分带"
     assert "只有冲突事件没有预期差" in prompt, "5 档必须显式承接旧高分的失败形态"
+
+
+def test_format_variant_keeps_original_dialogue_in_timeline_order() -> None:
+    """对白/对谈模式评的是成片：不能只把旁白桥送进模型而丢掉原声回合。"""
+    row = {
+        "id": "p1",
+        "narration_mode": "dual_host_chat",
+        "angle": "坑底求救",
+        "plan_data": {
+            "mode": "dual_host_chat",
+            "timeline": [
+                {
+                    "episode_id": "ep1",
+                    "start": 0.0,
+                    "end": 2.0,
+                    "audio": "ducked",
+                    "narration_id": "n1",
+                    "subtitle_text": "压底原声不应与旁白重复展示",
+                },
+                {
+                    "episode_id": "ep1",
+                    "start": 2.0,
+                    "end": 5.0,
+                    "audio": "original",
+                    "subtitle_text": "坑底有人喊爸救我",
+                },
+            ],
+            "narration_texts": [{"id": "n1", "text": "三百万和一条人命，他选了钱。"}],
+        },
+    }
+
+    text = variant_scoring.format_variant(1, row)
+
+    assert text.index("三百万和一条人命") < text.index("【原声】坑底有人喊爸救我")
+    assert "压底原声不应与旁白重复展示" not in text
+    assert "dual_host_chat" in text
+
+
+def test_scoring_prompt_reads_short_drama_clip_as_timeline() -> None:
+    prompt = variant_scoring._SYSTEM_PROMPT
+    assert "【原声】" in prompt
+    assert "短剧剪辑成片" in prompt
+    assert "原声对白" in prompt
 
 
 def test_six_dimensions_and_weights_frozen() -> None:

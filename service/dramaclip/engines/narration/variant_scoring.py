@@ -1,8 +1,8 @@
 """B10 六维文案评分：一批方案一次 LLM 往返，产出排序信号 + 改进建议。
 
-**软信号定位（业主红线）**：评分只做两件事——① 有分时给方案卡排序、
-② 给每条方案一句具体改进建议。它**绝不**参与 grade/defects 硬门禁，
-也绝不阻断任何现有流程：评分失败/缺失时调用方降级为现状顺序（api/narration.py）。
+**软信号定位**：评分负责排序、改进建议和供质量门使用的维度数据；评分模块本身不写
+defects，也不阻断规划。调用方最多把宽弱总分落成 L2 建议，硬门禁仍只由确定性质量规则
+决定。评分失败/缺失时调用方降级为现状顺序（api/narration.py）。
 
 六维对齐 DramaClip 转化质量线（JJYB-13 印证）：开头 3 秒钩子力与收尾导看力
 是信息流转化的两端，权重并列最高；节奏/情绪/冲突是留人中段；画面潜力是
@@ -41,10 +41,12 @@ WEIGHTS: dict[str, float] = {
 DIMENSIONS: tuple[str, ...] = tuple(WEIGHTS)
 
 _SYSTEM_PROMPT = (
-    "你是短剧推广片的文案评审。下面给出一组推广方案的解说文案（按 [方案 N] 编号），"
-    "为每一条方案按六个维度打 1-10 分，并给一句具体改进建议。\n"
+    "你是短剧剪辑成片的评审。下面按 [方案 N] 给出一组成片时间轴文本："
+    "普通行是旁白/口播，【原声】是保留的角色对白；评的是观众实际看到、听到的短剧片段，"
+    "不是纯旁白散文。为每一条方案按六个维度打 1-10 分，并给一句具体改进建议。\n"
     "打分必须按**行为锚点**对号入座，禁止凭印象给分：\n"
-    "【hook_power 开头钩子力】判「代入点+预期差」，不判冲突画面强度："
+    "【hook_power 开头钩子力】判前 3 秒的声音和画面，旁白第一句或第一句【原声】冲突都算；"
+    "判「代入点+预期差」，不判冲突画面强度："
     "代入点=观众立刻知道该代入谁（具体的人+具体的处境/赌注）；"
     "预期差=打破一个默认预期，让观众冒出必须知道答案的问题。"
     "9=第一句同时立住两者——3 秒内既知道「我站谁」又冒出「这怎么可能/接下来怎么办」"
@@ -53,9 +55,11 @@ _SYSTEM_PROMPT = (
     "5=只有冲突事件没有预期差——打脸/下跪/耳光类强刺激开场，看得懂但不知道要追什么答案，"
     "或代入对象模糊（不知道该站谁）；3=开头讲人物身份或环境，五句内没有事件；"
     "1=开头与正片冲突无关（寒暄、概述、报幕腔）。\n"
-    "【rhythm 节奏与信息密度】9=每句都推进一个新事实或新转折，无重复信息，句长在两三秒口播档；"
-    "7=多数句子推进剧情，至多一句可删的重复；5=信息推进但夹带两三句空泛评论；"
-    "3=大段复述同一件事或堆形容词；1=通篇没有新增信息。\n"
+    "【rhythm 节奏与信息密度】按完整成片判断，不要求旁白不停：高密度【原声】对白回合、"
+    "动作转折和字幕信息都算信息推进。9=每个回合都推进新事实或新转折，无重复争执，"
+    "口播句长适合两三秒切镜；7=多数段落推进剧情，至多一处可删重复；"
+    "5=信息推进但夹带两三句空泛评论或同构争吵；3=大段复述同一件事、争吵原地打转或堆形容词；"
+    "1=通篇没有新增信息。\n"
     "节奏里叠一层**机制重复**诊断（比逐字重复深一层，能引两处才判）："
     "①因果重复——每次推进都靠同一种巧合/对手自曝/陌生人送答案；"
     "②策略重复——每轮冲突都是同一种打法（质问→否认→提高音量），人物没有各自的筹码；"
@@ -66,10 +70,11 @@ _SYSTEM_PROMPT = (
     "【emotion_curve 情绪起伏】9=文案里有明确的压抑→爆发拐点，且拐点落在具体动作句上；"
     "7=有强弱对比但拐点略平；5=情绪单一强度贯穿；3=情绪与事件脱节（事件平淡文案喊激烈）；"
     "1=通篇平铺直叙无强弱变化。\n"
-    "【conflict_clarity 冲突可懂度】9=不看原片也能说清谁和谁、为什么、赌注是什么；"
-    "7=三方关系清楚，赌注要点一句脑补；5=看得出有冲突但人物关系要靠猜；"
+    "【conflict_clarity 冲突可懂度】9=只看所选片段（旁白+【原声】）就能说清谁和谁、"
+    "为什么、赌注是什么；7=关系清楚，赌注只需一句脑补；5=看得出有冲突但人物关系要靠猜；"
     "3=只有情绪词没有具体对立；1=读完不知道冲突是什么。\n"
-    "【cta_pull 收尾导看力】9=收尾一句口播把「完整版更狠」落在具体悬念上"
+    "【cta_pull 收尾导看力】看最后一个旁白或【原声】落点。9=收尾把「完整版更狠」落在"
+    "具体悬念上"
     "（点名未揭的反转/未出的结果），或收一句名场面共鸣/转发语（替观众说出心里话，"
     "让人想转发给同好），让人必须点进去；7=收尾指向看全集但悬念笼统；"
     "5=收尾有导看意图却夹带剧情总结，冲劲被摊薄；3=收尾是文案自然结束，无导看动作；"
@@ -82,6 +87,8 @@ _SYSTEM_PROMPT = (
     "修订不是换同义词——诊断出机制重复时给新的推进方式，不是换措辞；"
     "禁止「建议优化文案」这类空话，禁用「高级/更精彩/更有张力」类形容词堆叠"
     "（叠形容词不改变任何可执行事实）。"
+    "对白/对谈模式不要因为存在大段原声对白（【原声】行）而扣分；只有当原声回合重复、断句残缺或"
+    "没有推进冲突时才在节奏/冲突维度扣分。"
     "每条方案都要给建议，好方案也给（指出还能更狠的一处）。\n"
     '只输出 JSON：{"scores": [{"index": 方案编号整数, '
     '"dims": {"hook_power": 分数, "rhythm": 分数, "emotion_curve": 分数, '
@@ -147,22 +154,52 @@ def _parse_batch(raw: Any, expected: int) -> dict[int, dict[str, Any]]:
 
 
 def format_variant(index: int, row: dict[str, Any]) -> str:
-    """一条方案进评分 prompt 的措辞：角度名 + 解说全文（无解说模式给时间轴摘要）。"""
-    plan = row.get("plan_data") or {}
-    texts = [
-        str(item.get("text", "")).strip()
+    """按成片时间轴组织评分输入：旁白与保留的原声对白都不能缺。"""
+    raw_plan = row.get("plan_data")
+    plan: dict[str, Any] = raw_plan if isinstance(raw_plan, dict) else {}
+    narration_by_id = {
+        str(item.get("id")): str(item.get("text", "")).strip()
         for item in plan.get("narration_texts", [])
-        if isinstance(item, dict) and str(item.get("text", "")).strip()
-    ]
-    subtitles = [
-        str(segment.get("subtitle_text", "")).strip()
-        for segment in plan.get("timeline", [])
-        if isinstance(segment, dict) and str(segment.get("subtitle_text") or "").strip()
-    ]
-    lines = texts or subtitles
-    body = "\n".join(lines) if lines else "（无旁白文案，按时间轴结构与角度评估）"
+        if isinstance(item, dict)
+        and item.get("id") is not None
+        and str(item.get("text", "")).strip()
+    }
+
+    lines: list[str] = []
+    for segment in plan.get("timeline", []):
+        if not isinstance(segment, dict):
+            continue
+        audio = str(segment.get("audio") or "")
+        narration_id = segment.get("narration_id")
+        narration = narration_by_id.get(str(narration_id), "") if narration_id else ""
+        subtitle = str(segment.get("subtitle_text") or "").strip()
+
+        if audio in {"narration", "ducked"} and narration:
+            # ducked 段的字幕是被压低的原声床；评分只看观众主听到的旁白，避免同句重复。
+            lines.append(narration)
+        elif audio == "original" and subtitle:
+            lines.append(f"【原声】{subtitle}")
+        elif narration:
+            lines.append(narration)
+        elif subtitle:
+            lines.append(f"【原声】{subtitle}")
+
+    if not lines:
+        # 旧数据/异常时间轴的兜底：至少把已有文案或字幕交给评分器。
+        lines = list(narration_by_id.values()) or [
+            f"【原声】{str(segment.get('subtitle_text', '')).strip()}"
+            for segment in plan.get("timeline", [])
+            if isinstance(segment, dict) and str(segment.get("subtitle_text") or "").strip()
+        ]
+
+    body = "\n".join(lines) if lines else "（无旁白或字幕文本，按时间轴结构与角度评估）"
     angle = str(row.get("angle") or "").strip()
-    head = f"[方案 {index}]" + (f" 角度：{angle}" if angle else "")
+    mode = str(row.get("narration_mode") or plan.get("mode") or "").strip()
+    head = f"[方案 {index}]"
+    if mode:
+        head += f" 模式：{mode}"
+    if angle:
+        head += f" 角度：{angle}"
     return f"{head}\n{body}"
 
 

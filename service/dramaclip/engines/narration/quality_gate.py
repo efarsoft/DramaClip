@@ -36,6 +36,7 @@ REASON_RHYTHM_STAGNANT = "quality_rhythm_stagnant"
 REASON_LONG_INTRO_MISSING = "quality_long_intro_missing"
 REASON_MODE_STRUCTURE = "quality_mode_structure"
 REASON_FABRICATION = "quality_fabrication"
+REASON_SCORE_LOW = "quality_score_low"
 
 #: 未测标记码：state=fail 优先于 untested 优先于 pass（见 state_of）。
 UNTESTED_REASONS = frozenset({REASON_HOOK_UNTESTED, REASON_RETELL_UNTESTED})
@@ -55,6 +56,7 @@ _DIMENSION: dict[str, str] = {
     REASON_MODE_STRUCTURE: "Q4",
     REASON_ENDING_FAILED: "Q5",
     REASON_RHYTHM_STAGNANT: "Q5",
+    REASON_SCORE_LOW: "overall",
 }
 
 #: mode_audit 规则 → 质量门升级（L1）与镜像（L2）。
@@ -668,6 +670,9 @@ def apply(
     if hook_rules:
         replace |= hook_rules
         rows.extend(_hook_rows(plan, material, score_dims))
+
+    # 综合分行只在评分回写入口生成；全量重评时先清旧行，避免保留上一版分数结论。
+    replace.add(REASON_SCORE_LOW)
 
     replace |= {REASON_ENDING_FAILED, REASON_RHYTHM_STAGNANT}
     rows.extend(_ending_rows(plan))

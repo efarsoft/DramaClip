@@ -645,7 +645,7 @@ def validate_quality(base: str, quality: object) -> dict[str, Any]:
         return {}
     if not isinstance(quality, dict):
         raise ValueError("质量策略必须是对象")
-    allowed_l2 = set(mode_vocab.policy_of(base).l2)
+    allowed_l2 = set(mode_vocab.policy_of(base).l2) | {"quality_score_low"}
     out: dict[str, Any] = {}
     for key, value in quality.items():
         if key not in TEMPLATE_QUALITY_KEYS:
