@@ -36,6 +36,7 @@ import { ProjectVoiceSection } from '../voices/ProjectVoiceField';
 import { useAnalysisSettleRefresh } from '../jobs/useAnalysisSettleRefresh';
 import { useGenerationScope } from './useGenerationScope';
 import { useModeRecommendation } from './useModeRecommendation';
+import { usePerformanceHint } from './usePerformanceHint';
 import './productionWorkspace.css';
 
 /** 出厂默认形态：单选投流切片。 */
@@ -267,6 +268,7 @@ function PlanningPanel({
   const llmConfigured = useLlmConfigured(serviceState);
   const { recommendation, recLoading, reroll: onRerollRecommendation } =
     useModeRecommendation(projectId, serviceState, setModes);
+  const performanceHint = usePerformanceHint(projectId, serviceState);
   const { scope, setScope, scopeError, requestEpisodeIds } = useGenerationScope(
     episodes,
     batch.spec,
@@ -324,6 +326,7 @@ function PlanningPanel({
             generateBlocked={scopeError !== ''}
             onGenerate={onGenerate}
             recommendation={recommendation}
+            performanceHint={performanceHint}
             recLoading={recLoading}
             onReroll={onRerollRecommendation}
             k={k}

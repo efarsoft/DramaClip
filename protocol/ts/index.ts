@@ -1203,6 +1203,25 @@ export interface AbReport {
   readonly diff_pp: number;
 }
 
+/** 回流建议里的一组（模式或母题）：中位完播与样本数。 */
+export interface PerformanceHintBest {
+  readonly value: string;
+  readonly label: string;
+  readonly n: number;
+  readonly median_retention_pct: number | null;
+}
+
+/** 本剧历史回流建议（export.performance_hint）：只读、只建议不调权；样本不足时 sufficient=false。 */
+export interface PerformanceHint {
+  readonly sufficient: boolean;
+  readonly samples: number;
+  readonly min_samples: number;
+  readonly best_mode: PerformanceHintBest | null;
+  readonly best_arc: PerformanceHintBest | null;
+  readonly lines: string[];
+  readonly note: string;
+}
+
 /** 模型下载源（kind ∈ modelscope | hf_mirror | huggingface）。 */
 export interface ModelSource {
   readonly kind: string;
@@ -1828,6 +1847,7 @@ export const METHOD_NAMES = [
   'export.import_settlement_csv',
   'export.publish_report',
   'export.ab_report',
+  'export.performance_hint',
   'models.llama_status',
   'models.llama_install',
   'models.audiocpp_status',

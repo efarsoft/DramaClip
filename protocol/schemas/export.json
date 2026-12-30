@@ -1510,6 +1510,91 @@
       }
     },
     {
+      "name": "export.performance_hint",
+      "summary": "本剧历史回流建议（只读、只建议不调权）：中位完播最高的模式与母题；样本不足时 sufficient=false",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "sufficient",
+          "samples",
+          "min_samples",
+          "lines",
+          "note"
+        ],
+        "properties": {
+          "sufficient": {
+            "type": "boolean",
+            "description": "本剧有效回流条数是否够给建议"
+          },
+          "samples": {
+            "type": "integer",
+            "description": "本剧参与统计的回流条数（plays > 0）"
+          },
+          "min_samples": {
+            "type": "integer",
+            "description": "给建议所需的最小样本数"
+          },
+          "best_mode": {
+            "type": ["object", "null"],
+            "description": "中位完播最高的模式：value/label/n/median_retention_pct",
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "n": {
+                "type": "integer"
+              },
+              "median_retention_pct": {
+                "type": ["number", "null"]
+              }
+            }
+          },
+          "best_arc": {
+            "type": ["object", "null"],
+            "description": "中位完播最高的母题：value/label/n/median_retention_pct",
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "n": {
+                "type": "integer"
+              },
+              "median_retention_pct": {
+                "type": ["number", "null"]
+              }
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "给用户看的一句句建议（人话）"
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
       "name": "export.import_settlement_csv",
       "summary": "任务后台结算 CSV 批量导入（W14·条件③对账）：按 作品ID 匹配成片回填结算维度；匹配不到的行宁拒录不错配",
       "params": {

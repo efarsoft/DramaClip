@@ -202,4 +202,10 @@ REQUEST_MODELS: dict[str, type[BaseModel]] = {
     "modes.template.validate": ModesTemplateValidateParams,
     "tools.usage": EmptyClosedParams,
     "tools.cleanup": EmptyClosedParams,
+    # 故事理解：三个方法入参均为项目 id。
+    "analysis.story_understanding": ProjectIdParams,
+    "analysis.rebuild_story_understanding": ProjectIdParams,
+    "analysis.export_story_understanding": ProjectIdParams,
+    # 回流建议：入参同为项目 id。
+    "export.performance_hint": ProjectIdParams,
 }

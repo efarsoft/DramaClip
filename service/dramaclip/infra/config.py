@@ -146,6 +146,9 @@ DEFAULTS: dict[str, str] = {
     # （grade 三态 → L1 数 → 缺陷总数）取最优落库，其余只进 trace。默认 1=现行为；
     # 调大按 N 倍增加写稿 token（用户自带 Key 承担），硬顶见 flows/draft_race.MAX_DRAFTS。
     "narration.drafts_per_variant": "1",
+    # 回流建议进规划提示词：'1'=把本剧历史回流里中位完播最高的模式/母题写成一行参考
+    # 附到写稿提示词（只作参考、不改判据）；默认关（样本少时那行反而是噪声）。
+    "narration.performance_hint": "0",
     # 复述测试（软质检）：无上下文观众闭卷复述度量可懂度，结论进 trace；"0"=关闭
     "narration.retell_check": "1",
     # 复述驱动重写：初稿不达标带卡点重写一轮，重写稿达标才换血；"0"=关闭（只测不重写）

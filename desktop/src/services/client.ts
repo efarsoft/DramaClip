@@ -16,7 +16,7 @@ import type {
   ToolsCleanupResult, ToolsExtractStartResult, ToolsGetResultResult, ToolsRewriteResult,
   ToolsTtsResult, ToolsUsageResult,
   TtsCleanReferenceResult, TtsPreviewResult, VerifyReport, WorkItem as WorksItem,
-  PublishData, PublishReport, QuickCutResult, AutoBatchResult, SetCtaResult, StorageInfo, MigrationResult,
+  PublishData, PublishReport, QuickCutResult, AutoBatchResult, SetCtaResult, StorageInfo, MigrationResult, PerformanceHint,
   OverviewNarrative, OverviewStorylines, ProjectOverview,
   SpeakerAliasTableResult, SpeakerRenameApplied, SpeakerRenamePreview,
   CharacterAdoptResult, CharacterDismissResult, CharacterResolveResult, CharacterSuggestion,
@@ -600,6 +600,9 @@ export const exportApi = {
   /** A/B 对照组四态（批二#6）。 */
   abReport: (projectId?: string): Promise<AbReport> =>
     rpc<AbReport>('export.ab_report', projectId === undefined ? {} : { project_id: projectId }),
+  /** 本剧历史回流建议（只读、只建议不调权）：中位完播最高的模式与母题。 */
+  performanceHint: (projectId: string): Promise<PerformanceHint> =>
+    rpc<PerformanceHint>('export.performance_hint', { project_id: projectId }),
   /** 历史成片补测四项自检（job 化）；给 exportIds 则重测指定条目。 */
   selfcheck: (
     exportIds?: string[],

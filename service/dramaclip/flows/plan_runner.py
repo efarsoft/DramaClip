@@ -22,6 +22,7 @@ from dramaclip.engines.narration import (
     mode_meta,
     mode_templates,
     overlap,
+    performance_hint,
     quality_gate,
     raw_variants,
     script_driver,
@@ -404,6 +405,17 @@ def _run_plan_variants(
         settings = _effective_settings(context, project_id)
         if evidence_override:
             settings.update(evidence_override)
+        if config.get_bool(settings, "narration.performance_hint"):
+            # 回流建议（可选）：本剧历史中位完播最高的模式/母题，写成一行参考附到写稿
+            # 提示词；只作参考不改判据。默认关；读不到不挡规划。
+            try:
+                settings["_performance_hint"] = performance_hint.prompt_line(
+                    performance_hint.project_hint(
+                        exports_repo.list_publish_entries(context.conn), project_id
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001 - 回流建议是增强，读不到不影响规划
+                context.notifier.log("warning", f"回流建议读取失败，本次不注入: {exc}")
         engine = {mode: mode_templates.resolve(mode, settings) for mode in modes}  # 卡片→引擎
         speaker_mapping = _speaker_mapping_of(settings)
         try:
@@ -751,7 +763,9 @@ def _plan_one(
     angle_block = (
         variant.angle_block + promo_task_rules.block(promo_task)
         + increment.writing_context(settings, query=f"{variant.name} {variant.reason}")
-    ) + script_driver.template_focus_block(resolved.briefs)
+    ) + script_driver.template_focus_block(resolved.briefs) + str(
+        settings.get("_performance_hint") or ""
+    )
     if policy.script_driven:
         wanted = set(variant.episode_numbers)
         scoped = [

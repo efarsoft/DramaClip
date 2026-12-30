@@ -142,6 +142,7 @@ def register(router: Router, context: AppContext) -> None:
     )
     router.register("export.publish_report", lambda params: publish_report(context, params))
     router.register("export.ab_report", lambda params: ab_report(context, params))
+    router.register("export.performance_hint", lambda params: performance_hint(context, params))
 
 
 def _submit_export(
@@ -406,6 +407,19 @@ def ab_report(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if project_id:
         entries = [r for r in entries if r["project_id"] == project_id]
     return export_report.ab_pairs(entries, now_ms=now_ms())
+
+
+def performance_hint(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
+    """本剧历史表现建议（只读、只建议不调权）：回流里中位完播最高的模式与母题。"""
+    from dramaclip.engines.narration import mode_meta
+    from dramaclip.engines.narration import performance_hint as hint_lib
+
+    project_id = str(params.get("project_id") or "").strip()
+    if not project_id:
+        raise RpcDomainError(_ERR_REPORT_PARAM, "project_id 必填")
+    entries = exports_repo.list_publish_entries(context.conn)
+    labels = mode_meta.merged_labels(context.settings)
+    return hint_lib.project_hint(entries, project_id, labels=labels)
 
 
 def _decode_json_columns(row: dict[str, Any], columns: tuple[str, ...]) -> dict[str, Any]:

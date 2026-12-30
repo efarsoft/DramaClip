@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { Alert, Button, Card, Checkbox, Select, Tag } from 'antd';
 import { PageSection } from '../../components/layout/PageKit';
-import type { ModeCardMeta, ModeRecommendation, NarrationMode, PromoTask } from '@dramaclip/protocol';
+import type { ModeCardMeta, ModeRecommendation, NarrationMode, PerformanceHint, PromoTask } from '@dramaclip/protocol';
 import { modeLabel, useModeCards } from '../../components/modeMeta';
 import { layout, tokens } from '../../styles/theme';
 import type { PlanBatch } from './usePlanBatch';
@@ -54,6 +54,7 @@ export function ModePicker({
   generateBlocked = false,
   recommendation = null,
   recLoading = false,
+  performanceHint = null,
   onReroll,
   onGenerate,
   onToggleMode,
@@ -72,6 +73,8 @@ export function ModePicker({
   generateBlocked?: boolean;
   recommendation?: ModeRecommendation | null;
   recLoading?: boolean;
+  /** 本剧历史回流建议（只读）：有足够回流样本才显示；样本不足/读不到不出现。 */
+  performanceHint?: PerformanceHint | null;
   /** 生成方案入口：页面先定格规格（模式×条数×形态）再启动（规格供规划队列画骨架）。 */
   onGenerate: (modes: NarrationMode[], k: number, promoTasks: PromoTask[]) => void;
   onReroll?: () => void;
@@ -104,6 +107,16 @@ export function ModePicker({
       />
       {recommendation !== null && recommendation.modes.length > 0 && (
         <RecommendationLine recommendation={recommendation} recLoading={recLoading} onReroll={onReroll} />
+      )}
+      {performanceHint !== null && performanceHint.sufficient && performanceHint.lines.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, marginBottom: tokens.spaceMd, flexWrap: 'wrap' }}>
+          <Tag color="blue" style={{ marginRight: 0 }}>
+            本剧历史
+          </Tag>
+          <span style={{ fontSize: tokens.text.meta.size, lineHeight: tokens.text.meta.leading, color: tokens.textTertiary, minWidth: 0 }}>
+            {performanceHint.lines.join(' · ')}
+          </span>
+        </div>
       )}
       <ModeGrid modes={modes} onToggleMode={onToggleMode} llmConfigured={llmConfigured} />
       <PlanToolbar

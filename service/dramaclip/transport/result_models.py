@@ -692,6 +692,27 @@ class HealthResult(_WireModel):
     models_ok: bool | None = None
 
 
+class PerformanceHintBest(_WireModel):
+    """回流建议里的一组（模式或母题）：中位完播与样本数。"""
+
+    value: str
+    label: str
+    n: int
+    median_retention_pct: float | int | None = None
+
+
+class PerformanceHintResult(_WireModel):
+    """本剧历史回流建议（export.performance_hint）：只读、只建议不调权。"""
+
+    sufficient: bool
+    samples: int
+    min_samples: int
+    best_mode: PerformanceHintBest | None = None
+    best_arc: PerformanceHintBest | None = None
+    lines: list[str]
+    note: str
+
+
 #: 核心读接口 → 校验模型。Router 启动时整表装载：不按命名空间散落在各 API 文件，
 #: 避免每个注册点各写一行、也让「哪些方法有出参门禁」一眼可查。
 RESULT_MODELS: dict[str, type[BaseModel]] = {
@@ -731,6 +752,7 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "export.list": ExportListResult,
     "export.get": ExportJob,
     "export.list_works": ExportWorksResult,
+    "export.performance_hint": PerformanceHintResult,
     "narration.list_plans": NarrationPlanListResult,
     "narration.pending_review": PendingReviewResult,
     "narration.get_plan": PlanDetailResult,
