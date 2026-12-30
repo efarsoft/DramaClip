@@ -222,9 +222,9 @@ describe('选模式底栏：交付形态单选与条数公式', () => {
         avgBytes={null}
       />,
     );
-    // 默认每模式勾 2 条（不用盲选）；三栏审查页里中栏是详情，勾选操作走左栏方案卡。
-    fireEvent.click(await screen.findByRole('button', { name: '取消选择方案：角度 p1' }));
-    fireEvent.click(screen.getByRole('button', { name: '取消选择方案：角度 p2' }));
+    // 默认每模式勾 2 条（不用盲选）；三栏审查页里中栏是详情，勾选操作走左栏勾选框。
+    fireEvent.click(await screen.findByRole('checkbox', { name: '取消选择方案：角度 p1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '取消选择方案：角度 p2' }));
     expect(await screen.findByText('已选 0 / 2 条方案')).toBeTruthy();
     expect(screen.getByRole('button', { name: /生成成片/ }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByText('先勾选至少一条方案')).toBeTruthy();

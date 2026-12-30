@@ -81,13 +81,12 @@ export function usePlanPicking(plans: NarrationPlan[], focusPlanId?: string | nu
     setCollapsed((prev) => ({ ...prev, [mode]: !prev[mode] }));
   };
 
-  /** 左栏点卡片：同步聚焦中栏并翻转勾选。 */
+  /** 卡片上的勾选框：只改选择，不抢中栏详情，避免浏览时误翻选中态。 */
   const toggleCard = (id: string): void => {
-    setActiveId(id);
     setPicked((prev) => toggleId(prev, id));
   };
 
-  /** 不可勾选但可强制导出的卡：只聚焦中栏，不改勾选。 */
+  /** 点击卡片主体：只聚焦中栏；勾选必须由显式勾选控件触发。 */
   const focusCard = (id: string): void => {
     setActiveId(id);
   };

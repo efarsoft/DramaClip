@@ -108,6 +108,7 @@ export function PlanPickList({
           picked={picked}
           recommended={recommended}
           collapsed={collapsed}
+          activeId={activeId}
           episodeCovers={episodeCovers}
           planning={batch.planning}
           allState={allState}
@@ -169,6 +170,7 @@ function PickListColumn({
   picked,
   recommended,
   collapsed,
+  activeId,
   episodeCovers,
   planning,
   allState,
@@ -188,6 +190,7 @@ function PickListColumn({
   picked: string[];
   recommended: string[];
   collapsed: Record<string, boolean>;
+  activeId: string | null;
   episodeCovers: EpisodeCoverMap;
   planning: boolean;
   allState: SelectionState;
@@ -230,6 +233,7 @@ function PickListColumn({
               picked={picked}
               recommended={recommended}
               collapsed={collapsed[group.mode] === true}
+              activeId={activeId}
               episodeCovers={episodeCovers}
               planning={planning}
               onToggleGroup={() => { onToggleGroup(group.mode); }}
@@ -297,6 +301,7 @@ function ModeGroupSection({
   picked,
   recommended,
   collapsed,
+  activeId,
   episodeCovers,
   planning,
   onToggleGroup,
@@ -309,6 +314,7 @@ function ModeGroupSection({
   picked: string[];
   recommended: string[];
   collapsed: boolean;
+  activeId: string | null;
   episodeCovers: EpisodeCoverMap;
   planning: boolean;
   onToggleGroup: () => void;
@@ -362,6 +368,7 @@ function ModeGroupSection({
               episodeCovers={episodeCovers}
               recommended={recommended.includes(plan.id)}
               checked={picked.includes(plan.id)}
+              active={activeId === plan.id}
               onToggle={() => { onToggleCard(plan.id); }}
               onFocus={() => { onFocusCard(plan.id); }}
               onReroll={() => { onReroll(plan); }}

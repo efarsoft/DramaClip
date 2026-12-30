@@ -74,6 +74,7 @@ const QUALITY_DIMENSION_NAMES: Readonly<Record<string, string>> = {
   Q3: '有效增量',
   Q4: '声画叙事',
   Q5: '结尾节奏',
+  overall: '综合评分',
 };
 
 /** 质量原因码 → 卡面人读名（真源在 service quality_gate.py）。 */
@@ -89,6 +90,7 @@ const QUALITY_REASON_NAMES: Readonly<Record<string, string>> = {
   quality_long_intro_missing: '长剧情缺导语',
   quality_mode_structure: '模式结构不达标',
   quality_fabrication: '疑似编造',
+  quality_score_low: '综合评分偏低',
   MODE_ORDER_INVERTED: '顺序倒置',
   MODE_RAW_DIALOGUE_GAP: '原声对话断层',
   MODE_LONG_NO_CLOSING_HOOK: '长剧情缺集尾钩子',

@@ -1,7 +1,7 @@
 /** 只读方案卡（规格 §4.3 四要素 + 重叠率）：用户不挑角度，只判断「K 条是不是 K 个卖点」。
  *  挑方案列表与规划队列共用——队列里完成的行就是这张卡的实时形态。
  *  另带排期预估（时间轴画面窗之和）与文案全文查看（旁白逐段拼读）。 */
-import { Button, Card, Modal, Tag, Tooltip } from 'antd';
+import { Button, Card, Checkbox, Modal, Tag, Tooltip } from 'antd';
 import { SoundOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react';
 import type { AsrSegment, EpisodeAnalysisResult, NarrationPlan } from '@dramaclip/protocol';
@@ -113,6 +113,7 @@ export function PlanCard({
   episodeCovers = {},
   onReroll,
   onFocus,
+  active = false,
   rerolling = false,
   compact = false,
 }: {
@@ -123,14 +124,16 @@ export function PlanCard({
   episodeCovers?: Record<string, SourceEpisode>;
   /** 重掷此条（规格 §1.3 补救入口）：提供才显示按钮——详情页等只读场合不传。 */
   onReroll?: () => void;
-  /** 不可勾选但可强制导出（质量未达标）时，点卡只聚焦到详情栏。 */
+  /** 点击卡片主体或标题时聚焦到详情栏；不承担勾选动作。 */
   onFocus?: () => void;
+  /** 是否为中栏当前展示的方案；与勾选态分开表达。 */
+  active?: boolean;
   rerolling?: boolean;
   /** 审查左栏的紧凑密度：更小内边距与行距；信息行不删（删行会丢服务端结论）。 */
   compact?: boolean;
 }) {
   const card = planCardView(plan);
-  const focusable = card.pickable || card.forceable;
+  const focusable = onFocus !== undefined;
   // 取材集如实展示全集分布（真机误读修正）；封面缩略图已移除——业主裁决：
   // 单张首集画面+集号角标传达不了取材范围，反而误导（2026-10-20）
   const materialNumbers = plan.episode_ids
@@ -148,8 +151,7 @@ export function PlanCard({
       size="small"
       hoverable={focusable}
       onClick={() => {
-        if (card.pickable) onToggle();
-        else if (card.forceable) onFocus?.();
+        onFocus?.();
       }}
       // Card 根节点不要设 display:flex：antd 的 `.ant-card-body` 会变成 flex item，
       // 默认 min-width:auto 不允许收缩到内容最小宽度，卡内的单行截断文本（nowrap）
@@ -170,7 +172,9 @@ export function PlanCard({
               : tokens.border,
         background: checked ? tokens.accentSoft : undefined,
         opacity: card.pickable ? 1 : card.forceable ? 0.82 : 0.55,
-        cursor: focusable ? 'pointer' : 'not-allowed',
+        cursor: focusable ? 'pointer' : 'default',
+        outline: active ? `1px solid ${tokens.colorPrimary}` : undefined,
+        outlineOffset: -1,
       }}
     >
       <div
@@ -187,9 +191,11 @@ export function PlanCard({
           card={card}
           recommended={recommended}
           checked={checked}
+          planLabel={card.angle || modeLabel(card.mode)}
           onReroll={onReroll}
           rerolling={rerolling}
           onToggle={onToggle}
+          onFocus={onFocus}
         />
         <PlanCardTextLines card={card} compact={compact} />
         <PlanCardFlags card={card} />
@@ -293,19 +299,39 @@ function EvidenceWarningLine({
   card,
   recommended,
   checked,
+  planLabel,
   onReroll,
   rerolling,
   onToggle,
+  onFocus,
 }: {
   card: PlanCardView;
   recommended: boolean;
   checked: boolean;
+  planLabel: string;
   onReroll?: () => void;
   rerolling?: boolean;
   onToggle: () => void;
+  onFocus?: () => void;
 }): ReactElement {
+  const title = (
+    <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>
+      {modeLabel(card.mode)}
+    </strong>
+  );
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm, flexWrap: 'wrap' }}>
+      <span onClick={(event) => { event.stopPropagation(); }}>
+        <Checkbox
+          checked={checked}
+          disabled={!card.pickable}
+          onChange={(event) => {
+            event.stopPropagation();
+            onToggle();
+          }}
+          aria-label={`${checked ? '取消选择' : '选择'}方案：${planLabel}`}
+        />
+      </span>
       {card.angle !== '' && (
         <Tag color="gold" style={{ marginRight: 0 }}>
           {card.angle}
@@ -321,16 +347,15 @@ function EvidenceWarningLine({
           {card.arc}
         </Tag>
       )}
-      <CardActionButton
-        ariaLabel={`${checked ? '取消选择' : '选择'}方案：${card.angle || modeLabel(card.mode)}`}
-        onClick={onToggle}
-        disabled={!card.pickable}
-        style={{ display: 'inline-flex' }}
-      >
-        <strong style={{ color: tokens.textPrimary, fontSize: tokens.text.body.size, lineHeight: tokens.text.body.leading }}>
-          {modeLabel(card.mode)}
-        </strong>
-      </CardActionButton>
+      {onFocus !== undefined ? (
+        <CardActionButton
+          ariaLabel={`在右侧详情栏展示：${planLabel}`}
+          onClick={onFocus}
+          style={{ display: 'inline-flex' }}
+        >
+          {title}
+        </CardActionButton>
+      ) : title}
       <CardBadges
         recommended={recommended}
         checked={checked}

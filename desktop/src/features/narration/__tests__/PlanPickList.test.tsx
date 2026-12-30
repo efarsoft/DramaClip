@@ -87,22 +87,30 @@ it('默认每模式预选 2 条推荐，直接出片不用盲选', () => {
   expect(screen.getAllByText('推荐')).toHaveLength(2);
 });
 
-it('取消一条推荐后，另一条保持勾选', () => {
+it('点击卡片主体只查看详情，勾选框才取消选择', () => {
   const run = vi.fn();
   pickList([plan('a'), plan('b')], { ...idleQueue, run });
-  fireEvent.click(screen.getByText('角度 a')); // 取消 a
+
+  // 角度标签属于卡片主体：浏览详情时不能顺手改变出片选择。
+  fireEvent.click(screen.getByText('角度 a'));
+  expect(screen.getByText('已选 2 / 2 条方案')).not.toBeNull();
+
+  fireEvent.click(screen.getByRole('checkbox', { name: '取消选择方案：角度 a' }));
   expect(screen.getByText('已选 1 / 2 条方案')).not.toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /生成成片/ }));
   expect(run).toHaveBeenCalledWith(['b']);
 });
 
-it('方案卡主标签是原生按钮：键盘用户不走整卡 onClick 也能取消', () => {
+it('方案卡标题是原生详情按钮，勾选框有可访问名称', () => {
   pickList([plan('a'), plan('b')]);
-  const toggle = screen.getByRole('button', { name: '取消选择方案：角度 a' });
-  expect(toggle.tagName).toBe('BUTTON');
+  const details = screen.getByRole('button', { name: '在右侧详情栏展示：角度 a' });
+  expect(details.tagName).toBe('BUTTON');
+
+  const toggle = screen.getByRole('checkbox', { name: '取消选择方案：角度 a' });
+  expect(toggle.tagName).toBe('INPUT');
   fireEvent.click(toggle);
   expect(screen.getByText('已选 1 / 2 条方案')).not.toBeNull();
-  expect(screen.getByRole('button', { name: '选择方案：角度 a' })).toBeTruthy();
+  expect(screen.getByRole('checkbox', { name: '选择方案：角度 a' })).toBeTruthy();
 });
 
 it('换了批次，勾选按新批次的默认推荐重置', () => {
@@ -282,7 +290,7 @@ it('成本预估一期口径：条数照实、磁盘带「估」字、耗时与 
   expect(screen.getByText('成本预估')).toBeTruthy();
   expect(screen.getByText('2 条')).toBeTruthy(); // 默认预选每模式 2 条
   expect(screen.getByText('约 2.0 GB（估）')).toBeTruthy();
-  fireEvent.click(screen.getByText('角度 a'));
+  fireEvent.click(screen.getByRole('checkbox', { name: '取消选择方案：角度 a' }));
   expect(screen.getByText('1 条')).toBeTruthy(); // 手动清掉一条：条数照实
   // 清到一条后磁盘仍有口径：耗时与 LLM 成稿保持「—」双芯片
   expect(screen.getAllByText('—')).toHaveLength(2);
