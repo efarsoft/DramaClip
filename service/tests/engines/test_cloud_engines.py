@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import urllib.error
@@ -203,7 +204,7 @@ def _stub_sync_asr(
         pairs = []
         for index, clip in enumerate(clip_list):
             path = out_dir / f"clip-{index}.wav"
-            path.write_bytes(b"RIFF")
+            path.write_bytes(f"RIFF-CLIP-{index}".encode("ascii"))
             pairs.append((clip, path))
         return pairs
 
@@ -219,7 +220,17 @@ def _stub_sync_asr(
                 "headers": {k.lower(): v for k, v in request.headers.items()},
             }
         )
-        index = min(len(calls) - 1, len(per_clip) - 1)
+        data_uri = payload["input"]["messages"][0]["content"][0]["input_audio"]["data"]
+        audio = base64.b64decode(data_uri.split(",", 1)[1])
+        clip_index = next(
+            (
+                i
+                for i in range(len(clips))
+                if audio == f"RIFF-CLIP-{i}".encode("ascii")
+            ),
+            len(calls) - 1,
+        )
+        index = min(clip_index, len(per_clip) - 1)
         sentences = per_clip[index]
         output: dict[str, Any] = (
             {"sentences": sentences}
