@@ -91,12 +91,19 @@ const QUALITY_REASON_NAMES: Readonly<Record<string, string>> = {
   quality_mode_structure: '模式结构不达标',
   quality_fabrication: '疑似编造',
   quality_score_low: '综合评分偏低',
+  quality_score_unavailable: '评分服务暂不可用',
   MODE_ORDER_INVERTED: '顺序倒置',
   MODE_RAW_DIALOGUE_GAP: '原声对话断层',
   MODE_LONG_NO_CLOSING_HOOK: '长剧情缺集尾钩子',
 };
 
-const UNTESTED_QUALITY_RULES = new Set(['quality_hook_untested', 'quality_retell_untested']);
+const SCORE_UNAVAILABLE_REASON = 'quality_score_unavailable';
+
+const UNTESTED_QUALITY_RULES = new Set([
+  'quality_hook_untested',
+  'quality_retell_untested',
+  SCORE_UNAVAILABLE_REASON,
+]);
 
 export type QualityState = 'pass' | 'fail' | 'untested';
 
@@ -211,13 +218,21 @@ export function planCardView(plan: NarrationPlan): PlanCardView {
   const copyFindings = copyFindingsOf(plan);
   const qualityIssues = qualityIssuesOf(plan);
   const qualityState = qualityStateOf(plan, qualityIssues);
+  const qualityCodes = qualityReasonCodes(plan, qualityIssues);
+  const scoreUnavailableOnly = qualityState === 'untested'
+    && qualityCodes.length > 0
+    && qualityCodes.every((code) => code === SCORE_UNAVAILABLE_REASON);
   const blocked = blockReason !== '' || (plan.status !== 'ready' && plan.status !== 'needs_review');
-  const qualityHeld = !blocked && (plan.status === 'needs_review' || qualityState !== 'pass');
-  const qualityLabel = qualityState === 'fail'
-    ? '质量未达标'
-    : qualityState === 'untested'
-      ? '质检未测'
-      : plan.status === 'needs_review' ? '质量待复核' : '';
+  const qualityHeld = !blocked
+    && !scoreUnavailableOnly
+    && (plan.status === 'needs_review' || qualityState !== 'pass');
+  const qualityLabel = scoreUnavailableOnly
+    ? '评分暂不可用'
+    : qualityState === 'fail'
+      ? '质量未达标'
+      : qualityState === 'untested'
+        ? '质检未测'
+        : plan.status === 'needs_review' ? '质量待复核' : '';
   const reasonText = qualityReasonText(plan, qualityIssues);
   const gate = blockReason !== ''
     ? blockReason
@@ -373,12 +388,19 @@ function qualityStateOf(plan: NarrationPlan, issues: readonly QualityIssueView[]
   return l1.length > 0 ? 'untested' : 'pass';
 }
 
-function qualityReasonText(plan: NarrationPlan, issues: readonly QualityIssueView[]): string {
+function qualityReasonCodes(
+  plan: NarrationPlan,
+  issues: readonly QualityIssueView[],
+): string[] {
   const raw = stringsOf(plan.quality_reasons);
-  const codes = raw.length > 0
-    ? raw
-    : issues.filter((issue) => issue.level === 'L1').map((issue) => issue.id);
-  return codes.map((code) => QUALITY_REASON_NAMES[code] ?? code).join('、');
+  if (raw.length > 0) return raw;
+  return issues.filter((issue) => issue.level === 'L1').map((issue) => issue.id).filter(Boolean);
+}
+
+function qualityReasonText(plan: NarrationPlan, issues: readonly QualityIssueView[]): string {
+  return qualityReasonCodes(plan, issues)
+    .map((code) => QUALITY_REASON_NAMES[code] ?? code)
+    .join('、');
 }
 
 /** 规划期可播性预检（服务端 feasibility.precheck_plan）：只把 tight/infeasible 抬上卡面，

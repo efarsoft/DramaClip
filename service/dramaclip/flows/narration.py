@@ -162,9 +162,9 @@ def _score_batch(
         dims = dict(entry["dims"] or {})
         row = by_id.get(str(plan_id))
         if row is not None:
-            # 把评分时的文案指纹记进 score_dims——改稿后指纹对不上就是
+            # 把评分时的文案签名记进 score_dims——改稿后签名对不上就是
             # 「分数过期」，读接口据此标 score_stale，质量门不再拿过期分做硬拦截。
-            with contextlib.suppress(Exception):  # 指纹只是过期判据，算不出就不记
+            with contextlib.suppress(Exception):  # 签名只是过期判据，算不出就不记
                 dims["_text_sig"] = quality_gate.text_signature(
                     PlanData.model_validate(row["plan_data"])
                 )

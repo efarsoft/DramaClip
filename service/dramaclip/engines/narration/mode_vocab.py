@@ -267,6 +267,11 @@ SLOT_FILLED_MODES = _NARRATION_MODES - _SCRIPT_DRIVEN_MODES
 # 不套用评论型模式的观点句占比；详细判官报告仍保留，只不升级成质量门警告。
 DIALOGUE_DRIVEN_MODES = frozenset({"dialogue_narration", "dual_host_chat"})
 
+#: 原声回合/长段原声戏承担主叙事，解说槽主要是钩子、桥接和 CTA 的模式。
+#: 增量判官仍逐句留痕，但“观点句密度/长片最少增量句”只作诊断，advisory 不升级成
+#: 质量警告；用户显式开 strict、复述失败或外部事实无依据时仍按硬问题处理。
+ORIGINAL_LED_BRIDGE_MODES = DIALOGUE_DRIVEN_MODES | {"intro_narration"}
+
 
 def task_scoped(mode: str) -> bool:
     """交付物形态轴（投流切片/结尾钩子片/二创回顾）是否对该模式生效。

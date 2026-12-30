@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration.pronunciation import lexicon_from_settings
 from dramaclip.engines.narration.synthesis import (
     _CACHE_MAX_BYTES,
     LogFn,
@@ -68,6 +69,7 @@ def presynthesize_plan_audio(
         device=str(settings.get("tts.device") or "auto"),
         data_dir=data_dir,
         profile=profile,
+        pronunciation=lexicon_from_settings(settings),
     )
     speed = str(settings.get("tts.speed", "") or "")
     cache_dir = work_dir / "cache"

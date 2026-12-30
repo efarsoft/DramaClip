@@ -545,9 +545,8 @@ def _increment_rows(plan: PlanData) -> list[dict[str, Any]]:
     fix = "；".join(str(item) for item in report.get("rewrite_hints") or [])
     fix = fix[:120] or "补上基于剧情的分析或主观点，外部事实只引用背景资料包"
     hard = level == "strict" and status == "fail"
-    # 对白/对谈模式以原声回合和旁白桥为主：评论型“观点句占比”的 advisory 结果不直接
-    # 挂质量警告，避免把角色对话中的我/你、提问密度误当成解说稿缺陷。显式 strict 仍生效。
-    if not hard and plan.mode in mode_vocab.DIALOGUE_DRIVEN_MODES:
+    # 原声主导模式的观点密度 advisory 不挂质量警告；显式 strict 仍生效。
+    if not hard and plan.mode in mode_vocab.ORIGINAL_LED_BRIDGE_MODES:
         return []
     label = "未达标" if hard else ("未检测" if status == "untested" else "待加强")
     return [
@@ -692,7 +691,7 @@ def apply(
             plan,
             _policy_of(plan.mode),
             reason_code=REASON_RHYTHM_STAGNANT,
-            row_factory=_row,
+            row_factory=_row, material=material,
         )
     )
 
@@ -871,10 +870,10 @@ def reconcile_final_script_defects(
     return [*kept, *fresh]
 
 
-def _hidden_dialogue_advisory_increment(
+def _hidden_bridge_advisory_increment(
     plan: PlanData, row: dict[str, Any]
 ) -> bool:
-    if plan.mode not in mode_vocab.DIALOGUE_DRIVEN_MODES:
+    if plan.mode not in mode_vocab.ORIGINAL_LED_BRIDGE_MODES:
         return False
     if row.get("target") != TARGET:
         return False
@@ -894,7 +893,7 @@ def reconcile_read_defects(
     return [
         row
         for row in reconciled
-        if not _hidden_dialogue_advisory_increment(plan, row)
+        if not _hidden_bridge_advisory_increment(plan, row)
     ]
 
 
@@ -920,9 +919,9 @@ def finalize(
 
 
 def text_signature(plan: PlanData) -> str:
-    """解说正文指纹评分写回时记进 score_dims['_text_sig']。
+    """解说正文签名评分写回时记进 score_dims['_text_sig']。
 
-    读时比对：指纹不一致 = 评分是旧稿的 → 分数过期（界面标 score_stale，不拿过期分
+    读时比对：签名不一致 = 评分是旧稿的 → 分数过期（界面标 score_stale，不拿过期分
     做硬拦截）。只取 narration_texts 的正文，声口/时间轴字段变了不算改稿。
     """
     body = "\n".join(str(item.text or "").strip() for item in plan.narration_texts)

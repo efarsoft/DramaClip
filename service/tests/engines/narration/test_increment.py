@@ -82,6 +82,75 @@ def test_pure_retell_warns_in_advisory_and_fails_in_strict() -> None:
         assert report.rewrite_hints
 
 
+def test_original_led_bridge_density_gap_is_diagnostic_in_advisory() -> None:
+    answer = {
+        "thesis": "",
+        "viewpoint_clarity": 1,
+        "units": [
+            _unit("她推门进来，全场安静。", "plot_retell"),
+            _unit("这段婚姻本来就是一场交易。", "plot_retell"),
+            _unit("其实她要的不是钱，而是认错。", "plot_retell"),
+        ],
+    }
+
+    report = increment.increment_check(
+        _NARRATION,
+        _Client(answer),  # type: ignore[arg-type]
+        retell_passed=True,
+        duration_s=900.0,
+        level="advisory",
+        mode="intro_narration",
+    )
+
+    assert report.status == "ok"
+    assert report.metrics["evaluation_scope"] == "original_led_bridge"
+    assert report.metrics["density_gate"] == "diagnostic"
+    # 诊断明细仍保留，只是不把结构桥接稿的稀疏旁白判成整篇失败。
+    assert {
+        "increment.low_units",
+        "increment.low_ratio",
+        "increment.no_thesis",
+        "increment.low_viewpoint",
+    } <= {issue["rule"] for issue in report.issues}
+
+    strict = increment.increment_check(
+        _NARRATION,
+        _Client(answer),  # type: ignore[arg-type]
+        retell_passed=True,
+        duration_s=900.0,
+        level="strict",
+        mode="intro_narration",
+    )
+    assert strict.status == "fail"
+    assert strict.metrics["density_gate"] == "enforced"
+
+
+def test_original_led_bridge_still_fails_ungrounded_claim_in_advisory() -> None:
+    answer = {
+        "thesis": "她要的是认错",
+        "viewpoint_clarity": 4,
+        "units": [
+            _unit("根据民法典她能分走一半财产。", "context", basis_type="pack", ref="bg-missing"),
+        ],
+    }
+
+    narration = "根据民法典她能分走一半财产。"
+    report = increment.increment_check(
+        narration,
+        _Client(answer),  # type: ignore[arg-type]
+        retell_passed=True,
+        duration_s=900.0,
+        level="advisory",
+        mode="dialogue_narration",
+    )
+
+    assert report.status == "warn"
+    assert report.metrics["ungrounded_external_claims"] == 1
+    assert any(
+        issue["rule"] == "increment.ungrounded_external" for issue in report.issues
+    )
+
+
 def test_good_increment_passes() -> None:
     answer = _units(
         _unit("她推门进来，全场安静。", "plot_retell"),
@@ -510,6 +579,45 @@ def test_dialogue_mode_does_not_use_commentary_viewpoint_rewrite() -> None:
 
 def test_dialogue_advisory_increment_warn_has_no_quality_row() -> None:
     base = _flow_plan().model_copy(update={"mode": "dialogue_narration"})
+    warned = base.model_copy(
+        update={
+            "increment": {
+                "level": "advisory",
+                "status": "warn",
+                "metrics": {"increment_units": 0, "viewpoint_clarity": 1},
+                "issues": [{"rule": "increment.no_thesis", "impact": "缺主观点"}],
+                "rewrite_hints": ["补观点"],
+            }
+        }
+    )
+
+    out = quality_gate.apply(warned, score_dims={"hook_power": 8.0})
+
+    assert not [
+        row
+        for row in out.defects
+        if row.get("reason_code") == quality_gate.REASON_INCREMENT_FAILED
+    ]
+
+    strict = warned.model_copy(
+        update={
+            "increment": {
+                **warned.increment,
+                "level": "strict",
+                "status": "fail",
+            }
+        }
+    )
+    strict_out = quality_gate.apply(strict, score_dims={"hook_power": 8.0})
+    assert any(
+        row.get("reason_code") == quality_gate.REASON_INCREMENT_FAILED
+        and row.get("quality_level") == "L1"
+        for row in strict_out.defects
+    )
+
+
+def test_intro_bridge_advisory_increment_warn_has_no_quality_row() -> None:
+    base = _flow_plan().model_copy(update={"mode": "intro_narration"})
     warned = base.model_copy(
         update={
             "increment": {

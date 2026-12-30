@@ -83,7 +83,7 @@ def test_chunks_run_concurrently_but_speakers_follow_start_order(
     active = 0
     peak = 0
 
-    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float):
+    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float, **_kw: object):
         nonlocal active, peak
         index = _clip_index(clip_path)
         with lock:
@@ -125,7 +125,7 @@ def test_single_chunk_does_not_open_pool(
     active = 0
     peak = 0
 
-    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float):
+    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float, **_kw: object):
         nonlocal active, peak
         with lock:
             active += 1
@@ -191,7 +191,7 @@ def test_diarized_transcribe_preserves_native_speaker_ids(
 
     call_count = 0
 
-    def fake_call(_clip_path: Path, *, sample_rate: int, clip_seconds: float):
+    def fake_call(_clip_path: Path, *, sample_rate: int, clip_seconds: float, **_kw: object):
         nonlocal call_count
         call_count += 1
         return [
@@ -223,7 +223,7 @@ def test_chunk_failure_propagates(
     _install_clips(monkeypatch, [0.0, 10.0, 20.0])
     engine = DashscopeCloudAsrEngine(api_key="sk-test")
 
-    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float):
+    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float, **_kw: object):
         if _clip_index(clip_path) == 1:
             raise RuntimeError("云端转写失败（限流）")
         return [_sentence("ok", 0)]

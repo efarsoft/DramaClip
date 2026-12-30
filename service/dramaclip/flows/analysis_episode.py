@@ -670,7 +670,7 @@ def _refine_and_persist_asr(
     clock: StageClock,
     *,
     asr_segments: list[AsrSegment],
-    ocr_segments: list[OcrSegment],
+    ocr_segments: list[OcrSegment] | None,
     episode: dict[str, Any],
     label: str,
     job_id: str,

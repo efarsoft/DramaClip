@@ -115,7 +115,7 @@ def set_gate(
 
 
 def _narration_body(plan_data: Any) -> str:
-    """解说正文拼接（指纹比较用）：只看 narration_texts 的 text，不看音频/时间轴。"""
+    """解说正文拼接（签名比较用）：只看 narration_texts 的 text，不看音频/时间轴。"""
     if not isinstance(plan_data, dict):
         return ""
     items = plan_data.get("narration_texts") or []

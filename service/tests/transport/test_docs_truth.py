@@ -94,3 +94,14 @@ def test_data_model_export_state_invariants_match_runtime(repo_root: Path) -> No
     assert "`mark_cancelled()`" in compact
     assert "`reset_for_retry()` 只接受 `failed`" in compact
     assert "当前没有任何代码路径把导出行写成" not in compact
+
+
+def test_engine_doc_lists_every_engine_package(repo_root: Path) -> None:
+    doc = (repo_root / "docs" / "service" / "02-引擎设计.md").read_text(encoding="utf-8")
+    engines = repo_root / "service" / "dramaclip" / "engines"
+    packages = sorted(
+        path.name for path in engines.iterdir() if path.is_dir() and path.name != "__pycache__"
+    )
+    for name in packages:
+        assert f"`{name}`" in doc, f"引擎文档缺少包：{name}"
+    assert "prescreen.py" not in doc

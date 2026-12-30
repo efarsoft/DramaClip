@@ -46,18 +46,19 @@ def test_below_threshold_scenes_are_not_candidates() -> None:
 
 
 def test_adjacent_scenes_merge_but_a_long_span_breaks() -> None:
-    """同集间隙 ≤1.5s 合并成一段；合并后超 20s 就断开，不长尾。"""
+    """同集间隙 ≤1.5s 合并成一段；合并后超 30s 才断开，长对峙不再被 20s 切碎。"""
     scenes = [
         _scene(1, 0.0, 6.0, 80.0, index=0),
         _scene(1, 7.0, 13.0, 70.0, index=1),  # 间隙 1.0 → 合并
-        _scene(1, 14.0, 20.0, 75.0, index=2),  # 合并后 20.0s，仍可合
-        _scene(1, 21.5, 27.0, 65.0, index=3),  # 合并后 27.0s > 20 → 断开
+        _scene(1, 14.0, 20.0, 75.0, index=2),
+        _scene(1, 21.5, 27.0, 65.0, index=3),  # 合并后 27.0s ≤ 30，仍可合
+        _scene(1, 28.5, 34.0, 66.0, index=4),  # 合并后 34.0s > 30 → 断开
     ]
     candidates = build_candidates(scenes)
 
-    assert [c.scene_count for c in candidates] == [3, 1]
-    assert [(c.start, c.end) for c in candidates] == [(0.0, 20.0), (21.5, 27.0)]
-    assert all(c.duration_s <= 20.0 for c in candidates)
+    assert [c.scene_count for c in candidates] == [4, 1]
+    assert [(c.start, c.end) for c in candidates] == [(0.0, 27.0), (28.5, 34.0)]
+    assert all(c.duration_s <= 30.0 for c in candidates)
 
 
 def test_cross_episode_scenes_never_merge() -> None:
@@ -153,6 +154,119 @@ def test_candidates_from_inputs_uses_conflict_windows_and_lines() -> None:
 
 
 def test_candidates_from_inputs_empty_without_conflict_scores() -> None:
-    """素材没算过冲突分就等于没有候选表：回旧链路，不编造。"""
+    """素材没算过冲突分就等于没有候选表：回旧链路，不编造（视觉/静默补充也不越权）。"""
     inputs = [{"number": 1, "duration": 60.0, "segments": [], "conflict_scores": []}]
     assert candidates_from_inputs(inputs) == []
+
+    visual_only = [
+        {
+            "number": 1,
+            "duration": 60.0,
+            "segments": [{"start": 0.0, "end": 5.0, "text": "台词"}],
+            "conflict_scores": [],
+            "visual_track": [{"t": 20.0, "watch_score": 9, "scene": "爆炸"}],
+        }
+    ]
+    assert candidates_from_inputs(visual_only) == []
+
+
+def test_quote_holds_longer_context() -> None:
+    """台词摘要放宽到 80 字：模型能看见完整语境，不再只拿到半句。"""
+    long_line = "她" * 120
+    scenes = [_scene(1, 10.0, 18.0, 82.0)]
+    material = {"ep1": _material(1, [(11.0, 15.0, long_line)])}
+
+    quote = build_candidates(scenes, material)[0].quote
+
+    assert len(quote) == 80
+    assert quote == long_line[:80]
+
+
+def test_visual_change_frames_add_candidates_without_conflict_scores() -> None:
+    """高冲击画面/画面变化也能进候选池，且不与冲突窗重叠重复。"""
+    inputs = [
+        {
+            "number": 1,
+            "episode_id": "ep1",
+            "duration": 60.0,
+            "segments": [],
+            "conflict_scores": [{"scene_index": 0, "start": 45.0, "end": 50.0, "score": 80.0}],
+            "visual_track": [
+                {"t": 10.0, "watch_score": 9, "scene": "客厅"},
+                {"t": 30.0, "watch_score": 3, "scene": "走廊"},
+                {"t": 50.0, "watch_score": 9, "scene": "卧室"},
+            ],
+        }
+    ]
+    candidates = candidates_from_inputs(inputs)
+
+    assert [(c.start, c.end) for c in candidates] == [(0.0, 20.0), (45.0, 50.0)]
+    assert [c.number for c in candidates] == [1, 2]
+    assert candidates[0].score == 68.0, "画面加成与冲突分同源：60 + (9-5)*2"
+    assert candidates[0].quote == ""
+
+
+def test_visual_scene_change_at_modest_watch_still_qualifies() -> None:
+    """画面内容发生明显变化时，watch_score 门槛放宽到 6。"""
+    inputs = [
+        {
+            "number": 1,
+            "episode_id": "ep1",
+            "duration": 30.0,
+            "segments": [],
+            "conflict_scores": [{"scene_index": 0, "start": 2.0, "end": 6.0, "score": 80.0}],
+            "visual_track": [
+                {"t": 5.0, "watch_score": 5, "scene": "客厅"},
+                {"t": 15.0, "watch_score": 6, "scene": "街道"},
+                {"t": 25.0, "watch_score": 5, "scene": "街道"},
+            ],
+        }
+    ]
+    candidates = candidates_from_inputs(inputs)
+
+    visual = [c for c in candidates if (c.start, c.end) == (10.0, 20.0)]
+    assert len(visual) == 1
+    assert visual[0].score == 62.0
+    assert visual[0].quote == ""
+
+
+def test_silence_gaps_between_dialogue_become_candidates_without_frames() -> None:
+    """无画面轨时只收被台词夹住的停顿；集首/集尾未知画面不凑数。"""
+    inputs = [
+        {
+            "number": 1,
+            "episode_id": "ep1",
+            "duration": 30.0,
+            "segments": [
+                {"start": 0.0, "end": 5.0, "text": "第一句"},
+                {"start": 8.0, "end": 12.0, "text": "第二句"},
+                {"start": 20.0, "end": 26.0, "text": "第三句"},
+            ],
+            "conflict_scores": [{"scene_index": 0, "start": 0.0, "end": 5.0, "score": 80.0}],
+        }
+    ]
+    candidates = candidates_from_inputs(inputs)
+
+    assert [(c.start, c.end) for c in candidates] == [(0.0, 5.0), (5.0, 8.0), (12.0, 20.0)]
+    assert [c.number for c in candidates] == [1, 2, 3]
+    assert candidates[1].quote == "" and candidates[2].quote == ""
+
+
+def test_silence_candidate_skipped_when_overlapping_conflict_window() -> None:
+    """与冲突窗重叠的静默段不重复进表，避免同一片画面出现两个可选编号。"""
+    inputs = [
+        {
+            "number": 1,
+            "episode_id": "ep1",
+            "duration": 30.0,
+            "segments": [
+                {"start": 0.0, "end": 5.0, "text": "第一句"},
+                {"start": 8.0, "end": 12.0, "text": "第二句"},
+                {"start": 20.0, "end": 26.0, "text": "第三句"},
+            ],
+            "conflict_scores": [{"scene_index": 0, "start": 14.0, "end": 18.0, "score": 80.0}],
+        }
+    ]
+    candidates = candidates_from_inputs(inputs)
+
+    assert [(c.start, c.end) for c in candidates] == [(5.0, 8.0), (14.0, 18.0)]

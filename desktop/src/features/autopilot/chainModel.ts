@@ -147,7 +147,8 @@ export type WaitingActionKind =
   | 'ttsEngine'
   | 'autopilotBudget'
   | 'analysis'
-  | 'planning';
+  | 'planning'
+  | 'works';
 
 export interface WaitingReasonAction {
   kind: WaitingActionKind;
@@ -166,6 +167,7 @@ const REASON_ACTIONS: Partial<Record<string, WaitingReasonAction>> = {
   plan_defaults_missing: { kind: 'planning', label: '补规划参数' },
   no_analyzed_episode: { kind: 'analysis', label: '去分析' },
   analysis_failed: { kind: 'analysis', label: '查看分析' },
+  selfcheck_failed: { kind: 'works', label: '去成片库核对' },
 };
 
 export function waitingReasonAction(item: ChainWaitingItem): WaitingReasonAction | null {

@@ -171,6 +171,29 @@ def test_resume_clears_waiting_inbox_and_stop_reason(
     _assert_model("production_chain.resume", resumed)
 
 
+def test_resume_after_selfcheck_failure_writes_ack_flag(
+    ctx: SimpleNamespace, memory_db: sqlite3.Connection
+) -> None:
+    pid = _project(memory_db)
+    chain = api.start(ctx, {"project_id": pid})
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        0,
+        status=chains.STATUS_WAITING_HUMAN,
+        stop_reason="selfcheck_failed",
+        waiting=[{"reason_code": "selfcheck_failed", "message": "成片自检未达标"}],
+        totals={"rendered_completed": 1, "selfcheck_failed": 1},
+    )
+
+    resumed = api.resume(ctx, {"chain_id": chain["id"]})
+
+    assert resumed["status"] == chains.STATUS_RUNNING
+    assert resumed["totals"]["selfcheck_ack"] is True
+    assert resumed["totals"]["selfcheck_failed"] == 1
+    assert resumed["waiting"] == []
+
+
 def test_stale_expected_version_returns_conflict(
     ctx: SimpleNamespace, memory_db: sqlite3.Connection
 ) -> None:

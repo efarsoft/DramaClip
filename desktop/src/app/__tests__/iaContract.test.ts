@@ -128,3 +128,31 @@ describe('IA 数据层的分层纪律', () => {
     expect(ROUTES_SOURCE).not.toMatch(/^\s*import\s/m);
   });
 });
+
+const RENDER_DESIGN_DOC = readFileSync(
+  path.resolve(
+    fileURLToPath(new URL('.', import.meta.url)),
+    '..',
+    '..',
+    '..',
+    '..',
+    'docs',
+    'desktop',
+    '01-渲染层设计.md',
+  ),
+  'utf8',
+);
+
+describe('渲染层设计文档与信息架构同步', () => {
+  it('导轨项与顶层路由都登记在架构文档里', () => {
+    for (const item of NAV_ITEMS) {
+      expect(RENDER_DESIGN_DOC, `文档缺少导航项：${item.label}（${item.path}）`).toContain(
+        item.label,
+      );
+      expect(RENDER_DESIGN_DOC, `文档缺少路由：${item.path}`).toContain(`\`${item.path}\``);
+    }
+    for (const route of TOP_LEVEL_ROUTES) {
+      expect(RENDER_DESIGN_DOC, `文档缺少顶层路由：${route}`).toContain(`\`${route}\``);
+    }
+  });
+});

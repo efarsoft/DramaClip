@@ -14,9 +14,11 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from dramaclip.api.chain_reconciler import AdvanceResult
+from dramaclip.engines.exporter import selfcheck as selfcheck_mod
 from dramaclip.flows import autopilot, job_errors
 from dramaclip.flows import chain_reconcile as decide_mod
 from dramaclip.flows import production_chain as lifecycle
@@ -32,6 +34,12 @@ REASON_RENDER_CANCELLED = "render_all_cancelled"
 
 #: rendering 阶段找不到任何本批导出行（状态与提交记录不一致）。
 REASON_RENDER_EMPTY = "render_empty"
+
+#: 本批成片自检判红、默认不自动交付时的召回码（同 flows.chain_reconcile 口径）。
+REASON_SELFCHECK_FAILED = decide_mod.REASON_SELFCHECK_FAILED
+
+#: 人工在成片库核对后点「继续」的放行标记：写进 totals，重跑渲染守望时据此放行。
+SELFCHECK_ACK_KEY = decide_mod.SELFCHECK_ACK_KEY
 
 OUTCOME_DONE = "done"
 
@@ -84,6 +92,25 @@ def _error_digest(failed: list[dict[str, Any]]) -> list[dict[str, str]]:
             }
         )
     return digest
+
+
+def _selfcheck_failed_labels(rows: list[dict[str, Any]]) -> list[str]:
+    """把本批自检判红的成片汇总成人读项名（去重、保序）；解析不了就不列。"""
+    labels: list[str] = []
+    for row in rows:
+        raw = row.get("selfcheck")
+        payload: Any = raw
+        if isinstance(raw, str):
+            try:
+                payload = json.loads(raw)
+            except ValueError:
+                payload = None
+        if not isinstance(payload, dict):
+            continue
+        for label in selfcheck_mod.failed_labels(payload):
+            if label not in labels:
+                labels.append(label)
+    return labels
 
 
 def _commit_terminal(
@@ -185,6 +212,24 @@ def run_render_phase(
     totals["render_cancelled"] = len(cancelled)
 
     if completed:
+        red = [row for row in completed if str(row.get("selfcheck_state") or "") == "failed"]
+        acked = bool(totals.get(SELFCHECK_ACK_KEY))
+        if red and not acked:
+            if failed:
+                totals["render_errors"] = _error_digest(failed)
+            totals["selfcheck_failed"] = len(red)
+            labels = _selfcheck_failed_labels(red)
+            detail = f"（{'、'.join(labels)}）" if labels else ""
+            return _wait(
+                context,
+                chain,
+                reason_code=REASON_SELFCHECK_FAILED,
+                message=(
+                    f"{len(red)} 条成片自检未达标{detail}，默认不自动交付；"
+                    "请到成片库核对后点「继续」放行"
+                ),
+                totals=totals,
+            )
         if failed:
             totals["render_errors"] = _error_digest(failed)
         updated = _commit_terminal(

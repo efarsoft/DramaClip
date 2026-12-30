@@ -299,7 +299,7 @@
   "service/tests/infra/test_gpu_multi_vendor.py": 1,
   "service/tests/infra/test_infra_boundaries.py": 4,
   "service/tests/infra/test_jobs.py": 1,
-  "service/tests/infra/test_line_budget.py": 18,
+  "service/tests/infra/test_line_budget.py": 16,
   "service/tests/infra/test_net.py": 1,
   "service/tests/infra/test_packaging_guard.py": 4,
   "service/tests/infra/test_process_guard.py": 1,

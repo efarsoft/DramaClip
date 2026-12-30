@@ -40,7 +40,7 @@ _FILE_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/pipeline.py": 925,
     # 质量门规则、模式镜像与读时缺陷调和同源；2026-12-29 终稿重评/对白增量降噪后
     # 暂时超帽，下一步把读模型 reconcile 拆为独立模块后降回。
-    # +39：评分不可用留痕（mark_score_unavailable）与正文指纹 text_signature——
+    # +39：评分不可用留痕（mark_score_unavailable）与正文签名 text_signature——
     # 同属质量门状态机；随质量门读模型拆出时一并收。
     "dramaclip/engines/narration/quality_gate.py": 929,
     # 配音执行族（两层内容缓存/落位/引擎回退/干音电平归一）同一模块；逐句耗时、
@@ -88,7 +88,7 @@ _FILE_RATCHET: dict[str, int] = {
     # 复述与增量两族包装入口（同一条写稿收口链，随规划阶段拆分时一起收）。
     # +7：长剧情窗口变体接候选故事线（先定弧后选场的取材入口），随规划阶段拆分收。
     # +36：评分失败时给方案打 score_unavailable 标记（导出守卫 fail-open）；评分写回
-    # 时记正文指纹。随规划阶段拆分时一起收。
+    # 时记正文签名。随规划阶段拆分时一起收。
     "dramaclip/flows/narration.py": 1121,
     # 方案批量执行器：选题、证据、故事线去重与单方案落库同链，随批量编排拆分。
     # 失败批处理策略：致命错误判定抽为模块函数，非致命连续失败改为警告并继续，
@@ -125,7 +125,7 @@ _FUNC_RATCHET: dict[str, int] = {
     # 滤镜串的字面构造。下一步把「单源/双源」提炼成函数再降回来——现在先记账，
     # 因为这条函数是渲染热路径，改动要配一次真渲复验，不塞进本批。
     "dramaclip/engines/exporter/segment_command.py::cut_segment_args": 286,
-    # +3：P1-11 取消贯穿（cancel 参数与两处透传行，2026-11-30）
+    # +3：P1-11 取消贯穿（cancel 参数与两处透传行）
     "dramaclip/engines/exporter/loudness.py::normalize_in_place": 132,
     # +3（2026-12-09）：每句可带语气档（emo 字段透传进 FlowLine），与角色兜底同源。
     # +11（2026-12-10 门禁精简批）：accepted 改为全链通过后写、soft 白名单回喂、
@@ -141,7 +141,7 @@ _FUNC_RATCHET: dict[str, int] = {
     "dramaclip/engines/narration/layout.py::_layout_cross": 190,
     "dramaclip/engines/narration/layout.py::_patch_timeline": 148,
     "dramaclip/engines/narration/modes_w5.py::build_cross": 134,
-    # +2：兼容端点 TTS（两处 _EnginePool 调用点带 base_url 透传，2026-12-01）
+    # +2：兼容端点 TTS（两处 _EnginePool 调用点带 base_url 透传）
     "dramaclip/engines/narration/pipeline.py::synthesize_narration_texts": 208,
     # 末轮篇幅/硬违例接受分支与批注留痕增量；随写稿重试循环拆分偿还。
     "dramaclip/engines/narration/scriptwriter.py::write_script_episodes": 168,

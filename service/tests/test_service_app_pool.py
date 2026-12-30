@@ -45,6 +45,11 @@ WRITE_OR_HEAVY = frozenset(
         # 重算还要写 story_bibles。两者都留在工作池，别让它们挤掉只读小池的 3 个工人。
         "analysis.story_bible",
         "analysis.rebuild_story_bible",
+        # 故事理解：读全项目分析并现算哈希、重算写 story_understandings、
+        # 导出落盘 MD/JSON，三条同族都留在工作池。
+        "analysis.story_understanding",
+        "analysis.rebuild_story_understanding",
+        "analysis.export_story_understanding",
         "analysis.resync_semantic",
         # 角色名归一（0.2.8 F 线）：三条都要遍历全剧每集 asr_segments 数字数，
         # alias_table 带 aliases / rename_apply 还要写 project settings（一次原子双键）。
@@ -94,6 +99,8 @@ WRITE_OR_HEAVY = frozenset(
         "export.selfcheck",
         "export.set_publish_data",
         "export.import_settlement_csv",
+        # 历史表现回流要扫描发布/导出记录并按模式、弧光聚合，留在工作池。
+        "export.performance_hint",
         # 探测型：起子进程 import torch/funasr（冷启动 20~115s，2026-12-05 实测）。
         # 留在只读小池会把 3 个工人全占死，project.list 跟着排队吃 -32090。
         "models.list",

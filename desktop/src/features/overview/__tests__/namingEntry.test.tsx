@@ -39,6 +39,10 @@ vi.mock('../../analysis/StoryBibleBlock', () => ({
   StoryBibleBlock: () => <div data-testid="bible-block" />,
 }));
 
+vi.mock('../../analysis/StoryUnderstandingBlock', () => ({
+  StoryUnderstandingBlock: () => <div data-testid="understanding-block" />,
+}));
+
 afterEach(() => {
   cleanup();
 });

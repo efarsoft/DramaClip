@@ -32,6 +32,27 @@ def test_full_scene_cap_and_texts() -> None:
     assert_slots_paired(plan, "full_narration")
 
 
+def test_full_scene_cap_reads_cost_setting() -> None:
+    """8 槽是成本参数：项目设置 narration.cost.full_max_scenes 可调。"""
+    plan = build_full(
+        stamp([(1, "ep1", _scenes())]),
+        _STRATEGY,
+        settings={"narration.cost.full_max_scenes": "3"},
+    )
+    assert len(plan.timeline) == 3
+    assert_slots_paired(plan, "full_narration")
+
+
+def test_full_scene_cap_falls_back_on_invalid_setting() -> None:
+    scenes = stamp([(1, "ep1", _scenes())])
+    assert len(build_full(scenes, _STRATEGY).timeline) == 8
+    for bad in ("", "abc", "0", "-2"):
+        plan = build_full(
+            scenes, _STRATEGY, settings={"narration.cost.full_max_scenes": bad}
+        )
+        assert len(plan.timeline) == 8
+
+
 def test_full_slot_briefs_follow_narrative_position() -> None:
     """八个槽位按叙事角色分工，不再让六段都抢「最狠信息点」。"""
     plan = build_full(stamp([(1, "ep1", _scenes())]), _STRATEGY)

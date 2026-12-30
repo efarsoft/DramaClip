@@ -1294,6 +1294,201 @@ export interface StoryBibleResult {
   readonly payload?: StoryBible | null;
 }
 
+/** 故事理解证据块：所有结论回链集号 + 真秒数 + 原句/帧。 */
+export interface StoryFrameBrief {
+  readonly t: number;
+  readonly scene?: string;
+  readonly shot?: string;
+  readonly people?: unknown;
+  readonly action?: unknown;
+  readonly mood?: unknown;
+}
+
+export interface StoryEvidence {
+  readonly episode: number;
+  readonly t: number;
+  readonly text: string;
+  readonly source: string;
+  readonly keyword?: string;
+  readonly kind?: string;
+  readonly end?: number;
+  readonly score?: number | null;
+  readonly reason?: string;
+  readonly from_layer?: string;
+  readonly frame?: StoryFrameBrief;
+}
+
+export interface StoryEvidenceFrameOnly {
+  readonly episode: number;
+  readonly t: number;
+  readonly text: string;
+  readonly source: string;
+  readonly frame?: StoryFrameBrief;
+}
+
+export interface StoryGenre {
+  readonly value: string | null;
+  readonly kind: 'source' | 'unknown' | string;
+  readonly confidence: number;
+  readonly episodes: readonly number[];
+  readonly evidence: readonly {
+    readonly episode: number;
+    readonly genre: string;
+    readonly source: string;
+  }[];
+  readonly all: readonly {
+    readonly value: string;
+    readonly episodes: readonly number[];
+    readonly count: number;
+  }[];
+}
+
+export interface StoryMotif {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: 'candidate' | string;
+  readonly confidence: number;
+  readonly episodes: readonly number[];
+  readonly evidence: readonly StoryEvidence[];
+}
+
+export interface StoryFunctionCharacter {
+  readonly canonical: string;
+  readonly named: boolean;
+  readonly role: string;
+  readonly kind: 'candidate' | string;
+  readonly rank: number;
+  readonly role_note: string;
+  readonly labels: readonly string[];
+  readonly episodes: readonly number[];
+  readonly seconds: number;
+  readonly first_seen: string | null;
+  readonly evidence: readonly StoryEvidence[];
+}
+
+export interface StoryEpisodeMetrics {
+  readonly duration_s: number | null;
+  readonly dialogue_lines: number | null;
+  readonly speech_seconds: number | null;
+  readonly speech_ratio: number | null;
+  readonly chars_per_second: number | null;
+  readonly first_voice_at: number | null;
+  readonly scene_count: number | null;
+  readonly avg_shot_s: number | null;
+  readonly long_shot_ratio: number | null;
+  readonly frame_count: number | null;
+  readonly closing_gap_s: number | null;
+}
+
+export interface StoryEpisodeBeats {
+  readonly opening: StoryEvidence | null;
+  readonly conflict: StoryEvidence | null;
+  readonly climax: StoryEvidence | null;
+  readonly ending: StoryEvidence | null;
+}
+
+export interface StoryEndingHook {
+  readonly kind: string;
+  readonly label: string;
+  readonly confidence: number;
+  readonly rule: string;
+  readonly candidate: boolean;
+  readonly gap_s: number | null;
+  readonly evidence: StoryEvidence | StoryEvidenceFrameOnly | null;
+}
+
+export interface StoryEpisodeEntry {
+  readonly no: number;
+  readonly name: string;
+  readonly genre: string | null;
+  readonly dialogue_source: 'ocr' | 'asr' | string | null;
+  readonly timeline_source: 'ocr' | 'asr' | string | null;
+  readonly sources: Readonly<Record<string, boolean>>;
+  readonly metrics: StoryEpisodeMetrics;
+  readonly beats: StoryEpisodeBeats;
+  readonly ending_hook: StoryEndingHook;
+  readonly unknown: readonly string[];
+}
+
+export interface StoryEndingHookGroup {
+  readonly kind: string;
+  readonly label: string;
+  readonly count: number;
+  readonly share: number;
+  readonly episodes: readonly number[];
+}
+
+export interface StoryPatterns {
+  readonly ending_hooks: {
+    readonly candidate: boolean;
+    readonly total: number;
+    readonly distribution: readonly StoryEndingHookGroup[];
+    readonly dominant: StoryEndingHookGroup | null;
+  };
+  readonly climax_points: {
+    readonly candidate: boolean;
+    readonly count: number;
+    readonly points: readonly StoryEvidence[];
+  };
+  readonly closing_gaps: {
+    readonly candidate: boolean;
+    readonly threshold_s: number;
+    readonly count: number;
+    readonly episodes: readonly number[];
+  };
+  readonly long_shots: {
+    readonly candidate: boolean;
+    readonly threshold_s: number;
+    readonly count: number;
+    readonly episodes: readonly number[];
+  };
+  readonly unknowns_by_metric: readonly {
+    readonly metric: string;
+    readonly episodes: readonly number[];
+    readonly count: number;
+  }[];
+}
+
+export interface StoryUnderstandingUnknown {
+  readonly scope: string;
+  readonly reason: string;
+}
+
+export interface StoryUnderstanding {
+  readonly schema: string;
+  readonly model: string;
+  readonly llm_used: boolean;
+  readonly title: string;
+  readonly analyzed_episodes: number;
+  readonly total_episodes: number;
+  readonly genre: StoryGenre;
+  readonly motifs: readonly StoryMotif[];
+  readonly characters: readonly StoryFunctionCharacter[];
+  readonly characters_total: number;
+  readonly characters_truncated: number;
+  readonly episodes: readonly StoryEpisodeEntry[];
+  readonly patterns: StoryPatterns;
+  readonly unknowns: readonly StoryUnderstandingUnknown[];
+  readonly sources: Readonly<Record<string, number>>;
+  readonly thresholds: Readonly<Record<string, number>>;
+}
+
+export interface StoryUnderstandingResult {
+  readonly present: boolean;
+  /** null=还没建过；true=分析变过，理解可能对不上现在的片子。 */
+  readonly stale: boolean | null;
+  readonly model?: string | null;
+  readonly created_at?: number | null;
+  readonly payload?: StoryUnderstanding | null;
+}
+
+export interface StoryUnderstandingExportResult {
+  readonly ok: boolean;
+  readonly dir: string;
+  readonly md_path: string;
+  readonly json_path: string;
+}
+
 /** 剧空间首屏聚合（project.overview）：一次读完四本账，不调 LLM。 */
 export interface ProjectOverview {
   readonly project: Project;
@@ -1802,6 +1997,9 @@ export const METHOD_NAMES = [
   'analysis.rebuild_speakers',
   'analysis.story_bible',
   'analysis.rebuild_story_bible',
+  'analysis.story_understanding',
+  'analysis.rebuild_story_understanding',
+  'analysis.export_story_understanding',
   'analysis.resync_semantic',
   'analysis.speaker_alias_table',
   'analysis.speaker_rename_preview',

@@ -41,6 +41,7 @@ from dramaclip.engines.narration.pace import estimate_duration
 # 预合成实现已拆到 prewarm（0.2.8 W6，pipeline 顶到行棘轮）；此处重新导出，
 # 调用方与测试仍按 `pipeline.presynthesize_plan_audio` 取用。
 from dramaclip.engines.narration.prewarm import presynthesize_plan_audio as presynthesize_plan_audio
+from dramaclip.engines.narration.pronunciation import lexicon_from_settings
 from dramaclip.engines.narration.scene_selection import layout_after_tts
 from dramaclip.engines.narration.scriptwriter import Script
 from dramaclip.engines.narration.story_contract import bind_contract
@@ -600,6 +601,7 @@ def _build_tts_pools(
                 data_dir=data_dir,
                 worker_slot=slot,
                 profile=profile,
+                pronunciation=lexicon_from_settings(settings),
             )
         )
     return pools
@@ -793,6 +795,7 @@ def synthesize_narration_texts(
         device=str(settings.get("tts.device") or "auto"),
         data_dir=data_dir,
         profile=profile,
+        pronunciation=lexicon_from_settings(settings),
     )
     # 音色按引擎独立成键；兼容升级前仅存全局 tts.voice 的旧库。
     # auto 链下每段可能落在不同引擎上，段级 voice 缺省时逐引擎取键。

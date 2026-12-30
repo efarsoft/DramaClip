@@ -487,6 +487,62 @@ describe('质量门三色分级', () => {
     expect(view.forceable).toBe(true);
   });
 
+  it('评分服务暂不可用单独出现时不拦截勾选，只保留劝告级问题说明', () => {
+    const unavailable = defect({
+      rule_id: 'quality_score_unavailable',
+      reason_code: 'quality_score_unavailable',
+      message: '方案评分调用失败（限流/超时/网络）——质量未验证，可照常出片',
+      fix_hint: '等模型服务恢复后重试评分即可',
+    });
+    const p = plan({ status: 'needs_review', defects: [unavailable] });
+    const view = planCardView(p);
+
+    expect(view.qualityState).toBe('untested');
+    expect(view.qualityLabel).toBe('评分暂不可用');
+    expect(view.grade).toBe('advisory');
+    expect(view.pickable).toBe(true);
+    expect(view.forceable).toBe(false);
+    expect(view.gate).toBe('');
+    expect(view.qualityIssues[0]?.rule).toBe('评分服务暂不可用');
+    expect(quickCutCandidateIds([p])).toEqual(['p1']);
+  });
+
+  it('评分缺失叠加真实质量失败时仍按质量门拦截', () => {
+    const view = planCardView(
+      plan({
+        status: 'needs_review',
+        defects: [
+          defect({ rule_id: 'quality_score_unavailable', reason_code: 'quality_score_unavailable' }),
+          defect(),
+        ],
+      }),
+    );
+
+    expect(view.qualityState).toBe('fail');
+    expect(view.qualityLabel).toBe('质量未达标');
+    expect(view.grade).toBe('quality');
+    expect(view.pickable).toBe(false);
+    expect(view.forceable).toBe(true);
+    expect(view.gate).toContain('强制导出');
+  });
+
+  it('评分缺失叠加其他未测项时不按“仅评分缺失”放行', () => {
+    const view = planCardView(
+      plan({
+        status: 'needs_review',
+        defects: [
+          defect({ rule_id: 'quality_score_unavailable', reason_code: 'quality_score_unavailable' }),
+          defect({ rule_id: 'quality_retell_untested', reason_code: 'quality_retell_untested' }),
+        ],
+      }),
+    );
+
+    expect(view.qualityState).toBe('untested');
+    expect(view.pickable).toBe(false);
+    expect(view.forceable).toBe(true);
+    expect(view.gate).toContain('质检未测');
+  });
+
   it('只有 L2 建议时保持可勾选，归为劝告级', () => {
     const view = planCardView(
       plan({

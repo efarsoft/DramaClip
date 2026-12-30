@@ -376,6 +376,63 @@ def test_dense_original_dialogue_is_not_rhythm_gap() -> None:
     assert "quality_rhythm_stagnant" not in _codes(out)
 
 
+def test_original_dialogue_from_asr_is_not_rhythm_gap_without_subtitle_snapshot() -> None:
+    """片头长原声窗可能不回填 subtitle_text；节奏门必须回查 ASR，而不是把对白当空窗。"""
+    plan = PlanData(
+        mode="intro_narration",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=3.0, audio="narration", narration_id="n1"
+            ),
+            TimelineSegment(episode_id="ep1", start=3.0, end=53.0, audio="original"),
+            TimelineSegment(
+                episode_id="ep1", start=53.0, end=56.0, audio="narration", narration_id="n2"
+            ),
+        ],
+        narration_texts=[
+            NarrationText(id="n1", text="她举着孕检单走进婚礼现场。"),
+            NarrationText(id="n2", text="后面更狠，点进去看全集。"),
+        ],
+    )
+    material = {
+        "ep1": SimpleNamespace(
+            asr=[AsrSegment(start=4.0, end=12.0, text="这婚我离定了，孩子我自己养。")]
+        )
+    }
+
+    out = quality_gate.apply(plan, material=material, score_dims={"hook_power": 8.0})
+
+    assert "quality_rhythm_stagnant" not in _codes(out)
+
+
+def test_unrelated_asr_does_not_fill_rhythm_gap() -> None:
+    plan = PlanData(
+        mode="intro_narration",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=3.0, audio="narration", narration_id="n1"
+            ),
+            TimelineSegment(episode_id="ep1", start=3.0, end=53.0, audio="original"),
+            TimelineSegment(
+                episode_id="ep1", start=53.0, end=56.0, audio="narration", narration_id="n2"
+            ),
+        ],
+        narration_texts=[
+            NarrationText(id="n1", text="她举着孕检单走进婚礼现场。"),
+            NarrationText(id="n2", text="后面更狠，点进去看全集。"),
+        ],
+    )
+    material = {
+        "ep1": SimpleNamespace(
+            asr=[AsrSegment(start=300.0, end=308.0, text="这段对白不在当前时间窗。")]
+        )
+    }
+
+    out = quality_gate.apply(plan, material=material, score_dims={"hook_power": 8.0})
+
+    assert "quality_rhythm_stagnant" in _codes(out)
+
+
 def test_long_story_missing_all_intros() -> None:
     plan = PlanData(
         mode="long_story",
@@ -686,8 +743,11 @@ def test_final_copy_refresh_replaces_phrase_rule_and_keeps_empty_diagnosis() -> 
     ]
 
 
-def test_read_reconcile_hides_dialogue_advisory_increment_without_db_write() -> None:
-    plan = _voiced("他下令往坑里浇水泥。", mode="dialogue_narration")
+@pytest.mark.parametrize("bridge_mode", ["dialogue_narration", "intro_narration"])
+def test_read_reconcile_hides_bridge_advisory_increment_without_db_write(
+    bridge_mode: str,
+) -> None:
+    plan = _voiced("他下令往坑里浇水泥。", mode=bridge_mode)
     defects = [
         {
             "target": "quality",

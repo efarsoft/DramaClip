@@ -196,6 +196,21 @@ def test_overall_state_three_words() -> None:
     assert selfcheck.overall_state(checks(None, None, None, None)) == "partial"
 
 
+def test_overall_state_counts_gate_items_only_when_explicitly_red() -> None:
+    base = {name: {"pass": True} for name in (*selfcheck._ITEMS, *selfcheck.GATE_ITEMS)}
+
+    for name in selfcheck.GATE_ITEMS:
+        red = {**base, name: {"pass": False}}
+        assert selfcheck.overall_state(red) == "failed", name
+        assert selfcheck.failed_labels(red) == [selfcheck._LABELS[name]]
+        gray = {**base, name: {"pass": None}}
+        assert selfcheck.overall_state(gray) == "passed", "量不到不进红也不改写通过的片子"
+
+    # 四项本来全绿、只有门项判红：成绩单必须整体红，不能再被当成「正常」
+    red_only_gate = {**base, "ending": {"pass": False, "reason": "mid_line"}}
+    assert selfcheck.overall_state(red_only_gate) == "failed"
+
+
 def test_run_payload_shape(sample_video: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(selfcheck, "measure_audio_video", lambda _v: (-20.0, 0.5))
     payload = selfcheck.run(
@@ -421,11 +436,13 @@ def test_run_measures_caption_only_when_promise_exists(
     )
 
 
-def test_overall_state_keeps_four_items() -> None:
-    """画面侧那一项不进交付四项汇总：四项徽章语义不变（红由徽章自己呈现）。"""
+def test_overall_state_promotes_gate_items_to_failed() -> None:
+    """字幕落位/结尾出点/音画同步明确判红时并入 failed；量不到仍是灰。"""
     base = {name: {"pass": True} for name in ("duration", "narration", "silence", "freeze")}
-    base["caption_placement"] = {"pass": False}
-    assert selfcheck.overall_state(base) == "passed"
+    red = {**base, "caption_placement": {"pass": False}}
+    assert selfcheck.overall_state(red) == "failed"
+    gray = {**base, "caption_placement": {"pass": None}}
+    assert selfcheck.overall_state(gray) == "passed"
 
 
 def test_plan_cover_promise_only_for_promised_shapes(

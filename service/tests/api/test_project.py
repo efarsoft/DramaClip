@@ -231,6 +231,7 @@ def test_delete_cleans_non_fk_tables(memory_db: sqlite3.Connection, tmp_path: Pa
     """speaker_clusters / story_bibles 无外键：删项目必须显式清，不能留孤儿行。"""
     from dramaclip.infra.storage.repos import projects as projects_repo
     from dramaclip.infra.storage.repos import speaker_clusters as clusters_repo
+    from dramaclip.infra.storage.repos import story as story_repo
     from dramaclip.infra.storage.repos import story_bible as story_bible_repo
 
     project = projects_repo.create(memory_db, "孤儿剧", str(tmp_path))
@@ -249,9 +250,10 @@ def test_delete_cleans_non_fk_tables(memory_db: sqlite3.Connection, tmp_path: Pa
         [{"label": "角色A", "centroid": [0.1, 0.2], "seconds": 10.0, "seg_count": 2}],
     )
     story_bible_repo.save(memory_db, pid, payload={"characters": []}, source_hash="h", model=None)
+    story_repo.save(memory_db, pid, payload={"episodes": []}, source_hash="h", model=None)
 
     assert projects_repo.delete(memory_db, pid) is True
-    for table in ("speaker_clusters", "story_bibles"):
+    for table in ("speaker_clusters", "story_bibles", "story_understandings"):
         left = memory_db.execute(
             f"SELECT COUNT(*) FROM {table} WHERE project_id = ?", (pid,)
         ).fetchone()[0]

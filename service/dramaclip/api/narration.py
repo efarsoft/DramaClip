@@ -167,8 +167,8 @@ def _annotate_gate(
     annotated["quality_state"] = quality_gate.state_of_defects(row_defects)
     annotated["quality_reasons"] = quality_gate.reasons_of(row_defects)
     annotated["quality_issues"] = quality_gate.issues_of(row_defects)
-    # 分数指纹与当前文案对不上 → 分数是旧稿的（score_stale）。
-    # 只在非空时挂键：无指纹的旧行与旧响应逐键一致。
+    # 分数签名与当前文案对不上 → 分数是旧稿的（score_stale）。
+    # 只在非空时挂键：无签名的旧行与旧响应逐键一致。
     score_dims = annotated.get("score_dims")
     sig = score_dims.get("_text_sig") if isinstance(score_dims, dict) else None
     if isinstance(sig, str) and sig:

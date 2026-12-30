@@ -303,6 +303,7 @@ SYSTEM_SETTING_KEYS: frozenset[str] = frozenset({
 })
 PROJECT_SETTING_KEYS: frozenset[str] = frozenset({
     "asr.hotwords_extra",
+    "tts.pronunciation",
     "speaker.mapping",
     "speaker_alias_table",
     "publish.cta_id",
@@ -312,6 +313,8 @@ PROJECT_SETTING_KEYS: frozenset[str] = frozenset({
 })
 #: 说话人真名映射的项目级设置键（flows / api 共用同一常量）。
 SPEAKER_MAPPING_KEY = "speaker.mapping"
+#: TTS 读音词典的项目级设置键（原词→读法 JSON 对象；合成前替换，字幕仍烧原文）。
+PRONUNCIATION_KEY = "tts.pronunciation"
 
 
 #: 提示词与槽位 brief 覆盖键（`prompt.*` / `brief.*`，由 prompts/modes API 自身读写）。

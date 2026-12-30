@@ -25,6 +25,7 @@ def build_router(context: AppContext, shutdown: Callable[[], None]) -> Router:
         project,
         prompts,
         settings,
+        story,
         subtitle,
         system,
         tools,
@@ -44,6 +45,7 @@ def build_router(context: AppContext, shutdown: Callable[[], None]) -> Router:
     prompts.register(router, context)
     modes.register(router, context)
     analysis.register(router, context)
+    story.register(router, context)
     narration.register(router, context)
     production_chain.register(router, context)
     export.register(router, context)

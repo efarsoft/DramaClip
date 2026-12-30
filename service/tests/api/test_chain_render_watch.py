@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from types import SimpleNamespace
 
@@ -69,6 +70,74 @@ def _rendering_chain(
 
 def _context(db: sqlite3.Connection):
     return SimpleNamespace(conn=db, settings={}, notifier=None)
+
+
+def _set_selfcheck(db: sqlite3.Connection, export_id: str, state: str, payload: dict) -> None:
+    exports_repo.set_selfcheck(db, export_id, json.dumps(payload), state)
+
+
+def test_failed_selfcheck_waits_human_instead_of_auto_delivery(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    eid = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _set_selfcheck(
+        memory_db,
+        eid,
+        "failed",
+        {"ending": {"pass": False, "reason": "mid_line"}, "avsync": {"pass": True}},
+    )
+    chain = _rendering_chain(memory_db, project)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == "wait_human"
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_WAITING_HUMAN
+    assert fresh["stop_reason"] == watch.REASON_SELFCHECK_FAILED
+    assert fresh["waiting"][0]["reason_code"] == watch.REASON_SELFCHECK_FAILED
+    assert "结尾切在句中" in fresh["waiting"][0]["message"]
+    assert fresh["totals"]["selfcheck_failed"] == 1
+    assert fresh["totals"]["rendered_completed"] == 1
+
+
+def test_selfcheck_failed_with_passing_sibling_still_waits(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    good = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _set_selfcheck(memory_db, good, "passed", {"duration": {"pass": True}})
+    red = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _set_selfcheck(memory_db, red, "failed", {"caption_placement": {"pass": False}})
+    chain = _rendering_chain(memory_db, project)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == "wait_human"
+    fresh = chains.get(memory_db, chain["id"])
+    assert "字幕被盖" in fresh["waiting"][0]["message"]
+
+
+def test_selfcheck_ack_allows_settlement_after_human_review(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    eid = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _set_selfcheck(memory_db, eid, "failed", {"ending": {"pass": False}})
+    chain = _rendering_chain(memory_db, project)
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        chain["version"],
+        totals={watch.SELFCHECK_ACK_KEY: True},
+    )
+    fresh = chains.get(memory_db, chain["id"])
+
+    result = watch.run_render_phase(_context(memory_db), fresh, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_DONE
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_DONE
 
 
 def test_active_render_stays_without_version_bump(

@@ -30,10 +30,19 @@ from dramaclip.engines.narration.pace import char_budget
 
 DEFAULT_MIN_SCORE = 60.0
 DEFAULT_MAX_GAP_S = 1.5  # 同集邻接合并：间隙 ≤1.5s 视为连续剧情（与 raw_clip 同口径）
-DEFAULT_MAX_SPAN_S = 20.0  # 单段上限：超过就断开，长尾段装不下旁白节奏
+DEFAULT_MAX_SPAN_S = 30.0  # 单段上限：放宽到 30s，长对峙/连续动作不再被切碎
 MIN_SCORE_FLOOR = 50.0
 MIN_SCORE_CEIL = 70.0
-_QUOTE_CHARS = 40  # 表格里每段的台词摘要长度：够模型认出剧情，又不塞满上下文
+_QUOTE_CHARS = 80  # 表格里每段的台词摘要长度：给足语境，又不塞满上下文
+
+# 冲突分之外的补充候选（动作/静默入口）：候选表字段契约不变，只多给模型几段
+# 真实可铺的画面。画面窗必须有画面轨样本背书；无画面轨时只收被台词夹住的停顿，
+# 不拿集尾/集首未知画面凑数。
+_VISUAL_MIN_WATCH = 7.0  # 高冲击画面帧准入线
+_VISUAL_CHANGE_MIN_WATCH = 6.0  # 画面变化帧的放宽准入线
+_SILENCE_MIN_S = 2.0  # 无对白停顿最短窗长（与哑段画布同口径）
+_SILENCE_MIN_WATCH = 6.0  # 有画面轨时，静默窗的均分不得低于此线
+_MAX_EXTRA_PER_EPISODE = 4  # 每集最多补几段，防止候选表被画面窗淹没
 
 
 @dataclass(frozen=True)
@@ -164,6 +173,262 @@ def _effective_score(material: MaterialByEpisode | None, scene: EpisodeScene) ->
     return float(scene.score) + (scene_visual_score(material, scene) - 5.0) * _RAW_CLIP_VISUAL_W
 
 
+def _frame_step(frames: list[dict[str, Any]], duration: float) -> float:
+    """相邻画面帧的采样步长（中位数）；只有一帧时按集时长均分推断。"""
+    ts = sorted(float(frame.get("t") or 0.0) for frame in frames)
+    diffs = [b - a for a, b in zip(ts, ts[1:], strict=False) if b - a > 1e-6]
+    if diffs:
+        diffs.sort()
+        return diffs[len(diffs) // 2]
+    if duration > 0 and frames:
+        return duration / len(frames)
+    return 0.0
+
+
+def _frame_cells(
+    frames: list[dict[str, Any]], duration: float
+) -> list[tuple[float, float, dict[str, Any], dict[str, Any] | None]]:
+    """每一帧代表的采样格 [left, right]：相邻帧中点切界，首尾按半步外扩并夹在集内。"""
+    ordered = sorted(frames, key=lambda frame: float(frame.get("t") or 0.0))
+    step = _frame_step(ordered, duration)
+    if step <= 0:
+        return []
+    cells: list[tuple[float, float, dict[str, Any], dict[str, Any] | None]] = []
+    for index, frame in enumerate(ordered):
+        t = float(frame.get("t") or 0.0)
+        prev = ordered[index - 1] if index > 0 else None
+        nxt = ordered[index + 1] if index + 1 < len(ordered) else None
+        left = (float(prev.get("t") or 0.0) + t) / 2 if prev is not None else t - step / 2
+        right = (t + float(nxt.get("t") or 0.0)) / 2 if nxt is not None else t + step / 2
+        left = max(0.0, left)
+        if duration > 0:
+            right = min(duration, right)
+        if right > left:
+            cells.append((left, right, frame, prev))
+    return cells
+
+
+def _watch(frame: dict[str, Any]) -> float:
+    try:
+        return float(frame.get("watch_score") or 5.0)
+    except (TypeError, ValueError):
+        return 5.0
+
+
+def _visual_changed(frame: dict[str, Any], prev: dict[str, Any] | None) -> bool:
+    if prev is None:
+        return False
+    keys = ("scene", "shot", "people", "action")
+    return any(
+        str(frame.get(key) or "").strip() != str(prev.get(key) or "").strip() for key in keys
+    )
+
+
+def _notable_frame(frame: dict[str, Any], prev: dict[str, Any] | None) -> bool:
+    watch = _watch(frame)
+    return watch >= _VISUAL_MIN_WATCH or (
+        _visual_changed(frame, prev) and watch >= _VISUAL_CHANGE_MIN_WATCH
+    )
+
+
+def _visual_score(min_score: float, avg_watch: float) -> float:
+    """与 _effective_score 同源的画面加成：高冲击画面同样能跨过门槛。"""
+    return round(min_score + (avg_watch - 5.0) * _RAW_CLIP_VISUAL_W, 1)
+
+
+def _extra_candidate(
+    material: MaterialByEpisode | None,
+    *,
+    number: int,
+    episode_number: int,
+    episode_id: str,
+    start: float,
+    end: float,
+    score: float,
+) -> Candidate:
+    return Candidate(
+        number=number,
+        episode_id=episode_id,
+        episode_number=episode_number,
+        start=round(start, 2),
+        end=round(end, 2),
+        score=round(score, 1),
+        scene_count=1,
+        quote=_quote_of(material, episode_id, start, end),
+    )
+
+
+def _visual_change_extras(
+    episode: dict[str, Any],
+    material: MaterialByEpisode | None,
+    *,
+    min_score: float,
+    max_span_s: float,
+) -> list[Candidate]:
+    """画面轨里 watch_score 高或画面发生明显变化的连续采样格 → 补充候选。"""
+    frames = [f for f in (episode.get("visual_track") or []) if isinstance(f, dict)]
+    if not frames:
+        return []
+    duration = float(episode.get("duration") or 0.0)
+    cells = _frame_cells(frames, duration)
+    if not cells:
+        return []
+    number = int(episode["number"])
+    episode_id = str(episode.get("episode_id") or f"ep{number}")
+    groups: list[list[tuple[float, float, dict[str, Any], dict[str, Any] | None]]] = []
+    current: list[tuple[float, float, dict[str, Any], dict[str, Any] | None]] = []
+    for cell in cells:
+        if not _notable_frame(cell[2], cell[3]):
+            if current:
+                groups.append(current)
+                current = []
+            continue
+        if current and cell[1] - current[0][0] > max_span_s:
+            groups.append(current)
+            current = []
+        current.append(cell)
+    if current:
+        groups.append(current)
+
+    extras: list[Candidate] = []
+    for group in groups:
+        start, end = group[0][0], group[-1][1]
+        if end - start <= 0:
+            continue
+        avg_watch = sum(_watch(cell[2]) for cell in group) / len(group)
+        extras.append(
+            _extra_candidate(
+                material,
+                number=0,
+                episode_number=number,
+                episode_id=episode_id,
+                start=start,
+                end=end,
+                score=_visual_score(min_score, avg_watch),
+            )
+        )
+    return extras
+
+
+def _dialogue_runs(episode: dict[str, Any]) -> list[tuple[float, float]]:
+    """集内没有被台词覆盖的连续区间（升序）：[0, horizon] 减去台词并集。"""
+    segments = []
+    for seg in episode.get("segments") or []:
+        try:
+            start, end = float(seg["start"]), float(seg["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end > start and str(seg.get("text") or "").strip():
+            segments.append((start, end))
+    duration = float(episode.get("duration") or 0.0)
+    frame_ts = [
+        float(f.get("t") or 0.0) for f in (episode.get("visual_track") or []) if isinstance(f, dict)
+    ]
+    horizon = max([duration, *(end for _s, end in segments), *frame_ts, 0.0])
+    if horizon <= 0:
+        return []
+    runs: list[tuple[float, float]] = []
+    cursor = 0.0
+    for start, end in sorted(segments):
+        if start > cursor:
+            runs.append((cursor, min(start, horizon)))
+        cursor = max(cursor, end)
+        if cursor >= horizon:
+            break
+    if cursor < horizon:
+        runs.append((cursor, horizon))
+    return [(start, end) for start, end in runs if end - start >= _SILENCE_MIN_S]
+
+
+def _silence_extras(
+    episode: dict[str, Any],
+    material: MaterialByEpisode | None,
+    *,
+    min_score: float,
+    max_span_s: float,
+) -> list[Candidate]:
+    """无对白停顿窗 → 补充候选：有画面轨须有画面帧且均分达标；无画面轨只收内部停顿。"""
+    frames = [f for f in (episode.get("visual_track") or []) if isinstance(f, dict)]
+    duration = float(episode.get("duration") or 0.0)
+    frame_ts = [float(f.get("t") or 0.0) for f in frames]
+    horizon = max([duration, *frame_ts, 0.0])
+    number = int(episode["number"])
+    episode_id = str(episode.get("episode_id") or f"ep{number}")
+    extras: list[Candidate] = []
+    for run_start, run_end in _dialogue_runs(episode):
+        if not frames:
+            # 无画面轨时不收集首/集尾未知画面，避免把片头片尾当动作戏选进片
+            if not (run_start > 1e-6 and run_end < horizon - 1e-6):
+                continue
+            start, end, score = run_start, min(run_end, run_start + max_span_s), min_score
+        else:
+            inside = [
+                frame
+                for frame in frames
+                if run_start - 1e-6 <= float(frame.get("t") or 0.0) <= run_end + 1e-6
+            ]
+            if not inside:
+                continue
+            avg_watch = sum(_watch(frame) for frame in inside) / len(inside)
+            if avg_watch < _SILENCE_MIN_WATCH:
+                continue
+            start = run_start
+            end = min(run_end, start + max_span_s)
+            score = _visual_score(min_score, avg_watch)
+        if end - start < _SILENCE_MIN_S:
+            continue
+        extras.append(
+            _extra_candidate(
+                material,
+                number=0,
+                episode_number=number,
+                episode_id=episode_id,
+                start=start,
+                end=end,
+                score=score,
+            )
+        )
+    return extras
+
+
+def _overlaps(candidate: Candidate, accepted: list[Candidate]) -> bool:
+    return any(
+        candidate.episode_id == other.episode_id
+        and candidate.start < other.end - 1e-6
+        and candidate.end > other.start + 1e-6
+        for other in accepted
+    )
+
+
+def _merge_extras(
+    base: list[Candidate], extras: list[Candidate], *, max_per_episode: int
+) -> list[Candidate]:
+    """补充候选去重叠、按集限流后并入基础表，再统一按（集号, 起点）重新编号。"""
+    accepted: list[Candidate] = list(base)
+    by_episode: dict[int, int] = {}
+    ranked = sorted(extras, key=lambda item: (-item.score, item.episode_number, item.start))
+    for extra in ranked:
+        count = by_episode.get(extra.episode_number, 0)
+        if count >= max_per_episode or _overlaps(extra, accepted):
+            continue
+        by_episode[extra.episode_number] = count + 1
+        accepted.append(extra)
+    ordered = sorted(accepted, key=lambda item: (item.episode_number, item.start, item.end))
+    return [
+        Candidate(
+            number=index,
+            episode_id=item.episode_id,
+            episode_number=item.episode_number,
+            start=item.start,
+            end=item.end,
+            score=item.score,
+            scene_count=item.scene_count,
+            quote=item.quote,
+        )
+        for index, item in enumerate(ordered, start=1)
+    ]
+
+
 def as_table(candidates: list[Candidate]) -> list[dict[str, Any]]:
     """给 LLM 的候选表（普通 dict，直接进 prompt / JSON 协议）。"""
     return [
@@ -194,9 +459,12 @@ def candidates_from_inputs(
     """
     scenes: list[EpisodeScene] = []
     material: MaterialByEpisode = {}
+    scored_episodes: list[dict[str, Any]] = []
     for episode in episode_inputs:
         number = int(episode["number"])
         episode_id = str(episode.get("episode_id") or f"ep{number}")
+        if episode.get("conflict_scores"):
+            scored_episodes.append(episode)
         for window in episode.get("conflict_scores") or []:
             try:
                 scenes.append(
@@ -219,10 +487,26 @@ def candidates_from_inputs(
             if str(seg.get("text") or "").strip()
         ]
         material[episode_id] = EpisodeMaterial(number=number, asr=asr)
-    return build_candidates(
+    base = build_candidates(
         scenes,
         material,
         min_score=min_score,
         max_gap_s=max_gap_s,
         max_span_s=max_span_s,
     )
+    # 素材没算过冲突分就等于没有候选表：回旧链路，不编造（含视觉/静默补充）。
+    if not scored_episodes:
+        return base
+    extras: list[Candidate] = []
+    for episode in scored_episodes:
+        extras.extend(
+            _visual_change_extras(
+                episode, material, min_score=min_score, max_span_s=max_span_s
+            )
+        )
+        extras.extend(
+            _silence_extras(episode, material, min_score=min_score, max_span_s=max_span_s)
+        )
+    if not extras:
+        return base
+    return _merge_extras(base, extras, max_per_episode=_MAX_EXTRA_PER_EPISODE)

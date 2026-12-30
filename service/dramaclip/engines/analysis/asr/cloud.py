@@ -61,6 +61,30 @@ _GOVERNOR_POLICY = cloud_governor.CloudPolicy(
     server_backoff=(5.0, 15.0),
     jitter_ratio=0.1,
 )
+#: 即时热词语义权重：普通热词 1~5，越大越倾向输出该词（5 最强普通档；50 为超级热词，本轮不用）。
+_HOTWORD_WEIGHT = 5
+#: 官方即时热词合并上限 2000 条；超出按输入顺序截断。
+_MAX_VOCABULARY = 2000
+
+
+def _vocabulary_of(hotwords: str) -> dict[str, int]:
+    """空格分隔的热词串 → 接口要求的即时热词对象；空串/全空白返回空表。"""
+    vocabulary: dict[str, int] = {}
+    for term in hotwords.split():
+        if term in vocabulary:
+            continue
+        vocabulary[term] = _HOTWORD_WEIGHT
+        if len(vocabulary) >= _MAX_VOCABULARY:
+            break
+    return vocabulary
+
+
+def _language_hints_of(language: str) -> list[str]:
+    """语种提示：空/auto 走云端自动检测，其余单语种作为 language_hints 透传。"""
+    value = language.strip()
+    if value == "" or value.lower() == "auto":
+        return []
+    return [value]
 
 
 def duration_chunks(duration_s: float, max_chunk_s: float) -> list[pause_split.Clip]:
@@ -135,7 +159,7 @@ class DashscopeCloudAsrEngine:
     def supports_diarization(self) -> bool:
         return self.supports_model(self._model)
 
-    supports_hotwords = False  # 同步接口的热词参数尚未接入，如实不透传
+    supports_hotwords = True  # 即时热词走 parameters.vocabulary 透传
 
     def transcribe(
         self, wav_path: Path, language: str = "zh", *, hotwords: str = ""
@@ -144,14 +168,20 @@ class DashscopeCloudAsrEngine:
             raise ValueError(
                 "百炼语音识别（云端）需要 API Key：请在引擎中心填写 asr.api_key"
             )
-        # language/hotwords 暂不透传：语种自动检测已可用，热词待接入。
         with wave.open(str(wav_path), "rb") as wf:
             sample_rate = wf.getframerate()
         chunks = self._chunks(wav_path)
+        vocabulary = _vocabulary_of(hotwords)
+        language_hints = _language_hints_of(language)
         with tempfile.TemporaryDirectory(prefix="asr-cloud-") as tmp:
             work = Path(tmp)
             clips = pause_split.split_wav(wav_path, chunks, work)
-            recognized = self._recognize_clips(clips, sample_rate=sample_rate)
+            recognized = self._recognize_clips(
+                clips,
+                sample_rate=sample_rate,
+                vocabulary=vocabulary,
+                language_hints=language_hints,
+            )
         # 必须按片起点归并后再顺序分配时间戳与 speaker：并发请求的完成顺序不固定，
         # 而 speaker 标签按出场顺序累计，乱序分配会让同一集的角色编号随调度抖动。
         segments: list[AsrSegment] = []
@@ -167,6 +197,8 @@ class DashscopeCloudAsrEngine:
         clips: list[tuple[pause_split.Clip, Path]],
         *,
         sample_rate: int,
+        vocabulary: dict[str, int] | None = None,
+        language_hints: list[str] | None = None,
     ) -> list[tuple[pause_split.Clip, list[dict[str, Any]]]]:
         """识别各切片，返回按片起点升序的 ``(clip, sentences)``。
 
@@ -184,6 +216,8 @@ class DashscopeCloudAsrEngine:
                 clip_path,
                 sample_rate=sample_rate,
                 clip_seconds=clip.end - clip.start,
+                vocabulary=vocabulary,
+                language_hints=language_hints,
             )
             # 计数写入当前批次作用域；并发线程靠提交前复制的 ContextVar 命中同一收集器。
             cloud_telemetry.record_chunk(
@@ -250,7 +284,13 @@ class DashscopeCloudAsrEngine:
         return chunks
 
     def _call(
-        self, clip_path: Path, *, sample_rate: int, clip_seconds: float
+        self,
+        clip_path: Path,
+        *,
+        sample_rate: int,
+        clip_seconds: float,
+        vocabulary: dict[str, int] | None = None,
+        language_hints: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """单片同步转写，返回句子列表（字级 words 可能带 speaker_id）。
 
@@ -264,6 +304,11 @@ class DashscopeCloudAsrEngine:
         }
         if self._diarization:
             parameters["speaker_diarization_enabled"] = True
+        if vocabulary:
+            parameters["vocabulary"] = vocabulary
+        if language_hints and not self._diarization:
+            # 官方：开启说话人分离时 language_hints 会被忽略，干脆不发，保持调用形状最小。
+            parameters["language_hints"] = language_hints
         payload = {
             "model": self._model,
             "input": {

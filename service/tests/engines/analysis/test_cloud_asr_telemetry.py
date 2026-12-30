@@ -72,7 +72,7 @@ def test_chunk_metrics_aggregate_across_pool_threads(
     _install_clips(monkeypatch, [0.0, 10.0, 20.0])
     engine = DashscopeCloudAsrEngine(api_key="sk-test")
 
-    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float):
+    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float, **_kw: object):
         time.sleep(0.02)
         return [_sentence(f"台词{_clip_index(clip_path)}")]
 
@@ -97,7 +97,7 @@ def test_empty_chunks_counted(
     _install_clips(monkeypatch, [0.0, 10.0])
     engine = DashscopeCloudAsrEngine(api_key="sk-test")
 
-    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float):
+    def fake_call(clip_path: Path, *, sample_rate: int, clip_seconds: float, **_kw: object):
         if _clip_index(clip_path) == 1:
             return []  # 静音/纯 BGM 片：无句子但请求确实发生
         return [_sentence("有词")]
@@ -160,6 +160,7 @@ def test_batch_scope_starts_clean_and_resets() -> None:
         assert second.snapshot()["cloud_chunks"] == 0
         cloud_telemetry.record_net_retry()
         assert second.snapshot()["cloud_net_retries"] == 1
+
 
 def _http_error(status: int, body: dict, *, retry_after: str = "") -> urllib.error.HTTPError:
     headers = Message()
@@ -235,4 +236,3 @@ def test_no_words_http_error_returns_empty_without_retry(
 
     assert attempts == 1
     assert snapshot["cloud_rate_retries"] == 0
-

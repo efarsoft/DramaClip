@@ -87,6 +87,7 @@ describe('waitingReasonAction', () => {
     expect(waitingReasonAction({ reason_code: 'plan_defaults_missing', message: '' })?.kind).toBe('planning');
     expect(waitingReasonAction({ reason_code: 'no_analyzed_episode', message: '' })?.kind).toBe('analysis');
     expect(waitingReasonAction({ reason_code: 'analysis_failed', message: '' })?.kind).toBe('analysis');
+    expect(waitingReasonAction({ reason_code: 'selfcheck_failed', message: '' })?.kind).toBe('works');
   });
 
   it('熔断/致命/取消等聚合口径不臆造单一跳转', () => {

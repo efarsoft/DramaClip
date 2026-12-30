@@ -9,6 +9,7 @@ import { useState } from 'react';
 import type { ReactElement } from 'react';
 import { CharacterSuggestionsBlock } from '../analysis/CharacterSuggestionsBlock';
 import { StoryBibleBlock } from '../analysis/StoryBibleBlock';
+import { StoryUnderstandingBlock } from '../analysis/StoryUnderstandingBlock';
 import { emitSpeakerMappingChanged } from '../../services/speakerMappingEvents';
 import { tokens } from '../../styles/theme';
 
@@ -95,6 +96,24 @@ export function NamingEntry({
             故事档案
           </div>
           <StoryBibleBlock projectId={projectId} />
+        </div>
+        <div
+          style={{
+            marginTop: tokens.spaceLg,
+            paddingTop: tokens.spaceMd,
+            borderTop: `1px solid ${tokens.borderSecondary}`,
+          }}
+        >
+          <div
+            style={{
+              fontSize: tokens.text.body.size,
+              fontWeight: tokens.text.body.weightActive,
+              marginBottom: tokens.spaceSm,
+            }}
+          >
+            故事理解与反推
+          </div>
+          <StoryUnderstandingBlock projectId={projectId} />
         </div>
       </Drawer>
     </div>

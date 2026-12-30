@@ -50,5 +50,5 @@ def test_rule_mode_back_to_ready(
         f"{mode} 仍 draft：defects={defects(plan)}——规则模式生产线断着"
     )
     assert any(
-        item.get("reason_code") == "quality_hook_untested" for item in row["defects"]
-    ), "评分尾段未跑（测试不连 LLM）→ 钩子未测，待复核而非坏片"
+        item.get("reason_code") == "quality_score_unavailable" for item in row["defects"]
+    ), "评分尾段未跑（测试不连 LLM）→ 评分暂不可用，待复核且导出守卫 fail-open"

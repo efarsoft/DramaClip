@@ -1,7 +1,7 @@
 /** 自动驾驶条的项目级接线：轮询当前链、执行控制动作、待处理方案深链回审查。 */
 import { useEffect, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { dramaReviewPath, dramaTabPath } from '../../app/routes';
+import { dramaExportsPath, dramaReviewPath, dramaTabPath } from '../../app/routes';
 import { rpc } from '../../services/client';
 import { AutopilotBar } from './AutopilotBar';
 import { AutopilotStartBar } from './AutopilotStartBar';
@@ -66,6 +66,9 @@ export function AutopilotBarHost({
           break;
         case 'planning':
           void navigate(dramaTabPath(projectId, 'planning'));
+          break;
+        case 'works':
+          void navigate(dramaExportsPath(projectId));
           break;
       }
     };

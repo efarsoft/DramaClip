@@ -22,7 +22,7 @@ import type {
   CharacterAdoptResult, CharacterDismissResult, CharacterResolveResult, CharacterSuggestion,
   VoiceBindResult, VoiceImportResult, VoiceProfileView,
   ProjectVoiceState,
-  StoryBibleResult } from '@dramaclip/protocol';
+  StoryBibleResult, StoryUnderstandingExportResult, StoryUnderstandingResult } from '@dramaclip/protocol';
 
 function bridge(): DramaClipBridge {
   return window.dramaclip;
@@ -347,6 +347,19 @@ export const analysisApi = {
   /** 剧集档案：按当前分析快照重算（骨架层，零 LLM；名字只来自人物映射或标签）。 */
   rebuildStoryBible: (projectId: string): Promise<StoryBibleResult> =>
     rpc<StoryBibleResult>('analysis.rebuild_story_bible', { project_id: projectId }),
+  /** 故事理解与反推（只读）：读（无则 present=false），stale 由服务端现算哈希判定。 */
+  storyUnderstanding: (projectId: string): Promise<StoryUnderstandingResult> =>
+    rpc<StoryUnderstandingResult>('analysis.story_understanding', { project_id: projectId }),
+  /** 故事理解：按当前分析快照重算并落库（确定性证据层，零 LLM）。 */
+  rebuildStoryUnderstanding: (projectId: string): Promise<StoryUnderstandingResult> =>
+    rpc<StoryUnderstandingResult>('analysis.rebuild_story_understanding', {
+      project_id: projectId,
+    }),
+  /** 故事理解：导出 MD 报告 + JSON 到 exports/story/<剧名>/（只读产物）。 */
+  exportStoryUnderstanding: (projectId: string): Promise<StoryUnderstandingExportResult> =>
+    rpc<StoryUnderstandingExportResult>('analysis.export_story_understanding', {
+      project_id: projectId,
+    }),
   resyncSemantic: (projectId: string, episodeId: string): Promise<{ job_id: string }> =>
     rpc<{ job_id: string }>('analysis.resync_semantic', {
       project_id: projectId,

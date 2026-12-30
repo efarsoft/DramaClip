@@ -972,6 +972,144 @@
       }
     },
     {
+      "name": "analysis.story_understanding",
+      "summary": "读故事理解与反推（题材/母题候选、人物功能位、每集节拍与尾钩）：没有时 present=false，stale 由服务端按分析快照哈希现算；只读，不覆盖 story_bible 与人物映射",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "present"
+        ],
+        "properties": {
+          "present": {
+            "type": "boolean"
+          },
+          "stale": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "payload": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "analysis.rebuild_story_understanding",
+      "summary": "按当前分析快照重算故事理解并落库（确定性证据层零 LLM：对白文本优先 OCR、时间轴优先 ASR，每条结论带集号+时间+原句/帧，缺来源标 unknown）",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "present"
+        ],
+        "properties": {
+          "present": {
+            "type": "boolean"
+          },
+          "stale": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "payload": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "analysis.export_story_understanding",
+      "summary": "把已生成的故事理解导出为 MD 报告 + JSON 到 data/exports/story/<剧名>/（只读产物，不改 story_bible 与人物映射）",
+      "params": {
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "ok",
+          "dir",
+          "md_path",
+          "json_path"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "dir": {
+            "type": "string"
+          },
+          "md_path": {
+            "type": "string"
+          },
+          "json_path": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
       "name": "analysis.speaker_alias_table",
       "summary": "角色术语表读写：无 aliases=读表+全剧标签清单；带=只存表不动映射（先勾名字，看清影响再应用）",
       "params": {

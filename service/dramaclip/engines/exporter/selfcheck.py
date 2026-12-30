@@ -453,6 +453,21 @@ def check_caption_placement(
 
 _ITEMS = ("duration", "narration", "silence", "freeze")
 
+#: 进交付门的成片实测项（L1 质量门）：明确失败才拦，量不到（None）不拦、
+#: 也不冒充通过。结尾切在词中/句尾截断、字幕被盖、音画不同步是成片层最直接的
+#: 坏片形状；残字、响度、开场仍留影子读数（L2）。
+GATE_ITEMS = ("ending", "caption_placement", "avsync")
+
+_LABELS: dict[str, str] = {
+    "duration": "时长不达标",
+    "narration": "配音不足",
+    "silence": "有静音段",
+    "freeze": "有长冻结帧",
+    "ending": "结尾切在句中",
+    "caption_placement": "字幕被盖",
+    "avsync": "音画不同步",
+}
+
 # 残字影子判据：带容差与逐帧行聚簇的纵向间隔。带容差取带外沿一档（批1 band 吸收
 # 的目标形态正是带外沿残字）；行聚簇间隔 2% 画布高 ≈ 行间空隙的下限——两行字幕
 # （行距 ~0.11）与「残字+我们的字」分离簇都要分开数。
@@ -510,18 +525,33 @@ def check_caption_residue(
     }
 
 
-def overall_state(checks: dict[str, Any]) -> str:
-    """汇总态（selfcheck_state 列的词表）：passed=四项全绿 / failed=任一红 / partial=其余。
+def failed_labels(checks: dict[str, Any]) -> list[str]:
+    """成绩单里明确判红项的中文人读名（供自动链待处理消息与收件箱）。"""
+    labels: list[str] = []
+    for name in (*_ITEMS, *GATE_ITEMS):
+        item = checks.get(name)
+        if isinstance(item, dict) and item.get("pass") is False:
+            labels.append(_LABELS[name])
+    return labels
 
+
+def overall_state(checks: dict[str, Any]) -> str:
+    """汇总态（selfcheck_state 列的词表）。
+
+    failed=任一项明确红 / passed=四项全绿且门项无红 / partial=其余。
     partial 覆盖「有灰项且无红项」的全部组合（含四项全 null）：量不全的片子
     不冒充通过，也不冤枉成失败。
 
-    `caption_placement` 刻意不在 `_ITEMS` 里：四项是既有交付徽章的口径，画面侧
-    那一项是这一批新加的实测，红不该把一张「四项全绿」的成绩单整体改色——它自己
-    有徽章位置呈现。
+    `GATE_ITEMS`（结尾出点 / 字幕落位 / 音画同步）明确红时同样归 failed：
+    这些是成片层最直接的坏片形状，成绩单显示红、自动链也据此不自动交付；
+    量不到（None）不算红，不改变 passed/partial 口径。
     """
     flags = [checks[name]["pass"] for name in _ITEMS]
-    if any(flag is False for flag in flags):
+    gate_flags = [
+        item.get("pass") if isinstance(item := checks.get(name), dict) else None
+        for name in GATE_ITEMS
+    ]
+    if any(flag is False for flag in flags) or any(flag is False for flag in gate_flags):
         return "failed"
     if all(flag is True for flag in flags):
         return "passed"

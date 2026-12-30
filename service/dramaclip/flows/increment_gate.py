@@ -169,6 +169,7 @@ def _check(
             retell_passed=getattr(plan, "retell_passed", None),
             duration_s=_duration_of(plan),
             level=level,
+            mode=plan.mode,
         )
     except Exception as exc:  # noqa: BLE001 - 增量自检是增益，失败降级不阻塞出片
         notifier.log("warning", f"有效增量自检跳过（{level}）: {str(exc)[:120]}")

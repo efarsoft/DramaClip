@@ -221,6 +221,25 @@ class StoryBibleResult(_WireModel):
     payload: dict[str, Any] | None = None
 
 
+class StoryUnderstandingResult(_WireModel):
+    """故事理解读出：没有时也是合法结果（present=False），过期由 stale 说明。"""
+
+    present: bool
+    stale: bool | None = None
+    model: str | None = None
+    created_at: int | None = None
+    payload: dict[str, Any] | None = None
+
+
+class StoryUnderstandingExportResult(_WireModel):
+    """故事理解导出回执：报告目录 + MD/JSON 两个落盘路径。"""
+
+    ok: bool
+    dir: str
+    md_path: str
+    json_path: str
+
+
 class ModelInfo(_WireModel):
     model_id: str
     kind: str
@@ -733,6 +752,9 @@ RESULT_MODELS: dict[str, type[BaseModel]] = {
     "analysis.speaker_mapping": SpeakerMappingResult,
     "analysis.story_bible": StoryBibleResult,
     "analysis.rebuild_story_bible": StoryBibleResult,
+    "analysis.story_understanding": StoryUnderstandingResult,
+    "analysis.rebuild_story_understanding": StoryUnderstandingResult,
+    "analysis.export_story_understanding": StoryUnderstandingExportResult,
     "analysis.rebuild_speakers": JobAcceptedResult,
     "models.list": ModelsListResult,
     "models.download": JobAcceptedResult,

@@ -19,7 +19,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from dramaclip.engines.llm_trace import set_prompt_key
-from dramaclip.engines.narration import background_pack
+from dramaclip.engines.narration import background_pack, mode_vocab
 from dramaclip.engines.semantic.llm_client import LlmClient
 from dramaclip.engines.semantic.llm_client import client_for as client_for
 
@@ -311,6 +311,22 @@ def _parse_units(
     return units, blind, ungrounded, len(ungrounded)
 
 
+def _report_status(
+    *,
+    retell_passed: bool | None,
+    level: str,
+    bridge_scope: bool,
+    density_below: bool,
+    grounding_below: bool,
+) -> str:
+    if retell_passed is None:
+        return "untested"
+    if level == LEVEL_STRICT:
+        return "fail" if grounding_below or density_below else "ok"
+    # 原声主导模式的密度问题只留在 issues 供诊断，不把总评打成 warn。
+    return "warn" if grounding_below or (density_below and not bridge_scope) else "ok"
+
+
 def increment_check(
     narration: str,
     client: LlmClient,
@@ -320,6 +336,7 @@ def increment_check(
     retell_passed: bool | None = None,
     duration_s: float = 0.0,
     level: str = LEVEL_ADVISORY,
+    mode: str = "",
 ) -> IncrementReport:
     """调判官 + 确定性校验，产出报告；LLM 输出畸形按 ValueError 抛出由调用方降级。"""
     items = list(background_pack_items or [])
@@ -355,6 +372,8 @@ def increment_check(
         thesis_count = 1
     coverage = len({unit["label"] for unit in units if unit["increment"]})
     min_units = MIN_UNITS_SHORT if metrics_duration <= LONG_FORM_S else MIN_UNITS_LONG
+    bridge_scope = mode in mode_vocab.ORIGINAL_LED_BRIDGE_MODES
+    density_enforced = level == LEVEL_STRICT or not bridge_scope
     issues: list[dict[str, str]] = []
     if retell_passed is False:
         issues.append(
@@ -447,17 +466,14 @@ def increment_check(
                 )
             streak_start = None
     rewrite_hints = list(dict.fromkeys(issue["fix"] for issue in issues if issue["fix"]))
-    if retell_passed is None:
-        status = "untested"
-    else:
-        below = (
-            retell_passed is False
-            or increment_units < min_units
-            or ratio < MIN_RATIO
-            or clarity < MIN_VIEWPOINT
-            or ungrounded_count > 0
-        )
-        status = ("fail" if level == LEVEL_STRICT else "warn") if below else "ok"
+    density_below = increment_units < min_units or ratio < MIN_RATIO or clarity < MIN_VIEWPOINT
+    status = _report_status(
+        retell_passed=retell_passed,
+        level=level,
+        bridge_scope=bridge_scope,
+        density_below=density_below,
+        grounding_below=retell_passed is False or ungrounded_count > 0,
+    )
     blind.extend(str(item).strip() for item in answer.get("blind_spots") or [] if str(item).strip())
     return IncrementReport(
         level=level if level in LEVELS else LEVEL_ADVISORY,
@@ -465,6 +481,8 @@ def increment_check(
         thesis=thesis,
         metrics={
             "duration_s": round(metrics_duration, 1),
+            "evaluation_scope": "original_led_bridge" if bridge_scope else "narration_commentary",
+            "density_gate": "enforced" if density_enforced else "diagnostic",
             "increment_units": increment_units,
             "increment_ratio": ratio,
             "pure_retell_ratio": pure_ratio,
@@ -472,10 +490,7 @@ def increment_check(
             "thesis_count": thesis_count,
             "type_coverage": coverage,
             "ungrounded_external_claims": ungrounded_count,
-            "off_screen_retell": {
-                "passed": retell_passed,
-                "reasons": [],
-            },
+            "off_screen_retell": {"passed": retell_passed, "reasons": []},
         },
         units=units,
         issues=issues,

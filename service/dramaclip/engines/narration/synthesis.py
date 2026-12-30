@@ -19,6 +19,7 @@ from typing import Any, Protocol, cast
 
 from dramaclip.engines.narration import modes
 from dramaclip.engines.narration.models import PlanData
+from dramaclip.engines.narration.pronunciation import apply_pronunciation
 from dramaclip.engines.narration.tts_telemetry import (
     SegmentFailureTracer,
 )
@@ -552,8 +553,10 @@ class _EnginePool:
         data_dir: Path | None = None,
         worker_slot: int = 0,
         profile: dict[str, Any] | None = None,
+        pronunciation: dict[str, str] | None = None,
     ) -> None:
         self._setting = setting
+        self._pronunciation = dict(pronunciation or {})
         self._worker_slot = max(0, int(worker_slot))
         self._worker_slots = 1
         self._explicit = not _is_auto(setting)
@@ -733,7 +736,7 @@ class _EnginePool:
         每次要 2~3 秒，正好把「即时出声」拖成「等半分钟」。
         """
         _warn_stage_directions(item_id, text, self._log)
-        speech_text = flatten_speech_text(text)
+        speech_text = apply_pronunciation(flatten_speech_text(text), self._pronunciation)
         reasons: list[str] = []
         started = time.perf_counter()
         source: dict[str, str] = {}

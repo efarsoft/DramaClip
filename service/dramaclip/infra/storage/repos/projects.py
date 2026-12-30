@@ -262,6 +262,7 @@ def delete(conn: sqlite3.Connection, project_id: str) -> bool:
     # 不显式删就会在项目删除后留下孤儿行。
     conn.execute("DELETE FROM speaker_clusters WHERE project_id = ?", (project_id,))
     conn.execute("DELETE FROM story_bibles WHERE project_id = ?", (project_id,))
+    conn.execute("DELETE FROM story_understandings WHERE project_id = ?", (project_id,))
     cursor = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     conn.commit()
     return cursor.rowcount > 0

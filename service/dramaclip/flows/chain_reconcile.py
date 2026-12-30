@@ -37,6 +37,10 @@ REASON_ANALYSIS_FAILED = "analysis_failed"
 #: 执行器在发起规划前发现缺少可用模式依据 / 真实规划入口同步报错时使用。
 REASON_PLAN_DEFAULTS_MISSING = "plan_defaults_missing"
 REASON_PLAN_START_FAILED = "plan_start_failed"
+#: 成片自检判红（切句中/字幕被盖/音画不同步等）：默认不自动交付，人工点「继续」放行。
+REASON_SELFCHECK_FAILED = "selfcheck_failed"
+#: 人工放行标记（链 totals 的键）：重跑渲染守望时见到它即按已完成结算。
+SELFCHECK_ACK_KEY = "selfcheck_ack"
 
 #: 已暂停 / 待人工 / 终态的链不由周期对账自动推进，需用户显式继续。
 HUMAN_OR_TERMINAL_STATUSES = frozenset(

@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from dramaclip.api.context import AppContext
+from dramaclip.flows import chain_reconcile
 from dramaclip.flows import production_chain as lifecycle
 from dramaclip.infra.storage.repos import production_chains as chains
 from dramaclip.infra.storage.repos import projects as projects_repo
@@ -121,6 +122,7 @@ def _transition(
     target: str,
     clear_stop_reason: bool = False,
     clear_waiting: bool = False,
+    ack_selfcheck: bool = False,
 ) -> dict[str, Any]:
     chain = _load_chain(context, params)
 
@@ -131,12 +133,18 @@ def _transition(
     try:
         lifecycle.ensure_transition(chain["status"], target)
         expected = _optional_version(params, chain["version"])
+        # 自检未达标被召回后，人工点「继续」即视为核对放行：写放行标记，下一轮
+        # 渲染守望据此按已完成结算，不被同一批红项反复召回。
+        totals = None
+        if ack_selfcheck and chain.get("stop_reason") == chain_reconcile.REASON_SELFCHECK_FAILED:
+            totals = {**(chain.get("totals") or {}), chain_reconcile.SELFCHECK_ACK_KEY: True}
         return chains.update_state(
             context.conn,
             chain["id"],
             expected,
             status=target,
             reset_stop_reason=clear_stop_reason,
+            totals=totals,
             # waiting 是待人工收件箱快照；用户显式继续即视为已接手，清空旧阻断项，
             # 否则同一原因会在收件箱里一直挂着（问题若仍在，下轮对账会重新写入）。
             waiting=[] if clear_waiting else None,
@@ -161,6 +169,7 @@ def resume(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
         target=chains.STATUS_RUNNING,
         clear_stop_reason=True,
         clear_waiting=True,
+        ack_selfcheck=True,
     )
 
 
