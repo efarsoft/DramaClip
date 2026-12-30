@@ -41,6 +41,10 @@ def test_disk_free_is_measured_on_the_data_dir_drive(
     assert free == shutil.disk_usage(tmp_path.anchor).free
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="盘符消失是 Windows 移动盘场景；POSIX 路径锚点始终可回退到根目录",
+)
 def test_disk_free_falls_back_to_home_when_data_dir_drive_is_gone(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
