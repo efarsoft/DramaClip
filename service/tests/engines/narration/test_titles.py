@@ -53,6 +53,16 @@ def test_prompt_keeps_the_anti_spoiler_and_length_caps(monkeypatch) -> None:
     assert "严禁剧透" in system
 
 
+def test_prompt_carries_cover_formulas_and_first_four_chars(monkeypatch) -> None:
+    """补充调研：封面字层三分类公式与前 4 字判据进教学（不改 20 字验收线）。"""
+    _, client = _generate(monkeypatch, {"titles": ["甲"]})
+    system = client.systems[0]
+    assert "爽点=身份否定+反转动作+结果" in system
+    assert "悬念=日常场景+一个不可能的变化" in system
+    assert "情感=关系困境+清醒选择" in system
+    assert "前 4 个字" in system
+
+
 def test_quota_rewording_stays_withdrawn(monkeypatch) -> None:
     """「各占一些→各 2 条」「8 条→正好 8 条」的改写实测更差，已撤回：
     同机同稿（524 字）各 6 批，每批条数都合规，但超 20 字数

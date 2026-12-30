@@ -383,3 +383,19 @@ def test_scoring_prompt_carries_high_praise_structure_card() -> None:
     for marker in ("动作开场", "一句一个动作", "透过程不透结果", "转折后跟事实", "半拍"):
         assert marker in prompt, f"对照卡缺要素：{marker}"
     assert "各维档位仍以上面锚点为准" in prompt, "对照卡不得凌驾行为锚点"
+
+
+def test_scoring_prompt_structure_card_grows_with_research() -> None:
+    """补充调研（投流爆量拆解）：五个新形态进对照卡（按开场/中段/收尾分组）。"""
+    prompt = variant_scoring._SYSTEM_PROMPT
+    assert "开场：" in prompt and "中段：" in prompt and "收尾：" in prompt, "对照卡要按结构分段"
+    for marker in (
+        "高光/结果前置",
+        "憋屈拉满再翻转",
+        "反差对撞",
+        "对比复现递进",
+        "抱一个具体问题",
+    ):
+        assert marker in prompt, f"对照卡缺新要素：{marker}"
+    # 锚点优先声明仍在（对照卡只做识别辅助，不改档位）
+    assert "各维档位仍以上面锚点为准" in prompt

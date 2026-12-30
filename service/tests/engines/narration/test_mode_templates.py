@@ -537,3 +537,15 @@ def test_opinion_template_layers_with_project_pack_and_strong_constraints() -> N
 
     ctx = increment.writing_context(layer, query="工地 违约金")
     assert "bg-001" in ctx and "有效增量写法" in ctx
+
+
+def test_builtin_slow_burn_card_resolves_and_layers_focus() -> None:
+    """先抑后扬情感版（女频品类卡）：受压铺垫不删、转折落动作句。"""
+    builtin = mode_templates.BUILTIN_TEMPLATES["t_a0000006"]
+    assert builtin.base == "dialogue_narration"
+    resolved = mode_templates.resolve(builtin.id, {})
+    assert (resolved.mode, resolved.base) == (builtin.id, "dialogue_narration")
+    layered = resolved.layer({})
+    assert layered["brief.dialogue_focus"] == builtin.briefs["brief.dialogue_focus"]
+    focus = builtin.briefs["brief.dialogue_focus"]
+    assert "先抑后扬" in focus and "不删受压过程" in focus

@@ -97,9 +97,12 @@ DIALOGUE_FOCUS_BRIEF = (
     "把一段完整冲突讲清楚：开场先抛出最强冲突或反差，中段顺着因果推进、不跳步，"
     "结尾停在未解的悬念或情绪高点上；只讲转写里有的情节，不编造。"
 )
-#: 「单冲突高密版」模板卡覆盖：前 3–8 秒强钩子 + 一条主因果线 + 结尾硬悬念。
+#: 「单冲突高密版」模板卡覆盖：前 3 秒强钩子（高光前置）+ 一条主因果线 + 结尾硬悬念。
+#: 调研收紧：爆点在前 1.5 秒的 3 秒完播 70%+，放第 5 秒只有 20%（光影联盟实测），
+#: 原「3–8 秒」表述给了铺垫留后门的错觉，收紧为「前 3 秒内」。
 DIALOGUE_FOCUS_DENSE_BRIEF = (
-    "单冲突高密：前 3–8 秒直接抛出最强钩子，只讲一条主因果线，砍掉支线与背景铺垫，"
+    "单冲突高密：前 3 秒内直接抛出最强钩子（把最有冲击力的瞬间或结果放到第一行，"
+    "不做铺垫、不交代来龙去脉），只讲一条主因果线，砍掉支线与背景铺垫，"
     "句子短、信息密，结尾停在未解的硬悬念上。"
 )
 DIALOGUE_FOCUS_OPINION_BRIEF = (
@@ -146,13 +149,21 @@ ModeTemplate = TemplateSpec
 
 #: 内置出片模板卡：随代码发布、不可编辑/归档；id 用 ``t_`` 前缀避开用户条目空间，
 #: 且 settings 里的同名条目会被 _clean 拒绝（防用户配置覆盖内置卡）。
+#: 「先抑后扬情感版」模板卡覆盖：女频先抑后扬品类（调研：越打压越期待反转；
+#: 甜宠/情感线放慢节奏转化更高——品类高光逻辑与爽文不同）。
+DIALOGUE_FOCUS_SLOW_BURN_BRIEF = (
+    "先抑后扬情感：前段连续受压（被轻视/被辜负/被误会）叠加到情绪临界，不删受压过程——"
+    "对比需要铺垫，删了铺垫反转就不疼；每段受压都落在一个具体动作或台词上，不喊情绪词；"
+    "转折落在动作句上，爽点落地到具体结果；节奏可比爽文慢半拍，把关系与委屈讲透。"
+)
+
 BUILTIN_TEMPLATES: dict[str, TemplateSpec] = {
     "t_a0000001": TemplateSpec(
         source="builtin",
         id="t_a0000001",
         base="dialogue_narration",
         label="单冲突高密版",
-        desc="3–8 秒强钩子 + 一条主因果线 + 结尾硬悬念",
+        desc="前 3 秒强钩子 + 一条主因果线 + 结尾硬悬念",
         briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_DENSE_BRIEF},
     ),
     "t_a0000004": TemplateSpec(
@@ -170,6 +181,14 @@ BUILTIN_TEMPLATES: dict[str, TemplateSpec] = {
         label="盘点角度",
         desc="只盘点本剧的角色、名场面或反转，逐项给证据",
         briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_LIST_BRIEF},
+    ),
+    "t_a0000006": TemplateSpec(
+        source="builtin",
+        id="t_a0000006",
+        base="dialogue_narration",
+        label="先抑后扬情感版",
+        desc="连续受压堆到临界再翻盘，情感线放慢半拍讲透",
+        briefs={"brief.dialogue_focus": DIALOGUE_FOCUS_SLOW_BURN_BRIEF},
     ),
     "t_a0000002": TemplateSpec(
         source="builtin",
