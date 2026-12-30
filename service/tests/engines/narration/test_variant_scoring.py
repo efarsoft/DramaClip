@@ -374,3 +374,12 @@ def test_batch_order_is_independent_of_input_order(monkeypatch) -> None:
     out_b, client_b = _score(monkeypatch, payload, list(reversed(rows)))
     assert client_a.users[0] == client_b.users[0]
     assert out_a == out_b
+
+
+def test_scoring_prompt_carries_high_praise_structure_card() -> None:
+    """评分端对照卡：让裁判认得高赞结构（正面对照），而不只是防错锚点。"""
+    prompt = variant_scoring._SYSTEM_PROMPT
+    assert "好结构对照" in prompt
+    for marker in ("动作开场", "一句一个动作", "透过程不透结果", "转折后跟事实", "半拍"):
+        assert marker in prompt, f"对照卡缺要素：{marker}"
+    assert "各维档位仍以上面锚点为准" in prompt, "对照卡不得凌驾行为锚点"
