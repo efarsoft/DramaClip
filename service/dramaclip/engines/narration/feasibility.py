@@ -19,9 +19,6 @@ from typing import Any
 from dramaclip.engines.narration import pace
 from dramaclip.engines.narration.models import PlanData
 
-SOURCE_FIT_TOL_S = 0.05
-"""与 layout._SOURCE_FIT_TOL_S 同口径：段尾正好等于源长必须是绿的。"""
-
 TIGHT_RATIO = 0.85
 """估算时长超过可用窗口的 85% 标「偏紧」：给实测语速波动留余量。"""
 
@@ -36,7 +33,7 @@ def budget_note(room_s: float) -> str:
 def _verdict(estimated_s: float, available_s: float) -> str:
     if estimated_s <= available_s * TIGHT_RATIO:
         return "ok"
-    if estimated_s <= available_s + SOURCE_FIT_TOL_S:
+    if estimated_s <= available_s + pace.SOURCE_FIT_TOL_S:
         return "tight"
     return "infeasible"
 

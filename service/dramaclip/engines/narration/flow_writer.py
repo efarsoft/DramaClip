@@ -36,6 +36,7 @@ from dramaclip.engines.narration.candidates import (
 from dramaclip.engines.narration.findings import Finding
 from dramaclip.engines.narration.flow_place import place_flow
 from dramaclip.engines.narration.flow_prompt import build_flow_request
+from dramaclip.engines.narration.quality_limits import JUDGE_NOTE_BELOW, JUDGE_REJECT_BELOW
 from dramaclip.engines.narration.retell import retell_check
 from dramaclip.engines.narration.scriptwriter import Script
 from dramaclip.engines.narration.text_repair import repair_narration
@@ -48,12 +49,9 @@ from dramaclip.engines.tts.emotion import normalize_emotion
 
 logger = logging.getLogger(__name__)
 
-SCRIPT_LLM_TIMEOUT_S = 600.0
 _MAX_ATTEMPTS = 3
 _RETRY_BACKOFF_S = (15.0, 30.0)
 _MIN_BODY_LINES = 4  # 正文句数下限（防退化，同剧本链段数下限纪律）
-_JUDGE_REJECT_BELOW = 7.0  # 六维评审总分低于此值触发重掷；7.0~8.0 只记批注不拒
-_JUDGE_NOTE_BELOW = 8.0  # 批注线：≥8.0 干净采纳
 _MAX_SEMANTIC_REJECTS = 2  # 语义类拒稿（避重/复述/评审）共享预算；audit 硬闸独立
 _MAX_HIGHLIGHTS = 4  # 强拍标注确定性上限：全标 true 就退化成「拍拍都停」
 #: 回喂给模型的软规则白名单——只挑「改一句能修、且不与选段表冲突」的。
@@ -497,8 +495,8 @@ def _run_semantic_gates(
                 attempts,
                 verdict,
                 has_cta=bool(script.cta.strip()),
-                reject_below=_JUDGE_REJECT_BELOW,
-                note_below=_JUDGE_NOTE_BELOW,
+                reject_below=JUDGE_REJECT_BELOW,
+                note_below=JUDGE_NOTE_BELOW,
                 semantic_left=semantic_left,
             )
             attempts[-1]["judge"] = outcome["trace"]

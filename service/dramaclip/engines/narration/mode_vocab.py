@@ -13,6 +13,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+#: 模式卡名称字数上限（模板写入校验与 API 读端校验共用一份）。
+LABEL_MAX_CHARS = 20
+#: 模式卡副标题字数上限。
+DESC_MAX_CHARS = 60
+
 
 @dataclass(frozen=True)
 class ModePolicy:

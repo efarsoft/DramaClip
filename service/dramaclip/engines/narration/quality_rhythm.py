@@ -9,9 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 from dramaclip.engines.narration.models import PlanData
-
-#: 连续无新解说/对白超过此秒数只报节奏建议，不拦出片。
-RHYTHM_GAP_S = 45.0
+from dramaclip.engines.narration.quality_limits import RHYTHM_GAP_S
 
 RowFactory = Callable[..., dict[str, Any]]
 

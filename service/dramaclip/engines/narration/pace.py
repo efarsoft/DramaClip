@@ -24,6 +24,9 @@ CHARS_PER_SECOND = 3.4
 MIN_DURATION_S = 1.0
 # 字数上限的下限：再短的窗口也给够写一个短句（8 字约 2.4s），否则模型只能写「他走了。」
 MIN_CHAR_BUDGET = 8
+# 原声窗越界判定余量（秒）：段尾正好等于源长必须是绿的（end 与源长按 3 位小数入库，
+# 素材帧栅格更粗）。layout / feasibility / modes_w5 / scene_selection 共用一份。
+SOURCE_FIT_TOL_S = 0.05
 
 
 def estimate_duration(text: str) -> float:

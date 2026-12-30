@@ -8,9 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
-HOOK_POWER_MIN = 7.0
-CTA_PULL_MIN = 5.0
-RHYTHM_MIN = 5.0
+from dramaclip.engines.narration.quality_limits import CTA_PULL_MIN, HOOK_POWER_MIN, RHYTHM_MIN
+
 _DIM_FIELDS = (
     ("hook", "hook_power", HOOK_POWER_MIN),
     ("cta", "cta_pull", CTA_PULL_MIN),

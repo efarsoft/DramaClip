@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from dramaclip.engines.narration import pace
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.narration.synthesis import _HOOK_SLOT_ID, LogFn, _emit
 
@@ -18,7 +19,7 @@ from dramaclip.engines.narration.synthesis import _HOOK_SLOT_ID, LogFn, _emit
 # ffprobe 量得，见 api/project.py），而素材自己的帧栅格更粗——实测 6.00s 的窗口落出
 # 6.0667s 的流时长。所以「段尾正好等于源长」必须是绿的，判红线得抬到百分位以上。
 # 真越界是秒级的：库存量实测 +4.88s / +6.03s，2026-09-19 真机 dialogue_narration +5.23s。
-_SOURCE_FIT_TOL_S = 0.05
+# 数值单源在 pace.SOURCE_FIT_TOL_S（feasibility / modes_w5 / scene_selection 同用）。
 
 _BRIDGE_ID_RE = re.compile(r"^cross-\d+$")
 
@@ -51,7 +52,7 @@ def _snap_start(
     if not near:
         return start
     snapped = min(near, key=lambda cut: (abs(cut - start), cut))
-    if snapped >= floor - 1e-6 and snapped + duration <= ceil + _SOURCE_FIT_TOL_S:
+    if snapped >= floor - 1e-6 and snapped + duration <= ceil + pace.SOURCE_FIT_TOL_S:
         return snapped
     return start
 
@@ -68,9 +69,9 @@ def _fit_start_to_dialogue(
     （窗仍 ≤ ceil），否则进到句尾之后；两头都不容才保持原值。"""
     for s0, s1 in sorted(spans):
         if s0 + 0.2 < start < s1 - 0.2:
-            if s0 >= floor - 1e-6 and s0 + length <= ceil + _SOURCE_FIT_TOL_S:
+            if s0 >= floor - 1e-6 and s0 + length <= ceil + pace.SOURCE_FIT_TOL_S:
                 return s0
-            if s1 >= floor - 1e-6 and s1 + length <= ceil + _SOURCE_FIT_TOL_S:
+            if s1 >= floor - 1e-6 and s1 + length <= ceil + pace.SOURCE_FIT_TOL_S:
                 return s1
             return start
     return start
@@ -199,7 +200,7 @@ def _layout_cross(
                 limit,
                 (dialogue_spans or {}).get(anchor_episode, []),
             )
-            if start + duration <= limit + _SOURCE_FIT_TOL_S:
+            if start + duration <= limit + pace.SOURCE_FIT_TOL_S:
                 entries_by_anchor.setdefault(len(segments), []).append(
                     _bridge_entry(anchor_episode, slot, text, duration, start)
                 )
@@ -224,7 +225,7 @@ def _layout_cross(
             for gap_episode, gap_right, anchor_index in candidates:
                 floor = _gap_floor(gap_episode, gap_right)
                 ceil_remaining = gap_ceil.get((gap_episode, gap_right), gap_right)
-                if duration <= ceil_remaining - floor + _SOURCE_FIT_TOL_S:
+                if duration <= ceil_remaining - floor + pace.SOURCE_FIT_TOL_S:
                     start = _snap_start(
                         ceil_remaining - duration,
                         duration,
@@ -353,7 +354,7 @@ def _patch_timeline(
             segment["audio"] in ("narration", "ducked")
             and length > planned_end - planned_start
             and limit > 0
-            and planned_end <= limit + _SOURCE_FIT_TOL_S
+            and planned_end <= limit + pace.SOURCE_FIT_TOL_S
             and planned_end - length >= floor
         ):
             start = planned_end - length
@@ -398,7 +399,7 @@ def _patch_timeline(
         elif (
             segment["audio"] in ("narration", "ducked")
             and limit > 0
-            and start + length > limit + _SOURCE_FIT_TOL_S
+            and start + length > limit + pace.SOURCE_FIT_TOL_S
         ):
             # 头部扩展与尾部收口都伸不动：不原样留给守卫判死，转 unplaced 让上层
             # 先定向重写、两轮后仍放不下再弃段。该段不入时间轴，后续段的游标floor
@@ -466,7 +467,7 @@ def _assert_within_source(
         end = float(segment["end"])
         floor = prev_end.get(episode_id)
         prev_end[episode_id] = end
-        if end <= limit + _SOURCE_FIT_TOL_S:
+        if end <= limit + pace.SOURCE_FIT_TOL_S:
             continue
         slot = segment.get("narration_id")
         label = f"旁白段 {slot}" if slot else f"原声段 #{index}"
@@ -529,7 +530,7 @@ def fit_tail_windows(
             segment = timeline[index]
             span = float(segment.end) - float(segment.start)
             narration = segment.audio in ("narration", "ducked")
-            if float(segment.end) <= limit + _SOURCE_FIT_TOL_S:
+            if float(segment.end) <= limit + pace.SOURCE_FIT_TOL_S:
                 if narration:
                     floor = max(floor, float(segment.end))
                     prev_narration = segment

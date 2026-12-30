@@ -9,10 +9,9 @@ from __future__ import annotations
 from functools import cache
 from typing import Any
 
-from dramaclip.engines.narration import mode_vocab
+from dramaclip.engines.narration import mode_vocab, pace
 from dramaclip.engines.narration.casting import free_windows as casting_free_windows
 from dramaclip.engines.narration.layout import (
-    _SOURCE_FIT_TOL_S,
     _fit_start_to_dialogue,
     _layout_cross,
     _patch_timeline,
@@ -60,7 +59,7 @@ def _full_start_options(
 ) -> list[float]:
     window_lower = max(0.0, candidate.start, cursor)
     window_upper = min(candidate.end, source_limit)
-    if window_upper - window_lower + _SOURCE_FIT_TOL_S < duration:
+    if window_upper - window_lower + pace.SOURCE_FIT_TOL_S < duration:
         return []
     # 2026-12-08 业主裁决「按实际音频时长挑选画面」：候选窗内任意位置都可用。
     # 旧实现把起点锁在「本槽原绑定画面」前后一个 duration 内，等于候选池再大也
@@ -91,7 +90,7 @@ def _full_start_options(
         if (
             start < lower - 1e-6
             or start > latest + 1e-6
-            or start + duration > window_upper + _SOURCE_FIT_TOL_S
+            or start + duration > window_upper + pace.SOURCE_FIT_TOL_S
         ):
             continue
         rounded = round(start, 3)
@@ -110,7 +109,7 @@ def _cross_start_options(
 ) -> list[tuple[float, float]]:
     lower = max(0.0, candidate.start, last_end)
     upper = min(candidate.end, source_limit)
-    if upper - lower + _SOURCE_FIT_TOL_S < duration:
+    if upper - lower + pace.SOURCE_FIT_TOL_S < duration:
         return []
     preferred = upper - duration if candidate.align == "right" else lower
     options: list[tuple[float, float]] = []
@@ -129,7 +128,7 @@ def _cross_start_options(
             upper,
             (dialogue_spans or {}).get(candidate.episode_id, []),
         )
-        if start < lower - 1e-6 or start + duration > upper + _SOURCE_FIT_TOL_S:
+        if start < lower - 1e-6 or start + duration > upper + pace.SOURCE_FIT_TOL_S:
             continue
         rounded = round(start, 3)
         option = (rounded, abs(rounded - preferred))
@@ -338,26 +337,26 @@ def _cross_candidate_clear(
     if candidate.order < len(originals):
         anchor = originals[candidate.order]
         if candidate.episode_id == anchor.episode_id:
-            if candidate.end > anchor.start + _SOURCE_FIT_TOL_S:
+            if candidate.end > anchor.start + pace.SOURCE_FIT_TOL_S:
                 return False
             if candidate.order > 0:
                 previous = originals[candidate.order - 1]
                 if (
                     previous.episode_id == candidate.episode_id
-                    and candidate.start < previous.end - _SOURCE_FIT_TOL_S
+                    and candidate.start < previous.end - pace.SOURCE_FIT_TOL_S
                 ):
                     return False
     elif originals:
         last = originals[-1]
         if (
             candidate.episode_id == last.episode_id
-            and candidate.start < last.end - _SOURCE_FIT_TOL_S
+            and candidate.start < last.end - pace.SOURCE_FIT_TOL_S
         ):
             return False
     return all(
         candidate.episode_id != original.episode_id
-        or candidate.end <= original.start + _SOURCE_FIT_TOL_S
-        or candidate.start >= original.end - _SOURCE_FIT_TOL_S
+        or candidate.end <= original.start + pace.SOURCE_FIT_TOL_S
+        or candidate.start >= original.end - pace.SOURCE_FIT_TOL_S
         for original in originals
     )
 
@@ -439,7 +438,7 @@ def _borrow_candidates(
         windows = [
             (start, end)
             for start, end in casting_free_windows(occupied.get(episode_id, []), limit)
-            if end - start + _SOURCE_FIT_TOL_S >= duration
+            if end - start + pace.SOURCE_FIT_TOL_S >= duration
         ]
         if not windows:
             continue

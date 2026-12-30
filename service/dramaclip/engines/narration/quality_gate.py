@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from dramaclip.engines.narration import audit as narration_audit
-from dramaclip.engines.narration import mode_vocab
+from dramaclip.engines.narration import mode_vocab, quality_limits
 from dramaclip.engines.narration.conversion import CTA_TOKENS, _cta_text
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.narration.quality_rhythm import rhythm_rows
@@ -97,12 +97,12 @@ _ENDING_PATTERNS = (
     "以上就是本期",
 )
 
-_HOOK_MIN_POWER = 7.0
-_HOOK_HARD_MIN_POWER = 5.0
 _HOOK_OPENING_CHARS = 60
 _HALF_SENTENCE_TOLERANCE_S = 0.25
 #: 相邻时间轴段因帧取整产生的缝/重叠不视为换源跳切。
 _CONTINUOUS_BOUNDARY_TOLERANCE_S = 0.25
+#: 原声开场证据取词的窗口秒数。
+_RAW_OPENING_WINDOW_S = 3.0
 _LONG_INTRO_RE = re.compile(r"^long(\d+)-intro$")
 
 
@@ -254,7 +254,7 @@ def _raw_opening_text(plan: PlanData, material: Any) -> str:
     entry = material.get(first.episode_id) if material else None
     if entry is None:
         return ""
-    window_end = first.start + 3.0
+    window_end = first.start + _RAW_OPENING_WINDOW_S
     texts = [
         str(seg.text or "").strip()
         for seg in entry.asr
@@ -303,7 +303,7 @@ def _hook_rows(
                     message="原声开场是问候/自介式铺垫，不是冲突或悬念",
                     location="timeline[0]",
                     fix_hint="把最抓人的冲突/悬念原声段提到最前，别从寒暄起剪",
-                    evidence=[f"开场 3 秒台词：{opening[:60]}"],
+                    evidence=[f"开场 3 秒台词：{opening[:_HOOK_OPENING_CHARS]}"],
                 )
             ]
         return []
@@ -341,8 +341,8 @@ def _hook_rows(
         if isinstance(override, (int, float)) and not isinstance(override, bool)
         else None
     )
-    recommended = explicit if explicit is not None else _HOOK_MIN_POWER
-    hard_threshold = explicit if explicit is not None else _HOOK_HARD_MIN_POWER
+    recommended = explicit if explicit is not None else quality_limits.HOOK_POWER_MIN
+    hard_threshold = explicit if explicit is not None else quality_limits.HOOK_HARD_MIN_POWER
     evidence = [f"hook_power={power:g}", f"开场旁白：{opening[:_HOOK_OPENING_CHARS]}"]
     if power < hard_threshold:
         return [

@@ -969,11 +969,11 @@ def validate_label_desc(fields: Mapping[str, Any]) -> tuple[str, str]:
     label = str(raw_label).strip() if raw_label is not None else ""
     if not label:
         raise ValueError("模板名不能为空")
-    if len(label) > 20:
-        raise ValueError("模板名超出上限（20 字）")
+    if len(label) > mode_vocab.LABEL_MAX_CHARS:
+        raise ValueError(f"模板名超出上限（{mode_vocab.LABEL_MAX_CHARS} 字）")
     desc = str(fields.get("desc") or "").strip()
-    if len(desc) > 60:
-        raise ValueError("副标题超出上限（60 字）")
+    if len(desc) > mode_vocab.DESC_MAX_CHARS:
+        raise ValueError(f"副标题超出上限（{mode_vocab.DESC_MAX_CHARS} 字）")
     return label, desc
 
 

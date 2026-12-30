@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dramaclip.engines import llm_prompts
+from dramaclip.engines.narration import pace
 from dramaclip.engines.narration.beat_align import snap_window_end
 from dramaclip.engines.narration.casting import (
     EpisodeScene,
@@ -39,7 +40,6 @@ _SNAP_MIN_LEN_S = 2.0
 # `llm_prompts.current_text(settings, key)`，不直抄常量。
 CROSS_BRIDGE_BRIEF = "原声片段之间的串联：承接上一幕，可用一句内反差点透两幕落差，给下一幕留半句钩"
 _BRIDGE_MIN_GAP_S = 0.5  # 零空隙桥不设位的门槛：空隙不足 0.5s 结构上无旁白容身之处
-_SOURCE_FIT_TOL_S = 0.05  # 与原声窗的容差，与 layout/scene_selection 同口径
 
 
 def _cross_slots(
@@ -158,7 +158,7 @@ def _append_free_windows(
                 (
                     index
                     for index, segment in entries
-                    if segment.start >= end - _SOURCE_FIT_TOL_S
+                    if segment.start >= end - pace.SOURCE_FIT_TOL_S
                 ),
                 len(originals),
             )

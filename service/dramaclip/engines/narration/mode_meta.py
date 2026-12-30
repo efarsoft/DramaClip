@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from dramaclip.engines.narration import mode_templates, mode_vocab
 
 SETTINGS_KEY = "modes.meta_json"
-LABEL_MAX_CHARS = 20
-DESC_MAX_CHARS = 60
+LABEL_MAX_CHARS = mode_vocab.LABEL_MAX_CHARS
+DESC_MAX_CHARS = mode_vocab.DESC_MAX_CHARS
 
 # 内置默认表：label 沿用 2026-12-07 两轮裁决的旧名（业主用惯的名一个不改），
 # desc 是同日裁决的「它替用户解决什么」副标题。排列顺序 = 前端网格的现行默认序
