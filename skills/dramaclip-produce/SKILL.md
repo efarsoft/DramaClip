@@ -7,7 +7,7 @@ compatibility: >-
   未配文案 LLM 时用 raw_clip 这个免文案模式。
 metadata:
   owner: efarsoft
-  version: "0.3.0"
+  version: "0.3.1"
   source: https://github.com/efarsoft/DramaClip
 ---
 

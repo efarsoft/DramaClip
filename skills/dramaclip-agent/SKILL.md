@@ -7,7 +7,7 @@ compatibility: >-
   文本审查端点零配置可用，出稿/复述端点需配置文案 LLM；生产链端点仅桌面内建网关可用。
 metadata:
   owner: efarsoft
-  version: "0.3.0"
+  version: "0.3.1"
   source: https://github.com/efarsoft/DramaClip
 ---
 

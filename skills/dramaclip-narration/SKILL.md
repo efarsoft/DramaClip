@@ -7,7 +7,7 @@ compatibility: >-
   references/prompt-cards.md 由 service/tools/export_skill.py 自动导出，勿手改。
 metadata:
   owner: efarsoft
-  version: "0.3.0"
+  version: "0.3.1"
   source: https://github.com/efarsoft/DramaClip
 ---
 
