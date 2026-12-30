@@ -26,7 +26,7 @@ _PHASE_KEYS = ("prepare", "build", "encode", "concat", "finalize")
 
 #: 旧版指标里明确包含 stage_sink 子阶段的父阶段；旧行没有层级字段，离线回收时
 #: 用它避免把父阶段与 ASR/场景等子阶段当成并列顶层耗时。
-_LEGACY_AGGREGATE_STAGES = {"转写/场景/音频"}
+_LEGACY_AGGREGATE_STAGES: frozenset[str] = frozenset({"转写/场景/音频"})
 
 #: 配音回退桶（与 tts_telemetry 落盘的 ``fail_<bucket>`` 后缀一致）。
 _TTS_FAIL_FIELDS = tuple(f"fail_{bucket}" for bucket in FAILURE_BUCKETS)

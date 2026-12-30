@@ -637,7 +637,11 @@ def test_template_policy_quality_validate_and_lossless_roundtrip(memory_db) -> N
     payload["label"] = "导入的长剧情"
     imported = harness.rpc("modes.template.import", {"template": payload})["mode"]
     got = next(v for v in harness.rpc("modes.meta.list")["templates"] if v["mode"] == imported)
-    for field in ("base", "desc", "briefs", "params", "promo_tasks", "policy", "quality", "version", "source"):
+    fields = (
+        "base", "desc", "briefs", "params", "promo_tasks",
+        "policy", "quality", "version", "source",
+    )
+    for field in fields:
         assert got[field] == exported["template"][field], field
 
     # 干跑：坏策略报问题但不落库；好模板返回清洗结果

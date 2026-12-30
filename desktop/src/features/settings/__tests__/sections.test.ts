@@ -52,6 +52,7 @@ const KNOWN_KEYS = new Set([
   'analysis.auto_character_ai',
   'narration.retell_check',
   'narration.rewrite_loop',
+  'narration.increment_level',
   'narration.script_audit',
   'desktop.notify_export_done',
   'desktop.notify_autopilot',
@@ -101,6 +102,7 @@ describe('文案与解说分区（V2：补复述/改写/审计三个真实开关
       'narration.presynth_auto',
       'narration.retell_check',
       'narration.rewrite_loop',
+      'narration.increment_level',
       'narration.script_audit',
     ]);
     expect(section('production').title).toBe('文案与解说');

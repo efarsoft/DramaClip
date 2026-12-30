@@ -857,7 +857,7 @@ def _analyze_one(
                 context,
                 clock,
                 asr_segments=asr_segments,
-                ocr_segments=ocr_segments,
+                ocr_segments=ocr_segments or [],
                 episode=episode,
                 label=label,
                 job_id=job_id,
