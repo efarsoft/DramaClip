@@ -776,7 +776,7 @@ def _plan_one(
         context.notifier.log(
             "info",
             f"跨集输入：{len(scoped)} 集 → "
-            f"每集约 {scriptwriter.transcript_sampling_quota(len(scoped))} 段摘录",
+            f"{scriptwriter.transcript_view_summary(len(scoped))}",
         )
         plan, used_ids = script_driver.script_dialogue_plan(
             scoped,

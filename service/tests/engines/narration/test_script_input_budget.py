@@ -102,3 +102,39 @@ def test_episode_cast_terms_rendered_under_the_header() -> None:
     bare = scriptwriter.format_transcript_episodes([_ep(2, 2)])
     assert "本集怎么喊人" not in bare
 
+
+
+def test_opening_episodes_are_full_when_budget_allows() -> None:
+    """开头几集整集全量：人物关系、起因和第一个反转都埋在这里，抽样会让模型猜着写。"""
+    prompt = scriptwriter.format_transcript_episodes([_ep(n, 40) for n in range(1, 31)])
+    for number in (1, 2, 3):
+        for index in (0, 17, 39):
+            assert f" 集{number}台词{index}\n" in prompt, f"第{number}集未整集全量"
+    assert " 集4台词17\n" not in prompt, "第 4 集起应回到分摊预算的摘录"
+    assert " 集4台词0\n" in prompt and " 集4台词39\n" in prompt
+    assert "开头 3 集为整集全量逐字" in prompt
+
+
+def test_opening_full_never_eats_other_episodes_floor() -> None:
+    """开头集全量不得挤掉其余集的保底线：每集仍要露面。"""
+    inputs = [_ep(n, 120) for n in range(1, 21)]
+    prompt = scriptwriter.format_transcript_episodes(inputs)
+    for number in range(1, 21):
+        assert f"【第{number}集】" in prompt, f"第{number}集被开头全量挤掉了"
+    lines = [line for line in prompt.splitlines() if " 集" in line and "台词" in line]
+    assert len(lines) <= scriptwriter._TOTAL_LINE_CAP
+
+
+def test_total_cap_can_be_lowered_in_compact_mode() -> None:
+    """紧凑模式传更小的总量/每集上限时，开头全量同样跟着预算收缩。"""
+    prompt = scriptwriter.format_transcript_episodes(
+        [_ep(n, 40) for n in range(1, 31)],
+        total_cap=160,
+        episode_cap=24,
+        min_lines_per_episode=1,
+    )
+    lines = [line for line in prompt.splitlines() if re.search(r" 集\d+台词\d+$", line)]
+    assert len(lines) <= 160, f"紧凑预算下总行数越界：{len(lines)}"
+    ep1 = [line for line in lines if " 集1台词" in line]
+    assert len(ep1) == 24, "超长集的开头全量仍受每集上限约束"
+    assert "摘录" in prompt

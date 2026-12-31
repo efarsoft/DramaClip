@@ -14,7 +14,7 @@ from dramaclip.engines import llm_prompts
 from dramaclip.engines.genre_taxonomy import genre_emphasis_block
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key
 from dramaclip.engines.narration import audit as A
-from dramaclip.engines.narration import mode_vocab
+from dramaclip.engines.narration import mode_vocab, transcript_view
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
 from dramaclip.engines.narration.prompt_rules import assemble as _assemble_rules
 from dramaclip.engines.narration.script_evidence import script_context_suffix
@@ -36,9 +36,9 @@ _MIN_SEGMENTS = 2  # Pydantic schema 层解析下限，仅拦空稿
 # （原 12 / 2×集数 会逼短故事复述或整条失败）。下限刻意压低，靠提示词与评分器保
 # 完整度而非靠段数凑时长。可由 settings.narration_min_segments 覆盖微调（2~30）。
 _MIN_BODY_SEGMENTS = 4
-_EPISODE_LINE_CAP = 80
-_TOTAL_LINE_CAP = 500
-_MIN_LINES_PER_EPISODE = 3  # 集数再多，每集也至少露面的保底线
+_EPISODE_LINE_CAP = transcript_view.EPISODE_LINE_CAP
+_TOTAL_LINE_CAP = transcript_view.TOTAL_LINE_CAP
+_MIN_LINES_PER_EPISODE = transcript_view.MIN_LINES_PER_EPISODE  # 每集至少露面的保底线
 _MAX_HIGHLIGHTS = 4  # 强拍标注确定性上限：全标 true 就退化成「拍拍都停」
 _MAX_ATTEMPTS = 3  # 首次 + 最多 2 次重试：网关抖动与模型手滑都不该一次判死
 # 网络类失败（LlmUnavailable）的退避：端点停顿窗口常在分钟级，背靠背重试只会
@@ -377,47 +377,9 @@ def clock(seconds: float) -> str:
     return f"{minutes:02d}:{secs:02d}"
 
 
-def transcript_sampling_quota(
-    episode_count: int, *, total_cap: int = _TOTAL_LINE_CAP,
-    episode_cap: int = _EPISODE_LINE_CAP, min_lines_per_episode: int = _MIN_LINES_PER_EPISODE,
-) -> int:
-    """跨集转写的每集摘录配额；紧凑模式可把保底线降到 1。"""
-    if episode_count <= 0:
-        return 0
-    return min(max(total_cap // episode_count, min_lines_per_episode), episode_cap)
-
-
-def _pick_across(segments: list[dict[str, Any]], quota: int) -> list[dict[str, Any]]:
-    """单集内跨头尾均匀取 quota 段（必含首段与尾段）。
-    """
-    if quota <= 0 or not segments:
-        return []
-    last = len(segments) - 1
-    if last < quota:  # 配额够整集：一段不丢
-        return list(segments)
-    if quota == 1:
-        return [segments[last]]  # 只能留一段时留集尾（钩子）
-    indices = sorted({round(i * last / (quota - 1)) for i in range(quota)})
-    return [segments[i] for i in indices]
-
-
-def _transcript_note(
-    *,
-    episode_count: int,
-    total_segments: int,
-    quota: int,
-    kept: int,
-) -> str:
-    """向模型交代看到的是配额摘录还是全量逐字；静默取样等于骗模型。"""
-    dropped = max(total_segments - kept, 0)
-    if dropped == 0:
-        return f"\n（共 {episode_count} 集、{total_segments} 段转写，以下即全量逐字。）"
-    return (
-        f"\n（共 {episode_count} 集、{total_segments} 段转写；受上下文预算限制，"
-        f"以下为每集跨头尾均匀摘录约 {quota} 段、合计 {kept} 段，另有约 {dropped} 段未列出。"
-        "每集首尾台词均已保留，中间为等距抽样——"
-        "请据此判断全剧故事线、以及各集在高潮曲线上的位置。）"
-    )
+transcript_sampling_quota = transcript_view.sampling_quota
+transcript_view_summary = transcript_view.view_summary
+_pick_across = transcript_view.pick_across
 
 
 def _episode_bound_note(segments: list[dict[str, Any]], duration: float) -> str:
@@ -439,16 +401,20 @@ def format_transcript_episodes(
     usable = [ep for ep in episode_inputs if ep.get("segments")]
     if not usable:
         return ""
+    picks, full = transcript_view.view_plan(
+        usable, total_cap=total_cap, episode_cap=episode_cap,
+        min_lines_per_episode=min_lines_per_episode,
+    )
     quota = transcript_sampling_quota(
         len(usable), total_cap=total_cap, episode_cap=episode_cap,
         min_lines_per_episode=min_lines_per_episode,
     )
     lines: list[str] = []
     kept = 0
-    for episode in usable:
+    for episode, chosen in zip(usable, picks, strict=True):
         all_segments = list(episode["segments"])
         rendered: list[str] = []
-        for seg in _pick_across(all_segments, quota):
+        for seg in chosen:
             text = str(seg.get("text", "")).strip()
             if text == "":
                 continue
@@ -468,8 +434,9 @@ def format_transcript_episodes(
         lines.extend(rendered)
         kept += len(rendered)
     total_segments = sum(len(ep["segments"]) for ep in usable)
-    lines.append(_transcript_note(
-        episode_count=len(usable), total_segments=total_segments, quota=quota, kept=kept
+    lines.append(transcript_view.transcript_note(
+        episode_count=len(usable), total_segments=total_segments, quota=quota, kept=kept,
+        full_opening=full,
     ))
     return "\n".join(lines)
 
@@ -639,8 +606,8 @@ def build_script_request(
         "跨集叙事要求：转写按集分组（每组以「【第N集】」单独一行开头，"
         "下一行给出该集的时间上界），其后每行一条台词，格式为「开始-结束 台词」，"
         "时间为该集内的相对时间。"
-        "受上下文预算限制，每组是该集跨头尾的均匀摘录（集首与集尾台词必定保留），"
-        "不是该集全量逐字。"
+        "开头几集整集全量逐字（看清人物关系与起因），其余集受上下文预算限制"
+        "为跨头尾的均匀摘录（集首与集尾台词必定保留），不是全集逐字。"
         "1) 片段结构硬约束：episode 逐段必填，start/end 用各集自己的相对秒，"
         "禁止把多集拼成一条连续时间轴；"
         "2) 按剧情逻辑排序：铺垫在前、冲突升级居中、反转/高潮在后，可在不同集之间选取；"
