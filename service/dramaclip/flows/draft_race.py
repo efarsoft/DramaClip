@@ -29,7 +29,7 @@ _GRADE_RANK = {"ready": 2, "needs_review": 1, "draft": 0}
 
 
 def drafts_per_variant(settings: dict[str, str] | None) -> int:
-    """读取多稿数；缺失/非法回退默认 1，越界钳到 [1, MAX_DRAFTS]。"""
+    """读取多稿数；缺失/非法回退 config 默认值，越界钳到 [1, MAX_DRAFTS]。"""
     raw = config.get_int(settings or {}, SETTINGS_KEY)
     return max(1, min(MAX_DRAFTS, int(raw)))
 

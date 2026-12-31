@@ -143,9 +143,10 @@ DEFAULTS: dict[str, str] = {
     # K>1 服务——K=1 时候选择优整层闲置；与前端 DEFAULT_K 兜底对齐（曾三处矛盾）。
     "narration.variants_per_mode": "3",
     # 同一角度的多稿竞争：每条角度产 N 稿、全部过复述/质量门，按确定性三键
-    # （grade 三态 → L1 数 → 缺陷总数）取最优落库，其余只进 trace。默认 1=现行为；
-    # 调大按 N 倍增加写稿 token（用户自带 Key 承担），硬顶见 flows/draft_race.MAX_DRAFTS。
-    "narration.drafts_per_variant": "1",
+    # （grade 三态 → L1 数 → 缺陷总数）取最优落库，其余只进 trace。默认 2=每角度
+    # 产两稿择优；设 1 退回单稿；按 N 倍增加写稿 token（用户自带 Key 承担），
+    # 硬顶见 flows/draft_race.MAX_DRAFTS。
+    "narration.drafts_per_variant": "2",
     # 回流建议进规划提示词：'1'=把本剧历史回流里中位完播最高的模式/母题写成一行参考
     # 附到写稿提示词（只作参考、不改判据）；默认关（样本少时那行反而是噪声）。
     "narration.performance_hint": "0",
@@ -171,9 +172,14 @@ DEFAULTS: dict[str, str] = {
     # 本批**全部**方案，用户多半只挑一条，中间还可能改稿/重掷/精修（缓存键随文案变），
     # 预热大半白烧，且占着 GPU 不让位。关掉后出片照常真合成，功能不受影响。
     "narration.presynth_auto": "0",
-    # 双人对谈两个角色的第二音色（克隆引擎专用）：空=两人同色，出片时留痕提示
+    # 双人对谈 A/B 角色音色：本地克隆存参考音频路径，云端存服务商音色 ID。
+    # 空值不代表必然同色：已知云端模型会按代际给默认男女声；无法推断时出片留痕。
     "tts.voice.audiocpp.a": "",
     "tts.voice.audiocpp.b": "",
+    "tts.voice.cosyvoice_cloud.a": "",
+    "tts.voice.cosyvoice_cloud.b": "",
+    "tts.voice.openai_compat.a": "",
+    "tts.voice.openai_compat.b": "",
     "download.hf_mirror": "https://hf-mirror.com",
     "download.ms_base": "https://modelscope.cn",
     # 成片响度目标（EBU R128）：Phase C 整片两遍 loudnorm 收口，见 engines/exporter/loudness.py

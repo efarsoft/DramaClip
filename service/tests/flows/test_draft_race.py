@@ -43,14 +43,15 @@ def _plan(*, empty: bool = False, l1: bool = False) -> PlanData:
     return plan
 
 
-def test_drafts_per_variant_defaults_to_one_and_clamps() -> None:
-    assert draft_race.drafts_per_variant({}) == 1
+def test_drafts_per_variant_uses_default_and_clamps() -> None:
+    assert draft_race.drafts_per_variant({}) == 2
     assert draft_race.drafts_per_variant({"narration.drafts_per_variant": "2"}) == 2
+    assert draft_race.drafts_per_variant({"narration.drafts_per_variant": "1"}) == 1
     assert draft_race.drafts_per_variant(
         {"narration.drafts_per_variant": "9"}
     ) == draft_race.MAX_DRAFTS
     assert draft_race.drafts_per_variant({"narration.drafts_per_variant": "0"}) == 1
-    assert draft_race.drafts_per_variant({"narration.drafts_per_variant": "x"}) == 1
+    assert draft_race.drafts_per_variant({"narration.drafts_per_variant": "x"}) == 2
 
 
 def test_raceable_excludes_deterministic_builders() -> None:
