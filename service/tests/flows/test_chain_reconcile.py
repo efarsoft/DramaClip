@@ -105,20 +105,52 @@ def test_planning_terminal_with_candidates_enters_exporting(
     assert decision.batch_id == "b1"
 
 
-def test_planning_failed_without_candidates_asks_human() -> None:
+def test_planning_failed_without_candidates_retries_within_budget() -> None:
     decision = rec.decide(
         _snapshot(
             stage=chains.STAGE_PLANNING,
             plan_batch_id="b1",
             plan_job_status="failed",
             plan_candidate_count=0,
+            plan_job_error="LLM 网关超时",
+        )
+    )
+    assert decision.action == rec.RETRY_PLAN
+    assert decision.stage == chains.STAGE_PLANNING
+    assert decision.batch_id == "b1"
+
+
+def test_planning_failed_after_budget_exhausted_asks_human() -> None:
+    decision = rec.decide(
+        _snapshot(
+            stage=chains.STAGE_PLANNING,
+            plan_batch_id="b1",
+            plan_job_status="failed",
+            plan_candidate_count=0,
+            plan_job_error="LLM 网关超时",
+            plan_retry_rounds=rec.PLAN_RETRY_BUDGET,
         )
     )
     assert decision.action == rec.WAIT_HUMAN
     assert decision.reason_code == rec.REASON_PLAN_FAILED
 
 
-def test_planning_cancelled_without_candidates_asks_human() -> None:
+@pytest.mark.parametrize("error", ["401 鉴权失败", "磁盘空间不足"])
+def test_planning_failed_with_fatal_error_asks_human_without_retry(error: str) -> None:
+    decision = rec.decide(
+        _snapshot(
+            stage=chains.STAGE_PLANNING,
+            plan_batch_id="b1",
+            plan_job_status="failed",
+            plan_candidate_count=0,
+            plan_job_error=error,
+        )
+    )
+    assert decision.action == rec.WAIT_HUMAN
+    assert decision.reason_code == rec.REASON_PLAN_FAILED
+
+
+def test_planning_cancelled_without_candidates_asks_human_without_retry() -> None:
     decision = rec.decide(
         _snapshot(
             stage=chains.STAGE_PLANNING,

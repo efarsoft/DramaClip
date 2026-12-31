@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from dramaclip.flows import job_errors
 from dramaclip.infra.storage.repos import production_chains as chain_repo
 
 #: 作业非终态口径，与 infra.jobs 的终态集互补（pending/running 即活跃）。
@@ -21,6 +22,7 @@ ACTIVE_JOB_STATUSES = frozenset({"pending", "running"})
 # 决策动作。执行器据此选择 IO；STAY/NOOP 不产生外部调用，避免重复烧 LLM。
 STAY = "stay"
 START_PLAN = "start_plan"
+RETRY_PLAN = "retry_plan"
 CLAIM_PLAN = "claim_plan"
 ENTER_EXPORTING = "enter_exporting"
 WAIT_HUMAN = "wait_human"
@@ -45,6 +47,10 @@ SELFCHECK_ACK_KEY = "selfcheck_ack"
 #: 质量自愈：导出阶段回到规划时要求避开的旧方案 ID，以及已自动重规划轮数。
 PENDING_EXCLUDE_PLAN_IDS_KEY = "pending_exclude_plan_ids"
 REPLAN_ROUNDS_KEY = "replan_rounds"
+
+#: 规划异常自愈：非致命失败允许自动重试的轮数（固定预算，最多重发一次规划）。
+PLAN_RETRY_BUDGET = 1
+PLAN_RETRY_ROUNDS_KEY = "plan_retry_rounds"
 
 #: 已暂停 / 待人工 / 终态的链不由周期对账自动推进，需用户显式继续。
 HUMAN_OR_TERMINAL_STATUSES = frozenset(
@@ -77,6 +83,10 @@ class ChainSnapshot:
     plan_job_status: str | None = None
     #: 该规划批已落库、可进入导出候选的方案数（含软化保留的非致命失败批）。
     plan_candidate_count: int = 0
+    #: 规划批作业终态里的错误文本，用于区分可重试与致命失败。
+    plan_job_error: str | None = None
+    #: totals 里已记录的规划失败自动重试轮数。
+    plan_retry_rounds: int = 0
 
 
 @dataclass(frozen=True)
@@ -144,12 +154,36 @@ def _planning_decision(snap: ChainSnapshot) -> Decision:
                 message="规划任务记录已不存在且没有可导出方案，请确认后重新规划",
             )
 
-        reason = {
-            "failed": (REASON_PLAN_FAILED, "规划失败且未产生可导出方案"),
-            "cancelled": (REASON_PLAN_CANCELLED, "规划被取消且未产生可导出方案"),
-        }.get(status, (REASON_PLAN_EMPTY, "规划结束但没有产生可导出方案"))
-        code, message = reason
-        return Decision(WAIT_HUMAN, batch_id=batch_id, reason_code=code, message=message)
+        if status == "failed":
+            fatal = job_errors.is_fatal_message(snap.plan_job_error or "")
+            if not fatal and snap.plan_retry_rounds < PLAN_RETRY_BUDGET:
+                return Decision(
+                    RETRY_PLAN,
+                    stage=chain_repo.STAGE_PLANNING,
+                    batch_id=batch_id,
+                    message="规划失败且未产生可导出方案，自动重试一次",
+                )
+            return Decision(
+                WAIT_HUMAN,
+                batch_id=batch_id,
+                reason_code=REASON_PLAN_FAILED,
+                message="规划失败且未产生可导出方案",
+            )
+
+        if status == "cancelled":
+            return Decision(
+                WAIT_HUMAN,
+                batch_id=batch_id,
+                reason_code=REASON_PLAN_CANCELLED,
+                message="规划被取消且未产生可导出方案",
+            )
+
+        return Decision(
+            WAIT_HUMAN,
+            batch_id=batch_id,
+            reason_code=REASON_PLAN_EMPTY,
+            message="规划结束但没有产生可导出方案",
+        )
 
     # chain 未记批次（发起响应丢失 / 写游标前崩溃）：先认领项目内活动规划作业，
     # 认领不到才新发，杜绝重复 tick 创建第二个 narration 批。

@@ -280,7 +280,7 @@ def test_zero_done_with_asr_blocker_waits_from_enrolled(
     assert saved["stop_reason"] == decide.REASON_ASR_UNAVAILABLE
     assert "ASR" in saved["waiting"][0]["message"]
 
-def test_failed_plan_batch_without_candidates_waits(
+def test_failed_plan_batch_without_candidates_waits_after_budget(
     ctx: SimpleNamespace,
     memory_db: sqlite3.Connection,
     job_store: jobs_mod.JobStore,
@@ -297,6 +297,7 @@ def test_failed_plan_batch_without_candidates_waits(
         status=chains.STATUS_RUNNING,
         stage=chains.STAGE_PLANNING,
         plan_batch_id=batch,
+        totals={decide.PLAN_RETRY_ROUNDS_KEY: decide.PLAN_RETRY_BUDGET},
     )
 
     result = rec.advance_chain(ctx, chain["id"])
@@ -305,6 +306,86 @@ def test_failed_plan_batch_without_candidates_waits(
     saved = chains.get(memory_db, chain["id"])
     assert saved["status"] == chains.STATUS_WAITING_HUMAN
     assert saved["stop_reason"] == decide.REASON_PLAN_FAILED
+
+
+def test_failed_plan_batch_retries_once_then_waits(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    job_store: jobs_mod.JobStore,
+) -> None:
+    pid = _project(memory_db)
+    _done_episodes(memory_db, pid, 2)
+    _seed_modes(memory_db, pid)
+    batch = job_store.create("narration", ref_id=pid)
+    job_store.mark_failed(batch, "LLM 网关超时")
+    chain = _start_chain(memory_db, pid)
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_PLANNING,
+        plan_batch_id=batch,
+    )
+    calls: list[dict[str, Any]] = []
+
+    result = rec.advance_chain(
+        ctx, chain["id"], plan_starter=_fake_starter(job_store, pid, calls)
+    )
+
+    assert result.action == decide.RETRY_PLAN
+    saved = chains.get(memory_db, chain["id"])
+    assert saved["status"] == chains.STATUS_RUNNING
+    assert saved["stage"] == chains.STAGE_PLANNING
+    assert saved["plan_batch_id"] is None
+    assert saved["totals"][decide.PLAN_RETRY_ROUNDS_KEY] == 1
+    assert calls == []
+
+    retried = rec.advance_chain(
+        ctx, chain["id"], plan_starter=_fake_starter(job_store, pid, calls)
+    )
+    assert retried.action == decide.START_PLAN
+    assert len(calls) == 1
+    assert retried.batch_id is not None
+    assert retried.batch_id != batch
+
+    job_store.mark_failed(retried.batch_id, "网关再次超时")
+    exhausted = rec.advance_chain(
+        ctx, chain["id"], plan_starter=_fake_starter(job_store, pid, calls)
+    )
+    assert exhausted.action == decide.WAIT_HUMAN
+    saved = chains.get(memory_db, chain["id"])
+    assert saved["status"] == chains.STATUS_WAITING_HUMAN
+    assert saved["stop_reason"] == decide.REASON_PLAN_FAILED
+    assert len(calls) == 1
+
+
+def test_failed_plan_batch_with_fatal_error_waits_immediately(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    job_store: jobs_mod.JobStore,
+) -> None:
+    pid = _project(memory_db)
+    _done_episodes(memory_db, pid, 2)
+    batch = job_store.create("narration", ref_id=pid)
+    job_store.mark_failed(batch, "401 鉴权失败")
+    chain = _start_chain(memory_db, pid)
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_PLANNING,
+        plan_batch_id=batch,
+    )
+
+    result = rec.advance_chain(ctx, chain["id"])
+
+    assert result.action == decide.WAIT_HUMAN
+    saved = chains.get(memory_db, chain["id"])
+    assert saved["status"] == chains.STATUS_WAITING_HUMAN
+    assert saved["stop_reason"] == decide.REASON_PLAN_FAILED
+    assert decide.PLAN_RETRY_ROUNDS_KEY not in saved["totals"]
 
 
 def test_terminal_plan_with_candidates_enters_exporting_once(
@@ -346,7 +427,42 @@ def test_terminal_plan_with_candidates_enters_exporting_once(
     assert chains.get(memory_db, chain["id"])["version"] == version_after_enter
 
 
-def test_starter_error_transitions_to_waiting(
+def test_starter_error_retries_once_then_waits(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    job_store: jobs_mod.JobStore,
+) -> None:
+    pid = _project(memory_db)
+    _done_episodes(memory_db, pid, 2)
+    _seed_modes(memory_db, pid)
+    chain = _start_chain(memory_db, pid)
+    calls: list[dict[str, Any]] = []
+    failing = _fake_starter(
+        job_store, pid, calls, fail=ValueError("模式暂未支持: x")
+    )
+
+    first = rec.advance_chain(ctx, chain["id"], plan_starter=failing)
+
+    assert first.action == decide.RETRY_PLAN
+    saved = chains.get(memory_db, chain["id"])
+    assert saved["status"] == chains.STATUS_RUNNING
+    assert saved["stage"] == chains.STAGE_PLANNING
+    assert saved["plan_batch_id"] is None
+    assert saved["totals"][decide.PLAN_RETRY_ROUNDS_KEY] == 1
+    assert len(calls) == 1
+
+    result = rec.advance_chain(ctx, chain["id"], plan_starter=failing)
+
+    assert result.action == rec.OUTCOME_PLAN_ERROR
+    saved = chains.get(memory_db, chain["id"])
+    assert saved["status"] == chains.STATUS_WAITING_HUMAN
+    assert saved["stop_reason"] == decide.REASON_PLAN_START_FAILED
+    assert "模式暂未支持" in saved["waiting"][0]["message"]
+    assert saved["plan_batch_id"] is None
+    assert len(calls) == 2
+
+
+def test_starter_fatal_error_skips_retry(
     ctx: SimpleNamespace,
     memory_db: sqlite3.Connection,
     job_store: jobs_mod.JobStore,
@@ -361,7 +477,7 @@ def test_starter_error_transitions_to_waiting(
         ctx,
         chain["id"],
         plan_starter=_fake_starter(
-            job_store, pid, calls, fail=ValueError("模式暂未支持: x")
+            job_store, pid, calls, fail=RuntimeError("磁盘空间不足")
         ),
     )
 
@@ -369,8 +485,7 @@ def test_starter_error_transitions_to_waiting(
     saved = chains.get(memory_db, chain["id"])
     assert saved["status"] == chains.STATUS_WAITING_HUMAN
     assert saved["stop_reason"] == decide.REASON_PLAN_START_FAILED
-    assert "模式暂未支持" in saved["waiting"][0]["message"]
-    assert saved["plan_batch_id"] is None
+    assert decide.PLAN_RETRY_ROUNDS_KEY not in saved["totals"]
 
 
 def test_paused_chain_is_not_advanced(

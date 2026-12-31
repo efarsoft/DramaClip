@@ -12,7 +12,8 @@
 2. 规划服务返回批次 id 后再 CAS 回写 ``plan_batch_id``。若回写时版本已被用户操作
    改变，用最新版本仅补写批次游标（不改状态）：作业已经创建且可能正在消耗，游标
    必须留下，用户继续后才能认领，而不是再建一个规划批。
-3. 规划服务同步抛错（参数非法、投递失败）时转 waiting_human 并写稳定原因码；用户
+3. 规划服务同步抛错（参数非法、投递失败）与非致命规划批失败在预算内自动重试一次，
+   预算耗尽或遇到额度/鉴权/磁盘等致命错误时才转 waiting_human 并写稳定原因码；用户
    已暂停/取消导致不能迁移时尊重人工状态，不强行叫人。
 
 导出提交与渲染守望不在本模块：规划批次产出候选后这里只把阶段推进到 exporting，
@@ -26,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from dramaclip.flows import chain_reconcile as decide_mod
+from dramaclip.flows import job_errors
 from dramaclip.flows import production_chain as lifecycle
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
@@ -185,11 +187,14 @@ def build_snapshot(
 
     batch_id = chain.get("plan_batch_id") or None
     plan_job_status: str | None = None
+    plan_job_error: str | None = None
     candidate_count = 0
     if batch_id:
         if job_store is not None:
             plan_job = job_store.get(batch_id)
             plan_job_status = plan_job.get("status") if plan_job else None
+            if plan_job:
+                plan_job_error = str(plan_job.get("error") or "") or None
         candidate_count = len(
             plans_repo.list_by_batch(context.conn, project_id, batch_id)
         )
@@ -204,6 +209,10 @@ def build_snapshot(
         active_plan_id=active_plan_id,
         plan_job_status=plan_job_status,
         plan_candidate_count=candidate_count,
+        plan_job_error=plan_job_error,
+        plan_retry_rounds=int(
+            (chain.get("totals") or {}).get(decide_mod.PLAN_RETRY_ROUNDS_KEY) or 0
+        ),
     )
     return snapshot, done_ids
 
@@ -297,6 +306,25 @@ def _ensure_stage(
     )
 
 
+def _bump_plan_retry(
+    context: Any, chain: dict[str, Any], detail: str | None
+) -> AdvanceResult:
+    """消耗一轮规划重试预算并清掉失败批游标，下一轮由决策层重新发起规划。"""
+    totals = dict(chain.get("totals") or {})
+    rounds = int(totals.get(decide_mod.PLAN_RETRY_ROUNDS_KEY) or 0) + 1
+    totals[decide_mod.PLAN_RETRY_ROUNDS_KEY] = rounds
+    occupied = _ensure_stage(context, chain, chains.STAGE_PLANNING)
+    if occupied is None:
+        return AdvanceResult(
+            OUTCOME_CONFLICT, _reload(context, chain["id"]), detail="重试规划前版本冲突"
+        )
+    saved = _cas(context, occupied, batch_id=None, totals=totals)
+    latest = saved if saved is not None else _reload(context, chain["id"])
+    return AdvanceResult(
+        decide_mod.RETRY_PLAN, latest, None, detail or f"规划自动重试第 {rounds} 轮"
+    )
+
+
 def _start_planning(
     context: Any,
     chain: dict[str, Any],
@@ -323,7 +351,15 @@ def _start_planning(
     starter = plan_starter or _default_plan_starter
     try:
         result = starter(context, params) or {}
-    except Exception as exc:  # 真实入口拒绝/投递失败：叫人，不按固定间隔反复建失败作业。
+    except Exception as exc:  # 投递失败先在预算内重试；致命错误或预算耗尽才叫人。
+        rounds = int(
+            (chain.get("totals") or {}).get(decide_mod.PLAN_RETRY_ROUNDS_KEY) or 0
+        )
+        if (
+            not job_errors.is_fatal_job_error(exc)
+            and rounds < decide_mod.PLAN_RETRY_BUDGET
+        ):
+            return _bump_plan_retry(context, chain, str(exc)[:500])
         updated = _enter_waiting(
             context,
             chain,
@@ -386,6 +422,9 @@ def advance_chain(
         return AdvanceResult(
             action, updated, updated.get("plan_batch_id"), decision.message
         )
+
+    if action == decide_mod.RETRY_PLAN:
+        return _bump_plan_retry(context, chain, decision.message)
 
     if action in (decide_mod.STAY, decide_mod.CLAIM_PLAN, decide_mod.ENTER_EXPORTING):
         target_stage = decision.stage
