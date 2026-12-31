@@ -39,6 +39,33 @@ def test_pool_collects_only_real_inference(
     assert [r.component for r in reports] == ["tts.audiocpp"]
 
 
+def test_synthesize_emits_sanitized_voice_audit(monkeypatch, tmp_path: Path) -> None:
+    engine = _Engine()
+    pool = synthesis._EnginePool(
+        "audiocpp", tmp_path, None, device="cpu", model="clone-model"
+    )
+    monkeypatch.setattr(pool, "_instances", {"audiocpp": engine})
+    events: list[dict] = []
+
+    pool.synthesize_item(
+        "s1",
+        "你好",
+        str(tmp_path / "voices" / "speaker-a.wav"),
+        "",
+        tmp_path,
+        tmp_path / "cache",
+        on_audited=events.append,
+    )
+
+    assert len(events) == 1
+    assert events[0]["engine"] == "audiocpp"
+    assert events[0]["requested_engine"] == "audiocpp"
+    assert events[0]["voice"] == "speaker-a.wav"
+    assert events[0]["model"] == "clone-model"
+    assert events[0]["source"] == "new"
+    assert events[0]["fallback"] is False
+
+
 def test_pool_cache_hit_has_no_report(monkeypatch, tmp_path: Path) -> None:
     engine = _Engine()
     pool = synthesis._EnginePool("audiocpp", tmp_path, None, device="cpu")

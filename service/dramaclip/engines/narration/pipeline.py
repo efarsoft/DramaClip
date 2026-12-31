@@ -13,6 +13,7 @@ from typing import Any
 
 from dramaclip.engines.analysis.models import AsrSegment
 from dramaclip.engines.narration import (
+    feasibility,
     mode_meta,
     mode_vocab,
     modes,
@@ -22,12 +23,15 @@ from dramaclip.engines.narration import (
     modes_w8,
     style_seed,
 )
+from dramaclip.engines.narration.capacity_fit import (
+    _prefit_estimated_capacity,
+    _rewrite_and_resynth,
+    _voice_audit_callback,
+)
 from dramaclip.engines.narration.casting import EpisodeScene, MaterialByEpisode
 from dramaclip.engines.narration.eta import EtaTracker, with_eta
 from dramaclip.engines.narration.layout import fit_tail_windows
 from dramaclip.engines.narration.models import (
-    PAUSE_BREATH_MIN_GAP_S,
-    PAUSE_BREATH_S,
     NarrationText,
     PlanData,
     RawClipOptions,
@@ -36,7 +40,10 @@ from dramaclip.engines.narration.models import (
     StrategySpec,
     TimelineSegment,
 )
-from dramaclip.engines.narration.pace import estimate_duration
+from dramaclip.engines.narration.pace import (
+    estimate_duration,
+    planning_chars_per_second,
+)
 
 # 预合成实现已拆到 prewarm（0.2.8 W6，pipeline 顶到行棘轮）；此处重新导出，
 # 调用方与测试仍按 `pipeline.presynthesize_plan_audio` 取用。
@@ -50,11 +57,11 @@ from dramaclip.engines.narration.synthesis import (
     LogFn,
     _align_to_hook_slot,
     _assert_voiceable,
+    _dual_slot_for_voice,
     _emit,
     _EnginePool,
     _evict_cache,
 )
-from dramaclip.engines.narration.text_repair import repair_narration
 from dramaclip.engines.narration.transitions import apply as apply_transitions
 from dramaclip.engines.narration.tts_assembly import assemble_laid_plan
 from dramaclip.engines.narration.tts_scheduler import SlotRunner
@@ -198,7 +205,8 @@ def build_plan(
             post = globals().get(policy.post_build)
             if callable(post):
                 plan = post(plan, **inputs)
-        return bind_contract(apply_transitions(plan))
+        plan = bind_contract(apply_transitions(plan))
+        return feasibility.apply_planned_window_notes(plan, settings)
 
     inputs: dict[str, Any] = {
         "scenes": scenes,
@@ -475,100 +483,6 @@ def build_from_script_episodes(
 
 def parse_asr_segments(asr_json: str) -> list[AsrSegment]:
     return [AsrSegment.model_validate(item) for item in json.loads(asr_json)]
-def _rewrite_and_resynth(
-    unplaced: list[dict[str, Any]],
-    voiced: dict[str, tuple[str, str, float]],
-    plan: PlanData,
-    pool: _EnginePool,
-    settings: dict[str, str],
-    speed: str,
-    work_dir: Path,
-    cache_dir: Path,
-    rewrite_for_fit: Callable[[str, int], str | None],
-    log: LogFn | None,
-) -> dict[str, int]:
-    """对放不下的段做一轮定向收短＋重新合成；返回本轮统计（accepted=0 即无进展）。
-
-    目标字数按本段实测语速推（字/秒 × 空隙秒），不另设语速常量。收短结果
-    必须过长度验收（≤目标字数，#16）：删两三个字的「伪收短」重合成后大概率
-    仍放不下，白付一轮 TTS+回排。重写或重合成单段失败都只留痕跳过（该段走
-    弃段路径），绝不牵连整条方案。
-    """
-    stats = {"rewritten": 0, "accepted": 0, "rejected_same": 0, "rejected_long": 0,
-             "resynth_fail": 0}
-    items = {item.id: item for item in plan.narration_texts}
-    for entry in unplaced:
-        slot = str(entry["slot"])
-        text = str(entry["text"])
-        duration = float(entry["duration"])
-        gap_s = float(entry["gap_s"])
-        cps = len(text) / duration if duration > 0 else 4.0
-        # 呼吸扣减（W2 停顿协议）：收短目标先扣 0.3s 段间呼吸——收短出来的段
-        # 也不再贴满窗口；小空隙不扣（保内容优先）。
-        breath = PAUSE_BREATH_S if gap_s >= PAUSE_BREATH_MIN_GAP_S else 0.0
-        target_chars = max(8, int((gap_s - breath) * cps))
-        try:
-            new_text = rewrite_for_fit(text, target_chars)
-        except Exception as exc:  # noqa: BLE001 - LLM 失败不致命：该段回退弃段路径
-            _emit(log, f"旁白 {slot} 收短重写失败（{type(exc).__name__}: {exc}）", "warn")
-            continue
-        if not new_text or new_text.strip() == text.strip():
-            stats["rejected_same"] += 1
-            continue
-        stats["rewritten"] += 1
-        if len(new_text.strip()) > target_chars:
-            stats["rejected_long"] += 1
-            _emit(
-                log,
-                f"旁白 {slot} 收短稿 {len(new_text.strip())} 字仍超目标 "
-                f"≤{target_chars}，弃用重写结果（免白付一轮 TTS）",
-                "warn",
-            )
-            continue
-        # 收短产出过全链同款两道零容忍出口：数字中文化（「2,000斤」配音全毁）与
-        # 元叙述硬闸（「画面里」进 TTS=零容忍破防）。命中元叙述弃用重写结果，
-        # 该段回退弃段路径——收短是增强，不能成为病灶入口。
-        new_text = repair_narration(new_text.strip())
-        from dramaclip.engines.narration.audit import (  # noqa: PLC0415 - 防 import 环
-            _METANARRATIVE_RE,
-        )
-
-        if _METANARRATIVE_RE.search(new_text):
-            _emit(log, f"旁白 {slot} 收短稿含元叙述字眼，弃用重写结果", "warn")
-            continue
-        item = items.get(slot)
-        voice = (
-            pool.voice_for_item(item, settings)
-            if item is not None
-            else pool.voice_for(settings)
-        )
-        try:
-            audio_path = pool.synthesize_item(
-                slot,
-                new_text,
-                voice,
-                speed,
-                work_dir,
-                cache_dir,
-                emo=emotion.for_item(item),
-            )
-            new_dur = tts_base.audio_duration_s(audio_path)
-        except Exception as exc:  # noqa: BLE001 - 重合成失败不致命：该段回退弃段路径
-            stats["resynth_fail"] += 1
-            _emit(log, f"旁白 {slot} 收短后重新合成失败（{exc}），保留原音频", "warn")
-            continue
-        if not new_dur or new_dur <= 0:
-            stats["resynth_fail"] += 1
-            continue
-        audio_path, new_dur = _align_to_hook_slot(slot, audio_path, float(new_dur), log)
-        voiced[slot] = (str(audio_path), new_text, float(new_dur))
-        stats["accepted"] += 1
-        _emit(
-            log,
-            f"旁白 {slot} 实测 {duration:.2f}s 超出 {gap_s:.2f}s 空隙，已收短至 "
-            f"{len(new_text)} 字（目标 ≤{target_chars}）重新合成，实测 {float(new_dur):.2f}s",
-        )
-    return stats
 
 
 def _build_tts_pools(
@@ -616,6 +530,8 @@ def _synth_one_item(
     work_dir: Path,
     cache_dir: Path,
     log: LogFn | None,
+    mode: str,
+    audit_sink: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[str, tuple[str, str, float]]:
     """合成一段并回填 (audio_path, text, duration)：并行槽位的执行单元。
 
@@ -633,6 +549,13 @@ def _synth_one_item(
             work_dir,
             cache_dir,
             emo=emotion.for_item(item),
+            on_audited=_voice_audit_callback(
+                audit_sink,
+                slot=item.id,
+                role=item.role,
+                mode=mode,
+                voice_slot=_dual_slot_for_voice(item.voice),
+            ),
         )
         duration = tts_base.audio_duration_s(audio_path)
     except Exception as exc:  # noqa: BLE001 - 任何配音失败都是方案失败，原因要原样带出
@@ -664,6 +587,7 @@ def _voice_all_items(
     on_eta: Callable[[float | None], None] | None = None,
     cancel: threading.Event | None = None,
     profile: dict[str, Any] | None = None,
+    audit_sink: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[dict[str, tuple[str, str, float]], dict[str, Any]]:
     """把整条方案的旁白逐段合成完（按算力预算决定串行还是并行）。
 
@@ -709,6 +633,8 @@ def _voice_all_items(
                 work_dir=work_dir,
                 cache_dir=cache_dir,
                 log=log,
+                mode=plan.mode,
+                audit_sink=audit_sink,
             ),
             tracker=tracker,
             on_eta=on_eta,
@@ -785,6 +711,21 @@ def synthesize_narration_texts(
         return plan
     batch_started = time.perf_counter()
     engine_setting = settings.get("tts.engine", "")
+    prefit_stats = _prefit_estimated_capacity(
+        plan,
+        source_durations,
+        rewrite_for_fit,
+        scene_cuts,
+        dialogue_spans,
+        log,
+        planning_chars_per_second(settings),
+    )
+    if prefit_stats["accepted"]:
+        _emit(
+            log,
+            "配音前容量预检：估算超窗稿已收短 "
+            f"{prefit_stats['accepted']} 段，减少合成后弃段与重复 TTS",
+        )
     pool = _EnginePool(
         engine_setting,
         models_dir,
@@ -800,15 +741,17 @@ def synthesize_narration_texts(
     # 音色按引擎独立成键；兼容升级前仅存全局 tts.voice 的旧库。
     # auto 链下每段可能落在不同引擎上，段级 voice 缺省时逐引擎取键。
     speed = str(settings.get("tts.speed", "") or "")
-    if pool.voice_pairs_unconfigured(plan.narration_texts, settings):
-        # 一个人配两个角色听着就是自己跟自己对话：不拦片，但必须让人看得见
-        _emit(
-            log,
-            "双人对谈的两个角色还没分别配参考音（tts.voice.audiocpp.a / .b），"
-            "这一稿两人同色；在引擎页各传一段参考音频就能分开",
-            "warn",
-        )
+    dual_voice_warning = pool.dual_voice_warning(plan.narration_texts, settings)
+    if dual_voice_warning:
+        # 一个人配两个角色听着就是自己跟自己对话：不拦片，但必须让人看得见。
+        _emit(log, dual_voice_warning, "warn")
     cache_dir = work_dir / "cache"
+    voice_events: list[dict[str, Any]] = []
+
+    def _record_voice_event(event: dict[str, Any]) -> None:
+        # SlotRunner 并行完成回调；list.append 自身线程安全，审计失败不得反咬合成。
+        voice_events.append(event)
+
     voiced, compute_reports = _voice_all_items(
         plan,
         pool,
@@ -824,6 +767,7 @@ def synthesize_narration_texts(
         on_eta=on_eta,
         cancel=cancel,
         profile=profile,
+        audit_sink=_record_voice_event,
     )
     _evict_cache(cache_dir, _CACHE_MAX_BYTES)
 
@@ -872,6 +816,7 @@ def synthesize_narration_texts(
             cache_dir,
             rewrite_for_fit,
             log,
+            audit_sink=_record_voice_event,
         )
         for key in ("rewritten", "accepted", "rejected_same", "rejected_long", "resynth_fail"):
             fit_stats[key] += stats[key]
@@ -895,8 +840,19 @@ def synthesize_narration_texts(
             "原文打回 {rejected_same}，超目标打回 {rejected_long}，合成失败 "
             "{resynth_fail}），最终弃段 {dropped}".format(dropped=len(unplaced), **fit_stats),
         )
+    latest_voice_audit: dict[str, dict[str, Any]] = {}
+    for event in voice_events:
+        slot = str(event.get("slot") or "")
+        if slot:
+            latest_voice_audit[slot] = event
+    voice_audit = list(latest_voice_audit.values())
     laid = assemble_laid_plan(
-        plan, voiced, timeline, source_durations, compute_reports
+        plan,
+        voiced,
+        timeline,
+        source_durations,
+        compute_reports,
+        voice_audit=voice_audit,
     )
     record_tts_batch(
         data_dir,

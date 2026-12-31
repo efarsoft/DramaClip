@@ -213,6 +213,54 @@ describe('配音 TTS · 生效卡与资产库', () => {
   });
 });
 
+describe('配音 TTS · 云端双人 A/B 槽位', () => {
+  afterEach(() => {
+    cleanup();
+    engineConfigsSeed = [];
+  });
+
+  it('云端生效卡按引擎键回显 A/B 音色', async () => {
+    engineConfigsSeed = [
+      {
+        id: 'cfg-tts-cloud',
+        domain: 'tts_cloud',
+        name: '百炼 CosyVoice',
+        base_url: 'https://dashscope.aliyuncs.com',
+        api_key: 'sk-test-abcd1234',
+        model: 'cosyvoice-v3-flash',
+        enabled: 1,
+        api_key_masked: 'sk-t••••1234',
+      },
+    ];
+
+    render(
+      <TtsTab
+        models={[]}
+        imported={[]}
+        importError=""
+        machine={specsFromHealth(null)}
+        reports={new Map()}
+        selftests={{}}
+        settings={{
+          'tts.engine': 'cosyvoice_cloud',
+          'tts.model': 'cosyvoice-v3-flash',
+          'tts.voice.cosyvoice_cloud.a': 'longtian_v3',
+          'tts.voice.cosyvoice_cloud.b': 'longanrou_v3',
+        }}
+        onSave={noop}
+        onChanged={noop}
+        onVerify={noop}
+        onForget={noop}
+        onImport={noop}
+      />,
+    );
+
+    await screen.findByText('对谈 A/B', {}, { timeout: 5000 });
+    expect(screen.getByDisplayValue('longtian_v3')).toBeTruthy();
+    expect(screen.getByDisplayValue('longanrou_v3')).toBeTruthy();
+  });
+});
+
 describe('语音识别 ASR · 同构骨架', () => {
   afterEach(cleanup);
 

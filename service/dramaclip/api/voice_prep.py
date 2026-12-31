@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from dramaclip.api.context import AppContext
-from dramaclip.api.export_audit import _note_degraded
+from dramaclip.api.export_audit import _note_degraded, _note_export_warning
 from dramaclip.engines.narration.eta import format_eta
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.infra.storage.repos import analysis as analysis_repo
@@ -70,21 +70,40 @@ def _ensure_voiced(
     `report`：TTS 段进度出口（占导出进度 0~35% 波段）——TTS 是导出耗时大头，
     恒 0% 会被当成卡死（业主实测反馈）。
     `voice_reports`：渲染前那次音色提取的算力回执落点（导出账的首位）。"""
-    if not _needs_voice(plan_data):
+    project_id = str(plan_row["project_id"])
+    from dramaclip.flows.plan_runner import _effective_settings
+
+    settings = _effective_settings(context, project_id)
+    bound_profile = _bound_profile(context, project_id)
+    needs_voice = _needs_voice(plan_data)
+
+    if needs_voice:
+        _ensure_clone_voice(
+            context, plan_row, project_id, episodes_repo, settings, voice_reports
+        )
+
+    if plan_data.mode == "dual_host_chat":
+        from dramaclip.flows import export_gate
+
+        dual_warning = export_gate.dual_voice_warning_or_none(
+            context,
+            plan_data,
+            project_id,
+            settings=settings,
+            profile=bound_profile,
+        )
+        if dual_warning:
+            _note_export_warning(context, "双人角色音色", dual_warning)
+
+    if not needs_voice:
         return plan_data
+
     from dramaclip.api import narration as narration_api
 
-    project_id = str(plan_row["project_id"])
     durations = {
         str(episode["id"]): float(episode["duration"] or 0.0)
         for episode in episodes_repo.list_by_project(context.conn, project_id)
     }
-    from dramaclip.flows.plan_runner import _effective_settings
-    settings = _effective_settings(context, project_id)
-    bound_profile = _bound_profile(context, project_id)
-    _ensure_clone_voice(
-        context, plan_row, project_id, episodes_repo, settings, voice_reports
-    )
 
     def _voice_report(done: int, total: int, eta_s: float | None) -> None:
         """配音段进度：0~35% 波段；估算够了才带上剩余时长，不给假精度。"""

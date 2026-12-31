@@ -65,6 +65,43 @@ def test_note_degraded_lands_in_export_ledger(
     assert len(exports_repo.get(memory_db, export_id)["degraded_notes"]) == 2
 
 
+def test_export_warning_lands_in_export_ledger(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    tmp = tmp_path / "src"
+    tmp.mkdir()
+    project_id = str(projects_repo.create(memory_db, "双人音色剧", str(tmp))["id"])
+    plan_id = plans_repo.create(
+        memory_db,
+        project_id,
+        "dual_host_chat",
+        ["ep1"],
+        PlanData(mode="dual_host_chat").model_dump(),
+        status="ready",
+    )["id"]
+    export_id = exports_repo.create(memory_db, project_id, plan_id, "dual_host_chat")
+    store = JobStore(memory_db)
+    job_id = store.create("export", ref_id=export_id)
+    context = SimpleNamespace(
+        conn=memory_db,
+        job_store=store,
+        notifier=SimpleNamespace(log=lambda *a, **k: None),
+    )
+    token = notify_mod._JOB_ID.set(job_id)
+    try:
+        export_audit._note_export_warning(  # noqa: SLF001
+            context, "双人角色音色", "A/B 会回落到同一把主音色"
+        )
+    finally:
+        notify_mod._JOB_ID.reset(token)
+
+    notes = exports_repo.get(memory_db, export_id)["degraded_notes"]
+    assert len(notes) == 1
+    assert notes[0]["subject"] == "双人角色音色"
+    assert notes[0]["outcome"] == "A/B 会回落到同一把主音色"
+    assert isinstance(notes[0]["at"], int)
+
+
 def test_note_degraded_without_job_context_only_notifies(
     memory_db: sqlite3.Connection, tmp_path: Path
 ) -> None:

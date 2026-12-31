@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-from dramaclip.engines.narration import modes
+from dramaclip.engines.narration import modes, voice_slots
 from dramaclip.engines.narration.models import PlanData
 from dramaclip.engines.narration.pronunciation import apply_pronunciation
 from dramaclip.engines.narration.tts_telemetry import (
@@ -290,13 +290,11 @@ def _evict_cache(cache_dir: Path, max_bytes: int) -> None:
 # auto 链首是 edge：与历史默认 settings.get("tts.engine", "edge") 行为一致。
 _AUTO_CHAIN = ("edge", "audiocpp")
 
-# 双人槽位（modes_p2 的 A/B）硬编码的 Edge 音色名 → 角色档。克隆引擎下按角色档
-# 读 `tts.voice.<引擎>.a` / `.b` 的第二条参考音：一个人的音色配两个角色，观众听到
-# 的是「自己跟自己对话」，那是模式设计上就废掉了，不是音质问题。
-_DUAL_SLOT_BY_EDGE_VOICE = {
-    "zh-CN-YunxiNeural": "a",
-    "zh-CN-XiaoyiNeural": "b",
-}
+# 双人槽位与音色审计的实现在 voice_slots，此处保留模块级别名给调用方与测试。
+audit_voice_ref = voice_slots.audit_voice_ref
+dual_voice_conflict_warning = voice_slots.dual_voice_conflict_warning
+_dual_slot_for_voice = voice_slots._dual_slot_for_voice
+
 
 LogFn = Callable[[str, str], None]
 
@@ -658,50 +656,33 @@ class _EnginePool:
         return choice.voice
 
     def voice_for_item(self, item: Any, settings: dict[str, str]) -> str:
-        """一段该用哪个音色：段级优先，克隆系再按「角色档」找第二条参考音。
+        """一段该用哪个音色：段级优先，双人 A/B 再按角色槽位解析。"""
+        return voice_slots.resolve_item_voice(
+            engine=canonical_engine(self._requested),
+            voice=str(getattr(item, "voice", "") or ""),
+            model=str(settings.get("tts.model") or getattr(self, "_model", "") or ""),
+            settings=settings,
+            default_voice=lambda: self.voice_for(settings),
+            accepts_voice=self.accepts_voice,
+        )
 
-        S6 最小集：双人对谈/内心独白的 A、B 两个角色在克隆引擎下各自读
-        `tts.voice.<引擎>.a` / `.b`（真存在的参考音频）。没配就静默回落到主参考音
-        ——**同一个人配两个人**听感上是错，但比整段合成失败好；这条回落会在
-        `voice_pairs_unconfigured()` 里记一次，出片日志能看见。
-        """
-        voice = str(getattr(item, "voice", "") or "")
-        if self._requested == "audiocpp":
-            slot = _DUAL_SLOT_BY_EDGE_VOICE.get(voice)
-            if slot:
-                configured = (settings.get(f"tts.voice.{self._setting}.{slot}") or "").strip()
-                if configured and Path(configured).is_file():
-                    return configured
-                return self.voice_for(settings)
-            if voice and Path(voice).is_file():
-                return voice
-            return self.voice_for(settings)
-        model = str(settings.get("tts.model") or getattr(self, "_model", "") or "")
-        if voice and self.accepts_voice(voice, model):
-            return voice
-        return self.voice_for(settings)
+    def dual_voice_warning(
+        self, items: list[Any], settings: dict[str, str]
+    ) -> str | None:
+        """双人 A/B 缺独立音色或实际同源时返回警告；否则 None。"""
+        return voice_slots.pool_dual_voice_warning(
+            engine=self._requested,
+            items=items,
+            settings=settings,
+            default_voice=lambda: self.voice_for(settings),
+            data_dir=self._data_dir,
+        )
 
     def voice_pairs_unconfigured(
         self, items: list[Any], settings: dict[str, str]
     ) -> bool:
-        """双人槽位要用两个音色、但克隆引擎只配了一个参考音时返回 True（供留痕）。"""
-        if self._requested != "audiocpp":
-            return False
-        used = {
-            _DUAL_SLOT_BY_EDGE_VOICE.get(str(getattr(item, "voice", "") or ""))
-            for item in items
-        }
-        used.discard(None)
-        if len(used) < 2:
-            return False
-        configured = {
-            slot
-            for slot in used
-            if Path(
-                (settings.get(f"tts.voice.{self._setting}.{slot}") or "").strip()
-            ).is_file()
-        }
-        return len(configured) < 2
+        """双人槽位在克隆引擎下会同源时返回 True（供留痕）。"""
+        return self.dual_voice_warning(items, settings) is not None
 
     def accepts_voice(self, voice: str, model: str = "") -> bool:
         """段级音色是否属于当前引擎/模型；不合法时由调用方回退引擎默认解析。"""
@@ -728,6 +709,7 @@ class _EnginePool:
         *,
         normalize_level: bool = True,
         emo: str = "",
+        on_audited: Callable[[dict[str, Any]], None] | None = None,
     ) -> Path:
         """合成一段，返回落位后的音频路径；全链失败抛 RuntimeError（逐因带出）。
 
@@ -827,6 +809,10 @@ class _EnginePool:
                 self._data_dir, engine=name, chars=len(speech_text),
                 wall_s=time.perf_counter() - started, source=source.get("name", "unknown"),
                 inferred=synthesized, normalized=normalize_level,
+            )
+            voice_slots.emit_voice_audit(
+                on_audited, item_id, name, self._requested, voice,
+                str(self._model or ""), source, fallback_used,
             )
             return target
         failures.emit(engine=self._requested, error_kind="all_engines_failed")

@@ -125,6 +125,72 @@ def default_cloud_voice(model: str) -> str:
     return "longanyang"
 
 
+# 双人对谈 A 问 B 答的默认男女声部。只登记能确认同代际可用的系统音色；
+# v3.5/未知模型可能是复刻 ID 体系，不能伪造一对系统音色。
+_DUAL_VOICES: dict[str, tuple[str, str]] = {
+    "qwen3": ("Ethan", "Cherry"),
+    "qwen31": ("anmingyuan_v3.1", "longanhuan_v3.1"),
+    "qwen30": ("longanlufeng", "longanhuan_v3.6"),
+    "cosy2": ("longcheng_v2", "longxiaochun_v2"),
+    "cosy3": ("longanyang", "longanhuan_v3"),
+}
+
+
+def default_dual_voices(model: str) -> tuple[str, str] | None:
+    """返回当前模型代际的 A/B 默认音色；无法安全推断时返回 None。"""
+    return _DUAL_VOICES.get(model_family(model))
+
+
+def _can_replace_with_default_pair(model: str, fallback: str) -> bool:
+    """主音色是否适合被双人默认声部接管。
+
+    空值、跨引擎/跨代际污染和同代际系统音色可以交给内置 pair；用户自己的克隆 ID
+    无法判断性别，也可能是刻意绑定的项目音色，保留并由上层提示 A/B 同源。
+    """
+    value = str(fallback or "").strip()
+    if not value:
+        return True
+    if is_foreign_voice_for_engine("cosyvoice_cloud", value):
+        return True
+    if is_generation_mismatch(model, value):
+        return True
+    return system_voice_generation(value) == model_family(model)
+
+
+def resolve_dual_slot_voice(
+    engine: str,
+    model: str,
+    slot: str,
+    configured: str,
+    fallback: str = "",
+) -> str:
+    """解析双人 A/B 槽位音色。
+
+    显式槽位优先；未配置时，已知百炼代际的系统主音色可展开成默认男女 pair。
+    用户克隆 ID 或未知端点不伪造第二声部，回落主音色并交给同源预检提示。
+    """
+    engine_name = str(engine or "").strip()
+    value = str(configured or "").strip()
+    fallback_value = str(fallback or "").strip()
+    pair = default_dual_voices(model) if engine_name == "cosyvoice_cloud" else None
+    pair_voice = pair[0 if slot == "a" else 1] if pair is not None else ""
+
+    if not value:
+        if pair_voice and _can_replace_with_default_pair(model, fallback_value):
+            return pair_voice
+        return fallback_value
+
+    foreign = is_foreign_voice_for_engine(engine_name, value)
+    generation_mismatch = (
+        engine_name == "cosyvoice_cloud" and is_generation_mismatch(model, value)
+    )
+    if foreign or generation_mismatch:
+        if pair_voice and _can_replace_with_default_pair(model, fallback_value):
+            return pair_voice
+        return fallback_value
+    return value
+
+
 def is_local_reference_voice(voice: str) -> bool:
     """识别确定属于本地 TTS 的音色值：Kokoro ID、音频文件路径。"""
     value = str(voice or "").strip()

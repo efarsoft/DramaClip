@@ -213,3 +213,48 @@ def voice_issue_or_none(
         "无法自动提取参考音色：本剧已完成分析的剧集中没有主角 4 秒以上的连续台词段。"
         "请先完成剧集分析（含说话人），或把配音引擎切到 Edge（云端免费）/ 本地配音预置音色（离线）"
     )
+
+
+def dual_voice_warning_or_none(
+    context: Any,
+    plan_data: PlanData,
+    project_id: str,
+    *,
+    settings: dict[str, Any] | None = None,
+    profile: dict[str, Any] | None = None,
+) -> str | None:
+    """双人模式 A/B 同源的非阻断警告；读不到配置时不影响导出主流程。"""
+    if str(getattr(plan_data, "mode", "")) != "dual_host_chat":
+        return None
+    if not getattr(plan_data, "narration_texts", None):
+        return None
+    try:
+        from dramaclip.engines.narration import synthesis
+        from dramaclip.engines.tts import voice_chain
+        from dramaclip.infra.storage.repos import voice_profiles as voice_profiles_repo
+
+        effective = dict(settings or getattr(context, "settings", {}) or {})
+        engine = str(effective.get("tts.engine") or "auto").strip()
+        data_dir = getattr(context, "data_dir", None)
+        if profile is None:
+            profile_id = voice_profiles_repo.project_voice_id(context.conn, project_id)
+            profile = (
+                voice_profiles_repo.get(context.conn, profile_id)
+                if profile_id
+                else None
+            )
+        choice = voice_chain.resolve(
+            engine=engine,
+            settings=effective,
+            profile=profile,
+            data_dir=data_dir,
+        )
+        return synthesis.dual_voice_conflict_warning(
+            plan_data.narration_texts,
+            effective,
+            engine=choice.engine,
+            default_voice=choice.voice,
+            data_dir=data_dir,
+        )
+    except Exception:  # noqa: BLE001 - 音色提醒是增强，不能反过来挡住渲染
+        return None

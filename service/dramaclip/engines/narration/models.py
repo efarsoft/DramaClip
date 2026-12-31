@@ -272,6 +272,9 @@ class PlanData(BaseModel):
     # 本方案配音时真实推理的算力回执（按引擎去重）。全缓存命中的方案为空表：
     # 空 = 这次没真正跑过合成，不是「未知」。
     compute: list[ComputeReport] = Field(default_factory=list)
+    # 每段最终合成实际使用的引擎/音色/来源审计（含缓存命中与收短重配）。
+    # 只存音色 ID 或本地参考音文件名，不存 API Key、文案和音频路径。
+    voice_audit: list[dict[str, Any]] = Field(default_factory=list)
     # 规则审查未通过项（A1）：生成链在进程内塞进来，plan_runner 落
     # narration_plans.defects_json。exclude=True——不重复存进 plan_data JSON，
     # 方案正文与缺陷快照各占各的列。

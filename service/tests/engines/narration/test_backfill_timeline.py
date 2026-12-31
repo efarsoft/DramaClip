@@ -288,6 +288,60 @@ def test_rewrite_round_shrinks_overlong_narration_into_its_gap(
     assert result.narration_texts[0].text == "收短版"
 
 
+def test_estimated_capacity_rewrite_happens_before_tts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """双人/独白这类游标时间轴在付费 TTS 前先用估算时长收短明显超窗稿。"""
+    plan = PlanData(
+        mode="dual_host_chat",
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=1.0, audio="ducked",
+                narration_id="dual-1",
+            )
+        ],
+        narration_texts=[
+            NarrationText(
+                id="dual-1",
+                text="字" * 80,
+                voice="zh-CN-YunxiNeural",
+            )
+        ],
+    )
+    rewrite_calls: list[tuple[str, int]] = []
+
+    def rewrite(text: str, target_chars: int) -> str:
+        rewrite_calls.append((text, target_chars))
+        return "短稿"
+
+    monkeypatch.setattr(synthesis, "create_tts", lambda *a, **k: StubTts())
+    monkeypatch.setattr(pipeline.tts_base, "audio_duration_s", lambda _path: 1.0)
+
+    result = pipeline.synthesize_narration_texts(
+        plan,
+        {
+            "tts.engine": "edge",
+            "tts.voice.edge": "zh-CN-YunxiNeural",
+        },
+        tmp_path,
+        source_durations={"ep1": 5.0},
+        rewrite_for_fit=rewrite,
+    )
+
+    assert len(rewrite_calls) == 1
+    # Edge/云端规划语速 4.4：(5s - 0.3s 呼吸) * 4.4，向下取整。
+    assert rewrite_calls[0][1] == 20
+    assert result.narration_texts[0].text == "短稿"
+    assert _windows(result) == [("ep1", 0.0, 1.0)]
+    assert len(result.voice_audit) == 1
+    audit = result.voice_audit[0]
+    assert audit["slot"] == "dual-1"
+    assert audit["voice_slot"] == "a"
+    assert audit["engine"] == "edge"
+    assert audit["voice"]
+    assert audit["source"] in {"new", "cache", "workdir"}
+
+
 def test_unrewriteable_overflow_drops_after_first_round(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -16,6 +16,7 @@ import pytest
 
 from dramaclip.api import export as export_api
 from dramaclip.engines.narration.models import PlanData, TimelineSegment
+from dramaclip.flows import export_gate
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
@@ -151,6 +152,86 @@ def test_bound_reference_voice_rejected_on_edge_before_enqueue(
     plan_data = PlanData.model_validate(plans_repo.get(memory_db, plan_id)["plan_data"])
     issue = export_api._voice_issue_or_none(context, plan_data, project_id)
     assert issue is not None and "可克隆" in issue
+
+
+def test_ensure_voiced_warns_before_render_when_dual_ab_share_voice(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """双人方案没有独立 A/B 参考音时，渲染前要在任务通知里明确留痕。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    main_ref = tmp_path / "main.wav"
+    main_ref.write_bytes(b"riff")
+    settings = _settings("audiocpp", str(main_ref))
+    logs: list[tuple[str, str]] = []
+    context = SimpleNamespace(
+        conn=memory_db,
+        data_dir=tmp_path,
+        settings=settings,
+        notifier=SimpleNamespace(log=lambda level, message: logs.append((level, message))),
+    )
+    plan = PlanData(
+        mode="dual_host_chat",
+        timeline=[],
+        narration_texts=[
+            {"id": "a1", "text": "她图什么？", "voice": "zh-CN-YunxiNeural"},
+            {"id": "b1", "text": "她图的是一个说法。", "voice": "zh-CN-XiaoyiNeural"},
+        ],
+    )
+
+    result = export_api._ensure_voiced(
+        context, {"id": "export-test", "project_id": project_id}, plan
+    )
+
+    assert result is plan
+    assert any(
+        level == "warn" and "同一个人自问自答" in message
+        for level, message in logs
+    ), logs
+
+
+def test_cloud_dual_warning_gate_uses_ab_resolver(
+    memory_db: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """云端双人模式同样过 A/B 同源检查；已知模型默认男女声不报警。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    plan = PlanData(
+        mode="dual_host_chat",
+        timeline=[],
+        narration_texts=[
+            {"id": "a1", "text": "她图什么？", "voice": "zh-CN-YunxiNeural"},
+            {"id": "b1", "text": "她图一个说法。", "voice": "zh-CN-XiaoyiNeural"},
+        ],
+    )
+
+    shared_context = SimpleNamespace(
+        conn=memory_db,
+        data_dir=tmp_path,
+        settings={
+            "tts.engine": "cosyvoice_cloud",
+            "tts.model": "my-custom-tts",
+            "tts.voice.cosyvoice_cloud": "same-clone",
+        },
+    )
+    warning = export_gate.dual_voice_warning_or_none(
+        shared_context, plan, project_id
+    )
+    assert warning is not None and "自问自答" in warning
+
+    distinct_context = SimpleNamespace(
+        conn=memory_db,
+        data_dir=tmp_path,
+        settings={
+            "tts.engine": "cosyvoice_cloud",
+            "tts.model": "cosyvoice-v3-flash",
+            "tts.voice.cosyvoice_cloud": "longanyang",
+        },
+    )
+    assert (
+        export_gate.dual_voice_warning_or_none(
+            distinct_context, plan, project_id
+        )
+        is None
+    )
 
 
 def _seed_done_analysis(memory_db: sqlite3.Connection, project_id: str) -> None:

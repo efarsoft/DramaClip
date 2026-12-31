@@ -57,6 +57,13 @@ def _note_degraded(
     _ledger(context, subject, outcome)
 
 
+def _note_export_warning(context: AppContext, subject: str, outcome: str) -> None:
+    """可继续导出、但用户应在成片账里看到的质量风险（不同于增强项执行失败）。"""
+    message = f"{subject}：{outcome}"
+    _emit_note(context, "warn", message)
+    _ledger(context, subject, outcome)
+
+
 def _ledger(context: AppContext, subject: str, outcome: str) -> None:
     """账在库层：作业上下文里 ref_id=export_id 时追加降级账；解析不了就只留通知面。"""
     job_id = notify_mod.current_job_id()

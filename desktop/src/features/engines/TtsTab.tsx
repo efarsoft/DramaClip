@@ -21,7 +21,7 @@ import { localDomainModels,
   reportFor,
 } from './assetState';
 import { DownloadSourceButton } from './ModelDownloadPopover';
-import { type ActiveCardProps, ActiveEngineCard } from './ActiveEngineCard';
+import { type ActiveCardProps, type ActiveProp, ActiveEngineCard } from './ActiveEngineCard';
 import { AssetLibrary } from './AssetLibrary';
 import {
   CloudTestButton,
@@ -50,6 +50,7 @@ import {
   ttsEngineLabel,
   voiceOptions,
   voiceSettingKey,
+  voiceSlotKey,
 } from './ttsVoices';
 
 const ENGINE_KIND_LABEL: Record<string, string> = {
@@ -168,6 +169,90 @@ export function TtsTab({
     </div>
   );
 }
+/** 双人对谈的云端 A/B 音色槽；留空时后端按模型代际选择默认男女声。 */
+function DualVoiceFields({
+  engine,
+  model,
+  settings,
+  onSave,
+}: {
+  engine: string;
+  model: string;
+  settings: DomainTabProps['settings'];
+  onSave: DomainTabProps['onSave'];
+}): ReactElement {
+  return (
+    <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: tokens.spaceSm }}>
+      {(['a', 'b'] as const).map((slot) => (
+        <span
+          key={slot}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: tokens.spaceXs }}
+        >
+          <span style={{ color: tokens.textTertiary, fontSize: tokens.text.badge.size }}>
+            {slot.toUpperCase()}
+          </span>
+          <VoiceSelect
+            engine={engine}
+            model={model}
+            settings={settings}
+            onSave={onSave}
+            slot={slot}
+            width={220}
+          />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function cloudDualVoiceProp({
+  engine,
+  model,
+  settings,
+  onSave,
+}: {
+  engine: string;
+  model: string;
+  settings: DomainTabProps['settings'];
+  onSave: DomainTabProps['onSave'];
+}): ActiveProp | null {
+  if (engine !== 'cosyvoice_cloud' && engine !== 'openai_compat') return null;
+  return {
+    label: '对谈 A/B',
+    value: (
+      <DualVoiceFields
+        engine={engine}
+        model={model}
+        settings={settings}
+        onSave={onSave}
+      />
+    ),
+  };
+}
+
+function localDualVoiceProp({
+  engine,
+  voice,
+  settings,
+  onSave,
+}: {
+  engine: string;
+  voice: string;
+  settings: DomainTabProps['settings'];
+  onSave: DomainTabProps['onSave'];
+}): ActiveProp | null {
+  if (engine !== 'audiocpp' || voice === '' || isAudiocppPresetVoice(voice)) return null;
+  return {
+    label: '对谈双角色',
+    value: (
+      <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: tokens.spaceSm }}>
+        <RefVoiceSelect engine="audiocpp" settings={settings} onSave={onSave} slot="a" />
+        <RefVoiceSelect engine="audiocpp" settings={settings} onSave={onSave} slot="b" />
+      </span>
+    ),
+  };
+}
+
 /** 云端生效卡：配音走启用中的云端配置；引擎按端点形态推导（与后端镜像同一判据），
  * 音色行沿用按引擎键（tts.voice.cosyvoice_cloud / tts.voice.openai_compat）。 */
 function CloudActiveCard({
@@ -187,6 +272,12 @@ function CloudActiveCard({
 }): ReactElement {
   const engine = ttsCloudEngineOf(config.base_url);
   const voice = settings[voiceSettingKey(engine)] ?? '';
+  const dualVoiceProp = cloudDualVoiceProp({
+    engine,
+    model: config.model,
+    settings,
+    onSave,
+  });
   const card: ActiveCardProps = {
     domain: '配音 TTS',
     icon: <CustomerServiceOutlined />,
@@ -213,6 +304,7 @@ function CloudActiveCard({
           </span>
         ),
       },
+      ...(dualVoiceProp === null ? [] : [dualVoiceProp]),
       { label: '接口地址', value: config.base_url === '' ? '服务商标准端点' : config.base_url },
       { label: '密钥', value: config.api_key_masked },
       { label: '生效时机', value: '保存后下次任务' },
@@ -276,6 +368,15 @@ function ActiveCard({
       : assetState(active, report, selftests?.[active.model_id]);
   const voice = settings[voiceSettingKey(engine)] ?? '';
   const download = useDownloadState(active);
+  const dualVoiceProps = [
+    localDualVoiceProp({ engine, voice, settings, onSave }),
+    cloudDualVoiceProp({
+      engine,
+      model: settings['tts.model'] ?? '',
+      settings,
+      onSave,
+    }),
+  ].filter((prop): prop is ActiveProp => prop !== null);
   const card: ActiveCardProps = {
     domain: '配音 TTS',
     icon: <CustomerServiceOutlined />,
@@ -312,19 +413,7 @@ function ActiveCard({
           />
         ),
       },
-      ...(engine === 'audiocpp' && voice !== '' && !isAudiocppPresetVoice(voice)
-        ? [
-            {
-              label: '对谈双角色',
-              value: (
-                <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: tokens.spaceSm }}>
-                  <RefVoiceSelect engine="audiocpp" settings={settings} onSave={onSave} slot="a" />
-                  <RefVoiceSelect engine="audiocpp" settings={settings} onSave={onSave} slot="b" />
-                </span>
-              ),
-            },
-          ]
-        : []),
+      ...dualVoiceProps,
       // 云端引擎不看本机设备；只有本地引擎才摆这一行，避免「选了 CUDA 却走云端」的假选择。
       ...(engine === 'edge' || engine === 'cosyvoice_cloud' || engine === 'openai_compat'
         ? []
@@ -480,21 +569,29 @@ function VoiceSelect({
   settings,
   onSave,
   model = '',
+  slot,
+  width = 260,
 }: {
   engine: string;
   settings: DomainTabProps['settings'];
   onSave: DomainTabProps['onSave'];
   model?: string;
+  slot?: 'a' | 'b';
+  width?: number;
 }): ReactElement {
-  const key = voiceSettingKey(engine);
+  const key = slot === undefined ? voiceSettingKey(engine) : voiceSlotKey(engine, slot);
   const value = settings[key] ?? '';
   if (engine === 'cosyvoice_cloud' || engine === 'openai_compat') {
     return (
       <AutoComplete
         value={value}
         options={voiceOptions(engine, model)}
-        style={{ width: 260 }}
-        placeholder="选择或填写音色 ID"
+        style={{ width }}
+        placeholder={
+          slot === undefined
+            ? '选择或填写音色 ID'
+            : `${slot.toUpperCase()} 音色（留空按模型默认）`
+        }
         showSearch={{
           filterOption: (input, option) =>
             String(option?.value ?? '')

@@ -86,7 +86,7 @@
   "service/dramaclip/engines/narration/numerals.py": 3,
   "service/dramaclip/engines/narration/pace.py": 1,
   "service/dramaclip/engines/narration/params.py": 1,
-  "service/dramaclip/engines/narration/pipeline.py": 13,
+  "service/dramaclip/engines/narration/pipeline.py": 12,
   "service/dramaclip/engines/narration/prewarm.py": 1,
   "service/dramaclip/engines/narration/promo_task.py": 2,
   "service/dramaclip/engines/narration/publish_pack.py": 1,
