@@ -76,7 +76,7 @@ def _set_selfcheck(db: sqlite3.Connection, export_id: str, state: str, payload: 
     exports_repo.set_selfcheck(db, export_id, json.dumps(payload), state)
 
 
-def test_failed_selfcheck_waits_human_instead_of_auto_delivery(
+def test_failed_selfcheck_replans_with_remaining_budget(
     memory_db: sqlite3.Connection, project: str
 ) -> None:
     plan = _plan(memory_db, project)
@@ -91,17 +91,54 @@ def test_failed_selfcheck_waits_human_instead_of_auto_delivery(
 
     result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
 
+    assert result.action == watch.OUTCOME_REPLAN
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_RUNNING
+    assert fresh["stage"] == chains.STAGE_PLANNING
+    assert fresh["plan_batch_id"] is None
+    assert fresh["export_batch_id"] is None
+    totals = fresh["totals"]
+    assert totals["selfcheck_failed"] == 1
+    assert totals["rendered_completed"] == 1
+    assert totals[watch.REPLAN_ROUNDS_KEY] == 1
+    assert totals[watch.PENDING_EXCLUDE_PLAN_IDS_KEY] == [plan["id"]]
+    assert totals[watch.LAST_REPLAN_REASON_KEY] == watch.REPLAN_REASON_SELFCHECK
+
+
+def test_failed_selfcheck_waits_human_after_replan_budget_exhausted(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    eid = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _set_selfcheck(
+        memory_db,
+        eid,
+        "failed",
+        {"ending": {"pass": False, "reason": "mid_line"}, "avsync": {"pass": True}},
+    )
+    chain = _rendering_chain(memory_db, project)
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        chain["version"],
+        totals={watch.REPLAN_ROUNDS_KEY: 1},
+    )
+    chain = chains.get(memory_db, chain["id"])
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
     assert result.action == "wait_human"
     fresh = chains.get(memory_db, chain["id"])
     assert fresh["status"] == chains.STATUS_WAITING_HUMAN
     assert fresh["stop_reason"] == watch.REASON_SELFCHECK_FAILED
     assert fresh["waiting"][0]["reason_code"] == watch.REASON_SELFCHECK_FAILED
     assert "结尾切在句中" in fresh["waiting"][0]["message"]
+    assert "已自动重新生成 1 轮，仍未通过成片自检：" in fresh["waiting"][0]["message"]
     assert fresh["totals"]["selfcheck_failed"] == 1
     assert fresh["totals"]["rendered_completed"] == 1
 
 
-def test_selfcheck_failed_with_passing_sibling_still_waits(
+def test_selfcheck_failed_with_passing_sibling_delivers_good_film(
     memory_db: sqlite3.Connection, project: str
 ) -> None:
     plan = _plan(memory_db, project)
@@ -113,9 +150,15 @@ def test_selfcheck_failed_with_passing_sibling_still_waits(
 
     result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
 
-    assert result.action == "wait_human"
+    assert result.action == watch.OUTCOME_DONE
     fresh = chains.get(memory_db, chain["id"])
-    assert "字幕被盖" in fresh["waiting"][0]["message"]
+    assert fresh["status"] == chains.STATUS_DONE
+    totals = fresh["totals"]
+    assert totals["selfcheck_failed"] == 1
+    assert totals["selfcheck_failed_export_ids"] == [red]
+    assert totals["rendered_completed"] == 2
+    assert "字幕被盖" in (result.detail or "")
+    assert "不自动交付" in (result.detail or "")
 
 
 def test_selfcheck_ack_allows_settlement_after_human_review(
@@ -153,6 +196,29 @@ def test_active_render_stays_without_version_bump(
     fresh = chains.get(memory_db, chain["id"])
     assert fresh["status"] == chains.STATUS_RUNNING
     assert fresh["version"] == chain["version"]
+
+
+def test_passing_batch_clears_stale_selfcheck_counters(
+    memory_db: sqlite3.Connection, project: str
+) -> None:
+    plan = _plan(memory_db, project)
+    good = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _set_selfcheck(memory_db, good, "passed", {"duration": {"pass": True}})
+    chain = _rendering_chain(memory_db, project)
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        chain["version"],
+        totals={"selfcheck_failed": 1, "selfcheck_failed_export_ids": ["old"]},
+    )
+    chain = chains.get(memory_db, chain["id"])
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_DONE
+    fresh = chains.get(memory_db, chain["id"])
+    assert "selfcheck_failed" not in fresh["totals"]
+    assert "selfcheck_failed_export_ids" not in fresh["totals"]
 
 
 def test_completed_exports_finish_chain(

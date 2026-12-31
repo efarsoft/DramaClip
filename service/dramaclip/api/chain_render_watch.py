@@ -5,6 +5,8 @@
 
 - 至少一条成片：链进入 done，失败条计数与错误摘要落 totals，供成片库 / 作业中心定位
   重试，不因部分失败把已有成片挡在「待处理」；
+- 成片自检判红且同批有通过自检的好片：好片照常结算交付，红片记明待核对、默认不自动交付；
+  全批判红则在重规划预算内自动退回规划换角度重生成，预算耗尽才转 waiting_human；
 - 零成片且有失败：按致命错误 / 连败阈值归约原因并转 waiting_human；
 - 全部被取消或根本没有导出：转 waiting_human 由人确认，不假装完成。
 
@@ -42,6 +44,20 @@ REASON_SELFCHECK_FAILED = decide_mod.REASON_SELFCHECK_FAILED
 SELFCHECK_ACK_KEY = decide_mod.SELFCHECK_ACK_KEY
 
 OUTCOME_DONE = "done"
+
+#: 自检判红且仍有重规划预算：退回规划阶段换角度重生成一轮。
+OUTCOME_REPLAN = "replan"
+
+#: 自动重规划预算（轮）的兜底值，与无人值守策略同一口径。
+_DEFAULT_MAX_REPLANS = 1
+
+#: totals 里记录重规划轮数 / 待排除方案 / 原因的键，与 flows.chain_reconcile 同一口径。
+REPLAN_ROUNDS_KEY = getattr(decide_mod, "REPLAN_ROUNDS_KEY", "replan_rounds")
+PENDING_EXCLUDE_PLAN_IDS_KEY = getattr(
+    decide_mod, "PENDING_EXCLUDE_PLAN_IDS_KEY", "pending_exclude_plan_ids"
+)
+LAST_REPLAN_REASON_KEY = "last_replan_reason"
+REPLAN_REASON_SELFCHECK = "selfcheck_failed"
 
 _ACTIVE_STATUSES = (exports_repo.STATUS_PENDING, exports_repo.STATUS_RUNNING)
 
@@ -154,6 +170,133 @@ def _notify(context: Any, level: str, message: str) -> None:
         log(level, message)
 
 
+def _commit_replan(
+    context: Any,
+    chain: dict[str, Any],
+    totals: dict[str, Any],
+) -> dict[str, Any] | None:
+    """把链退回规划阶段并清掉旧批次游标（CAS）；用户已暂停 / 取消则不迁回。"""
+    current = chain
+    for _attempt in range(2):
+        if current["status"] not in (chains.STATUS_RUNNING, chains.STATUS_ENROLLED):
+            return None
+        try:
+            return chains.update_state(
+                context.conn,
+                current["id"],
+                current["version"],
+                stage=chains.STAGE_PLANNING,
+                plan_batch_id=None,
+                export_batch_id=None,
+                totals=totals,
+                waiting=[],
+                reset_stop_reason=True,
+            )
+        except chains.ChainVersionConflict:
+            latest = chains.get(context.conn, current["id"])
+            if latest is None:
+                raise chains.ChainNotFound(current["id"]) from None
+            current = latest
+    return None
+
+
+def _replan_after_selfcheck(
+    context: Any,
+    chain: dict[str, Any],
+    *,
+    red: list[dict[str, Any]],
+    totals: dict[str, Any],
+    max_replans: int,
+) -> AdvanceResult | None:
+    """全批成片自检判红时在预算内退回规划换角度重生成；预算耗尽返回 None。"""
+    rounds = int(totals.get(REPLAN_ROUNDS_KEY) or 0)
+    if rounds >= max_replans:
+        return None
+    plan_ids: list[str] = []
+    for row in red:
+        plan_id = str(row.get("narration_plan_id") or "").strip()
+        if plan_id and plan_id not in plan_ids:
+            plan_ids.append(plan_id)
+    next_round = rounds + 1
+    totals[REPLAN_ROUNDS_KEY] = next_round
+    totals[PENDING_EXCLUDE_PLAN_IDS_KEY] = plan_ids
+    totals[LAST_REPLAN_REASON_KEY] = REPLAN_REASON_SELFCHECK
+    updated = _commit_replan(context, chain, totals)
+    if updated is None:
+        return None
+    message = f"成片自检未达标，已自动换角度重新生成（第 {next_round} 轮）"
+    _notify(context, "info", message)
+    return AdvanceResult(OUTCOME_REPLAN, updated, None, message)
+
+
+def _settle_completed(
+    context: Any,
+    chain: dict[str, Any],
+    batch_id: str,
+    *,
+    completed: list[dict[str, Any]],
+    failed: list[dict[str, Any]],
+    totals: dict[str, Any],
+    policy: autopilot.AutopilotPolicy | None,
+) -> AdvanceResult:
+    """本批已有成片时的结算：自检判红只约束红片本身，不拖住已通过自检的好片。"""
+    red = [row for row in completed if str(row.get("selfcheck_state") or "") == "failed"]
+    passed = len(completed) - len(red)
+    acked = bool(totals.get(SELFCHECK_ACK_KEY))
+    if not red:
+        totals.pop("selfcheck_failed", None)
+        totals.pop("selfcheck_failed_export_ids", None)
+    if red and not acked:
+        if failed:
+            totals["render_errors"] = _error_digest(failed)
+        totals["selfcheck_failed"] = len(red)
+        totals["selfcheck_failed_export_ids"] = [str(row.get("id") or "") for row in red]
+        labels = _selfcheck_failed_labels(red)
+        detail = f"（{'、'.join(labels)}）" if labels else ""
+        if passed > 0:
+            updated = _commit_terminal(
+                context, chain, status=chains.STATUS_DONE, totals=totals
+            )
+            message = (
+                f"自动出片完成：{passed} 条成片通过自检；{len(red)} 条自检未达标{detail}"
+                "已标记待核对，不自动交付"
+            )
+            if failed:
+                message += f"；{len(failed)} 条渲染失败可在成片库重试"
+            _notify(context, "info", message)
+            return AdvanceResult(OUTCOME_DONE, updated, batch_id, message)
+        pol = policy or autopilot.load_policy(getattr(context, "settings", None) or {})
+        replanned = _replan_after_selfcheck(
+            context,
+            chain,
+            red=red,
+            totals=totals,
+            max_replans=int(getattr(pol, "max_replans", _DEFAULT_MAX_REPLANS)),
+        )
+        if replanned is not None:
+            return replanned
+        rounds = int(totals.get(REPLAN_ROUNDS_KEY) or 0)
+        prefix = f"已自动重新生成 {rounds} 轮，仍未通过成片自检：" if rounds else ""
+        return _wait(
+            context,
+            chain,
+            reason_code=REASON_SELFCHECK_FAILED,
+            message=(
+                f"{prefix}{len(red)} 条成片自检未达标{detail}，默认不自动交付；"
+                "请到成片库核对后点「继续」放行"
+            ),
+            totals=totals,
+        )
+    if failed:
+        totals["render_errors"] = _error_digest(failed)
+    updated = _commit_terminal(context, chain, status=chains.STATUS_DONE, totals=totals)
+    message = f"自动出片完成：{len(completed)} 条成片"
+    if failed:
+        message += f"，{len(failed)} 条渲染失败可在成片库重试"
+    _notify(context, "info", message)
+    return AdvanceResult(OUTCOME_DONE, updated, batch_id, message)
+
+
 def _wait(
     context: Any,
     chain: dict[str, Any],
@@ -212,34 +355,15 @@ def run_render_phase(
     totals["render_cancelled"] = len(cancelled)
 
     if completed:
-        red = [row for row in completed if str(row.get("selfcheck_state") or "") == "failed"]
-        acked = bool(totals.get(SELFCHECK_ACK_KEY))
-        if red and not acked:
-            if failed:
-                totals["render_errors"] = _error_digest(failed)
-            totals["selfcheck_failed"] = len(red)
-            labels = _selfcheck_failed_labels(red)
-            detail = f"（{'、'.join(labels)}）" if labels else ""
-            return _wait(
-                context,
-                chain,
-                reason_code=REASON_SELFCHECK_FAILED,
-                message=(
-                    f"{len(red)} 条成片自检未达标{detail}，默认不自动交付；"
-                    "请到成片库核对后点「继续」放行"
-                ),
-                totals=totals,
-            )
-        if failed:
-            totals["render_errors"] = _error_digest(failed)
-        updated = _commit_terminal(
-            context, chain, status=chains.STATUS_DONE, totals=totals
+        return _settle_completed(
+            context,
+            chain,
+            batch_id,
+            completed=completed,
+            failed=failed,
+            totals=totals,
+            policy=policy,
         )
-        message = f"自动出片完成：{len(completed)} 条成片"
-        if failed:
-            message += f"，{len(failed)} 条渲染失败可在成片库重试"
-        _notify(context, "info", message)
-        return AdvanceResult(OUTCOME_DONE, updated, batch_id, message)
 
     if failed:
         reason = job_errors.STOP_FAILURE_CIRCUIT
