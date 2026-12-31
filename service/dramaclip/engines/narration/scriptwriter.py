@@ -39,6 +39,7 @@ _MIN_BODY_SEGMENTS = 4
 _EPISODE_LINE_CAP = 80
 _TOTAL_LINE_CAP = 500
 _MIN_LINES_PER_EPISODE = 3  # 集数再多，每集也至少露面的保底线
+_MAX_HIGHLIGHTS = 4  # 强拍标注确定性上限：全标 true 就退化成「拍拍都停」
 _MAX_ATTEMPTS = 3  # 首次 + 最多 2 次重试：网关抖动与模型手滑都不该一次判死
 # 网络类失败（LlmUnavailable）的退避：端点停顿窗口常在分钟级，背靠背重试只会
 # 再撞一次（2026-10-06 真机：内心独白变体连续两次读超时整条报废）。格式类失败不退避。
@@ -160,19 +161,15 @@ _STRUCTURE_PROMPT_TMPL = (
 - {cta_three_part}
 - {adjacent_episode_jump}
 - {speaker_tag_realname}关键台词可原样引用（加引号）增强真实感。
-
 【强拍与语气（都可选，拿不准就留空）】
 - highlight：全文挑 2~4 个最强拍段标 true（枪响/死亡/重大反转/开场炸点这一级）——这些段的解说结束后画面会留一拍原声呼吸（旁白停、剧情声透出来收尾）；留白是标点不是空格，段段都停等于没停。
-- emo：每段可标一个语气档：urgent 紧迫 / angry 压着怒气 / sad 低沉悲伤 / afraid 发虚恐惧 / surprised 突然拔高 / suspense 压低留白 / calm 平实交代；认不出的档位会被丢弃。
-- 语气只标在这段本来就有的情绪上，不为凑语气改事实、加词、换说法或拆句，也不删掉交代（谁在做什么、谁对谁、为什么）；标了不加分，不标不扣分，同一档连用三段以上就换一档或留空。
+- emo：每段可标一个语气档：urgent 紧迫 / angry 压着怒气 / sad 低沉悲伤 / afraid 发虚恐惧 / surprised 突然拔高 / suspense 压低留白 / calm 平实交代；认不出的档位会被丢弃。语气只标在这段本来就有的情绪上，不为凑语气改事实、加词、换说法或拆句，也不删掉交代（谁在做什么、谁对谁、为什么）；标了不加分，不标不扣分，同一档连用三段以上就换一档或留空。
 
 【格式】
 {json_only}
     """
 )
 _STRUCTURE_PROMPT = _assemble_rules(_STRUCTURE_PROMPT_TMPL)
-
-
 
 
 _PERSON_RULE = RULE_TEXTS["person_consistent"]
@@ -265,12 +262,6 @@ class ScriptSegment(BaseModel):
     highlight: bool = False
     emo: str = ""
 
-    @field_validator("emo")
-    @classmethod
-    def _emotion_label(cls, value: str) -> str:
-        """与整篇线同一口径：语义档或常见中文别名才保留，非法值丢弃为空串。"""
-        return normalize_emotion(value)
-
 
 class Script(BaseModel):
     """解说剧本：钩子 + 正文片段 + 结尾引导。"""
@@ -288,15 +279,15 @@ class Script(BaseModel):
 
     @field_validator("segments")
     @classmethod
-    def _cn_numeral_segments(
-        cls, segments: list[ScriptSegment]
-    ) -> list[ScriptSegment]:
+    def _cn_numeral_segments(cls, segments: list[ScriptSegment]) -> list[ScriptSegment]:
         for segment in segments:
             segment.text = repair_narration(segment.text)
+            segment.emo = normalize_emotion(segment.emo)
         return segments
     # 清洗层吃掉的段数（未知集号/越界/重叠/空文案）：随剧本一路带到方案卡，
     # 界面据此说"剧本丢弃 N 段"，不再让方案看起来天生就这么长。
     dropped_segments: int = 0
+    highlights_clamped: int = 0  # 超出强拍上限被置 False 的段数（进留痕）
 
 
 def _require_explicit_episode(raw: Any, durations: dict[int, float]) -> None:
@@ -365,9 +356,17 @@ def _sanitize_episodes(raw: Any, durations: dict[int, float]) -> tuple[Script | 
     ]
     if len(kept) < _MIN_SEGMENTS:
         return None, clamped
+    flagged = [index for index, segment in enumerate(kept) if segment.highlight]
+    over = flagged[_MAX_HIGHLIGHTS:]
+    for index in over:
+        kept[index] = kept[index].model_copy(update={"highlight": False})
+    if over:
+        logger.info("剧本强拍标注钳制：%d 段超出上限 %d", len(over), _MAX_HIGHLIGHTS)
     dropped = len(script.segments) - len(kept)
     return (
-        script.model_copy(update={"segments": kept, "dropped_segments": dropped}),
+        script.model_copy(update={
+            "segments": kept, "dropped_segments": dropped, "highlights_clamped": len(over),
+        }),
         clamped,
     )
 
@@ -441,9 +440,7 @@ def format_transcript_episodes(
     if not usable:
         return ""
     quota = transcript_sampling_quota(
-        len(usable),
-        total_cap=total_cap,
-        episode_cap=episode_cap,
+        len(usable), total_cap=total_cap, episode_cap=episode_cap,
         min_lines_per_episode=min_lines_per_episode,
     )
     lines: list[str] = []
@@ -471,14 +468,9 @@ def format_transcript_episodes(
         lines.extend(rendered)
         kept += len(rendered)
     total_segments = sum(len(ep["segments"]) for ep in usable)
-    lines.append(
-        _transcript_note(
-            episode_count=len(usable),
-            total_segments=total_segments,
-            quota=quota,
-            kept=kept,
-        )
-    )
+    lines.append(_transcript_note(
+        episode_count=len(usable), total_segments=total_segments, quota=quota, kept=kept
+    ))
     return "\n".join(lines)
 
 
@@ -570,8 +562,7 @@ def _mute_canvas_spans(
     """
     parsed_spans = sorted(
         (float(seg.get("start") or 0.0), float(seg.get("end") or 0.0))
-        for seg in segments
-        if float(seg.get("end") or 0.0) > float(seg.get("start") or 0.0)
+        for seg in segments if float(seg.get("end") or 0.0) > float(seg.get("start") or 0.0)
     )
     frame_ts = [float(frame.get("t") or 0.0) for frame in frames]
     horizon = max([*frame_ts, *(end for _s, end in parsed_spans), duration, 0.0])
@@ -587,11 +578,8 @@ def _mute_canvas_spans(
     for start, end in runs:
         if end - start < _MUTE_CANVAS_MIN_S:
             continue
-        inside = [
-            frame
-            for frame in frames
-            if start - 1e-6 <= float(frame.get("t") or 0.0) <= end + 1e-6
-        ]
+        inside = [frame for frame in frames
+                  if start - 1e-6 <= float(frame.get("t") or 0.0) <= end + 1e-6]
         if not inside:
             continue
         score = sum(float(f.get("watch_score") or 5) for f in inside) / len(inside)
@@ -609,8 +597,7 @@ def format_mute_canvas(episode_inputs: list[dict[str, Any]]) -> str:
     blocks: list[str] = []
     for episode in episode_inputs:
         spans = _mute_canvas_spans(
-            list(episode.get("segments") or []),
-            list(episode.get("visual_track") or []),
+            list(episode.get("segments") or []), list(episode.get("visual_track") or []),
             float(episode.get("duration") or 0.0),
         )
         if not spans:
@@ -694,10 +681,7 @@ def write_script_episodes(
 ) -> Script:
     """跨集剧本：读多集转写（每集一个「【第N集】」分组），产出带集号的跨集故事剧本。
     """
-    durations = {
-        int(episode["number"]): float(episode.get("duration") or 0.0)
-        for episode in episode_inputs
-    }
+    durations = {int(ep["number"]): float(ep.get("duration") or 0.0) for ep in episode_inputs}
     system, user_prompt = build_script_request(
         episode_inputs,
         project_name=project_name,
@@ -782,6 +766,7 @@ def write_script_episodes(
                 "segments_kept": len(script.segments) if script is not None else 0,
                 "segments_dropped": script.dropped_segments if script is not None else 0,
                 "segments_clamped": clamped,
+                "highlights_clamped": script.highlights_clamped if script is not None else 0,
             }
         )
         last_attempt = attempt == _MAX_ATTEMPTS - 1

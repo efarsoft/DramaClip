@@ -733,3 +733,27 @@ def test_script_segment_emo_is_normalized_and_highlight_is_kept() -> None:
     script = _run(FakeLLM([payload]))
     assert [segment.emo for segment in script.segments] == ["angry", "", ""]
     assert [segment.highlight for segment in script.segments] == [True, False, False]
+
+
+def test_highlights_are_clamped_to_cap_and_counted_in_trace(tmp_path) -> None:
+    """模型全标强拍会让每段都停一拍：按句序只留前 4 个，裁剪数进留痕。"""
+    segments = [
+        {
+            "episode": 1, "start": i * 5.0, "end": i * 5.0 + 4.0,
+            "text": f"第{i}段", "highlight": True,
+        }
+        for i in range(1, 7)
+    ]
+    trace = tmp_path / "llm_script.json"
+    script = write_script_episodes(
+        FakeLLM([dict(_VALID_PAYLOAD, segments=segments)]),
+        _EPISODES,
+        project_name="测试剧",
+        angle_block="",
+        trace_path=trace,
+        min_segments=2,
+    )
+    assert [segment.highlight for segment in script.segments] == [True] * 4 + [False] * 2
+    assert script.highlights_clamped == 2
+    attempt = json.loads(trace.read_text(encoding="utf-8"))["attempts"][-1]
+    assert attempt["highlights_clamped"] == 2
