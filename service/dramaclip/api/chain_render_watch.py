@@ -4,7 +4,8 @@
 成片。仍有 pending/running 时不写链（避免轮询空转推高版本）；全部终态后：
 
 - 至少一条成片：链进入 done，失败条计数与错误摘要落 totals，供成片库 / 作业中心定位
-  重试，不因部分失败把已有成片挡在「待处理」；
+  重试，不因部分失败把已有成片挡在「待处理」；交付的好片顺带把逐平台发布包落到
+  成片旁的 `.publish.json`，免去人工再点一次导出发布物料；
 - 成片自检判红且同批有通过自检的好片：好片照常结算交付，红片记明待核对、默认不自动交付；
   全批判红则在重规划预算内自动退回规划换角度重生成，预算耗尽才转 waiting_human；
 - 零成片且有失败：按致命错误 / 连败阈值归约原因并转 waiting_human；
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from dramaclip.api.chain_reconciler import AdvanceResult
@@ -248,6 +250,38 @@ def _replan_after_selfcheck(
     return AdvanceResult(OUTCOME_REPLAN, updated, None, message)
 
 
+def _archive_publish_packs(
+    context: Any, rows: list[dict[str, Any]]
+) -> list[str]:
+    """交付成片时把逐平台发布包落到成片旁的 `.publish.json`（增强项，失败不挡结算）。"""
+    from dramaclip.api import narration as narration_api
+
+    archived: list[str] = []
+    for row in rows:
+        export_id = str(row.get("id") or "").strip()
+        plan_id = str(row.get("narration_plan_id") or "").strip()
+        output_path = str(row.get("output_path") or "").strip()
+        if not export_id or not plan_id or not output_path:
+            continue
+        try:
+            pack = narration_api.publish_pack(context, {"plan_id": plan_id})
+            payload = {
+                "schema": "dramaclip.publish_pack.v1",
+                "export_id": export_id,
+                "plan_id": plan_id,
+                "project_id": str(row.get("project_id") or ""),
+                **pack,
+            }
+            Path(output_path).with_suffix(".publish.json").write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except Exception:  # noqa: BLE001 - 发布物料是增强项，失败不挡成片结算
+            _LOGGER.debug("归档发布物料失败 export_id=%s", export_id, exc_info=True)
+            continue
+        archived.append(export_id)
+    return archived
+
+
 def _settle_completed(
     context: Any,
     chain: dict[str, Any],
@@ -273,6 +307,12 @@ def _settle_completed(
         labels = _selfcheck_failed_labels(red)
         detail = f"（{'、'.join(labels)}）" if labels else ""
         if passed > 0:
+            archived = _archive_publish_packs(
+                context,
+                [r for r in completed if str(r.get("selfcheck_state") or "") != "failed"],
+            )
+            if archived:
+                totals["publish_packs_archived"] = archived
             updated = _commit_terminal(
                 context, chain, status=chains.STATUS_DONE, totals=totals
             )
@@ -280,6 +320,8 @@ def _settle_completed(
                 f"自动出片完成：{passed} 条成片通过自检；{len(red)} 条自检未达标{detail}"
                 "已标记待核对，不自动交付"
             )
+            if archived:
+                message += f"；发布物料已归档 {len(archived)} 份"
             if failed:
                 message += f"；{len(failed)} 条渲染失败可在成片库重试"
             _notify(context, "info", message)
@@ -312,8 +354,13 @@ def _settle_completed(
         )
     if failed:
         totals["render_errors"] = _error_digest(failed)
+    archived = _archive_publish_packs(context, completed)
+    if archived:
+        totals["publish_packs_archived"] = archived
     updated = _commit_terminal(context, chain, status=chains.STATUS_DONE, totals=totals)
     message = f"自动出片完成：{len(completed)} 条成片"
+    if archived:
+        message += f"；发布物料已归档 {len(archived)} 份"
     if failed:
         message += f"，{len(failed)} 条渲染失败可在成片库重试"
     _notify(context, "info", message)

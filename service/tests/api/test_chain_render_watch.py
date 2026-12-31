@@ -198,6 +198,57 @@ def test_active_render_stays_without_version_bump(
     assert fresh["version"] == chain["version"]
 
 
+def test_done_settlement_archives_publish_pack_next_to_film(
+    memory_db: sqlite3.Connection, project: str, tmp_path
+) -> None:
+    plan = _plan(memory_db, project)
+    plans_repo.set_titles(
+        memory_db,
+        plan["id"],
+        json.dumps([{"text": "她转身那一刻", "selected": True}], ensure_ascii=False),
+    )
+    plans_repo.set_publish_meta(
+        memory_db, plan["id"], json.dumps({"caption": "钩子", "tags": ["逆袭"]})
+    )
+    eid = exports_repo.create(memory_db, project, plan["id"], "quick_cut")
+    film = tmp_path / "film.mp4"
+    exports_repo.mark_completed(memory_db, eid, str(film))
+    _set_selfcheck(memory_db, eid, "passed", {"duration": {"pass": True}})
+    chain = _rendering_chain(memory_db, project)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_DONE
+    archive = film.with_suffix(".publish.json")
+    assert archive.is_file()
+    payload = json.loads(archive.read_text(encoding="utf-8"))
+    assert payload["export_id"] == eid
+    assert payload["title"] == "她转身那一刻"
+    assert payload["platforms"]["抖音"]["tags"]
+    assert len(payload["checklist"]) == 5
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["totals"]["publish_packs_archived"] == [eid]
+
+
+def test_publish_pack_archive_failure_does_not_block_delivery(
+    memory_db: sqlite3.Connection, project: str, tmp_path
+) -> None:
+    plan = _plan(memory_db, project)
+    eid = exports_repo.create(memory_db, project, plan["id"], "quick_cut")
+    exports_repo.mark_completed(
+        memory_db, eid, str(tmp_path / "no_such_dir" / "film.mp4")
+    )
+    _set_selfcheck(memory_db, eid, "passed", {"duration": {"pass": True}})
+    chain = _rendering_chain(memory_db, project)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_DONE
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_DONE
+    assert "publish_packs_archived" not in fresh["totals"]
+
+
 def test_passing_batch_clears_stale_selfcheck_counters(
     memory_db: sqlite3.Connection, project: str
 ) -> None:
