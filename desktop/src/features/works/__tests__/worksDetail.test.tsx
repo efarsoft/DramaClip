@@ -138,7 +138,10 @@ beforeEach(() => {
     cta_options: [], platforms: {}, checklist: [],
   });
   api.setCta.mockResolvedValue({ ok: true, cta_id: null });
-  api.platformCovers.mockResolvedValue({ ok: true, covers: {}, skipped: {} });
+  api.platformCovers.mockResolvedValue({
+    ok: true, covers: {}, skipped: {},
+    ai_covers: { status: 'disabled', reason: '未配置云端图片模型', candidates: [] },
+  });
   // 旁挂时间轴默认「文件不在」：详情页其余用例不该被一次真实的读盘失败刷屏
   stubSrtFetch({ ok: false, status: 404 });
 });
@@ -531,5 +534,56 @@ describe('逐平台发布包', () => {
     page();
     expect(await screen.findByText('当选标题')).toBeTruthy();
     expect(screen.getByRole('button', { name: /复制清单/ }).hasAttribute('disabled')).toBe(true);
+  });
+});
+
+describe('AI 备选封面', () => {
+  const readyManifest = {
+    status: 'ready' as const,
+    selected: null,
+    candidates: [
+      { id: 'clean', path: 'D:/data/covers/e1.ai.clean.jpg', prompt: 'clean', model: 'gpt-image-1', ai_generated: true },
+      { id: 'poster', path: 'D:/data/covers/e1.ai.poster.jpg', prompt: 'poster', model: 'gpt-image-1', ai_generated: true },
+    ],
+  };
+
+  it('展示两版候选并可选用为发布封面；取消选用传空 cover_id', async () => {
+    api.platformCovers.mockImplementation((_id: string, options?: { action?: string; coverId?: string }) => {
+      if (options?.action === 'select_ai_cover') {
+        return Promise.resolve({
+          ok: true,
+          covers: {},
+          skipped: {},
+          ai_covers: { ...readyManifest, selected: options.coverId === '' ? null : options.coverId },
+        });
+      }
+      return Promise.resolve({ ok: true, covers: {}, skipped: {}, ai_covers: readyManifest });
+    });
+    page();
+    const buttons = await screen.findAllByRole('button', { name: /选为发布封面/ });
+    expect(buttons).toHaveLength(2);
+    expect(screen.getByAltText('AI 候选封面 去字扩图').getAttribute('src')).toContain('dramaclip://local/');
+    const first = buttons[0];
+    if (first === undefined) throw new Error('AI 候选封面按钮不在场');
+    fireEvent.click(first);
+    expect(await screen.findByText('去字扩图（已选用）')).toBeTruthy();
+    expect(api.platformCovers).toHaveBeenCalledWith('w1', { action: 'select_ai_cover', coverId: 'clean' });
+    fireEvent.click(await screen.findByRole('button', { name: /取消选用/ }));
+    await vi.waitFor(() => {
+      expect(api.platformCovers).toHaveBeenCalledWith('w1', { action: 'select_ai_cover', coverId: '' });
+      expect(screen.queryByRole('button', { name: /取消选用/ })).toBeNull();
+    });
+  });
+
+  it('读取失败展示原文并可刷新恢复', async () => {
+    api.platformCovers.mockRejectedValueOnce(new Error('服务未就绪'));
+    page();
+    expect(await screen.findByText(/AI 备选封面读取失败：服务未就绪/)).toBeTruthy();
+    api.platformCovers.mockResolvedValue({
+      ok: true, covers: {}, skipped: {},
+      ai_covers: { status: 'disabled', reason: '未配置云端图片模型', candidates: [] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /刷新 AI 封面/ }));
+    expect(await screen.findByText('未配置云端图片模型')).toBeTruthy();
   });
 });

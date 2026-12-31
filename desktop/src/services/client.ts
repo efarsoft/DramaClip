@@ -543,6 +543,37 @@ const forcePayload = (options?: ExportForceOptions): Record<string, unknown> => 
   ...(options?.overrideReason ? { override_reason: options.overrideReason } : {}),
 });
 
+/** AI 备选封面候选：模型、提示词、AI 生成标记与安全区校验结果。 */
+export interface AiCoverCandidate {
+  readonly id: string;
+  readonly path: string;
+  readonly prompt: string;
+  readonly model: string;
+  readonly ai_generated: boolean;
+  readonly safe_zone?: { readonly ratio: readonly number[]; readonly size: readonly number[]; readonly pass: boolean };
+  readonly note?: string;
+}
+
+/** AI 备选封面清单：ready 时含两版候选，selected 为已选用 id（null 未选）。 */
+export interface AiCoversManifest {
+  readonly status: 'ready' | 'disabled' | 'pending' | 'skipped';
+  readonly reason?: string;
+  readonly candidates: readonly AiCoverCandidate[];
+  readonly selected?: string | null;
+  readonly model?: string;
+  readonly provider?: string;
+  readonly skipped?: readonly { readonly id: string; readonly reason: string }[];
+}
+
+export interface PlatformCoversResult {
+  readonly ok: boolean;
+  readonly covers: Record<string, string>;
+  readonly skipped: Record<string, string>;
+  readonly ai_covers?: AiCoversManifest;
+}
+
+export type PlatformCoversAction = 'generate' | 'ai_covers' | 'select_ai_cover';
+
 export const exportApi = {
   submit: (planIds: string[], options?: ExportForceOptions): Promise<ExportSubmitResult> =>
     rpc<ExportSubmitResult>('export.submit', { plan_ids: planIds, ...forcePayload(options) }),
@@ -572,12 +603,16 @@ export const exportApi = {
     rpc<ExportJob[]>('export.list', { project_id: projectId }),
   ensureCovers: (limit = 200): Promise<{ ok: boolean; generated: number }> =>
     rpc<{ ok: boolean; generated: number }>('export.ensure_covers', { limit }),
-  /** 逐平台封面重裁（小红书 3:4/B站 16:10/视频号 6:7）；失败进 skipped 不挡发布。 */
+  /** 逐平台封面重裁（小红书 3:4/B站 16:10/视频号 6:7）；action 可读取或选用 AI 备选封面。 */
   platformCovers: (
     exportId: string,
-  ): Promise<{ ok: boolean; covers: Record<string, string>; skipped: Record<string, string> }> =>
-    rpc<{ ok: boolean; covers: Record<string, string>; skipped: Record<string, string> }>(
-      'export.platform_covers', { export_id: exportId }),
+    options?: { action?: PlatformCoversAction; coverId?: string },
+  ): Promise<PlatformCoversResult> =>
+    rpc<PlatformCoversResult>('export.platform_covers', {
+      export_id: exportId,
+      ...(options?.action ? { action: options.action } : {}),
+      ...(options?.coverId !== undefined ? { cover_id: options.coverId } : {}),
+    }),
   get: (exportId: string): Promise<ExportJob> =>
     rpc<ExportJob>('export.get', { export_id: exportId }),
   /** 删除成片（§3.4）：服务端把文件移入 .trash/<日期>/ 后删记录；missing=盘上已缺的文件。 */

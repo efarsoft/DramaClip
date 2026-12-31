@@ -9,6 +9,7 @@ import { PageSection } from '../../components/layout/PageKit';
 import { exportApi, mediaUrl, titlesApi } from '../../services/client';
 import { errorText } from '../engines/errorText';
 import { tokens } from '../../styles/theme';
+import { AiCoverSection } from './AiCoverSection';
 
 const PLATFORMS = ['抖音', '视频号', '快手', '小红书', 'B站'];
 
@@ -189,6 +190,7 @@ export function PlatformPackSection({
           <PublishChecklist items={pack?.checklist ?? []} />
         </div>
       )}
+      <AiCoverSection exportId={exportId} />
     </PageSection>
   );
 }
