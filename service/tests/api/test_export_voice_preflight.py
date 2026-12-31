@@ -694,3 +694,105 @@ def test_ensure_voiced_passes_dual_mode_to_clone_voice(
             context, {"id": "export-test", "project_id": project_id}, plan
         )
     assert captured["mode"] == "dual_host_chat"
+
+
+def _bind_audiocpp_profile(
+    memory_db: sqlite3.Connection, tmp_path: Path, project_id: str
+) -> dict[str, Any]:
+    from dramaclip.infra.storage.repos import voice_profiles as profiles_repo
+
+    model_dir = tmp_path / "models" / "tts" / "audiocpp" / "index_tts2"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    (model_dir / "model.gguf").write_bytes(b"gguf")
+    main_ref = tmp_path / "bound.wav"
+    main_ref.write_bytes(b"riff")
+    profile = profiles_repo.create(
+        memory_db,
+        name="项目绑定音色",
+        engine="audiocpp",
+        kind="reference",
+        payload=str(main_ref),
+        source="upload",
+        qc={"usable": True},
+    )
+    profiles_repo.set_project_voice(memory_db, project_id, str(profile["id"]))
+    return profile
+
+
+def _stub_dual_extract(monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> None:
+    from dramaclip.engines.tts import auto_voice
+
+    def fake_extract(
+        _analysis: Any, data_dir: Path, _episodes: list[dict[str, Any]], **kwargs: Any
+    ) -> dict[str, Any]:
+        speaker = str(kwargs.get("speaker") or "")
+        calls.append(speaker)
+        path = data_dir / "voices" / f"{speaker}.wav"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"riff")
+        return {"path": str(path), "speaker": speaker, "seconds": 8.0}
+
+    monkeypatch.setattr(auto_voice, "extract_auto_voice", fake_extract)
+
+
+def test_ensure_clone_voice_dual_with_bound_profile_fills_slots_only(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """项目绑定音色卡时双人模式仍自动补 A/B 槽，不改写主键也不解绑。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    _seed_two_speakers(memory_db, project_id)
+    from dramaclip.infra.storage.repos import settings as settings_repo
+    from dramaclip.infra.storage.repos import voice_profiles as profiles_repo
+
+    profile = _bind_audiocpp_profile(memory_db, tmp_path, project_id)
+    old_main = tmp_path / "old-global.wav"
+    old_main.write_bytes(b"riff")
+    settings_repo.set_value(memory_db, "tts.voice.audiocpp", str(old_main))
+    calls: list[str] = []
+    _stub_dual_extract(monkeypatch, calls)
+    context = SimpleNamespace(conn=memory_db, data_dir=tmp_path, notifier=_log_only_notifier())
+    settings = _settings("audiocpp", str(old_main))
+
+    export_api._ensure_clone_voice(
+        context, {}, project_id, episodes_repo, settings,  # type: ignore[arg-type]
+        mode="dual_host_chat",
+    )
+
+    stored = settings_repo.get_all(memory_db)
+    assert calls == ["角色A", "角色B"]
+    assert stored["tts.voice.audiocpp.a"].endswith("角色A.wav")
+    assert stored["tts.voice.audiocpp.b"].endswith("角色B.wav")
+    assert stored["tts.voice.audiocpp"] == str(old_main)
+    assert settings["tts.voice.audiocpp"] == str(old_main)
+    assert profiles_repo.project_voice_id(memory_db, project_id) == str(profile["id"])
+    assert (
+        export_gate.dual_voice_warning_or_none(
+            context, _dual_plan(), project_id, settings=settings, profile=profile
+        )
+        is None
+    )
+
+
+def test_ensure_clone_voice_with_bound_profile_skips_dialogue_extraction(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """绑定音色卡后单人模式不自动提取，不往全局键写另一段声音。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    from dramaclip.engines.tts import auto_voice
+    from dramaclip.infra.storage.repos import settings as settings_repo
+
+    _bind_audiocpp_profile(memory_db, tmp_path, project_id)
+    def fail_extract(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("绑定音色卡时不应自动提取主音色")
+
+    monkeypatch.setattr(auto_voice, "extract_auto_voice", fail_extract)
+    context = SimpleNamespace(conn=memory_db, data_dir=tmp_path, notifier=_log_only_notifier())
+    settings = _settings("audiocpp")
+
+    export_api._ensure_clone_voice(
+        context, {}, project_id, episodes_repo, settings,  # type: ignore[arg-type]
+        mode="dialogue_narration",
+    )
+
+    assert "tts.voice.audiocpp" not in settings_repo.get_all(memory_db)
+    assert not settings.get("tts.voice.audiocpp")

@@ -281,6 +281,8 @@ def _ensure_dual_voice_locked(
     engine: str,
     voice_key: str,
     voice_reports: list[dict[str, Any]] | None,
+    *,
+    fill_main: bool = True,
 ) -> None:
     from dramaclip.infra.storage.repos import settings as settings_repo
 
@@ -289,7 +291,7 @@ def _ensure_dual_voice_locked(
     slot_a = f"{voice_key}.a"
     slot_b = f"{voice_key}.b"
     need_slots = not state[slot_a] or not state[slot_b]
-    need_main = not state[voice_key]
+    need_main = fill_main and not state[voice_key]
     if not need_slots and not need_main:
         return
     episode_rows, analysis_by_id = _clone_episode_rows(context, project_id, episodes_repo)
@@ -304,7 +306,7 @@ def _ensure_dual_voice_locked(
             voice_reports,
         )
         state = _dual_slot_state(settings, settings_repo.get_all(context.conn), voice_key)
-    if not state[voice_key]:
+    if fill_main and not state[voice_key]:
         if state[slot_a]:
             _store_setting(context, settings, voice_key, state[slot_a])
         else:
@@ -342,6 +344,9 @@ def _ensure_clone_voice(
     双人模式额外为 `tts.voice.<引擎>.a/.b` 各提取一位说话人的参考音；
     主键缺失时复用 A 槽路径。说话人不足两人或单槽提取失败时不写假槽位，
     保留原配置并交给双人同源预检告警。
+
+    项目绑定了音色卡时，主音色由卡决定：单人不自动提取；双人只补缺失的
+    A/B 槽且绝不改写主键，避免全局键覆盖项目卡、造成旁白与对谈口径分叉。
     """
     from dramaclip.engines.tts import auto_voice
     from dramaclip.infra.storage.repos import settings as settings_repo
@@ -350,18 +355,14 @@ def _ensure_clone_voice(
     if engine not in _VOICE_NEEDED_ENGINES:
         return
     voice_key = f"tts.voice.{engine}"
+    slot_keys = (f"{voice_key}.a", f"{voice_key}.b")
     dual = mode == "dual_host_chat"
+    bound = _bound_profile(context, project_id) is not None
     if dual:
-        if all(
-            str(settings.get(key) or "").strip()
-            for key in (voice_key, f"{voice_key}.a", f"{voice_key}.b")
-        ):
+        required = slot_keys if bound else (voice_key, *slot_keys)
+        if all(str(settings.get(key) or "").strip() for key in required):
             return
-    elif str(settings.get(voice_key) or "").strip():
-        return  # 已有参考音色
-    if _bound_profile(context, project_id) is not None:
-        # 项目已经明确绑了音色卡：自动提取会把全局键改写成另一段声音，
-        # 出片用的却是卡——两条链各说一套，用户永远听不出是谁在唱反调。
+    elif bound or str(settings.get(voice_key) or "").strip():
         return
     with auto_voice.extract_lock():
         fresh_all = settings_repo.get_all(context.conn)
@@ -375,6 +376,7 @@ def _ensure_clone_voice(
                 engine,
                 voice_key,
                 voice_reports,
+                fill_main=not bound,
             )
             return
         fresh = str(fresh_all.get(voice_key) or "").strip()
