@@ -312,6 +312,104 @@ def test_partial_failure_with_output_still_done_but_recorded(
     assert fresh["totals"]["render_errors"][0]["error"] == "合成超时"
 
 
+def test_partial_failure_auto_retries_before_done(
+    memory_db: sqlite3.Connection, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.api import export as export_api
+
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    failed_id = _export(
+        memory_db,
+        project,
+        plan["id"],
+        status=exports_repo.STATUS_FAILED,
+        error="合成超时",
+    )
+    calls: list[str] = []
+
+    def fake_retry(context, params):
+        calls.append(str(params["export_id"]))
+        return {"job_id": "j1", "export_id": params["export_id"]}
+
+    monkeypatch.setattr(export_api, "retry", fake_retry)
+    chain = _rendering_chain(memory_db, project)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_RETRY
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_RUNNING
+    assert fresh["stage"] == chains.STAGE_RENDERING
+    assert fresh["totals"][watch.RENDER_RETRY_ROUNDS_KEY] == 1
+    assert fresh["totals"][watch.RENDER_RETRY_IDS_KEY] == [failed_id]
+    assert calls == [failed_id]
+
+
+def test_partial_failure_finishes_done_after_retry_budget(
+    memory_db: sqlite3.Connection, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.api import export as export_api
+
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _export(
+        memory_db,
+        project,
+        plan["id"],
+        status=exports_repo.STATUS_FAILED,
+        error="合成超时",
+    )
+    chain = _rendering_chain(memory_db, project)
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        chain["version"],
+        totals={watch.RENDER_RETRY_ROUNDS_KEY: 1},
+    )
+    chain = chains.get(memory_db, chain["id"])
+
+    def fail_if_called(context, params):
+        raise AssertionError("预算耗尽后不应再自动重试")
+
+    monkeypatch.setattr(export_api, "retry", fail_if_called)
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_DONE
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_DONE
+    assert fresh["totals"]["render_failed"] == 1
+    assert "已自动重试 1 轮" in (result.detail or "")
+
+
+def test_partial_failure_with_fatal_error_skips_auto_retry(
+    memory_db: sqlite3.Connection, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.api import export as export_api
+
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _export(
+        memory_db,
+        project,
+        plan["id"],
+        status=exports_repo.STATUS_FAILED,
+        error="401 Unauthorized: invalid api key",
+    )
+    chain = _rendering_chain(memory_db, project)
+
+    def fail_if_called(context, params):
+        raise AssertionError("致命错误不应自动重试")
+
+    monkeypatch.setattr(export_api, "retry", fail_if_called)
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_DONE
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_DONE
+    assert fresh["totals"]["render_failed"] == 1
+
+
 def test_all_failed_below_threshold_waits_with_render_code(
     memory_db: sqlite3.Connection, project: str
 ) -> None:

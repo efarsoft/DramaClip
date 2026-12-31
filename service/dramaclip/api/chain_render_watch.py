@@ -250,6 +250,28 @@ def _replan_after_selfcheck(
     return AdvanceResult(OUTCOME_REPLAN, updated, None, message)
 
 
+def _retry_failed_before_settle(
+    context: Any,
+    chain: dict[str, Any],
+    batch_id: str,
+    *,
+    failed: list[dict[str, Any]],
+    totals: dict[str, Any],
+    policy: autopilot.AutopilotPolicy | None,
+) -> AdvanceResult | None:
+    """同批已有成片但另有失败条：普通失败仍在预算内先自动重投，再等终态结算。"""
+    if not failed:
+        return None
+    if any(job_errors.is_fatal_message(str(row.get("error") or "")) for row in failed):
+        return None
+    pol = policy or autopilot.load_policy(getattr(context, "settings", None) or {})
+    if len(failed) >= pol.failure_limit:
+        return None
+    return _retry_render_failures(
+        context, chain, batch_id, failed=failed, totals=totals
+    )
+
+
 def _archive_publish_packs(
     context: Any, rows: list[dict[str, Any]]
 ) -> list[str]:
@@ -293,6 +315,16 @@ def _settle_completed(
     policy: autopilot.AutopilotPolicy | None,
 ) -> AdvanceResult:
     """本批已有成片时的结算：自检判红只约束红片本身，不拖住已通过自检的好片。"""
+    retried = _retry_failed_before_settle(
+        context,
+        chain,
+        batch_id,
+        failed=failed,
+        totals=totals,
+        policy=policy,
+    )
+    if retried is not None:
+        return retried
     red = [row for row in completed if str(row.get("selfcheck_state") or "") == "failed"]
     passed = len(completed) - len(red)
     acked = bool(totals.get(SELFCHECK_ACK_KEY))
@@ -323,7 +355,9 @@ def _settle_completed(
             if archived:
                 message += f"；发布物料已归档 {len(archived)} 份"
             if failed:
-                message += f"；{len(failed)} 条渲染失败可在成片库重试"
+                retry_rounds = int(totals.get(RENDER_RETRY_ROUNDS_KEY) or 0)
+                retry_note = f"（已自动重试 {retry_rounds} 轮）" if retry_rounds else ""
+                message += f"；{len(failed)} 条渲染失败{retry_note}可在成片库重试"
             _notify(context, "info", message)
             return AdvanceResult(OUTCOME_DONE, updated, batch_id, message)
         pol = policy or autopilot.load_policy(getattr(context, "settings", None) or {})
@@ -362,7 +396,9 @@ def _settle_completed(
     if archived:
         message += f"；发布物料已归档 {len(archived)} 份"
     if failed:
-        message += f"，{len(failed)} 条渲染失败可在成片库重试"
+        retry_rounds = int(totals.get(RENDER_RETRY_ROUNDS_KEY) or 0)
+        retry_note = f"（已自动重试 {retry_rounds} 轮）" if retry_rounds else ""
+        message += f"，{len(failed)} 条渲染失败{retry_note}可在成片库重试"
     _notify(context, "info", message)
     return AdvanceResult(OUTCOME_DONE, updated, batch_id, message)
 
