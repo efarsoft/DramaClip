@@ -136,3 +136,86 @@ def test_plan_data_fixture_shape_is_valid_for_grading() -> None:
     assert draft_race._key(_plan())[0] == 2
     assert draft_race._key(_plan(l1=True))[0] == 1
     assert draft_race._key(_plan(empty=True))[0] == 0
+
+
+def _stub_scores(totals: dict[int, float]) -> object:
+    def fake(rows: list[dict], settings: dict[str, str], **kwargs: object) -> dict:
+        return {
+            str(row["id"]): {"dims": {"hook_power": 8.0}, "total": totals[i], "suggestion": ""}
+            for i, row in enumerate(rows)
+            if i in totals
+        }
+
+    return fake
+
+
+def test_best_of_uses_six_dim_score_within_same_grade() -> None:
+    first, second = _plan(), _plan()
+    winner, index = draft_race.best_of([first, second], scores=[7.0, 8.5])
+    assert index == 1 and winner is second
+
+
+def test_best_of_score_never_overrides_grade() -> None:
+    bad, good = _plan(l1=True), _plan()
+    winner, index = draft_race.best_of([bad, good], scores=[9.8, 5.0])
+    assert index == 1 and winner is good
+
+
+def test_race_uses_six_dim_scores_when_settings_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[list[dict], dict[str, str]]] = []
+    stub = _stub_scores({0: 6.0, 1: 8.5})
+
+    def fake(rows: list[dict], settings: dict[str, str], **kwargs: object) -> dict:
+        calls.append((rows, settings))
+        return stub(rows, settings, **kwargs)  # type: ignore[operator]
+
+    monkeypatch.setattr(draft_race.variant_scoring, "score_variants", fake)
+    drafts = iter([_plan(), _plan()])
+    winner, index = draft_race.race(
+        lambda: next(drafts),
+        2,
+        label="复仇线",
+        log=lambda *_a: None,
+        settings={"llm.provider": "stub"},
+    )
+    assert index == 1, "同 grade 同缺陷时应按六维总分取第二稿"
+    assert len(calls) == 1 and len(calls[0][0]) == 2
+    assert calls[0][0][0]["id"] == "draft0" and calls[0][1] == {"llm.provider": "stub"}
+    assert isinstance(winner, PlanData)
+
+
+def test_race_falls_back_when_scoring_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    logs: list[tuple[str, str]] = []
+
+    def fake(rows: list[dict], settings: dict[str, str], **kwargs: object) -> dict:
+        raise RuntimeError("网关超时")
+
+    monkeypatch.setattr(draft_race.variant_scoring, "score_variants", fake)
+    drafts = iter([_plan(l1=True), _plan()])
+    winner, index = draft_race.race(
+        lambda: next(drafts),
+        2,
+        label="复仇线",
+        log=lambda lv, m: logs.append((lv, m)),
+        settings={},
+    )
+    assert index == 1 and winner.defects == []
+    assert any(lv == "warning" and "六维评分跳过" in m for lv, m in logs)
+
+
+def test_race_falls_back_when_scores_partial(monkeypatch: pytest.MonkeyPatch) -> None:
+    logs: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        draft_race.variant_scoring, "score_variants", _stub_scores({0: 9.0})
+    )
+    winner, index = draft_race.race(
+        lambda: _plan(),
+        2,
+        label="复仇线",
+        log=lambda lv, m: logs.append((lv, m)),
+        settings={},
+    )
+    assert index == 0 and isinstance(winner, PlanData)
+    assert any(lv == "warning" and "六维评分不全" in m for lv, m in logs)

@@ -602,7 +602,7 @@ def _run_plan_variants(
                                 if draft_race.raceable(engine[mode].base)
                                 else 1,
                                 label=variant.name,
-                                log=context.notifier.log,
+                                log=context.notifier.log, settings=settings,
                             )
                             used_ids = sorted(
                                 {segment.episode_id for segment in plan.timeline}
