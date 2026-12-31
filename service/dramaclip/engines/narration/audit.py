@@ -631,16 +631,16 @@ def _invented_anchor_findings(
     ]
     invent_hits: list[tuple[str, str]] = []
     for where, t in targets:
-        for hit in (_QUANTITY_RE.search(t), _TITLE_CLAIM_RE.search(t)):
-            # 「一个/两人」这类两字量词不是硬锚点，直接放过
-            if not hit or len(hit.group(0)) < 3:
-                continue
-            if transcript is not None and _anchor_in_transcript(
-                hit.group(0), transcript_text
-            ):
-                continue
-            invent_hits.append((where, hit.group(0)))
-            break
+        seen: set[str] = set()
+        for regex in (_QUANTITY_RE, _TITLE_CLAIM_RE):
+            for hit in regex.finditer(t):
+                # 「一个/两人」这类两字量词不是硬锚点，直接放过
+                if len(text := hit.group(0)) < 3 or text in seen:
+                    continue
+                if transcript is not None and _anchor_in_transcript(text, transcript_text):
+                    continue
+                seen.add(text)
+                invent_hits.append((where, text))
     return [
         Finding(
             "FUND_NO_INVENTED_ANCHOR", "fund_base", _FS("FUND_NO_INVENTED_ANCHOR"),

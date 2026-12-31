@@ -466,6 +466,27 @@ def test_invented_anchor_only_flags_what_transcript_lacks() -> None:
     assert by_id["FUND_NO_INVENTED_ANCHOR"].passed is False, "转写里没有的硬锚点仍要报"
 
 
+def test_invented_anchor_reports_all_hits_in_one_segment() -> None:
+    """同一段里出现多个转写外硬锚点要全部点名，只报首个会让其余逃过人工复核。"""
+    transcript = [{"episode": 1, "start": 0.0, "end": 4.0, "text": "屋里没人敢动。"}]
+    script = {
+        "hook": "他一口气赔了八千两。",
+        "segments": [
+            _seg_text("他还欠着五千两，指望九千岁给他撑腰。"),
+            _seg_text("她转身走了。"),
+        ],
+        "cta": "点开全集看。",
+    }
+    finding = next(
+        f for f in A.review_script(script, transcript).findings
+        if f.rule_id == "FUND_NO_INVENTED_ANCHOR"
+    )
+    assert finding.passed is False
+    assert "八千两" in finding.message
+    assert "五千两" in finding.message
+    assert "九千岁" in finding.message
+
+
 def test_hook_payoff_flags_unfulfilled_anchor() -> None:
     """钩子抛出「玉佩」正文全部未再现＝标题党悬空（软标记需人工）。"""
     script = {
