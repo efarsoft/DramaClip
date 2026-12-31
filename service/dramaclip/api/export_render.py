@@ -476,6 +476,18 @@ def render_export(
         )  # 封面失败不影响导出成功（源截帧→成片截帧的降级链在 _extract_cover 内）
     except (OSError, ValueError) as exc:
         _note_degraded(context, "封面截帧", "本条成片没有封面（列表用占位图）", exc)
+    try:
+        from dramaclip.api import publish_archive  # noqa: PLC0415 - 延迟导入防环
+
+        publish_archive.archive_pack(
+            context,
+            export_id=export_id,
+            plan_id=str(plan_row["id"]),
+            project_id=project_id,
+            output_path=str(out_path),
+        )
+    except Exception as exc:  # noqa: BLE001 - 发布物料归档失败不挡导出成功
+        _note_degraded(context, "发布物料归档", "成片旁没有发布物料边车", exc)
     return out_path
 
 

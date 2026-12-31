@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import logging
-from pathlib import Path
 from typing import Any
 
 from dramaclip.api.chain_reconciler import AdvanceResult
@@ -275,33 +274,10 @@ def _retry_failed_before_settle(
 def _archive_publish_packs(
     context: Any, rows: list[dict[str, Any]]
 ) -> list[str]:
-    """交付成片时把逐平台发布包落到成片旁的 `.publish.json`（增强项，失败不挡结算）。"""
-    from dramaclip.api import narration as narration_api
+    """交付成片时刷新成片旁的发布物料边车（增强项，失败不挡结算）。"""
+    from dramaclip.api import publish_archive
 
-    archived: list[str] = []
-    for row in rows:
-        export_id = str(row.get("id") or "").strip()
-        plan_id = str(row.get("narration_plan_id") or "").strip()
-        output_path = str(row.get("output_path") or "").strip()
-        if not export_id or not plan_id or not output_path:
-            continue
-        try:
-            pack = narration_api.publish_pack(context, {"plan_id": plan_id})
-            payload = {
-                "schema": "dramaclip.publish_pack.v1",
-                "export_id": export_id,
-                "plan_id": plan_id,
-                "project_id": str(row.get("project_id") or ""),
-                **pack,
-            }
-            Path(output_path).with_suffix(".publish.json").write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-        except Exception:  # noqa: BLE001 - 发布物料是增强项，失败不挡成片结算
-            _LOGGER.debug("归档发布物料失败 export_id=%s", export_id, exc_info=True)
-            continue
-        archived.append(export_id)
-    return archived
+    return publish_archive.archive_rows(context, rows)
 
 
 def _settle_completed(
