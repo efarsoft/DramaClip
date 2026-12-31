@@ -175,6 +175,7 @@ class CloudGovernor:
         )
         self._rate_lock = threading.Lock()
         self._next_allowed_at = 0.0
+        self._rate_blocked_until = 0.0
         self._circuit_lock = threading.Lock()
         self._circuit_state = "closed"
         self._failure_streak = 0
@@ -251,15 +252,30 @@ class CloudGovernor:
             if self._circuit_state == "half_open":
                 self._probe_in_flight = False
 
+    def note_rate_limit(self, retry_after_s: float) -> None:
+        """429 后拉起进程内共享冷却，避免其他 worker 在退避结束时一起重试。"""
+        delay = max(0.0, float(retry_after_s))
+        if delay <= 0:
+            return
+        with self._rate_lock:
+            resume_at = self._clock() + delay
+            self._rate_blocked_until = max(self._rate_blocked_until, resume_at)
+            self._next_allowed_at = max(self._next_allowed_at, resume_at)
+
     def _pace(self, sleep: Callable[[float], None]) -> None:
         qps = float(self.policy.qps)
-        if qps <= 0:
-            return
-        interval = 1.0 / qps
+        interval = 1.0 / qps if qps > 0 else 0.0
         with self._rate_lock:
             now = self._clock()
-            wait_s = max(0.0, self._next_allowed_at - now)
-            self._next_allowed_at = max(now, self._next_allowed_at) + interval
+            wait_s = max(
+                0.0,
+                self._next_allowed_at - now,
+                self._rate_blocked_until - now,
+            )
+            if interval > 0:
+                self._next_allowed_at = max(now, self._next_allowed_at) + interval
+            if self._rate_blocked_until <= now:
+                self._rate_blocked_until = 0.0
         if wait_s > 0:
             sleep(wait_s)
 
@@ -293,6 +309,8 @@ class CloudGovernor:
                         raise
                     if cancel_event is not None and cancel_event.is_set():
                         raise CloudCallCancelled("云端调用在重试等待前被取消") from exc
+                    if decision.reason == "rate_limited":
+                        self.note_rate_limit(decision.delay_s)
                     if on_retry is not None:
                         on_retry(decision, exc)
                     wait(decision.delay_s)

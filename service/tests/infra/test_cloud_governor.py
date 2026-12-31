@@ -140,6 +140,26 @@ def test_concurrency_permit_is_bounded_and_released() -> None:
     assert active == 0
 
 
+def test_rate_limit_cooldown_paces_without_configured_qps() -> None:
+    now = {"value": 100.0}
+    sleeps: list[float] = []
+    governor = cloud_governor.CloudGovernor(
+        "test",
+        cloud_governor.CloudPolicy(qps=0.0),
+        clock=lambda: now["value"],
+    )
+
+    governor.note_rate_limit(12.0)
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now["value"] += seconds
+
+    governor.execute(lambda: "ok", sleep=sleep)
+
+    assert sleeps == [pytest.approx(12.0)]
+
+
 def test_qps_pacing_uses_injected_clock_and_sleep() -> None:
     clock = {"now": 100.0}
     sleeps: list[float] = []
