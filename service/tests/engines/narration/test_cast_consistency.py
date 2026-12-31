@@ -66,3 +66,22 @@ def test_review_script_reports_cast_drift_only_with_transcript() -> None:
     without_transcript = A.review_script(script, [])
     ids = {finding.rule_id for finding in without_transcript.findings}
     assert "FUND_CAST_DRIFT" not in ids
+
+
+def test_same_surname_couple_titles_are_not_flagged_as_drift() -> None:
+    """同姓夫妻（顾总/顾太太）是两个人：跨性别称谓不算同人换称，免得误导人工复核。"""
+    finding = cast_consistency_findings(
+        _segs("顾总把协议推过去。", "顾太太气得发抖。"),
+        _transcript("顾总，你签不签？顾太太，您别急。"),
+    )[0]
+    assert finding.passed is True
+    assert finding.needs_human is False
+
+
+def test_same_gender_titles_with_same_surname_still_report_drift() -> None:
+    finding = cast_consistency_findings(
+        _segs("顾太太冷笑。", "顾夫人起身离开。"),
+        _transcript("顾太太来了。顾夫人也来了。"),
+    )[0]
+    assert finding.passed is False
+    assert "同一姓氏出现多种称谓写法" in finding.message

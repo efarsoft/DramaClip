@@ -24,6 +24,7 @@ from dramaclip.engines.semantic.llm_client import (
     LlmResponseFormatError,
     LlmUnavailable,
 )
+from dramaclip.engines.tts.emotion import normalize_emotion
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +147,7 @@ _STRUCTURE_PROMPT_TMPL = (
 你要交付的是导看全集的推广片：讲完，观众要连夜去刷原剧。
 
 【任务】
-根据带时间戳的台词转写，输出推广解说剧本 JSON：{"hook": "开场钩子(1-2句)", "segments": [{"episode": 集号整数, "start": 数字秒, "end": 数字秒, "text": "该片段解说文案"}], "cta": "结尾引导语(可选，没有就给空字符串)"}。
+根据带时间戳的台词转写，输出推广解说剧本 JSON：{"hook": "开场钩子(1-2句)", "segments": [{"episode": 集号整数, "start": 数字秒, "end": 数字秒, "text": "该片段解说文案", "highlight": true 可选, "emo": "语气档，可选"}], "cta": "结尾引导语(可选，没有就给空字符串)"}。
 
 【结构硬约束（代码逐条校验，违反即重写）】
 - {every_segment_episode}
@@ -159,6 +160,11 @@ _STRUCTURE_PROMPT_TMPL = (
 - {cta_three_part}
 - {adjacent_episode_jump}
 - {speaker_tag_realname}关键台词可原样引用（加引号）增强真实感。
+
+【强拍与语气（都可选，拿不准就留空）】
+- highlight：全文挑 2~4 个最强拍段标 true（枪响/死亡/重大反转/开场炸点这一级）——这些段的解说结束后画面会留一拍原声呼吸（旁白停、剧情声透出来收尾）；留白是标点不是空格，段段都停等于没停。
+- emo：每段可标一个语气档：urgent 紧迫 / angry 压着怒气 / sad 低沉悲伤 / afraid 发虚恐惧 / surprised 突然拔高 / suspense 压低留白 / calm 平实交代；认不出的档位会被丢弃。
+- 语气只标在这段本来就有的情绪上，不为凑语气改事实、加词、换说法或拆句，也不删掉交代（谁在做什么、谁对谁、为什么）；标了不加分，不标不扣分，同一档连用三段以上就换一档或留空。
 
 【格式】
 {json_only}
@@ -258,6 +264,12 @@ class ScriptSegment(BaseModel):
     text: str
     highlight: bool = False
     emo: str = ""
+
+    @field_validator("emo")
+    @classmethod
+    def _emotion_label(cls, value: str) -> str:
+        """与整篇线同一口径：语义档或常见中文别名才保留，非法值丢弃为空串。"""
+        return normalize_emotion(value)
 
 
 class Script(BaseModel):

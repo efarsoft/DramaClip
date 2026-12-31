@@ -707,3 +707,29 @@ def test_build_script_request_appends_mute_block() -> None:
         [all_dialogue], project_name="剧", angle_block="", style_directives=""
     )
     assert "无台词画面区间" not in user_plain
+
+
+def test_structure_prompt_declares_optional_highlight_and_emo() -> None:
+    """剧本链与整篇线同有可选语气/强拍通道：不告诉模型字段存在，写稿永远不会产出。"""
+    system = scriptwriter.system_prompt()
+    assert '"highlight": true 可选' in system
+    assert '"emo": "语气档，可选"' in system
+    assert "【强拍与语气（都可选，拿不准就留空）】" in system
+    assert "标了不加分，不标不扣分" in system
+
+
+def test_script_segment_emo_is_normalized_and_highlight_is_kept() -> None:
+    payload = dict(
+        _VALID_PAYLOAD,
+        segments=[
+            {
+                "episode": 1, "start": 1.0, "end": 10.0, "text": "第一段",
+                "highlight": True, "emo": "愤怒",
+            },
+            {"episode": 1, "start": 10.0, "end": 20.0, "text": "第二段", "emo": "不存在的档"},
+            {"episode": 2, "start": 5.0, "end": 15.0, "text": "第三段"},
+        ],
+    )
+    script = _run(FakeLLM([payload]))
+    assert [segment.emo for segment in script.segments] == ["angry", "", ""]
+    assert [segment.highlight for segment in script.segments] == [True, False, False]

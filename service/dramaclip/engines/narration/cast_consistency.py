@@ -26,6 +26,14 @@ _TITLE_SUFFIX = (
     "公子|殿下|陛下|大人|将军|爷|少|总|董|哥|姐|弟|妹|叔|姨|伯|婶|嫂"
 )
 _NAME_RE = re.compile(r"([" + _SURNAMES + r"])(?:" + _TITLE_SUFFIX + r")")
+#: 女性称谓后缀：同姓同时出现女性称谓与别的称谓，多半是两个人（如顾总与顾太太），
+#: 不按同人换称报——软检查宁漏不误报，误报一次就会让复核者不再信后面的提示。
+_FEMALE_TITLES = frozenset({"太太", "夫人", "小姐", "姑娘", "姨", "婶", "嫂", "姐", "妹"})
+
+
+def _spans_genders(titles: set[str]) -> bool:
+    female = {title for title in titles if title in _FEMALE_TITLES}
+    return bool(female) and len(female) < len(titles)
 
 
 def _mentions(texts: list[str]) -> dict[str, list[int]]:
@@ -57,7 +65,7 @@ def cast_consistency_findings(
     varied = {
         surname: sorted(titles)
         for surname, titles in by_surname.items()
-        if len(titles) > 1
+        if len(titles) > 1 and not _spans_genders(titles)
     }
     passed = not unsupported and not varied
     details: list[str] = []
