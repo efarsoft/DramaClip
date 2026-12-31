@@ -11,6 +11,7 @@ import { buildSections, type DynamicOptions } from '../sections';
 const KNOWN_KEYS = new Set([
   'analysis.full_threshold',
   'narration.variants_per_mode',
+  'narration.drafts_per_variant',
   'narration.style_id',
   'narration.style_seed',
   'narration.angle_shift',
@@ -93,6 +94,7 @@ describe('文案与解说分区（V2：补复述/改写/审计三个真实开关
     const keys = section('production').fields.flatMap((f) => (f.key === undefined ? [] : [f.key]));
     expect(keys).toEqual([
       'narration.variants_per_mode',
+      'narration.drafts_per_variant',
       'narration.style_id',
       'narration.style_seed',
       'narration.angle_shift',
@@ -106,6 +108,17 @@ describe('文案与解说分区（V2：补复述/改写/审计三个真实开关
       'narration.script_audit',
     ]);
     expect(section('production').title).toBe('文案与解说');
+  });
+
+  it('多稿择优是 1~3 的数字项，文案说清默认 2 与成本倍数', () => {
+    const field = section('production').fields.find(
+      (f) => f.key === 'narration.drafts_per_variant',
+    );
+    expect(field?.type).toBe('number');
+    expect(field?.min).toBe(1);
+    expect(field?.max).toBe(3);
+    expect(field?.help).toContain('默认 2');
+    expect(field?.help).toContain('token');
   });
 
   it('三个质检开关默认开且有真实消费端（narration / script_driver）', () => {

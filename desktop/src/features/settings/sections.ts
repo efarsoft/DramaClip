@@ -185,6 +185,19 @@ function incrementField(): FieldSpec {
   };
 }
 
+/** 同一角度的多稿竞争：每个角度写 N 稿、全批走完质检取最优；对应 narration.drafts_per_variant。 */
+function draftRaceField(): FieldSpec {
+  return {
+    key: 'narration.drafts_per_variant',
+    label: '每个角度写几稿择优',
+    type: 'number',
+    min: 1,
+    max: 3,
+    step: 1,
+    help: '同一方案角度连续写 N 稿，每稿都过质检与复述检查，按可渲染状态→硬缺陷数→缺陷总数取最优一稿，其余只留记录。默认 2（两稿择优）；设 1 退回单稿。写稿阶段模型调用和 token 约按 N 倍增加，走你配置的文案 LLM。',
+  };
+}
+
 function productionSection(dynamic: DynamicOptions): SectionSpec {
   return {
     id: 'production',
@@ -209,6 +222,7 @@ function productionSection(dynamic: DynamicOptions): SectionSpec {
         max: 8,
         help: '出片中心「每个模式 N 条」的初值；不显式传 K 时服务端也按这个数出方案。',
       },
+      draftRaceField(),
       {
         key: 'narration.style_id',
         label: '解说风格默认',
