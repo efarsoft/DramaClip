@@ -11,9 +11,61 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from dramaclip.infra.storage.repos import exports as exports_repo
+
 _LOGGER = logging.getLogger("dramaclip.publish_archive")
 
 SCHEMA = "dramaclip.publish_pack.v1"
+
+#: 基础封面即 9:16 的平台（抖音 / 快手）：直接用导出的基础封面，不进重裁。
+_BASE_COVER_RATIO = (9, 16)
+
+
+def _platform_covers(
+    context: Any, export_id: str, row: dict[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """逐平台封面清单：9:16 用基础封面，其余走逐平台重裁；失败如实记 skipped。"""
+    from dramaclip.api import export_covers
+    from dramaclip.engines.narration.publish_pack import PLATFORM_ORDER, PLATFORM_SPECS
+
+    result: dict[str, dict[str, Any]] = {}
+    base_cover = str(row.get("cover_path") or "").strip()
+    base_ready = bool(base_cover) and Path(base_cover).is_file()
+    crops: dict[str, Any] = {}
+    skipped: dict[str, Any] = {}
+    needs_crop = [
+        name
+        for name in PLATFORM_ORDER
+        if tuple(PLATFORM_SPECS[name]["cover_ratio"]) != _BASE_COVER_RATIO
+    ]
+    if needs_crop:
+        try:
+            made = export_covers.generate_platform_covers(context, export_id, row)
+            crops = made.get("covers") or {}
+            skipped = made.get("skipped") or {}
+        except Exception:  # noqa: BLE001 - 封面重裁是增强项，失败逐平台记 skipped
+            _LOGGER.debug("平台封面重裁失败 export_id=%s", export_id, exc_info=True)
+            skipped = {name: "封面重裁失败" for name in needs_crop}
+    for name in PLATFORM_ORDER:
+        ratio = list(PLATFORM_SPECS[name]["cover_ratio"])
+        if tuple(ratio) == _BASE_COVER_RATIO:
+            entry: dict[str, Any] = {"ratio": ratio}
+            if base_ready:
+                entry.update({"status": "ready", "path": base_cover})
+            else:
+                entry.update({"status": "skipped", "reason": "基础封面缺失"})
+            result[name] = entry
+            continue
+        path = str(crops.get(name) or "").strip()
+        if path and Path(path).is_file():
+            result[name] = {"ratio": ratio, "status": "ready", "path": path}
+        else:
+            result[name] = {
+                "ratio": ratio,
+                "status": "skipped",
+                "reason": str(skipped.get(name) or "平台封面缺失"),
+            }
+    return result
 
 
 def archive_pack(
@@ -31,11 +83,19 @@ def archive_pack(
         from dramaclip.api import narration as narration_api
 
         pack = narration_api.publish_pack(context, {"plan_id": plan_id})
+        row = exports_repo.get(context.conn, export_id) or {
+            "id": export_id,
+            "narration_plan_id": plan_id,
+            "project_id": project_id,
+            "output_path": output_path,
+        }
+        row.setdefault("output_path", output_path)
         payload = {
             "schema": SCHEMA,
             "export_id": export_id,
             "plan_id": plan_id,
             "project_id": project_id,
+            "covers": _platform_covers(context, export_id, row),
             **pack,
         }
         target = Path(output_path).with_suffix(".publish.json")

@@ -46,6 +46,123 @@ def test_archive_rows_writes_publish_pack(
     assert payload["platforms"]["抖音"]["title_fits"] is True
 
 
+def _seed_export(memory_db: sqlite3.Connection, tmp_path, name: str):
+    project_id = projects_repo.create(memory_db, name, f"D:/shows/{name}")["id"]
+    plan = plans_repo.create(
+        memory_db, project_id, "quick_cut", ["e1"], {"clips": []}, batch_id="batch-1"
+    )
+    export_id = exports_repo.create(memory_db, project_id, plan["id"], "quick_cut")
+    film = tmp_path / "film.mp4"
+    exports_repo.mark_completed(memory_db, export_id, str(film))
+    return project_id, plan, export_id, film
+
+
+def test_archive_pack_lists_covers_for_all_platforms(
+    memory_db: sqlite3.Connection, tmp_path, monkeypatch
+) -> None:
+    from dramaclip.api import export_covers
+
+    project_id, plan, export_id, film = _seed_export(memory_db, tmp_path, "剧 E")
+    base = tmp_path / "cover.jpg"
+    base.write_bytes(b"jpg")
+    exports_repo.set_cover(memory_db, export_id, str(base))
+    crops = {}
+    for name in ("视频号", "小红书", "B站"):
+        item = tmp_path / f"{name}.jpg"
+        item.write_bytes(b"jpg")
+        crops[name] = str(item)
+
+    monkeypatch.setattr(
+        export_covers,
+        "generate_platform_covers",
+        lambda context, eid, row: {"ok": True, "covers": crops, "skipped": {}},
+    )
+
+    result = publish_archive.archive_pack(
+        _context(memory_db),
+        export_id=export_id,
+        plan_id=plan["id"],
+        project_id=project_id,
+        output_path=str(film),
+    )
+
+    assert result is not None
+    payload = json.loads(result.read_text(encoding="utf-8"))
+    covers = payload["covers"]
+    assert set(covers) == {"抖音", "视频号", "快手", "小红书", "B站"}
+    assert covers["抖音"]["status"] == "ready"
+    assert covers["抖音"]["path"] == str(base)
+    assert covers["抖音"]["ratio"] == [9, 16]
+    assert covers["快手"]["path"] == str(base)
+    assert covers["视频号"]["status"] == "ready"
+    assert covers["视频号"]["ratio"] == [6, 7]
+    assert covers["B站"]["path"] == crops["B站"]
+
+
+def test_archive_pack_crop_exception_marks_skipped_without_blocking(
+    memory_db: sqlite3.Connection, tmp_path, monkeypatch
+) -> None:
+    from dramaclip.api import export_covers
+
+    project_id, plan, export_id, film = _seed_export(memory_db, tmp_path, "剧 F")
+    base = tmp_path / "cover.jpg"
+    base.write_bytes(b"jpg")
+    exports_repo.set_cover(memory_db, export_id, str(base))
+
+    def boom(context, eid, row):
+        raise RuntimeError("ffmpeg 不可用")
+
+    monkeypatch.setattr(export_covers, "generate_platform_covers", boom)
+
+    result = publish_archive.archive_pack(
+        _context(memory_db),
+        export_id=export_id,
+        plan_id=plan["id"],
+        project_id=project_id,
+        output_path=str(film),
+    )
+
+    assert result is not None
+    payload = json.loads(result.read_text(encoding="utf-8"))
+    covers = payload["covers"]
+    assert covers["抖音"]["status"] == "ready"
+    assert covers["视频号"]["status"] == "skipped"
+    assert covers["视频号"]["reason"] == "封面重裁失败"
+    assert covers["小红书"]["status"] == "skipped"
+    assert covers["B站"]["status"] == "skipped"
+
+
+def test_archive_pack_marks_base_cover_skipped_when_missing(
+    memory_db: sqlite3.Connection, tmp_path, monkeypatch
+) -> None:
+    from dramaclip.api import export_covers
+
+    project_id, plan, export_id, film = _seed_export(memory_db, tmp_path, "剧 G")
+    monkeypatch.setattr(
+        export_covers,
+        "generate_platform_covers",
+        lambda context, eid, row: {"ok": True, "covers": {}, "skipped": {"视频号": "截帧失败"}},
+    )
+
+    result = publish_archive.archive_pack(
+        _context(memory_db),
+        export_id=export_id,
+        plan_id=plan["id"],
+        project_id=project_id,
+        output_path=str(film),
+    )
+
+    assert result is not None
+    payload = json.loads(result.read_text(encoding="utf-8"))
+    covers = payload["covers"]
+    assert covers["抖音"]["status"] == "skipped"
+    assert covers["抖音"]["reason"] == "基础封面缺失"
+    assert covers["快手"]["status"] == "skipped"
+    assert covers["视频号"]["status"] == "skipped"
+    assert covers["视频号"]["reason"] == "截帧失败"
+    assert covers["B站"]["status"] == "skipped"
+
+
 def test_archive_pack_returns_none_when_write_fails(
     memory_db: sqlite3.Connection, tmp_path
 ) -> None:
