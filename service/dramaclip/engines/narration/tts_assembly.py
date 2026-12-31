@@ -22,6 +22,7 @@ def assemble_laid_plan(
     timeline: list[dict[str, Any]],
     source_durations: dict[str, float],
     compute_reports: dict[str, Any],
+    voice_audit: list[dict[str, Any]] | None = None,
 ) -> PlanData:
     """把实测配音时长回填进方案，模型化时间轴并重算转场，最后过结构硬防线。
 
@@ -51,6 +52,7 @@ def assemble_laid_plan(
             "narration_texts": updated,
             "timeline": timeline,
             "compute": [report.to_dict() for report in compute_reports.values()],
+            "voice_audit": list(voice_audit or plan.voice_audit),
         }
     )
     # 转场判定按最终窗口重算：此前只有超短/交叉重铺后重算，走游标修补的模式
