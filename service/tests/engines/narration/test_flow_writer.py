@@ -930,6 +930,7 @@ def test_candidate_block_only_when_table_is_given() -> None:
     assert "1. 第1集 4.00-9.00s" in with_table
     assert "冲突 88" in with_table
     assert '"no": 选段号' in with_table
+    assert '"emo": "语气档，可选"' in with_table
     assert "不必填满" in with_table
 
 

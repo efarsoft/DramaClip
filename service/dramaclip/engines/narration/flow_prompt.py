@@ -241,7 +241,8 @@ def format_candidate_block(candidates: list[Candidate]) -> str:
         "不要算时间码，也不要再靠 quote 对齐画面。\n"
         + "\n".join(rows)
         + "\n填法：segments 每行写 {\"no\": 选段号, \"text\": \"解说句\", "
-        "\"highlight\": true 可选}；纯转场/情绪句写 {\"no\": null, \"text\": …}。\n"
+        "\"highlight\": true 可选, \"emo\": \"语气档，可选\"}；"
+        "纯转场/情绪句写 {\"no\": null, \"text\": …}。\n"
         "- no 必须来自上表，不许自己编号；号错了这句会被退回重写；\n"
         "- **字数参考括号里的「≤N字」**（含标点）：那是参考上限不是硬闸，先把内容"
         "讲清楚；画面会按实测音频扩窗或借空隙；\n"
