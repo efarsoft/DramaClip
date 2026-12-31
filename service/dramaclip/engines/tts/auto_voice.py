@@ -82,6 +82,74 @@ def _pick_span(segments: list[dict[str, Any]], speaker: str) -> tuple[float, flo
     return None
 
 
+def _speaker_totals(
+    analysis_by_id: Mapping[str, dict[str, Any] | None],
+    episodes: list[dict[str, Any]],
+) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for row in episodes:
+        record = analysis_by_id.get(str(row["id"]))
+        if record is None:
+            continue
+        for seg in _segments_of(record):
+            speaker = seg.get("speaker")
+            if speaker:
+                name = str(speaker)
+                totals[name] = totals.get(name, 0) + len(str(seg.get("text") or ""))
+    return totals
+
+
+def rank_speakers(
+    analysis_by_id: Mapping[str, dict[str, Any] | None],
+    episodes: list[dict[str, Any]],
+) -> list[str]:
+    """跨集按台词字数从多到少排说话人；同字数按标签稳定排序。"""
+    totals = _speaker_totals(analysis_by_id, episodes)
+    return sorted(totals, key=lambda name: (-totals[name], name))
+
+
+def pick_best_span_for(
+    analysis_by_id: Mapping[str, dict[str, Any] | None],
+    episodes: list[dict[str, Any]],
+    speaker: str,
+) -> tuple[dict[str, Any], float, float, str] | None:
+    """为指定说话人挑最优参考段：跨集取时长最接近 7s 的连续段。"""
+    best: tuple[float, dict[str, Any], float, float] | None = None
+    for row in episodes:
+        record = analysis_by_id.get(str(row["id"]))
+        if record is None:
+            continue
+        span = _pick_span(_segments_of(record), speaker)
+        if span is None:
+            continue
+        score = abs(span[1] - span[0] - 7.0)
+        if best is None or score < best[0]:
+            best = (score, row, span[0], span[1])
+    if best is None:
+        return None
+    _, row, start, end = best
+    return (row, start, end, speaker)
+
+
+def pick_dual_spans(
+    analysis_by_id: Mapping[str, dict[str, Any] | None],
+    episodes: list[dict[str, Any]],
+) -> list[tuple[dict[str, Any], float, float, str]]:
+    """为双人对谈挑两位不同说话人各自的参考段（台词量前两位、各有可用段）。
+
+    段位不足或某人所有段都过短时跳过该人，取到下一位；一位都没有时返回空表。
+    """
+    picked: list[tuple[dict[str, Any], float, float, str]] = []
+    for speaker in rank_speakers(analysis_by_id, episodes):
+        span = pick_best_span_for(analysis_by_id, episodes, speaker)
+        if span is None:
+            continue
+        picked.append(span)
+        if len(picked) == 2:
+            break
+    return picked
+
+
 def pick_best_span(
     analysis_by_id: Mapping[str, dict[str, Any] | None],
     episodes: list[dict[str, Any]],
@@ -114,19 +182,34 @@ def extract_auto_voice(
     analysis_by_id: Mapping[str, dict[str, Any] | None],
     data_dir: Path,
     episodes: list[dict[str, Any]],
+    *,
+    speaker: str | None = None,
 ) -> dict[str, Any]:
-    """主入口：选段 → ffmpeg 抽音频 → 人声分离 → 落盘。返回给前端展示/直接采用。"""
+    """主入口：选段 → ffmpeg 抽音频 → 人声分离 → 落盘。返回给前端展示/直接采用。
+
+    指定 ``speaker`` 时只取该说话人的参考段，供双人对谈为 A/B 各备一把嗓子。
+    """
     with _EXTRACT_LOCK:
-        return _extract_locked(analysis_by_id, data_dir, episodes)
+        return _extract_locked(analysis_by_id, data_dir, episodes, speaker=speaker)
 
 
 def _extract_locked(
     analysis_by_id: Mapping[str, dict[str, Any] | None],
     data_dir: Path,
     episodes: list[dict[str, Any]],
+    *,
+    speaker: str | None = None,
 ) -> dict[str, Any]:
-    picked = pick_best_span(analysis_by_id, episodes)
+    picked = (
+        pick_best_span_for(analysis_by_id, episodes, speaker)
+        if speaker
+        else pick_best_span(analysis_by_id, episodes)
+    )
     if picked is None:
+        if speaker:
+            raise ValueError(
+                f"说话人「{speaker}」没有可用的参考段：需要 4 秒以上的连续台词"
+            )
         raise ValueError(
             "剧集中没有可用的参考段：需要先完成剧集分析（带说话人），"
             "且主角有 4 秒以上的连续台词"
