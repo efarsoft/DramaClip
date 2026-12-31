@@ -10,12 +10,18 @@ K 张卡，其中几张是同一部片换了个说法，正是 §4.3 要拦的�
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from dramaclip.engines.narration import angles, promo_task, story_arc
-from dramaclip.engines.semantic.llm_client import LlmContextOverflow, LlmUnavailable
+from dramaclip.engines.narration import angle_recovery, angles, promo_task, story_arc
+from dramaclip.engines.semantic.llm_client import (
+    LlmContextOverflow,
+    LlmResponseFormatError,
+    LlmUnavailable,
+)
 from tests.llm_stub import patch_client_for
 
 # 桩角度轮换合法母题：sanitize 的 arc 校验对每条都生效，不是只查第一条
@@ -982,3 +988,73 @@ def test_not_enough_good_angles_still_raises_with_reasons(llm: Any) -> None:
     with pytest.raises(ValueError, match="只产出 1 条合格角度"):
         _select(k=2, settings=_STRICT_SETTINGS)
     assert "不许给角色起新名" in FakeLlm.calls[1]
+
+
+def test_format_failure_retries_with_json_correction_without_raw_prose(
+    llm: Any, tmp_path: Path
+) -> None:
+    """模型回散文时下一轮给通用 JSON 纠错指令，不把模型原文当校验说明回喂。"""
+    bad = LlmResponseFormatError("LLM 未返回有效 JSON（输出开头：好的，我来给你写三条角度）")
+    bad.raw_head = "好的，我来给你写三条角度"
+    bad.finish_reason = "stop"
+    llm.queue = [bad, _payload()]
+
+    briefs = _select(trace_dir=tmp_path)
+
+    assert len(briefs) == 3
+    assert len(FakeLlm.calls) == 2
+    retry = FakeLlm.calls[1]
+    assert "上一轮输出没通过校验" in retry
+    assert "没有返回可解析的 JSON" in retry
+    assert "我来给你写三条角度" not in retry
+    trace = json.loads(next(tmp_path.glob("llm_angles_*.json")).read_text(encoding="utf-8"))
+    first = trace["attempts"][0]
+    assert first["error_kind"] == "format"
+    assert first["raw_head"] == "好的，我来给你写三条角度"
+    assert first["finish_reason"] == "stop"
+    assert "没有返回可解析的 JSON" in first["feedback"]
+    assert "我来给你写三条角度" not in first["feedback"]
+
+
+def test_format_failure_terminal_error_is_actionable_without_prose(llm: Any) -> None:
+    """连续格式失败时终局错误给出可行动建议，且不携带模型散文正文。"""
+    first = LlmResponseFormatError("LLM 未返回有效 JSON（输出开头：好的，我来给你写三条角度）")
+    first.raw_head = "好的，我来给你写三条角度"
+    last = LlmResponseFormatError("LLM 未返回有效 JSON（输出开头：先说结论，这条线最狠）")
+    last.raw_head = "先说结论，这条线最狠"
+    llm.queue = [first, last]
+
+    with pytest.raises(ValueError, match="未产出 3 条合格角度") as err:
+        _select()
+
+    text = str(err.value)
+    assert "更强的文案模型" in text
+    assert "诊断日志" in text
+    assert "我来给你写" not in text
+    assert "先说结论" not in text
+    assert len(FakeLlm.calls) == 2
+
+
+def test_service_failure_retries_same_prompt_without_validation_blame(llm: Any) -> None:
+    """网关类失败没拿到模型输出：原样重问，不把服务错误说成输出未通过校验。"""
+    llm.queue = [LlmUnavailable("网关 502"), _payload()]
+
+    briefs = _select()
+
+    assert len(briefs) == 3
+    assert len(FakeLlm.calls) == 2
+    assert FakeLlm.calls[1] == FakeLlm.calls[0]
+    assert "上一轮输出没通过校验" not in FakeLlm.calls[1]
+
+
+def test_validation_error_feedback_is_field_level() -> None:
+    """pydantic 字段错误只带字段名与短原因，不把整段输出回喂。"""
+    try:
+        angles.AngleBrief.model_validate({"name": "x"})
+    except ValueError as exc:
+        assert angle_recovery.error_kind(exc) == "quality"
+        feedback = angle_recovery.feedback_text(exc)
+        assert "JSON 字段不符合约定" in feedback
+        assert len(feedback) < 400
+    else:
+        pytest.fail("缺必填字段的 AngleBrief 不应校验通过")

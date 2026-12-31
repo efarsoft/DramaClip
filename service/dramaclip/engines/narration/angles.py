@@ -19,6 +19,7 @@ from dramaclip.engines.analysis import hotwords as cast_terms
 from dramaclip.engines.llm_trace import dump_trace, set_prompt_key, trace_path
 from dramaclip.engines.narration import (
     angle_evidence,
+    angle_recovery,
     scriptwriter,
     story_arc,
     story_contract,
@@ -1117,13 +1118,7 @@ def _run_angle_attempts(
             )
         except (LlmUnavailable, ValueError, TypeError, KeyError) as exc:
             last_exc = exc
-            last_error = f"{type(exc).__name__}: {exc}"
-            entry: dict[str, Any] = {"error": last_error}
-            if isinstance(exc, LlmUnavailable):
-                if exc.raw_head:
-                    entry["raw_head"] = exc.raw_head
-                if exc.finish_reason:
-                    entry["finish_reason"] = exc.finish_reason
+            last_error, entry = angle_recovery.record_failure(exc)
             attempts.append(entry)
             continue
         attempts.append({"raw": raw, "accepted": True})
@@ -1261,11 +1256,5 @@ def select_angles(
         {"system": system, "user": prompt, "attempts": attempts, "compacted": compacted},
     )
     if briefs is None:
-        detail = "；".join(str(item["error"]) for item in attempts)
-        if isinstance(last_exc, LlmContextOverflow):
-            raise ValueError(
-                f"选题未产出 {k} 条合格角度：LLM 上下文超限，已压缩转写仍超出模型上限；"
-                "请换用更长上下文的模型，或减少单批选题的集数"
-            )
-        raise ValueError(f"选题未产出 {k} 条合格角度：{detail}")
+        raise ValueError(angle_recovery.terminal_error(k, attempts, last_exc))
     return briefs
