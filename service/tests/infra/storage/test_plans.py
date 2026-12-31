@@ -170,6 +170,43 @@ def test_defects_json_roundtrips_and_nulls_read_as_empty(
     assert empty["defects"] == []
 
 
+def test_voice_audit_roundtrips_with_plan_data(
+    memory_db: sqlite3.Connection,
+) -> None:
+    project_id = _seed_project(memory_db)
+    row = plans_repo.create(
+        memory_db,
+        project_id,
+        "dual_host_chat",
+        ["ep1"],
+        {"mode": "dual_host_chat", "timeline": [], "narration_texts": []},
+    )
+    audit = [{
+        "slot": "dual-1",
+        "role": "A",
+        "engine": "cosyvoice_cloud",
+        "voice": "longanyang",
+        "model": "cosyvoice-v3-flash",
+        "source": "new",
+        "fallback": False,
+    }]
+
+    plans_repo.update_plan_data(
+        memory_db,
+        str(row["id"]),
+        {
+            "mode": "dual_host_chat",
+            "timeline": [],
+            "narration_texts": [],
+            "voice_audit": audit,
+        },
+    )
+
+    fetched = plans_repo.get(memory_db, str(row["id"]))
+    assert fetched is not None
+    assert fetched["plan_data"]["voice_audit"] == audit
+
+
 def test_list_by_project_breaks_created_at_ties_by_id(
     memory_db: sqlite3.Connection,
 ) -> None:

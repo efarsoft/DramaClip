@@ -140,6 +140,12 @@ def resolve_plan_params(
     if episode_ids is not None:
         params["episode_ids"] = episode_ids
 
+    pending_excludes = (chain.get("totals") or {}).get(decide_mod.PENDING_EXCLUDE_PLAN_IDS_KEY)
+    if isinstance(pending_excludes, list):
+        exclude_ids = [str(item).strip() for item in pending_excludes if str(item).strip()]
+        if exclude_ids:
+            params["exclude_plan_ids"] = exclude_ids[:20]
+
     return params
 
 
@@ -211,6 +217,7 @@ def _cas(
     batch_id: Any = _OMIT,
     waiting: Any = _OMIT,
     stop_reason: Any = _OMIT,
+    totals: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """按 chain.version 提交一次状态/字段更新；版本冲突返回 None（不抛 CAS 异常）。
 
@@ -231,6 +238,8 @@ def _cas(
         changes["waiting"] = waiting
     if stop_reason is not _OMIT:
         changes["stop_reason"] = stop_reason
+    if totals is not None:
+        changes["totals"] = totals
 
     try:
         return chains.update_state(context.conn, chain["id"], **changes)
@@ -336,6 +345,14 @@ def _start_planning(
         saved = _cas(context, latest, batch_id=batch_id)
         if saved is None:
             saved = latest
+
+    if (chain.get("totals") or {}).get(decide_mod.PENDING_EXCLUDE_PLAN_IDS_KEY):
+        totals = dict(saved.get("totals") or {})
+        totals.pop(decide_mod.PENDING_EXCLUDE_PLAN_IDS_KEY, None)
+        cleared = _cas(context, saved, totals=totals)
+        if cleared is not None:
+            saved = cleared
+
     return AdvanceResult(decide_mod.START_PLAN, saved, batch_id=batch_id)
 
 

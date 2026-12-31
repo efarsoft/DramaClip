@@ -531,6 +531,15 @@ const AUTOPILOT_SECTION: SectionSpec = {
       help: '同一部剧跨批次累计自动提交的总帽（失败重试也计入，手动取消的不计）；达到上限且没有在途渲染时停下叫人，避免无限产生配音与渲染开销。',
     },
     {
+      key: 'autopilot.max_auto_replans',
+      label: '质量不达标自动换角度重生成',
+      type: 'number',
+      min: 0,
+      max: 3,
+      revealIfOn: 'autopilot.enabled_global',
+      help: '整批方案都被质量门拦下且没有在途渲染时，自动避开旧角度重新规划的最大轮数；0 表示不自动重生成并直接转人工。音色、鉴权、预算和磁盘等问题不会靠重写文案重试。',
+    },
+    {
       key: 'autopilot.global_pause',
       label: '暂停所有自动推进',
       type: 'switch',

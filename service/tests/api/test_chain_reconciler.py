@@ -127,6 +127,40 @@ def test_first_tick_starts_planning_and_persists_batch_once(
     assert chains.get(memory_db, chain["id"])["version"] == 2
 
 
+def test_pending_replan_excludes_failed_plans_and_clears_marker(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    job_store: jobs_mod.JobStore,
+) -> None:
+    pid = _project(memory_db)
+    _done_episodes(memory_db, pid, 1)
+    _seed_modes(memory_db, pid)
+    created = _start_chain(memory_db, pid)
+    chain = chains.update_state(
+        memory_db,
+        created["id"],
+        0,
+        status=chains.STATUS_RUNNING,
+        stage=chains.STAGE_PLANNING,
+        totals={
+            "replan_rounds": 1,
+            "pending_exclude_plan_ids": ["old-plan-1", "old-plan-2"],
+        },
+    )
+    calls: list[dict[str, Any]] = []
+
+    result = rec.advance_chain(
+        ctx, chain["id"], plan_starter=_fake_starter(job_store, pid, calls)
+    )
+
+    assert result.action == decide.START_PLAN
+    assert calls[0]["exclude_plan_ids"] == ["old-plan-1", "old-plan-2"]
+    saved = chains.get(memory_db, chain["id"])
+    assert saved["plan_batch_id"] == result.batch_id
+    assert "pending_exclude_plan_ids" not in saved["totals"]
+    assert saved["totals"]["replan_rounds"] == 1
+
+
 def test_scope_episode_limit_takes_ordered_head(
     ctx: SimpleNamespace,
     memory_db: sqlite3.Connection,

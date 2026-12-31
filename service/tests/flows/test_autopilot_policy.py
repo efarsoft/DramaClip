@@ -107,6 +107,43 @@ def test_chain_settings_ignore_dirty_or_missing_batch_override() -> None:
     assert autopilot.policy_for_chain(base, {"mode": "quick"}) is base
 
 
+def test_quality_replan_uses_budget_and_plan_ids() -> None:
+    decision = autopilot.quality_replan_decision(
+        rejected=[
+            {"plan_id": "p1", "reason_code": "quality_hold"},
+            {"plan_id": "p2", "reason_code": "quality_hold"},
+        ],
+        replan_rounds=0,
+        max_replans=1,
+    )
+
+    assert decision.allowed is True
+    assert decision.plan_ids == ("p1", "p2")
+    assert decision.next_round == 1
+
+
+def test_quality_replan_stops_after_budget() -> None:
+    decision = autopilot.quality_replan_decision(
+        rejected=[{"plan_id": "p1", "reason_code": "quality_hold"}],
+        replan_rounds=1,
+        max_replans=1,
+    )
+
+    assert decision.allowed is False
+    assert decision.reason_code == "quality_hold"
+
+
+def test_non_repairable_rejection_is_not_auto_replanned() -> None:
+    decision = autopilot.quality_replan_decision(
+        rejected=[{"plan_id": "p1", "reason_code": "voice_unavailable"}],
+        replan_rounds=0,
+        max_replans=2,
+    )
+
+    assert decision.allowed is False
+    assert decision.plan_ids == ()
+
+
 def test_transient_failures_accumulate_until_circuit_opens() -> None:
     first = autopilot.observe_export_batch(
         previous_streak=0,

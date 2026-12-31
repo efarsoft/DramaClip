@@ -33,6 +33,11 @@ REASON_NONE_ACCEPTED = "export_none_accepted"
 #: 提交阶段候选已穷尽，进入渲染终态守望。
 OUTCOME_RENDERING = "rendering"
 
+#: 质量门整批拒稿且仍有重规划预算：回到 planning 阶段换角度再生成一轮。
+OUTCOME_REPLAN = "replan"
+
+_UNSET: Any = object()
+
 _ACTIVE_EXPORT_STATUSES = (
     exports_repo.STATUS_PENDING,
     exports_repo.STATUS_RUNNING,
@@ -103,6 +108,7 @@ def _commit(
     stop_reason: str | None = None,
     totals: dict[str, Any] | None = None,
     export_batch_id: str | None = None,
+    plan_batch_id: Any = _UNSET,
     set_stop_reason: bool = False,
 ) -> dict[str, Any]:
     """按版本 CAS 提交导出阶段状态；冲突时重读，人工已介入则放弃状态迁移。
@@ -132,6 +138,8 @@ def _commit(
             changes["totals"] = totals
         if export_batch_id is not None:
             changes["export_batch_id"] = export_batch_id
+        if plan_batch_id is not _UNSET:
+            changes["plan_batch_id"] = plan_batch_id
 
         try:
             return chains.update_state(context.conn, chain["id"], **changes)
@@ -224,6 +232,7 @@ def _settle(
     totals: dict[str, Any],
     streak_before: int,
     failure_limit: int,
+    max_replans: int,
     export_batch_id: str,
     batch_id: str,
 ) -> AdvanceResult:
@@ -239,7 +248,36 @@ def _settle(
 
     if metrics["submitted"] == 0 and not active_after:
         if used_after == 0:
+            rejected = [item for item in (result.get("rejected") or []) if isinstance(item, dict)]
+            replan = autopilot.quality_replan_decision(
+                rejected=rejected,
+                replan_rounds=int(totals.get("replan_rounds") or 0),
+                max_replans=max_replans,
+            )
+            if replan.allowed:
+                totals[decide_mod.REPLAN_ROUNDS_KEY] = replan.next_round
+                totals[decide_mod.PENDING_EXCLUDE_PLAN_IDS_KEY] = list(replan.plan_ids)
+                totals["last_replan_reason"] = "quality_hold"
+                updated = _commit(
+                    context,
+                    chain,
+                    new_stage=chains.STAGE_PLANNING,
+                    plan_batch_id=None,
+                    totals=totals,
+                    export_batch_id=export_batch_id,
+                )
+                return AdvanceResult(
+                    OUTCOME_REPLAN,
+                    updated,
+                    None,
+                    f"质量门未通过，已自动换角度重新生成（第 {replan.next_round} 轮）",
+                )
+
             code, message, plan_id = _no_accept_reason(result)
+            replan_rounds = int(totals.get(decide_mod.REPLAN_ROUNDS_KEY) or 0)
+            if code in autopilot.REPLANABLE_REJECT_REASONS and replan_rounds > 0:
+                prefix = f"已自动重新生成 {replan_rounds} 轮，仍未通过质量门："
+                message = f"{prefix}{message}"[:300]
             # 仅内容/音色全拒这类能定位到具体方案的召回挂深链；预算/熔断/致命分支
             # 走各自 _wait_human，不把某个方案误标成整批停止的责任方。
             refs = {"plan_id": plan_id} if plan_id else None
@@ -361,6 +399,7 @@ def run_export_phase(
         totals=totals,
         streak_before=streak,
         failure_limit=pol.failure_limit,
+        max_replans=pol.max_replans,
         export_batch_id=export_batch_id,
         batch_id=batch_id,
     )

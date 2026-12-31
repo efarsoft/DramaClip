@@ -272,12 +272,17 @@ def _retry_failed_before_settle(
 
 
 def _archive_publish_packs(
-    context: Any, rows: list[dict[str, Any]]
+    context: Any,
+    rows: list[dict[str, Any]],
+    *,
+    include_failed: bool = False,
 ) -> list[str]:
     """交付成片时刷新成片旁的发布物料边车（增强项，失败不挡结算）。"""
     from dramaclip.api import publish_archive
 
-    return publish_archive.archive_rows(context, rows)
+    return publish_archive.archive_rows(
+        context, rows, include_failed=include_failed
+    )
 
 
 def _settle_completed(
@@ -364,7 +369,9 @@ def _settle_completed(
         )
     if failed:
         totals["render_errors"] = _error_digest(failed)
-    archived = _archive_publish_packs(context, completed)
+    archived = _archive_publish_packs(
+        context, completed, include_failed=acked
+    )
     if archived:
         totals["publish_packs_archived"] = archived
     updated = _commit_terminal(context, chain, status=chains.STATUS_DONE, totals=totals)

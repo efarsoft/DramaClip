@@ -23,6 +23,14 @@ MAX_PROJECT_EXPORTS_HARD = 500
 #: 连续失败阈值允许设置的最大值。
 MAX_FAILURE_LIMIT_HARD = 20
 
+#: 质量拒稿后自动换角度重规划的最大轮数硬顶，防止异常质量门造成持续烧 LLM。
+MAX_AUTO_REPLANS_HARD = 3
+DEFAULT_MAX_AUTO_REPLANS = 1
+
+#: 可通过「换角度重新规划」自愈的导出拒绝码。音色/鉴权/预算/结构损坏等问题重掷文案
+#: 不会改变根因，仍应转人工；quality_hold 对应质量门未达到自动导出线。
+REPLANABLE_REJECT_REASONS = frozenset({"quality_hold"})
+
 #: 占用累计产出名额的导出状态。被守卫拒绝的方案不会创建导出行；cancelled 多为用户
 #: 在主要渲染成本发生前主动撤回，因此不计入累计帽。failed 仍计入：提交与提交前合成
 #: 已经发生，且失败重试不应被当成「没有花过成本」。
@@ -46,6 +54,7 @@ class AutopilotPolicy:
     batch_exports: int
     project_export_cap: int
     failure_limit: int
+    max_replans: int = DEFAULT_MAX_AUTO_REPLANS
 
 
 def load_policy(settings: Mapping[str, str]) -> AutopilotPolicy:
@@ -66,6 +75,11 @@ def load_policy(settings: Mapping[str, str]) -> AutopilotPolicy:
             config.get_int(settings, "autopilot.max_consecutive_failures"),
             1,
             MAX_FAILURE_LIMIT_HARD,
+        ),
+        max_replans=_clamp_int(
+            config.get_int(settings, "autopilot.max_auto_replans"),
+            0,
+            MAX_AUTO_REPLANS_HARD,
         ),
     )
 
@@ -92,6 +106,55 @@ def policy_for_chain(
         base,
         batch_exports=_clamp_int(requested, 1, MAX_BATCH_EXPORTS_HARD),
     )
+
+
+@dataclass(frozen=True)
+class ReplanDecision:
+    """整批未被接受后，是否允许自动换角度重新规划一轮。"""
+
+    allowed: bool
+    plan_ids: tuple[str, ...] = ()
+    next_round: int = 0
+    reason_code: str | None = None
+
+
+def quality_replan_decision(
+    *,
+    rejected: Sequence[Mapping[str, Any]] | None,
+    replan_rounds: int,
+    max_replans: int,
+) -> ReplanDecision:
+    """仅当所有拒绝都是可重生成的质量门、且未超轮次预算时放行。
+
+    音色、预算、致命错误和无法分类的拒绝不在这里重掷；调用方应保留原等待原因。
+    """
+    try:
+        rounds = max(0, int(replan_rounds))
+    except (TypeError, ValueError):
+        rounds = 0
+    limit = _clamp_int(max_replans, 0, MAX_AUTO_REPLANS_HARD)
+
+    plan_ids: list[str] = []
+    for item in rejected or ():
+        if not isinstance(item, Mapping):
+            return ReplanDecision(False, next_round=rounds)
+        code = str(item.get("reason_code") or "")
+        if code not in REPLANABLE_REJECT_REASONS:
+            return ReplanDecision(False, next_round=rounds, reason_code=code or None)
+        plan_id = str(item.get("plan_id") or "").strip()
+        if plan_id and plan_id not in plan_ids:
+            plan_ids.append(plan_id)
+
+    if not plan_ids:
+        return ReplanDecision(False, next_round=rounds)
+    if rounds >= limit:
+        return ReplanDecision(
+            False,
+            tuple(plan_ids),
+            rounds,
+            reason_code=next(iter(REPLANABLE_REJECT_REASONS)),
+        )
+    return ReplanDecision(True, tuple(plan_ids), rounds + 1)
 
 
 def count_export_usage(

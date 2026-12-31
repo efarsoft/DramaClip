@@ -13,9 +13,12 @@ from typing import Any
 import pytest
 
 from dramaclip.api import chain_export_loop as loop
+from dramaclip.api import chain_reconciler as reconciler
 from dramaclip.api import export as export_api
 from dramaclip.flows import autopilot, job_errors
 from dramaclip.flows import chain_reconcile as decide
+from dramaclip.infra import jobs as jobs_mod
+from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import exports as exports_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import production_chains as chains
@@ -292,6 +295,150 @@ def test_project_cap_draining_with_active_stays(
     assert result.action == decide.STAY
     # 预算排空等待期间不写 chain，版本不变。
     assert chains.get(memory_db, chain["id"])["version"] == chain["version"]
+
+
+def test_quality_hold_with_replan_budget_returns_to_planning(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    policy: autopilot.AutopilotPolicy,
+) -> None:
+    pid = _project(memory_db)
+    batch = "batch-quality"
+    plan_id = _plan(memory_db, pid, batch)
+    chain = _exporting_chain(memory_db, pid, batch, export_batch_id=batch)
+
+    result = loop.run_export_phase(
+        ctx,
+        chain,
+        policy=policy,
+        exporter=_exporter(
+            memory_db,
+            pid,
+            plan_id,
+            summary={"submitted": 0, "rejected": 1},
+            result_extra={
+                "rejected": [
+                    {
+                        "plan_id": plan_id,
+                        "reason_code": "quality_hold",
+                        "reason": "方案质量未达到自动导出线",
+                    }
+                ]
+            },
+        ),
+    )
+
+    assert result.action == loop.OUTCOME_REPLAN
+    saved = chains.get(memory_db, chain["id"])
+    assert saved["status"] == chains.STATUS_RUNNING
+    assert saved["stage"] == chains.STAGE_PLANNING
+    assert saved["plan_batch_id"] is None
+    assert saved["totals"]["replan_rounds"] == 1
+    assert saved["totals"]["pending_exclude_plan_ids"] == [plan_id]
+
+
+def test_quality_replan_state_is_consumed_by_planning_reconciler(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    policy: autopilot.AutopilotPolicy,
+) -> None:
+    pid = _project(memory_db)
+    batch = "batch-quality-handoff"
+    plan_id = _plan(memory_db, pid, batch)
+    episodes_repo.replace_all(
+        memory_db,
+        pid,
+        [{"episode_number": 1, "source_path": "/media/a/1.mp4", "duration": 12.0}],
+    )
+    memory_db.execute("UPDATE episodes SET status = 'done' WHERE project_id = ?", (pid,))
+    memory_db.commit()
+    projects_repo.update_settings(
+        memory_db,
+        pid,
+        {"last_plan_batch": {"modes": ["quick_cut"], "k": 1}},
+    )
+    chain = _exporting_chain(memory_db, pid, batch, export_batch_id=batch)
+
+    replanned = loop.run_export_phase(
+        ctx,
+        chain,
+        policy=policy,
+        exporter=_exporter(
+            memory_db,
+            pid,
+            plan_id,
+            summary={"submitted": 0, "rejected": 1},
+            result_extra={
+                "rejected": [
+                    {"plan_id": plan_id, "reason_code": "quality_hold", "reason": "未达标"}
+                ]
+            },
+        ),
+    )
+    assert replanned.action == loop.OUTCOME_REPLAN
+
+    job_store = jobs_mod.JobStore(memory_db)
+    planning_ctx = SimpleNamespace(conn=memory_db, job_store=job_store)
+    calls: list[dict[str, Any]] = []
+
+    def starter(_context: Any, params: dict[str, Any]) -> dict[str, str]:
+        calls.append(params)
+        job_id = job_store.create("narration", ref_id=pid)
+        return {"job_id": job_id, "batch_id": job_id}
+
+    advanced = reconciler.advance_chain(
+        planning_ctx, replanned.chain["id"], plan_starter=starter
+    )
+
+    assert advanced.action == decide.START_PLAN
+    assert calls[0]["exclude_plan_ids"] == [plan_id]
+    saved = chains.get(memory_db, replanned.chain["id"])
+    assert saved["plan_batch_id"] == advanced.batch_id
+    assert "pending_exclude_plan_ids" not in saved["totals"]
+
+
+def test_quality_hold_after_replan_budget_waits_human(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    policy: autopilot.AutopilotPolicy,
+) -> None:
+    pid = _project(memory_db)
+    batch = "batch-quality-exhausted"
+    plan_id = _plan(memory_db, pid, batch)
+    chain = _exporting_chain(
+        memory_db,
+        pid,
+        batch,
+        export_batch_id=batch,
+        totals={"replan_rounds": 1},
+    )
+
+    result = loop.run_export_phase(
+        ctx,
+        chain,
+        policy=policy,
+        exporter=_exporter(
+            memory_db,
+            pid,
+            plan_id,
+            summary={"submitted": 0, "rejected": 1},
+            result_extra={
+                "rejected": [
+                    {
+                        "plan_id": plan_id,
+                        "reason_code": "quality_hold",
+                        "reason": "重生成后仍未达标",
+                    }
+                ]
+            },
+        ),
+    )
+
+    assert result.action == decide.WAIT_HUMAN
+    saved = chains.get(memory_db, chain["id"])
+    assert saved["status"] == chains.STATUS_WAITING_HUMAN
+    assert saved["stop_reason"] == "quality_hold"
+    assert saved["totals"]["replan_rounds"] == 1
 
 
 def test_all_rejected_for_voice_waits_with_voice_code(

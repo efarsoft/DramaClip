@@ -161,6 +161,65 @@ def test_selfcheck_failed_with_passing_sibling_delivers_good_film(
     assert "不自动交付" in (result.detail or "")
 
 
+def test_partial_red_archives_only_passing_sibling(
+    memory_db: sqlite3.Connection,
+    project: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dramaclip.api import publish_archive
+
+    plan = _plan(memory_db, project)
+    good = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _set_selfcheck(memory_db, good, "passed", {"duration": {"pass": True}})
+    red = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _set_selfcheck(memory_db, red, "failed", {"caption_placement": {"pass": False}})
+    chain = _rendering_chain(memory_db, project)
+    archived_rows: list[list[str]] = []
+
+    def fake_archive_rows(_context, rows, **_kwargs):
+        ids = [str(row["id"]) for row in rows]
+        archived_rows.append(ids)
+        return ids
+
+    monkeypatch.setattr(publish_archive, "archive_rows", fake_archive_rows)
+
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert archived_rows == [[good]]
+
+
+def test_selfcheck_ack_allows_failed_pack_archive_after_human_review(
+    memory_db: sqlite3.Connection,
+    project: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dramaclip.api import publish_archive
+
+    plan = _plan(memory_db, project)
+    eid = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_COMPLETED)
+    _set_selfcheck(memory_db, eid, "failed", {"ending": {"pass": False}})
+    chain = _rendering_chain(memory_db, project)
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        chain["version"],
+        totals={watch.SELFCHECK_ACK_KEY: True},
+    )
+    fresh = chains.get(memory_db, chain["id"])
+    archive_kwargs: list[dict] = []
+
+    def fake_archive_rows(_context, rows, **kwargs):
+        archive_kwargs.append(kwargs)
+        return [str(row["id"]) for row in rows]
+
+    monkeypatch.setattr(publish_archive, "archive_rows", fake_archive_rows)
+
+    result = watch.run_render_phase(_context(memory_db), fresh, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_DONE
+    assert archive_kwargs == [{"include_failed": True}]
+
+
 def test_selfcheck_ack_allows_settlement_after_human_review(
     memory_db: sqlite3.Connection, project: str
 ) -> None:

@@ -42,6 +42,10 @@ REASON_SELFCHECK_FAILED = "selfcheck_failed"
 #: 人工放行标记（链 totals 的键）：重跑渲染守望时见到它即按已完成结算。
 SELFCHECK_ACK_KEY = "selfcheck_ack"
 
+#: 质量自愈：导出阶段回到规划时要求避开的旧方案 ID，以及已自动重规划轮数。
+PENDING_EXCLUDE_PLAN_IDS_KEY = "pending_exclude_plan_ids"
+REPLAN_ROUNDS_KEY = "replan_rounds"
+
 #: 已暂停 / 待人工 / 终态的链不由周期对账自动推进，需用户显式继续。
 HUMAN_OR_TERMINAL_STATUSES = frozenset(
     {

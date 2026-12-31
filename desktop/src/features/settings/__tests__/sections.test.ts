@@ -61,6 +61,7 @@ const KNOWN_KEYS = new Set([
   'autopilot.enabled_global',
   'autopilot.batch_exports',
   'autopilot.max_exports_per_project',
+  'autopilot.max_auto_replans',
   'autopilot.global_pause',
   'autopilot.default_plan_enabled',
   'autopilot.default_plan_modes',
@@ -397,6 +398,7 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     const enabled = auto.fields.find((f) => f.key === 'autopilot.enabled_global');
     const batch = auto.fields.find((f) => f.key === 'autopilot.batch_exports');
     const cap = auto.fields.find((f) => f.key === 'autopilot.max_exports_per_project');
+    const replan = auto.fields.find((f) => f.key === 'autopilot.max_auto_replans');
     const pause = auto.fields.find((f) => f.key === 'autopilot.global_pause');
     const defaultPlan = auto.fields.find(
       (f) => f.key === 'autopilot.default_plan_enabled',
@@ -416,6 +418,10 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     expect(cap?.min).toBe(1);
     expect(cap?.max).toBe(500);
     expect(cap?.revealIfOn).toBe('autopilot.enabled_global');
+    expect(replan?.type).toBe('number');
+    expect(replan?.min).toBe(0);
+    expect(replan?.max).toBe(3);
+    expect(replan?.revealIfOn).toBe('autopilot.enabled_global');
     // 全局暂停是运行时 kill switch，对手动启动的链也生效，不随 enroll 总闸折叠。
     expect(pause?.type).toBe('switch');
     expect(pause?.revealIfOn).toBeUndefined();
