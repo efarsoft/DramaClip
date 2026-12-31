@@ -76,13 +76,33 @@ def _load_endpoint(context: Any) -> dict[str, str] | None:
     return None
 
 
-def _cached_manifest(path: Path) -> dict[str, Any] | None:
-    """命中已落盘的生成清单：ready 需候选文件仍在；skipped 也复用以免反复计费。"""
+class AiCoverError(ValueError):
+    """AI 备选封面读取或选用校验失败；消息原文直接呈现给用户。"""
+
+
+def _manifest_path(context: Any, export_id: str) -> Path | None:
+    """AI 备选封面清单路径；缺少数据目录返回 None。"""
+    data_dir = getattr(context, "data_dir", None)
+    if data_dir is None:
+        return None
+    return Path(data_dir) / "covers" / "exports" / f"{export_id}.ai_covers.json"
+
+
+def _read_manifest(path: Path) -> dict[str, Any] | None:
+    """读取已落盘清单（schema 校验）；损坏或缺失返回 None。"""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+        return None
+    return data
+
+
+def _cached_manifest(path: Path) -> dict[str, Any] | None:
+    """命中已落盘的生成清单：ready 需候选文件仍在；skipped 也复用以免反复计费。"""
+    data = _read_manifest(path)
+    if data is None:
         return None
     status = str(data.get("status") or "")
     if status not in {"ready", "skipped"}:
@@ -98,6 +118,107 @@ def _cached_manifest(path: Path) -> dict[str, Any] | None:
             if not candidate_path or not Path(candidate_path).is_file():
                 return None
     return data
+
+
+def read_ai_covers(context: Any, export_id: str, row: dict[str, Any]) -> dict[str, Any]:
+    """读取该成片的 AI 备选封面清单；未生成时按配置如实返回 disabled / pending。"""
+    path = _manifest_path(context, export_id)
+    manifest = _read_manifest(path) if path is not None else None
+    if manifest is not None:
+        candidates = manifest.get("candidates") or []
+        if manifest.get("status") == "ready":
+            alive = [
+                item
+                for item in candidates
+                if isinstance(item, dict)
+                and str(item.get("path") or "")
+                and Path(str(item["path"])).is_file()
+            ]
+            if not alive:
+                return {
+                    "status": "skipped",
+                    "reason": "AI 备选封面候选文件缺失",
+                    "candidates": [],
+                }
+            if len(alive) != len(candidates):
+                manifest = {**manifest, "candidates": alive}
+        selected = str(manifest.get("selected") or "").strip()
+        if selected and not any(
+            isinstance(item, dict) and item.get("id") == selected
+            for item in manifest.get("candidates") or []
+        ):
+            manifest = {**manifest, "selected": None}
+        return manifest
+    if _load_endpoint(context) is None:
+        return {
+            "status": "disabled",
+            "reason": "未配置云端图片模型（引擎中心启用「封面图片生成」后生效）",
+            "candidates": [],
+        }
+    if path is None:
+        return {"status": "skipped", "reason": "缺少数据目录", "candidates": []}
+    return {
+        "status": "pending",
+        "reason": "配置已启用，导出成片归档时会生成 AI 备选封面",
+        "candidates": [],
+    }
+
+
+def _sync_sidecar_ai_covers(
+    row: dict[str, Any], manifest: dict[str, Any], export_id: str
+) -> None:
+    """把选用结果同步到成片旁 .publish.json（保留 covers 等既有字段）。"""
+    output_path = str(row.get("output_path") or "").strip()
+    if not output_path:
+        return
+    sidecar = Path(output_path).with_suffix(".publish.json")
+    if not sidecar.is_file():
+        return
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(payload, dict):
+        return
+    payload["ai_covers"] = manifest
+    try:
+        sidecar.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except OSError:
+        _LOGGER.debug("写回发布物料 AI 封面选用失败 export_id=%s", export_id, exc_info=True)
+
+
+def select_ai_cover(
+    context: Any, export_id: str, row: dict[str, Any], candidate_id: str
+) -> dict[str, Any]:
+    """选用或取消选用 AI 候选封面；不改默认平台封面，无效候选拒绝。"""
+    path = _manifest_path(context, export_id)
+    manifest = _read_manifest(path) if path is not None else None
+    if path is None or manifest is None:
+        raise AiCoverError("尚未生成 AI 备选封面清单，请先导出成片生成")
+    target = candidate_id.strip()
+    candidates = [
+        item for item in manifest.get("candidates") or [] if isinstance(item, dict)
+    ]
+    if target:
+        matched = next(
+            (item for item in candidates if str(item.get("id") or "") == target), None
+        )
+        if matched is None:
+            raise AiCoverError(f"AI 候选封面不存在：{target}")
+        candidate_path = str(matched.get("path") or "")
+        if not candidate_path or not Path(candidate_path).is_file():
+            raise AiCoverError(f"AI 候选封面文件缺失：{target}")
+    manifest = {**manifest, "selected": target or None, "candidates": candidates}
+    try:
+        path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    except OSError as exc:
+        raise AiCoverError(f"AI 封面清单写入失败：{exc}") from exc
+    _sync_sidecar_ai_covers(row, manifest, export_id)
+    return manifest
 
 
 def _plan_title(context: Any, row: dict[str, Any]) -> str | None:

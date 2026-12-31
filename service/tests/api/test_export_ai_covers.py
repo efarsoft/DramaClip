@@ -8,14 +8,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from PIL import Image
 
 from dramaclip.api import export_ai_covers
 from dramaclip.engines.image_gen import cloud as image_cloud
 from dramaclip.infra.ffmpeg import cover as ffmpeg_cover
 from dramaclip.infra.storage.repos import engine_configs as configs_repo
+from dramaclip.infra.storage.repos import exports as exports_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
+from dramaclip.transport.rpc import RpcDomainError
 
 _PNG = b"\x89PNG\r\n\x1a\n fake png"
 
@@ -259,3 +262,136 @@ def test_missing_reference_frame_skips(
 
     assert result["status"] == "skipped"
     assert result["reason"] == "缺少可用参考帧"
+
+def test_read_reports_disabled_pending_then_ready(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: Any
+) -> None:
+    _, row = _seed(memory_db, tmp_path)
+    context = _context(memory_db, tmp_path)
+
+    disabled = export_ai_covers.read_ai_covers(context, row["id"], row)
+    assert disabled["status"] == "disabled"
+    assert disabled["candidates"] == []
+
+    _enable_image_gen(memory_db)
+    pending = export_ai_covers.read_ai_covers(context, row["id"], row)
+    assert pending["status"] == "pending"
+    assert pending["candidates"] == []
+
+    _stub_frame(monkeypatch)
+    _stub_compose(monkeypatch)
+    monkeypatch.setattr(image_cloud, "edit_image", lambda **_kwargs: [_PNG])
+    export_ai_covers.generate_ai_covers(context, row["id"], row)
+
+    ready = export_ai_covers.read_ai_covers(context, row["id"], row)
+    assert ready["status"] == "ready"
+    assert [c["id"] for c in ready["candidates"]] == ["clean", "poster"]
+    assert ready.get("selected") is None
+
+
+def test_select_writes_manifest_and_sidecar_keeping_default_covers(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: Any
+) -> None:
+    _enable_image_gen(memory_db)
+    _, row = _seed(memory_db, tmp_path)
+    _stub_frame(monkeypatch)
+    _stub_compose(monkeypatch)
+    monkeypatch.setattr(image_cloud, "edit_image", lambda **_kwargs: [_PNG])
+    context = _context(memory_db, tmp_path)
+    export_ai_covers.generate_ai_covers(context, row["id"], row)
+    sidecar = Path(row["output_path"]).with_suffix(".publish.json")
+    sidecar.write_text(
+        json.dumps(
+            {
+                "schema": "dramaclip.publish_pack.v1",
+                "covers": {"抖音": {"status": "ready", "path": "D:/base.jpg"}},
+                "ai_covers": {"status": "ready", "candidates": [], "selected": None},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    selected = export_ai_covers.select_ai_cover(context, row["id"], row, "clean")
+
+    assert selected["selected"] == "clean"
+    manifest_path = (
+        Path(context.data_dir) / "covers" / "exports" / f"{row['id']}.ai_covers.json"
+    )
+    persisted = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert persisted["selected"] == "clean"
+    payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert payload["ai_covers"]["selected"] == "clean"
+    assert payload["covers"] == {"抖音": {"status": "ready", "path": "D:/base.jpg"}}
+
+    cleared = export_ai_covers.select_ai_cover(context, row["id"], row, "  ")
+    assert cleared["selected"] is None
+    payload = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert payload["ai_covers"]["selected"] is None
+    assert payload["covers"] == {"抖音": {"status": "ready", "path": "D:/base.jpg"}}
+
+
+def test_select_rejects_unknown_missing_and_absent_manifest(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: Any
+) -> None:
+    _enable_image_gen(memory_db)
+    _, row = _seed(memory_db, tmp_path)
+    context = _context(memory_db, tmp_path)
+
+    with pytest.raises(export_ai_covers.AiCoverError, match="尚未生成"):
+        export_ai_covers.select_ai_cover(context, row["id"], row, "clean")
+
+    _stub_frame(monkeypatch)
+    _stub_compose(monkeypatch)
+    monkeypatch.setattr(image_cloud, "edit_image", lambda **_kwargs: [_PNG])
+    ready = export_ai_covers.generate_ai_covers(context, row["id"], row)
+
+    with pytest.raises(export_ai_covers.AiCoverError, match="不存在"):
+        export_ai_covers.select_ai_cover(context, row["id"], row, "unknown")
+
+    Path(ready["candidates"][0]["path"]).unlink()
+    with pytest.raises(export_ai_covers.AiCoverError, match="文件缺失"):
+        export_ai_covers.select_ai_cover(context, row["id"], row, "clean")
+
+
+def test_rpc_platform_covers_dispatches_ai_cover_actions(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: Any
+) -> None:
+    from dramaclip.api import export as export_api
+
+    _enable_image_gen(memory_db)
+    plan_id, _fake_row = _seed(memory_db, tmp_path)
+    project_id = projects_repo.list_all(memory_db)[0]["id"]
+    export_id = exports_repo.create(memory_db, project_id, plan_id, "quick_cut")
+    context = _context(memory_db, tmp_path)
+
+    pending = export_api.platform_covers(
+        context, {"export_id": export_id, "action": "ai_covers"}
+    )
+    assert pending["ok"] is True
+    assert pending["ai_covers"]["status"] == "pending"
+    assert pending["covers"] == {}
+    assert pending["skipped"] == {}
+
+    with pytest.raises(RpcDomainError, match="尚未生成"):
+        export_api.platform_covers(
+            context,
+            {"export_id": export_id, "action": "select_ai_cover", "cover_id": "clean"},
+        )
+    with pytest.raises(RpcDomainError, match="未知 action"):
+        export_api.platform_covers(
+            context, {"export_id": export_id, "action": "nope"}
+        )
+    with pytest.raises(RpcDomainError, match="导出记录不存在"):
+        export_api.platform_covers(
+            context, {"export_id": "missing", "action": "ai_covers"}
+        )
+
+    monkeypatch.setattr(
+        export_api,
+        "generate_platform_covers",
+        lambda _ctx, _eid, _row: {"ok": True, "covers": {"抖音": "x.jpg"}, "skipped": {}},
+    )
+    generated = export_api.platform_covers(context, {"export_id": export_id})
+    assert generated == {"ok": True, "covers": {"抖音": "x.jpg"}, "skipped": {}}
+

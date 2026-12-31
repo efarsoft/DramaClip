@@ -114,6 +114,7 @@ _ERR_EXPORT_NOT_RETRYABLE = -32405  # 导出域 -32400~-32499（见 common.json 
 _ERR_TRASH_FENCE = -32408  # 产物不在数据目录内，拒绝搬移（models.delete 围栏的同款规矩）
 _ERR_TRASH_MOVE = -32409  # 移入回收失败（OSError）：宁留记录，不产无法追溯的孤儿文件
 _ERR_REPORT_PARAM = -32412  # 报告维度词表外（harness）
+_ERR_AI_COVER = -32413  # AI 备选封面读取/选用校验失败
 
 
 
@@ -377,12 +378,30 @@ def get_export(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def platform_covers(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
-    """逐平台封面重裁：记录不存在拒收；截帧失败进 skipped（增强项不挡发布）。"""
+    """逐平台封面重裁 + AI 备选封面读取/选用（action 分派）；增强项不挡发布。"""
     export_id = str(params.get("export_id", ""))
     row = exports_repo.get(context.conn, export_id)
     if row is None:
         raise RpcDomainError(_ERR_EXPORT_NOT_FOUND, f"导出记录不存在: {export_id}")
-    return generate_platform_covers(context, export_id, row)
+    action = str(params.get("action") or "generate").strip()
+    if action == "generate":
+        return generate_platform_covers(context, export_id, row)
+    from dramaclip.api import export_ai_covers
+
+    try:
+        if action == "ai_covers":
+            manifest = export_ai_covers.read_ai_covers(context, export_id, row)
+        elif action == "select_ai_cover":
+            cover_id = str(params.get("cover_id") or "")
+            manifest = export_ai_covers.select_ai_cover(context, export_id, row, cover_id)
+        else:
+            raise RpcDomainError(
+                _ERR_AI_COVER,
+                f"未知 action：{action}（可选 generate/ai_covers/select_ai_cover）",
+            )
+    except export_ai_covers.AiCoverError as exc:
+        raise RpcDomainError(_ERR_AI_COVER, str(exc)) from exc
+    return {"ok": True, "covers": {}, "skipped": {}, "ai_covers": manifest}
 
 
 def publish_report(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:

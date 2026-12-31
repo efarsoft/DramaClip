@@ -1178,7 +1178,7 @@
     },
     {
       "name": "export.platform_covers",
-      "summary": "逐平台封面重裁（小红书 3:4/B站 16:10/视频号 6:7）：源素材重截帧→成片回退，失败进 skipped 不挡发布",
+      "summary": "逐平台封面重裁（小红书 3:4/B站 16:10/视频号 6:7）：源素材重截帧→成片回退，失败进 skipped 不挡发布；可选 action=ai_covers 读取 AI 备选封面清单，action=select_ai_cover 选用/取消选用候选并写回 .publish.json（默认封面不变）",
       "params": {
         "type": "object",
         "required": [
@@ -1187,6 +1187,19 @@
         "properties": {
           "export_id": {
             "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "generate",
+              "ai_covers",
+              "select_ai_cover"
+            ],
+            "description": "默认 generate；ai_covers 只读清单；select_ai_cover 写回选用（cover_id 为空时取消选用）"
+          },
+          "cover_id": {
+            "type": "string",
+            "description": "action=select_ai_cover 时的候选 id（clean / poster）；空串取消选用"
           }
         }
       },
@@ -1214,6 +1227,10 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "ai_covers": {
+            "type": "object",
+            "description": "AI 备选封面清单（action=ai_covers 或 select_ai_cover 时返回）：status=ready/disabled/pending/skipped，candidates 为候选列表，selected 为已选用 id"
           }
         }
       }
