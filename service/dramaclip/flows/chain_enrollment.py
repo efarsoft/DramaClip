@@ -1,15 +1,16 @@
 """扫集后的自动链登记（导入即走的入口开关）。
 
-只有无人值守总开关 ``autopilot.enabled_global`` 打开时才在导入扫描完成后建链；默认
-关闭，保持既有「扫集 → 按阈值自动分析」行为不变。同项目已有未终结链时静默复用，
+无人值守总开关 ``autopilot.enabled_global`` 默认开启，导入扫描完成后即建链；显式
+关闭后保持「扫集 → 按阈值自动分析」行为。同项目已有未终结链时静默复用，
 重复扫集 / 多段扫描不会撞唯一索引报错，也不会建第二条链。
 
 建链只代表编排意图落库；真正的分析/规划/导出推进由后台对账器依据链状态与既有作业
 完成，因此本函数不直接起分析或规划任务。
 
-全局默认规划规模（``autopilot.default_plan_*``）仅在显式启用且模式非空时快照进链
-``settings.plan``，使无历史批次的全新剧也能越过规划默认值缺失；未配置则不臆造模式，
-链会在规划前转人工，由首次授权或规划页补齐。
+全局默认规划规模（``autopilot.default_plan_*``）默认启用剧情解说与每模式一条候选，
+在该开关打开且模式非空时快照进链 ``settings.plan``，使无历史批次的全新剧也能越过
+规划默认值缺失；显式关闭或模式留空时不臆造模式，链会在规划前转人工，由首次授权或
+规划页补齐。
 """
 
 from __future__ import annotations
@@ -29,7 +30,10 @@ def _default_plan_snapshot(settings: dict[str, str]) -> dict[str, Any] | None:
     if not config.get_bool(settings, "autopilot.default_plan_enabled"):
         return None
 
-    raw_modes = settings.get("autopilot.default_plan_modes", "")
+    raw_modes = settings.get(
+        "autopilot.default_plan_modes",
+        config.DEFAULTS.get("autopilot.default_plan_modes", ""),
+    )
     modes: list[str] = []
     for item in str(raw_modes).replace("，", ",").split(","):
         mode = item.strip()

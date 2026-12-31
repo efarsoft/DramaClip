@@ -393,7 +393,7 @@ describe('设置 V2 结构（2026-12 设计稿）', () => {
 });
 
 describe('无人值守自动出片总闸（导入即走）', () => {
-  it('主开关默认语义为关闭，预算字段随开关展开且范围对齐服务端硬顶', () => {
+  it('主开关默认语义为开启，预算字段随开关展开且范围对齐服务端硬顶', () => {
     const auto = section('autopilot');
     const enabled = auto.fields.find((f) => f.key === 'autopilot.enabled_global');
     const batch = auto.fields.find((f) => f.key === 'autopilot.batch_exports');
@@ -409,7 +409,7 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     const defaultK = auto.fields.find((f) => f.key === 'autopilot.default_plan_k');
 
     expect(enabled?.type).toBe('switch');
-    expect(enabled?.help).toContain('默认关闭');
+    expect(enabled?.help).toContain('默认开启');
     expect(batch?.type).toBe('number');
     expect(batch?.min).toBe(1);
     expect(batch?.max).toBe(20);
@@ -430,6 +430,7 @@ describe('无人值守自动出片总闸（导入即走）', () => {
     // 新剧统一规划规模是 enroll 总闸下的可选项，关闭即恢复逐剧首次授权。
     expect(defaultPlan?.type).toBe('switch');
     expect(defaultPlan?.revealIfOn).toBe('autopilot.enabled_global');
+    expect(defaultPlan?.help).toContain('默认开启');
     expect(defaultPlan?.help).toContain('授权弹窗');
     expect(defaultPlan?.help).toContain('关闭本开关即恢复逐剧确认');
     // 默认规模的模式多选与 K 仅在总闸和统一规模开关同时打开时出现。

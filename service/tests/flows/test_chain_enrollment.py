@@ -8,9 +8,22 @@ from dramaclip.flows import chain_enrollment
 from dramaclip.infra.storage.repos import production_chains as chains
 
 
-def test_disabled_by_default_creates_nothing(memory_db: sqlite3.Connection) -> None:
-    assert chain_enrollment.enroll_for_import(memory_db, "p1", {}) is None
+def test_explicit_disable_creates_nothing(memory_db: sqlite3.Connection) -> None:
+    settings = {"autopilot.enabled_global": "false"}
+    assert chain_enrollment.enroll_for_import(memory_db, "p1", settings) is None
     assert chains.list_by_project(memory_db, "p1") == []
+
+
+def test_default_settings_enroll_with_dialogue_plan(
+    memory_db: sqlite3.Connection,
+) -> None:
+    chain = chain_enrollment.enroll_for_import(memory_db, "p1", {})
+
+    assert chain is not None
+    assert chain["trigger_source"] == chains.TRIGGER_IMPORT
+    assert chain["settings"] == {
+        "plan": {"modes": ["dialogue_narration"], "k": 1}
+    }
 
 
 def test_enabled_creates_import_chain_with_scope(
@@ -88,6 +101,7 @@ def test_default_plan_not_applied_when_switch_off(
         "p1",
         {
             "autopilot.enabled_global": "true",
+            "autopilot.default_plan_enabled": "false",
             "autopilot.default_plan_modes": "dialogue_narration",
             "autopilot.default_plan_k": "2",
         },

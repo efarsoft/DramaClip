@@ -8,10 +8,16 @@ from dramaclip.flows import autopilot, job_errors
 def test_load_policy_uses_registered_defaults() -> None:
     policy = autopilot.load_policy({})
 
-    assert policy.enabled is False
+    assert policy.enabled is True
     assert policy.batch_exports == 10
     assert policy.project_export_cap == 100
     assert policy.failure_limit == 3
+
+
+def test_load_policy_respects_explicit_disable() -> None:
+    policy = autopilot.load_policy({"autopilot.enabled_global": "false"})
+
+    assert policy.enabled is False
 
 
 def test_load_policy_clamps_dirty_and_out_of_range_values() -> None:

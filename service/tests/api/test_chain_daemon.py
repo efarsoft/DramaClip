@@ -61,7 +61,7 @@ def test_no_runnable_chain_scans_nothing(
 def test_manual_chain_advances_even_when_auto_enroll_disabled(
     memory_db: sqlite3.Connection, dispatched: dict[str, list[str]]
 ) -> None:
-    # enabled_global 缺省为 false：它只负责扫集后自动建链，不阻挡已显式创建的链。
+    # enabled_global 只负责扫集后自动建链，不阻挡已显式创建的链。
     chain = chains.create(memory_db, "p1", trigger_source=chains.TRIGGER_MANUAL)
     daemon = daemon_mod.ChainReconcileDaemon(_context(memory_db, {}))
 

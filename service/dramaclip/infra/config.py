@@ -269,10 +269,12 @@ DEFAULTS: dict[str, str] = {
     "agent_gateway.port": "8340",
     # 空 = 首次启用时自动生成并写回（偏好设置页可见）
     "agent_gateway.token": "",
-    # 无人值守自动链总开关与成本闸（唯一解析/钳制在 flows/autopilot.py）。默认关：
-    # 未经首次预算授权不自动发起规划、TTS 与渲染；编排器按这几个值决定每批提交数、
-    # 单剧累计帽与连续失败熔断。计数以 exports 持久记录为准，不放在编排进程内存里。
-    "autopilot.enabled_global": "false",
+    # 无人值守自动链总开关与成本闸（唯一解析/钳制在 flows/autopilot.py）。默认开：
+    # 扫集后自动建立生产链并按预算推进分析与规划、配音与渲染；预算上限、连续失败
+    # 熔断与全局推进闸继续生效，可在设置里显式关闭总开关。编排器按这几个值决定
+    # 每批提交数、单剧累计帽与连续失败熔断。计数以 exports 持久记录为准，不放在
+    # 编排进程内存里。
+    "autopilot.enabled_global": "true",
     # 单次自动导出提交名额；服务端绝对硬顶与 export.auto_batch 入参校验共用同一常量。
     "autopilot.batch_exports": "10",
     # 单项目自动导出累计受理上限（跨批次，按 exports 记录重算，重启后续算）。
@@ -285,11 +287,12 @@ DEFAULTS: dict[str, str] = {
     # 导出提交与渲染推进；已经在跑的作业由执行器自然跑完，链状态保持不变，关闭后
     # 从持久现状幂等续跑。与 enabled_global 正交：后者只决定扫集后是否自动建链。
     "autopilot.global_pause": "false",
-    # 导入即走的默认规划规模：只有该开关打开且默认模式非空时，扫集自动 enroll 才把
-    # 模式/K 快照进链 settings.plan；默认关，避免全新剧在未经规模确认时烧 LLM/TTS。
+    # 导入即走的默认规划规模：该开关打开且默认模式非空时，扫集自动 enroll 把
+    # 模式/K 快照进链 settings.plan；默认携带主力剧情解说模式与每模式一条候选，
+    # 让新剧无需逐剧确认即可进入规划；显式关闭后全新剧停在规划前等待规模确认。
     # 模式为逗号分隔的模式 id，K 为每模式候选方案数；由首次授权弹窗勾选同步写入。
-    "autopilot.default_plan_enabled": "false",
-    "autopilot.default_plan_modes": "",
+    "autopilot.default_plan_enabled": "true",
+    "autopilot.default_plan_modes": "dialogue_narration",
     "autopilot.default_plan_k": "1",
 }
 
