@@ -25,6 +25,7 @@ _AUDIT_SOURCES = (
     "cast_consistency.py",
     "copy_audit.py",
     "mode_audit.py",
+    "quote_grounding.py",
     "structure_continuity.py",
     "raw_variants.py",
 )

@@ -231,6 +231,17 @@ RULES: dict[str, Rule] = {
         ),
         finding_ids=("FUND_SPEAKER_RESOLVE", "COPY_SPEAKER_RESOLVE"),
     ),
+    "verbatim_quote": Rule(
+        id="verbatim_quote",
+        scope=("*",),
+        severity="soft",
+        text=(
+            "关键台词可原样引用（加引号）增强真实感，但引号里必须是原台词逐字，"
+            "不许自编台词或改写后加引号；"
+        ),
+        fix_hint="引号里只放转写原句；拿不准原话就去掉引号改为转述",
+        finding_ids=("FUND_QUOTE_GROUNDED",),
+    ),
     "metanarrative": Rule(
         id="metanarrative",
         scope=("*",),
@@ -333,6 +344,7 @@ FINDING_SEVERITY: dict[str, str] = {
     "FUND_PERSON_CONSISTENT": "soft",
     "FUND_PERSON_INTRO_CARRIED": "soft",
     "FUND_PERSON_INTRO_ONCE": "soft",
+    "FUND_QUOTE_GROUNDED": "soft",
     "FUND_SPEAKER_RESOLVE": "soft",
     "MODE_CROSS_NOT_ALTERNATING": "soft",
     "MODE_DIALOGUE_EPISODE_SHIFT": "hard",

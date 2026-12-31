@@ -160,7 +160,7 @@ _STRUCTURE_PROMPT_TMPL = (
 - {no_spoiler_climax}（空喊关注/点赞/收藏会被硬拒；提前给出谜底只扣分，但不许当设计用）
 - {cta_three_part}
 - {adjacent_episode_jump}
-- {speaker_tag_realname}关键台词可原样引用（加引号）增强真实感。
+- {speaker_tag_realname}{verbatim_quote}
 【强拍与语气（都可选，拿不准就留空）】
 - highlight：全文挑 2~4 个最强拍段标 true（枪响/死亡/重大反转/开场炸点这一级）——这些段的解说结束后画面会留一拍原声呼吸（旁白停、剧情声透出来收尾）；留白是标点不是空格，段段都停等于没停。
 - emo：每段可标一个语气档：urgent 紧迫 / angry 压着怒气 / sad 低沉悲伤 / afraid 发虚恐惧 / surprised 突然拔高 / suspense 压低留白 / calm 平实交代；认不出的档位会被丢弃。语气只标在这段本来就有的情绪上，不为凑语气改事实、加词、换说法或拆句，也不删掉交代（谁在做什么、谁对谁、为什么）；标了不加分，不标不扣分，同一档连用三段以上就换一档或留空。

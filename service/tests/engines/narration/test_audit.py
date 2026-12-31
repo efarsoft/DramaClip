@@ -344,6 +344,7 @@ def test_all_prompt_quotes_are_literal_substrings() -> None:
 
     from dramaclip.engines.narration import copy_audit as CA
     from dramaclip.engines.narration import copywriter as C
+    from dramaclip.engines.narration import quote_grounding as Q
     from dramaclip.engines.narration import scriptwriter as S
     from dramaclip.engines.narration.prompt_rules import RULE_TEXTS
     from dramaclip.engines.narration.rule_registry import PROMPT_ONLY_RULES
@@ -356,7 +357,7 @@ def test_all_prompt_quotes_are_literal_substrings() -> None:
                 texts.append(value)
 
     used: set[str] = set()
-    for mod in (A, CA):  # review_copy 拆到 copy_audit 后，copy 层 key 由它引用
+    for mod in (A, CA, Q):  # 拆出的子模块各自引用自己那条规则的 key
         tree = ast.parse(inspect.getsource(mod))
         for node in ast.walk(tree):
             if isinstance(node, ast.keyword) and node.arg == "prompt_quote":

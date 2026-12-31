@@ -23,6 +23,7 @@ from dramaclip.engines.narration.cast_consistency import cast_consistency_findin
 from dramaclip.engines.narration.findings import Finding, ReviewReport
 from dramaclip.engines.narration.numerals import cn_to_int
 from dramaclip.engines.narration.prompt_rules import RULE_TEXTS as _RULES
+from dramaclip.engines.narration.quote_grounding import quote_grounding_findings
 from dramaclip.engines.narration.rule_registry import finding_severity as _FS
 
 # ---------------------------------------------------------------------------
@@ -823,6 +824,7 @@ def review_script(
     if transcript:
         findings.extend(_fabrication_findings(segs, transcript))
         findings.extend(cast_consistency_findings(segs, transcript))
+        findings.extend(quote_grounding_findings(segs, transcript, hook, cta))
     findings.extend(_invented_anchor_findings(segs, transcript, hook, cta))
     findings.extend(_narrative_texture_findings(segs))
     duplicate = _duplicate_line_finding(segs)
