@@ -12,6 +12,7 @@ describe('CloudDataNotice', () => {
     ['tts_cloud', '克隆参考音频', '字符', '本地引擎', '本地配音'],
     ['image', '画面帧', 'token', '关闭视觉轨', '本地画面理解'],
     ['music_cloud', '风格描述', '生成时长', '本地 ACE-Step', 'ACE-Step'],
+    ['image_gen', '成片参考帧', '生成张数', '停用该配置', '真实帧'],
   ])('%s 域告知完整', (domain, payload, billing, disable, local) => {
     render(<CloudDataNotice domain={domain} />);
     expect(screen.getByText('云端外发与计费')).toBeTruthy();

@@ -171,6 +171,25 @@ export const CLOUD_CHANNELS: Record<string, readonly CloudChannel[]> = {
       hint: '请填写支持 chat/completions 图片消息的 OpenAI 兼容地址和视觉模型 ID。',
     },
   ],
+  image_gen: [
+    {
+      id: 'openai-images',
+      label: 'OpenAI（图片生成端点）',
+      defaultName: 'OpenAI 图片生成',
+      baseUrl: 'https://api.openai.com/v1',
+      defaultModel: 'gpt-image-1',
+      models: [{ value: 'gpt-image-1', label: 'gpt-image-1（推荐）' }],
+      hint: '按标准 /images/edits 与 /images/generations 接入，返回 b64_json 或图片 URL；只在导出成片时生成 AI 备选封面。',
+    },
+    {
+      id: 'openai-custom',
+      label: '其他 OpenAI 兼容图片渠道',
+      defaultName: '自定义图片生成端点',
+      baseUrl: '',
+      defaultModel: '',
+      hint: '请填写支持 /images/edits 与 /images/generations 的 OpenAI 兼容地址（通常到 /v1）和图片模型 ID。',
+    },
+  ],
   music_cloud: [
     {
       id: 'bailian-workspace',

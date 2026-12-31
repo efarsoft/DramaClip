@@ -8,6 +8,7 @@ import { Button } from 'antd';
 import { EyeOutlined } from '@ant-design/icons';
 import type { ReactElement } from 'react';
 import type { EngineConfig, ModelInfo } from '@dramaclip/protocol';
+import { PageSection } from '../../components/layout/PageKit';
 import { tokens } from '../../styles/theme';
 import type { DomainTabProps } from './EnginesPage';
 import type { Reports } from './assetState';
@@ -22,11 +23,13 @@ import {
 import { type ActiveCardProps, ActiveEngineCard } from './ActiveEngineCard';
 import { AssetLibrary } from './AssetLibrary';
 import {
+  CloudConfigsPane,
   CloudTestButton,
   DomainPaneSection,
   MixedEnginePicker,
   useDomainTabState,
 } from './CloudDomainUI';
+import { useEngineConfigs } from './useEngineConfigs';
 import { deviceSelectProps, visualCapKey } from './deviceOptions';
 import { RuntimeNotice } from './RuntimeNotice';
 import { SettingSelect } from './SettingSelect';
@@ -142,7 +145,22 @@ export function VisionTab({
           />
         }
       />
+      <AiCoverSection onChanged={onChanged} />
     </div>
+  );
+}
+
+function AiCoverSection({ onChanged }: { onChanged: () => void }): ReactElement {
+  const coverCloud = useEngineConfigs('image_gen', onChanged);
+  return (
+    <PageSection title="AI 备选封面（可选）">
+      <CloudConfigsPane
+        domain="image_gen"
+        actions={coverCloud}
+        onChanged={onChanged}
+        note="配置并启用云端图片模型后，导出成片时会额外生成两版 AI 备选封面（去字扩图 / 备选构图），写入成片旁的 .publish.json 供人工确认；默认封面仍是真实帧 + 标题字层，未配置或停用不影响出片。图片生成没有免费连通测试，启用后请以导出结果验证（会计费）。"
+      />
+    </PageSection>
   );
 }
 

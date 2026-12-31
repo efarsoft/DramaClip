@@ -59,6 +59,7 @@ function useConnectionTest(draft: FormState, domain: string, editingId?: string)
 
 function modalTitle(domain: string, nativeSpeech: boolean): string {
   if (domain === 'music_cloud') return '云端配置（音乐生成）';
+  if (domain === 'image_gen') return '图片生成端点配置（OpenAI 兼容）';
   if (domain === 'image') return '视觉端点配置（OpenAI 兼容）';
   if (domain === 'asr_cloud' || domain === 'tts_cloud') {
     return nativeSpeech ? '云端配置（百炼原生渠道）' : '端点配置（OpenAI 兼容）';
@@ -76,6 +77,9 @@ function fallbackHint(domain: string, nativeSpeech: boolean): string {
     return nativeSpeech
       ? '百炼原生语音合成渠道；模型名可按控制台可用版本修改。'
       : '按标准 /audio/speech 兼容协议接入。';
+  }
+  if (domain === 'image_gen') {
+    return '按标准 /images/edits 与 /images/generations 接入，没有免费连通测试：保存启用后导出成片验证（会计费）。';
   }
   if (domain === 'image') return '使用支持图片消息与 JSON 输出的 OpenAI 兼容视觉模型。';
   return '';
@@ -103,7 +107,7 @@ function validationError(
     return '请选择或输入模型名；渠道列表只是候选，不会限制可用模型。';
   }
   const speechOrVision =
-    domain === 'asr_cloud' || domain === 'tts_cloud' || domain === 'image';
+    domain === 'asr_cloud' || domain === 'tts_cloud' || domain === 'image' || domain === 'image_gen';
   if (speechOrVision && draft.base_url.trim() === '' && !nativeSpeech) {
     return '该兼容渠道需要填写 API 地址；若使用百炼原生渠道，请重新选择上方渠道。';
   }

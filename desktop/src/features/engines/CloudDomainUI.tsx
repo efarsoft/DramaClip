@@ -143,7 +143,7 @@ export function CloudConfigsPane({
 }): ReactElement {
   const [tests, setTests] = useState<Readonly<Record<string, TestState>>>({});
   const channels = CLOUD_CHANNELS[domain];
-  const testable = domain !== 'music_cloud';
+  const testable = domain !== 'music_cloud' && domain !== 'image_gen';
   const onTest = (config: EngineConfig): void => {
     setTests((prev) => ({ ...prev, [config.id]: { ok: true, text: '测试中…' } }));
     engineConfigsApi
