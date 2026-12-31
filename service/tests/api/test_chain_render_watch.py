@@ -133,7 +133,7 @@ def test_failed_selfcheck_waits_human_after_replan_budget_exhausted(
     assert fresh["stop_reason"] == watch.REASON_SELFCHECK_FAILED
     assert fresh["waiting"][0]["reason_code"] == watch.REASON_SELFCHECK_FAILED
     assert "结尾切在句中" in fresh["waiting"][0]["message"]
-    assert "已自动重新生成 1 轮，仍未通过成片自检：" in fresh["waiting"][0]["message"]
+    assert "已自动重新生成 1 轮，成片自检仍未达标：" in fresh["waiting"][0]["message"]
     assert fresh["totals"]["selfcheck_failed"] == 1
     assert fresh["totals"]["rendered_completed"] == 1
 
@@ -276,6 +276,110 @@ def test_all_failed_below_threshold_waits_with_render_code(
     assert fresh["stop_reason"] == watch.REASON_RENDER_FAILED
     assert fresh["waiting"][0]["reason_code"] == watch.REASON_RENDER_FAILED
     assert fresh["waiting"][0]["plan_id"] == plan["id"]
+
+
+def test_failed_render_auto_retries_within_budget(
+    memory_db: sqlite3.Connection, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.api import export as export_api
+
+    plan = _plan(memory_db, project)
+    eid = _export(memory_db, project, plan["id"], status=exports_repo.STATUS_FAILED)
+    calls: list[str] = []
+
+    def fake_retry(context, params):
+        calls.append(str(params["export_id"]))
+        return {"job_id": "j1", "export_id": params["export_id"]}
+
+    monkeypatch.setattr(export_api, "retry", fake_retry)
+    chain = _rendering_chain(memory_db, project)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == watch.OUTCOME_RETRY
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_RUNNING
+    assert fresh["stage"] == chains.STAGE_RENDERING
+    assert fresh["totals"][watch.RENDER_RETRY_ROUNDS_KEY] == 1
+    assert fresh["totals"][watch.RENDER_RETRY_IDS_KEY] == [eid]
+    assert calls == [eid]
+
+
+def test_failed_render_stops_retrying_after_budget(
+    memory_db: sqlite3.Connection, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.api import export as export_api
+
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_FAILED)
+    chain = _rendering_chain(memory_db, project)
+    chains.update_state(
+        memory_db,
+        chain["id"],
+        chain["version"],
+        totals={watch.RENDER_RETRY_ROUNDS_KEY: 1},
+    )
+    chain = chains.get(memory_db, chain["id"])
+
+    def fail_if_called(context, params):
+        raise AssertionError("预算耗尽后不应再自动重试")
+
+    monkeypatch.setattr(export_api, "retry", fail_if_called)
+
+    result = watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    assert result.action == "wait_human"
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_WAITING_HUMAN
+    assert fresh["stop_reason"] == watch.REASON_RENDER_FAILED
+    assert fresh["waiting"][0]["plan_id"] == plan["id"]
+    assert "已自动重试 1 轮" in fresh["waiting"][0]["message"]
+
+
+def test_fatal_render_error_skips_auto_retry(
+    memory_db: sqlite3.Connection, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.api import export as export_api
+
+    plan = _plan(memory_db, project)
+    _export(
+        memory_db,
+        project,
+        plan["id"],
+        status=exports_repo.STATUS_FAILED,
+        error="401 Unauthorized: invalid api key",
+    )
+    chain = _rendering_chain(memory_db, project)
+
+    def fail_if_called(context, params):
+        raise AssertionError("致命错误不应自动重试")
+
+    monkeypatch.setattr(export_api, "retry", fail_if_called)
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["stop_reason"] == STOP_FATAL
+
+
+def test_render_retry_skipped_when_retry_rejected(
+    memory_db: sqlite3.Connection, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dramaclip.api import export as export_api
+
+    plan = _plan(memory_db, project)
+    _export(memory_db, project, plan["id"], status=exports_repo.STATUS_FAILED)
+    chain = _rendering_chain(memory_db, project)
+
+    def reject(context, params):
+        raise RuntimeError("守卫拒绝")
+
+    monkeypatch.setattr(export_api, "retry", reject)
+    watch.run_render_phase(_context(memory_db), chain, policy=POLICY)
+
+    fresh = chains.get(memory_db, chain["id"])
+    assert fresh["status"] == chains.STATUS_WAITING_HUMAN
+    assert fresh["stop_reason"] == watch.REASON_RENDER_FAILED
+    assert watch.RENDER_RETRY_ROUNDS_KEY not in fresh["totals"]
 
 
 def test_fatal_render_error_waits_immediately(

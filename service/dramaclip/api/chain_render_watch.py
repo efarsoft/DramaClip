@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from dramaclip.api.chain_reconciler import AdvanceResult
@@ -47,6 +48,19 @@ OUTCOME_DONE = "done"
 
 #: 自检判红且仍有重规划预算：退回规划阶段换角度重生成一轮。
 OUTCOME_REPLAN = "replan"
+
+#: 普通渲染失败在重试预算内：重投失败导出，链留在 rendering 等新一轮终态。
+OUTCOME_RETRY = "retry"
+
+#: 渲染失败自动重试预算（轮）默认值与硬顶，设置键 autopilot.max_render_retries。
+_DEFAULT_MAX_RENDER_RETRIES = 1
+_MAX_RENDER_RETRIES_HARD = 3
+
+#: totals 里记录渲染失败自动重试轮数与本轮重投导出 id 的键。
+RENDER_RETRY_ROUNDS_KEY = "render_retry_rounds"
+RENDER_RETRY_IDS_KEY = "last_render_retry_ids"
+
+_LOGGER = logging.getLogger("dramaclip.chain_render_watch")
 
 #: 自动重规划预算（轮）的兜底值，与无人值守策略同一口径。
 _DEFAULT_MAX_REPLANS = 1
@@ -218,12 +232,17 @@ def _replan_after_selfcheck(
         if plan_id and plan_id not in plan_ids:
             plan_ids.append(plan_id)
     next_round = rounds + 1
+    # 在副本上记重规划账：提交未落库时调用方手里的 totals 不能带着假轮次去叫人。
+    planned = dict(totals)
+    planned[REPLAN_ROUNDS_KEY] = next_round
+    planned[PENDING_EXCLUDE_PLAN_IDS_KEY] = plan_ids
+    planned[LAST_REPLAN_REASON_KEY] = REPLAN_REASON_SELFCHECK
+    updated = _commit_replan(context, chain, planned)
+    if updated is None:
+        return None
     totals[REPLAN_ROUNDS_KEY] = next_round
     totals[PENDING_EXCLUDE_PLAN_IDS_KEY] = plan_ids
     totals[LAST_REPLAN_REASON_KEY] = REPLAN_REASON_SELFCHECK
-    updated = _commit_replan(context, chain, totals)
-    if updated is None:
-        return None
     message = f"成片自检未达标，已自动换角度重新生成（第 {next_round} 轮）"
     _notify(context, "info", message)
     return AdvanceResult(OUTCOME_REPLAN, updated, None, message)
@@ -275,8 +294,12 @@ def _settle_completed(
         )
         if replanned is not None:
             return replanned
+        latest = chains.get(context.conn, chain["id"]) or chain
+        if latest["status"] not in (chains.STATUS_RUNNING, chains.STATUS_ENROLLED):
+            # 退回规划未提交是用户暂停 / 取消抢先落了库：尊重现状，不再写待人工。
+            return AdvanceResult(decide_mod.NOOP, latest, batch_id)
         rounds = int(totals.get(REPLAN_ROUNDS_KEY) or 0)
-        prefix = f"已自动重新生成 {rounds} 轮，仍未通过成片自检：" if rounds else ""
+        prefix = f"已自动重新生成 {rounds} 轮，成片自检仍未达标：" if rounds else ""
         return _wait(
             context,
             chain,
@@ -295,6 +318,89 @@ def _settle_completed(
         message += f"，{len(failed)} 条渲染失败可在成片库重试"
     _notify(context, "info", message)
     return AdvanceResult(OUTCOME_DONE, updated, batch_id, message)
+
+
+def _max_render_retries(settings: Any) -> int:
+    """读渲染失败自动重试预算；缺省走默认值并钳在硬顶内。"""
+    raw = settings.get("autopilot.max_render_retries") if hasattr(settings, "get") else None
+    try:
+        value = int(raw) if raw not in (None, "") else _DEFAULT_MAX_RENDER_RETRIES
+    except (TypeError, ValueError):
+        value = _DEFAULT_MAX_RENDER_RETRIES
+    return max(0, min(value, _MAX_RENDER_RETRIES_HARD))
+
+
+def _retry_failed_exports(context: Any, failed: list[dict[str, Any]]) -> list[str]:
+    """逐条走与手动重试同一入口重置并重新投递；单条被守卫拒绝不阻断同批其余。"""
+    from dramaclip.api import export as export_api
+
+    retried: list[str] = []
+    for row in failed:
+        export_id = str(row.get("id") or "").strip()
+        if not export_id:
+            continue
+        try:
+            export_api.retry(context, {"export_id": export_id})
+        except Exception:  # noqa: BLE001 - 不可重试的行留待人工，不拖垮整批重试
+            _LOGGER.debug("自动重试导出失败 export_id=%s", export_id, exc_info=True)
+            continue
+        retried.append(export_id)
+    return retried
+
+
+def _commit_render_retry(
+    context: Any,
+    chain: dict[str, Any],
+    totals: dict[str, Any],
+) -> dict[str, Any] | None:
+    """累计重试轮次（CAS，不迁状态）；用户已暂停 / 取消则不写回。"""
+    current = chain
+    for _attempt in range(2):
+        if current["status"] not in (chains.STATUS_RUNNING, chains.STATUS_ENROLLED):
+            return None
+        try:
+            return chains.update_state(
+                context.conn,
+                current["id"],
+                current["version"],
+                stage=chains.STAGE_RENDERING,
+                totals=totals,
+            )
+        except chains.ChainVersionConflict:
+            latest = chains.get(context.conn, current["id"])
+            if latest is None:
+                raise chains.ChainNotFound(current["id"]) from None
+            current = latest
+    return None
+
+
+def _retry_render_failures(
+    context: Any,
+    chain: dict[str, Any],
+    batch_id: str,
+    *,
+    failed: list[dict[str, Any]],
+    totals: dict[str, Any],
+) -> AdvanceResult | None:
+    """普通渲染失败在预算内自动重投失败导出；无预算或无可重试行时返回 None。"""
+    rounds = int(totals.get(RENDER_RETRY_ROUNDS_KEY) or 0)
+    if rounds >= _max_render_retries(getattr(context, "settings", None)):
+        return None
+    retried = _retry_failed_exports(context, failed)
+    if not retried:
+        return None
+    next_round = rounds + 1
+    planned = dict(totals)
+    planned[RENDER_RETRY_ROUNDS_KEY] = next_round
+    planned[RENDER_RETRY_IDS_KEY] = retried
+    updated = _commit_render_retry(context, chain, planned)
+    if updated is None:
+        return None
+    totals[RENDER_RETRY_ROUNDS_KEY] = next_round
+    totals[RENDER_RETRY_IDS_KEY] = retried
+    message = f"渲染失败，已自动重试 {len(retried)} 条导出（第 {next_round} 轮）"
+    _notify(context, "info", message)
+    return AdvanceResult(OUTCOME_RETRY, updated, batch_id, message)
 
 
 def _wait(
@@ -377,6 +483,18 @@ def run_render_phase(
             )
             if len(failed) < pol.failure_limit:
                 reason = REASON_RENDER_FAILED
+        if reason == REASON_RENDER_FAILED:
+            retried = _retry_render_failures(
+                context, chain, batch_id, failed=failed, totals=totals
+            )
+            if retried is not None:
+                return retried
+            rounds = int(totals.get(RENDER_RETRY_ROUNDS_KEY) or 0)
+            if rounds:
+                message = (
+                    f"已自动重试 {rounds} 轮，{len(failed)} 条导出仍然渲染失败，"
+                    "已暂停等待处理"
+                )
         # 仅普通渲染失败挂首个失败方案供回审查定位；致命鉴权/磁盘与连败熔断是
         # 环境或连续失败口径，挂某个方案会把系统问题误标成该方案的责任。
         refs: dict[str, str] | None = None
