@@ -2,7 +2,6 @@
  *
  * 口径都在 `overviewView`：这里只负责把它们摆出来，句子不在这里长。
  */
-import { ArrowRightOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import type { ReactElement, ReactNode } from 'react';
 import type {
@@ -14,7 +13,7 @@ import type {
 import { SkeletonLines } from '../../components/SkeletonLines';
 import { StatusChip } from '../../components/StatusChip';
 import { tokens } from '../../styles/theme';
-import { castMeta, gapItems, genreView, narrativeView, progressLine, storylineItems } from './overviewView';
+import { castMeta, narrativeView, storylineItems } from './overviewView';
 
 const LABEL = {
   fontSize: tokens.text.meta.size,
@@ -178,65 +177,6 @@ function CastCell({ character }: { character: StoryCharacter }): ReactElement {
   );
 }
 
-export function GenreRow({ data }: { data: ProjectOverview }): ReactElement {
-  const genre = genreView(data);
-  return (
-    <Row label="题材">
-      <div
-        style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spaceSm, flexWrap: 'wrap' }}
-      >
-        <span
-          style={{ ...BODY, color: data.genre === null ? tokens.textTertiary : tokens.textPrimary }}
-        >
-          {genre.text}
-        </span>
-        <span style={META}>{genre.hint}</span>
-      </div>
-    </Row>
-  );
-}
-
-export function ProgressRow({ data }: { data: ProjectOverview }): ReactElement {
-  const gaps = gapItems(data);
-  const total = data.project.episode_count;
-  const done = data.project.analyzed_count ?? data.analyzed_numbers.length;
-  const pct = total <= 0 ? 0 : Math.min(100, Math.round((done / total) * 100));
-  return (
-    <Row label="进度与缺口">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.spaceXs }}>
-        <span style={{ ...BODY, color: tokens.textPrimary }}>{progressLine(data)}</span>
-        {/* 进度条是「一眼看到还差多少」，不承载精确数字——数字在上面那行。 */}
-        <div
-          aria-hidden
-          style={{
-            height: 6,
-            borderRadius: tokens.radiusChip,
-            background: tokens.accentSoft,
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            style={{ width: `${String(pct)}%`, height: '100%', background: tokens.colorPrimary }}
-          />
-        </div>
-        {gaps.length === 0 ? (
-          <span style={META}>没有欠账：集数齐、档案新</span>
-        ) : (
-          gaps.map((gap) => (
-            <span
-              key={gap.text}
-              style={{ display: 'flex', alignItems: 'flex-start', gap: tokens.spaceXs }}
-            >
-              <StatusChip tone={gap.tone}>{gap.tone === 'error' ? '坏了' : '欠账'}</StatusChip>
-              <span style={{ ...META, color: tokens.textSecondary }}>{gap.text}</span>
-            </span>
-          ))
-        )}
-      </div>
-    </Row>
-  );
-}
-
 function StoryBasisHint({ archive }: { archive: OverviewStorylines | undefined }): ReactElement | null {
   if (archive?.state !== 'ready' || archive.items.length === 0) return null;
   const hint =
@@ -367,26 +307,6 @@ export function StorylineRow({
         <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceSm }}>
           {renderAction()}
         </div>
-      </div>
-    </Row>
-  );
-}
-
-export function NextStepRow({
-  data,
-  onNext,
-}: {
-  data: ProjectOverview;
-  onNext: () => void;
-}): ReactElement {
-  return (
-    <Row label="下一步">
-      <div style={{ display: 'flex', alignItems: 'center', gap: tokens.spaceMd }}>
-        <Button type="primary" onClick={onNext}>
-          {data.next_step.label}
-          <ArrowRightOutlined style={{ fontSize: tokens.glyph.icon }} />
-        </Button>
-        <span style={META}>{data.next_step.reason}</span>
       </div>
     </Row>
   );

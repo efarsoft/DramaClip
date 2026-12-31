@@ -281,8 +281,6 @@ def get_result(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     return {"status": job["status"], "error": job.get("error"), "result": result}
 
 
-_REWRITE_STYLES = ("paraphrase", "card")
-
 _REWRITE_TIMEOUT_S = 180.0  # 整段文案改写：比标题宽一档，比成稿紧一档
 _REWRITE_PROMPTS = {
     # 原文复述：换说法不换事实——洗稿场景，忠实优先

@@ -21,6 +21,9 @@ PACKAGE = SERVICE / "dramaclip"
 # 棘轮台账：现值锁死只降不升。清一笔账就把对应键删掉；新增超帽必须先记账
 # 并写明欠账理由——「先合再还」可以，「不记账」不行。
 _FILE_RATCHET: dict[str, int] = {
+    # Agent 网关是本地只读工具面：鉴权、路由表与生产链薄壳共用一份请求契约，
+    # 拆开会让工具清单与权限判定两处各说各话；随网关按鉴权/路由分模块时降。
+    "dramaclip/api/agent_gateway.py": 906,
     # +34：包外集号告警规则（W14-A）
     # +36（2026-12-09 剧情解说成片质量批）：跨集判定重写（end 越集尾记账不拦、
     # 时间码按两位小数比），外加 NARR_EMOTION_BEAT / STRUCT_EPISODE_JUMP 两条

@@ -34,14 +34,6 @@ export function dramaFocusPath(projectId: string, focus: string): string {
 
 export type DramaTabId = 'overview' | 'analysis' | 'planning' | 'review' | 'exports';
 
-export const DRAMA_TAB_ORDER: readonly DramaTabId[] = [
-  'overview',
-  'analysis',
-  'planning',
-  'review',
-  'exports',
-];
-
 /** 旧四阶段 focus 与新五段 IA 的映射；非法/缺省值回概览，由壳决定默认页。 */
 export function dramaTabFromFocus(focus: string | null | undefined): DramaTabId {
   switch (focus) {

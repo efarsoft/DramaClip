@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import inspect
 import json
-import logging
 import re
 import shutil
 import tempfile
@@ -21,7 +20,6 @@ from dramaclip.engines.tts.local_bridge import MP3_BITRATE_KBPS
 from dramaclip.infra import compute
 from dramaclip.infra.ffmpeg import runner
 
-_LOG = logging.getLogger(__name__)
 _PAUSE_RE = re.compile(r"\[pause:\s*(\d+(?:\.\d+)?)\s*(ms|s)?\]", re.IGNORECASE)
 _PAUSE_MARKER_RE = re.compile(r"\[\s*pause\s*:", re.IGNORECASE)
 _MAX_PAUSE_S = 30.0

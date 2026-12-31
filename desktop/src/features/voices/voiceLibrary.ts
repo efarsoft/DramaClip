@@ -315,19 +315,6 @@ export function suitsEngine(profile: VoiceProfileView, engine: string): boolean 
   return canonicalEngine(profile.engine) === canonicalEngine(engine);
 }
 
-/** 与具体剧集无关的「这张卡本身能不能设」：归档/质检/引擎形态。缺项目是可选剧解决的导航问题，不算卡禁用。 */
-export function profileUnavailableReason(
-  profile: VoiceProfileView,
-  engine: string,
-): string {
-  if (profile.archived_at !== null) return '这张卡已归档';
-  if (!profile.usable) return qcReason(profile) || '参考音质检没过';
-  if (!suitsEngine(profile, engine)) {
-    return `这张卡属于 ${engineLabel(profile.engine)}：设为旁白会把配音引擎一起切过去`;
-  }
-  return '';
-}
-
 /** 「设为旁白」不给点的原因；空串=可点。项目没打开时是「没项目可绑」，不是卡的问题。 */
 export function setVoiceBlocked(
   profile: VoiceProfileView,
