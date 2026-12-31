@@ -20,6 +20,35 @@ def test_build_prompt_contains_keys_lines_and_hints() -> None:
     assert "1|S02 → 子瑶" in prompt
 
 
+def test_build_prompt_contains_global_identity_hints() -> None:
+    prompt = character_llm.build_user_prompt(
+        [(1, _segments(("S01", "顾总好")))],
+        known_mapping={"1|S01": "顾总"},
+        aliases={"顾总": "顾晏辰"},
+    )
+
+    assert "1|S01 → 顾总" in prompt
+    assert "顾总 = 顾晏辰" in prompt
+
+
+def test_parse_keeps_structured_aliases() -> None:
+    rows = character_llm.parse_suggestions(
+        {
+            "characters": [
+                {
+                    "speaker_key": "1|S01",
+                    "name": "顾晏辰",
+                    "confidence": "high",
+                    "aliases": ["顾总", "晏辰", "顾晏辰", "这是一个不该作为别名的长句子"],
+                }
+            ]
+        },
+        {"1|S01"},
+    )
+
+    assert rows[0]["aliases"] == ["顾总", "晏辰"]
+
+
 def test_parse_accepts_valid_and_maps_episode_label() -> None:
     valid = {"1|S01", "2|S03"}
     raw = {

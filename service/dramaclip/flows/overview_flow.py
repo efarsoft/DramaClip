@@ -19,10 +19,11 @@ from typing import Any
 
 from dramaclip.context import AppContext
 from dramaclip.engines.llm_prompts import system_override
-from dramaclip.engines.narration import bible_narrative
+from dramaclip.engines.narration import bible_narrative, plan_inputs
 from dramaclip.engines.narration import story_bible as bible_engine
 from dramaclip.engines.semantic import llm_client
 from dramaclip.flows import story_bible_flow, storyline_flow
+from dramaclip.flows.narration_inputs import speaker_mapping_of
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import projects as projects_repo
@@ -234,12 +235,15 @@ def generate_narrative(
     if not force and cached is not None and cached.get("digest") == digest:
         return _narrative_view(cached, digest=digest, configured=True)
 
-    samples = _samples(context, project_id, payload)
+    speaker_mapping = _speaker_mapping(settings)
+    samples, visuals = _episode_evidence(
+        context, project_id, payload, speaker_mapping
+    )
     try:
         client = llm_client.client_for(settings, site="剧集梗概")
         raw = client.chat_json(
             system_override(settings, _PROMPT_KEY) or bible_narrative.SYSTEM_PROMPT,
-            bible_narrative.build_user_prompt(payload, samples),
+            bible_narrative.build_user_prompt(payload, samples, visuals),
         )
     except llm_client.LlmUnavailable:
         return _narrative_view(None, digest=None, configured=False)
@@ -259,24 +263,41 @@ def generate_narrative(
     return _save(context, payload, project_id, record, saved, digest=digest)
 
 
-def _samples(
-    context: AppContext, project_id: str, payload: dict[str, Any]
-) -> dict[int, list[str]]:
-    """集号 → 开头三句真台词（从分析快照取，不拿 `summary` 标签充数）。"""
+def _speaker_mapping(settings: dict[str, Any]) -> dict[str, str]:
+    return speaker_mapping_of(settings)
+
+
+def _episode_evidence(
+    context: AppContext,
+    project_id: str,
+    payload: dict[str, Any],
+    speaker_mapping: dict[str, str],
+) -> tuple[
+    dict[int, list[dict[str, Any]]],
+    dict[int, list[dict[str, Any]]],
+]:
+    """集号 → 完整时间轴对白与 VL 画面观察（从分析快照取，不拿 summary 标签充数）。"""
     by_number = {
         int(episode.get("episode_number") or 0): str(episode["id"])
         for episode in episodes_repo.list_by_project(context.conn, project_id)
     }
-    out: dict[int, list[str]] = {}
+    dialogues: dict[int, list[dict[str, Any]]] = {}
+    visuals: dict[int, list[dict[str, Any]]] = {}
     for entry in payload.get("episodes") or []:
         number = int(entry.get("no") or 0)
         episode_id = by_number.get(number)
         if episode_id is None:
             continue
-        out[number] = bible_engine.opening_quotes(
-            analysis_repo.get(context.conn, episode_id)
+        record = analysis_repo.get(context.conn, episode_id)
+        if record is None:
+            continue
+        dialogues[number] = bible_engine.dialogue_evidence(
+            record, speaker_mapping, number
         )
-    return out
+        frames = plan_inputs.visual_frames_of(record.get("visual_track"))
+        if frames:
+            visuals[number] = frames
+    return dialogues, visuals
 
 
 def _failed(reason: object) -> dict[str, Any]:

@@ -183,6 +183,50 @@ def speaker_key(episode_number: int, label: str) -> str:
     return f"{int(episode_number)}|{label}"
 
 
+def alias_map_of(raw: object) -> dict[str, str]:
+    """解析 ``别名/称谓 -> 全局规范名``；坏数据和自映射不进入归一图。"""
+    if not isinstance(raw, dict):
+        return {}
+    result: dict[str, str] = {}
+    for alias, canonical in raw.items():
+        source = " ".join(str(alias or "").split())
+        target = " ".join(str(canonical or "").split())
+        if source and target and source != target:
+            result[source] = target
+    return result
+
+
+def canonical_name(name: str | None, aliases: dict[str, str] | None) -> str:
+    """把单个角色名按别名图收敛到规范名；限制跳数并容忍环。"""
+    current = " ".join(str(name or "").split())
+    if not current or not aliases:
+        return current
+    seen: set[str] = set()
+    for _ in range(8):
+        if current in seen:
+            # 异常手工配置可能形成环；短称谓/全名成环时优先较长的规范名。
+            return max(seen, key=len)
+        seen.add(current)
+        nxt = aliases.get(current)
+        if not nxt or nxt == current:
+            break
+        current = nxt
+    return current
+
+
+def canonical_mapping(
+    mapping: dict[str, str] | None, aliases: dict[str, str] | None
+) -> dict[str, str]:
+    """返回值经过全局别名归一的映射副本；说话人键保持不变。"""
+    if not mapping:
+        return {}
+    return {
+        str(key): canonical_name(value, aliases)
+        for key, value in mapping.items()
+        if str(key).strip() and canonical_name(value, aliases)
+    }
+
+
 def speaker_name_of(
     mapping: dict[str, str] | None, episode_number: int | None, label: str
 ) -> str | None:

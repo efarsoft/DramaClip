@@ -7,7 +7,11 @@ from typing import Any
 
 from dramaclip.context import AppContext
 from dramaclip.engines.analysis import hotwords as hotwords_engine
-from dramaclip.engines.analysis.speaker_identity import speaker_name_of
+from dramaclip.engines.analysis.speaker_identity import (
+    alias_map_of,
+    canonical_mapping,
+    speaker_name_of,
+)
 from dramaclip.engines.narration import pipeline as narration_pipeline
 from dramaclip.engines.narration.plan_inputs import (
     scene_cuts_of,
@@ -18,24 +22,34 @@ from dramaclip.infra import config
 from dramaclip.infra.storage.repos import analysis as analysis_repo
 
 SPEAKER_MAPPING_SETTINGS_KEY = config.SPEAKER_MAPPING_KEY
+CHARACTER_ALIASES_SETTINGS_KEY = config.CHARACTER_ALIASES_KEY
 
 
-def speaker_mapping_of(settings: dict[str, str]) -> dict[str, str]:
-    """settings 里的真名映射；缺失/坏 JSON/形状不对一律空表。"""
-    raw = settings.get(SPEAKER_MAPPING_SETTINGS_KEY)
+def _json_object(raw: object) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
     if not raw:
         return {}
     try:
         parsed = json.loads(str(raw))
     except (TypeError, ValueError):
         return {}
-    if not isinstance(parsed, dict):
-        return {}
-    return {
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def character_aliases_of(settings: dict[str, Any]) -> dict[str, str]:
+    return alias_map_of(_json_object(settings.get(CHARACTER_ALIASES_SETTINGS_KEY)))
+
+
+def speaker_mapping_of(settings: dict[str, Any]) -> dict[str, str]:
+    """真名映射，并按全局角色别名/称谓收敛值；坏 JSON 一律空表。"""
+    parsed = _json_object(settings.get(SPEAKER_MAPPING_SETTINGS_KEY))
+    mapping = {
         str(key).strip(): str(value).strip()
         for key, value in parsed.items()
         if str(key).strip() and str(value).strip()
     }
+    return canonical_mapping(mapping, character_aliases_of(settings))
 
 
 def apply_speaker_mapping(

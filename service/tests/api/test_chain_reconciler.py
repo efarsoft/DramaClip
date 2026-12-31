@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +20,7 @@ from dramaclip.infra.storage.repos import episodes as episodes_repo
 from dramaclip.infra.storage.repos import plans as plans_repo
 from dramaclip.infra.storage.repos import production_chains as chains
 from dramaclip.infra.storage.repos import projects as projects_repo
+from dramaclip.infra.storage.repos import speaker_suggestions as suggestions_repo
 
 
 @pytest.fixture
@@ -125,6 +127,107 @@ def test_first_tick_starts_planning_and_persists_batch_once(
     assert again.action == decide.STAY
     assert len(calls) == 1
     assert chains.get(memory_db, chain["id"])["version"] == 2
+
+
+def test_start_planning_adopts_high_character_suggestions_before_starter(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    job_store: jobs_mod.JobStore,
+) -> None:
+    ctx.settings = {"analysis.auto_naming": "1"}
+    pid = _project(memory_db)
+    episode_id = _done_episodes(memory_db, pid, 1)[0]
+    _seed_modes(memory_db, pid)
+    chain = _start_chain(memory_db, pid)
+    suggestions_repo.replace_pending(
+        memory_db,
+        pid,
+        [
+            {
+                "episode_id": episode_id,
+                "episode_number": 1,
+                "speaker_key": "1|S01",
+                "label": "S01",
+                "name": "陈岩",
+                "confidence": "high",
+                "score": 3,
+                "source": "llm",
+            }
+        ],
+    )
+    observed: list[str | None] = []
+
+    def _on_submit(context: SimpleNamespace, _params: dict[str, Any]) -> None:
+        raw = projects_repo.get_settings(context.conn, pid).get("speaker.mapping")
+        mapping = json.loads(raw or "{}")
+        observed.append(mapping.get("1|S01"))
+
+    result = rec.advance_chain(
+        ctx,
+        chain["id"],
+        plan_starter=_fake_starter(job_store, pid, [], on_submit=_on_submit),
+    )
+
+    assert result.action == decide.START_PLAN
+    assert observed == ["陈岩"]
+    row = suggestions_repo.get(memory_db, pid, "1|S01")
+    assert row is not None and row["status"] == suggestions_repo.ADOPTED
+
+
+def test_character_settlement_failure_does_not_block_planning(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    job_store: jobs_mod.JobStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx.settings = {"analysis.auto_naming": "1"}
+    pid = _project(memory_db)
+    _done_episodes(memory_db, pid, 1)
+    _seed_modes(memory_db, pid)
+    chain = _start_chain(memory_db, pid)
+    calls: list[dict[str, Any]] = []
+
+    import dramaclip.flows.character_resolve_flow as character_flow
+
+    def _boom(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("mapping db locked")
+
+    monkeypatch.setattr(character_flow, "adopt_auto_candidates", _boom)
+
+    result = rec.advance_chain(
+        ctx, chain["id"], plan_starter=_fake_starter(job_store, pid, calls)
+    )
+
+    assert result.action == decide.START_PLAN
+    assert len(calls) == 1
+
+
+def test_character_settlement_switch_disabled_skips_adoption(
+    ctx: SimpleNamespace,
+    memory_db: sqlite3.Connection,
+    job_store: jobs_mod.JobStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx.settings = {"analysis.auto_naming": "0"}
+    pid = _project(memory_db)
+    _done_episodes(memory_db, pid, 1)
+    _seed_modes(memory_db, pid)
+    chain = _start_chain(memory_db, pid)
+    calls: list[dict[str, Any]] = []
+
+    import dramaclip.flows.character_resolve_flow as character_flow
+
+    def _unexpected(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("关闭自动命名时不应结算人物建议")
+
+    monkeypatch.setattr(character_flow, "adopt_auto_candidates", _unexpected)
+
+    result = rec.advance_chain(
+        ctx, chain["id"], plan_starter=_fake_starter(job_store, pid, calls)
+    )
+
+    assert result.action == decide.START_PLAN
+    assert len(calls) == 1
 
 
 def test_pending_replan_excludes_failed_plans_and_clears_marker(

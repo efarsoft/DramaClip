@@ -138,17 +138,22 @@ def _pending_row(
     }
 
 
-def test_auto_adoptable_only_hard_rule_evidence() -> None:
+def test_auto_adoptable_accepts_high_rule_or_llm_but_not_lower_confidence() -> None:
     chosen, _ = character_resolve_flow._auto_adoptable_keys([_pending_row()], {})
     assert chosen == ["1|S02"]
 
+    llm_high, _ = character_resolve_flow._auto_adoptable_keys(
+        [_pending_row(source="llm")], {}
+    )
+    assert llm_high == ["1|S02"]
+
     for row in (
         _pending_row(confidence="medium"),
-        _pending_row(source="llm"),
+        _pending_row(confidence="low"),
         _pending_row(name=""),
     ):
         keys, _ = character_resolve_flow._auto_adoptable_keys([row], {})
-        assert keys == [], "中置信、纯 AI 推断或空名都不能自动落映射"
+        assert keys == [], "中低置信或空名不能自动落映射"
 
 
 def test_auto_adoptable_skips_existing_different_name() -> None:
@@ -157,24 +162,34 @@ def test_auto_adoptable_skips_existing_different_name() -> None:
     assert chosen == [], "已有集号名（自报或人工）与建议不同时不覆盖，留人工裁决"
 
 
-def test_auto_adoptable_blocks_same_name_for_two_labels() -> None:
+def test_auto_adoptable_normalizes_existing_alias_before_conflict_check() -> None:
+    mapping = {"1|S02": "顾总"}
+    aliases = {"顾总": "顾晏辰"}
+
+    chosen, deferred = character_resolve_flow._auto_adoptable_keys(
+        [_pending_row(name="顾晏辰")], mapping, aliases
+    )
+
+    assert chosen == ["1|S02"]
+    assert deferred == []
+
+
+def test_auto_adoptable_accepts_high_confidence_split_clusters_with_same_name() -> None:
     rows = [
         _pending_row("1|S01", label="S01", name="子瑶"),
         _pending_row("1|S02", label="S02", name="子瑶"),
     ]
-    chosen, blocked = character_resolve_flow._auto_adoptable_keys(rows, {})
-    assert chosen == []
-    assert set(blocked) == {"1|S01", "1|S02"}, "同集两个标签同名可能误并角色，整组留人工"
+    chosen, deferred = character_resolve_flow._auto_adoptable_keys(rows, {})
+    assert set(chosen) == {"1|S01", "1|S02"}
+    assert deferred == []
 
 
-def test_auto_adoptable_llm_high_needs_recurrence_or_anchor_or_evidence() -> None:
-    # 单集、无硬证据的 AI 猜测不自动采纳，也不算“歧义拦截”。
+def test_auto_adoptable_accepts_single_llm_high_without_manual_anchor() -> None:
     single = _pending_row("3|S02", episode_number=3, source="llm", name="陈岩")
-    chosen, blocked = character_resolve_flow._auto_adoptable_keys([single], {})
-    assert chosen == []
-    assert blocked == []
+    chosen, deferred = character_resolve_flow._auto_adoptable_keys([single], {})
+    assert chosen == ["3|S02"]
+    assert deferred == []
 
-    # 同一规范名在两集都是高置信：跨集一致性足够支撑自动采纳。
     recurring = [
         _pending_row("2|S01", episode_number=2, label="S01", source="llm", name="陈岩"),
         _pending_row("3|S02", episode_number=3, label="S02", source="llm", name="陈岩"),
@@ -182,22 +197,8 @@ def test_auto_adoptable_llm_high_needs_recurrence_or_anchor_or_evidence() -> Non
     chosen, _ = character_resolve_flow._auto_adoptable_keys(recurring, {})
     assert set(chosen) == {"2|S01", "3|S02"}
 
-    # 已有其他集人工/自动采纳的同名映射作为锚点时，新集高置信行可采纳。
-    anchored = _pending_row("4|S02", episode_number=4, label="S02", source="llm", name="陈岩")
-    chosen, _ = character_resolve_flow._auto_adoptable_keys(
-        [anchored], {"2|S01": "陈岩"}
-    )
-    assert chosen == ["4|S02"]
 
-    # 即使只出现一次，带自报/呼语计数的融合行仍有可回溯证据。
-    evidenced = _pending_row(
-        "1|S02", source="llm", name="陈岩", vocative_replies=2
-    )
-    chosen, _ = character_resolve_flow._auto_adoptable_keys([evidenced], {})
-    assert chosen == ["1|S02"]
-
-
-def test_auto_adoptable_blocks_llm_high_when_medium_duplicate_label_same_name() -> None:
+def test_auto_adoptable_does_not_let_medium_duplicate_block_high_row() -> None:
     rows = [
         _pending_row(
             "1|S03",
@@ -215,9 +216,80 @@ def test_auto_adoptable_blocks_llm_high_when_medium_duplicate_label_same_name() 
             name="周大强",
         ),
     ]
-    chosen, blocked = character_resolve_flow._auto_adoptable_keys(rows, {})
-    assert chosen == []
-    assert blocked == ["1|S03"], "中置信同名碎片也提示声纹拆分/误并风险，高置信行不自动落映射"
+    chosen, deferred = character_resolve_flow._auto_adoptable_keys(rows, {})
+    assert chosen == ["1|S03"]
+    assert deferred == []
+
+
+def test_adopt_auto_candidates_is_idempotent(memory_db) -> None:
+    _project(memory_db)
+    _episode(memory_db, "e1", 1, _caller_replier_lines())
+    ctx = _ctx(memory_db)
+    character_resolve_flow.resolve(ctx, "p1")
+
+    first = character_resolve_flow.adopt_auto_candidates(ctx, "p1")
+    second = character_resolve_flow.adopt_auto_candidates(ctx, "p1")
+
+    assert first["auto_adopted"] == 1
+    assert first["adopted_keys"] == ["1|S02"]
+    assert second["auto_adopted"] == 0
+    assert second["adopted_keys"] == []
+    mapping = json.loads(
+        memory_db.execute(
+            "SELECT settings FROM projects WHERE id='p1'"
+        ).fetchone()[0]
+    )
+    assert json.loads(mapping["speaker.mapping"]) == {"1|S02": "子瑶"}
+    row = suggestions_repo.get(memory_db, "p1", "1|S02")
+    assert row is not None and row["status"] == suggestions_repo.ADOPTED
+
+
+def test_remember_aliases_skips_conflicting_common_appellation(memory_db) -> None:
+    _project(memory_db)
+
+    character_resolve_flow._remember_aliases(
+        _ctx(memory_db),
+        "p1",
+        [
+            {"name": "王妈", "aliases": ["妈"]},
+            {"name": "苏婉清", "aliases": ["妈"]},
+        ],
+    )
+
+    raw = memory_db.execute(
+        "SELECT settings FROM projects WHERE id='p1'"
+    ).fetchone()[0]
+    assert "character.aliases" not in json.loads(raw)
+
+
+def test_adopt_auto_candidates_writes_canonical_alias_name(memory_db) -> None:
+    _project(memory_db)
+    _episode(memory_db, "e1", 1, _caller_replier_lines())
+    memory_db.execute(
+        "UPDATE projects SET settings=? WHERE id='p1'",
+        (
+            json.dumps(
+                {"character.aliases": json.dumps({"子瑶": "顾子瑶"})},
+                ensure_ascii=False,
+            ),
+        ),
+    )
+    memory_db.commit()
+    suggestions_repo.replace_pending(
+        memory_db,
+        "p1",
+        [{**_pending_row(), "episode_id": "e1"}],
+    )
+
+    result = character_resolve_flow.adopt_auto_candidates(_ctx(memory_db), "p1")
+
+    assert result["auto_adopted"] == 1
+    settings = json.loads(
+        memory_db.execute(
+            "SELECT settings FROM projects WHERE id='p1'"
+        ).fetchone()[0]
+    )
+    assert json.loads(settings["speaker.mapping"]) == {"1|S02": "顾子瑶"}
 
 
 def test_auto_settle_adopts_recurring_llm_high(memory_db, monkeypatch) -> None:

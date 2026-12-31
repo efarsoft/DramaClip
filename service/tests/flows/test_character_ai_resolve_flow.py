@@ -111,6 +111,36 @@ def test_resolve_ai_persists_llm_suggestions_and_drops_hallucination(
     assert "1|S02" in client.prompts[0][1]
 
 
+def test_resolve_ai_remembers_global_aliases(memory_db, monkeypatch) -> None:
+    _project(memory_db)
+    _episode(memory_db, "e1", 1, _family_lines())
+    _install_llm(
+        monkeypatch,
+        raw={
+            "characters": [
+                {
+                    "speaker_key": "1|S02",
+                    "name": "苏婉清",
+                    "confidence": "high",
+                    "aliases": ["妈", "婉清"],
+                    "reason": "被喊妈且回应",
+                }
+            ]
+        },
+    )
+
+    character_resolve_flow.resolve_ai(_ctx(memory_db), "p1")
+
+    settings = json.loads(
+        memory_db.execute(
+            "SELECT settings FROM projects WHERE id='p1'"
+        ).fetchone()[0]
+    )
+    aliases = json.loads(settings["character.aliases"])
+    assert aliases["妈"] == "苏婉清"
+    assert aliases["婉清"] == "苏婉清"
+
+
 def test_resolve_ai_not_configured_is_actionable(memory_db, monkeypatch) -> None:
     _project(memory_db)
     _episode(memory_db, "e1", 1, _family_lines())

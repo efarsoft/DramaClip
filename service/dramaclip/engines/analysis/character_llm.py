@@ -55,7 +55,8 @@ SYSTEM_PROMPT = (
     "能确定全名就输出全名；不能确定时输出稳定称谓（如“母亲”“顾总”），"
     "不要保留 S0x 编号。\n"
     "3. 同一角色在多集、多个标签下应使用同一个规范名（优先全名）；"
-    "别名、昵称、称谓指向同一人时规范名保持一致。\n"
+    "别名、昵称、称谓指向同一人时规范名保持一致。同一集内若证据表明确为声纹拆分，"
+    "多个标签也可使用同一规范名；但证据不足时不要把明显不同立场的对话方强行合并。\n"
     "4. 证据不足、无法判断的标签不要输出，low 置信也会被丢弃；"
     "绝不允许编造输入中没有依据的姓名。\n"
     "5. name 必须是 1~12 字的人名或称谓，"
@@ -81,8 +82,10 @@ def build_user_prompt(
     per_episode: list[tuple[int, list[dict[str, Any]]]],
     *,
     rule_hints: dict[str, str] | None = None,
+    known_mapping: dict[str, str] | None = None,
+    aliases: dict[str, str] | None = None,
 ) -> str:
-    """把跨集对白压成紧凑文本；``rule_hints`` 给规则引擎已得的高置信线索作参考。"""
+    """把跨集对白压成紧凑文本；规则线索与已归一角色名作为参考。"""
     blocks: list[str] = []
     for number, segments in sorted(per_episode)[:_MAX_EPISODES]:
         lines: list[str] = []
@@ -95,15 +98,34 @@ def build_user_prompt(
         if lines:
             blocks.append(f"第 {number} 集\n" + "\n".join(lines))
 
-    hint_text = ""
+    hint_sections: list[str] = []
     if rule_hints:
         hint_lines = [f"- {key} → {name}" for key, name in sorted(rule_hints.items())]
         if hint_lines:
-            hint_text = (
-                "\n\n规则引擎从自报/呼语应答得到的线索（可参考，仍需你结合全篇判断）：\n"
+            hint_sections.append(
+                "规则引擎从自报/呼语应答得到的线索（可参考，仍需结合全篇判断）：\n"
                 + "\n".join(hint_lines[:80])
             )
 
+    if known_mapping:
+        known_lines = [
+            f"- {key} → {name}" for key, name in sorted(known_mapping.items()) if "|" in key
+        ]
+        if known_lines:
+            hint_sections.append(
+                "已采纳的集内角色映射；没有更强反证时必须沿用同一规范名：\n"
+                + "\n".join(known_lines[:120])
+            )
+
+    if aliases:
+        alias_lines = [f"- {alias} = {canonical}" for alias, canonical in sorted(aliases.items())]
+        if alias_lines:
+            hint_sections.append(
+                "已知全局称谓/别名归一；这些称呼指向同一规范角色：\n"
+                + "\n".join(alias_lines[:120])
+            )
+
+    hint_text = "".join("\n\n" + section for section in hint_sections)
     return "对白如下：\n\n" + "\n\n".join(blocks) + hint_text
 
 
@@ -193,12 +215,16 @@ def parse_suggestions(
 
         episode_text, label = key.split("|", 1)
         reason = _clip(str(item.get("reason") or ""), 80)
-        aliases = item.get("aliases")
+        raw_aliases = item.get("aliases")
+        aliases: list[str] = []
+        if isinstance(raw_aliases, list):
+            for raw_alias in raw_aliases:
+                alias = clean_name(raw_alias)
+                if alias and alias != name and alias not in aliases:
+                    aliases.append(alias)
         evidence_text = reason
-        if not evidence_text and isinstance(aliases, list) and aliases:
-            evidence_text = "AI 全篇推断，别名：" + "、".join(
-                _clip(str(a), 12) for a in aliases[:4] if str(a).strip()
-            )
+        if not evidence_text and aliases:
+            evidence_text = "AI 全篇推断，别名：" + "、".join(aliases[:4])
         if not evidence_text:
             evidence_text = "AI 结合全篇对话推断"
 
@@ -214,6 +240,7 @@ def parse_suggestions(
                 "self_reports": 0,
                 "vocative_replies": 0,
                 "evidence": [{"kind": "llm", "text": evidence_text, "at": 0}],
+                "aliases": aliases[:6],
                 "source": "llm",
             }
         )

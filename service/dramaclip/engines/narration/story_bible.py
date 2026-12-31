@@ -129,8 +129,42 @@ def _dialogue_source(record: dict[str, Any] | None, lines: list[dict[str, Any]])
 
 
 def opening_quotes(record: dict[str, Any] | None, limit: int = 3) -> list[str]:
-    """一集的开头几句**真台词**：梗概层要原句，`summary` 只是「N 句台词…』」的摘录标签。"""
+    """一集的开头几句**真台词**：卡片摘要等轻量场景使用。"""
     return [str(line["text"]) for line in _lines_of(record)[:limit]]
+
+
+def dialogue_evidence(
+    record: dict[str, Any] | None,
+    mapping: dict[str, str] | None = None,
+    episode_number: int | None = None,
+) -> list[dict[str, Any]]:
+    """梗概/剧情理解使用的完整时间轴台词。
+
+    已映射说话人给规范名；未映射声纹标签只转换成本集话轮编号，避免把
+    ``角色A`` 这类临时标签误当成跨集人物身份。OCR 字幕没有说话人时不带 speaker。
+    """
+    aliases: dict[str, str] = {}
+    result: list[dict[str, Any]] = []
+    for line in _lines_of(record):
+        item: dict[str, Any] = {
+            "start": float(line["start"]),
+            "end": float(line["end"]),
+            "text": str(line["text"]),
+        }
+        raw_speaker = str(line.get("speaker") or "").strip()
+        attributed = line.get("attributed", True) is not False
+        if raw_speaker and attributed:
+            canonical = None
+            if mapping is not None and episode_number is not None:
+                canonical = speaker_name_of(mapping, episode_number, raw_speaker)
+            if canonical:
+                item["speaker"] = canonical
+            else:
+                if raw_speaker not in aliases:
+                    aliases[raw_speaker] = f"说话人{len(aliases) + 1}"
+                item["speaker"] = aliases[raw_speaker]
+        result.append(item)
+    return result
 
 
 def has_dialogue(record: dict[str, Any] | None) -> bool:

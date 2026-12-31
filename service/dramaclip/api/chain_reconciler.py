@@ -71,6 +71,20 @@ def _default_plan_starter(context: Any, params: dict[str, Any]) -> dict[str, Any
     return narration_api.plan_variants(context, params)
 
 
+def _settle_character_names_before_plan(context: Any, project_id: str) -> None:
+    """自动规划前幂等落库 high 人物候选；命名是增强项，失败不阻断规划。"""
+    settings = dict(getattr(context, "settings", {}) or {})
+    settings.update(projects_repo.get_settings(context.conn, project_id))
+    if str(settings.get("analysis.auto_naming", "1")) == "0":
+        return
+    try:
+        from dramaclip.flows.character_resolve_flow import adopt_auto_candidates
+
+        adopt_auto_candidates(context, project_id)
+    except Exception:  # noqa: BLE001 - 人物映射失败不应阻止已有分析资产进入规划
+        pass
+
+
 def _scope_episode_ids(
     scope: dict[str, Any] | None, done_ids: list[str]
 ) -> list[str] | None:
@@ -347,6 +361,8 @@ def _start_planning(
         latest = _reload(context, chain["id"])
         return AdvanceResult(OUTCOME_CONFLICT, latest, detail="发起规划前版本冲突")
     chain = occupied
+
+    _settle_character_names_before_plan(context, str(chain["project_id"]))
 
     starter = plan_starter or _default_plan_starter
     try:

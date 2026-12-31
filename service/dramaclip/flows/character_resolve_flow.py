@@ -15,7 +15,12 @@ import time
 from typing import Any
 
 from dramaclip.engines.analysis import character_llm, character_naming
-from dramaclip.engines.analysis.speaker_identity import speaker_key
+from dramaclip.engines.analysis.speaker_identity import (
+    alias_map_of,
+    canonical_mapping,
+    canonical_name,
+    speaker_key,
+)
 from dramaclip.engines.semantic import llm_client
 from dramaclip.flows import story_bible_flow
 from dramaclip.infra import config, metrics
@@ -26,6 +31,7 @@ from dramaclip.infra.storage.repos import projects as projects_repo
 from dramaclip.infra.storage.repos import speaker_suggestions as suggestions_repo
 
 SPEAKER_MAPPING_KEY = config.SPEAKER_MAPPING_KEY
+CHARACTER_ALIASES_KEY = config.CHARACTER_ALIASES_KEY
 
 
 def _segments_of(record: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -165,7 +171,14 @@ def resolve_ai(context: Any, project_id: str) -> dict[str, Any]:
 
     rule_rows = _rule_rows(episode_ids, per_episode)
     hints = {str(row["speaker_key"]): str(row["name"]) for row in rule_rows}
-    user_prompt = character_llm.build_user_prompt(per_episode, rule_hints=hints)
+    aliases = _aliases_of(settings)
+    known_mapping = canonical_mapping(_mapping_of(settings), aliases)
+    user_prompt = character_llm.build_user_prompt(
+        per_episode,
+        rule_hints=hints,
+        known_mapping=known_mapping,
+        aliases=aliases,
+    )
 
     started = time.perf_counter()
     try:
@@ -204,6 +217,7 @@ def resolve_ai(context: Any, project_id: str) -> dict[str, Any]:
         rows.append({**item, "episode_id": episode_id})
 
     suggestions_repo.replace_pending(context.conn, project_id, rows)
+    _remember_aliases(context, project_id, llm_rows)
     pending = suggestions_repo.list_by_project(
         context.conn, project_id, status=suggestions_repo.PENDING
     )
@@ -237,15 +251,60 @@ def list_suggestions(
     return suggestions_repo.list_by_project(context.conn, project_id, status=status)
 
 
-def _mapping_of(settings: dict[str, Any]) -> dict[str, str]:
-    raw = settings.get(SPEAKER_MAPPING_KEY)
+def _json_object(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
     try:
         parsed = json.loads(str(raw)) if raw else {}
     except (TypeError, ValueError):
         return {}
-    if not isinstance(parsed, dict):
-        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _mapping_of(settings: dict[str, Any]) -> dict[str, str]:
+    parsed = _json_object(settings.get(SPEAKER_MAPPING_KEY))
     return {str(key): str(value) for key, value in parsed.items() if str(value).strip()}
+
+
+def _aliases_of(settings: dict[str, Any]) -> dict[str, str]:
+    return alias_map_of(_json_object(settings.get(CHARACTER_ALIASES_KEY)))
+
+
+def _remember_aliases(
+    context: Any, project_id: str, rows: list[dict[str, Any]]
+) -> dict[str, str]:
+    """把 LLM 给出的称谓/别名沉淀为项目级全局归一表；已有别名不被单次结果覆盖。"""
+    settings = projects_repo.get_settings(context.conn, project_id)
+    aliases = _aliases_of(settings)
+    candidates: dict[str, str] = {}
+    conflicted: set[str] = set()
+    for row in rows:
+        canonical = canonical_name(str(row.get("name") or "").strip(), aliases)
+        if not canonical:
+            continue
+        for alias in row.get("aliases") or []:
+            source = " ".join(str(alias).split())
+            if not source or source == canonical or source in aliases:
+                continue
+            previous = candidates.get(source)
+            if previous is not None and previous != canonical:
+                conflicted.add(source)
+                continue
+            candidates[source] = canonical
+
+    added = 0
+    for source, canonical in candidates.items():
+        if source in conflicted or source in aliases:
+            continue
+        aliases[source] = canonical
+        added += 1
+    if added:
+        projects_repo.update_settings(
+            context.conn,
+            project_id,
+            {CHARACTER_ALIASES_KEY: json.dumps(aliases, ensure_ascii=False)},
+        )
+    return aliases
 
 
 def _merge_warnings(
@@ -262,7 +321,7 @@ def _merge_warnings(
                 joined = "」「".join(sorted(labels))
                 warnings.append(
                     f"第 {number} 集里「{joined}」都会叫「{name}」，"
-                    "若他们不是同一人，请在采纳后到说话人映射里拆开。"
+                    "若实际并非同一人，可在人物映射中修正。"
                 )
     return warnings
 
@@ -314,16 +373,20 @@ def adopt(
         raise ValueError("没有可采纳的建议")
 
     settings = projects_repo.get_settings(context.conn, project_id)
-    mapping = _mapping_of(settings)
+    raw_mapping = _mapping_of(settings)
+    aliases = _aliases_of(settings)
+    mapping = dict(raw_mapping)
 
-    # 每集 label -> 最终名字：以现有集号键为底，叠加本次采纳，用于同集误并检测。
+    # 每集 label -> 规范名：别名/称谓只在聚合口径归一，原始未触碰键仍保留用户写法。
     episode_names: dict[int, dict[str, str]] = {}
-    for key, name in mapping.items():
+    for key, raw_name in raw_mapping.items():
         if "|" not in key:
             continue
         ep_text, label = key.split("|", 1)
         if ep_text.isdigit():
-            episode_names.setdefault(int(ep_text), {})[label] = name
+            episode_names.setdefault(int(ep_text), {})[label] = canonical_name(
+                raw_name, aliases
+            )
 
     overridden = 0
     adopted: list[dict[str, Any]] = []
@@ -331,9 +394,9 @@ def adopt(
     for row in targets:
         number = int(row["episode_number"])
         label = str(row["label"])
-        name = str(row["name"])
+        name = canonical_name(str(row["name"]), aliases)
         key = speaker_key(number, label)
-        previous = mapping.get(key)
+        previous = canonical_name(mapping.get(key), aliases)
         if previous and previous != name:
             overridden += 1
         mapping[key] = name
@@ -404,110 +467,84 @@ def dismiss(context: Any, project_id: str, keys: list[str]) -> dict[str, Any]:
     }
 
 
-#: 可直接回溯到说话轮次的规则证据类型（与 character_naming 产出的 evidence.kind 对齐）。
-_DIRECT_EVIDENCE_KINDS = frozenset({"self_report", "vocative_reply"})
-
-#: AI 高置信行没有原句计数时，至少要在这么多集被同一规范名复现，才允许无人值守采纳。
-_CROSS_EPISODE_MIN = 2
-
-
-def _has_direct_evidence(row: dict[str, Any]) -> bool:
-    """该行是否带自报/呼语应答等可回溯硬证据（规则行有计数，融合行可能带原句）。"""
-    try:
-        if int(row.get("self_reports") or 0) > 0:
-            return True
-        if int(row.get("vocative_replies") or 0) > 0:
-            return True
-    except (TypeError, ValueError):
-        pass
-    evidence = row.get("evidence")
-    if not isinstance(evidence, list):
-        return False
-    return any(
-        isinstance(item, dict) and str(item.get("kind") or "") in _DIRECT_EVIDENCE_KINDS
-        for item in evidence
-    )
-
-
 def _auto_adoptable_keys(
-    rows: list[dict[str, Any]], mapping: dict[str, str]
+    rows: list[dict[str, Any]],
+    mapping: dict[str, str],
+    aliases: dict[str, str] | None = None,
 ) -> tuple[list[str], list[str]]:
-    """从待确认建议里挑可自动采纳的键，返回 ``(采纳键, 被歧义闸挡住的键)``。
+    """从待确认建议里挑可自动采纳的键，返回 ``(采纳键, 暂缓键)``。
 
-    自动命名直接进配音/规划映射，误绑代价高于多点一次确认，因此放行条件刻意保守：
-
-    - **high 置信且有支撑**：规则高置信自带自报/呼语原句；AI 高置信还必须在至少
-      ``_CROSS_EPISODE_MIN`` 集复现同一规范名，或该名字已在其他集被采纳（人工/自动
-      映射锚点）。单集一次性 AI 猜测仍留人工，避免模型一错就把反派台词安到主角身上。
-    - **不覆盖已有异名**：该集号键已有名字（自报或人工）且与建议不同，留待裁决。
-    - **同集一名对一标签**：同一集里某个名字若对应两个不同标签（含中置信候选；可能是
-      声纹把一个人拆成两簇，也可能是把两个人并成一名），不自动合并，整组留人工。
-
-    不满足证据/复现门槛的行只是“不自动采纳”，不计入 blocked；blocked 专指本可采纳
-    但被同集归属歧义挡住的键。
+    自动链不等待人工命名：云端全篇模型给出的 high 候选可直接进入映射；中低置信只作为
+    页面可选建议，不阻塞分析、梗概、选题和导出。已有异名映射仍然优先，避免自动结果
+    覆盖自报、已采纳或用户修正。同集多个声纹簇同名通常是 ASR 说话人拆分，允许一起采纳。
     """
     scoped_name: dict[tuple[int, str], str] = {}
-    owners: dict[tuple[int, str], set[str]] = {}
-    mapped_names: set[str] = set()
     for key, value in mapping.items():
-        if "|" not in key or not str(value).strip():
+        canonical = canonical_name(value, aliases)
+        if "|" not in key or not canonical:
             continue
         episode_text, label = key.split("|", 1)
-        if not episode_text.isdigit():
-            continue
-        episode_number = int(episode_text)
-        name = str(value).strip()
-        scoped_name[(episode_number, label)] = name
-        owners.setdefault((episode_number, name), set()).add(label)
-        mapped_names.add(name)
+        if episode_text.isdigit():
+            scoped_name[(int(episode_text), label)] = canonical
 
-    pending: list[dict[str, Any]] = []
-    high_name_episodes: dict[str, set[int]] = {}
+    chosen: list[str] = []
+    deferred: list[str] = []
     for raw_row in rows:
         if str(raw_row.get("status") or suggestions_repo.PENDING) != suggestions_repo.PENDING:
             continue
-        name = str(raw_row.get("name") or "").strip()
+        if str(raw_row.get("confidence") or "") != "high":
+            continue
+        name = canonical_name(str(raw_row.get("name") or "").strip(), aliases)
         if not name:
             continue
-        row = dict(raw_row)
-        row["name"] = name
-        episode_number = int(row["episode_number"])
-        pending.append(row)
-        # 任何置信档的同名多标签都构成归属歧义信号，先全部计入 owners。
-        owners.setdefault((episode_number, name), set()).add(str(row["label"]))
-        if str(row.get("confidence") or "") == "high":
-            high_name_episodes.setdefault(name, set()).add(episode_number)
-
-    eligible: list[dict[str, Any]] = []
-    for row in pending:
-        if str(row.get("confidence") or "") != "high":
-            continue
-        episode_number = int(row["episode_number"])
-        label = str(row["label"])
-        name = row["name"]
+        episode_number = int(raw_row["episode_number"])
+        label = str(raw_row["label"])
         current = scoped_name.get((episode_number, label))
         if current and current != name:
+            deferred.append(str(raw_row["speaker_key"]))
             continue
+        chosen.append(str(raw_row["speaker_key"]))
+    return chosen, deferred
 
-        source = str(row.get("source") or "rule")
-        if source == "llm" and not _has_direct_evidence(row):
-            recurring = len(high_name_episodes.get(name, set())) >= _CROSS_EPISODE_MIN
-            anchored = name in mapped_names
-            if not recurring and not anchored:
-                continue
 
-        eligible.append(row)
+def adopt_auto_candidates(
+    context: Any,
+    project_id: str,
+    *,
+    rebuild_bible: bool = True,
+) -> dict[str, Any]:
+    """幂等采纳当前仍 pending 的 high 置信候选；不重新跑规则/AI，不产生模型费用。
 
-    chosen: list[str] = []
-    blocked: list[str] = []
-    for row in eligible:
-        episode_number = int(row["episode_number"])
-        name = row["name"]
-        if len(owners.get((episode_number, name), set())) == 1:
-            chosen.append(str(row["speaker_key"]))
-        else:
-            blocked.append(str(row["speaker_key"]))
-    return chosen, blocked
+    自动规划前调用：分析收尾若已生成建议，这里负责把尚未落映射的高置信结果补齐。
+    已采纳/忽略行不会回到 pending；没有可采纳键时不写映射、不重建故事档案。
+    """
+    pending = suggestions_repo.list_by_project(
+        context.conn, project_id, status=suggestions_repo.PENDING
+    )
+    settings = projects_repo.get_settings(context.conn, project_id)
+    mapping = _mapping_of(settings)
+    aliases = _aliases_of(settings)
+    keys, deferred = _auto_adoptable_keys(pending, mapping, aliases)
+
+    adopted = 0
+    warnings: list[str] = []
+    bible_rebuilt = False
+    if keys:
+        outcome = adopt(
+            context, project_id, keys=keys, rebuild_bible=rebuild_bible
+        )
+        adopted = int(outcome.get("count") or 0)
+        warnings = list(outcome.get("warnings") or [])
+        bible_rebuilt = bool((outcome.get("bible") or {}).get("rebuilt"))
+
+    return {
+        "pending": len(pending),
+        "auto_adopted": adopted,
+        "deferred": len(deferred),
+        "adopted_keys": keys,
+        "warnings": warnings,
+        "bible_rebuilt": bible_rebuilt,
+    }
 
 
 def auto_settle(
@@ -516,13 +553,11 @@ def auto_settle(
     *,
     run_ai: bool = True,
 ) -> dict[str, Any]:
-    """分析批次收尾的自动命名：规则扫描 → 可选 AI 消解 → 过闸高置信行自动采纳。
+    """分析批次收尾的自动命名：规则扫描 → 可选 AI 消解 → 高置信行自动采纳。
 
-    自动采纳门槛见 :func:`_auto_adoptable_keys`：规则硬证据，或跨集复现/已有映射
-    锚点的 AI 高置信行；同集归属歧义与异名覆盖仍留人工。任何一步都不把异常抛给
-    分析主流程（调用方另有兜底 try）；AI 未配置/失败只改变 ``ai`` 状态，规则建议与
-    自动采纳照常完成。采纳复用 :func:`adopt`，因此写映射、置采纳态、重建故事档案与
-    手动采纳完全同一条路径。
+    中低置信和已有异名冲突只保留为可选建议/暂缓项，不阻塞自动链。任何一步都不把异常
+    抛给分析主流程；AI 未配置/失败只改变 ``ai`` 状态，规则建议与自动采纳照常完成。
+    采纳复用 :func:`adopt`，因此写映射、置采纳态和重建故事档案与手动采纳是同一条路径。
     """
     if projects_repo.get(context.conn, project_id) is None:
         raise ValueError(f"项目不存在：{project_id}")
@@ -547,29 +582,10 @@ def auto_settle(
                     ai_status = "failed"
                     ai_error = " ".join(str(exc).split())[:160]
 
-    pending = suggestions_repo.list_by_project(
-        context.conn, project_id, status=suggestions_repo.PENDING
-    )
-    mapping = _mapping_of(projects_repo.get_settings(context.conn, project_id))
-    keys, blocked = _auto_adoptable_keys(pending, mapping)
-
-    adopted = 0
-    warnings: list[str] = []
-    bible_rebuilt = False
-    if keys:
-        outcome = adopt(context, project_id, keys=keys, rebuild_bible=True)
-        adopted = int(outcome.get("count") or 0)
-        warnings = list(outcome.get("warnings") or [])
-        bible_rebuilt = bool((outcome.get("bible") or {}).get("rebuilt"))
-
+    settled = adopt_auto_candidates(context, project_id)
     return {
         "episodes_scanned": scanned,
-        "pending": len(pending),
-        "auto_adopted": adopted,
-        "blocked": len(blocked),
-        "adopted_keys": keys,
         "ai": ai_status,
         "ai_error": ai_error,
-        "warnings": warnings,
-        "bible_rebuilt": bible_rebuilt,
+        **settled,
     }

@@ -35,8 +35,8 @@ DEFAULTS: dict[str, str] = {
     # compute_budget.ocr_workers）；显式 1~4。DML 下多个 Run 多在同一命令队列竞争，
     # 显卡档建议 1~2；与 ORT 会话内部线程叠加，过高可能不升反降。
     "analysis.ocr_workers": "0",
-    # 分析批次收尾自动沉淀人物：本地规则扫描命名建议，并把 high 置信、无同集
-    # 同名冲突、不覆盖已有名字的规则证据直接采纳（中低置信/AI 推断/歧义仍留待确认）。
+    # 分析批次收尾自动沉淀人物：规则与云端 AI 的 high 置信候选直接写入映射，
+    # 不覆盖已有异名；中低置信保留为页面建议，但不阻塞自动链。
     # 0=只保留手动「全剧命名与档案」。
     "analysis.auto_naming": "1",
     # 已配置云端大模型时，允许每个分析作业收尾自动跑一次 AI 全篇角色消解；
@@ -324,6 +324,8 @@ PROJECT_SETTING_KEYS: frozenset[str] = frozenset({
 })
 #: 说话人真名映射的项目级设置键（flows / api 共用同一常量）。
 SPEAKER_MAPPING_KEY = "speaker.mapping"
+#: 全局角色别名/称谓到规范名的项目级设置键（别名 JSON 对象）。
+CHARACTER_ALIASES_KEY = "character.aliases"
 #: TTS 读音词典的项目级设置键（原词→读法 JSON 对象；合成前替换，字幕仍烧原文）。
 PRONUNCIATION_KEY = "tts.pronunciation"
 

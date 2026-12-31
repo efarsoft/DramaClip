@@ -238,6 +238,19 @@ def test_speaker_name_of_treats_blank_as_unknown() -> None:
     assert speaker_name_of({"1|角色A": "   "}, 1, "角色A") is None
 
 
+def test_speaker_mapping_of_applies_global_aliases() -> None:
+    from dramaclip.flows.narration_inputs import speaker_mapping_of
+
+    mapping = speaker_mapping_of(
+        {
+            "speaker.mapping": json.dumps({"1|S01": "顾总", "2|S02": "婉清"}),
+            "character.aliases": json.dumps({"顾总": "顾晏辰", "婉清": "苏婉清"}),
+        }
+    )
+
+    assert mapping == {"1|S01": "顾晏辰", "2|S02": "苏婉清"}
+
+
 def test_no_hand_rolled_mapping_key_in_package() -> None:
     """包内不得再手拼映射键：五处各拼一遍正是这条规则漂移的成因（P1-3）。
 

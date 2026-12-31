@@ -221,6 +221,58 @@ def test_unnamed_characters_stay_out_of_prompt() -> None:
     assert "这摊子我接了" in text
 
 
+def test_narrative_prompt_uses_full_dialogue_and_visual_track(
+    ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """梗概不能只看开头三句：中后段台词与 VL 画面观察都要进入模型输入。"""
+    lines = [f"第1集第{i}句关键台词" for i in range(1, 7)]
+    project_id = _project(ctx.conn, episodes=1, analyzed=1, text_of={1: lines})
+    projects_repo.update_settings(
+        ctx.conn,
+        project_id,
+        {"speaker.mapping": json.dumps({"1|角色A": "顾晏辰"}, ensure_ascii=False)},
+    )
+    episode = episodes_repo.list_by_project(ctx.conn, project_id)[0]
+    analysis_repo.update_visual_track(
+        ctx.conn,
+        str(episode["id"]),
+        json.dumps(
+            {
+                "engine": "cloud-vl-test",
+                "frames": [
+                    {
+                        "t": 5.0,
+                        "scene": "顾家客厅",
+                        "shot": "近景",
+                        "people": "女主",
+                        "action": "摔碎玉佩并质问对方",
+                        "mood": "决裂",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+    )
+    story_bible_flow.rebuild(ctx, project_id)
+    seen: list[str] = []
+    _fake_llm(
+        monkeypatch,
+        {"logline": "一句话", "throughline": "完整主线", "basis_episodes": [1]},
+        seen=seen,
+    )
+
+    result = overview_flow.generate_narrative(ctx, project_id, force=True)
+
+    assert result["state"] == "ready"
+    prompt = seen[0]
+    assert "第1集第6句关键台词" in prompt
+    assert "顾晏辰：" in prompt
+    assert "角色A" not in prompt
+    assert "00:05" in prompt
+    assert "摔碎玉佩并质问对方" in prompt
+    assert "顾家客厅" in prompt
+
+
 def test_narrative_discards_unanalyzed_basis(
     ctx: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -7,6 +7,8 @@ import numpy as np
 from dramaclip.engines.analysis.speaker_identity import (
     DEFAULT_THRESHOLD,
     align,
+    canonical_mapping,
+    canonical_name,
     mapping_of,
     name_of,
     self_names,
@@ -271,3 +273,22 @@ def test_four_character_name_is_kept_whole() -> None:
 def test_third_person_is_not_a_self_report() -> None:
     """「你不是石头」说的是别人；「我是苏婉清的老公」的说话人也不是苏婉清。"""
     assert self_names(["你不是石头。", "他不是石头。", "我是苏婉清的老公。"]) == []
+
+
+def test_canonical_name_follows_alias_graph_without_cycle_failure() -> None:
+    aliases = {"顾总": "顾晏辰", "晏辰": "顾晏辰", "顾晏辰": "顾总"}
+
+    assert canonical_name("顾总", aliases) == "顾晏辰"
+    assert canonical_name("晏辰", aliases) == "顾晏辰"
+    # 环不能让解析死循环；至少返回一个非空名字。
+    assert canonical_name("顾晏辰", aliases)
+
+
+def test_canonical_mapping_normalizes_values_only() -> None:
+    mapping = {"1|S01": "顾总", "2|S02": "苏婉清"}
+    aliases = {"顾总": "顾晏辰"}
+
+    assert canonical_mapping(mapping, aliases) == {
+        "1|S01": "顾晏辰",
+        "2|S02": "苏婉清",
+    }
