@@ -27,6 +27,9 @@ _REASON_CLIP = 24
 #: 称谓表最多列出的词条数。
 _MAX_CAST_TERMS = 16
 _MAX_NAMED_SPEAKERS = 12
+#: 称呼语境：每个称呼最多带 2 个已命名说话人与 1 句截断原话（让模型自己判断谁是谁）。
+_MAX_SPEAKERS_PER_TERM = 2
+_CONTEXT_CLIP = 20
 
 
 def _clock(seconds: float) -> str:
@@ -189,6 +192,44 @@ def _ranked_entries(index: dict[str, set[int]]) -> list[tuple[str, str]]:
     return [(name, _episodes_label(sorted(episodes))) for name, episodes in ordered]
 
 
+def _cast_contexts(
+    episode_inputs: list[dict[str, Any]], terms: set[str]
+) -> dict[str, dict[str, Any]]:
+    """每个称呼在台词里的首条语境：已命名说话人 + 截断原句；只是证据摘录。"""
+    contexts: dict[str, dict[str, Any]] = {}
+    for episode in episode_inputs:
+        for segment in episode.get("segments") or []:
+            if not isinstance(segment, dict):
+                continue
+            text = str(segment.get("text") or "")
+            speaker = str(segment.get("speaker") or "").strip()
+            named = speaker and not speaker.startswith("角色") and speaker != "未标注"
+            for term in terms:
+                if term not in text:
+                    continue
+                entry = contexts.setdefault(term, {"speakers": [], "sample": ""})
+                if (
+                    named
+                    and speaker not in entry["speakers"]
+                    and len(entry["speakers"]) < _MAX_SPEAKERS_PER_TERM
+                ):
+                    entry["speakers"].append(speaker)
+                if not entry["sample"]:
+                    entry["sample"] = _clip(text, _CONTEXT_CLIP)
+    return contexts
+
+
+def _cast_label(term: str, episodes: str, context: dict[str, Any] | None) -> str:
+    label = f"{term}（{episodes}"
+    if context:
+        speakers, sample = context["speakers"], context["sample"]
+        if speakers:
+            label += f"；{'、'.join(speakers)}说过"
+        if sample:
+            label += f"「{sample}」"
+    return label + "）"
+
+
 def format_character_table(episode_inputs: list[dict[str, Any]]) -> str:
     """跨集人物与称谓表；没有任何称呼或已命名说话人时整块缺席。"""
     cast_entries = _ranked_entries(_cast_index(episode_inputs))[:_MAX_CAST_TERMS]
@@ -197,12 +238,14 @@ def format_character_table(episode_inputs: list[dict[str, Any]]) -> str:
     ]
     if not cast_entries and not speaker_entries:
         return ""
+    contexts = _cast_contexts(episode_inputs, {name for name, _eps in cast_entries})
     lines = [
         "跨集人物与称谓表（全剧证据汇总；谁是谁按台词判断，不得编造或替人物起名）："
     ]
     if cast_entries:
         lines.append(
-            "- 台词里出现过的称呼：" + "、".join(f"{name}（{eps}）" for name, eps in cast_entries)
+            "- 台词里出现过的称呼："
+            + "、".join(_cast_label(name, eps, contexts.get(name)) for name, eps in cast_entries)
         )
     if speaker_entries:
         lines.append(

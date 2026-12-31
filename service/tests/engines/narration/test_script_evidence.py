@@ -122,6 +122,23 @@ def test_character_table_aggregates_cast_and_named_speakers() -> None:
     assert "未标注" not in text
 
 
+def test_character_table_attaches_speaker_and_quote_context() -> None:
+    inputs = [
+        _episode(
+            1,
+            cast=("顾总", "顾太太"),
+            segments=[
+                _seg(0.0, 3.0, "顾总，合同我放桌上了。", "林晚"),
+                _seg(3.0, 6.0, "顾总不会见你。", "角色A"),
+            ],
+        ),
+    ]
+    text = script_evidence.format_character_table(inputs)
+    assert "顾总（第1集；林晚说过「顾总，合同我放桌上了。」）" in text
+    assert "顾太太（第1集）" in text
+    assert "角色A" not in text
+
+
 def test_character_table_absent_without_evidence() -> None:
     inputs = [_episode(1, segments=[_seg(0.0, 2.0, "台词", "角色A")])]
     assert script_evidence.format_character_table(inputs) == ""
