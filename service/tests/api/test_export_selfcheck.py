@@ -20,6 +20,7 @@ import pytest
 
 from dramaclip.api import export as export_api
 from dramaclip.api import export_render as export_render_mod
+from dramaclip.api import publish_archive
 from dramaclip.engines.exporter import encoder, selfcheck
 from dramaclip.engines.narration.models import PlanData, TimelineSegment
 from dramaclip.infra import jobs as jobs_mod
@@ -830,6 +831,56 @@ def test_selfcheck_batch_backfills_and_is_idempotent(
     harness2.context.executor.shutdown(wait=True)
     row2 = exports_repo.get(memory_db, export_id)
     assert row2 is not None and row2["selfcheck_state"] == "passed"
+
+
+def test_explicit_recheck_pass_archives_publish_pack_without_ai_covers(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(selfcheck, "measure_audio_video", lambda _v: (-20.0, 0.5))
+    harness = _harness(memory_db, tmp_path)
+    export_id = _seed_completed_work(memory_db, tmp_path, sample_video)
+    calls: list[dict[str, Any]] = []
+
+    def fake_archive(_context: Any, **kwargs: Any) -> None:
+        calls.append(kwargs)
+        return None
+
+    monkeypatch.setattr(publish_archive, "archive_pack", fake_archive)
+
+    result = _rpc(harness, "export.selfcheck", {"export_ids": [export_id]})
+    harness.context.executor.shutdown(wait=True)
+
+    assert result["queued"] == 1
+    assert len(calls) == 1
+    assert calls[0]["export_id"] == export_id
+    assert calls[0]["generate_ai_covers"] is False
+
+
+def test_missing_selfcheck_backfill_does_not_generate_publish_pack(
+    memory_db: sqlite3.Connection,
+    tmp_path: Path,
+    sample_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(selfcheck, "measure_audio_video", lambda _v: (-20.0, 0.5))
+    harness = _harness(memory_db, tmp_path)
+    export_id = _seed_completed_work(memory_db, tmp_path, sample_video)
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        publish_archive,
+        "archive_pack",
+        lambda _context, **kwargs: calls.append(kwargs),
+    )
+
+    _rpc(harness, "export.selfcheck", {})
+    harness.context.executor.shutdown(wait=True)
+
+    row = exports_repo.get(memory_db, export_id)
+    assert row is not None and row["selfcheck_state"] == "passed"
+    assert calls == []
 
 
 def test_selfcheck_batch_skips_rows_without_file(

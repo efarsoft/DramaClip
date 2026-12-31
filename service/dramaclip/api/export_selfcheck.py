@@ -37,9 +37,17 @@ def selfcheck_batch(context: AppContext, params: dict[str, Any]) -> dict[str, An
     if not targets:
         return {"ok": True, "job_id": None, "queued": 0}
     job_id = context.job_store.create("export_selfcheck")
+    archive_after_pass = isinstance(raw_ids, list) and bool(raw_ids)
     try:
         context.executor.submit(
-            context.notifier.tracked(job_id, _run_selfcheck_batch, context, job_id, targets)
+            context.notifier.tracked(
+                job_id,
+                _run_selfcheck_batch,
+                context,
+                job_id,
+                targets,
+                archive_after_pass,
+            )
         )
     except BaseException as exc:
         with contextlib.suppress(Exception):
@@ -58,7 +66,35 @@ def _selfcheck_target(context: AppContext, export_id: str) -> bool:
     )
 
 
-def _run_selfcheck_batch(context: AppContext, job_id: str, export_ids: list[str]) -> None:
+def _archive_passed_pack(context: AppContext, export_id: str) -> None:
+    """人工指定重测并转绿后补齐发布边车；失败只降级，不影响自检作业。"""
+    row = exports_repo.get(context.conn, export_id)
+    if row is None or str(row.get("selfcheck_state") or "") != "passed":
+        return
+    output_path = str(row.get("output_path") or "").strip()
+    if not output_path:
+        return
+    try:
+        from dramaclip.api import publish_archive  # noqa: PLC0415
+
+        publish_archive.archive_pack(
+            context,
+            export_id=export_id,
+            plan_id=str(row.get("narration_plan_id") or ""),
+            project_id=str(row.get("project_id") or ""),
+            output_path=output_path,
+            generate_ai_covers=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - 发布边车是增强项，不能把已完成自检标失败
+        _note_degraded(context, f"自检通过后归档发布物料（{export_id}）", "发布边车未生成", exc)
+
+
+def _run_selfcheck_batch(
+    context: AppContext,
+    job_id: str,
+    export_ids: list[str],
+    archive_after_pass: bool = False,
+) -> None:
     """作业体：逐条自检，单条失败不断批（那条保持 NULL 灰），进度按条报。"""
     # 延迟导入：export.py 顶部 re-export selfcheck_batch，直接顶部互引会成环；
     # 同时保住测试对 export_api._selfcheck_one 的打桩面。
@@ -75,6 +111,8 @@ def _run_selfcheck_batch(context: AppContext, job_id: str, export_ids: list[str]
             try:
                 if _selfcheck_one(context, export_id):
                     checked += 1
+                    if archive_after_pass:
+                        _archive_passed_pack(context, export_id)
             except Exception as exc:  # noqa: BLE001 - 单条量不了不断整批，但要点名是哪条
                 _note_degraded(
                     context, f"成片自检（第 {index}/{total} 条 {export_id}）",

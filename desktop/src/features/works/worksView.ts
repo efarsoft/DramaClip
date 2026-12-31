@@ -482,19 +482,28 @@ function avsyncReading(sc: SelfCheck): SelfCheckReading | null {
   const avsync = sc.avsync;
   if (avsync === undefined) return null;
   const measured = avsync.median_ms !== undefined && avsync.dispersion_ms !== undefined;
+  const advisory = avsync.advisory === true;
+  const failed = avsync.pass === false;
+  const criterion = advisory
+    ? '旧严格判据 ≤ 40 ms，当前仅观察、不拦截自动交付'
+    : '判据均 ≤ 40 ms';
   return {
     key: 'avsync',
-    tone: tone(avsync.pass),
+    tone: advisory && failed ? 'none' : tone(avsync.pass),
     text:
       avsync.pass === true
         ? '✓ 音画同步'
-        : avsync.pass === false
-          ? '✕ 音画偏移'
-          : '— 音画同步未检',
+        : failed
+          ? advisory
+            ? '· 音画同步观察'
+            : '✕ 音画偏移'
+          : measured && advisory
+            ? '· 音画同步观察'
+            : '— 音画同步未检',
     detail: measured
       ? `各采样点偏移中位 ${avsync.median_ms.toFixed(1)} ms · 离散 ${avsync.dispersion_ms.toFixed(
           1,
-        )} ms · ${String(avsync.samples ?? '?')} 点 · 判据均 ≤ 40 ms` +
+        )} ms · ${String(avsync.samples ?? '?')} 点 · ${criterion}` +
         (avsync.intercept_ms !== undefined && avsync.slope_ms_per_min !== undefined
           ? ` · 常数延迟 ${avsync.intercept_ms.toFixed(1)} ms · 漂移 ${avsync.slope_ms_per_min.toFixed(
               1,

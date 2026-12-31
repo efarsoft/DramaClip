@@ -164,7 +164,9 @@ describe('自检读数行（四项徽章之外）', () => {
     expect(row).toMatchObject({ key: 'ending', tone: 'fail', text: '✕ 收尾把话切断' });
     expect(row?.detail).toBe('最后一刀在 134.3s，落在台词「你到底想干什么」中间——话被拦腰');
   });
+});
 
+describe('自检读数行（音画同步与字幕）', () => {
   it('音画同步：样本不足如实说量不到，不发绿勾', () => {
     const grey = selfCheckReadings({ ...selfcheck(), avsync: { pass: null } });
     expect(grey[0]).toMatchObject({
@@ -193,6 +195,23 @@ describe('自检读数行（四项徽章之外）', () => {
     expect(fitted[0]?.detail).toBe(
       '各采样点偏移中位 12.3 ms · 离散 20.0 ms · 5 点 · 判据均 ≤ 40 ms · 常数延迟 14.0 ms · 漂移 0.5 ms/分',
     );
+  });
+
+  it('音画同步观察项：旧阈值飘红也不显示成硬失败', () => {
+    const [row] = selfCheckReadings({
+      ...selfcheck(),
+      avsync: {
+        pass: false,
+        advisory: true,
+        blocking: false,
+        median_ms: 24,
+        dispersion_ms: 88,
+        samples: 5,
+      },
+    });
+
+    expect(row).toMatchObject({ key: 'avsync', tone: 'none', text: '· 音画同步观察' });
+    expect(row?.detail).toContain('当前仅观察、不拦截自动交付');
   });
 
   it('画面落位带三态；残字影子只报计数、不作判定', () => {

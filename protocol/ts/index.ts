@@ -664,6 +664,22 @@ export interface PlanStrategy {
   readonly raw?: PlanRawClipOptions;
 }
 
+/** 单个旁白槽位最后一次成功合成的实际 TTS 引擎/音色审计。 */
+export interface PlanVoiceAuditEntry {
+  readonly slot: string;
+  /** 文案槽的叙事角色；voice_slot 才是双人 A/B 声部分组。 */
+  readonly role?: string;
+  readonly voice_slot?: 'a' | 'b' | '';
+  readonly mode?: string;
+  readonly engine: string;
+  readonly requested_engine?: string;
+  readonly voice: string;
+  readonly model?: string;
+  readonly source?: 'new' | 'cache' | 'workdir' | string;
+  readonly fallback?: boolean;
+  readonly resynth?: boolean;
+}
+
 export interface PlanData {
   readonly mode: NarrationMode;
   readonly timeline: TimelineSegment[];
@@ -684,6 +700,8 @@ export interface PlanData {
   readonly promo_task?: PromoTask | '';
   /** 本次方案配音各引擎的算力回执（只记真实推理过的引擎）。 */
   readonly compute?: readonly ComputeReport[];
+  /** 每段最终成功合成实际使用的音色；旧方案/未配音方案缺省。 */
+  readonly voice_audit?: readonly PlanVoiceAuditEntry[];
 }
 
 /** 规划期可播性预检的单槽结论（service feasibility.precheck_plan）。 */
@@ -996,6 +1014,14 @@ export interface SelfCheckAvsync extends SelfCheckItem {
   readonly intercept_ms?: number;
   /** 漂移率（毫秒/分钟）：偏移对成片时间线性拟合的斜率；显著非零=越往后越偏。观察读数，不改 pass 判据。 */
   readonly slope_ms_per_min?: number;
+  /** 真机假红校准前，音画同步只作观察项，不进入自动交付/重规划硬门。 */
+  readonly advisory?: boolean;
+  /** 是否阻断自动交付；当前与 advisory 对应为 false。 */
+  readonly blocking?: boolean;
+  /** 原声段与源片互相关的分项读数。 */
+  readonly original?: SelfCheckAvsync;
+  /** 旁白/压底段与 TTS 互相关的分项读数。 */
+  readonly narration?: SelfCheckAvsync;
 }
 
 /** 残字影子项的候选帧样本。 */

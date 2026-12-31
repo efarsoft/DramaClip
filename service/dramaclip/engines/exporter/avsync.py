@@ -16,6 +16,9 @@ _AVSYNC_SAMPLE_RATE = 16000
 _AVSYNC_FILM_WIN_S = 2.0
 _AVSYNC_SOURCE_WIN_S = 3.0
 _AVSYNC_TOL_S = 0.04  # 中位偏移与离散度阈值（互相关实测口径）
+# 参照窗以同一采样中心向两侧展开：3s 源窗比 2s 成片窗早开始 0.5s。互相关原始
+# lag 量的是成片窗起点在源窗中的位置，判音画偏移前必须扣掉这个固定几何差。
+_WINDOW_CENTER_OFFSET_S = (_AVSYNC_SOURCE_WIN_S - _AVSYNC_FILM_WIN_S) / 2
 
 
 def avsync_sample_points(
@@ -131,22 +134,18 @@ def _narration_spans(
             if film_duration_s is not None and film_duration_s > 0
             else float(ordered[-1].get("film_start") or 0.0)
         )
-        raw: list[tuple[float, str, str]] = []
-        for rec in ordered:
+        spans: list[tuple[float, float, str, str]] = []
+        for pos, rec in enumerate(ordered):
             path = narration_audio.get(int(rec.get("seq") or 0))
             if path is None:
                 continue
             start = float(rec.get("film_start") or 0.0)
-            raw.append((start, str(rec.get("audio") or ""), path))
-        spans = [
-            (
-                start,
-                raw[pos + 1][0] if pos + 1 < len(raw) else max(total, start),
-                role,
-                path,
+            end = (
+                float(ordered[pos + 1].get("film_start") or 0.0)
+                if pos + 1 < len(ordered)
+                else max(total, start)
             )
-            for pos, (start, role, path) in enumerate(raw)
-        ]
+            spans.append((start, end, str(rec.get("audio") or ""), path))
         return spans, total
     cursor = 0.0
     spans_declared: list[tuple[float, float, str, str]] = []
@@ -202,10 +201,10 @@ def measure_narration_offsets(
         )
         if film_win is None or source_win is None:
             continue
-        lag = _correlation_lag_s(film_win, source_win)
-        if lag is None:
+        lag_ms = _aligned_lag_ms(film_win, source_win)
+        if lag_ms is None:
             continue
-        offsets.append((round(film_t, 3), round(lag * 1000, 1)))
+        offsets.append((round(film_t, 3), lag_ms))
     return offsets if len(offsets) >= 2 else None
 
 
@@ -263,3 +262,11 @@ def _correlation_lag_s(film: Any, source: Any) -> float | None:
         peak -= size  # 负滞后回卷
     # 该相关序号是「film 相对 source 的提前量」的相反数：取负得滞后偏移（秒）
     return -peak / _AVSYNC_SAMPLE_RATE
+
+
+def _aligned_lag_ms(film: Any, source: Any) -> float | None:
+    """互相关 lag 扣除非等长采样窗的中心起点差，返回相对采样中心的毫秒偏移。"""
+    lag_s = _correlation_lag_s(film, source)
+    if lag_s is None:
+        return None
+    return round((lag_s - _WINDOW_CENTER_OFFSET_S) * 1000, 1)

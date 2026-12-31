@@ -214,6 +214,42 @@ def test_archive_pack_includes_ai_covers_when_configured(
     assert len(payload["ai_covers"]["candidates"]) == 2
 
 
+def test_failed_selfcheck_is_not_archived_until_human_accepts(
+    memory_db: sqlite3.Connection, tmp_path
+) -> None:
+    project_id, plan, export_id, film = _seed_export(memory_db, tmp_path, "剧自检红")
+    exports_repo.set_selfcheck(
+        memory_db,
+        export_id,
+        json.dumps({"caption_placement": {"pass": False}}),
+        "failed",
+    )
+
+    skipped = publish_archive.archive_pack(
+        _context(memory_db),
+        export_id=export_id,
+        plan_id=plan["id"],
+        project_id=project_id,
+        output_path=str(film),
+    )
+
+    assert skipped is None
+    assert not film.with_suffix(".publish.json").exists()
+
+    accepted = publish_archive.archive_pack(
+        _context(memory_db),
+        export_id=export_id,
+        plan_id=plan["id"],
+        project_id=project_id,
+        output_path=str(film),
+        include_failed=True,
+    )
+
+    assert accepted is not None
+    payload = json.loads(accepted.read_text(encoding="utf-8"))
+    assert payload["selfcheck_state"] == "failed"
+
+
 def test_archive_pack_returns_none_when_write_fails(
     memory_db: sqlite3.Connection, tmp_path
 ) -> None:

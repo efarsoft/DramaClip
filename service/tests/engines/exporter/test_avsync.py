@@ -1,14 +1,21 @@
 """avsync 互相关自检（T1 质批）：采样点选择、相关偏移恢复、阈值判定。"""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
+from dramaclip.engines.exporter import avsync as avsync_module
+from dramaclip.engines.exporter import selfcheck
 from dramaclip.engines.exporter.avsync import (
+    _AVSYNC_FILM_WIN_S,
+    _AVSYNC_SOURCE_WIN_S,
     _AVSYNC_SAMPLE_RATE as _avsync_sample_rate,
 )
 from dramaclip.engines.exporter.avsync import (
     _correlation_lag_s,
     avsync_sample_points,
+    measure_narration_offsets,
     narration_sample_points,
 )
 from dramaclip.engines.exporter.selfcheck import check_avsync
@@ -127,3 +134,96 @@ def test_check_avsync_fits_constant_delay_and_drift_separately() -> None:
     assert constant["slope_ms_per_min"] == pytest.approx(0.0, abs=1e-6)
     assert "intercept_ms" not in check_avsync([10.0, 12.0]), "没给采样时刻不拟合"
     assert "intercept_ms" not in check_avsync([10.0, 12.0], [0.0, 0.0]), "时刻无方差时拟合不出"
+
+
+@pytest.fixture
+def centered_pcm_windows():
+    """同一信号的 3s 参照窗与居中截取的 2s 成片窗；真实同步时原始 lag=0.5s。"""
+    rng = np.random.default_rng(11)
+    source = rng.standard_normal(_avsync_sample_rate * 3) * 1000
+    lead = int((_AVSYNC_SOURCE_WIN_S - _AVSYNC_FILM_WIN_S) / 2 * _avsync_sample_rate)
+    film_len = int(_AVSYNC_FILM_WIN_S * _avsync_sample_rate)
+    film = source[lead : lead + film_len]
+
+    def extract(_path: Path, _start_s: float, duration_s: float):
+        if abs(duration_s - _AVSYNC_SOURCE_WIN_S) < 1e-6:
+            return source
+        if abs(duration_s - _AVSYNC_FILM_WIN_S) < 1e-6:
+            return film
+        return None
+
+    return extract
+
+
+def test_narration_offsets_compensate_search_window_center(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    centered_pcm_windows,
+) -> None:
+    tts = tmp_path / "narration.mp3"
+    tts.write_bytes(b"stub")
+    monkeypatch.setattr(avsync_module, "_extract_pcm_window", centered_pcm_windows)
+
+    offsets = measure_narration_offsets(
+        Path("film.mp4"),
+        [(1.0, str(tts), 1.0), (2.0, str(tts), 2.0)],
+    )
+
+    assert offsets is not None
+    assert [offset_ms for _t, offset_ms in offsets] == pytest.approx([0.0, 0.0], abs=5.0)
+
+
+def test_original_offsets_compensate_search_window_center(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    centered_pcm_windows,
+) -> None:
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"stub")
+    monkeypatch.setattr(selfcheck, "_extract_pcm_window", centered_pcm_windows)
+
+    offsets = selfcheck.measure_avsync_offsets(
+        Path("film.mp4"),
+        [(1.0, "ep1", 10.0), (2.0, "ep1", 11.0)],
+        {"ep1": str(source)},
+    )
+
+    assert offsets is not None
+    assert [offset_ms for _t, offset_ms in offsets] == pytest.approx([0.0, 0.0], abs=5.0)
+
+
+def test_avsync_red_is_advisory_and_does_not_block_overall_state() -> None:
+    """画外音形态的 avsync 假红未校准前只展示，不进自动交付/重规划失败标签。"""
+    checks = {
+        name: {"pass": True}
+        for name in ("duration", "narration", "silence", "freeze")
+    }
+    checks["avsync"] = {
+        "pass": False,
+        "median_ms": 24.0,
+        "dispersion_ms": 88.0,
+        "advisory": True,
+        "blocking": False,
+    }
+
+    assert selfcheck.overall_state(checks) == "passed"
+    assert "音画不同步" not in selfcheck.failed_labels(checks)
+
+
+def test_narration_measured_spans_do_not_cross_original_cutaways() -> None:
+    """实测边车里的原声切镜是旁白窗边界；不能把下一条 TTS 起点当成当前段终点。"""
+    measured = [
+        {"seq": 0, "film_start": 0.0, "audio": "narration"},
+        {"seq": 1, "film_start": 10.0, "audio": "original"},
+        {"seq": 2, "film_start": 15.0, "audio": "ducked"},
+    ]
+
+    points = narration_sample_points(
+        [],
+        (0.4, 0.8),
+        measured_spans=measured,
+        film_duration_s=30.0,
+        narration_audio={0: "first.mp3", 2: "second.mp3"},
+    )
+
+    assert points == [(24.0, "second.mp3", 9.0)]

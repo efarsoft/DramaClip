@@ -123,6 +123,22 @@
             "slope_ms_per_min": {
               "type": "number",
               "description": "漂移率（毫秒/分钟）：偏移对成片时间线性拟合的斜率；显著非零=越往后越偏。观察读数，不改 pass 判据"
+            },
+            "advisory": {
+              "type": "boolean",
+              "description": "真机假红校准前，音画同步只作观察项，不进入自动交付/重规划硬门"
+            },
+            "blocking": {
+              "type": "boolean",
+              "description": "是否阻断自动交付；当前与 advisory 对应为 false"
+            },
+            "original": {
+              "$ref": "#/x-models/SelfCheckAvsync",
+              "description": "原声段与源片互相关的分项读数"
+            },
+            "narration": {
+              "$ref": "#/x-models/SelfCheckAvsync",
+              "description": "旁白/压底段与 TTS 互相关的分项读数"
             }
           }
         }

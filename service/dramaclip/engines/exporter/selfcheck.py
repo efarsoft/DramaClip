@@ -26,7 +26,7 @@ from dramaclip.engines.exporter.avsync import (
     _AVSYNC_FILM_WIN_S,
     _AVSYNC_SOURCE_WIN_S,
     _AVSYNC_TOL_S,
-    _correlation_lag_s,
+    _aligned_lag_ms,
     _extract_pcm_window,
     measure_narration_offsets,
 )
@@ -373,10 +373,10 @@ def measure_avsync_offsets(
         )
         if film_win is None or source_win is None:
             continue
-        lag = _correlation_lag_s(film_win, source_win)
-        if lag is None:
+        lag_ms = _aligned_lag_ms(film_win, source_win)
+        if lag_ms is None:
             continue
-        offsets.append((round(film_t, 3), round(lag * 1000, 1)))
+        offsets.append((round(film_t, 3), lag_ms))
     return offsets if len(offsets) >= 2 else None
 
 
@@ -454,9 +454,10 @@ def check_caption_placement(
 _ITEMS = ("duration", "narration", "silence", "freeze")
 
 #: 进交付门的成片实测项（L1 质量门）：明确失败才拦，量不到（None）不拦、
-#: 也不冒充通过。结尾切在词中/句尾截断、字幕被盖、音画不同步是成片层最直接的
-#: 坏片形状；残字、响度、开场仍留影子读数（L2）。
-GATE_ITEMS = ("ending", "caption_placement", "avsync")
+#: 也不冒充通过。结尾切在词中/句尾截断、字幕被盖是成片层最直接的坏片形状；
+#: 残字、响度、开场、音画同步仍留影子读数（L2）。avsync 在画外音形态下受跨 TTS
+#: 相关峰偏差、切点帧量化和 AAC priming 影响，真机假红率尚未校准，不进自动重规划门。
+GATE_ITEMS = ("ending", "caption_placement")
 
 _LABELS: dict[str, str] = {
     "duration": "时长不达标",
@@ -465,7 +466,6 @@ _LABELS: dict[str, str] = {
     "freeze": "有长冻结帧",
     "ending": "结尾切在句中",
     "caption_placement": "字幕被盖",
-    "avsync": "音画不同步",
 }
 
 # 残字影子判据：带容差与逐帧行聚簇的纵向间隔。带容差取带外沿一档（批1 band 吸收
@@ -542,9 +542,9 @@ def overall_state(checks: dict[str, Any]) -> str:
     partial 覆盖「有灰项且无红项」的全部组合（含四项全 null）：量不全的片子
     不冒充通过，也不冤枉成失败。
 
-    `GATE_ITEMS`（结尾出点 / 字幕落位 / 音画同步）明确红时同样归 failed：
-    这些是成片层最直接的坏片形状，成绩单显示红、自动链也据此不自动交付；
-    量不到（None）不算红，不改变 passed/partial 口径。
+    `GATE_ITEMS`（结尾出点 / 字幕落位）明确红时同样归 failed：这些是成片层
+    最直接的坏片形状，成绩单显示红、自动链也据此不自动交付；量不到（None）
+    不算红，不改变 passed/partial 口径。音画同步只作观察读数，不参与汇总态。
     """
     flags = [checks[name]["pass"] for name in _ITEMS]
     gate_flags = [
@@ -692,9 +692,20 @@ def run(
     narrated_avsync = (
         measure_narration_offsets(video, narration_samples) if narration_samples else None
     ) or []
+    source_times = [t for t, _ms in measured_avsync]
+    source_offsets = [ms for _t, ms in measured_avsync]
+    narration_times = [t for t, _ms in narrated_avsync]
+    narration_offsets = [ms for _t, ms in narrated_avsync]
     combined = sorted([*measured_avsync, *narrated_avsync], key=lambda item: item[0])
     offsets = [ms for _t, ms in combined] if len(combined) >= 2 else None
     avsync_times = [t for t, _ms in combined] if len(combined) >= 2 else None
+    avsync_payload = check_avsync(offsets, avsync_times)
+    avsync_payload["advisory"] = True
+    avsync_payload["blocking"] = False
+    if len(source_offsets) >= 2:
+        avsync_payload["original"] = check_avsync(source_offsets, source_times)
+    if len(narration_offsets) >= 2:
+        avsync_payload["narration"] = check_avsync(narration_offsets, narration_times)
     payload = {
         "version": 5,
         "dedup_jitter": bool(dedup_jitter),
@@ -710,6 +721,6 @@ def run(
         "ending": check_ending(ending_end_s, ending_lines),
         "loudness": check_loudness(video, loudness_target),
         "opening": check_opening(opening_mean_db, mode),
-        "avsync": check_avsync(offsets, avsync_times),
+        "avsync": avsync_payload,
     }
     return payload
