@@ -60,8 +60,8 @@ AI 替你把全剧看完、稿写好、角色原声克隆成解说嗓、画面�
 ## 🤖 Agent / MCP 接入
 
 - **Skills**：`skills/` 下提供 `dramaclip-agent`（工具网关调用）、`dramaclip-narration`（文案方法论与规则快照）、`dramaclip-produce`（生产链与出片自检），已落位到 `.agents/skills` 与 `.claude/skills`。
-- **MCP**：仓库根目录的 `.mcp.json` 提供 `dramaclip` stdio 服务，把文案审查、复述质检、标题生成、生产链编排与出片状态查询等 9 个网关端点暴露为 `dramaclip_*` 工具。
-- **前置**：在客户端「偏好设置 → Agent 网关」启用网关（源码部署可运行 `service/tools/agent_server.py`）；MCP 服务会自动读取本机 token，外部运行时设置 `DRAMACLIP_AGENT_URL` / `DRAMACLIP_AGENT_TOKEN`。
+- **MCP**：仓库根目录的 `.mcp.json` 提供 `dramaclip` stdio 服务，把项目/模式发现、剧集分析与故事理解查询、任务列表、文案审查、复述质检、标题与发布物料、方案详情、生产链编排、导出记录和任务状态等 19 个网关端点暴露为 `dramaclip_*` 工具。
+- **前置**：在客户端「偏好设置 → Agent 网关」启用网关（源码部署可运行 `service/tools/agent_server.py`）；MCP 服务会按 `DRAMACLIP_DATA/data.db` 或仓库 `data/data.db` 自动读取 token，其他数据目录或外部运行时设置 `DRAMACLIP_AGENT_URL` / `DRAMACLIP_AGENT_TOKEN`。
 
 完整字段契约见 [`skills/dramaclip-agent/references/api.md`](skills/dramaclip-agent/references/api.md)。
 

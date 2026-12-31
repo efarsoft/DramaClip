@@ -41,12 +41,18 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
 {
   "lines": [{"id": "s1", "text": "该槽位文案"}],
   "slots": [{"id": "s1", "task": "要做的事", "start": 0.0, "end": 12.5, "lines": "区间内台词"}],
-  "mode": "ultra_short_hook 时行长上限放宽到 240 字，其余 60 字"
+  "mode": "dialogue_narration"
 }
 ```
 
+`mode` 使用八个基础模式 id 之一：`raw_clip`、`intro_narration`、`cross_narration`、
+`dialogue_narration`、`full_narration`、`long_story`、`dual_host_chat`、`inner_monologue`。
+该轻量审查不解析模板卡覆盖；不确定时可省略。当前规则不再设置整行字数硬上限，只检查
+收尾句长度、CTA 是否独立成句、数字读法、槽位覆盖和元叙述等。
+
 响应：同 audit_script（`target: "copy"`）。常用 rule_id：
-`COPY_COVER_ALL_IDS`（槽位全覆盖）、`COPY_LINE_CAP`（行长超限，硬伤）。
+`COPY_COVER_ALL_IDS`（槽位全覆盖）、`COPY_SENTENCE_LENGTH`（收尾句过长）、
+`COPY_CTA_NOT_STANDALONE`（导看动作没有独立成句）、`COPY_NUMERALS_RESIDUE`（数字未中文化）。
 
 ## POST /tools/draft_titles
 
@@ -97,7 +103,8 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
 
 以下端点复用服务内 RPC `Router`（与桌面端同一份库函数，契约零漂移）。独立 CLI
 （`tools/agent_server.py`）没有生产运行时（无 `AppContext`/job_store），调用会
-返回 **501** `{"error": "生产链端点需要服务内网关", "reason": "not_implemented_in_this_gateway"}`——
+返回 **501**，响应形如
+`{"error": "独立 CLI 不承载生产运行时", "reason": "not_implemented_in_this_gateway"}`——
 如实不可用，不静默假绿。
 
 白名单方法（`_PRODUCTION_CHAIN_METHODS`）限制网关只透传读/提交面，不代理
@@ -108,6 +115,89 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
 能力预检：模型固定音色不支持克隆，参考音色需可克隆模型；预检不过会在提交前拒绝。
 出片可能因 AIGC 信息、配音参考、磁盘或媒体文件缺失而拒绝/失败，必须以 job/export 终态为准。
 
+### POST /tools/list_projects
+
+列出本机项目，供外部 Agent 在不知道 `project_id` 时发现目标剧。请求体必须为空对象
+`{}`，响应原样保留 `project.list` 的数组形状：
+
+```json
+[{"id": "p1", "name": "示例剧", "source_path": "D:\\Media\\示例剧"}]
+```
+
+### POST /tools/get_project
+
+读取单个项目的设置与已登记剧集；只读，不扫描目录、不启动分析。请求体：
+
+```json
+{"project_id": "p1"}
+```
+
+响应为 `{"project": {...}, "episodes": [...]}`；项目不存在时返回 422 与 RPC 错误码。
+
+### POST /tools/list_modes
+
+读取当前可用的内置模式、模板卡、用户模板与模式覆盖。请求体为空对象 `{}`，响应即
+`modes.meta.list` 的对象形状：
+
+```json
+{
+  "modes": [{"mode": "raw_clip", "label": "纯原片剪辑", "needs": []}],
+  "builtin_templates": [{"id": "t_a0000001", "base": "dialogue_narration", "label": "单冲突高密版"}],
+  "templates": []
+}
+```
+
+`produce_chain.modes` 可传基础模式 id，也可传这里返回的模板卡 id；已归档模板不会作为
+新方案候选。该端点只读，不开放模式设置写入。
+
+### POST /tools/list_analysis_episodes
+
+读取项目各集的分析状态与计数摘要。请求体：
+
+```json
+{"project_id": "p1"}
+```
+
+响应为 `{"episodes": [...]}`，每集包含 `episode_id`、`episode_number`、`status`、
+`asr_segment_count`、`scene_count`、`highlight_count`，可能附带 `genre`、`clipping`、
+`peak_dbfs`。该端点只做列表摘要，不返回完整 ASR、高光、冲突分或画面轨；需要逐句证据时
+再调用 `/tools/get_analysis_episode`。
+
+### POST /tools/get_analysis_episode
+
+读取单集分析详情。请求体：
+
+```json
+{"episode_id": "ep1"}
+```
+
+响应为 `analysis.episode_detail` 的对象形状，包含 `asr_segments`、`highlights`、
+`conflict_scores`、`visual_track` 与 `characters`。单集数据仍可能较长，应按具体集查询，
+不要为了浏览列表循环拉取全部剧集详情。
+
+### POST /tools/get_story_understanding
+
+读取项目已生成的故事理解证据层。请求体：
+
+```json
+{"project_id": "p1"}
+```
+
+响应为：
+
+```json
+{
+  "present": true,
+  "stale": false,
+  "model": "evidence-v1",
+  "created_at": 1767000000000,
+  "payload": {"schema": "story-understanding-v1", "llm_used": false}
+}
+```
+
+未生成时 `present=false`；`stale=true` 表示分析快照或人物映射已变化。该端点只读，不会调用
+`analysis.rebuild_story_understanding`，也不会导出 Markdown/JSON 文件。
+
 ### POST /tools/produce_chain
 
 生产链一条龙：`analysis.start` → 等待分析终态 → `narration.plan_variants` → 等待规划终态。
@@ -117,7 +207,7 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
 ```json
 {
   "project_id": "p1",
-  "modes": ["full_narration", "ultra_short"],
+  "modes": ["full_narration", "dialogue_narration"],
   "k": 3,
   "auto_export": false,
   "max_exports": 3,
@@ -139,7 +229,7 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
   "plan_job_id": "j_...",
   "batch_id": "j_plan",
   "plan_status": "completed",
-  "modes": ["full_narration", "ultra_short"],
+  "modes": ["full_narration", "dialogue_narration"],
   "k": 3,
   "export_submitted": false,
   "hint": "分析与规划均已到终态；本端点未执行 export.submit。需要成片时，先用 narration.list_plans 取 plan_id，再单独调用 export.submit。"
@@ -170,6 +260,22 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
 `{"project_id": "p1", "batch_id": "b1"}`（`batch_id` 可省略），响应原样保留
 `narration.list_plans` 的 JSON 数组形状，不包第二层对象。
 
+### POST /tools/get_plan
+
+读取单条方案详情、文案槽位、门禁标注与成本账。请求体 `{"plan_id": "plan_1"}`，
+响应为 `{"plan": {...}, "cost": {"copy_llm_calls": 1, "tts_calls": 12}}`。
+
+### POST /tools/publish_pack
+
+读取方案的发布物料：候选标题、简介、标签、CTA 与发布前自查清单。请求体
+`{"plan_id": "plan_1"}`，响应字段与桌面端发布物料页一致；该端点只读，不会改写标题或
+发布状态。
+
+### POST /tools/list_exports
+
+列出项目的导出记录与自检结果。请求体 `{"project_id": "p1"}`，响应原样保留
+`export.list` 的 JSON 数组形状。需要单条完整记录时使用 `/tools/export_status`。
+
 ### POST /tools/export_submit
 
 按 `plan_id` 提交出片，复用 `export.submit` 的方案校验、去重、拒绝原因与执行池。
@@ -179,6 +285,18 @@ passed, message, location, prompt_quote, needs_human}], "meta": {}}`
 "rejected": [{"plan_id": "...", "reason": "..."}]}`。
 提交后使用 `/tools/job_status` 或 `/tools/export_status` 轮询；端点不承诺渲染成功，
 终态与自检以 job/export 记录为准。
+
+### POST /tools/list_jobs
+
+列出最近的后台任务。请求体可省略，也可传：
+
+```json
+{"limit": 50, "active_only": false}
+```
+
+`limit` 为 1..200 的整数，服务端默认 50；`active_only=true` 时只返回未进入终态的任务。
+响应为 `{"jobs": [...], "server_time_ms": 1767000000000}`。该端点只开放查询，不提供
+`jobs.cancel`、清理历史或重试操作。
 
 ### POST /tools/job_status
 

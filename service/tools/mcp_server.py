@@ -36,8 +36,18 @@ TOOL_ROUTES: dict[str, tuple[str, float]] = {
     "dramaclip_audit_copy": ("/tools/audit_copy", 60.0),
     "dramaclip_retell_check": ("/tools/retell_check", 180.0),
     "dramaclip_draft_titles": ("/tools/draft_titles", 180.0),
+    "dramaclip_list_projects": ("/tools/list_projects", 30.0),
+    "dramaclip_get_project": ("/tools/get_project", 60.0),
+    "dramaclip_list_modes": ("/tools/list_modes", 30.0),
+    "dramaclip_list_analysis_episodes": ("/tools/list_analysis_episodes", 60.0),
+    "dramaclip_get_analysis_episode": ("/tools/get_analysis_episode", 60.0),
+    "dramaclip_get_story_understanding": ("/tools/get_story_understanding", 60.0),
+    "dramaclip_list_jobs": ("/tools/list_jobs", 30.0),
     "dramaclip_produce_chain": ("/tools/produce_chain", 7200.0),
     "dramaclip_list_plans": ("/tools/list_plans", 60.0),
+    "dramaclip_get_plan": ("/tools/get_plan", 60.0),
+    "dramaclip_publish_pack": ("/tools/publish_pack", 60.0),
+    "dramaclip_list_exports": ("/tools/list_exports", 60.0),
     "dramaclip_export_submit": ("/tools/export_submit", 120.0),
     "dramaclip_job_status": ("/tools/job_status", 60.0),
     "dramaclip_export_status": ("/tools/export_status", 60.0),
@@ -149,6 +159,39 @@ _LIST_PLANS_SCHEMA = _object_schema(
     ["project_id"],
 )
 
+_PROJECT_ID_SCHEMA = _object_schema(
+    {"project_id": {"type": "string", "description": "项目 ID"}},
+    ["project_id"],
+)
+
+_PLAN_ID_SCHEMA = _object_schema(
+    {"plan_id": {"type": "string", "description": "编排方案 ID"}},
+    ["plan_id"],
+)
+
+_EPISODE_ID_SCHEMA = _object_schema(
+    {"episode_id": {"type": "string", "description": "剧集 ID"}},
+    ["episode_id"],
+)
+
+_JOB_LIST_SCHEMA = _object_schema(
+    {
+        "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "最多返回任务数，服务端默认 50、硬上限 200",
+        },
+        "active_only": {
+            "type": "boolean",
+            "description": "仅返回未进入 completed/failed/cancelled 终态的任务",
+        },
+    },
+    [],
+)
+
+_EMPTY_OBJECT_SCHEMA = _object_schema({}, [])
+
 _TOOLS: list[dict[str, Any]] = [
     {
         "name": "dramaclip_audit_script",
@@ -191,7 +234,11 @@ _TOOLS: list[dict[str, Any]] = [
                 },
                 "mode": {
                     "type": "string",
-                    "description": "出片模板 id（内置模板如 full_narration，或我的模板 id）",
+                    "description": (
+                        "基础模式 id：raw_clip、intro_narration、cross_narration、"
+                        "dialogue_narration、full_narration、long_story、dual_host_chat、"
+                        "inner_monologue。轻量审查不解析模板卡覆盖；不确定时可留空。"
+                    ),
                 },
             },
             ["lines", "slots"],
@@ -232,6 +279,53 @@ _TOOLS: list[dict[str, Any]] = [
         ),
     },
     {
+        "name": "dramaclip_list_projects",
+        "description": "列出本机 DramaClip 项目及项目 ID，作为后续项目级工具的入口。仅桌面内建网关可用。",
+        "inputSchema": _EMPTY_OBJECT_SCHEMA,
+    },
+    {
+        "name": "dramaclip_get_project",
+        "description": "读取项目设置与已登记剧集；只读，不重新扫描目录。仅桌面内建网关可用。",
+        "inputSchema": _PROJECT_ID_SCHEMA,
+    },
+    {
+        "name": "dramaclip_list_modes",
+        "description": "列出八个内置模式、内置/用户模板卡及其 id、能力位和当前覆盖；只读。",
+        "inputSchema": _EMPTY_OBJECT_SCHEMA,
+    },
+    {
+        "name": "dramaclip_list_analysis_episodes",
+        "description": (
+            "列出项目各集的分析状态、转写段数、场景数、高光数和音量异常摘要；"
+            "只读，不返回完整台词或画面轨。仅桌面内建网关可用。"
+        ),
+        "inputSchema": _PROJECT_ID_SCHEMA,
+    },
+    {
+        "name": "dramaclip_get_analysis_episode",
+        "description": (
+            "读取单集分析详情：ASR 台词段、高光、冲突分、画面轨和本集人物表；"
+            "需要逐句证据时再按 episode_id 调用。仅桌面内建网关可用。"
+        ),
+        "inputSchema": _EPISODE_ID_SCHEMA,
+    },
+    {
+        "name": "dramaclip_get_story_understanding",
+        "description": (
+            "读取项目已生成的故事理解证据层、生成时间和 stale 状态；"
+            "未生成时 present=false，不会触发生成或写库。仅桌面内建网关可用。"
+        ),
+        "inputSchema": _PROJECT_ID_SCHEMA,
+    },
+    {
+        "name": "dramaclip_list_jobs",
+        "description": (
+            "列出最近的分析、规划、出片等后台任务及状态；可按 active_only 只看进行中任务。"
+            "只读，不支持取消、清理或重试任务。仅桌面内建网关可用。"
+        ),
+        "inputSchema": _JOB_LIST_SCHEMA,
+    },
+    {
         "name": "dramaclip_produce_chain",
         "description": (
             "生产链一条龙：分析到终态 → 规划到终态；可选 auto_export=true 并在 max_exports（1..3）"
@@ -267,6 +361,21 @@ _TOOLS: list[dict[str, Any]] = [
         "name": "dramaclip_list_plans",
         "description": "列出项目已落库方案，供选择 plan_id；可按 batch_id 过滤。仅桌面内建网关可用。",
         "inputSchema": _LIST_PLANS_SCHEMA,
+    },
+    {
+        "name": "dramaclip_get_plan",
+        "description": "读取单条方案详情、文案槽位、门禁状态与 TTS/LLM 成本估算。仅桌面内建网关可用。",
+        "inputSchema": _PLAN_ID_SCHEMA,
+    },
+    {
+        "name": "dramaclip_publish_pack",
+        "description": "读取方案的标题、发布文案、标签、CTA 与发布前自查清单。仅桌面内建网关可用。",
+        "inputSchema": _PLAN_ID_SCHEMA,
+    },
+    {
+        "name": "dramaclip_list_exports",
+        "description": "列出项目的导出记录、成片状态与自检结果。仅桌面内建网关可用。",
+        "inputSchema": _PROJECT_ID_SCHEMA,
     },
     {
         "name": "dramaclip_export_submit",

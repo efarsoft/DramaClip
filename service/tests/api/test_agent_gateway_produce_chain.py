@@ -54,6 +54,29 @@ class _FakeRouter:
                     "created_at": 2,
                 },
             ]
+        elif request.method == "project.list":
+            result = [{"id": "p1", "name": "示例剧"}]
+        elif request.method == "project.get":
+            result = {
+                "project": {"id": "p1", "name": "示例剧"},
+                "episodes": [{"id": "ep1", "episode_no": 1}],
+            }
+        elif request.method == "modes.meta.list":
+            result = {"modes": [{"mode": "raw_clip", "label": "纯原片剪辑"}]}
+        elif request.method == "analysis.episodes":
+            result = {"episodes": [{"episode_id": "ep1", "status": "done"}]}
+        elif request.method == "analysis.episode_detail":
+            result = {"episode_id": str(request.params.get("episode_id")), "asr_segments": []}
+        elif request.method == "analysis.story_understanding":
+            result = {"present": True, "stale": False, "payload": {"summary": "故事主线"}}
+        elif request.method == "jobs.list":
+            result = {"jobs": [{"id": "j1", "status": "running"}], "server_time_ms": 1}
+        elif request.method == "narration.get_plan":
+            result = {"plan": {"id": "plan1"}, "cost": {"tts_calls": 3}}
+        elif request.method == "narration.publish_pack":
+            result = {"titles": ["标题"], "caption": "文案", "tags": ["短剧"]}
+        elif request.method == "export.list":
+            result = [{"id": "e1", "plan_id": "plan1", "status": "completed"}]
         elif request.method == "export.submit":
             result = {
                 "exports": [
@@ -147,6 +170,138 @@ def test_list_plans_preserves_rpc_array_shape() -> None:
     ]
     assert router.calls == [
         ("narration.list_plans", {"project_id": "p1", "batch_id": "b1"})
+    ]
+
+
+def test_readonly_discovery_plan_pack_and_exports_pass_through() -> None:
+    router = _FakeRouter()
+
+    def runtime() -> _FakeRouter:
+        return router
+
+    assert agent_gateway.handle_list_projects(runtime, {}) == [
+        {"id": "p1", "name": "示例剧"}
+    ]
+    assert agent_gateway.handle_get_project(runtime, {"project_id": "p1"}) == {
+        "project": {"id": "p1", "name": "示例剧"},
+        "episodes": [{"id": "ep1", "episode_no": 1}],
+    }
+    assert agent_gateway.handle_list_modes(runtime, {}) == {
+        "modes": [{"mode": "raw_clip", "label": "纯原片剪辑"}]
+    }
+    assert agent_gateway.handle_list_analysis_episodes(runtime, {"project_id": "p1"}) == {
+        "episodes": [{"episode_id": "ep1", "status": "done"}]
+    }
+    assert agent_gateway.handle_get_analysis_episode(runtime, {"episode_id": "ep1"}) == {
+        "episode_id": "ep1",
+        "asr_segments": [],
+    }
+    assert agent_gateway.handle_get_story_understanding(runtime, {"project_id": "p1"}) == {
+        "present": True,
+        "stale": False,
+        "payload": {"summary": "故事主线"},
+    }
+    assert agent_gateway.handle_list_jobs(runtime, {"limit": 20, "active_only": True}) == {
+        "jobs": [{"id": "j1", "status": "running"}],
+        "server_time_ms": 1,
+    }
+    assert agent_gateway.handle_get_plan(runtime, {"plan_id": "plan1"}) == {
+        "plan": {"id": "plan1"},
+        "cost": {"tts_calls": 3},
+    }
+    assert agent_gateway.handle_publish_pack(runtime, {"plan_id": "plan1"}) == {
+        "titles": ["标题"],
+        "caption": "文案",
+        "tags": ["短剧"],
+    }
+    assert agent_gateway.handle_list_exports(runtime, {"project_id": "p1"}) == [
+        {"id": "e1", "plan_id": "plan1", "status": "completed"}
+    ]
+
+    assert router.calls == [
+        ("project.list", {}),
+        ("project.get", {"project_id": "p1"}),
+        ("modes.meta.list", {}),
+        ("analysis.episodes", {"project_id": "p1"}),
+        ("analysis.episode_detail", {"episode_id": "ep1"}),
+        ("analysis.story_understanding", {"project_id": "p1"}),
+        ("jobs.list", {"limit": 20, "active_only": True}),
+        ("narration.get_plan", {"plan_id": "plan1"}),
+        ("narration.publish_pack", {"plan_id": "plan1"}),
+        ("export.list", {"project_id": "p1"}),
+    ]
+
+
+def test_readonly_detail_endpoints_require_ids() -> None:
+    router = _FakeRouter()
+
+    def runtime() -> _FakeRouter:
+        return router
+
+    with pytest.raises(ValueError):
+        agent_gateway.handle_get_project(runtime, {})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_list_analysis_episodes(runtime, {})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_get_analysis_episode(runtime, {})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_get_story_understanding(runtime, {})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_get_plan(runtime, {})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_publish_pack(runtime, {})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_list_exports(runtime, {})
+    assert router.calls == []
+
+
+def test_list_jobs_validates_optional_filters() -> None:
+    router = _FakeRouter()
+
+    def runtime() -> _FakeRouter:
+        return router
+
+    assert agent_gateway.handle_list_jobs(runtime, {})["server_time_ms"] == 1
+    assert router.calls == [("jobs.list", {"active_only": False})]
+
+    with pytest.raises(ValueError):
+        agent_gateway.handle_list_jobs(runtime, {"limit": 0})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_list_jobs(runtime, {"active_only": "yes"})
+    with pytest.raises(ValueError):
+        agent_gateway.handle_list_jobs(runtime, {"unknown": True})
+    assert len(router.calls) == 1
+
+
+def test_readonly_routes_are_wired_to_dispatcher() -> None:
+    router = _FakeRouter()
+
+    def runtime() -> _FakeRouter:
+        return router
+
+    routes = agent_gateway._routes(lambda: {}, None, runtime)  # noqa: SLF001
+    routes["/tools/list_projects"]({})
+    routes["/tools/get_project"]({"project_id": "p1"})
+    routes["/tools/list_modes"]({})
+    routes["/tools/list_analysis_episodes"]({"project_id": "p1"})
+    routes["/tools/get_analysis_episode"]({"episode_id": "ep1"})
+    routes["/tools/get_story_understanding"]({"project_id": "p1"})
+    routes["/tools/list_jobs"]({})
+    routes["/tools/get_plan"]({"plan_id": "plan1"})
+    routes["/tools/publish_pack"]({"plan_id": "plan1"})
+    routes["/tools/list_exports"]({"project_id": "p1"})
+
+    assert [method for method, _ in router.calls] == [
+        "project.list",
+        "project.get",
+        "modes.meta.list",
+        "analysis.episodes",
+        "analysis.episode_detail",
+        "analysis.story_understanding",
+        "jobs.list",
+        "narration.get_plan",
+        "narration.publish_pack",
+        "export.list",
     ]
 
 

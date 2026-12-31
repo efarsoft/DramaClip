@@ -42,9 +42,15 @@ _SETTINGS_PREFIX = "agent_gateway."
 # system.shutdown 这类能改全局状态的方法——生产链自动化不等于把整个服务裸端出去。
 _PRODUCTION_CHAIN_METHODS = frozenset(
     {
+        "project.list",
+        "project.get",
+        "modes.meta.list",
         "analysis.start",
         "analysis.status",
         "analysis.results",
+        "analysis.episodes",
+        "analysis.episode_detail",
+        "analysis.story_understanding",
         "narration.plan_variants",
         "narration.list_plans",
         "narration.get_plan",
@@ -93,6 +99,13 @@ class _ExportSubmitBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     plan_ids: list[str] = Field(min_length=1)
+
+
+class _JobListBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    limit: int | None = Field(default=None, ge=1, le=200)
+    active_only: bool = False
 
 
 def _wait_job_terminal(
@@ -346,6 +359,153 @@ def handle_list_plans(
     return [item.model_dump(mode="json", exclude_unset=True) for item in plans.root]
 
 
+def handle_list_projects(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """列出本机项目，供外部 Agent 在不知道 project_id 时发现目标剧。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    if body:
+        raise ValueError("list_projects 不接受参数")
+    result = _dispatch_any(dispatcher, "project.list", {})
+    if not isinstance(result, list):
+        raise ValueError("RPC 方法 project.list 返回形状异常")
+    return result
+
+
+def handle_get_project(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """读取项目设置与剧集清单；不触发重新扫描或分析。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    project_id = str(body.get("project_id") or "").strip()
+    if not project_id:
+        raise ValueError("body.project_id 必须非空")
+    return _dispatch(dispatcher, "project.get", {"project_id": project_id})
+
+
+def handle_list_modes(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """读取内置模式、模板卡与当前设置覆盖；只读，不暴露模式写接口。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    if body:
+        raise ValueError("list_modes 不接受参数")
+    return _dispatch(dispatcher, "modes.meta.list", {})
+
+
+def handle_list_analysis_episodes(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """读取项目各集的分析状态与计数摘要，不拖回完整转写/画面轨。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    project_id = str(body.get("project_id") or "").strip()
+    if not project_id:
+        raise ValueError("body.project_id 必须非空")
+    return _dispatch(dispatcher, "analysis.episodes", {"project_id": project_id})
+
+
+def handle_get_analysis_episode(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """读取单集分析详情（ASR、高光、冲突分、画面轨与人物表）。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    episode_id = str(body.get("episode_id") or "").strip()
+    if not episode_id:
+        raise ValueError("body.episode_id 必须非空")
+    return _dispatch(dispatcher, "analysis.episode_detail", {"episode_id": episode_id})
+
+
+def handle_get_story_understanding(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """读取已生成的故事理解证据层；未生成时返回 present=false。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    project_id = str(body.get("project_id") or "").strip()
+    if not project_id:
+        raise ValueError("body.project_id 必须非空")
+    return _dispatch(
+        dispatcher, "analysis.story_understanding", {"project_id": project_id}
+    )
+
+
+def handle_list_jobs(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """读取最近任务列表；只开放查询，不开放取消/清理等任务写操作。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    request = _JobListBody.model_validate(body)
+    params: dict[str, Any] = {"active_only": request.active_only}
+    if request.limit is not None:
+        params["limit"] = request.limit
+    return _dispatch(dispatcher, "jobs.list", params)
+
+
+def handle_get_plan(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """读取单条方案详情、文案槽位与成本账。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    plan_id = str(body.get("plan_id") or "").strip()
+    if not plan_id:
+        raise ValueError("body.plan_id 必须非空")
+    return _dispatch(dispatcher, "narration.get_plan", {"plan_id": plan_id})
+
+
+def handle_publish_pack(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """读取方案对应的标题、简介、标签、CTA 与发布自查清单。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    plan_id = str(body.get("plan_id") or "").strip()
+    if not plan_id:
+        raise ValueError("body.plan_id 必须非空")
+    return _dispatch(dispatcher, "narration.publish_pack", {"plan_id": plan_id})
+
+
+def handle_list_exports(
+    dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
+    body: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """列出项目的导出记录与自检结果。"""
+    dispatcher = dispatcher_provider() if dispatcher_provider is not None else None
+    if dispatcher is None:
+        raise NotImplementedError("独立 CLI 不承载生产运行时")
+    project_id = str(body.get("project_id") or "").strip()
+    if not project_id:
+        raise ValueError("body.project_id 必须非空")
+    result = _dispatch_any(dispatcher, "export.list", {"project_id": project_id})
+    if not isinstance(result, list):
+        raise ValueError("RPC 方法 export.list 返回形状异常")
+    return result
+
+
 def handle_export_submit(
     dispatcher_provider: Callable[[], RpcDispatcher | None] | None,
     body: dict[str, Any],
@@ -538,10 +698,26 @@ def _routes(
         "/tools/audit_copy": handle_audit_copy,
         "/tools/draft_titles": lambda b: handle_draft_titles(b, settings_provider(), trace_dir),
         "/tools/retell_check": lambda b: handle_retell_check(b, settings_provider()),
+        "/tools/list_projects": lambda b: handle_list_projects(dispatcher_provider, b),
+        "/tools/get_project": lambda b: handle_get_project(dispatcher_provider, b),
+        "/tools/list_modes": lambda b: handle_list_modes(dispatcher_provider, b),
+        "/tools/list_analysis_episodes": lambda b: handle_list_analysis_episodes(
+            dispatcher_provider, b
+        ),
+        "/tools/get_analysis_episode": lambda b: handle_get_analysis_episode(
+            dispatcher_provider, b
+        ),
+        "/tools/get_story_understanding": lambda b: handle_get_story_understanding(
+            dispatcher_provider, b
+        ),
+        "/tools/list_jobs": lambda b: handle_list_jobs(dispatcher_provider, b),
         "/tools/produce_chain": lambda b: handle_produce_chain(
             dispatcher_provider, b, auto_exporter
         ),
         "/tools/list_plans": lambda b: handle_list_plans(dispatcher_provider, b),
+        "/tools/get_plan": lambda b: handle_get_plan(dispatcher_provider, b),
+        "/tools/publish_pack": lambda b: handle_publish_pack(dispatcher_provider, b),
+        "/tools/list_exports": lambda b: handle_list_exports(dispatcher_provider, b),
         "/tools/export_submit": lambda b: handle_export_submit(dispatcher_provider, b),
         "/tools/export_status": lambda b: handle_export_status(dispatcher_provider, b),
         "/tools/job_status": lambda b: handle_job_status(dispatcher_provider, b),

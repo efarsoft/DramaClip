@@ -27,13 +27,16 @@ metadata:
 | 为方案真实出稿并审计 | `uv run python tools/run_prompts.py run … --from-db`（service/ 目录下） |
 | 审查一份剧本/文案 | `uv run python tools/narration_review.py audit …` |
 | 闭卷复述质检（可懂度/卡点） | 网关 `/tools/retell_check` 或 MCP `dramaclip_retell_check`（需文案 LLM） |
+| 读取已生成方案或发布物料 | `/tools/get_plan`、`/tools/publish_pack`（MCP 同名 `dramaclip_get_plan` / `dramaclip_publish_pack`） |
+| 核对剧情证据 | 先 `/tools/list_analysis_episodes` 定位集，再 `/tools/get_analysis_episode` 看台词/高光；需要主线摘要时读 `/tools/get_story_understanding`（均只读，不触发重算） |
 | 有效增量自检（是否有原剧之外的独立表达） | `prompt.increment_system` 判官 + 代码校验；报告落 `narration_plans.increment_json`，方案卡显示有效增量徽标；默认 advisory |
 | 改提示词规则 | 改引擎常量 → 同步 audit.py 引文与测试锚点 → 重跑 export_skill → 跑门禁 |
 
 ## 出稿与审查（工具自查，不要凭记忆执行规则）
 
-审计器（`dramaclip/engines/narration/audit.py`）是文案质量的兜底网：空钩/编造锚点/跨集因果/
-行长超限等都有硬软检查。任何文案改动都应过一遍审查，人只复核 soft 项。
+剧本审计器（`audit.py`）与逐槽文案审计器（`copy_audit.py`）是文案质量的兜底网：
+空钩、编造锚点、跨集因果、槽位漏覆盖、收尾句过长、CTA 未独立成句和数字读法等都有硬软检查。
+任何文案改动都应过一遍审查，人只复核 soft 项。
 
 ```bash
 cd service
