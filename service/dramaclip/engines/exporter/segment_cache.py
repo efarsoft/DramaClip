@@ -245,6 +245,9 @@ def _declared_inputs(
     )
     if bed != legacy_bed:
         inputs["bed_volume"] = bed
+    # 混音段把接缝淡入淡出移到原声床后，听感与旧段不同：只给这类段记键，强制重渲一次。
+    if segment.audio in ("narration", "ducked") and tts_audio:
+        inputs["audio_fade_target"] = "bed"
     ratio = _sidechain_ratio(config)
     if ratio != _DEFAULT_SIDECHAIN_RATIO:
         # 全片解说侧链比降到 4：旧段是 ratio 6 的产物，必须重渲一次

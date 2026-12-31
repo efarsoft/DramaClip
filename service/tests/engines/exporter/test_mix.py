@@ -774,8 +774,8 @@ def _render_bed_lufs(
     if force_volume is not None:
         # 只命中 [0:a]…[bg] 那一条子链（`[^;]` + `\[bg\]` 双重锚定），旁白那一路不改
         patched, hits = re.subn(
-            r"(\[0:a\][^;]*?)(?:,volume=[\d.]+)?(,atempo=[\d.]+\[bg\])",
-            rf"\1,volume={force_volume}\2",
+            r"(\[0:a\][^;]*?)(?:,volume=[\d.]+)?(,atempo=[\d.]+)((?:,[^;]*?)?)(\[bg\])",
+            rf"\1,volume={force_volume}\2\3\4",
             args[index + 1],
         )
         assert hits == 1, f"[bg] 子链命中 {hits} 处，对照组的形状已与生产滤镜串不同步"
@@ -822,3 +822,43 @@ def test_duck_depth_is_acoustically_real(
         f"{audio} 段实测避让 {depth:.2f} dB，声明 {declared:.0%} 应为 {expected:.1f} dB："
         "命令串里的 volume= 与成片里听到的不是同一件事"
     )
+
+
+# ---- 接缝淡入淡出只作用原声床：旁白首尾音节不跟着整段混音被衰减 ----
+
+def test_mix_fades_only_bed_before_sidechain() -> None:
+    for audio in ("narration", "ducked"):
+        args = _args(audio, "n1.mp3")
+        graph = args[args.index("-filter_complex") + 1]
+        before_sidechain = graph[: graph.index("sidechaincompress")]
+        after_amix = graph[graph.index("amix") :]
+        assert "afade=t=in:" in before_sidechain
+        assert "afade=t=out:" in before_sidechain
+        assert "afade=" not in after_amix, "淡入淡出挂在求和之后会把旁白首尾一起淡掉"
+        assert after_amix.rstrip().endswith(
+            f"{encoder._peak_ceiling_filter()}[a]"
+        ), "限幅器仍收在求和之后"
+
+
+def test_mix_signature_records_bed_fade_target() -> None:
+    from types import SimpleNamespace
+
+    from dramaclip.engines.exporter import segment_cache
+    from dramaclip.engines.narration.models import TimelineSegment
+
+    def declared(audio: str, tts: str | None) -> dict[str, object]:
+        config = SimpleNamespace(
+            jitter_enabled=False, out_size=(1080, 1920), label_spec=None, drama_spec=None,
+            voice_chain=True, x264_preset="medium",
+        )
+        segment = TimelineSegment(
+            episode_id="ep1", start=0.0, end=2.0, audio=audio, narration_id="a"
+        )
+        return segment_cache._declared_inputs(
+            config, segment, "ep1.mp4", [], tts, "none", (0.0, 0.0, 0.0, 0.0), "0.1"
+        )
+
+    assert declared("narration", "n1.mp3").get("audio_fade_target") == "bed"
+    assert declared("ducked", "n1.mp3").get("audio_fade_target") == "bed"
+    assert "audio_fade_target" not in declared("original", None)
+    assert "audio_fade_target" not in declared("narration", None)

@@ -248,7 +248,7 @@ def _mix_audio_args(
     tts_audio: str,
     tts_idx: int,
     out_dur: float,
-    audio_tail: str,
+    audio_fade: str,
     vgraph: str,
     sidechain_ratio: int = _DEFAULT_SIDECHAIN_RATIO,
 ) -> list[str]:
@@ -256,6 +256,9 @@ def _mix_audio_args(
 
     从 `cut_segment_args` 提出来的（0.2.8 E3 加人声链后主函数越过 286 行棘轮）：
     这一支只回答「声音怎么混」，画面那半边与编码参数留在原地。
+
+    淡入淡出只挂在原声床上（`audio_fade` 在侧链之前），旁白轨不随之衰减：接缝处
+    淡的是原声床而不是整段混音，旁白首尾音节保持清晰；限幅器仍收在求和之后。
     """
     # 档位由调用方按段判好传进（`bed_level`：旁白 10%、衬底无台词 8% / 有台词 30% /
     # 全片解说关键段 38%），没传就按角色旧口径。
@@ -270,8 +273,9 @@ def _mix_audio_args(
     bg_volume = bed_volume or _legacy_bed_volume(audio)
     # 人声链（E3）与 asplit 之间的逗号由这里一次给全：关链时不留空档、也不多一个逗号
     tts_chain = f"{_voice_chain_filter()}," if voice_chain else ""
+    fade = f",{audio_fade}" if audio_fade else ""
     bed_graph = (
-        f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg];"
+        f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}{fade}[bg];"
         if not tail_active
         else (
             # 尾接：压底的原声来自两个源，先各自压低变速、再拼成一条床。
@@ -279,7 +283,7 @@ def _mix_audio_args(
             # 会在拼缝听到一次音量跳变，比「尾集该 8% 却给了 10%」明显得多。
             f"[0:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg0];"
             f"[1:a]{_audio_format_filter()},volume={bg_volume},atempo={speed}[bg1];"
-            "[bg0][bg1]concat=n=2:v=0:a=1[bg];"
+            f"[bg0][bg1]concat=n=2:v=0:a=1{fade}[bg];"
         )
     )
     return [
@@ -304,7 +308,7 @@ def _mix_audio_args(
         + f"[sc0]apad=whole_dur={out_dur:.3f}[sc];"
         + f"[bg][sc]{_sidechain_filter(sidechain_ratio)}[bed];"
         + "[bed][tts]amix=inputs=2:duration=first:normalize=0,"
-        + f"{audio_tail}[a]",
+        + f"{_peak_ceiling_filter()}[a]",
         "-map",
         "[v]",
         "-map",
@@ -389,7 +393,8 @@ def cut_segment_args(
     ain = _audio_fade_s(transition) if afade_in_s is None else afade_in_s
     aout = _audio_fade_s(transition) if afade_out_s is None else afade_out_s
     # 音频收尾链：成对 afade + 限幅器（限幅器必须是进 AAC 前的最后一级，见混音分支注释）
-    audio_tail = ",".join([*_xfade_filters("afade", out_dur, ain, aout), _peak_ceiling_filter()])
+    audio_fade = ",".join(_xfade_filters("afade", out_dur, ain, aout))
+    audio_tail = ",".join(part for part in (audio_fade, _peak_ceiling_filter()) if part)
 
     enable_suffix, has_subtitle = _erase_enable_suffix(erase_windows, start, main_end)
 
@@ -494,7 +499,7 @@ def cut_segment_args(
             tts_audio=tts_audio,
             tts_idx=tts_idx,
             out_dur=out_dur,
-            audio_tail=audio_tail,
+            audio_fade=audio_fade,
             vgraph=vgraph,
             sidechain_ratio=sidechain_ratio,
         )

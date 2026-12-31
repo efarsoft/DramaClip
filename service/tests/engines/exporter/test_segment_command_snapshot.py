@@ -53,12 +53,13 @@ _CASES = {
 _HASHES = {
     # 软编段命令加 `-threads <cpu//parallel>`（线程预算按核数均分）：libx264 五条变了，
     # hw_jitter 走 h264_nvenc 不吃 -threads，未变。
+    # 接缝淡入淡出收进原声床后，三个混音案例的滤镜串变化，original 直通分支不变。
     "original": "8268d842a543193ff0a46d4e86e33dddcfe5f825bc33147f9a9d5a3995a96707",
-    "narration": "2451df89f627ad85a73a0fb09cd58a463c5af6cd0da7bcec05cd1e8951d016b8",
-    "ducked_fade": "f72391fa445b9951a254df474ef34cb9a9d0580fc2362b38f3b4f65a172b1b01",
+    "narration": "ddf3c23583c9eb90649b29c2d008276c9f96178d959c1434157d780ee400ebcf",
+    "ducked_fade": "4ce13701ae2f004f4bd861487803907009ad448ccd6625247d74d91ff8e3a864",
     "erase": "dbb53db8c45e44242be93f6b5a1cde3fb38a342e984bf14d9e53f500f5648411",
     "ass_label": "32b228a4a3e74915d811f80dba538ff82f1963b5f9e3ef93e766766642196132",
-    "hw_jitter": "2125adb78930d2ae5365ba39a5bf6c1dbd992ebe0125b2029141b48682a7ae9a",
+    "hw_jitter": "a478bdbaef1619fd538879a82ee9f7ca5a6c01d051b2c05f3be065303e1e7599",
 }
 
 
