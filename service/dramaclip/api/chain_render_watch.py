@@ -53,7 +53,7 @@ OUTCOME_REPLAN = "replan"
 #: 普通渲染失败在重试预算内：重投失败导出，链留在 rendering 等新一轮终态。
 OUTCOME_RETRY = "retry"
 
-#: 渲染失败自动重试预算（轮）默认值与硬顶，设置键 autopilot.max_render_retries。
+#: 渲染失败自动重试预算（轮）与硬顶：当前固定默认值，后续再开放设置为可调项。
 _DEFAULT_MAX_RENDER_RETRIES = 1
 _MAX_RENDER_RETRIES_HARD = 3
 
@@ -379,14 +379,9 @@ def _settle_completed(
     return AdvanceResult(OUTCOME_DONE, updated, batch_id, message)
 
 
-def _max_render_retries(settings: Any) -> int:
-    """读渲染失败自动重试预算；缺省走默认值并钳在硬顶内。"""
-    raw = settings.get("autopilot.max_render_retries") if hasattr(settings, "get") else None
-    try:
-        value = int(raw) if raw not in (None, "") else _DEFAULT_MAX_RENDER_RETRIES
-    except (TypeError, ValueError):
-        value = _DEFAULT_MAX_RENDER_RETRIES
-    return max(0, min(value, _MAX_RENDER_RETRIES_HARD))
+def _max_render_retries() -> int:
+    """渲染失败自动重试预算；默认值并钳在硬顶内。"""
+    return max(0, min(_DEFAULT_MAX_RENDER_RETRIES, _MAX_RENDER_RETRIES_HARD))
 
 
 def _retry_failed_exports(context: Any, failed: list[dict[str, Any]]) -> list[str]:
@@ -443,7 +438,7 @@ def _retry_render_failures(
 ) -> AdvanceResult | None:
     """普通渲染失败在预算内自动重投失败导出；无预算或无可重试行时返回 None。"""
     rounds = int(totals.get(RENDER_RETRY_ROUNDS_KEY) or 0)
-    if rounds >= _max_render_retries(getattr(context, "settings", None)):
+    if rounds >= _max_render_retries():
         return None
     retried = _retry_failed_exports(context, failed)
     if not retried:

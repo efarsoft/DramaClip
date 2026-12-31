@@ -44,6 +44,7 @@ def test_archive_rows_writes_publish_pack(
     assert payload["schema"] == publish_archive.SCHEMA
     assert payload["title"] == "她转身那一刻"
     assert payload["platforms"]["抖音"]["title_fits"] is True
+    assert payload["ai_covers"]["status"] == "disabled"
 
 
 def _seed_export(memory_db: sqlite3.Connection, tmp_path, name: str):
@@ -161,6 +162,56 @@ def test_archive_pack_marks_base_cover_skipped_when_missing(
     assert covers["视频号"]["status"] == "skipped"
     assert covers["视频号"]["reason"] == "截帧失败"
     assert covers["B站"]["status"] == "skipped"
+
+
+def test_archive_pack_includes_ai_covers_when_configured(
+    memory_db: sqlite3.Connection, tmp_path, monkeypatch
+) -> None:
+    from PIL import Image
+
+    from dramaclip.engines.image_gen import cloud as image_cloud
+    from dramaclip.infra.ffmpeg import cover as ffmpeg_cover
+    from dramaclip.infra.storage.repos import engine_configs as configs_repo
+
+    project_id, plan, export_id, film = _seed_export(memory_db, tmp_path, "剧 H")
+    film.write_bytes(b"mp4")
+    plans_repo.set_titles(
+        memory_db,
+        plan["id"],
+        json.dumps([{"text": "备选封面标题", "selected": True}], ensure_ascii=False),
+    )
+    created = configs_repo.create(
+        memory_db, "image_gen", "封面", "https://api.example.com/v1", "sk-ai", "gpt-image-1"
+    )
+    configs_repo.set_enabled(memory_db, "image_gen", str(created["id"]))
+    monkeypatch.setattr(
+        ffmpeg_cover,
+        "extract_cover",
+        lambda src, out, **kw: (out.write_bytes(b"frame"), True)[1],
+    )
+
+    def fake_compose(image_path, out_path, **kwargs):
+        Image.new("RGB", (1080, 1920), (0, 0, 0)).save(out_path, format="JPEG")
+        return True
+
+    monkeypatch.setattr(ffmpeg_cover, "compose_titled_image", fake_compose)
+    monkeypatch.setattr(image_cloud, "edit_image", lambda **kw: [b"png"])
+    context = SimpleNamespace(
+        conn=memory_db, settings={}, notifier=None, data_dir=tmp_path / "data"
+    )
+
+    result = publish_archive.archive_pack(
+        context,
+        export_id=export_id,
+        plan_id=plan["id"],
+        project_id=project_id,
+        output_path=str(film),
+    )
+
+    assert result is not None
+    payload = json.loads(result.read_text(encoding="utf-8"))
+    assert payload["ai_covers"]["status"] == "ready"
+    assert len(payload["ai_covers"]["candidates"]) == 2
 
 
 def test_archive_pack_returns_none_when_write_fails(

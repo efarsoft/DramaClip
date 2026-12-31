@@ -873,3 +873,90 @@ def test_model_list_editing_blank_key_uses_stored_secret(
     assert result["ok"] is True
     assert result["models"][0]["id"] == "vl-a"
     assert seen_keys == ["sk-stored-model-list"]
+
+
+def test_image_gen_enable_does_not_mirror_secret_to_settings(
+    memory_db: sqlite3.Connection,
+) -> None:
+    """图片生成域的密钥只留在配置库：启用不往 settings 写任何键。"""
+    settings: dict[str, str] = {}
+    harness = Harness(memory_db, settings)
+    config = _create(
+        harness,
+        domain="image_gen",
+        name="封面模型",
+        api_key="sk-imagegen-secret",
+        model="gpt-image-1",
+    )
+    enabled = harness.rpc("engine_configs.enable", {"id": config["id"]})
+
+    assert enabled["enabled"] == 1
+    assert enabled["api_key_masked"] != "sk-imagegen-secret"
+    assert "api_key" not in enabled
+    assert settings == {}
+    assert settings_repo.get_all(memory_db) == {}
+    assert configs_repo.get_secret(memory_db, str(config["id"])) == "sk-imagegen-secret"
+
+
+def test_image_gen_test_reports_no_free_probe(memory_db: sqlite3.Connection) -> None:
+    harness = Harness(memory_db, {})
+    result = harness.rpc("engine_configs.test", {"domain": "image_gen"})
+    assert result["ok"] is False
+    assert "没有免费连通测试" in str(result["error"])
+    assert "计费" in str(result["error"])
+
+
+def test_image_gen_native_models_filtered_by_capability_and_name(
+    monkeypatch: Any, memory_db: sqlite3.Connection
+) -> None:
+    harness = Harness(memory_db, {})
+
+    def fake_get_json(url: str, api_key: str) -> dict[str, Any]:
+        return {
+            "output": {
+                "total": 4,
+                "models": [
+                    {"model": "wan2.2-t2i-flash", "name": "Wan", "capabilities": ["T2I"]},
+                    {"model": "custom-cap", "name": "I2I", "capabilities": ["I2I"]},
+                    {"model": "qwen-audio-asr-x", "name": "ASR", "capabilities": ["ASR"]},
+                    {"model": "plain-text", "name": "TXT", "capabilities": ["TG"]},
+                ],
+            }
+        }
+
+    monkeypatch.setattr(engine_configs_api, "_get_json", fake_get_json)
+    result = harness.rpc(
+        "engine_configs.models",
+        {
+            "domain": "image_gen",
+            "base_url": "https://ws.cn-beijing.maas.aliyuncs.com/api/v1",
+            "api_key": "sk-list",
+        },
+    )
+
+    assert result["ok"] is True
+    assert [m["id"] for m in result["models"]] == ["wan2.2-t2i-flash", "custom-cap"]
+
+
+def test_image_gen_openai_endpoint_strips_images_suffix(
+    monkeypatch: Any, memory_db: sqlite3.Connection
+) -> None:
+    requested: list[str] = []
+
+    def fake_get_json(url: str, api_key: str) -> dict[str, Any]:
+        requested.append(url)
+        return {"data": [{"id": "gpt-image-1"}]}
+
+    harness = Harness(memory_db, {})
+    monkeypatch.setattr(engine_configs_api, "_get_json", fake_get_json)
+    result = harness.rpc(
+        "engine_configs.models",
+        {
+            "domain": "image_gen",
+            "base_url": "https://api.example.com/v1/images/generations",
+            "api_key": "sk-list",
+        },
+    )
+
+    assert result["ok"] is True
+    assert requested == ["https://api.example.com/v1/models"]

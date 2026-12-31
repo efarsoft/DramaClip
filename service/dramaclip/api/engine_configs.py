@@ -51,6 +51,8 @@ _MODEL_LIST_TIMEOUT_S = 20.0
 _DOMAIN_FIELDS: dict[str, tuple[str, ...]] = {
     "llm": ("base_url", "api_key", "model"),
     "image": ("base_url", "api_key", "model"),
+    # 封面图片生成（OpenAI 兼容 /images/generations、/images/edits）
+    "image_gen": ("base_url", "api_key", "model"),
     "asr_cloud": ("base_url", "api_key", "model"),
     "tts_cloud": ("base_url", "api_key", "model"),
     # 云端配乐：Fun-Music 的服务地址按 Workspace 走，必须可填；BGM 生成
@@ -122,6 +124,9 @@ _MIRROR: dict[str, Callable[[dict[str, Any]], dict[str, str]]] = {
         "vision.cloud_api_key": str(cfg["api_key"]),
         "vision.cloud_model": str(cfg["model"]),
     },
+    # 封面图片生成：消费方直接读本域启用配置与密钥，不经 settings 镜像，
+    # 密钥不会进入设置快照（与视觉理解端点分开配置，模型互不占用）。
+    "image_gen": lambda _cfg: {},
     # 配乐云端：bgm.engine 是生成分支开关；其余三键由 FunMusicEngine 消费
     "music_cloud": lambda cfg: {
         "bgm.engine": "music_cloud",
@@ -142,6 +147,7 @@ _LOCAL_RESTORE: dict[str, dict[str, str]] = {
         "tts.model": "",
     },
     "image": {"vision.cloud": "", "vision.cloud_api_key": "", "vision.cloud_model": ""},
+    "image_gen": {},
     "music_cloud": {
         "bgm.engine": "acestep",
         "bgm.base_url": "",
@@ -288,6 +294,13 @@ def test(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
             "latency_s": None,
             "error": "音乐生成没有免费连通测试：保存并启用后生成一首验证（会计费）",
         }
+    if domain == "image_gen":
+        # 图片生成同样没有零成本探针：真测就是生成一张并计费。
+        return {
+            "ok": False,
+            "latency_s": None,
+            "error": "图片生成没有免费连通测试：保存并启用后导出成片验证（会计费）",
+        }
     raise RpcDomainError(_ERR_BAD, f"不支持的能力域: {domain}")
 
 
@@ -301,7 +314,7 @@ def list_models(context: AppContext, params: dict[str, Any]) -> dict[str, Any]:
     if config_id != "" and api_key == "":
         api_key = configs_repo.get_secret(context.conn, config_id)
 
-    if domain in {"image", "llm"} and base_url == "":
+    if domain in {"image", "llm", "image_gen"} and base_url == "":
         return {"ok": False, "models": [], "error": "先填写 API 地址，再拉取模型列表"}
 
     try:
@@ -350,6 +363,14 @@ def _native_domain_matches(domain: str, model: dict[str, Any]) -> bool:
         return "VU" in capabilities or any(
             token in model_id for token in ("vl", "vision", "omni", "image", "ocr")
         )
+    if domain == "image_gen":
+        return bool(capabilities & {"T2I", "I2I"}) or any(
+            token in model_id
+            for token in (
+                "image", "wanx", "wan2", "flux", "seedream", "dall",
+                "kolors", "imagen", "stable", "sd",
+            )
+        )
     if domain == "llm":
         return "TG" in capabilities
     if domain == "music_cloud":
@@ -393,7 +414,13 @@ def _list_native_models(base_url: str, api_key: str, domain: str) -> list[dict[s
 
 def _openai_models_endpoint(base_url: str) -> str:
     raw = base_url.strip().rstrip("/")
-    for suffix in ("/chat/completions", "/audio/transcriptions", "/audio/speech"):
+    for suffix in (
+        "/images/generations",
+        "/images/edits",
+        "/chat/completions",
+        "/audio/transcriptions",
+        "/audio/speech",
+    ):
         if raw.endswith(suffix):
             raw = raw[: -len(suffix)]
     if raw.endswith("/models"):

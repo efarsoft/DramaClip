@@ -78,6 +78,72 @@ def extract_cover(
     return _seek_and_grab(video_path, out_path, seek_s, vf)
 
 
+def compose_titled_image(
+    image_path: Path,
+    out_path: Path,
+    *,
+    title: str | None = None,
+    font_face: Path | None = None,
+    composition_vf: str | None = None,
+) -> bool:
+    """静态图（如 AI 备选封面）按画幅 composition_vf 合成并烧标题字层；失败返回 False。
+
+    与视频截帧同一套字层位置与降级口径：字层缺失/烧制失败降级为无字层合成图。
+    """
+    lines = _wrap_title(title) if title is not None else None
+    if lines is not None and font_face is not None:
+        try:
+            if _try_titled_image(image_path, out_path, font_face, lines, composition_vf):
+                return True
+        except OSError:
+            pass
+        _LOGGER.warning("静态封面标题字层烧制失败，降级无字层：%r", title)
+    return _render_image(
+        image_path, out_path, _compose_vf(_COVER_THUMB_VF, composition_vf)
+    )
+
+
+def _render_image(image_path: Path, out_path: Path, vf: str) -> bool:
+    try:
+        runner.run(
+            [
+                "-y",
+                "-i",
+                str(image_path),
+                "-vf",
+                vf,
+                "-frames:v",
+                "1",
+                "-q:v",
+                "4",
+                str(out_path),
+            ],
+            timeout_s=30,
+        )
+    except (runner.FfmpegError, OSError):
+        return False
+    return out_path.is_file() and out_path.stat().st_size > 0
+
+
+def _try_titled_image(
+    image_path: Path,
+    out_path: Path,
+    font_face: Path,
+    lines: list[str],
+    composition_vf: str | None,
+) -> bool:
+    fd, name = tempfile.mkstemp(prefix=".cover-title-", suffix=".txt", dir=out_path.parent)
+    os.close(fd)
+    textfile = Path(name)
+    try:
+        textfile.write_text("\n".join(lines), encoding="utf-8")
+        vf = _drawtext_vf(font_face, textfile, lines, composition_vf)
+        return _render_image(image_path, out_path, vf)
+    finally:
+        with contextlib.suppress(OSError):
+            textfile.unlink(missing_ok=True)
+
+
 def _compose_vf(thumbnail_vf: str, composition_vf: str | None) -> str:
     """构图链前缀 + 缩略图链；composition_vf 为 None/空白时原样返回（旧形状逐字节一致）。"""
     if composition_vf is None or not composition_vf.strip():

@@ -80,6 +80,7 @@ def archive_pack(
     if not export_id or not plan_id or not output_path:
         return None
     try:
+        from dramaclip.api import export_ai_covers
         from dramaclip.api import narration as narration_api
 
         pack = narration_api.publish_pack(context, {"plan_id": plan_id})
@@ -90,12 +91,18 @@ def archive_pack(
             "output_path": output_path,
         }
         row.setdefault("output_path", output_path)
+        try:
+            ai_covers = export_ai_covers.generate_ai_covers(context, export_id, row)
+        except Exception:  # noqa: BLE001 - AI 封面是增强项，异常降级 skipped
+            _LOGGER.debug("AI 备选封面生成异常 export_id=%s", export_id, exc_info=True)
+            ai_covers = {"status": "skipped", "reason": "AI 封面生成异常", "candidates": []}
         payload = {
             "schema": SCHEMA,
             "export_id": export_id,
             "plan_id": plan_id,
             "project_id": project_id,
             "covers": _platform_covers(context, export_id, row),
+            "ai_covers": ai_covers,
             **pack,
         }
         target = Path(output_path).with_suffix(".publish.json")
