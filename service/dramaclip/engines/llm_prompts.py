@@ -283,7 +283,7 @@ SPECS: list[PromptSpec] = [
     PromptSpec(
         "brief.mono_open",
         "内心独白·开场",
-        "独白开场槽：「当你…」式代入；改坏会退回第三人称解说腔。",
+        "独白开场槽：主角自己的第一人称「我」；改坏会退回第二人称代入或第三人称解说腔。",
         _default("dramaclip.engines.narration.modes_p2", "MONO_OPEN_BRIEF"),
         stage="writing",
     ),

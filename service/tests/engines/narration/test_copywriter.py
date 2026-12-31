@@ -690,15 +690,16 @@ def test_closing_with_cta_keeps_it_as_written(llm: Any) -> None:
 # ---- 跨槽整句复读硬闸（v0.2.5 7.2 实锤：mono「被看的，就是我」×2）----
 
 
-def test_reject_duplicate_lines_flags_cross_slot_repeat() -> None:
+def test_duplicate_issues_flags_cross_slot_repeat() -> None:
     filled = {"mono-1": "被看的就是我。", "mono-2": "被看的就是我"}
-    with pytest.raises(ValueError, match="整句复读"):
-        copywriter._reject_duplicate_lines(filled)
+    issues = copywriter._duplicate_issues(filled)
+    assert len(issues) == 1
+    assert "整句复读" in issues[0]
 
 
-def test_reject_duplicate_lines_passes_distinct_lines() -> None:
+def test_duplicate_issues_passes_distinct_lines() -> None:
     filled = {"mono-1": "被看的就是我。", "mono-2": "麦克风在我手里。"}
-    copywriter._reject_duplicate_lines(filled)  # 不抛=通过
+    assert copywriter._duplicate_issues(filled) == []
 
 
 # ---- T0-2：末轮元叙述/复读带批注接受（缺槽仍拒，见 test_missing_slot_raises）----

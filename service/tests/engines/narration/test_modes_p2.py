@@ -62,6 +62,7 @@ def test_dual_host_roles_follow_function_not_scene_index() -> None:
     assert "开场" in texts[0].brief
     assert "收尾" in texts[-1].brief
     assert "回应" in texts[1].brief, "B 必须回应 A 的上一问，不能另起话题"
+    assert "一口气" in texts[1].brief, "B 的回应要限制成可口语表达的短句，不能堆剧情年表"
     voices = {text.voice for text in texts if text.role == ROLE_A}
     assert len(voices) == 1, "A 只有一个音色"
     assert len({text.voice for text in texts if text.role == ROLE_B}) == 1, "B 只有一个音色"
@@ -87,9 +88,29 @@ def test_monologue_first_person_single_voice() -> None:
     # 收尾槽 brief 由 story_contract.closing_brief 统一生成（两句制模板在前），
     # 「第一人称」只出现在槽位那句里，所以这里按「含」判，不按「起头」判。
     assert all("第一人称" in t.brief for t in plan.narration_texts), "全程第一人称"
+    opening = plan.narration_texts[0].brief
+    assert "主角自己的「我」" in opening, "开场必须明确主角用「我」开口"
+    assert "「当你…」式代入" not in opening, "旧口径要求把主角称作「你」，会造成视角分裂"
     assert all(segment.audio == "narration" for segment in plan.timeline)
     assert_slots_paired(plan, "inner_monologue")
     _assert_no_overlap(plan)
+
+
+def test_build_plan_stamps_final_windows_as_dual_capacity_notes() -> None:
+    from dramaclip.engines.narration.pipeline import build_plan
+
+    plan = build_plan(
+        "dual_host_chat",
+        stamp([(1, "ep1", _scenes())]),
+        [],
+        _material(),
+        {"tts.engine": "cosyvoice_cloud"},
+        source_durations={"ep1": 100.0},
+    )
+
+    notes = [text.pace_note for text in plan.narration_texts]
+    assert any(note for note in notes)
+    assert all("秒" in note and "字" in note for note in notes if note)
 
 
 def test_monologue_peak_gets_a_score_aware_brief() -> None:

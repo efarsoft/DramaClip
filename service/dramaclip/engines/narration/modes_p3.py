@@ -280,15 +280,6 @@ def _select_episode_scenes(
     return sorted(chosen.values(), key=_scene_key)
 
 
-def _build_arc(
-    groups: list[tuple[int, list[EpisodeScene]]],
-    material: MaterialByEpisode | None,
-) -> Storyline:
-    """无外部故事弧时的兜底：每集最强场景为锚构建跨集弧。"""
-    anchors = _episode_anchors(groups, None, material)
-    return _arc_from_anchors(groups, anchors, material)
-
-
 def _append_episode_block(
     timeline: list[TimelineSegment],
     texts: list[NarrationText],

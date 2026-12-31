@@ -21,6 +21,10 @@ from __future__ import annotations
 # 实际比它慢 ~20%——按窗口写字时这一笔就是把旁白写长，念到一半被止损改写或弃段。
 # 取 3.4 而不是 3.45：宁可少写一句，也不要念不完。
 CHARS_PER_SECOND = 3.4
+CLOUD_PLANNING_CHARS_PER_SECOND = 4.4
+FAST_TTS_ENGINES = frozenset(
+    {"edge", "cosyvoice_cloud", "openai_compat", "dashscope"}
+)
 MIN_DURATION_S = 1.0
 # 字数上限的下限：再短的窗口也给够写一个短句（8 字约 2.4s），否则模型只能写「他走了。」
 MIN_CHAR_BUDGET = 8
@@ -29,15 +33,29 @@ MIN_CHAR_BUDGET = 8
 SOURCE_FIT_TOL_S = 0.05
 
 
-def estimate_duration(text: str) -> float:
+def planning_chars_per_second(settings: dict | None = None) -> float:
+    """写稿前估算语速：云端/在线引擎快于本地 IndexTTS 实测常数。
+
+    4.4 来自 CosyVoice Flash 真机样本的保守下沿；它只用于付费合成前的容量提示，
+    TTS 后的重排仍以真实音频时长和实测字/秒为准。
+    """
+    engine = str((settings or {}).get("tts.engine", "")).strip().lower()
+    if engine in FAST_TTS_ENGINES:
+        return CLOUD_PLANNING_CHARS_PER_SECOND
+    return CHARS_PER_SECOND
+
+
+def estimate_duration(text: str, chars_per_second: float = CHARS_PER_SECOND) -> float:
     """按文案字数估算 TTS 时长（合成后以实际音频时长回填）。"""
-    return max(MIN_DURATION_S, round(len(text) / CHARS_PER_SECOND, 2))
+    cps = chars_per_second if chars_per_second > 0 else CHARS_PER_SECOND
+    return max(MIN_DURATION_S, round(len(text) / cps, 2))
 
 
-def char_budget(duration_s: float) -> int:
+def char_budget(duration_s: float, chars_per_second: float = CHARS_PER_SECOND) -> int:
     """一段画面装得下的口播字数上限（含标点，与 estimate_duration 严格互逆）。
 
     取整用「向下」，宁可让模型少写一个字，也不要它写满后被判超窗；
     下限 MIN_CHAR_BUDGET 保证极短窗也有一句可写。
     """
-    return max(MIN_CHAR_BUDGET, int(duration_s * CHARS_PER_SECOND))
+    cps = chars_per_second if chars_per_second > 0 else CHARS_PER_SECOND
+    return max(MIN_CHAR_BUDGET, int(duration_s * cps))

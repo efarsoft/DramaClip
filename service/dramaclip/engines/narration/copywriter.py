@@ -332,13 +332,6 @@ def _duplicate_issues(filled: dict[str, str]) -> list[str]:
     return issues
 
 
-def _reject_duplicate_lines(filled: dict[str, str]) -> None:
-    """整句复读严格闸：有问题即抛（旧调用方/单测沿用）。"""
-    issues = _duplicate_issues(filled)
-    if issues:
-        raise ValueError(issues[0])
-
-
 def _metanarrative_issues(filled: dict[str, str]) -> list[str]:
     """逐槽元叙述问题清单（镜头/画面/素材/转写类出戏表述）。
 
@@ -356,13 +349,6 @@ def _metanarrative_issues(filled: dict[str, str]) -> list[str]:
                 "禁止提及镜头/画面/素材/转写（零容忍）"
             )
     return issues
-
-
-def _reject_metanarrative(filled: dict[str, str]) -> None:
-    """元叙述严格闸：有问题即抛（旧调用方/单测沿用）。"""
-    issues = _metanarrative_issues(filled)
-    if issues:
-        raise ValueError(issues[0])
 
 
 def _spine_block(spine: StorySpine | None) -> str:

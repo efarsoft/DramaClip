@@ -6,10 +6,11 @@
 对每条旁白槽位做估算，结合候选窗与集时长给出 ok / tight / infeasible，随方案
 读接口返回供审查卡展示；**只提示、不阻断出片**（出片期仍有收短/重排闭环兜底）。
 
-同一份口径也用于编排期的 `pace_note`：仅强结构槽位（片头引子/CTA、长剧情导语）
-在写稿前拿到「可用画面最多约 X 秒（约 Y 字）」的软目标，长解说模式维持
-2026-12-08 裁决「不把空隙秒数写进契约、按实测音频挑画面」。超短悬念版三拍几何
-已于规则收口时删除，旧方案行按通用候选池口径预检。
+同一份口径也用于编排期的 `pace_note`：强结构槽位（片头引子/CTA、长剧情导语）
+和双人/独白等游标语义时间轴，会在写稿前拿到「可用画面最多约 X 秒（约 Y 字）」
+的软目标；选景池/交叉长解说模式仍维持 2026-12-08 裁决「不把空隙秒数写进契约、
+按实测音频挑画面」。超短悬念版三拍几何已于规则收口时删除，旧方案行按通用候选池
+口径预检。
 """
 
 from __future__ import annotations
@@ -22,12 +23,56 @@ from dramaclip.engines.narration.models import PlanData
 TIGHT_RATIO = 0.85
 """估算时长超过可用窗口的 85% 标「偏紧」：给实测语速波动留余量。"""
 
+WINDOW_PACE_MODES = frozenset({"dual_host_chat", "inner_monologue"})
+"""时间轴承载语义、TTS 后只做游标修补的模式；其最终规划窗可直接作为写稿软目标。"""
 
-def budget_note(room_s: float) -> str:
+
+def budget_note(
+    room_s: float, chars_per_second: float = pace.CHARS_PER_SECOND
+) -> str:
     """强结构槽位的时长软参考文本；room<=0 返回空串（无可用画面不提示）。"""
     if room_s <= 0:
         return ""
-    return f"可用画面最多约 {room_s:.1f} 秒（约 {pace.char_budget(room_s)} 字）"
+    chars = pace.char_budget(room_s, chars_per_second)
+    return f"可用画面最多约 {room_s:.1f} 秒（约 {chars} 字）"
+
+
+def apply_planned_window_notes(
+    plan: PlanData, settings: dict | None = None
+) -> PlanData:
+    """把游标模式的最终规划窗同步成写稿前时长软参考。
+
+    选景池/交叉解说会在 TTS 后按实测时长重新挑更大的候选窗，不能用编排期占位窗
+    限死文案；双人/独白的时间轴承载原声对位与集尾语义，TTS 后主要靠游标让位，
+    因此集尾避让和句界吸附后的窗口是写稿前最可靠的容量提示。只改 ``pace_note``，
+    不截断文案，也不删除槽位。
+    """
+    if plan.mode not in WINDOW_PACE_MODES:
+        return plan
+
+    chars_per_second = pace.planning_chars_per_second(settings)
+    rooms: dict[str, float] = {}
+    for segment in plan.timeline:
+        slot_id = segment.narration_id
+        if not slot_id or segment.audio not in ("narration", "ducked"):
+            continue
+        room = float(segment.end) - float(segment.start)
+        if room > 0:
+            rooms[str(slot_id)] = max(rooms.get(str(slot_id), 0.0), room)
+
+    changed = False
+    texts = list(plan.narration_texts)
+    for index, item in enumerate(texts):
+        room = rooms.get(item.id)
+        if room is None:
+            continue
+        note = budget_note(room, chars_per_second)
+        if note == item.pace_note:
+            continue
+        texts[index] = item.model_copy(update={"pace_note": note})
+        changed = True
+
+    return plan.model_copy(update={"narration_texts": texts}) if changed else plan
 
 
 def _verdict(estimated_s: float, available_s: float) -> str:

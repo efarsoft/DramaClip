@@ -102,3 +102,67 @@ def test_budget_note_is_soft_reference_with_char_budget() -> None:
     assert "10.0 秒" in note
     assert "34 字" in note  # int(10 * 3.4)
     assert feasibility.budget_note(0.0) == ""
+
+
+def test_cursor_mode_final_windows_are_written_as_slot_capacity_notes() -> None:
+    plan = PlanData(
+        mode="dual_host_chat",
+        narration_texts=[
+            NarrationText(id="dual-1", brief="回应"),
+            NarrationText(id="dual-2", brief="追问"),
+        ],
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=6.0, audio="ducked",
+                narration_id="dual-1",
+            ),
+            TimelineSegment(
+                episode_id="ep1", start=6.0, end=8.0, audio="ducked",
+                narration_id="dual-2",
+            ),
+        ],
+    )
+
+    updated = feasibility.apply_planned_window_notes(plan)
+
+    assert "6.0 秒" in updated.narration_texts[0].pace_note
+    assert "20 字" in updated.narration_texts[0].pace_note
+    assert "2.0 秒" in updated.narration_texts[1].pace_note
+    # 极短窗仍给模型一个能成句的下限，而不是算出 0 字。
+    assert "8 字" in updated.narration_texts[1].pace_note
+
+
+def test_cloud_tts_uses_faster_planning_rate_for_window_notes() -> None:
+    plan = PlanData(
+        mode="dual_host_chat",
+        narration_texts=[NarrationText(id="dual-1")],
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=6.0, audio="ducked",
+                narration_id="dual-1",
+            )
+        ],
+    )
+
+    updated = feasibility.apply_planned_window_notes(
+        plan, {"tts.engine": "cosyvoice_cloud"}
+    )
+
+    assert "26 字" in updated.narration_texts[0].pace_note
+
+
+def test_dynamic_selection_modes_do_not_receive_fixed_window_caps() -> None:
+    plan = PlanData(
+        mode="cross_narration",
+        narration_texts=[NarrationText(id="cross-1", brief="桥段")],
+        timeline=[
+            TimelineSegment(
+                episode_id="ep1", start=0.0, end=2.0, audio="narration",
+                narration_id="cross-1",
+            )
+        ],
+    )
+
+    updated = feasibility.apply_planned_window_notes(plan)
+
+    assert updated.narration_texts[0].pace_note == ""
