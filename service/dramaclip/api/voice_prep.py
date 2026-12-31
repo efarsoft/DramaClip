@@ -79,7 +79,13 @@ def _ensure_voiced(
 
     if needs_voice:
         _ensure_clone_voice(
-            context, plan_row, project_id, episodes_repo, settings, voice_reports
+            context,
+            plan_row,
+            project_id,
+            episodes_repo,
+            settings,
+            voice_reports,
+            mode=plan_data.mode,
         )
 
     if plan_data.mode == "dual_host_chat":
@@ -129,6 +135,190 @@ def _ensure_voiced(
     return voiced
 
 
+def _clone_episode_rows(
+    context: AppContext, project_id: str, episodes_repo: Any
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any] | None]]:
+    rows = [
+        {"id": row["id"], "source_path": row["source_path"]}
+        for row in episodes_repo.list_by_project(context.conn, project_id)
+        if row["status"] == "done"
+    ]
+    analysis_by_id = {
+        str(row["id"]): analysis_repo.get(context.conn, str(row["id"])) for row in rows
+    }
+    return rows, analysis_by_id
+
+
+def _store_setting(
+    context: AppContext, settings: dict[str, str], key: str, value: str
+) -> None:
+    from dramaclip.infra.storage.repos import settings as settings_repo
+
+    settings[key] = value
+    settings_repo.set_value(context.conn, key, value)
+
+
+def _extract_reference(
+    context: AppContext,
+    analysis_by_id: dict[str, dict[str, Any] | None],
+    episode_rows: list[dict[str, Any]],
+    voice_reports: list[dict[str, Any]] | None,
+    *,
+    speaker: str | None = None,
+) -> dict[str, Any]:
+    from dramaclip.engines.tts import auto_voice
+
+    kwargs: dict[str, Any] = {"speaker": speaker} if speaker else {}
+    result = auto_voice.extract_auto_voice(
+        analysis_by_id, context.data_dir, episode_rows, **kwargs
+    )
+    if voice_reports is not None and result.get("compute") is not None:
+        voice_reports.append(dict(result["compute"]))
+    return result
+
+
+def _log_auto_voice(
+    context: AppContext,
+    engine: str,
+    speaker: str,
+    result: dict[str, Any],
+    slot: str = "",
+) -> None:
+    clean_note = (
+        f"滤镜清洗（人声分离不可用：{result.get('clean_reason') or '未知原因'}）"
+        if result.get("cleaned_with") == "filter"
+        else "人声分离完成"
+    )
+    slot_note = f" {slot.upper()} 槽" if slot else ""
+    context.notifier.log(
+        "info",
+        f"已自动从剧集提取参考音色（{speaker}，{result['seconds']}s，{clean_note}）"
+        f"并设为 {engine}{slot_note} 参考",
+    )
+
+
+def _extract_main_reference(
+    context: AppContext,
+    settings: dict[str, str],
+    voice_key: str,
+    engine: str,
+    episode_rows: list[dict[str, Any]],
+    analysis_by_id: dict[str, dict[str, Any] | None],
+    voice_reports: list[dict[str, Any]] | None,
+) -> None:
+    from dramaclip.engines.tts import auto_voice
+
+    picked = auto_voice.pick_best_span(analysis_by_id, episode_rows)
+    if picked is None:
+        raise ValueError(
+            "无法自动提取参考音色：本剧剧集分析里没有主角 4 秒以上的连续台词段。"
+            "请先完成剧集分析，或在引擎中心把配音引擎切到 Edge（云端免费）"
+        )
+    row, _start, _end, speaker = picked
+    result = _extract_reference(
+        context,
+        {str(row["id"]): analysis_by_id.get(str(row["id"]))},
+        [{"id": row["id"], "source_path": row["source_path"]}],
+        voice_reports,
+    )
+    _store_setting(context, settings, voice_key, result["path"])
+    _log_auto_voice(context, engine, speaker, result)
+
+
+def _dual_slot_state(
+    settings: dict[str, str], fresh_all: dict[str, str], voice_key: str
+) -> dict[str, str]:
+    return {
+        key: str(fresh_all.get(key) or settings.get(key) or "").strip()
+        for key in (voice_key, f"{voice_key}.a", f"{voice_key}.b")
+    }
+
+
+def _fill_dual_slots(
+    context: AppContext,
+    settings: dict[str, str],
+    voice_key: str,
+    engine: str,
+    episode_rows: list[dict[str, Any]],
+    analysis_by_id: dict[str, dict[str, Any] | None],
+    voice_reports: list[dict[str, Any]] | None,
+) -> None:
+    """补齐缺失的 A/B 槽；不足两位说话人时保持原配置，由双人预检告警。"""
+    from dramaclip.engines.tts import auto_voice
+
+    picked = auto_voice.pick_dual_spans(analysis_by_id, episode_rows)
+    if len(picked) < 2:
+        return
+    for slot, span in zip(("a", "b"), picked, strict=True):
+        key = f"{voice_key}.{slot}"
+        if str(settings.get(key) or "").strip():
+            continue
+        speaker = span[3]
+        try:
+            result = _extract_reference(
+                context,
+                analysis_by_id,
+                episode_rows,
+                voice_reports,
+                speaker=speaker,
+            )
+        except Exception as exc:  # noqa: BLE001 - 单槽失败保留已有配置，交给双人预检告警
+            context.notifier.log(
+                "warn",
+                f"自动提取 {engine} {slot.upper()} 槽参考音色失败：{exc}",
+            )
+            continue
+        _store_setting(context, settings, key, result["path"])
+        _log_auto_voice(context, engine, speaker, result, slot=slot)
+
+
+def _ensure_dual_voice_locked(
+    context: AppContext,
+    project_id: str,
+    episodes_repo: Any,
+    settings: dict[str, str],
+    fresh_all: dict[str, str],
+    engine: str,
+    voice_key: str,
+    voice_reports: list[dict[str, Any]] | None,
+) -> None:
+    from dramaclip.infra.storage.repos import settings as settings_repo
+
+    state = _dual_slot_state(settings, fresh_all, voice_key)
+    settings.update({key: value for key, value in state.items() if value})
+    slot_a = f"{voice_key}.a"
+    slot_b = f"{voice_key}.b"
+    need_slots = not state[slot_a] or not state[slot_b]
+    need_main = not state[voice_key]
+    if not need_slots and not need_main:
+        return
+    episode_rows, analysis_by_id = _clone_episode_rows(context, project_id, episodes_repo)
+    if need_slots:
+        _fill_dual_slots(
+            context,
+            settings,
+            voice_key,
+            engine,
+            episode_rows,
+            analysis_by_id,
+            voice_reports,
+        )
+        state = _dual_slot_state(settings, settings_repo.get_all(context.conn), voice_key)
+    if not state[voice_key]:
+        if state[slot_a]:
+            _store_setting(context, settings, voice_key, state[slot_a])
+        else:
+            _extract_main_reference(
+                context,
+                settings,
+                voice_key,
+                engine,
+                episode_rows,
+                analysis_by_id,
+                voice_reports,
+            )
+
+
 def _ensure_clone_voice(
     context: AppContext,
     plan_row: dict[str, Any],
@@ -136,6 +326,8 @@ def _ensure_clone_voice(
     episodes_repo: Any,
     settings: dict[str, str],
     voice_reports: list[dict[str, Any]] | None = None,
+    *,
+    mode: str | None = None,
 ) -> None:
     """克隆引擎 + 未配参考音色 → 自动从本剧剧集提取主角音色并设为参考。
 
@@ -146,6 +338,10 @@ def _ensure_clone_voice(
     一批出片会多条任务并发走到这里：提取全程持锁，且锁内重读 DB——
     手动提取按钮或兄弟任务刚写好的音色直接复用，不重复跑 MDX 分离。
     这次用哪块算力洗的参考，回执 append 进 `voice_reports`（导出账的首位）。
+
+    双人模式额外为 `tts.voice.<引擎>.a/.b` 各提取一位说话人的参考音；
+    主键缺失时复用 A 槽路径。说话人不足两人或单槽提取失败时不写假槽位，
+    保留原配置并交给双人同源预检告警。
     """
     from dramaclip.engines.tts import auto_voice
     from dramaclip.infra.storage.repos import settings as settings_repo
@@ -154,50 +350,46 @@ def _ensure_clone_voice(
     if engine not in _VOICE_NEEDED_ENGINES:
         return
     voice_key = f"tts.voice.{engine}"
-    if str(settings.get(voice_key) or "").strip():
+    dual = mode == "dual_host_chat"
+    if dual:
+        if all(
+            str(settings.get(key) or "").strip()
+            for key in (voice_key, f"{voice_key}.a", f"{voice_key}.b")
+        ):
+            return
+    elif str(settings.get(voice_key) or "").strip():
         return  # 已有参考音色
     if _bound_profile(context, project_id) is not None:
         # 项目已经明确绑了音色卡：自动提取会把全局键改写成另一段声音，
         # 出片用的却是卡——两条链各说一套，用户永远听不出是谁在唱反调。
         return
     with auto_voice.extract_lock():
-        fresh = str(settings_repo.get_all(context.conn).get(voice_key) or "").strip()
+        fresh_all = settings_repo.get_all(context.conn)
+        if dual:
+            _ensure_dual_voice_locked(
+                context,
+                project_id,
+                episodes_repo,
+                settings,
+                fresh_all,
+                engine,
+                voice_key,
+                voice_reports,
+            )
+            return
+        fresh = str(fresh_all.get(voice_key) or "").strip()
         if fresh:
             settings[voice_key] = fresh
             return
-        episode_rows = [
-            {"id": row["id"], "source_path": row["source_path"]}
-            for row in episodes_repo.list_by_project(context.conn, project_id)
-            if row["status"] == "done"
-        ]
-        analysis_by_id = {
-            str(row["id"]): analysis_repo.get(context.conn, str(row["id"])) for row in episode_rows
-        }
-        picked = auto_voice.pick_best_span(analysis_by_id, episode_rows)
-        if picked is None:
-            raise ValueError(
-                "无法自动提取参考音色：本剧剧集分析里没有主角 4 秒以上的连续台词段。"
-                "请先完成剧集分析，或在引擎中心把配音引擎切到 Edge（云端免费）"
-            )
-        row, start, end, speaker = picked
-        result = auto_voice.extract_auto_voice(
-            {str(row["id"]): analysis_by_id.get(str(row["id"]))},
-            context.data_dir,
-            [{"id": row["id"], "source_path": row["source_path"]}],
-        )
-        if voice_reports is not None and result.get("compute") is not None:
-            voice_reports.append(dict(result["compute"]))
-        settings[voice_key] = result["path"]
-        settings_repo.set_value(context.conn, voice_key, result["path"])
-        clean_note = (
-            f"滤镜清洗（人声分离不可用：{result.get('clean_reason') or '未知原因'}）"
-            if result.get("cleaned_with") == "filter"
-            else "人声分离完成"
-        )
-        context.notifier.log(
-            "info",
-            f"已自动从剧集提取参考音色（{speaker}，{result['seconds']}s，{clean_note}）"
-            f"并设为 {engine} 参考",
+        episode_rows, analysis_by_id = _clone_episode_rows(context, project_id, episodes_repo)
+        _extract_main_reference(
+            context,
+            settings,
+            voice_key,
+            engine,
+            episode_rows,
+            analysis_by_id,
+            voice_reports,
         )
 
 

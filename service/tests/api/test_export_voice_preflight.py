@@ -382,3 +382,315 @@ def test_clone_voice_receipt_lands_in_export_ledger(
     )
 
     assert reports == [_separation_report()]
+
+
+def _seed_two_speakers(memory_db: sqlite3.Connection, project_id: str) -> None:
+    episode = episodes_repo.list_by_project(memory_db, project_id)[0]
+    episodes_repo.set_status(memory_db, str(episode["id"]), "done")
+    analysis_repo.upsert(
+        memory_db,
+        str(episode["id"]),
+        asr_segments=(
+            '[{"start": 0, "end": 8, "text": "主角这里有一整段很长的台词",'
+            ' "speaker": "角色A"},'
+            ' {"start": 10, "end": 18, "text": "配角也有一段台词",'
+            ' "speaker": "角色B"}]'
+        ),
+        scene_data="[]",
+        audio_features="{}",
+    )
+
+
+def _dual_plan() -> PlanData:
+    return PlanData(
+        mode="dual_host_chat",
+        timeline=[],
+        narration_texts=[
+            {"id": "a1", "text": "她图什么？", "voice": "zh-CN-YunxiNeural"},
+            {"id": "b1", "text": "她图的是一个说法。", "voice": "zh-CN-XiaoyiNeural"},
+        ],
+    )
+
+
+def test_ensure_clone_voice_dual_extracts_two_speakers_and_reuses_a_for_main(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """双人模式为 A/B 各提取一位说话人，主键缺失时复用 A 槽路径。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    _seed_two_speakers(memory_db, project_id)
+    from dramaclip.engines.tts import auto_voice
+    from dramaclip.infra.storage.repos import settings as settings_repo
+
+    calls: list[str] = []
+
+    def fake_extract(
+        _analysis: Any,
+        data_dir: Path,
+        _episodes: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        speaker = str(kwargs.get("speaker") or "角色A")
+        path = data_dir / "voices" / f"{speaker}.wav"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"riff")
+        calls.append(speaker)
+        return {
+            "path": str(path),
+            "speaker": speaker,
+            "seconds": 8.0,
+            "cleaned_with": "separation",
+            "compute": _separation_report(),
+        }
+
+    monkeypatch.setattr(auto_voice, "extract_auto_voice", fake_extract)
+    context = SimpleNamespace(
+        conn=memory_db, data_dir=tmp_path, notifier=_log_only_notifier()
+    )
+    settings = _settings("audiocpp")
+    reports: list[dict[str, Any]] = []
+
+    export_api._ensure_clone_voice(
+        context,
+        {},
+        project_id,
+        episodes_repo,
+        settings,
+        reports,  # type: ignore[arg-type]
+        mode="dual_host_chat",
+    )
+
+    assert calls == ["角色A", "角色B"]
+    assert settings["tts.voice.audiocpp.a"].endswith("角色A.wav")
+    assert settings["tts.voice.audiocpp.b"].endswith("角色B.wav")
+    assert settings["tts.voice.audiocpp"] == settings["tts.voice.audiocpp.a"]
+    stored = settings_repo.get_all(memory_db)
+    assert stored["tts.voice.audiocpp"] == settings["tts.voice.audiocpp"]
+    assert stored["tts.voice.audiocpp.a"] == settings["tts.voice.audiocpp.a"]
+    assert stored["tts.voice.audiocpp.b"] == settings["tts.voice.audiocpp.b"]
+    assert len(reports) == 2
+
+
+def test_ensure_clone_voice_dual_reuses_existing_sibling_slot(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """兄弟任务已写好的槽位直接复用，只补缺失的一侧。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    _seed_two_speakers(memory_db, project_id)
+    from dramaclip.engines.tts import auto_voice
+    from dramaclip.infra.storage.repos import settings as settings_repo
+
+    sibling_b = tmp_path / "voices" / "sibling-b.wav"
+    sibling_b.parent.mkdir(parents=True, exist_ok=True)
+    sibling_b.write_bytes(b"riff")
+    settings_repo.set_value(memory_db, "tts.voice.audiocpp.b", str(sibling_b))
+    calls: list[str] = []
+
+    def fake_extract(
+        _analysis: Any,
+        data_dir: Path,
+        _episodes: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        speaker = str(kwargs.get("speaker") or "")
+        path = data_dir / "voices" / f"new-{speaker}.wav"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"riff")
+        calls.append(speaker)
+        return {"path": str(path), "speaker": speaker, "seconds": 8.0}
+
+    monkeypatch.setattr(auto_voice, "extract_auto_voice", fake_extract)
+    context = SimpleNamespace(
+        conn=memory_db, data_dir=tmp_path, notifier=_log_only_notifier()
+    )
+    settings = _settings("audiocpp")
+
+    export_api._ensure_clone_voice(
+        context, {}, project_id, episodes_repo, settings,  # type: ignore[arg-type]
+        mode="dual_host_chat",
+    )
+
+    assert calls == ["角色A"]
+    assert settings["tts.voice.audiocpp.a"].endswith("new-角色A.wav")
+    assert settings["tts.voice.audiocpp.b"] == str(sibling_b)
+    assert settings["tts.voice.audiocpp"] == settings["tts.voice.audiocpp.a"]
+    assert settings_repo.get_all(memory_db)["tts.voice.audiocpp.b"] == str(sibling_b)
+
+
+def test_ensure_clone_voice_dual_reuses_both_slots_and_main(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """两侧槽位与主键都齐全时不触碰提取，直接沿用已有配置。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    _seed_two_speakers(memory_db, project_id)
+    from dramaclip.engines.tts import auto_voice
+    from dramaclip.infra.storage.repos import settings as settings_repo
+
+    ref_a = tmp_path / "a.wav"
+    ref_b = tmp_path / "b.wav"
+    ref_a.write_bytes(b"riff")
+    ref_b.write_bytes(b"riff")
+    settings_repo.set_value(memory_db, "tts.voice.audiocpp.a", str(ref_a))
+    settings_repo.set_value(memory_db, "tts.voice.audiocpp.b", str(ref_b))
+    settings_repo.set_value(memory_db, "tts.voice.audiocpp", str(ref_a))
+
+    def fail_extract(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("配置齐全时不应再提取")
+
+    monkeypatch.setattr(auto_voice, "extract_auto_voice", fail_extract)
+    context = SimpleNamespace(
+        conn=memory_db, data_dir=tmp_path, notifier=_log_only_notifier()
+    )
+    settings = _settings("audiocpp")
+    settings["tts.voice.audiocpp.a"] = str(ref_a)
+    settings["tts.voice.audiocpp.b"] = str(ref_b)
+    settings["tts.voice.audiocpp"] = str(ref_a)
+
+    export_api._ensure_clone_voice(
+        context, {}, project_id, episodes_repo, settings,  # type: ignore[arg-type]
+        mode="dual_host_chat",
+    )
+
+    assert settings["tts.voice.audiocpp.a"] == str(ref_a)
+    assert settings["tts.voice.audiocpp.b"] == str(ref_b)
+
+
+def test_ensure_clone_voice_dual_single_speaker_writes_main_and_warns(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只有一位可用说话人时不伪造 A/B 槽位，仍补主音色并让预检发出同源警告。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    _seed_done_analysis(memory_db, project_id)
+    from dramaclip.engines.tts import auto_voice
+    from dramaclip.infra.storage.repos import settings as settings_repo
+
+    def fake_extract(
+        _analysis: Any,
+        data_dir: Path,
+        _episodes: list[dict[str, Any]],
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
+        path = data_dir / "voices" / "main.wav"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"riff")
+        return {"path": str(path), "speaker": "角色A", "seconds": 8.0}
+
+    monkeypatch.setattr(auto_voice, "extract_auto_voice", fake_extract)
+    context = SimpleNamespace(
+        conn=memory_db, data_dir=tmp_path, notifier=_log_only_notifier()
+    )
+    settings = _settings("audiocpp")
+
+    export_api._ensure_clone_voice(
+        context, {}, project_id, episodes_repo, settings,  # type: ignore[arg-type]
+        mode="dual_host_chat",
+    )
+
+    stored = settings_repo.get_all(memory_db)
+    assert settings["tts.voice.audiocpp"].endswith("main.wav")
+    assert "tts.voice.audiocpp.a" not in stored
+    assert "tts.voice.audiocpp.b" not in stored
+    warning = export_gate.dual_voice_warning_or_none(
+        context, _dual_plan(), project_id, settings=settings
+    )
+    assert warning is not None and "自问自答" in warning
+
+
+def test_ensure_clone_voice_dual_keeps_config_when_one_slot_extraction_fails(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """单槽提取失败不抛错、不写假槽位，保留已成功一侧并由预检告警。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    _seed_two_speakers(memory_db, project_id)
+    from dramaclip.engines.tts import auto_voice
+
+    calls: list[str] = []
+    logs: list[tuple[str, str]] = []
+
+    def fake_extract(
+        _analysis: Any,
+        data_dir: Path,
+        _episodes: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        speaker = str(kwargs.get("speaker") or "")
+        calls.append(speaker)
+        if speaker == "角色B":
+            raise RuntimeError("源文件不在盘上")
+        path = data_dir / "voices" / "only-a.wav"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"riff")
+        return {"path": str(path), "speaker": speaker, "seconds": 8.0}
+
+    monkeypatch.setattr(auto_voice, "extract_auto_voice", fake_extract)
+    context = SimpleNamespace(
+        conn=memory_db,
+        data_dir=tmp_path,
+        notifier=SimpleNamespace(log=lambda level, message: logs.append((level, message))),
+    )
+    settings = _settings("audiocpp")
+
+    export_api._ensure_clone_voice(
+        context, {}, project_id, episodes_repo, settings,  # type: ignore[arg-type]
+        mode="dual_host_chat",
+    )
+
+    assert calls == ["角色A", "角色B"]
+    assert settings["tts.voice.audiocpp.a"].endswith("only-a.wav")
+    assert "tts.voice.audiocpp.b" not in settings
+    assert settings["tts.voice.audiocpp"] == settings["tts.voice.audiocpp.a"]
+    assert any(level == "warn" and "B 槽" in message for level, message in logs)
+
+
+def test_ensure_voiced_passes_dual_mode_to_clone_voice(
+    memory_db: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """渲染前配音准备要把方案模式传给克隆音色提取。"""
+    project_id, _ = _seed(memory_db, tmp_path)
+    episode_id = str(episodes_repo.list_by_project(memory_db, project_id)[0]["id"])
+    plan = PlanData(
+        mode="dual_host_chat",
+        timeline=[
+            TimelineSegment(
+                episode_id=episode_id,
+                start=0.0,
+                end=5.0,
+                audio="narration",
+                narration_id="a1",
+            )
+        ],
+        narration_texts=[
+            {"id": "a1", "text": "她图什么？", "voice": "zh-CN-YunxiNeural"}
+        ],
+    )
+    captured: dict[str, Any] = {}
+
+    class _StopAfterClone(Exception):
+        pass
+
+    def fake_clone(
+        _context: Any,
+        _row: Any,
+        _pid: str,
+        _eps: Any,
+        _settings: Any,
+        _reports: Any = None,
+        *,
+        mode: str | None = None,
+    ) -> None:
+        captured["mode"] = mode
+        raise _StopAfterClone
+
+    from dramaclip.api import voice_prep
+
+    monkeypatch.setattr(voice_prep, "_ensure_clone_voice", fake_clone)
+    context = SimpleNamespace(
+        conn=memory_db,
+        data_dir=tmp_path,
+        settings=_settings("audiocpp"),
+        notifier=_log_only_notifier(),
+    )
+    with pytest.raises(_StopAfterClone):
+        export_api._ensure_voiced(
+            context, {"id": "export-test", "project_id": project_id}, plan
+        )
+    assert captured["mode"] == "dual_host_chat"
